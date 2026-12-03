@@ -294,3 +294,35 @@ func TestReportModelPattern(t *testing.T) {
 		}
 	}
 }
+
+// TestServedAuthorizationShapes pins the two served authorization shapes the README describes: a grant's current
+// authorization is the whole authorization-request.v1 object, revocations included, while a report record nests only
+// the authorization message and signature and carries chainId at the top level.
+func TestServedAuthorizationShapes(t *testing.T) {
+	v := loadReportVectors(t)
+	authSchema := compile(t, "reports/envelopes/authorization-request.v1.schema.json")
+	recordSchema := compile(t, "reports/envelopes/report-record.v1.schema.json")
+	for _, a := range v.Authorizations {
+		if err := schemaValid(authSchema, a.Request); err != nil {
+			t.Errorf("%s served as the current authorization: %v", a.Name, err)
+		}
+	}
+	var r report.ReportRequest
+	if err := json.Unmarshal(v.Reports[0].Request, &r); err != nil {
+		t.Fatal(err)
+	}
+	var whole map[string]any
+	if err := json.Unmarshal(v.Authorizations[0].Request, &whole); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]any{
+		"schemaVersion": "1", "chainId": r.ChainID, "report": r.Report, "signature": r.Signature,
+		"payloadBase64": r.PayloadBase64, "authorization": whole,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schemaValid(recordSchema, b) == nil {
+		t.Error("report record nesting the whole authorization request, with chainId, passed the schema")
+	}
+}

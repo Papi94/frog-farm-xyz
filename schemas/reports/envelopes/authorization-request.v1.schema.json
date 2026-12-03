@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:reports:envelopes:authorization-request:v1",
   "title": "Reporter authorization ingest request, version 1",
-  "description": "Body of POST /v1/ingest/authorizations. The authorization object is the ReporterAuthorization EIP-712 message in JSON form, signed by the operator. A zero-address reporter revokes the current reporter; its expiresAt is ignored and signers set it to \"0\". The read API serves the same object for each grant's current authorization.",
+  "description": "Body of POST /v1/ingest/authorizations. The authorization object is the ReporterAuthorization EIP-712 message in JSON form, signed by the operator. A zero-address reporter revokes the current reporter; its expiresAt is ignored and signers set it to \"0\". The read API serves each grant's current authorization as this whole object, including schemaVersion and chainId, and it can be a revocation. A served report record nests only the authorization and signature members and takes chainId from the record.",
   "type": "object",
   "additionalProperties": false,
   "required": [

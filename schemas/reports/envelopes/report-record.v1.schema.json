@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:reports:envelopes:report-record:v1",
   "title": "Served report record, version 1",
-  "description": "One report as the indexer's public read API serves it to the browser verifier: the signed FarmhandReport message, its signature, the exact payload bytes, and the full ReporterAuthorization message and operator signature under which the indexer accepted it. receivedAt is the indexer's own unsigned claim. The record never carries the sender's network address.",
+  "description": "One report as the indexer's public read API serves it to the browser verifier: the signed FarmhandReport message, its signature, the exact payload bytes, and the full ReporterAuthorization message and operator signature under which the indexer accepted it. The authorization member holds only the ReporterAuthorization message and its signature; its chain is the record's chainId. receivedAt is the indexer's own unsigned claim. The record never carries the sender's network address.",
   "type": "object",
   "additionalProperties": false,
   "required": [

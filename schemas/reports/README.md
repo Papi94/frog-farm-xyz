@@ -10,9 +10,9 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the decision's sequence, and advisory amounts. |
 | [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
 | [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
-| [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization in the same shape. |
+| [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization as this whole object, with `schemaVersion`, `chainId`, `authorization`, and `signature` as accepted, and it can be a revocation. |
 | [envelopes/authorization-response.v1.schema.json](envelopes/authorization-response.v1.schema.json) | Its response. |
-| [envelopes/report-record.v1.schema.json](envelopes/report-record.v1.schema.json) | One report as the read API serves it, with the full authorization and operator signature that covered it. |
+| [envelopes/report-record.v1.schema.json](envelopes/report-record.v1.schema.json) | One report as the read API serves it, with the full authorization and operator signature that covered it. Its `authorization` member holds only the `authorization` message and `signature`, never a revocation; the authorization's chain is the record's `chainId`. |
 | [vectors.json](vectors.json) | Deterministic test vectors. |
 | [gen/main.go](gen/main.go) | The vector generator. |
 | [cast-check.sh](cast-check.sh) | Independent cross-check of the vectors with Foundry's `cast`. |

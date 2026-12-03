@@ -104,7 +104,7 @@ The shared specification is in [schemas/reports](schemas/reports/README.md): the
 
   It also rate-limits ingest per reporter. Ingest responses carry only a status and a code from the response schemas. They never echo the request or a network address. An identical resubmission of a stored report is an idempotent `duplicate`, so the backend can retry after a lost response.
 - **Reporting never affects trading.** The reporter runs after a tick's audit record is written and outside the trade path. Signing, ingest, and retries use bounded timeouts and a bounded queue. A failed, rejected, slow, or unreachable ingest is recorded in the audit log, without the indexer's address, and never delays, blocks, or changes a decision, simulation, submission, or hold.
-- **Browser checks.** The indexer serves each report with its signature, the raw payload bytes, and the full `ReporterAuthorization` message and operator signature under which it accepted the report. It also serves each grant's current authorization with its signature. Before marking a report verified, the UI:
+- **Browser checks.** The indexer serves each report with its signature, the raw payload bytes, and the full `ReporterAuthorization` message and operator signature under which it accepted the report. It also serves each grant's current authorization, which can be a revocation, as the accepted authorization ingest request with its chain and signature. Before marking a report verified, the UI:
   - recomputes the payload hash;
   - verifies both signatures, rebuilding the authorization's domain from the report's chain and vault;
   - checks that the authorization names the report's vault, grant, operator, and reporter, and that the report's `issuedAt` is not after the authorization's `expiresAt`;
