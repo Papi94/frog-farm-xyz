@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:payloads:execution-context:v1",
+  "title": "Farmhand report payload: execution context, version 1",
+  "description": "Signed with kind \"execution-context\". Non-authoritative context for a submitted transaction. The indexer and UI show it only next to an on-chain Executed event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts actually executed come only from that event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "txHash",
+    "decisionSequence"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "txHash": {
+      "$ref": "#/$defs/bytes32"
+    },
+    "decisionSequence": {
+      "description": "Advisory and not cross-checked: the sequence of the decision report for the same grant that this transaction executes, as a decimal uint64 string. Verifiers may link it to the decision report with that sequence for the same chain, vault, grant, and operator. A missing or mismatched decision report never changes how the execution is shown, and executed amounts come only from the on-chain event.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "simulatedAmountOut": {
+      "description": "Output predicted by the pre-submission simulation.",
+      "$ref": "#/$defs/uint"
+    },
+    "quotedAmountOut": {
+      "description": "Advisory quote, never used as a minimum.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "note": {
+      "description": "Short human-readable note. Restricted text: no dots, slashes, colons, at signs, or control characters, and no run of more than 24 word characters.",
+      "$ref": "#/$defs/safeText"
+    }
+  },
+  "$defs": {
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "uint": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "safeText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "^[ ,;()]*([A-Za-z0-9_'#%+=<>-]{1,24}[ ,;()]+)*[A-Za-z0-9_'#%+=<>-]{0,24}$"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "1",
+  "status": "retry",
+  "code": "rate-limited",
+  "retryAfterSeconds": 30
+}

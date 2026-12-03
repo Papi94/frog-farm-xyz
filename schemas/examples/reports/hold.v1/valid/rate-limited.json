@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  },
+  "checks": [
+    {
+      "name": "snapshot-binding",
+      "ok": true
+    },
+    {
+      "name": "market-hours",
+      "ok": false
+    }
+  ],
+  "reasonCode": "rate-limit",
+  "summary": "grant 1 has 0 of 4 executions left; window resets at 1798770000",
+  "rateLimitedUntil": 1798770000
+}

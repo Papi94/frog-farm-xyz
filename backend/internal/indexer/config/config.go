@@ -1,0 +1,236 @@
+// Package config loads the indexer configuration: a strict JSON file plus the RPC URL override from the environment.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	backendconfig "github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+)
+
+// Environment variables.
+const (
+	EnvConfig = "INDEXER_CONFIG"
+	// EnvRPCURL overrides rpcUrl. Treated as a secret because provider URLs often embed keys.
+	EnvRPCURL = "INDEXER_RPC_URL"
+)
+
+const maxConfigBytes = 64 << 10
+
+// Ingest configures the private ingest listener.
+type Ingest struct {
+	// Listen is the tailnet address, such as 100.101.102.103:8081.
+	Listen            string `json:"listen"`
+	ReporterPerMinute int    `json:"reporterPerMinute"`
+	ReporterBurst     int    `json:"reporterBurst"`
+	GlobalPerMinute   int    `json:"globalPerMinute"`
+	GlobalBurst       int    `json:"globalBurst"`
+}
+
+// ReadAPI configures the public read listener.
+type ReadAPI struct {
+	Listen      string   `json:"listen"`
+	CORSOrigins []string `json:"corsOrigins"`
+}
+
+// File is the JSON configuration file.
+type File struct {
+	ChainID             uint64         `json:"chainId"`
+	RPCURL              string         `json:"rpcUrl"`
+	Factory             common.Address `json:"factory"`
+	StartBlock          uint64         `json:"startBlock"`
+	Confirmations       uint64         `json:"confirmations"`
+	MaxBlockRange       uint64         `json:"maxBlockRange"`
+	AddressesPerQuery   int            `json:"addressesPerQuery"`
+	PollIntervalSeconds int            `json:"pollIntervalSeconds"`
+	DataDir             string         `json:"dataDir"`
+	Ingest              Ingest         `json:"ingest"`
+	ReadAPI             ReadAPI        `json:"readApi"`
+}
+
+// Config is the loaded configuration.
+type Config struct {
+	File
+	RPCURL redact.Secret
+}
+
+// PollInterval returns the follower poll interval.
+func (c Config) PollInterval() time.Duration {
+	return time.Duration(c.PollIntervalSeconds) * time.Second
+}
+
+// Secrets returns the RPC URL forms a redactor must remove.
+func (c Config) Secrets() []string { return backendconfig.URLSecretParts(c.RPCURL.Value()) }
+
+// Load reads the file at path and applies the environment override and defaults.
+func Load(path string, getenv func(string) string) (Config, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if path == "" {
+		path = getenv(EnvConfig)
+	}
+	if path == "" {
+		return Config{}, fmt.Errorf("set --config or %s", EnvConfig)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Config{}, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil {
+		return Config{}, err
+	}
+	file, err := Parse(b)
+	if err != nil {
+		return Config{}, err
+	}
+	rpc := strings.TrimSpace(getenv(EnvRPCURL))
+	if rpc == "" {
+		rpc = strings.TrimSpace(file.RPCURL)
+	}
+	if rpc == "" {
+		return Config{}, fmt.Errorf("set rpcUrl or %s", EnvRPCURL)
+	}
+	if err := backendconfig.CheckRPCURL(rpc); err != nil {
+		return Config{}, err
+	}
+	file.RPCURL = ""
+	return Config{File: file, RPCURL: redact.NewSecret(rpc)}, nil
+}
+
+// Parse strictly decodes and validates a configuration file.
+func Parse(b []byte) (File, error) {
+	if len(b) > maxConfigBytes {
+		return File{}, errors.New("config too large")
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var f File
+	if err := dec.Decode(&f); err != nil {
+		return File{}, fmt.Errorf("config: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return File{}, errors.New("config: trailing data")
+	}
+	f.applyDefaults()
+	return f, f.Validate()
+}
+
+func (f *File) applyDefaults() {
+	if f.MaxBlockRange == 0 {
+		f.MaxBlockRange = 2000
+	}
+	if f.AddressesPerQuery == 0 {
+		f.AddressesPerQuery = 200
+	}
+	if f.PollIntervalSeconds == 0 {
+		f.PollIntervalSeconds = 5
+	}
+	in := &f.Ingest
+	if in.ReporterPerMinute == 0 {
+		in.ReporterPerMinute = 60
+	}
+	if in.ReporterBurst == 0 {
+		in.ReporterBurst = 20
+	}
+	if in.GlobalPerMinute == 0 {
+		in.GlobalPerMinute = 600
+	}
+	if in.GlobalBurst == 0 {
+		in.GlobalBurst = 100
+	}
+}
+
+// Validate checks ranges. It does not check the ingest address; CheckIngestAddress does, with the operator's flag.
+func (f File) Validate() error {
+	if f.ChainID == 0 || f.ChainID > 4294967295 {
+		return errors.New("chainId must be between 1 and 4294967295")
+	}
+	if f.Factory == (common.Address{}) {
+		return errors.New("factory is required")
+	}
+	if f.MaxBlockRange > 100_000 {
+		return errors.New("maxBlockRange must be at most 100000")
+	}
+	if f.Confirmations > 10_000 {
+		return errors.New("confirmations must be at most 10000")
+	}
+	if f.AddressesPerQuery < 1 || f.AddressesPerQuery > 1000 {
+		return errors.New("addressesPerQuery must be within [1, 1000]")
+	}
+	if f.PollIntervalSeconds < 1 || f.PollIntervalSeconds > 300 {
+		return errors.New("pollIntervalSeconds must be within [1, 300]")
+	}
+	if strings.TrimSpace(f.DataDir) == "" {
+		return errors.New("dataDir is required")
+	}
+	in := f.Ingest
+	if in.ReporterPerMinute < 1 || in.ReporterPerMinute > 6000 || in.ReporterBurst < 1 || in.ReporterBurst > 1000 ||
+		in.GlobalPerMinute < 1 || in.GlobalPerMinute > 60000 || in.GlobalBurst < 1 || in.GlobalBurst > 10000 {
+		return errors.New("ingest rate limits are out of range")
+	}
+	if _, _, err := net.SplitHostPort(in.Listen); err != nil {
+		return errors.New("ingest.listen must be host:port")
+	}
+	if _, _, err := net.SplitHostPort(f.ReadAPI.Listen); err != nil {
+		return errors.New("readApi.listen must be host:port")
+	}
+	if in.Listen == f.ReadAPI.Listen {
+		return errors.New("ingest.listen and readApi.listen must differ")
+	}
+	if len(f.ReadAPI.CORSOrigins) > 32 {
+		return errors.New("readApi.corsOrigins lists more than 32 origins")
+	}
+	for _, o := range f.ReadAPI.CORSOrigins {
+		if err := api.ValidateOrigin(o); err != nil {
+			return fmt.Errorf("readApi.corsOrigins: %w", err)
+		}
+	}
+	return nil
+}
+
+// tailnetV4 is Tailscale's IPv4 range (the RFC 6598 shared address space). Its IPv6 range fd7a:115c:a1e0::/48 is a
+// unique local address and counts as private.
+var tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
+
+// CheckIngestAddress refuses an ingest listen address that is a wildcard, a hostname, or a public IP unless
+// allowPublic is set. Loopback, private, and tailnet addresses are accepted.
+func CheckIngestAddress(listen string, allowPublic bool) error {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return errors.New("ingest.listen must be host:port")
+	}
+	if allowPublic {
+		return nil
+	}
+	const hint = "; bind ingest to the tailnet address or pass --allow-public-ingest for the public fallback"
+	if host == "" {
+		return errors.New("ingest.listen has no host, which listens on every interface" + hint)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return errors.New("ingest.listen must be an IP address, not a hostname" + hint)
+	}
+	ip = ip.Unmap().WithZone("")
+	switch {
+	case ip.IsUnspecified():
+		return errors.New("ingest.listen is a wildcard address" + hint)
+	case ip.IsLoopback(), ip.IsPrivate(), tailnetV4.Contains(ip):
+		return nil
+	}
+	return errors.New("ingest.listen is a public address" + hint)
+}

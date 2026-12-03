@@ -1,0 +1,5 @@
+{
+  "schemaVersion": "1",
+  "status": "rejected",
+  "code": "sequence-not-increasing"
+}

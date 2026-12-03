@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "1",
+  "chainId": 8453,
+  "report": {
+    "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "grantId": "1",
+    "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    "sequence": "1",
+    "issuedAt": "1798761600",
+    "kind": "decision",
+    "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+  },
+  "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+  "payloadBase64": "e30_"
+}
