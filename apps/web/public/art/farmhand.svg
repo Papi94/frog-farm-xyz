@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Placeholder Farmhand">
+  <!-- Neutral placeholder: a plain marker, not a character. Replace with the team's Farmhand artwork (64x64). -->
+  <ellipse cx="32" cy="58" rx="16" ry="4" fill="#00000022"/>
+  <circle cx="32" cy="18" r="11" fill="#8a8f99"/>
+  <rect x="18" y="31" width="28" height="25" rx="8" fill="#6b717c"/>
+</svg>
