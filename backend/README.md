@@ -1,0 +1,168 @@
+# Frog Farm orchestrator
+
+This is the Go orchestrator for the Stock Trader Farmhand. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log.
+
+Requirements: Go 1.26 or later. `go.mod` pins the build toolchain to go1.27.4, so with `GOTOOLCHAIN=auto` (the Go default) an older local Go downloads that toolchain, verified through the Go checksum database. If your environment sets `GOTOOLCHAIN=path`, install go1.27.4 or run `GOTOOLCHAIN=auto go build ./cmd/farmhand`.
+
+`RPC_URL` must use `https` or `wss`. Plain `http` or `ws` is accepted only for loopback hosts, such as a local anvil node, because the orchestrator signs with the operator key.
+
+The provider chooses only the action. Code sets everything else:
+
+| Field | Source |
+| --- | --- |
+| `amountIn` | `tradeSize` from the parameters. It can shrink to fit the grant's per-trade cap, the remaining budget, or the vault balance. It never grows. Sells convert the quote size to stock units with the Chainlink prices. |
+| `minAmountOut` | `vault.priceFloor(grantId, amountIn)`, read on-chain. The read must return `oracleChecked == true` and a non-zero floor. |
+| `route` | A Uniswap Trading API quote, converted to a packed v3 path, or the static route for the pair from the chain config. Either way the grant must allow the route: `isRouteAllowed(grantId, keccak256(route))` is checked on-chain. |
+| `deadline`, `expiresAt` | `execution.deadlineSeconds` and `execution.decisionTtlSeconds` in the chain config. |
+
+Policy holds with a reason in these cases:
+
+- The grant uses a token with `oracleCheckDisabled`.
+- A token's `maxSpreadBps` is above the recommended 100.
+- A token's vault feed differs from the chain config.
+- The grant is revoked, expired, owned by another operator, or covers the wrong token pair.
+- The adapter is disabled.
+- The provider's confidence is below `minConfidence`.
+- The market is closed and `marketHoursOnly` is set.
+- The grant has no executions left in its on-chain rate-limit window: `executionsRemaining(grantId)` returns 0. The reason names the window reset time. When every configured grant is rate limited, the tick holds before asking the provider.
+- The cooldown or `maxTradesPerDay` would be exceeded.
+- The L2 sequencer is down.
+- No allowed route exists.
+
+The vault enforces the grant, its rate limit, and the oracle floor again at execution. If another instance uses the grant's last execution after the policy read, the simulation reverts with `RateLimited(windowResetsAt)`. The orchestrator records it as a `simulation-failed` result with a readable reason, `grant rate limited until <time>`, and `rateLimitedUntil`, and does not submit.
+
+### Trade limits across restarts and instances
+
+The cooldown and `maxTradesPerDay` history comes only from the local audit log (`--audit-log`). It survives restarts of one instance, but another instance, or this instance with a different or deleted audit log, does not see those trades. The cross-instance bound is the grant's on-chain rate limit: `maxExecutionsPerWindow` successful executions per `windowSeconds`, enforced by the vault for every caller. The recommended default is 4 per 6 hours. Read it with `executionsRemaining(grantId)`.
+
+## Packages
+
+| Package | Responsibility |
+| --- | --- |
+| `internal/config` | Chain config JSON, Farmhand parameters, and environment. Secrets are wrapped so they never print. |
+| `internal/params` | Strict loader for `schemas/farmhands/stock-trader.v1`. |
+| `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
+| `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
+| `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
+| `internal/provider` | `Provider` interface, the JEV System One client, and a deterministic mock. |
+| `internal/route` | Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
+| `internal/policy` | Answer, parameters, and chain state to a hold or swap decision. |
+| `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
+| `internal/audit` | Append-only JSONL records with secrets redacted. |
+| `internal/farmhand` | One tick, wiring the packages above. |
+| `cmd/farmhand` | CLI. |
+
+## Usage
+
+```sh
+cd backend
+go build ./cmd/farmhand
+
+# Simulate one tick. Never signs or submits. Without OPERATOR_KEY_FILE, simulates from the grant's operator.
+FARMHAND_MOCK_ANSWER=buy:0.9 ./farmhand --dry-run \
+  --chain-config config/base.json --params path/to/stock-trader.json
+
+# Live loop: signs with the scoped operator key and submits only after validation and simulation pass.
+OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.key \
+  ./farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--chain-config` | Chain config JSON, for example [config/base.json](config/base.json). |
+| `--params` | Stock Trader parameters (`stock-trader.v1`). Examples are in `../schemas/examples/farmhands/stock-trader.v1/valid/`. |
+| `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. It is the only source of that history; see [Trade limits across restarts and instances](#trade-limits-across-restarts-and-instances). |
+| `--interval` | Run a tick every interval. `0`, the default, runs one tick. The minimum is 30s. |
+| `--dry-run` | Simulate only. Never signs or submits. |
+
+The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, and execution bounds. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
+
+`marketHours` defaults to US regular hours (09:30 to 16:00 America/New_York, Monday to Friday). It does not model holidays. When feeds go stale outside market hours, the vault rejects swaps.
+
+## Environment
+
+Copy [.env.example](.env.example) and fill in real values outside the repository. Credentials are read only from these variables or files. They never appear in logs or audit records.
+
+| Variable | Purpose |
+| --- | --- |
+| `FARMHAND_CHAIN_CONFIG`, `FARMHAND_PARAMS`, `FARMHAND_AUDIT_LOG` | File paths. Flags override them. |
+| `RPC_URL` | Optional override for the config `rpcUrl`. Treated as a secret because provider URLs often embed keys. |
+| `OPERATOR_KEY_FILE` | Path to a `0600` file holding the scoped operator's hex private key. Required unless `--dry-run`. |
+| `TYPESAFE_API_KEY` or `TYPESAFE_API_KEY_FILE` | JEV API key. Required when the provider is `jev`. |
+| `TYPESAFE_API_URL` | Default `https://api.typesafe.ai`. |
+| `UNISWAP_API_KEY` or `UNISWAP_API_KEY_FILE` | Optional Trading API key. Without it, only static routes are used. |
+| `FARMHAND_MOCK_ANSWER` | `hold\|buy\|sell:<confidence>` for the `mock` provider. Default `hold:1`. |
+| `FEATURE_AGENT_PROPOSALS` | Reserved. See below. Default `false`. |
+
+Secret files must not be readable by group or others.
+
+### `FEATURE_AGENT_PROPOSALS`
+
+This flag is reserved for the agent-proposed transactions feature described in [design.md](../design.md) under "Agent-proposed transactions (feature-flagged)". In that feature an agent proposes an owner-execution batch for the owner to review and sign. The flag defaults to `false` and has no implementation yet. While the feature does not exist, `farmhand` refuses to start when the flag is `true`. Before the flag can be enabled, the design requires several guardrails:
+
+- Typed proposal schemas.
+- Calldata decoded only against verified ABIs for allowlisted targets.
+- Simulation of every proposal.
+- Proposal expiry and binding to chain, vault, and nonce.
+- Audit records for proposals.
+- Configured alerts.
+
+Farmhands never hold owner keys and never call `ownerExecute`.
+
+## Providers
+
+**JEV.** The client sends `POST {TYPESAFE_API_URL}/v1/systemone` with a single `choice` question named `action`, whose only options are `hold`, `buy`, and `sell`. The request `state` contains:
+
+- the strategy name, version, and owner notes
+- a provider view of the snapshot: symbols, USD prices, balances, market open, and whether a buy or sell is possible
+
+It contains no addresses, grant IDs, or credentials. The client has these safeguards:
+
+- Request timeouts.
+- A 64 KiB response limit.
+- No redirects, so the bearer token only goes to the configured host.
+- HTTPS only. Plain HTTP is allowed only for loopback test servers.
+- Strict decoding: unknown fields are rejected, and the response must contain exactly one `action` answer with a choice inside the criteria and a confidence in [0, 1].
+
+A 429 response surfaces as a `RateLimitError` that carries the `Retry-After` value. Any provider error makes the tick hold.
+
+**Mock.** Returns a fixed answer. Use it for dry runs and tests.
+
+## Uniswap Trading API
+
+The client only calls `POST /v1/quote`, with `type: EXACT_INPUT`, `protocols: [V2, V3, V4]`, and the vault as the swapper. It requires `routing == "CLASSIC"` and converts the quote only when it has a single path of `v3-pool` hops that connects the grant's tokens. The quoted output is recorded as advisory and never used as a minimum. The orchestrator never calls `/swap` and never forwards API calldata. v4 routes, split routes, and UniswapX quotes fall back to the static route. The test fixtures in `internal/route/testdata` follow the documented response shape; they were written for tests, not captured from the live API.
+
+## Audit records
+
+Each line holds:
+
+- strategy and provider versions
+- chain, vault, and operator address
+- snapshot and snapshot hash, including each grant's remaining executions and window reset time
+- provider answer or provider error
+- policy checks and result, including the chosen grant's remaining executions
+- the `decision.v1` JSON
+- simulation result, with `rateLimitedUntil` when the vault reverted with `RateLimited`
+- transaction hash, status, gas, and the parsed `Executed` event
+
+Records are built from typed fields. Policy reasons, check details, and route notes are redacted and length-bounded before they are recorded or logged, since RPC errors can quote the RPC URL. Each line also passes through a redactor seeded with the configured API keys, the RPC URL, and its key-bearing parts (password, query values, long path segments), in both raw and JSON-escaped form. Private keys never enter a record.
+
+## Vault ABI
+
+`internal/vault/abi/FrogVault.abi.json` is generated from the Foundry build:
+
+```sh
+./scripts/gen-vault-abi.sh          # regenerate
+./scripts/gen-vault-abi.sh --check  # fail if out of date
+```
+
+## Checks
+
+```sh
+cd backend
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+The `internal/schemas` tests compile `../schemas/*.schema.json` (JSON Schema 2020-12). They validate every fixture in `../schemas/examples/` and require the Go decoders to agree with the schema on each one.

@@ -1,0 +1,42 @@
+{
+  "requestId": "0c2bb1a4-7e0b-4c51-8d9e-2b7d1c7e6f42",
+  "routing": "CLASSIC",
+  "quote": {
+    "chainId": 8453,
+    "swapper": "0x1000000000000000000000000000000000000001",
+    "tradeType": "EXACT_INPUT",
+    "input": {
+      "amount": "25000000"
+    },
+    "output": {
+      "amount": "13790001",
+      "recipient": "0x1000000000000000000000000000000000000001"
+    },
+    "route": [
+      [
+        {
+          "type": "v4-pool",
+          "address": "0x6b2c0c7be2048daa9b5527982c29f48062b34d58ad3b1d5d7b0a1e3d1d5c1f00",
+          "tokenIn": {
+            "chainId": 8453,
+            "decimals": "6",
+            "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "symbol": "USDC"
+          },
+          "tokenOut": {
+            "chainId": 8453,
+            "decimals": "8",
+            "address": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "symbol": "NVDAc"
+          },
+          "fee": "8388608",
+          "tickSpacing": "10",
+          "hooks": "0x81f989dcB1677ccEa3A4f822aa871c08bD2400C4",
+          "amountIn": "25000000",
+          "amountOut": "13790001"
+        }
+      ]
+    ]
+  },
+  "permitData": null
+}

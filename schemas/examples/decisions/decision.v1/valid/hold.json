@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1",
+  "kind": "hold",
+  "chainId": 8453,
+  "vault": "0x1000000000000000000000000000000000000001",
+  "expiresAt": 1798761660,
+  "reason": "market closed",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  }
+}
