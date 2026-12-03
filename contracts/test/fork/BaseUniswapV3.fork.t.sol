@@ -21,6 +21,7 @@ contract BaseUniswapV3ForkTest is Test {
     address internal constant NVDA_FEED = 0x04689a41629776563E6822F76f2e57D148d28513;
     address internal constant SEQUENCER_FEED = 0xBCF85224fc0756B9Fa45aA7892530B47e10b6433;
     uint24 internal constant POOL_FEE = 3000;
+    address internal constant WETH = 0x4200000000000000000000000000000000000006;
     // Recommended defaults: 100 bps per token, and the feeds' 24h heartbeat plus one hour.
     uint16 internal constant DEFAULT_SPREAD_BPS = 100;
     uint32 internal constant FEED_MAX_AGE = 25 hours;
@@ -122,6 +123,29 @@ contract BaseUniswapV3ForkTest is Test {
         assertEq(IERC20(USDC).balanceOf(address(adapter)), 0);
         assertEq(IERC20(NVDAC).balanceOf(address(adapter)), 0);
         assertEq(vault.getGrant(buyGrant).spent, 50e6);
+    }
+
+    function test_fork_twoHopBuyThroughWethDeliversToVault() public {
+        // USDC -> WETH (0.05%) -> NVDAc (0.3%). Only the endpoints need whitelisting; the vault floor still prices
+        // USDC against NVDAc directly.
+        bytes memory twoHop = abi.encodePacked(USDC, uint24(500), WETH, uint24(3000), NVDAC);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grant(USDC, NVDAC, twoHop, 100e6, 300e6);
+        vm.prank(owner);
+        uint256 twoHopGrant = vault.grant(ps)[0];
+
+        (bool checked, uint256 floor) = vault.priceFloor(twoHopGrant, 50e6);
+        assertTrue(checked);
+        assertGt(floor, 0);
+        vm.prank(operator);
+        uint256 out = vault.execute(twoHopGrant, 50e6, 0, twoHop, block.timestamp);
+
+        assertGe(out, floor);
+        assertEq(IERC20(NVDAC).balanceOf(address(vault)), out);
+        assertEq(IERC20(USDC).balanceOf(address(vault)), 950e6);
+        assertEq(IERC20(WETH).balanceOf(address(vault)), 0);
+        assertEq(IERC20(WETH).balanceOf(address(adapter)), 0);
+        assertEq(IERC20(USDC).allowance(address(adapter), SWAP_ROUTER_02), 0);
     }
 
     function test_fork_sellStockBackToUsdc() public {

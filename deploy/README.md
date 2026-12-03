@@ -139,7 +139,7 @@ SIG='execute(uint256,uint256,uint256,bytes,uint256)'
 # Read-only: the vault reverts for the operator with GrantRevokedError(uint256), selector 0xdd80607d.
 cast call $VAULT "$SIG" $GRANT 50000000 1 $ROUTE $(( $(date +%s) + 600 )) --from $OPERATOR --rpc-url $RPC
 # The grant shows revoked = true and spent = 50000000 from the permitted swap.
-cast call $VAULT 'getGrant(uint256)((address,address,address,address,uint256,uint256,uint256,uint64,bool))' $GRANT --rpc-url $RPC
+cast call $VAULT 'getGrant(uint256)((address,address,address,address,uint256,uint256,uint256,uint64,bool,uint32,uint32,uint64,uint32))' $GRANT --rpc-url $RPC
 
 # Optional: a rejected transaction recorded on chain. The explicit gas limit skips estimation, so the
 # transaction is submitted and reverts (status 0). It costs at least 80% of the gas limit in HBAR.
