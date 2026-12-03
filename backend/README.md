@@ -50,6 +50,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
 | `internal/audit` | Append-only JSONL records with secrets redacted. |
 | `internal/farmhand` | One tick, wiring the packages above. |
+| `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, strict envelope decoding, signature verification (`v` 27 or 28, low `s`), payload byte checks, and authorization coverage. Shared with the indexer. Not yet wired into the tick. |
 | `cmd/farmhand` | CLI. |
 
 ## Usage
@@ -160,9 +161,12 @@ Records are built from typed fields. Policy reasons, check details, and route no
 
 ```sh
 cd backend
-gofmt -l .
-go vet ./...
+gofmt -l . ../schemas/reports/gen
+go vet ./... && go vet ../schemas/reports/gen/main.go
 go test ./...
+go run ../schemas/reports/gen/main.go -check   # report vectors are up to date
 ```
 
 The `internal/schemas` tests compile `../schemas/*.schema.json` (JSON Schema 2020-12). They validate every fixture in `../schemas/examples/` and require the Go decoders to agree with the schema on each one.
+
+The `internal/report` tests reproduce `../schemas/reports/vectors.json` exactly. See [schemas/reports](../schemas/reports/README.md) for regenerating the vectors and cross-checking them with `cast`.
