@@ -8,6 +8,7 @@ import {FrogVault} from "../src/FrogVault.sol";
 import {FrogVaultFactory} from "../src/FrogVaultFactory.sol";
 import {PriceFloor} from "../src/libraries/PriceFloor.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
+import {MockLooseERC20} from "./mocks/MockLooseERC20.sol";
 import {MockAggregator} from "./mocks/MockAggregator.sol";
 import {MockSwapAdapter} from "./mocks/MockSwapAdapter.sol";
 
@@ -507,6 +508,36 @@ contract FrogVaultTest is Test {
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
     }
 
+    function test_execute_rejectsZeroOutputWhenFloorRoundsToZero() public {
+        // One raw USDC unit is worth far less than one raw STOCK unit, so the oracle floor rounds down to zero.
+        assertEq(_floor(1), 0);
+        adapter.setRate(0);
+        adapter.setMode(MockSwapAdapter.Mode.IgnoreMinOut);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.InsufficientOutput.selector, 0, 1));
+        vault.execute(grantId, 1, 0, ROUTE, block.timestamp);
+        assertEq(vault.getGrant(grantId).spent, 0);
+    }
+
+    function test_execute_rejectsVaultBalanceDropAboveAmount() public {
+        // A token that ignores allowances lets the adapter pull more than approved; the vault's own check catches it.
+        MockLooseERC20 loose = new MockLooseERC20("Loose", "LOOSE", 6);
+        loose.mint(address(vault), 1_000e6);
+        FrogVault.TokenSetting[] memory ts = _setting(address(loose), _cfg(address(usdcFeed), 0));
+        FrogVault.GrantParams[] memory ps = _params();
+        ps[0].tokenIn = address(loose);
+        vm.startPrank(owner);
+        vault.setTokens(ts);
+        uint256 looseGrant = vault.grant(ps)[0];
+        vm.stopPrank();
+
+        adapter.setMode(MockSwapAdapter.Mode.PullExtra);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.OverSpent.selector, 100e6 + 1, 100e6));
+        vault.execute(looseGrant, 100e6, 0, ROUTE, block.timestamp);
+        assertEq(loose.balanceOf(address(vault)), 1_000e6);
+    }
+
     function test_execute_rejectsAdapterPullingMoreThanAmount() public {
         adapter.setMode(MockSwapAdapter.Mode.PullExtra);
         vm.prank(operator);
@@ -641,6 +672,7 @@ contract FrogVaultTest is Test {
         vm.prank(operator);
         try vault.execute(grantId, amountIn, 0, ROUTE, block.timestamp) returns (uint256 out) {
             assertGe(out, floor);
+            assertGt(out, 0);
             assertEq(stock.balanceOf(address(vault)), out);
         } catch {
             assertEq(stock.balanceOf(address(vault)), 0);

@@ -342,8 +342,9 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         if (amountOut < minAmountOut) revert InsufficientOutput(amountOut, minAmountOut);
     }
 
-    /// @dev The larger of the operator's minimum and the oracle floor. Without an oracle check, the operator must
-    /// still name a non-zero minimum.
+    /// @dev The larger of the operator's minimum and the oracle floor, and never less than one raw unit, so a floor
+    /// that rounds down to zero on a tiny trade cannot accept an empty fill. Without an oracle check, the operator
+    /// must still name a non-zero minimum.
     function _effectiveMinOut(address tokenIn, address tokenOut, uint256 amountIn, uint256 operatorMin)
         internal
         view
@@ -351,7 +352,8 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     {
         (bool oracleChecked, uint256 floor) = _priceFloor(tokenIn, tokenOut, amountIn);
         if (!oracleChecked && operatorMin == 0) revert MinOutputRequired();
-        return operatorMin > floor ? operatorMin : floor;
+        uint256 minOut = operatorMin > floor ? operatorMin : floor;
+        return minOut == 0 ? 1 : minOut;
     }
 
     function _priceFloor(address tokenIn, address tokenOut, uint256 amountIn)
