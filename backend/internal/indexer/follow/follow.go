@@ -2,10 +2,11 @@
 // the configured factory and the followed events of every vault the factory created, in bounded eth_getLogs ranges,
 // only up to the head minus the configured confirmations.
 //
-// Restart safety comes from the store's cursor. Reorg safety comes from confirmations plus two checks: every log's
-// block hash must match the canonical block at its height when the range is processed, and before each range the
-// stored cursor's hash must still be canonical. A reorg deeper than the confirmations fails the second check and
-// stops the follower with ErrDeepReorg instead of serving facts from an abandoned fork.
+// Restart safety comes from the store's cursor. Reorg safety comes from confirmations plus three checks: every log's
+// block hash must match the canonical block at its height when the range is processed, the range's last block must
+// keep the same hash from before the cursor check until the range is built, and before each range the stored
+// cursor's hash must still be canonical. A reorg deeper than the confirmations fails the cursor check, in the same
+// step or the next one, and stops the follower with ErrDeepReorg instead of serving facts from an abandoned fork.
 package follow
 
 import (
@@ -178,21 +179,25 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	safe := head - f.cfg.Confirmations
+	cur, hasCursor := f.st.Cursor()
 	next := f.cfg.StartBlock
-	if cur, ok := f.st.Cursor(); ok {
-		b, err := f.rpc.BlockByNumber(ctx, cur.Block)
-		if err != nil {
-			return false, err
-		}
-		if b.Hash != cur.Hash {
-			return false, ErrDeepReorg
-		}
+	if hasCursor {
 		next = cur.Block + 1
 	}
 	if next > safe {
-		return false, nil
+		return false, f.checkCursor(ctx, cur, hasCursor)
 	}
 	to := min(safe, next+f.rangeSize-1)
+	// Read the range's last block before the cursor check and the log queries, and require the same hash after them.
+	// Any reorg at or below `to` changes that hash, so one that lands while the range is read, even one that only
+	// replaces blocks without followed logs, cannot be committed. The next step then finds it in the cursor check.
+	anchor, err := f.rpc.BlockByNumber(ctx, to)
+	if err != nil {
+		return false, err
+	}
+	if err := f.checkCursor(ctx, cur, hasCursor); err != nil {
+		return false, err
+	}
 	logs, err := f.fetch(ctx, next, to)
 	if err != nil {
 		// Providers cap ranges and response sizes; retry with a smaller range.
@@ -202,6 +207,9 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	batch, err := f.batch(ctx, next, to, logs)
 	if err != nil {
 		return false, err
+	}
+	if batch.ToHash != anchor.Hash {
+		return false, errInconsistent
 	}
 	now := f.now()
 	persist := len(batch.Logs) > 0 || now.Sub(f.lastPersist) >= f.cfg.PersistEvery
@@ -216,6 +224,21 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	}
 	f.rangeSize = min(f.cfg.MaxBlockRange, 2*f.rangeSize)
 	return to < safe, nil
+}
+
+// checkCursor returns ErrDeepReorg when the stored cursor block is no longer canonical.
+func (f *Follower) checkCursor(ctx context.Context, cur store.Cursor, hasCursor bool) error {
+	if !hasCursor {
+		return nil
+	}
+	b, err := f.rpc.BlockByNumber(ctx, cur.Block)
+	if err != nil {
+		return err
+	}
+	if b.Hash != cur.Hash {
+		return ErrDeepReorg
+	}
+	return nil
 }
 
 func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, error) {

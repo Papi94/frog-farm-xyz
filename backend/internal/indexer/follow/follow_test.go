@@ -25,6 +25,8 @@ type fakeRPC struct {
 	logs     []types.Log
 	failLogs int
 	ranges   [][2]uint64
+	// duringLogs runs once, inside the next eth_getLogs call, with the lock held.
+	duringLogs func()
 }
 
 func newFakeRPC(head uint64) *fakeRPC {
@@ -65,6 +67,10 @@ func (f *fakeRPC) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]types
 	if f.failLogs > 0 {
 		f.failLogs--
 		return nil, errors.New("query returned more than 10000 results")
+	}
+	if hook := f.duringLogs; hook != nil {
+		f.duringLogs = nil
+		hook()
 	}
 	from, to := q.FromBlock.Uint64(), q.ToBlock.Uint64()
 	f.ranges = append(f.ranges, [2]uint64{from, to})
@@ -198,6 +204,39 @@ func TestFollowerStopsOnDeepReorg(t *testing.T) {
 	defer cancel()
 	if err := f.Run(ctx); !errors.Is(err, follow.ErrDeepReorg) {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+// A reorg deeper than the confirmations can land while a range is being read. If it replaces only blocks without
+// followed logs, the logs alone cannot show it, so the follower must still refuse to commit the range and then stop.
+func TestFollowerDetectsDeepReorgDuringARange(t *testing.T) {
+	rpc := newFakeRPC(10)
+	rpc.add(indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, indexertest.VectorVault, indexertest.At{Block: 4}))
+	st := openStore(t, t.TempDir())
+	defer st.Close()
+	f, _ := follow.New(rpc, st, cfg(), nil)
+	drain(t, f)
+	if c, _ := st.Cursor(); c.Block != 8 {
+		t.Fatalf("cursor %+v", c)
+	}
+	rpc.mu.Lock()
+	rpc.head = 14
+	rpc.duringLogs = func() {
+		// Replace blocks 7 and up, below the stored cursor, after the follower checked the cursor.
+		for n := uint64(7); n <= 1000; n++ {
+			rpc.hashes[n] = common.Hash{0xf0, byte(n)}
+		}
+	}
+	rpc.mu.Unlock()
+	var err error
+	for i := 0; i < 3 && !errors.Is(err, follow.ErrDeepReorg); i++ {
+		_, err = f.Step(context.Background())
+		if c, _ := st.Cursor(); c.Block != 8 {
+			t.Fatalf("committed blocks past the cursor after a deep reorg: %+v", c)
+		}
+	}
+	if !errors.Is(err, follow.ErrDeepReorg) {
+		t.Fatalf("deep reorg during a range was not detected: %v", err)
 	}
 }
 

@@ -135,7 +135,7 @@ Limitations: the whole state is held in memory, and the file is never compacted.
 
 ## Follower details
 
-Each step reads the head, checks that the stored cursor's block hash is still canonical, and processes the next range up to `head - confirmations`. First it queries `VaultCreated` from the factory. Then it queries the followed vault events for all known vaults and the vaults created in that range, in chunks of `addressesPerQuery`. A vault's own logs from its creation block are applied after its `VaultCreated`. Every log's block hash must match the node's block at that height, or the range is retried. Transient RPC errors are logged with the RPC URL redacted and retried with backoff.
+Each step reads the head, checks that the stored cursor's block hash is still canonical, and processes the next range up to `head - confirmations`. First it queries `VaultCreated` from the factory. Then it queries the followed vault events for all known vaults and the vaults created in that range, in chunks of `addressesPerQuery`. A vault's own logs from its creation block are applied after its `VaultCreated`. Every log's block hash must match the node's block at that height, and the range's last block must keep the hash it had before the cursor check, or the range is retried. The second rule catches a reorg that lands while the range is read, even one that replaces only blocks without followed logs; the next step's cursor check then stops the follower if the reorg reached a processed block. Transient RPC errors are logged with the RPC URL redacted and retried with backoff.
 
 ## Tests
 
