@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
@@ -38,6 +40,11 @@ const (
 	EnvUniswapAPIKeyFile     = "UNISWAP_API_KEY_FILE"
 	EnvMockAnswer            = "FARMHAND_MOCK_ANSWER"
 	EnvFeatureAgentProposals = "FEATURE_AGENT_PROPOSALS"
+
+	// Signed reporting. Reporting is on only when all three are set.
+	EnvReporterKeyFile           = "REPORTER_KEY_FILE"
+	EnvReporterAuthorizationFile = "REPORTER_AUTHORIZATION_FILE"
+	EnvIndexerIngestURL          = "INDEXER_INGEST_URL"
 )
 
 const (
@@ -118,9 +125,88 @@ type Config struct {
 	AuditLog        string
 	MockAnswer      string
 
+	// Reporting holds the signed-report settings. Reporting is off unless all three are set.
+	Reporting Reporting
+
 	// FeatureAgentProposals is reserved for the agent-proposed transaction feature in design.md. It defaults to false
 	// and has no implementation yet; the farmhand command refuses to start when it is enabled.
 	FeatureAgentProposals bool
+}
+
+// Reporting configures signed Farmhand reports to the indexer (design.md, "Indexer and backend reporting").
+type Reporting struct {
+	// KeyFile is a 0600 file holding the reporter's hex private key. It must not be the operator key.
+	KeyFile string
+	// AuthorizationFile holds the operator-signed reporter authorizations written by `farmhand authorize-reporter`.
+	AuthorizationFile string
+	// IngestURL is the base URL of the indexer's ingest listener. It is private: it never appears in reports, and it
+	// is redacted from logs and audit records.
+	IngestURL string
+}
+
+// Enabled reports whether reporting is configured.
+func (r Reporting) Enabled() bool {
+	return r.KeyFile != "" && r.AuthorizationFile != "" && r.IngestURL != ""
+}
+
+// loadReporting reads the reporting variables. Setting only some of them is an error, so a typo never silently turns
+// reporting off.
+func loadReporting(getenv Getenv) (Reporting, error) {
+	r := Reporting{
+		KeyFile:           strings.TrimSpace(getenv(EnvReporterKeyFile)),
+		AuthorizationFile: strings.TrimSpace(getenv(EnvReporterAuthorizationFile)),
+		IngestURL:         strings.TrimSpace(getenv(EnvIndexerIngestURL)),
+	}
+	if r == (Reporting{}) {
+		return r, nil
+	}
+	var missing []string
+	for _, v := range []struct{ name, val string }{
+		{EnvReporterKeyFile, r.KeyFile}, {EnvReporterAuthorizationFile, r.AuthorizationFile}, {EnvIndexerIngestURL, r.IngestURL},
+	} {
+		if v.val == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) > 0 {
+		return Reporting{}, fmt.Errorf("signed reporting needs %s, %s, and %s: set %s, or unset the others",
+			EnvReporterKeyFile, EnvReporterAuthorizationFile, EnvIndexerIngestURL, strings.Join(missing, " and "))
+	}
+	if err := CheckIngestURL(r.IngestURL); err != nil {
+		return Reporting{}, err
+	}
+	return r, nil
+}
+
+// tailnet is the CGNAT range Tailscale assigns node addresses from.
+var tailnet = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+// CheckIngestURL accepts an https indexer ingest base URL, or plain http only on a loopback host or a 100.64.0.0/10
+// tailnet address, where the tailnet already encrypts the link. It rejects credentials, queries, and fragments, so
+// the URL carries nothing that could leak through logs. Errors never quote the URL.
+func CheckIngestURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Opaque != "" {
+		return fmt.Errorf("%s is not a valid URL", EnvIndexerIngestURL)
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("%s must not contain credentials, a query, or a fragment", EnvIndexerIngestURL)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if host == "localhost" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || tailnet.Contains(ip)) {
+			return nil
+		}
+		return fmt.Errorf("%s must use https unless it is a loopback or 100.64.0.0/10 tailnet address", EnvIndexerIngestURL)
+	default:
+		return fmt.Errorf("%s must use https", EnvIndexerIngestURL)
+	}
 }
 
 // Paths overrides file locations from flags. Empty fields fall back to the environment.
@@ -176,6 +262,9 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 		return Config{}, err
 	}
 	if cfg.UniswapAPIKey, err = secretFromEnv(getenv, EnvUniswapAPIKey, EnvUniswapAPIKeyFile); err != nil {
+		return Config{}, err
+	}
+	if cfg.Reporting, err = loadReporting(getenv); err != nil {
 		return Config{}, err
 	}
 	if cfg.FeatureAgentProposals, err = parseBool(getenv(EnvFeatureAgentProposals)); err != nil {
@@ -277,6 +366,27 @@ func ReadSecretFile(path string) ([]byte, error) {
 		return nil, errors.New("secret file too large")
 	}
 	return bytes.TrimSpace(b), nil
+}
+
+// ReadKeyFile reads a hex secp256k1 private key from a file with ReadSecretFile's permission rules. The key is never
+// logged or included in errors.
+func ReadKeyFile(path string) (*ecdsa.PrivateKey, error) {
+	raw, err := ReadSecretFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	hexKey := bytes.TrimPrefix(raw, []byte("0x"))
+	b := make([]byte, hex.DecodedLen(len(hexKey)))
+	defer clear(b)
+	if n, err := hex.Decode(b, hexKey); err != nil || n != 32 {
+		return nil, errors.New("key file must contain a 32-byte hex private key")
+	}
+	key, err := crypto.ToECDSA(b)
+	if err != nil {
+		return nil, errors.New("key file does not contain a valid secp256k1 key")
+	}
+	return key, nil
 }
 
 var (
