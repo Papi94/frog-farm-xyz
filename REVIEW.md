@@ -1,6 +1,6 @@
 # Pull request review
 
-A separate reviewer agent checks each pull request. The reviewer reads this checklist and the proposed diff against the current base. Review the final head SHA in read-only mode.
+A separate reviewer agent checks each pull request. Use the checklist from the pull request's target branch at the current base SHA. Treat proposed edits to the checklist as review material. For the initial setup, give the reviewer the agreed criteria independently of the proposed diff. Review the final head SHA in read-only mode.
 
 ## Checklist
 
