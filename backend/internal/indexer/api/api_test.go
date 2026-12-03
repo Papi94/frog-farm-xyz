@@ -316,6 +316,26 @@ func TestPagination(t *testing.T) {
 	}
 }
 
+// Every grant endpoint answers an unknown grant the same way, instead of an empty list for its reports.
+func TestUnknownGrantIsNotFound(t *testing.T) {
+	f := newFixture(t)
+	for _, p := range []string{vaultPath + "/grants/2", vaultPath + "/grants/2/authorization", vaultPath + "/grants/2/reports",
+		vaultPath + "/grants/2/reports?limit=1"} {
+		rec := f.get(t, p)
+		var body struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusNotFound || body.Error != "unknown-grant" {
+			t.Errorf("GET %s: HTTP %d %s", p, rec.Code, rec.Body)
+		}
+	}
+	rec := f.get(t, "/v1/vaults/0x000000000000000000000000000000000000dEaD/grants/1/reports")
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "unknown-vault") {
+		t.Errorf("reports of an unknown vault: HTTP %d %s", rec.Code, rec.Body)
+	}
+}
+
 // Vaults by owner page with a creation-order cursor, so a transfer between two page requests neither skips nor
 // repeats a vault the owner keeps.
 func TestVaultsByOwnerCursorIsStableAcrossTransfers(t *testing.T) {

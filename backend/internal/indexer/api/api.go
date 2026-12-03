@@ -250,6 +250,11 @@ func (h *Handler) reports(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "unknown-vault")
 		return
 	}
+	// The same answer as the single-grant endpoint, so a client can tell an unknown grant from one without reports.
+	if _, found := h.st.Grant(v, id); !found {
+		fail(w, http.StatusNotFound, "unknown-grant")
+		return
+	}
 	items, total := h.st.Reports(v, id, p)
 	ok(w, page(items, total, p))
 }

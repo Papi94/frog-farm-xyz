@@ -115,7 +115,7 @@ Vaults by owner is the exception, because a transfer removes a vault from one ow
 | `/v1/vaults/{vault}` | One vault: owner, creator, and creation block, time, and transaction. |
 | `/v1/vaults/{vault}/tokens` | The latest `TokenSet` for each token. |
 | `/v1/vaults/{vault}/grants` | Grants with their limits, routes, and rate limit. Each includes `spent` (the sum of `Executed` `amountIn`), execution count, revocation block, time, and transaction, and `currentAuthorization` (the stored highest-nonce authorization in the `authorization-request.v1` shape, possibly a revocation). |
-| `/v1/vaults/{vault}/grants/{grantId}` | One grant. |
+| `/v1/vaults/{vault}/grants/{grantId}` | One grant. This and the grant's `authorization` and `reports` endpoints answer `404` with `unknown-grant` until the follower has indexed the grant's `GrantCreated`, and with `unknown-vault` for a vault the factory did not create. |
 | `/v1/vaults/{vault}/grants/{grantId}/authorization` | The grant's current authorization with the operator's signature. |
 | `/v1/vaults/{vault}/grants/{grantId}/reports` | Accepted reports in sequence order. Each follows [report-record.v1](../../../schemas/reports/envelopes/report-record.v1.schema.json): the signed message, the reporter signature, the exact payload bytes as base64, the full authorization message and operator signature it was accepted under, and the indexer's `receivedAt`. |
 | `/v1/vaults/{vault}/executions` | `Executed` events in chain order, optionally filtered with `?grantId=`. Each includes `contextReports`: the sequences of `execution-context` reports that name the event's transaction and match its vault, grant, and operator. The UI shows such a report only next to that event. |
