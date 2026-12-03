@@ -1,0 +1,27 @@
+# pnpm settings for the web app (pnpm 10.34, pinned in package.json `packageManager`).
+# apps/web is a single project; this file only carries settings. pnpm 10 reads minimumReleaseAge,
+# trustPolicy, blockExoticSubdeps and strictDepBuilds from here, not from package.json `pnpm`.
+
+# No dependency runs install scripts. Every package that ships one is listed here as not allowed,
+# and strictDepBuilds fails the install when a new package with a build script appears, so it
+# has to be reviewed and listed here first.
+allowBuilds:
+  bufferutil: false
+  esbuild: false
+  fsevents: false
+  keccak: false
+  utf-8-validate: false
+strictDepBuilds: true
+
+# Resolve only versions published at least 7 days ago (in minutes). Frozen installs use the lockfile as is.
+minimumReleaseAge: 10080
+
+# Fail when a version has weaker publish evidence (provenance, trusted publisher) than an earlier version.
+trustPolicy: no-downgrade
+
+# Transitive dependencies must come from the registry, not git or tarball URLs.
+blockExoticSubdeps: true
+
+overrides:
+  # Vite 7 and 8 need Node ^20.19 or >=22.12.
+  vite: ^6.4.6

@@ -5,13 +5,28 @@ Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v2, viem an
 ## Requirements
 
 - Node.js 20.9 or later (tested with 20.13.1)
-- pnpm 10
+- pnpm 10.34.9, pinned with its sha512 in `package.json` `packageManager`
+
+### Getting pnpm
+
+Older pnpm releases have known advisories, including bypasses of install-script blocking, and ignore the settings in [`pnpm-workspace.yaml`](pnpm-workspace.yaml). pnpm 10 also switches to the `packageManager` version on its own. Use one of:
+
+```sh
+corepack enable pnpm         # Node's corepack downloads 10.34.9 and checks its sha512 against packageManager
+npx -y pnpm@10.34.9 install --frozen-lockfile   # or run that exact version without installing it
+```
+
+`pnpm --version` inside `apps/web` should print 10.34.9.
+
+### Dependency policy
+
+[`pnpm-workspace.yaml`](pnpm-workspace.yaml) holds the install policy: no dependency runs install scripts (`allowBuilds` lists each one as not allowed, and `strictDepBuilds` fails on a new one until it is reviewed), new versions resolve only after 7 days (`minimumReleaseAge`), a version with weaker publish evidence than earlier ones is refused (`trustPolicy: no-downgrade`), and transitive git or tarball dependencies are blocked (`blockExoticSubdeps`). Install with `--frozen-lockfile` unless you are changing dependencies, and review lockfile diffs.
 
 ## Commands
 
 ```sh
 cd apps/web
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env.local   # fill in deployed addresses
 pnpm dev                     # http://localhost:3000
 pnpm lint                    # ESLint, zero warnings allowed
