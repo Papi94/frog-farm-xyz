@@ -9,7 +9,7 @@ import { useRevoke } from "@/components/ownerActions";
 import { EmptyState, FieldPlaque, Kv, Notice, PageHeading, Status } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { GrantView, VaultState } from "@/lib/chainReads";
-import { formatUtc, shortAddress } from "@/lib/format";
+import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
 import { errorMessage, useGrantLookup } from "@/lib/hooks";
 import { grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
@@ -84,7 +84,7 @@ function Revoke({ scope, state }: { scope: VaultScope; state: VaultState }) {
                       </strong>{" "}
                       <Status {...grantStatusInfo(g, state.nowSeconds)} />
                       <small className="mono">
-                        operator {shortAddress(g.operator)} · {g.maxExecutionsPerWindow} per {g.windowSeconds / 3600}h · expires {formatUtc(g.expiry)}
+                        operator {shortAddress(g.operator)} · {g.maxExecutionsPerWindow} per {formatDuration(g.windowSeconds)} · expires {formatUtc(g.expiry)}
                       </small>
                     </span>
                   </label>
