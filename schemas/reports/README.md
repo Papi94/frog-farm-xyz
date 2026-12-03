@@ -1,0 +1,103 @@
+# Signed Farmhand reports
+
+This directory is the shared specification for signed Farmhand reports. The backend reporter signs against it, the indexer verifies at ingest, and the browser verifies what the indexer serves. The rules and their rationale are in [design.md](../../design.md), under "Indexer and backend reporting". `backend/internal/report` is the Go implementation.
+
+| File | Contents |
+| --- | --- |
+| [eip712.json](eip712.json) | EIP-712 domains, types in field order, type strings, kinds, and the signature and JSON value encodings. |
+| [payloads/decision.v1.schema.json](payloads/decision.v1.schema.json) | Payload for kind `decision`: a swap decision that passed policy, with its simulation outcome. |
+| [payloads/hold.v1.schema.json](payloads/hold.v1.schema.json) | Payload for kind `hold`: a reason code, an optional restricted summary, and the policy checks. |
+| [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the decision's sequence, and advisory amounts. |
+| [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
+| [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
+| [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization in the same shape. |
+| [envelopes/authorization-response.v1.schema.json](envelopes/authorization-response.v1.schema.json) | Its response. |
+| [envelopes/report-record.v1.schema.json](envelopes/report-record.v1.schema.json) | One report as the read API serves it, with the full authorization and operator signature that covered it. |
+| [vectors.json](vectors.json) | Deterministic test vectors. |
+| [gen/main.go](gen/main.go) | The vector generator. |
+| [cast-check.sh](cast-check.sh) | Independent cross-check of the vectors with Foundry's `cast`. |
+
+Fixtures for every schema are in [../examples/reports](../examples/reports). `backend/internal/schemas` validates them and checks that the Go decoder rejects the same malformed requests.
+
+## Encoding summary
+
+- Both domains are `EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)`. `verifyingContract` is the vault, and `chainId` is the chain the verifier indexes.
+- `ReporterAuthorization(address vault,uint256 grantId,address operator,address reporter,uint64 nonce,uint64 expiresAt)` uses the domain "Frog Farm Reporter Authorization", version "1".
+- `FarmhandReport(address vault,uint256 grantId,address operator,address reporter,uint64 sequence,uint64 issuedAt,string kind,bytes32 payloadHash)` uses the domain "Frog Farm Report", version "1".
+- `kind` is an EIP-712 `string`: `decision`, `hold`, or `execution-context`. EIP-712 hashes it as `keccak256(bytes(kind))`.
+- `payloadHash` is `keccak256` of the exact payload bytes. Requests carry them as standard padded base64 (`payloadBase64`), and decoders reject non-canonical padding. A payload is 2 to 8192 bytes of UTF-8 holding one JSON object, without a byte order mark or repeated member names. Whitespace is allowed and hashed as sent; the `report-hold` vector is pretty-printed for that reason.
+- In JSON, `grantId`, `nonce`, `expiresAt`, `sequence`, and `issuedAt` are decimal strings, so JavaScript never rounds them. `chainId` is a JSON integer. Addresses are all lowercase or EIP-55 checksummed.
+- A signature is 65 bytes, `r || s || v`, as lowercase hex. `v` must be 27 or 28 and `s` at most n/2. Common libraries, including the EVM `ecrecover`, also accept `v` 0 or 1 and high `s`. Verifiers must check both before recovering; the `report-v-zero` and `report-high-s` vectors cover this.
+- A revocation is a `ReporterAuthorization` with the zero-address `reporter`. Its `expiresAt` is ignored and signers set it to 0.
+
+## Verification and error codes
+
+The ingest response schemas list the codes. `backend/internal/report` returns the signature and format codes, and the indexer adds the chain-dependent ones.
+
+| Code | Meaning |
+| --- | --- |
+| `malformed` | The body does not match the envelope: unknown, missing, repeated, or differently cased members, or a bad value format. |
+| `bad-signature` | The signature has `v` other than 27 or 28, a high or out-of-range `s` or `r`, or does not recover. |
+| `signer-mismatch` | The signature recovers to an address other than the operator (authorization) or the reporter (report). A wrong chain, vault, grant, kind, or field always ends here. |
+| `payload-hash-mismatch` | `keccak256(payload)` differs from `payloadHash`. |
+| `payload-invalid`, `payload-too-large` | The payload breaks the byte rules or the kind's schema, or exceeds 8192 bytes. |
+| `reporter-not-authorized` | The stored highest-nonce authorization is a revocation or names another reporter, or none is stored. |
+| `authorization-expired` | The report's `issuedAt` is after the authorization's `expiresAt`, or a new non-revocation authorization has already expired. |
+| `stale-nonce` | An authorization's nonce is not above the stored highest nonce. |
+| `unsupported-chain`, `unknown-vault`, `operator-mismatch`, `grant-revoked`, `clock-skew`, `sequence-not-increasing` | Chain and ordering checks from design.md. |
+| `rate-limited`, `unavailable` | Retry later, after `retryAfterSeconds` when given. |
+
+## Test vectors
+
+`vectors.json` uses chain 8453 and the fixed vault `0x5FbDB2315678afecb367f032d93F642f64180aa3`. The keys are anvil's public development accounts from anvil's published test mnemonic:
+
+| Role | anvil index | Address |
+| --- | --- | --- |
+| operator | 1 | `0x70997970C51812dc3A010C7d01b50e0d17dc79C8` |
+| reporter | 2 | `0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC` |
+
+These keys are public and protect nothing. Never fund them on a live network.
+
+The file holds the type hashes and domain separators, then:
+
+- `authorizations`: an authorization (nonce 1) and a revocation (nonce 2, zero-address reporter);
+- `reports`: one report for each kind, with sequences 1 to 3;
+- `negative`: requests that must be rejected with `expectedError`. They cover a wrong chain, grant, kind, or vault, an altered payload, a report signed by the operator, an authorization signed by the reporter, high-s and `v` 0 signatures, a report issued after the authorization expired, and a report checked against a revocation. All negative requests are schema-valid, so a schema check alone never catches them.
+
+Each vector includes the typed data in `eth_signTypedData_v4` form, the struct hash, the digest, the signature (`r`, `s`, `v`, and hex), and the full ingest request. Report vectors also hold the payload text, its base64 form, and `payloadHash`. Negative vectors that fail at signature recovery list the digest a verifier rebuilds and the address that plain `ecrecover` returns.
+
+### Regenerate
+
+The generator does not use `backend/internal/report`. It reads the types from `eip712.json` and hashes through go-ethereum's `signer/core/apitypes`. Run it from `backend/`, whose `go.mod` provides go-ethereum:
+
+```sh
+cd backend
+go run ../schemas/reports/gen/main.go          # rewrite ../schemas/reports/vectors.json
+go run ../schemas/reports/gen/main.go -check   # fail if vectors.json is out of date
+go vet ../schemas/reports/gen/main.go
+```
+
+`go test ./internal/report/` then reproduces every hash, signature, and request in the file byte for byte, and checks each negative vector's error code.
+
+### Cross-check with cast
+
+`cast-check.sh` recomputes the vectors with Foundry's `cast` and `jq`, independently of Go. It checks the type hashes, domain separators, struct hashes, and digests with `cast keccak` and `cast abi-encode`. It recomputes each payload hash from the base64-decoded bytes. It re-signs every typed-data vector with `cast wallet sign --data` and anvil's test mnemonic, and checks each negative digest and its recovered address with `cast wallet verify --no-hash`.
+
+```sh
+CAST=/path/to/foundry/cast schemas/reports/cast-check.sh   # from the repository root; prints "all cast checks passed"
+```
+
+To check one vector by hand:
+
+```sh
+cast wallet sign --data "$(jq -c '.reports[0].typedData' schemas/reports/vectors.json)" \
+  --mnemonic 'test test test test test test test test test test test junk' --mnemonic-index 2
+jq -r '.reports[0].signature.hex' schemas/reports/vectors.json   # the two lines must match
+```
+
+## Browser verifier notes
+
+- Hash `uint64` and `uint256` fields as `bigint`, parsed from the decimal strings.
+- Decode `payloadBase64` to a `Uint8Array` and hash those bytes. Do not hash a re-serialized object or a JavaScript string.
+- Check `v` and low `s` before recovering, as above.
+- Reproduce `vectors.json` in the verifier's own tests.

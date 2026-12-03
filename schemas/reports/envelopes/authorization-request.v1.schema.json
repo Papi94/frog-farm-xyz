@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:envelopes:authorization-request:v1",
+  "title": "Reporter authorization ingest request, version 1",
+  "description": "Body of POST /v1/ingest/authorizations. The authorization object is the ReporterAuthorization EIP-712 message in JSON form, signed by the operator. A zero-address reporter revokes the current reporter; its expiresAt is ignored and signers set it to \"0\". The read API serves the same object for each grant's current authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "chainId",
+    "authorization",
+    "signature"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "authorization": {
+      "$ref": "#/$defs/authorization"
+    },
+    "signature": {
+      "$ref": "#/$defs/signature"
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "nonZeroAddress": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "not": {
+        "pattern": "^0x0{40}$"
+      }
+    },
+    "grantId": {
+      "description": "uint256 decimal string, at least 1.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "uint64": {
+      "description": "uint64 decimal string. Decoders also reject values above 18446744073709551615.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "positiveUint64": {
+      "description": "uint64 decimal string, at least 1. Decoders also reject values above 18446744073709551615.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "signature": {
+      "description": "65-byte r || s || v as lowercase hex. Verifiers reject v other than 27 or 28 and high-s values with bad-signature.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{130}$"
+    },
+    "authorization": {
+      "description": "ReporterAuthorization message.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vault",
+        "grantId",
+        "operator",
+        "reporter",
+        "nonce",
+        "expiresAt"
+      ],
+      "properties": {
+        "vault": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "operator": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "reporter": {
+          "$ref": "#/$defs/address"
+        },
+        "nonce": {
+          "$ref": "#/$defs/positiveUint64"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/uint64"
+        }
+      }
+    }
+  }
+}

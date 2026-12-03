@@ -1,0 +1,78 @@
+{
+  "specVersion": "1",
+  "description": "EIP-712 domains and types for Frog Farm reporter authorizations and Farmhand reports. Field order is significant: encodeType and encodeData follow the arrays below exactly. See schemas/reports/README.md and the 'Report authenticity' section of design.md.",
+  "domains": {
+    "ReporterAuthorization": {
+      "name": "Frog Farm Reporter Authorization",
+      "version": "1",
+      "chainId": "The chain ID of the vault's chain. Verifiers take it from the chain they index, never from the signer.",
+      "verifyingContract": "The vault address."
+    },
+    "FarmhandReport": {
+      "name": "Frog Farm Report",
+      "version": "1",
+      "chainId": "The chain ID of the vault's chain. Verifiers take it from the chain they index, never from the signer.",
+      "verifyingContract": "The vault address."
+    }
+  },
+  "types": {
+    "EIP712Domain": [
+      { "name": "name", "type": "string" },
+      { "name": "version", "type": "string" },
+      { "name": "chainId", "type": "uint256" },
+      { "name": "verifyingContract", "type": "address" }
+    ],
+    "ReporterAuthorization": [
+      { "name": "vault", "type": "address" },
+      { "name": "grantId", "type": "uint256" },
+      { "name": "operator", "type": "address" },
+      { "name": "reporter", "type": "address" },
+      { "name": "nonce", "type": "uint64" },
+      { "name": "expiresAt", "type": "uint64" }
+    ],
+    "FarmhandReport": [
+      { "name": "vault", "type": "address" },
+      { "name": "grantId", "type": "uint256" },
+      { "name": "operator", "type": "address" },
+      { "name": "reporter", "type": "address" },
+      { "name": "sequence", "type": "uint64" },
+      { "name": "issuedAt", "type": "uint64" },
+      { "name": "kind", "type": "string" },
+      { "name": "payloadHash", "type": "bytes32" }
+    ]
+  },
+  "typeStrings": {
+    "EIP712Domain": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+    "ReporterAuthorization": "ReporterAuthorization(address vault,uint256 grantId,address operator,address reporter,uint64 nonce,uint64 expiresAt)",
+    "FarmhandReport": "FarmhandReport(address vault,uint256 grantId,address operator,address reporter,uint64 sequence,uint64 issuedAt,string kind,bytes32 payloadHash)"
+  },
+  "fields": {
+    "vault": "The vault address. It must equal the domain's verifyingContract.",
+    "grantId": "The vault grant ID, at least 1.",
+    "operator": "The grant's operator. getGrant(grantId).operator must equal it on-chain.",
+    "reporter": "The reporter key's address. In a ReporterAuthorization the zero address revokes the current reporter. A FarmhandReport never has the zero address.",
+    "nonce": "Authorization counter per chain, vault, grant, and operator, at least 1. The indexer stores only the highest nonce.",
+    "expiresAt": "Unix seconds. A report is covered only when its issuedAt is not after this value. A revocation ignores it; signers set it to 0.",
+    "sequence": "Report counter per chain, vault, grant, and operator, at least 1. It strictly increases across all kinds.",
+    "issuedAt": "Unix seconds when the reporter signed the report.",
+    "kind": "One of the strings in 'kinds'. EIP-712 encodes a string as keccak256 of its UTF-8 bytes.",
+    "payloadHash": "keccak256 of the exact payload bytes carried in the request."
+  },
+  "kinds": {
+    "decision": "payloads/decision.v1.schema.json",
+    "hold": "payloads/hold.v1.schema.json",
+    "execution-context": "payloads/execution-context.v1.schema.json"
+  },
+  "signature": {
+    "encoding": "65 bytes r || s || v as 0x-prefixed lowercase hex.",
+    "v": "27 or 28. Verifiers reject 0, 1, and any other value.",
+    "s": "At most secp256k1n / 2 (low s, EIP-2). Verifiers reject a high-s signature even though ecrecover would accept it.",
+    "digest": "keccak256(0x1901 || domainSeparator || hashStruct(message)), signed directly without the EIP-191 personal-message prefix."
+  },
+  "jsonValues": {
+    "address": "0x followed by 40 hex digits, either all lowercase or EIP-55 checksummed. Verifiers compare the 20-byte values.",
+    "uint": "grantId, nonce, expiresAt, sequence, and issuedAt are decimal strings without sign or leading zeros, so JavaScript never rounds them. uint64 fields must not exceed 18446744073709551615.",
+    "bytes32": "0x followed by 64 lowercase hex digits.",
+    "chainId": "A JSON integer from 1 to 4294967295."
+  }
+}

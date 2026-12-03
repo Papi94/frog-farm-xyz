@@ -1,0 +1,831 @@
+{
+  "description": "Deterministic EIP-712 vectors for Frog Farm reporter authorizations and Farmhand reports. Keys are anvil's public development accounts; never use them on a live network. Regenerate with 'cd backend && go run ../schemas/reports/gen/main.go'. Cross-check with schemas/reports/cast-check.sh.",
+  "generator": "schemas/reports/gen/main.go (go-ethereum signer/core/apitypes)",
+  "chainId": 8453,
+  "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "accounts": [
+    {
+      "role": "operator",
+      "anvilIndex": 1,
+      "address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+    },
+    {
+      "role": "reporter",
+      "anvilIndex": 2,
+      "address": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+    }
+  ],
+  "typeHashes": {
+    "EIP712Domain": "0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f",
+    "FarmhandReport": "0x7a181f05975d6453e5a2c00318a15e2d6a284aea1c1b403565251c76a3004a2c",
+    "ReporterAuthorization": "0x0029adedc939a0f6fdbb0d083bbae4591c85cc5bcaf7fa034231341e08eab68e"
+  },
+  "domainSeparators": {
+    "FarmhandReport": "0xc15abe42064eac0717cb9de6cc09552d781c4424b33afb785bb49490652f1a29",
+    "ReporterAuthorization": "0x165a45024793671f5b00df5f8c0533a34cc4cdf784e3a2feea7c67486364fb7b"
+  },
+  "authorizations": [
+    {
+      "name": "authorize-reporter",
+      "description": "The operator authorizes the reporter for grant 1 with nonce 1 until 2027-01-31T00:00:00Z.",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "ReporterAuthorization": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64"
+            }
+          ]
+        },
+        "primaryType": "ReporterAuthorization",
+        "domain": {
+          "name": "Frog Farm Reporter Authorization",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        }
+      },
+      "structHash": "0xb3052a30b8e0a871e6cd6759fb04c17b6304263ad2b8997d1dc864baa6c90f35",
+      "digest": "0x70a1c3d7e1cc27e3006a1dc1864467cd945d1a0ff1082dd357fa786311d377b7",
+      "signer": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "signature": {
+        "r": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b3832",
+        "s": "0x5ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a5",
+        "v": 28,
+        "hex": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      }
+    },
+    {
+      "name": "revoke-reporter",
+      "description": "The operator revokes reporting for grant 1 with nonce 2 and the zero-address reporter. expiresAt is ignored and set to 0.",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "ReporterAuthorization": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "nonce",
+              "type": "uint64"
+            },
+            {
+              "name": "expiresAt",
+              "type": "uint64"
+            }
+          ]
+        },
+        "primaryType": "ReporterAuthorization",
+        "domain": {
+          "name": "Frog Farm Reporter Authorization",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x0000000000000000000000000000000000000000",
+          "nonce": "2",
+          "expiresAt": "0"
+        }
+      },
+      "structHash": "0x295dd2b6fb95341170de42bf2b3e4423175835dbbfa98e76ab8540e3ea31b664",
+      "digest": "0x60510a40e17609a4c321883190dd65fb8d4ee2ec197b3e8fc46216bb69c0dc15",
+      "signer": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "signature": {
+        "r": "0xc6600831a6c97cb0ab5fbf8da4aa87c227f45393e83ab39804acb684fbdd6805",
+        "s": "0x5e6f8e1e68a6141b1c7ba17cc65125f6faa34f6da9dc9cae584be325bf1d87ab",
+        "v": 28,
+        "hex": "0xc6600831a6c97cb0ab5fbf8da4aa87c227f45393e83ab39804acb684fbdd68055e6f8e1e68a6141b1c7ba17cc65125f6faa34f6da9dc9cae584be325bf1d87ab1c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x0000000000000000000000000000000000000000",
+          "nonce": "2",
+          "expiresAt": "0"
+        },
+        "signature": "0xc6600831a6c97cb0ab5fbf8da4aa87c227f45393e83ab39804acb684fbdd68055e6f8e1e68a6141b1c7ba17cc65125f6faa34f6da9dc9cae584be325bf1d87ab1c"
+      }
+    }
+  ],
+  "reports": [
+    {
+      "name": "report-decision",
+      "description": "A decision report, sequence 1.",
+      "payload": "{\"schemaVersion\":\"1\",\"strategy\":{\"name\":\"stock-trader\",\"version\":\"1.0.0\"},\"provider\":{\"name\":\"jev\",\"model\":\"jev-1.14.0\",\"answer\":{\"choice\":\"buy\",\"confidence\":0.82}},\"assetIn\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"assetOut\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"amountIn\":\"25000000\",\"minAmountOut\":\"13512345\",\"routeHash\":\"0x4a29a25ebc74f875f8856c43ab1f7cf6f022c7fea822b95e11a632e373ff3817\",\"routeSource\":\"static\",\"deadline\":1798761720,\"expiresAt\":1798761660,\"checks\":[{\"name\":\"snapshot-binding\",\"ok\":true},{\"name\":\"market-hours\",\"ok\":true},{\"name\":\"min-confidence\",\"ok\":true},{\"name\":\"grant-operator\",\"ok\":true},{\"name\":\"rate-limit\",\"ok\":true},{\"name\":\"route-allowed\",\"ok\":true},{\"name\":\"oracle-floor\",\"ok\":true}],\"simulation\":{\"ok\":true,\"amountOut\":\"13650000\"},\"dryRun\":false}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9",
+      "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        }
+      },
+      "structHash": "0x900cef2faffe9a48d287e4a6e0929c600ec97b20294a8347ed93a3c538a5c47a",
+      "digest": "0xfa234fe586c054dc7b9522e591bb085aac0f3531b7fc2b696465f2beb4ef0491",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed2",
+        "s": "0x63db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f0",
+        "v": 28,
+        "hex": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      }
+    },
+    {
+      "name": "report-execution-context",
+      "description": "An execution-context report for the decision's transaction, sequence 2.",
+      "payload": "{\"schemaVersion\":\"1\",\"txHash\":\"0x779ba7f465f9194c3ae3a010033aad5ebcc75440c050a63ec8fdfeb06cbd7c12\",\"decisionSequence\":\"1\",\"simulatedAmountOut\":\"13650000\",\"note\":\"submitted after a passing simulation\"}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4Nzc5YmE3ZjQ2NWY5MTk0YzNhZTNhMDEwMDMzYWFkNWViY2M3NTQ0MGMwNTBhNjNlYzhmZGZlYjA2Y2JkN2MxMiIsImRlY2lzaW9uU2VxdWVuY2UiOiIxIiwic2ltdWxhdGVkQW1vdW50T3V0IjoiMTM2NTAwMDAiLCJub3RlIjoic3VibWl0dGVkIGFmdGVyIGEgcGFzc2luZyBzaW11bGF0aW9uIn0=",
+      "payloadHash": "0x8d3ab3b8d75eda40d6e1eb228610196f008647703db4a87be8c5ebac168df98d",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "2",
+          "issuedAt": "1798761630",
+          "kind": "execution-context",
+          "payloadHash": "0x8d3ab3b8d75eda40d6e1eb228610196f008647703db4a87be8c5ebac168df98d"
+        }
+      },
+      "structHash": "0x1141ecc4ff5bd8473871ff958dd35a57505d9df15469f4f67a0d3e6e603fe657",
+      "digest": "0x9878734eb269610a2d486e97e29db5821ccf191c884ed454077e54fb31724795",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x139f76fa678960f38fcdcd8fbcc7839e0d4520b6aa58de1ad89427fc6f7cccf3",
+        "s": "0x509925b33ee5275bb811b8d054bbeab8b81ea95c6a3367423f4b6c66befda628",
+        "v": 28,
+        "hex": "0x139f76fa678960f38fcdcd8fbcc7839e0d4520b6aa58de1ad89427fc6f7cccf3509925b33ee5275bb811b8d054bbeab8b81ea95c6a3367423f4b6c66befda6281c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "2",
+          "issuedAt": "1798761630",
+          "kind": "execution-context",
+          "payloadHash": "0x8d3ab3b8d75eda40d6e1eb228610196f008647703db4a87be8c5ebac168df98d"
+        },
+        "signature": "0x139f76fa678960f38fcdcd8fbcc7839e0d4520b6aa58de1ad89427fc6f7cccf3509925b33ee5275bb811b8d054bbeab8b81ea95c6a3367423f4b6c66befda6281c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4Nzc5YmE3ZjQ2NWY5MTk0YzNhZTNhMDEwMDMzYWFkNWViY2M3NTQ0MGMwNTBhNjNlYzhmZGZlYjA2Y2JkN2MxMiIsImRlY2lzaW9uU2VxdWVuY2UiOiIxIiwic2ltdWxhdGVkQW1vdW50T3V0IjoiMTM2NTAwMDAiLCJub3RlIjoic3VibWl0dGVkIGFmdGVyIGEgcGFzc2luZyBzaW11bGF0aW9uIn0="
+      }
+    },
+    {
+      "name": "report-hold",
+      "description": "A hold report, sequence 3. The payload is pretty-printed and ends with a newline; its hash covers those bytes.",
+      "payload": "{\n  \"schemaVersion\": \"1\",\n  \"strategy\": {\"name\": \"stock-trader\", \"version\": \"1.0.0\"},\n  \"reasonCode\": \"market-hours\",\n  \"summary\": \"market closed (outside the configured session)\",\n  \"checks\": [{\"name\": \"snapshot-binding\", \"ok\": true}, {\"name\": \"market-hours\", \"ok\": false}]\n}\n",
+      "payloadBase64": "ewogICJzY2hlbWFWZXJzaW9uIjogIjEiLAogICJzdHJhdGVneSI6IHsibmFtZSI6ICJzdG9jay10cmFkZXIiLCAidmVyc2lvbiI6ICIxLjAuMCJ9LAogICJyZWFzb25Db2RlIjogIm1hcmtldC1ob3VycyIsCiAgInN1bW1hcnkiOiAibWFya2V0IGNsb3NlZCAob3V0c2lkZSB0aGUgY29uZmlndXJlZCBzZXNzaW9uKSIsCiAgImNoZWNrcyI6IFt7Im5hbWUiOiAic25hcHNob3QtYmluZGluZyIsICJvayI6IHRydWV9LCB7Im5hbWUiOiAibWFya2V0LWhvdXJzIiwgIm9rIjogZmFsc2V9XQp9Cg==",
+      "payloadHash": "0xed45038b8113b3e2fc598c665e2bd89e8897fbcda81b3fb940c4ad912c6ee211",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "3",
+          "issuedAt": "1798761900",
+          "kind": "hold",
+          "payloadHash": "0xed45038b8113b3e2fc598c665e2bd89e8897fbcda81b3fb940c4ad912c6ee211"
+        }
+      },
+      "structHash": "0x02a6f53188e0c879bc44d10d436b3fa285c1f391748725fc0179e82379013930",
+      "digest": "0x8d17aacff17b5a2c69d2a5ed826d5a3aefed32c62a073ef02d2b1d9f29c21ebd",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x7d90c31de8f4a791f4ef40c42295238740b32036fc4491c90fb8f57dc293cc43",
+        "s": "0x66555ba92cea03b16d51b58e28db13ca3e3e8ec0bcfd425ae18c3280ba2e73c8",
+        "v": 28,
+        "hex": "0x7d90c31de8f4a791f4ef40c42295238740b32036fc4491c90fb8f57dc293cc4366555ba92cea03b16d51b58e28db13ca3e3e8ec0bcfd425ae18c3280ba2e73c81c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "3",
+          "issuedAt": "1798761900",
+          "kind": "hold",
+          "payloadHash": "0xed45038b8113b3e2fc598c665e2bd89e8897fbcda81b3fb940c4ad912c6ee211"
+        },
+        "signature": "0x7d90c31de8f4a791f4ef40c42295238740b32036fc4491c90fb8f57dc293cc4366555ba92cea03b16d51b58e28db13ca3e3e8ec0bcfd425ae18c3280ba2e73c81c",
+        "payloadBase64": "ewogICJzY2hlbWFWZXJzaW9uIjogIjEiLAogICJzdHJhdGVneSI6IHsibmFtZSI6ICJzdG9jay10cmFkZXIiLCAidmVyc2lvbiI6ICIxLjAuMCJ9LAogICJyZWFzb25Db2RlIjogIm1hcmtldC1ob3VycyIsCiAgInN1bW1hcnkiOiAibWFya2V0IGNsb3NlZCAob3V0c2lkZSB0aGUgY29uZmlndXJlZCBzZXNzaW9uKSIsCiAgImNoZWNrcyI6IFt7Im5hbWUiOiAic25hcHNob3QtYmluZGluZyIsICJvayI6IHRydWV9LCB7Im5hbWUiOiAibWFya2V0LWhvdXJzIiwgIm9rIjogZmFsc2V9XQp9Cg=="
+      }
+    }
+  ],
+  "negative": [
+    {
+      "name": "report-wrong-chain",
+      "description": "The decision report submitted for chain 84532. The rebuilt domain differs, so the signature recovers another address.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 84532,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "digest": "0x98c1bb9db0d57e76607b4aade2fc0071b5ffa4876ebe8ce927ef7b2ae3286d43",
+      "recovered": "0xC9843059aF728BCa6e01Ac1D671cd17a3A32eF8b",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "report-wrong-grant",
+      "description": "The decision report with grantId changed to 2.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "2",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "digest": "0x0d48131c97cb818b1945d6f159156aa91a5e7d4af437f62bf1418449e56886ba",
+      "recovered": "0xE529eFa50eC6fce2833273Cb8AC42345F1c24358",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "report-wrong-kind",
+      "description": "The decision report relabelled as a hold.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "hold",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "digest": "0x898ec34679dff475f6e0fb805222c6488a2d2c3ecfea73d0e1cb7fa2d5187bde",
+      "recovered": "0x7963CF54A8348cAad2Af23990d58BB1D28bd65Bd",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "report-altered-payload",
+      "description": "The decision report with one payload byte changed (confidence 0.82 to 0.92). The signature is valid, but keccak256 of the payload no longer equals payloadHash.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjkyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "expectedError": "payload-hash-mismatch"
+    },
+    {
+      "name": "report-signed-by-operator",
+      "description": "The decision report signed with the operator key instead of the reporter key.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0x47d557f8388ed3550b623c6b550060c6c76f4c58015216a40cc61d5ece89a09b38c039b0804dd0193803245a3b29397c3daec5a09eaad065a59a198c01fea84d1c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "digest": "0xfa234fe586c054dc7b9522e591bb085aac0f3531b7fc2b696465f2beb4ef0491",
+      "recovered": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "report-high-s",
+      "description": "The decision report's signature in its high-s form (s' = n - s, v flipped). Plain ecrecover still returns the reporter, but verifiers must reject it.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed29c249e93d5de479300df4e722adb46e04c9476c7e0ce1a3681ab5d6eebf05b511b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "digest": "0xfa234fe586c054dc7b9522e591bb085aac0f3531b7fc2b696465f2beb4ef0491",
+      "recovered": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "expectedError": "bad-signature"
+    },
+    {
+      "name": "report-v-zero",
+      "description": "The decision report's signature with v encoded as 0 or 1 instead of 27 or 28.",
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f001",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "expectedError": "bad-signature"
+    },
+    {
+      "name": "authorization-wrong-chain",
+      "description": "The authorization submitted for chain 84532.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 84532,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      },
+      "digest": "0x7329e9c4409ac8255f0d19ae7e94445224729e4060033d3ace48e8c2d4e2567a",
+      "recovered": "0x0788FeE03737d55e7f7f46791232b9cA01427a30",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "authorization-wrong-grant",
+      "description": "The grant 1 authorization rebuilt for a grant 2 report. It never verifies for another grant.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "2",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      },
+      "digest": "0x019c53ab726f5d12c7ef1154667a1d9a01a7a21381320153093d46dfd71b05dd",
+      "recovered": "0x6E2feb29902BaEB1608e761EA41E11E469009935",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "authorization-wrong-vault",
+      "description": "The authorization message with another vault. The domain's verifyingContract follows the message's vault.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x1000000000000000000000000000000000000001",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      },
+      "digest": "0x409f72752a8a2f66c6f2ca4c9679f213f70a2b7908cd5d18e7076e31494ead29",
+      "recovered": "0xe29aA045bDd183617b1374beb664205cB66D1e6C",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "authorization-signed-by-reporter",
+      "description": "The authorization signed by the reporter instead of the operator.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0x79e6d55a8ec1100ed430645deac1cfdab155da78407f0e2a921cc0373b605bd0394fb769b58d31d198f645a1f64c4c63404678ebe02a201255af3e879e1551281b"
+      },
+      "digest": "0x70a1c3d7e1cc27e3006a1dc1864467cd945d1a0ff1082dd357fa786311d377b7",
+      "recovered": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "expectedError": "signer-mismatch"
+    },
+    {
+      "name": "report-after-authorization-expiry",
+      "description": "A validly signed report whose issuedAt is one second after the authorization's expiresAt.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "nonce": "1",
+          "expiresAt": "1801353600"
+        },
+        "signature": "0xce7a3d746433e1f267bcc9eac0ffb60d9151a9a3641d5598e4479df34a9b38325ffbad1d0a944965b0a890737fbc7ac2eb07eb8d7082770354813832d5b4d5a51c"
+      },
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "4",
+          "issuedAt": "1801353601",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0x547e93079e2f6f47bd4b6a725742fa37e6d8c61d7ac7cf28344c511c4b44219c55ee145dca65af1eb926e2ba18e3a517a09a33ae5d56e26e26822886c87920361c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "expectedError": "authorization-expired"
+    },
+    {
+      "name": "report-after-revocation",
+      "description": "The decision report checked against the highest-nonce authorization, which is the revocation. The zero address never authorizes a reporter.",
+      "authorizationRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "authorization": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x0000000000000000000000000000000000000000",
+          "nonce": "2",
+          "expiresAt": "0"
+        },
+        "signature": "0xc6600831a6c97cb0ab5fbf8da4aa87c227f45393e83ab39804acb684fbdd68055e6f8e1e68a6141b1c7ba17cc65125f6faa34f6da9dc9cae584be325bf1d87ab1c"
+      },
+      "reportRequest": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "1",
+          "issuedAt": "1798761600",
+          "kind": "decision",
+          "payloadHash": "0x02f2775975d7c3a05db0121dd2ec56ab91850639ed430d85895a7f875d6b01d6"
+        },
+        "signature": "0xa109213adbbf0e586ab666fc999e910b61299dee8a42c5eb2bd55622f3660ed263db616c2a21b86cff20b18dd524b91e6e1a661ece7a86053e27011de445e5f01c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJzdG9jay10cmFkZXIiLCJ2ZXJzaW9uIjoiMS4wLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImpldiIsIm1vZGVsIjoiamV2LTEuMTQuMCIsImFuc3dlciI6eyJjaG9pY2UiOiJidXkiLCJjb25maWRlbmNlIjowLjgyfX0sImFzc2V0SW4iOiIweDgzMzU4OWZDRDZlRGI2RTA4ZjRjN0MzMkQ0ZjcxYjU0YmRBMDI5MTMiLCJhc3NldE91dCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImFtb3VudEluIjoiMjUwMDAwMDAiLCJtaW5BbW91bnRPdXQiOiIxMzUxMjM0NSIsInJvdXRlSGFzaCI6IjB4NGEyOWEyNWViYzc0Zjg3NWY4ODU2YzQzYWIxZjdjZjZmMDIyYzdmZWE4MjJiOTVlMTFhNjMyZTM3M2ZmMzgxNyIsInJvdXRlU291cmNlIjoic3RhdGljIiwiZGVhZGxpbmUiOjE3OTg3NjE3MjAsImV4cGlyZXNBdCI6MTc5ODc2MTY2MCwiY2hlY2tzIjpbeyJuYW1lIjoic25hcHNob3QtYmluZGluZyIsIm9rIjp0cnVlfSx7Im5hbWUiOiJtYXJrZXQtaG91cnMiLCJvayI6dHJ1ZX0seyJuYW1lIjoibWluLWNvbmZpZGVuY2UiLCJvayI6dHJ1ZX0seyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJyb3V0ZS1hbGxvd2VkIiwib2siOnRydWV9LHsibmFtZSI6Im9yYWNsZS1mbG9vciIsIm9rIjp0cnVlfV0sInNpbXVsYXRpb24iOnsib2siOnRydWUsImFtb3VudE91dCI6IjEzNjUwMDAwIn0sImRyeVJ1biI6ZmFsc2V9"
+      },
+      "expectedError": "reporter-not-authorized"
+    }
+  ]
+}
