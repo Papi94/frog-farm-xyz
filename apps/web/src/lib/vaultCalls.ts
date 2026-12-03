@@ -35,7 +35,20 @@ export interface GrantParamsInput {
   maxAmountPerTrade: bigint;
   totalBudget: bigint;
   expiry: bigint;
+  /** Successful executions allowed per window (FrogVault rejects zero). */
+  maxExecutionsPerWindow: number;
+  /** Fixed window length in seconds (FrogVault rejects zero). */
+  windowSeconds: number;
   routeHashes: Hex[];
+}
+
+/** Recommended rate limit (design.md): 4 executions per 6-hour window. */
+export const DEFAULT_MAX_EXECUTIONS_PER_WINDOW = 4;
+export const DEFAULT_WINDOW_SECONDS = 6 * 60 * 60;
+
+/** True when a rate limit allows more executions per second than the recommended 4 per 6 hours. */
+export function exceedsDefaultRate(maxExecutionsPerWindow: number, windowSeconds: number): boolean {
+  return maxExecutionsPerWindow * DEFAULT_WINDOW_SECONDS > DEFAULT_MAX_EXECUTIONS_PER_WINDOW * windowSeconds;
 }
 
 export type SetupFunctionName = "setAdapter" | "setTokens" | "grant";
@@ -105,6 +118,12 @@ export function validateGrant(p: GrantParamsInput, ctx: GrantValidationContext):
   if (p.maxAmountPerTrade > p.totalBudget) errors.push("Per-trade cap cannot exceed the total budget.");
   if (p.expiry > MAX_UINT64) errors.push("Expiry exceeds uint64.");
   if (p.expiry <= ctx.nowSeconds) errors.push("Expiry must be in the future.");
+  if (!Number.isInteger(p.maxExecutionsPerWindow) || p.maxExecutionsPerWindow < 1 || p.maxExecutionsPerWindow > MAX_UINT32) {
+    errors.push("Max executions per window must be a whole number from 1 to 4294967295.");
+  }
+  if (!Number.isInteger(p.windowSeconds) || p.windowSeconds < 1 || p.windowSeconds > MAX_UINT32) {
+    errors.push("Rate-limit window must be a whole number of seconds from 1 to 4294967295.");
+  }
   if (p.routeHashes.length === 0) errors.push("At least one route is required.");
   for (const h of p.routeHashes) {
     if (!isHex(h) || size(h) !== 32) errors.push(`Route hash ${h} is not 32 bytes.`);

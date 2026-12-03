@@ -106,11 +106,155 @@ describe("describeRevert", () => {
 
     const stale = encodeErrorResult({ abi: frogVaultAbi, errorName: "StalePrice", args: [USDC] });
     const wrapped = new BaseError("call failed", { cause: new RawContractError({ data: stale }) });
-    expect(describeRevert(wrapped)).toBe(`StalePrice(${USDC})`);
+    expect(describeRevert(wrapped)).toBe(
+      `StalePrice(${USDC}) [FrogVault]: the Chainlink feed is older than the token's max feed age`,
+    );
 
     const rpc = new RpcRequestError({ body: {}, url: "http://localhost", error: { code: 3, message: "execution reverted", data: "0xd6bda275" } });
-    expect(describeRevert(new BaseError("call failed", { cause: rpc }))).toBe("FailedCall()");
+    expect(describeRevert(new BaseError("call failed", { cause: rpc }))).toBe("FailedCall() [FrogVault]");
 
     expect(describeRevert(new Error("plain"))).toBe("plain");
+  });
+
+  it("decodes RateLimited with the window reset time", async () => {
+    const { encodeErrorResult } = await import("viem");
+    const { frogVaultAbi } = await import("@/abi");
+    const { decodeRevert, formatRevert } = await import("./revert");
+    const data = encodeErrorResult({ abi: frogVaultAbi, errorName: "RateLimited", args: [1_767_225_600n] });
+    expect(data.slice(0, 10)).toBe("0xf015865e"); // cast sig "RateLimited(uint256)"
+    const decoded = decodeRevert(data);
+    expect(decoded?.args).toEqual([1_767_225_600n]);
+    expect(formatRevert(decoded!)).toBe(
+      "RateLimited(1767225600) [FrogVault]: rate limit reached; the window resets at 2026-01-01T00:00:00Z",
+    );
+  });
+
+  it("decodes adapter errors and lists every contract that declares a shared error", async () => {
+    const { encodeErrorResult } = await import("viem");
+    const { oracleSwapAdapterErrorsAbi, uniswapV3AdapterAbi, uniswapV4AdapterAbi } = await import("@/abi");
+    const { decodeRevert, formatRevert } = await import("./revert");
+    const text = (data: `0x${string}`) => formatRevert(decodeRevert(data)!);
+
+    expect(text(encodeErrorResult({ abi: uniswapV3AdapterAbi, errorName: "PathTokenMismatch" }))).toBe(
+      "PathTokenMismatch() [UniswapV3Adapter]",
+    );
+    expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "UnexpectedInputDelta", args: [-5n] }))).toBe(
+      "UnexpectedInputDelta(-5) [UniswapV4Adapter]",
+    );
+    expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "InvalidRoute" }))).toBe(
+      "InvalidRoute() [UniswapV4Adapter or OracleSwapAdapter]",
+    );
+    expect(text(encodeErrorResult({ abi: oracleSwapAdapterErrorsAbi, errorName: "InsufficientInventory", args: [1n, 2n] }))).toBe(
+      "InsufficientInventory(1, 2) [OracleSwapAdapter]: the demo adapter has too little inventory of the output token",
+    );
+    expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "InsufficientOutput", args: [1n, 2n] }))).toBe(
+      "InsufficientOutput(1, 2) [FrogVault or UniswapV4Adapter or OracleSwapAdapter]: the swap returned less than the enforced minimum output",
+    );
+    expect(decodeRevert("0xdeadbeef")).toBeUndefined();
+  });
+
+  it("keeps the hand-listed OracleSwapAdapter errors in sync with cast sig", async () => {
+    const { toFunctionSelector, toFunctionSignature } = await import("viem");
+    const { oracleSwapAdapterErrorsAbi } = await import("@/abi");
+    // Selectors from `cast sig` for the errors in OracleSwapAdapter.sol (feat/deploy-tooling).
+    const selector = (e: (typeof oracleSwapAdapterErrorsAbi)[number]) =>
+      toFunctionSelector(toFunctionSignature({ ...e, type: "function", outputs: [], stateMutability: "nonpayable" }));
+    expect(oracleSwapAdapterErrorsAbi.map(selector)).toEqual([
+      "0xd92e233d", // ZeroAddress()
+      "0x1f2a2005", // ZeroAmount()
+      "0x201b580a", // SameToken()
+      "0x368bf3cc", // SpreadTooHigh(uint16)
+      "0x28aabff4", // InvalidMaxStaleness()
+      "0x0dcaf86b", // FeedNotSet(address)
+      "0x84e505d2", // InvalidRoute()
+      "0xff884eb1", // RecipientNotCaller()
+      "0x2c19b8b8", // InsufficientOutput(uint256,uint256)
+      "0x5d9cb4d0", // InsufficientInventory(uint256,uint256)
+    ]);
+  });
+});
+
+describe("vault origin", () => {
+  const FACTORY: Address = "0x9999999999999999999999999999999999999999";
+  const LOOKALIKE: Address = "0x5555555555555555555555555555555555555555";
+
+  async function check(opts: { code?: `0x${string}`; logs?: { address: Address; vault: Address }[]; factory?: Address }) {
+    const { baseConfig } = await import("@/config/chains");
+    const { verifyVaultOrigin } = await import("./chainReads");
+    const requests: { fromBlock: bigint; toBlock: bigint; vault?: string }[] = [];
+    const client = {
+      getCode: async () => opts.code ?? "0x6080",
+      getBlockNumber: async () => 25_000n,
+      getLogs: async (args: { fromBlock: bigint; toBlock: bigint; args: { vault: string } }) => {
+        requests.push({ fromBlock: args.fromBlock, toBlock: args.toBlock, vault: args.args.vault });
+        if (args.fromBlock !== 10_000n) return [];
+        return (opts.logs ?? []).map((l) => ({
+          address: l.address,
+          args: { owner: OTHER, vault: l.vault },
+          blockNumber: 10_005n,
+          transactionHash: "0xabc",
+        }));
+      },
+    };
+    const config = { ...baseConfig, factory: opts.factory, factoryDeployBlock: 10_000n, logChunkBlocks: 10_000n };
+    const origin = await verifyVaultOrigin(client as never, config, VAULT);
+    return { origin, requests };
+  }
+
+  it("verifies a vault named by the configured factory's VaultCreated event, scanning from the deploy block", async () => {
+    const { origin, requests } = await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: VAULT }] });
+    expect(origin).toEqual({ status: "verified", factory: FACTORY, createdFor: OTHER, blockNumber: 10_005n, transactionHash: "0xabc" });
+    expect(requests).toEqual([
+      { fromBlock: 10_000n, toBlock: 19_999n, vault: VAULT },
+      { fromBlock: 20_000n, toBlock: 25_000n, vault: VAULT },
+    ]);
+  });
+
+  it("refuses look-alike contracts, other emitters, empty addresses, and a missing factory", async () => {
+    expect((await check({ factory: FACTORY, logs: [] })).origin).toMatchObject({ status: "unverified", reason: expect.stringMatching(/look-alike/) });
+    // A VaultCreated log from any other contract does not count.
+    expect((await check({ factory: FACTORY, logs: [{ address: LOOKALIKE, vault: VAULT }] })).origin.status).toBe("unverified");
+    expect((await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: LOOKALIKE }] })).origin.status).toBe("unverified");
+    expect((await check({ factory: FACTORY, code: "0x" })).origin).toMatchObject({ reason: "There is no contract at this address." });
+    expect((await check({ factory: undefined })).origin).toMatchObject({ status: "unverified", reason: expect.stringMatching(/No FrogVaultFactory/) });
+  });
+});
+
+describe("USD estimates", () => {
+  it("applies token and feed decimals", async () => {
+    const { usdEstimate } = await import("./chainReads");
+    expect(usdEstimate(1_250_000_000n, 6, 99_990_000n, 8)).toBe(1249.875);
+    expect(usdEstimate(150_000_000n, 8, 18_000_000_000n, 8)).toBe(270);
+    expect(usdEstimate(1n, 6, 0n, 8)).toBeUndefined();
+  });
+});
+
+describe("display amounts", () => {
+  it("groups the integer part without rounding", async () => {
+    const { amountText, groupedUnits } = await import("./tokens");
+    expect(groupedUnits(12_000_000_000n, 6)).toBe("12,000");
+    expect(groupedUnits(1_234_567_890_123n, 8)).toBe("12,345.67890123");
+    expect(amountText(5n, { symbol: "X" })).toBe("5 (raw) X");
+  });
+
+  it("parses grant ids for revocation by id", async () => {
+    const { parseGrantId } = await import("./policy");
+    expect(parseGrantId("#7", 10n)).toEqual({ id: 7n });
+    expect(parseGrantId("0", 10n).error).toMatch(/start at 1/);
+    expect(parseGrantId("10", 10n).error).toMatch(/1–9/);
+    expect(parseGrantId("1.5", 10n).error).toMatch(/grant id/);
+  });
+});
+
+describe("field status and the demo farm", () => {
+  it("labels the four demo fields like FrogVault.execute would", async () => {
+    const { DEMO_FIELDS, demoVaultState } = await import("@/demo/fixture");
+    const { fieldStatus } = await import("./fieldStatus");
+    expect(DEMO_FIELDS.map((f) => fieldStatus(demoVaultState(f.address)!))).toEqual(["active", "active", "revoked", "expired"]);
+    const clover = demoVaultState(DEMO_FIELDS[0].address)!;
+    expect(fieldStatus({ ...clover, adapters: clover.adapters.map((a) => ({ ...a, enabled: false })) })).toBe("paused");
+    expect(fieldStatus({ ...clover, grants: [] })).toBe("unassigned");
+    // The demo window that opened at 08:42 UTC has one execution and resets at 14:42 UTC.
+    expect(clover.grants.find((g) => g.id === 1n)).toMatchObject({ remaining: 3n, windowResetsAt: 1_796_395_320n, maxExecutionsPerWindow: 4 });
   });
 });

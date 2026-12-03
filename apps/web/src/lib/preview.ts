@@ -3,10 +3,13 @@ import { frogVaultAbi } from "@/abi";
 import { DEFAULT_SPREAD_BPS } from "@/config/chains";
 import { formatBps, formatDuration, formatRawAmount, formatRelative, formatTimestamp } from "./format";
 import { defaultFarmhandEligibility } from "./policy";
-import { formatV3Path } from "./route";
+import { formatRoute } from "./route";
 import {
+  DEFAULT_MAX_EXECUTIONS_PER_WINDOW,
+  DEFAULT_WINDOW_SECONDS,
   buildSetupCalls,
   encodeMulticall,
+  exceedsDefaultRate,
   type FloorResult,
   type SetupFunctionName,
   type SetupInput,
@@ -209,18 +212,33 @@ export function buildSetupPreview(input: SetupInput, ctx: PreviewContext): Setup
             label: "expiry",
             value: `${formatTimestamp(g.expiry)}, ${formatRelative(g.expiry, ctx.nowSeconds)}`,
           },
+          { label: "maxExecutionsPerWindow", value: String(g.maxExecutionsPerWindow) },
+          { label: "windowSeconds", value: `${g.windowSeconds} s (${formatDuration(g.windowSeconds)})` },
         ];
         g.routeHashes.forEach((h, j) => {
           const path = ctx.routesByHash.get(h.toLowerCase());
           let route = "route bytes not known to this UI";
           if (path) {
             try {
-              route = `${formatV3Path(path, (t) => symbolOf(ctx, t))} = ${path}`;
+              route = `${formatRoute(path, (t) => symbolOf(ctx, t))} = ${path}`;
             } catch {
               route = `undecodable route ${path}`;
             }
           }
           fields.push({ label: `routeHashes[${j}]`, value: `${h} (${route})` });
+        });
+
+        const idText = ctx.firstGrantId === undefined ? "<new grant id>" : (ctx.firstGrantId + BigInt(i)).toString();
+        const window = formatDuration(g.windowSeconds);
+        fields.push({
+          label: "rate limit (GrantRateLimitSet)",
+          value:
+            `emits GrantRateLimitSet(${idText}, ${g.maxExecutionsPerWindow}, ${g.windowSeconds}): at most ` +
+            `${g.maxExecutionsPerWindow} successful executions per ${window} window, up to ` +
+            `${g.maxExecutionsPerWindow * 2} around a window boundary; reverted executions do not count`,
+          warning: exceedsDefaultRate(g.maxExecutionsPerWindow, g.windowSeconds)
+            ? `Above the recommended ${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} executions per ${formatDuration(DEFAULT_WINDOW_SECONDS)}.`
+            : undefined,
         });
 
         const floor = ctx.floors?.[i];

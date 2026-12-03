@@ -8,11 +8,16 @@ export const rawEnv = {
   baseFactory: process.env.NEXT_PUBLIC_BASE_FACTORY_ADDRESS,
   baseFactoryDeployBlock: process.env.NEXT_PUBLIC_BASE_FACTORY_DEPLOY_BLOCK,
   baseUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRESS,
+  baseUniswapV4Adapter: process.env.NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS,
   hederaTestnetRpcUrl: process.env.NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL,
   hederaTestnetFactory: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_ADDRESS,
   hederaTestnetFactoryDeployBlock: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK,
   hederaTestnetSwapAdapter: process.env.NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS,
+  hederaTestnetTusdc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TUSDC_ADDRESS,
+  hederaTestnetTwbtc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS,
   featureAgentProposals: process.env.NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS,
+  demoMode: process.env.NEXT_PUBLIC_DEMO_MODE,
+  showDesignRoutes: process.env.NEXT_PUBLIC_SHOW_DESIGN_ROUTES,
 } as const;
 
 /** Problems found while reading public configuration, shown in the UI instead of failing silently. */

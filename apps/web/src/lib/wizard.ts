@@ -5,9 +5,17 @@ import {
   type ChainConfig,
   type TokenInfo,
 } from "@/config/chains";
-import { buildStockTraderGrants, type BuiltGrant } from "@/farmhands/stockTrader";
+import { buildStockTraderGrants, type BuiltGrant, type StockTraderRoute } from "@/farmhands/stockTrader";
 import { parseAmount } from "./format";
-import { validateSetup, type SetupInput, type TokenSettingInput } from "./vaultCalls";
+import type { RouteEncoding } from "./route";
+import {
+  DEFAULT_MAX_EXECUTIONS_PER_WINDOW,
+  DEFAULT_WINDOW_SECONDS,
+  exceedsDefaultRate,
+  validateSetup,
+  type SetupInput,
+  type TokenSettingInput,
+} from "./vaultCalls";
 
 /** One token in the whitelist step. Text fields hold exactly what the owner typed. */
 export interface WizardTokenRow {
@@ -24,20 +32,77 @@ export interface WizardTokenRow {
   note?: string;
 }
 
+/** Rate-limit window presets in the grant step. "custom" takes a number of hours. */
+export const WINDOW_PRESETS = [
+  { id: "1h", label: "1 hour", seconds: 3_600 },
+  { id: "6h", label: "6 hours", seconds: DEFAULT_WINDOW_SECONDS },
+  { id: "24h", label: "24 hours", seconds: 86_400 },
+] as const;
+
+export type WindowChoice = (typeof WINDOW_PRESETS)[number]["id"] | "custom";
+
 export interface WizardSide {
   enabled: boolean;
   perTrade: string;
   budget: string;
+  /** "Max executions" per window, as typed. */
+  maxExecutions: string;
+  window: WindowChoice;
+  /** Used only when `window` is "custom". */
+  customWindowHours: string;
 }
 
 export interface WizardGrantForm {
   operator: string;
   stableToken: string;
   stockToken: string;
+  /** Route format of the selected adapter. Follows the adapter when it is in the chain config. */
+  routeEncoding: RouteEncoding;
+  /** Uniswap v3 pool fee, for v3 path routes. */
   fee: number;
+  /** Index into the chain's configured v4 pools, for PoolKey routes. */
+  v4Pool: number;
   expiryDays: string;
   buy: WizardSide;
   sell: WizardSide;
+}
+
+export function defaultSide(perTrade: string, budget: string): WizardSide {
+  return {
+    enabled: true,
+    perTrade,
+    budget,
+    maxExecutions: String(DEFAULT_MAX_EXECUTIONS_PER_WINDOW),
+    window: "6h",
+    customWindowHours: "12",
+  };
+}
+
+const MAX_UINT32 = 0xffff_ffff;
+
+/** Parses a side's rate limit. Returns errors instead of guessing. */
+export function parseRateLimit(
+  side: Pick<WizardSide, "maxExecutions" | "window" | "customWindowHours">,
+): { maxExecutionsPerWindow?: number; windowSeconds?: number; errors: string[] } {
+  const errors: string[] = [];
+  const text = side.maxExecutions.trim();
+  const max = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isInteger(max) || max < 1 || max > MAX_UINT32) errors.push("max executions must be a whole number of at least 1.");
+  let windowSeconds: number | undefined;
+  if (side.window === "custom") {
+    const hoursText = side.customWindowHours.trim();
+    const hours = /^\d+(\.\d+)?$/.test(hoursText) ? Number(hoursText) : Number.NaN;
+    const seconds = Math.round(hours * 3600);
+    if (!Number.isFinite(hours) || seconds < 1 || seconds > MAX_UINT32) {
+      errors.push("custom window must be a positive number of hours (at most about 136 years).");
+    } else {
+      windowSeconds = seconds;
+    }
+  } else {
+    windowSeconds = WINDOW_PRESETS.find((w) => w.id === side.window)?.seconds;
+    if (windowSeconds === undefined) errors.push("choose a rate-limit window.");
+  }
+  return { maxExecutionsPerWindow: errors.length === 0 ? max : undefined, windowSeconds, errors };
 }
 
 export interface WizardForm {
@@ -64,19 +129,31 @@ export function tokenRowFrom(token: TokenInfo, include: boolean): WizardTokenRow
 export function initialWizardForm(config: ChainConfig): WizardForm {
   const st = config.stockTrader;
   const defaults = new Set([st?.stableToken.toLowerCase(), st?.stockToken.toLowerCase()]);
+  const adapter = config.adapters[0];
   return {
-    adapter: config.adapters[0]?.address ?? "",
+    adapter: adapter?.address ?? "",
     tokens: config.tokens.map((t) => tokenRowFrom(t, defaults.has(t.address.toLowerCase()))),
     grant: {
       operator: "",
       stableToken: st?.stableToken ?? "",
       stockToken: st?.stockToken ?? "",
+      routeEncoding: adapter?.routeEncoding ?? "uniswap-v3-path",
       fee: st?.v3Fee ?? 3000,
+      v4Pool: 0,
       expiryDays: "30",
-      buy: { enabled: true, perTrade: "100", budget: "500" },
-      sell: { enabled: true, perTrade: "1", budget: "5" },
+      buy: defaultSide("100", "500"),
+      sell: defaultSide("1", "5"),
     },
   };
+}
+
+/** The route the grant step builds, or an error when the chosen encoding has no matching configuration. */
+export function wizardRoute(form: WizardGrantForm, config?: ChainConfig): StockTraderRoute | { error: string } {
+  if (form.routeEncoding === "uniswap-v3-path") return { encoding: "uniswap-v3-path", fee: form.fee };
+  if (form.routeEncoding === "token-pair") return { encoding: "token-pair" };
+  const pool = config?.uniswapV4?.pools[form.v4Pool];
+  if (!pool) return { error: "Route: choose a configured Uniswap v4 pool." };
+  return { encoding: "uniswap-v4-poolkey", key: pool.key };
 }
 
 export interface WizardBuild {
@@ -96,6 +173,7 @@ export function buildWizardSetup(
   form: WizardForm,
   ctx: {
     nowSeconds: bigint;
+    config?: ChainConfig;
     owner?: Address;
     vault?: Address;
     existingAllowedTokens?: ReadonlySet<string>;
@@ -161,16 +239,26 @@ export function buildWizardSetup(
   if (!g.buy.enabled && !g.sell.enabled) warnings.push("No grants selected: the batch only sets the adapter and tokens.");
 
   const side = (name: "Buy" | "Sell", s: WizardSide, decimals: number | undefined) => {
-    if (!s.enabled) return { enabled: false, maxAmountPerTrade: 0n, totalBudget: 0n };
+    const off = { enabled: false, maxAmountPerTrade: 0n, totalBudget: 0n, maxExecutionsPerWindow: 0, windowSeconds: 0 };
+    if (!s.enabled) return off;
+    const rate = parseRateLimit(s);
+    for (const e of rate.errors) errors.push(`${name}: ${e}`);
+    const maxExecutionsPerWindow = rate.maxExecutionsPerWindow ?? 0;
+    const windowSeconds = rate.windowSeconds ?? 0;
+    if (rate.errors.length === 0 && exceedsDefaultRate(maxExecutionsPerWindow, windowSeconds)) {
+      warnings.push(
+        `${name}: rate limit is above the recommended ${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} executions per ${DEFAULT_WINDOW_SECONDS / 3600} hours.`,
+      );
+    }
     if (decimals === undefined) {
       errors.push(`${name}: input token decimals are unknown.`);
-      return { enabled: true, maxAmountPerTrade: 0n, totalBudget: 0n };
+      return { ...off, enabled: true, maxExecutionsPerWindow, windowSeconds };
     }
     const perTrade = parseAmount(s.perTrade, decimals);
     const budget = parseAmount(s.budget, decimals);
     if (perTrade === undefined) errors.push(`${name}: per-trade cap is not a valid amount (max ${decimals} decimals).`);
     if (budget === undefined) errors.push(`${name}: budget is not a valid amount (max ${decimals} decimals).`);
-    return { enabled: true, maxAmountPerTrade: perTrade ?? 0n, totalBudget: budget ?? 0n };
+    return { enabled: true, maxAmountPerTrade: perTrade ?? 0n, totalBudget: budget ?? 0n, maxExecutionsPerWindow, windowSeconds };
   };
   const buy = side("Buy", g.buy, stable?.decimals);
   const sell = side("Sell", g.sell, stock?.decimals);
@@ -180,7 +268,15 @@ export function buildWizardSetup(
   }
   if (ctx.vault && operator.toLowerCase() === ctx.vault.toLowerCase()) errors.push("Grant: the operator cannot be the vault.");
 
-  if (errors.length > 0 || !stable || !stock) return { grants: [], errors, warnings };
+  const route = wizardRoute(g, ctx.config);
+  if ("error" in route) errors.push(route.error);
+  const known = ctx.config?.adapters.find((a) => a.address.toLowerCase() === adapter.toLowerCase());
+  if (known && known.routeEncoding !== g.routeEncoding) {
+    errors.push(`Route: ${known.label} expects ${known.routeEncoding} routes, not ${g.routeEncoding}.`);
+  }
+  if (known?.demoOnly) warnings.push(`${known.label} is a testnet demo adapter. Never enable it in a production vault.`);
+
+  if (errors.length > 0 || !stable || !stock || "error" in route) return { grants: [], errors, warnings };
 
   let grants: BuiltGrant[] = [];
   try {
@@ -189,7 +285,7 @@ export function buildWizardSetup(
       adapter: getAddress(adapter),
       stableToken: stable.address,
       stockToken: stock.address,
-      fee: g.fee,
+      route,
       expiry: ctx.nowSeconds + BigInt(Math.round(days * 86_400)),
       buy,
       sell,
@@ -217,4 +313,9 @@ export function buildWizardSetup(
 
 export function routesByHash(grants: readonly BuiltGrant[]): Map<string, Hex> {
   return new Map(grants.map((g) => [g.params.routeHashes[0].toLowerCase(), g.route]));
+}
+
+/** Seconds for a side's chosen window, for labels. Undefined when the custom value is invalid. */
+export function windowSecondsOf(side: Pick<WizardSide, "maxExecutions" | "window" | "customWindowHours">): number | undefined {
+  return parseRateLimit({ ...side, maxExecutions: "1" }).windowSeconds;
 }

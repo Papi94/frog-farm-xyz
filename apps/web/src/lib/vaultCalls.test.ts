@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { frogVaultAbi } from "@/abi";
 import { buildStockTraderGrants } from "@/farmhands/stockTrader";
 import {
+  DEFAULT_MAX_EXECUTIONS_PER_WINDOW,
+  DEFAULT_WINDOW_SECONDS,
   buildFloorSimulation,
   buildSetupCalls,
   decodeFloorSimulation,
@@ -10,6 +12,7 @@ import {
   encodeMulticall,
   encodePriceFloor,
   encodeSetTokens,
+  exceedsDefaultRate,
   validateGrant,
   validateSetup,
   validateTokenSetting,
@@ -43,18 +46,23 @@ const stockTrader = buildStockTraderGrants({
   adapter: ADAPTER,
   stableToken: USDC,
   stockToken: NVDAC,
-  fee: 3000,
+  route: { encoding: "uniswap-v3-path", fee: 3000 },
   expiry: EXPIRY,
-  buy: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 300_000_000n },
-  sell: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 100_000_000n },
+  buy: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 300_000_000n, maxExecutionsPerWindow: 4, windowSeconds: 21_600 },
+  sell: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 100_000_000n, maxExecutionsPerWindow: 2, windowSeconds: 86_400 },
 });
 const grants = stockTrader.map((g) => g.params);
 const setup: SetupInput = { adapter: ADAPTER, adapterEnabled: true, tokens, grants };
 
-// Reference hashes of calldata produced by `cast calldata` with the same arguments.
+// Reference hashes of calldata produced independently by `cast calldata` + `cast keccak` with the same arguments:
+//   GRANT=$(cast calldata "grant((address,address,address,address,uint256,uint256,uint64,uint32,uint32,bytes32[])[])" \
+//     "[($OPERATOR,$ADAPTER,$USDC,$NVDAC,100000000,300000000,1767225600,4,21600,[$BUY_ROUTE_HASH]),
+//       ($OPERATOR,$ADAPTER,$NVDAC,$USDC,100000000,100000000,1767225600,2,86400,[$SELL_ROUTE_HASH])]")
+//   cast keccak $(cast calldata "multicall(bytes[])" "[$SET_ADAPTER,$SET_TOKENS,$GRANT]")
 const WHITELIST_CALL_KECCAK = "0x74a9791b60048838f840cbc608c9f6858c91112da144bddee67dc8b7b973e4cc";
-const GRANT_KECCAK = "0x358328a69991a5a18a471da6b6d8c4be7e2b8287c2076824577df36da20728dd";
-const MULTICALL_KECCAK = "0x6239e8fcc54680244779eabf536ec305a2136102185cdb6fcf125ce3a639d4e0";
+const GRANT_KECCAK = "0x6f58986fc8c4c0b1da1156ed4163e3077a8c73f6c5cb81c41c5b09039f45f815";
+const MULTICALL_KECCAK = "0x948435ec32ed8456907f0129c6fa001464115fb72c0c886974bb9b5332f25af4";
+const GRANT_SELECTOR = "0x494d0441"; // cast sig "grant((address,address,address,address,uint256,uint256,uint64,uint32,uint32,bytes32[])[])"
 
 describe("Stock Trader grants", () => {
   it("builds a buy and a sell grant bound to the single-hop v3 route", () => {
@@ -67,8 +75,11 @@ describe("Stock Trader grants", () => {
       maxAmountPerTrade: 100_000_000n,
       totalBudget: 300_000_000n,
       expiry: EXPIRY,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
       routeHashes: ["0x4a29a25ebc74f875f8856c43ab1f7cf6f022c7fea822b95e11a632e373ff3817"],
     });
+    expect([grants[1].maxExecutionsPerWindow, grants[1].windowSeconds]).toEqual([2, 86_400]);
     expect(grants[1].tokenIn).toBe(NVDAC);
     expect(grants[1].tokenOut).toBe(USDC);
     expect(grants[1].routeHashes).toEqual(["0x635a84f3e80d343336b637f6d2192d9e4b25696039edbfe1744692f40cd6ae61"]);
@@ -80,10 +91,10 @@ describe("Stock Trader grants", () => {
       adapter: ADAPTER,
       stableToken: USDC,
       stockToken: NVDAC,
-      fee: 3000,
+      route: { encoding: "uniswap-v3-path", fee: 3000 },
       expiry: EXPIRY,
-      buy: { enabled: true, maxAmountPerTrade: 1n, totalBudget: 1n },
-      sell: { enabled: false, maxAmountPerTrade: 1n, totalBudget: 1n },
+      buy: { enabled: true, maxAmountPerTrade: 1n, totalBudget: 1n, maxExecutionsPerWindow: 4, windowSeconds: 21_600 },
+      sell: { enabled: false, maxAmountPerTrade: 1n, totalBudget: 1n, maxExecutionsPerWindow: 4, windowSeconds: 21_600 },
     });
     expect(onlyBuy.map((g) => g.side)).toEqual(["buy"]);
   });
@@ -97,7 +108,7 @@ describe("vault call encoding", () => {
 
   it("round-trips grant calldata through the FrogVault ABI", () => {
     const data = encodeGrant(grants);
-    expect(data.slice(0, 10)).toBe("0x95643785");
+    expect(data.slice(0, 10)).toBe(GRANT_SELECTOR);
     const decoded = decodeFunctionData({ abi: frogVaultAbi, data });
     expect(decoded.functionName).toBe("grant");
     expect(decoded.args?.[0]).toEqual(grants);
@@ -157,6 +168,11 @@ describe("validation mirrors the vault", () => {
       [{ expiry: NOW }, /future/],
       [{ routeHashes: [] }, /route/],
       [{ routeHashes: ["0x1234"] }, /32 bytes/],
+      [{ maxExecutionsPerWindow: 0 }, /Max executions per window/],
+      [{ maxExecutionsPerWindow: 1.5 }, /Max executions per window/],
+      [{ maxExecutionsPerWindow: 2 ** 32 }, /Max executions per window/],
+      [{ windowSeconds: 0 }, /Rate-limit window/],
+      [{ windowSeconds: 2 ** 32 }, /Rate-limit window/],
       [{ adapter: "0x3333333333333333333333333333333333333333" }, /not enabled/],
       [{ tokenIn: "0xb200000000000000000000C2e324d24d7eEcd1fb" }, /Input token is not whitelisted/],
     ];
@@ -186,5 +202,34 @@ describe("validation mirrors the vault", () => {
     expect(
       validateTokenSetting({ ...base, config: { ...base.config, oracleCheckDisabled: true, feed: zeroAddress, maxStaleness: 0 } }),
     ).toEqual([]);
+  });
+});
+
+describe("rate limits", () => {
+  it("defaults to 4 executions per 6 hours and flags faster limits", () => {
+    expect([DEFAULT_MAX_EXECUTIONS_PER_WINDOW, DEFAULT_WINDOW_SECONDS]).toEqual([4, 21_600]);
+    expect(exceedsDefaultRate(4, 21_600)).toBe(false);
+    expect(exceedsDefaultRate(16, 86_400)).toBe(false);
+    expect(exceedsDefaultRate(1, 5_400)).toBe(false);
+    expect(exceedsDefaultRate(1, 3_600)).toBe(true);
+    expect(exceedsDefaultRate(5, 21_600)).toBe(true);
+  });
+
+  it("puts both rate-limit fields in the encoded GrantParams in struct order", () => {
+    const decoded = decodeFunctionData({ abi: frogVaultAbi, data: encodeGrant([grants[1]]) });
+    const [params] = decoded.args as unknown as [readonly GrantParamsInput[]];
+    expect(Object.keys(params[0])).toEqual([
+      "operator",
+      "adapter",
+      "tokenIn",
+      "tokenOut",
+      "maxAmountPerTrade",
+      "totalBudget",
+      "expiry",
+      "maxExecutionsPerWindow",
+      "windowSeconds",
+      "routeHashes",
+    ]);
+    expect([params[0].maxExecutionsPerWindow, params[0].windowSeconds]).toEqual([2, 86_400]);
   });
 });

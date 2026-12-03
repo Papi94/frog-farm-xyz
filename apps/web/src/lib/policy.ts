@@ -36,3 +36,13 @@ export function grantStatus(g: { revoked: boolean; expiry: bigint }, nowSeconds:
   if (nowSeconds > g.expiry) return "expired";
   return "active";
 }
+
+/** Parses a grant id typed by the owner: a positive whole number below the vault's nextGrantId. */
+export function parseGrantId(text: string, nextGrantId: bigint): { id?: bigint; error?: string } {
+  const trimmed = text.trim().replace(/^#/, "");
+  if (!/^\d+$/.test(trimmed)) return { error: "Enter a grant id such as 7." };
+  const id = BigInt(trimmed);
+  if (id < 1n) return { error: "Grant ids start at 1." };
+  if (id >= nextGrantId) return { error: `This vault has issued grants 1–${nextGrantId - 1n} so far.` };
+  return { id };
+}

@@ -1,6 +1,18 @@
-import { BaseError, decodeErrorResult, isHex, RawContractError, type Hex } from "viem";
-import { frogVaultAbi } from "@/abi";
+import {
+  BaseError,
+  decodeErrorResult,
+  isHex,
+  RawContractError,
+  size,
+  sliceHex,
+  toFunctionSelector,
+  toFunctionSignature,
+  type Abi,
+  type Hex,
+} from "viem";
+import { frogVaultAbi, oracleSwapAdapterErrorsAbi, uniswapV3AdapterAbi, uniswapV4AdapterAbi } from "@/abi";
 import { errorMessage } from "./errors";
+import { formatUtc } from "./format";
 
 function hexData(value: unknown): Hex | undefined {
   if (typeof value === "string" && isHex(value)) return value;
@@ -21,17 +33,99 @@ export function revertData(error: unknown): Hex | undefined {
   return hexData(withData?.data);
 }
 
-/** Names a FrogVault custom error (including PriceFloor errors), Error(string), or Panic; otherwise the message. */
+/**
+ * Every custom error the app can meet on an owner simulation or an operator execution: FrogVault (including the
+ * PriceFloor library and OpenZeppelin errors it can raise) and the swap adapters, whose reverts bubble up through
+ * `execute`. Errors with the same signature in several contracts share one selector, so all sources are kept.
+ */
+const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[] }[] = [
+  { source: "FrogVault", abi: frogVaultAbi },
+  { source: "UniswapV3Adapter", abi: uniswapV3AdapterAbi },
+  { source: "UniswapV4Adapter", abi: uniswapV4AdapterAbi },
+  { source: "OracleSwapAdapter", abi: oracleSwapAdapterErrorsAbi },
+];
+
+type AbiError = Extract<Abi[number], { type: "error" }>;
+
+interface KnownError {
+  item: AbiError;
+  sources: string[];
+}
+
+const errorsBySelector: ReadonlyMap<Hex, KnownError> = (() => {
+  const map = new Map<Hex, KnownError>();
+  for (const { source, abi } of ERROR_SOURCES) {
+    for (const item of abi as readonly { type: string }[]) {
+      if (item.type !== "error") continue;
+      const error = item as AbiError;
+      // Error selectors are computed exactly like function selectors from the canonical signature.
+      const selector = toFunctionSelector(toFunctionSignature({ ...error, type: "function", outputs: [], stateMutability: "nonpayable" }));
+      const entry = map.get(selector);
+      if (!entry) map.set(selector, { item: error, sources: [source] });
+      else if (!entry.sources.includes(source)) entry.sources.push(source);
+    }
+  }
+  return map;
+})();
+
+export interface DecodedRevert {
+  name: string;
+  args: readonly unknown[];
+  /** Contracts that declare this error. Empty for Error(string) and Panic(uint256). */
+  sources: string[];
+  /** Plain-language explanation for errors an owner or operator commonly meets. */
+  hint?: string;
+}
+
+const HINTS: Record<string, (args: readonly unknown[]) => string> = {
+  RateLimited: (a) => `rate limit reached; the window resets at ${formatUtc(a[0] as bigint)}`,
+  GrantRevokedError: () => "the grant is revoked",
+  GrantExpired: () => "the grant has expired",
+  NotOperator: () => "only the grant's operator can execute it",
+  AmountAboveTradeLimit: () => "the amount is above the grant's per-trade cap",
+  BudgetExceeded: () => "the amount is above the grant's remaining budget",
+  AdapterDisabled: () => "the owner has disabled this adapter",
+  RouteNotAllowed: () => "the route hash is not in the grant",
+  TokenNotAllowed: () => "the token is not whitelisted",
+  InvalidGrant: () =>
+    "grant parameters are invalid (zero caps, cap above budget, past expiry, no routes, or a zero rate limit)",
+  InvalidTokenConfig: () => "an oracle-checked token needs a feed, a non-zero max age, and a spread within the cap",
+  MinOutputRequired: () => "a token has no oracle check, so the operator must name a non-zero minimum output",
+  InsufficientOutput: () => "the swap returned less than the enforced minimum output",
+  StalePrice: () => "the Chainlink feed is older than the token's max feed age",
+  InvalidPrice: () => "the Chainlink feed returned a non-positive price",
+  SequencerDown: () => "the L2 sequencer is down",
+  SequencerGracePeriod: () => "the L2 sequencer recently restarted and is in its grace period",
+  InsufficientInventory: () => "the demo adapter has too little inventory of the output token",
+  OwnableUnauthorizedAccount: () => "only the vault owner can do this",
+};
+
+/** Decodes revert data against every known contract error, Error(string), and Panic(uint256). */
+export function decodeRevert(data: Hex): DecodedRevert | undefined {
+  if (size(data) < 4) return undefined;
+  const known = errorsBySelector.get(sliceHex(data, 0, 4));
+  try {
+    const decoded = decodeErrorResult({ abi: known ? [known.item] : [], data });
+    const args = decoded.args ?? [];
+    return { name: decoded.errorName, args, sources: known?.sources ?? [], hint: HINTS[decoded.errorName]?.(args) };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Formats a decoded revert, such as `RateLimited(1767225600) [FrogVault]: rate limit reached; ...`. */
+export function formatRevert(decoded: DecodedRevert): string {
+  const args = decoded.args.map((a) => String(a)).join(", ");
+  const sources = decoded.sources.length > 0 ? ` [${decoded.sources.join(" or ")}]` : "";
+  return `${decoded.name}(${args})${sources}${decoded.hint ? `: ${decoded.hint}` : ""}`;
+}
+
+/** Names a FrogVault or adapter custom error, Error(string), or Panic; otherwise the error message. */
 export function describeRevert(error: unknown): string {
   const data = revertData(error);
   if (data && data !== "0x") {
-    try {
-      const decoded = decodeErrorResult({ abi: frogVaultAbi, data });
-      const args = (decoded.args ?? []).map((a) => String(a)).join(", ");
-      return `${decoded.errorName}(${args})`;
-    } catch {
-      return `reverted with unknown data ${data}`;
-    }
+    const decoded = decodeRevert(data);
+    return decoded ? formatRevert(decoded) : `reverted with unknown data ${data}`;
   }
   return errorMessage(error);
 }

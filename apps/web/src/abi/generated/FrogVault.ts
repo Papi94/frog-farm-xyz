@@ -82,6 +82,30 @@ export const frogVaultAbi = [
   },
   {
     "type": "function",
+    "name": "executionsRemaining",
+    "inputs": [
+      {
+        "name": "grantId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "remaining",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "windowResetsAt",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getGrant",
     "inputs": [
       {
@@ -140,6 +164,26 @@ export const frogVaultAbi = [
             "name": "revoked",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "maxExecutionsPerWindow",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "windowSeconds",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "windowStart",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "executionsInWindow",
+            "type": "uint32",
+            "internalType": "uint32"
           }
         ]
       }
@@ -235,6 +279,16 @@ export const frogVaultAbi = [
             "name": "expiry",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "maxExecutionsPerWindow",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "windowSeconds",
+            "type": "uint32",
+            "internalType": "uint32"
           },
           {
             "name": "routeHashes",
@@ -695,6 +749,31 @@ export const frogVaultAbi = [
   },
   {
     "type": "event",
+    "name": "GrantRateLimitSet",
+    "inputs": [
+      {
+        "name": "grantId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "maxExecutionsPerWindow",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      },
+      {
+        "name": "windowSeconds",
+        "type": "uint32",
+        "indexed": false,
+        "internalType": "uint32"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "GrantRevoked",
     "inputs": [
       {
@@ -1005,6 +1084,17 @@ export const frogVaultAbi = [
         "name": "account",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RateLimited",
+    "inputs": [
+      {
+        "name": "windowResetsAt",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ]
   },

@@ -25,10 +25,10 @@ const built = buildStockTraderGrants({
   adapter: ADAPTER,
   stableToken: USDC,
   stockToken: NVDAC,
-  fee: 3000,
+  route: { encoding: "uniswap-v3-path", fee: 3000 },
   expiry: 1_767_225_600n,
-  buy: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 300_000_000n },
-  sell: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 100_000_000n },
+  buy: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 300_000_000n, maxExecutionsPerWindow: 4, windowSeconds: 21_600 },
+  sell: { enabled: true, maxAmountPerTrade: 100_000_000n, totalBudget: 100_000_000n, maxExecutionsPerWindow: 8, windowSeconds: 3_600 },
 });
 
 const setup: SetupInput = {
@@ -100,7 +100,7 @@ describe("setup preview", () => {
     expect(preview.calls.map((c) => c.signature)).toEqual([
       "setAdapter(address,bool)",
       "setTokens((address,(bool,bool,address,uint16,uint32))[])",
-      "grant((address,address,address,address,uint256,uint256,uint64,bytes32[])[])",
+      "grant((address,address,address,address,uint256,uint256,uint64,uint32,uint32,bytes32[])[])",
     ]);
     const text = previewToText(preview);
     expect(text.split("\n").filter((l) => !l.includes("calldata:"))).toEqual([
@@ -129,7 +129,7 @@ describe("setup preview", () => {
       "    maxSpreadBps: 100 bps (1.00%)",
       "    maxStaleness: 90000 s (25h)",
       "",
-      "Call 3 of 3: grant((address,address,address,address,uint256,uint256,uint64,bytes32[])[]) [0x95643785]",
+      "Call 3 of 3: grant((address,address,address,address,uint256,uint256,uint64,uint32,uint32,bytes32[])[]) [0x494d0441]",
       "  params[0] (grant #1)",
       "    operator: 0x1111111111111111111111111111111111111111",
       "    adapter: 0x2222222222222222222222222222222222222222 (Uniswap v3 adapter)",
@@ -138,7 +138,10 @@ describe("setup preview", () => {
       "    maxAmountPerTrade: 100000000 (100 USDC)",
       "    totalBudget: 300000000 (300 USDC)",
       "    expiry: 1767225600 (2026-01-01T00:00:00Z), in 24h",
-      "    routeHashes[0]: 0x4a29a25ebc74f875f8856c43ab1f7cf6f022c7fea822b95e11a632e373ff3817 (USDC | 3000 | NVDAc = 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c)",
+      "    maxExecutionsPerWindow: 4",
+      "    windowSeconds: 21600 s (6h)",
+      "    routeHashes[0]: 0x4a29a25ebc74f875f8856c43ab1f7cf6f022c7fea822b95e11a632e373ff3817 (v3 path USDC | 3000 | NVDAc = 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c)",
+      "    rate limit (GrantRateLimitSet): emits GrantRateLimitSet(1, 4, 21600): at most 4 successful executions per 6h window, up to 8 around a window boundary; reverted executions do not count",
       "    oracle floor (one max trade, now): 54210000 (0.5421 NVDAc) for 100000000 (100 USDC) in",
       "    default Farmhand: eligible",
       "  params[1] (grant #2)",
@@ -149,7 +152,11 @@ describe("setup preview", () => {
       "    maxAmountPerTrade: 100000000 (1 NVDAc)",
       "    totalBudget: 100000000 (1 NVDAc)",
       "    expiry: 1767225600 (2026-01-01T00:00:00Z), in 24h",
-      "    routeHashes[0]: 0x635a84f3e80d343336b637f6d2192d9e4b25696039edbfe1744692f40cd6ae61 (NVDAc | 3000 | USDC = 0xb20000000000000000000078ee7ce2fe4908108c000bb8833589fcd6edb6e08f4c7c32d4f71b54bda02913)",
+      "    maxExecutionsPerWindow: 8",
+      "    windowSeconds: 3600 s (1h)",
+      "    routeHashes[0]: 0x635a84f3e80d343336b637f6d2192d9e4b25696039edbfe1744692f40cd6ae61 (v3 path NVDAc | 3000 | USDC = 0xb20000000000000000000078ee7ce2fe4908108c000bb8833589fcd6edb6e08f4c7c32d4f71b54bda02913)",
+      "    rate limit (GrantRateLimitSet): emits GrantRateLimitSet(2, 8, 3600): at most 8 successful executions per 1h window, up to 16 around a window boundary; reverted executions do not count",
+      "      ! Above the recommended 4 executions per 6h.",
       "    oracle floor (one max trade, now): unavailable: StalePrice(0x0468…8513)",
       "    default Farmhand: eligible",
       "",
@@ -191,6 +198,11 @@ describe("setup preview", () => {
     expect(text).toContain("! Feed is not in this chain's configuration. Verify it quotes this token in USD.");
     expect(text).toContain("(route bytes not known to this UI)");
     expect(text).toContain("oracle floor (one max trade, now): not simulated");
+  });
+
+  it("names the GrantRateLimitSet event without a known grant id", () => {
+    const text = previewToText(buildSetupPreview(setup, { ...ctx, firstGrantId: undefined }));
+    expect(text).toContain("emits GrantRateLimitSet(<new grant id>, 4, 21600)");
   });
 });
 

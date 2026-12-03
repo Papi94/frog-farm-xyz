@@ -22,6 +22,17 @@ const CONTRACTS = [
     exportName: "frogVaultFactoryAbi",
     file: "FrogVaultFactory.ts",
   },
+  // Adapter ABIs are used to decode adapter reverts that bubble up through FrogVault.execute.
+  {
+    source: "UniswapV3Adapter.sol/UniswapV3Adapter.json",
+    exportName: "uniswapV3AdapterAbi",
+    file: "UniswapV3Adapter.ts",
+  },
+  {
+    source: "UniswapV4Adapter.sol/UniswapV4Adapter.json",
+    exportName: "uniswapV4AdapterAbi",
+    file: "UniswapV4Adapter.ts",
+  },
 ];
 
 const check = process.argv.includes("--check");

@@ -1,5 +1,6 @@
 import type { Address, Chain } from "viem";
 import { base, hederaTestnet } from "viem/chains";
+import type { RouteEncoding, V4PoolKey } from "@/lib/route";
 import { optionalAddress, optionalBlock, rawEnv, urlOr } from "./env";
 
 /**
@@ -47,19 +48,31 @@ export interface UniswapV3Config {
   pools: V3Pool[];
 }
 
+export interface V4Pool {
+  label: string;
+  key: V4PoolKey;
+}
+
 export interface UniswapV4Config {
   poolManager: Address;
   stateView: Address;
   quoter: Address;
   /** DynamicFee hook used by most stock/USDC v4 pools. Its owner can raise fees, so only the oracle floor protects output. */
   dynamicFeeHook: Address;
+  /** Exact PoolKeys the wizard can grant. A grant pins the whole key, including fee and hooks. */
+  pools: V4Pool[];
 }
+
+export type AdapterKind = "uniswap-v3" | "uniswap-v4" | "oracle-swap";
 
 export interface AdapterInfo {
   address: Address;
   label: string;
+  kind: AdapterKind;
   /** How the adapter expects routes to be encoded. */
-  routeEncoding: "uniswap-v3-path";
+  routeEncoding: RouteEncoding;
+  /** Testnet-only adapters that must never be enabled in a production vault. */
+  demoOnly?: boolean;
 }
 
 export interface ChainConfig {
@@ -85,8 +98,12 @@ export interface ChainConfig {
   feeds: PriceFeed[];
   uniswapV3?: UniswapV3Config;
   uniswapV4?: UniswapV4Config;
-  /** Stock Trader defaults. */
+  /** Default pair for the chain's Farmhand: the stable token and the traded asset (a stock token, or tWBTC). */
   stockTrader?: { stableToken: Address; stockToken: Address; v3Fee: number };
+  /** Farmhand shown for this chain: Blue Chip (Stock Trader) on Base, Hash on the Hedera testnet demo. */
+  farmhand: "blue-chip" | "hash";
+  /** Native fee token, for display. */
+  nativeSymbol: string;
 }
 
 const HOUR = 60 * 60;
@@ -99,6 +116,8 @@ const BASE_USDC: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_NVDAC: Address = "0xb20000000000000000000078ee7ce2fE4908108C";
 const BASE_AAPLC: Address = "0xb200000000000000000000C2e324d24d7eEcd1fb";
 const BASE_TSLAC: Address = "0xb2000000000000000000001e800a7f5189430cD0";
+const BASE_GOOGLC: Address = "0xb2000000000000000000002D0BA3164cc74f58B7";
+const BASE_DYNAMIC_FEE_HOOK: Address = "0x81f989dcB1677ccEa3A4f822aa871c08bD2400C4";
 
 const BASE_USDC_USD_FEED: PriceFeed = {
   address: "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
@@ -114,10 +133,15 @@ const BASE_NVDA_FEED: PriceFeed = {
   heartbeatSeconds: 24 * HOUR,
 };
 
-const baseAdapter = optionalAddress(
-  "NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRESS",
-  rawEnv.baseUniswapV3Adapter,
-);
+const BASE_GOOGL_FEED: PriceFeed = {
+  address: "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
+  description: "Chainlink Coinbase GOOGL token / USD (incl. multiplier, 24/5 market hours)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+
+const baseV3Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseUniswapV3Adapter);
+const baseV4Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS", rawEnv.baseUniswapV4Adapter);
 
 export const baseConfig: ChainConfig = {
   chain: base,
@@ -131,9 +155,28 @@ export const baseConfig: ChainConfig = {
   logChunkBlocks: 10_000n,
   maxScanBlocks: 200_000n,
   sequencerUptimeFeed: "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
-  adapters: baseAdapter
-    ? [{ address: baseAdapter, label: "Uniswap v3 adapter (SwapRouter02)", routeEncoding: "uniswap-v3-path" }]
-    : [],
+  adapters: [
+    ...(baseV3Adapter
+      ? [
+          {
+            address: baseV3Adapter,
+            label: "Uniswap v3 adapter (SwapRouter02)",
+            kind: "uniswap-v3",
+            routeEncoding: "uniswap-v3-path",
+          } as const,
+        ]
+      : []),
+    ...(baseV4Adapter
+      ? [
+          {
+            address: baseV4Adapter,
+            label: "Uniswap v4 adapter (PoolManager)",
+            kind: "uniswap-v4",
+            routeEncoding: "uniswap-v4-poolkey",
+          } as const,
+        ]
+      : []),
+  ],
   tokens: [
     {
       address: BASE_USDC,
@@ -168,8 +211,17 @@ export const baseConfig: ChainConfig = {
       kind: "stock",
       note: "No Chainlink feed configured. Enter the verified Coinbase TSLA feed before whitelisting.",
     },
+    {
+      address: BASE_GOOGLC,
+      symbol: "GOOGLc",
+      name: "Coinbase Alphabet stock token",
+      decimals: 8,
+      kind: "stock",
+      feed: BASE_GOOGL_FEED,
+      note: "Feed updates follow 24/5 market hours; trades revert when the feed is older than the max age.",
+    },
   ],
-  feeds: [BASE_USDC_USD_FEED, BASE_NVDA_FEED],
+  feeds: [BASE_USDC_USD_FEED, BASE_NVDA_FEED, BASE_GOOGL_FEED],
   uniswapV3: {
     swapRouter02: "0x2626664c2603336E57B271c5C0b26F421741e481",
     quoterV2: "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
@@ -186,9 +238,27 @@ export const baseConfig: ChainConfig = {
     poolManager: "0x498581fF718922c3f8e6A244956aF099B2652b2b",
     stateView: "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
     quoter: "0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47",
-    dynamicFeeHook: "0x81f989dcB1677ccEa3A4f822aa871c08bD2400C4",
+    dynamicFeeHook: BASE_DYNAMIC_FEE_HOOK,
+    pools: [
+      {
+        label: "NVDAc/USDC behind the DynamicFee hook",
+        key: { currency0: BASE_USDC, currency1: BASE_NVDAC, fee: 0x80_0000, tickSpacing: 10, hooks: BASE_DYNAMIC_FEE_HOOK },
+      },
+      {
+        label: "GOOGLc/USDC 0.25%, no hooks",
+        key: {
+          currency0: BASE_USDC,
+          currency1: BASE_GOOGLC,
+          fee: 2500,
+          tickSpacing: 25,
+          hooks: "0x0000000000000000000000000000000000000000",
+        },
+      },
+    ],
   },
   stockTrader: { stableToken: BASE_USDC, stockToken: BASE_NVDAC, v3Fee: 3000 },
+  farmhand: "blue-chip",
+  nativeSymbol: "ETH",
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -199,6 +269,50 @@ const hederaAdapter = optionalAddress(
   "NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS",
   rawEnv.hederaTestnetSwapAdapter,
 );
+
+const HEDERA_BTC_USD_FEED: PriceFeed = {
+  address: "0x058fE79CB5775d4b167920Ca6036B824805A9ABd",
+  description: "Chainlink BTC / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+const HEDERA_ETH_USD_FEED: PriceFeed = {
+  address: "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
+  description: "Chainlink ETH / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+const HEDERA_USDC_USD_FEED: PriceFeed = {
+  address: "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5",
+  description: "Chainlink USDC / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+
+// The Hedera testnet demo deploys its own plain ERC-20 test tokens, so their addresses come from the deployment.
+const hederaTusdc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TUSDC_ADDRESS", rawEnv.hederaTestnetTusdc);
+const hederaTwbtc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS", rawEnv.hederaTestnetTwbtc);
+const hederaTokens: TokenInfo[] = [];
+if (hederaTusdc) {
+  hederaTokens.push({
+    address: hederaTusdc,
+    symbol: "tUSDC",
+    name: "Test USD Coin (demo token)",
+    decimals: 6,
+    kind: "test",
+    feed: HEDERA_USDC_USD_FEED,
+  });
+}
+if (hederaTwbtc) {
+  hederaTokens.push({
+    address: hederaTwbtc,
+    symbol: "tWBTC",
+    name: "Test wrapped bitcoin (demo token)",
+    decimals: 8,
+    kind: "test",
+    feed: HEDERA_BTC_USD_FEED,
+  });
+}
 
 export const hederaTestnetConfig: ChainConfig = {
   chain: hederaTestnet,
@@ -217,31 +331,23 @@ export const hederaTestnetConfig: ChainConfig = {
   maxScanBlocks: 50_000n,
   // Hedera has no sequencer uptime feed.
   sequencerUptimeFeed: null,
+  // OracleSwapAdapter fills from its own inventory at the Chainlink price. Testnet demo only, never production.
   adapters: hederaAdapter
-    ? [{ address: hederaAdapter, label: "Swap adapter (SaucerSwap V2)", routeEncoding: "uniswap-v3-path" }]
+    ? [
+        {
+          address: hederaAdapter,
+          label: "OracleSwapAdapter (testnet demo)",
+          kind: "oracle-swap",
+          routeEncoding: "token-pair",
+          demoOnly: true,
+        },
+      ]
     : [],
-  // No tokens with liquidity are pre-configured. Add deployed test tokens as custom tokens in the setup wizard.
-  tokens: [],
-  feeds: [
-    {
-      address: "0x058fE79CB5775d4b167920Ca6036B824805A9ABd",
-      description: "Chainlink BTC / USD (testnet)",
-      decimals: 8,
-      heartbeatSeconds: 24 * HOUR,
-    },
-    {
-      address: "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
-      description: "Chainlink ETH / USD (testnet)",
-      decimals: 8,
-      heartbeatSeconds: 24 * HOUR,
-    },
-    {
-      address: "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5",
-      description: "Chainlink USDC / USD (testnet)",
-      decimals: 8,
-      heartbeatSeconds: 24 * HOUR,
-    },
-  ],
+  tokens: hederaTokens,
+  stockTrader: hederaTusdc && hederaTwbtc ? { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 } : undefined,
+  farmhand: "hash",
+  nativeSymbol: "HBAR",
+  feeds: [HEDERA_BTC_USD_FEED, HEDERA_ETH_USD_FEED, HEDERA_USDC_USD_FEED],
 };
 
 export const chainConfigs: readonly ChainConfig[] = [baseConfig, hederaTestnetConfig];
