@@ -6,10 +6,11 @@
  */
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { formatUnits } from "viem";
 import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
+import { dialogTabTarget } from "@/lib/dialogFocus";
 import { formatUtc, shortAddress } from "@/lib/format";
 import type { TxState } from "@/lib/tx";
 import { windowProgress } from "@/lib/windowProgress";
@@ -275,6 +276,7 @@ export function ExecutionsMeter({
     : "No window open: the next execution starts one";
   return (
     <div className={`pf-budget ff-exec ${remaining === 0n && open ? "pf-budget-over" : ""}`}>
+      <PoliteStatus>{!inactive && remaining === 0n && open ? `Rate limit reached. ${reset}.` : ""}</PoliteStatus>
       <div className="pf-budget-heading">
         <span>Executions this window</span>
         <strong>
@@ -376,13 +378,28 @@ export function Stepper({ current, labels }: { current: number; labels: string[]
   );
 }
 
-export function Notice({ kind = "info", children }: { kind?: "info" | "warning" | "danger" | "success"; children: ReactNode }) {
+export function Notice({ kind = "info", children, announce = true }: {
+  kind?: "info" | "warning" | "danger" | "success"; children: ReactNode; announce?: boolean;
+}) {
   return (
-    <div className={`notice notice-${kind}`} role={kind === "danger" ? "alert" : undefined}>
+    <div className={`notice notice-${kind}`} role={kind === "danger" && announce ? "alert" : undefined}>
       <Icon name={kind === "danger" || kind === "warning" ? "alert" : "shield"} />
       <div>{children}</div>
     </div>
   );
+}
+
+/** Keep a live region mounted while the read or transaction state changes. */
+export function PoliteStatus({ children }: { children: string }) {
+  return <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{children}</span>;
+}
+
+export function fieldErrorProps(id: string, error?: string) {
+  return error ? { "aria-invalid": true, "aria-describedby": id } as const : {};
+}
+
+export function FieldError({ id, message }: { id: string; message?: string }) {
+  return message ? <small id={id} className="flow-inline-error">{message}</small> : null;
 }
 
 /** Backwards-compatible alias used by older call sites. */
@@ -577,6 +594,7 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
   const ref = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
+  const dismiss = useEffectEvent(() => onClose());
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     (initialFocus?.current ?? ref.current)?.focus();
@@ -584,23 +602,16 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        if (!closeButton.current?.disabled) onClose();
+        if (!closeButton.current?.disabled) dismiss();
       } else if (e.key === "Tab" && ref.current) {
         const focusable = Array.from(
-          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-child"),
-        ).filter((el) => el.getClientRects().length > 0);
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!ref.current.contains(document.activeElement)) {
+          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-child,[tabindex='0']"),
+        ).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        const active = document.activeElement;
+        const target = dialogTabTarget<Element | null>(focusable, active, ref.current, ref.current.contains(active), e.shiftKey);
+        if (target instanceof HTMLElement) {
           e.preventDefault();
-          (e.shiftKey ? last : first).focus();
-        } else if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
+          target.focus();
         }
       }
     };
@@ -608,9 +619,9 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.classList.remove("has-modal");
-      opener?.focus?.();
+      if (opener?.isConnected) opener.focus();
     };
-  }, [initialFocus, onClose]);
+  }, [initialFocus]);
   return (
     <div className="modal-backdrop" onClick={(e) => !closeDisabled && e.target === e.currentTarget && onClose()}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
@@ -628,11 +639,11 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false,
 }
 
 export function TxStatus({ config, state, seal }: { config: ChainConfig; state: TxState; seal?: "granted" | "revoked" }) {
-  if (state.status === "idle") return <div role="status" />;
   const hash = "hash" in state ? state.hash : undefined;
   const link = hash ? explorerUrl(config, "tx", hash) : undefined;
   const kind = state.status === "confirmed" ? "success" : state.status === "failed" ? "danger" : "warning";
   const label = {
+    idle: "",
     signing: "Waiting for your wallet signature…",
     pending: "Submitted. Waiting for confirmation…",
     confirmed: "Confirmed on-chain.",
@@ -646,33 +657,36 @@ export function TxStatus({ config, state, seal }: { config: ChainConfig; state: 
   const confirmedSeal = state.status === "confirmed" && seal;
   const illustration = state.status === "pending" ? art.seedSatchel : undefined;
   return (
-    <div role="status">
-      <div key={state.status} className={`notice notice-${kind} ff-tx farm-tx`}>
-        <div className={`farm-tx-mark ${kind === "success" ? "farm-stamp" : ""}`} aria-hidden="true">
-          {illustration
-            ? <SpotArt asset={illustration} />
-            : <Icon name={confirmedSeal === "revoked" ? "gate" : kind === "success" ? "check" : kind === "danger" ? "alert" : state.status === "signing" ? "wallet" : "clock"} />}
-        </div>
-        <div className="farm-tx-copy">
-          {phase >= 0 && (
-            <ol className="farm-tx-phases" aria-label="Transaction progress">
-              {["Sign", "Confirming", "Confirmed"].map((step, i) => (
-                <li key={step} aria-current={i === phase ? "step" : undefined} data-complete={i < phase}>{step}</li>
+    <div>
+      <PoliteStatus>{label}</PoliteStatus>
+      {state.status !== "idle" && (
+        <div key={state.status} className={`notice notice-${kind} ff-tx farm-tx`}>
+          <div className={`farm-tx-mark ${kind === "success" ? "farm-stamp" : ""}`} aria-hidden="true">
+            {illustration
+              ? <SpotArt asset={illustration} />
+              : <Icon name={confirmedSeal === "revoked" ? "gate" : kind === "success" ? "check" : kind === "danger" ? "alert" : state.status === "signing" ? "wallet" : "clock"} />}
+          </div>
+          <div className="farm-tx-copy">
+            {phase >= 0 && (
+              <ol className="farm-tx-phases" aria-label="Transaction progress">
+                {["Sign", "Confirming", "Confirmed"].map((step, i) => (
+                  <li key={step} aria-current={i === phase ? "step" : undefined} data-complete={i < phase}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {confirmedSeal && <strong className="farm-tx-seal">{confirmedSeal === "granted" ? "Permissions granted" : "Permissions revoked"}</strong>}
+            {label}{" "}
+            {hash &&
+              (link ? (
+                <a className="mono" href={link} target="_blank" rel="noreferrer">
+                  {shortAddress(hash)}
+                </a>
+              ) : (
+                <span className="mono">{hash}</span>
               ))}
-            </ol>
-          )}
-          {confirmedSeal && <strong className="farm-tx-seal">{confirmedSeal === "granted" ? "Permissions granted" : "Permissions revoked"}</strong>}
-          {label}{" "}
-          {hash &&
-            (link ? (
-              <a className="mono" href={link} target="_blank" rel="noreferrer">
-                {shortAddress(hash)}
-              </a>
-            ) : (
-              <span className="mono">{hash}</span>
-            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

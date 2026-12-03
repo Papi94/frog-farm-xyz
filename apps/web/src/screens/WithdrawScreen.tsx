@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -11,7 +11,7 @@ import { AgentProposals } from "@/components/AgentProposals";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
-import { AddressText, Authority, ChainLabel, FieldPlaque, Notice, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
+import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, FieldPlaque, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { TokenView, VaultState } from "@/lib/chainReads";
 import { formatTokenAmount, parseAmount } from "@/lib/format";
@@ -83,6 +83,7 @@ export function WithdrawScreen() {
 
 function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const wagmiConfig = useConfig();
+  const fieldId = useId();
   const tokens = state.tokens.filter((t) => t.decimals !== undefined);
   const [token, setToken] = useState<string>(tokens.find((t) => (t.balance ?? 0n) > 0n)?.address ?? tokens[0]?.address ?? "");
   const [to, setTo] = useState<string>(scope.account ?? "");
@@ -103,6 +104,10 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const toValid = isAddress(to.trim(), { strict: false });
   const recipient = toValid ? getAddress(to.trim()) : undefined;
   const tooMuch = selected?.balance !== undefined && raw !== undefined && raw > selected.balance;
+  const amountError = tooMuch ? "The amount is above the vault balance."
+    : amount && raw === undefined ? `Enter a plain decimal amount with at most ${selected?.decimals} decimals.`
+    : amount && raw === 0n ? "Enter an amount greater than zero." : undefined;
+  const recipientError = to.trim() && !toValid ? "Enter a valid recipient address." : undefined;
   const valid = Boolean(selected && raw !== undefined && raw > 0n && recipient && !tooMuch);
 
   return (
@@ -158,7 +163,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
         <label className="field flow-amount-field">
           <span>Amount</span>
           <div className="flow-input-unit">
-            <input inputMode="decimal" value={amount} placeholder="0.00" onChange={(e) => setAmount(e.target.value)} />
+            <input {...fieldErrorProps(`${fieldId}-amount`, amountError)} inputMode="decimal" value={amount} placeholder="0.00" onChange={(e) => setAmount(e.target.value)} />
             <button
               type="button"
               onClick={() => selected?.balance !== undefined && selected.decimals !== undefined && setAmount(formatTokenAmount(selected.balance, selected.decimals))}
@@ -166,6 +171,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
               Use max
             </button>
           </div>
+          <FieldError id={`${fieldId}-amount`} message={amountError} />
           <small className="muted">
             Available: {selected?.balance !== undefined && selected.decimals !== undefined ? amountText(selected.balance, selected) : "unknown"}
           </small>
@@ -176,15 +182,14 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           </div>
           <label className="field">
             <span>Recipient</span>
-            <input className="mono" value={to} onChange={(e) => setTo(e.target.value)} placeholder="0x…" />
+            <input {...fieldErrorProps(`${fieldId}-recipient`, recipientError)} className="mono" value={to} onChange={(e) => setTo(e.target.value)} placeholder="0x…" />
+            <FieldError id={`${fieldId}-recipient`} message={recipientError} />
             <small className="muted">Defaults to your connected owner wallet.</small>
           </label>
         </div>
         {recipient && scope.account && recipient.toLowerCase() !== scope.account.toLowerCase() && (
           <Notice kind="warning">The recipient is not your connected wallet. Double-check the address.</Notice>
         )}
-        {tooMuch && <Notice kind="warning">The amount is above the vault balance.</Notice>}
-        {amount && raw === undefined && <Notice kind="warning">Enter a plain decimal amount with at most {selected?.decimals} decimals.</Notice>}
         <div className="flow-form-submit">
           <p>
             <Icon name="eye" /> Amount, recipient and balances are reviewed next.
@@ -237,6 +242,9 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: scope.config.id });
   const tx = useTx();
+  const callId = useId();
+  const simulationStatus = useRef<HTMLDivElement>(null);
+  const transactionStatus = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<OwnerCallRow[]>([{ target: "", value: "0", data: "0x" }]);
   const [simulation, setSimulation] = useState<Simulation>();
   const [simulating, setSimulating] = useState(false);
@@ -255,6 +263,7 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
 
   const simulate = async () => {
     if (!calldata || !client || !scope.account || scope.demo) return;
+    simulationStatus.current?.focus();
     setSimulating(true);
     setAcknowledged(false);
     try {
@@ -270,6 +279,7 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
 
   const sign = async () => {
     if (!sim?.ok || !calldata) return;
+    transactionStatus.current?.focus();
     const calls = parsed.calls;
     const outcome = await tx.run(scope.config.id, () =>
       writeContract(wagmiConfig, { chainId: scope.config.id, address: state.address, abi: frogVaultAbi, functionName: "ownerExecute", args: [calls], value }),
@@ -294,6 +304,8 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
       {rows.map((row, i) => {
         const [call] = parseOwnerCalls([row]).calls;
         const analysis = call ? analyzeOwnerCall(call, state.address) : undefined;
+        const errors = parsed.fieldErrors[i];
+        const prefix = `${callId}-${i}`;
         return (
           <fieldset key={i} className="flow-param-group">
             <legend>
@@ -302,15 +314,18 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
             <div className="grid-3">
               <label className="field">
                 <span>Target</span>
-                <input value={row.target} placeholder="0x…" onChange={(e) => setRow(i, { target: e.target.value })} />
+                <input {...fieldErrorProps(`${prefix}-target`, errors?.target)} aria-label="Target" value={row.target} placeholder="0x…" onChange={(e) => setRow(i, { target: e.target.value })} />
+                <FieldError id={`${prefix}-target`} message={errors?.target} />
               </label>
               <label className="field">
                 <span>Value (wei)</span>
-                <input inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
+                <input {...fieldErrorProps(`${prefix}-value`, errors?.value)} aria-label="Value (wei)" inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
+                <FieldError id={`${prefix}-value`} message={errors?.value} />
               </label>
               <label className="field">
                 <span>Calldata (hex)</span>
-                <textarea rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
+                <textarea {...fieldErrorProps(`${prefix}-data`, errors?.data)} aria-label="Calldata (hex)" rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
+                <FieldError id={`${prefix}-data`} message={errors?.data} />
               </label>
             </div>
             {analysis && (
@@ -376,7 +391,7 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
           />
           <details className="flow-envelope" open>
             <summary>Raw ownerExecute calldata ({(calldata.length - 2) / 2} bytes)</summary>
-            <pre className="ff-raw">{calldata}</pre>
+            <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw owner call bytes">{calldata}</pre>
           </details>
           <div className="actions">
             <button type="button" className="btn btn-secondary" onClick={simulate} disabled={simulating || !client || scope.demo || !scope.account}>
@@ -386,7 +401,11 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
           {scope.demo && <Notice kind="info">Demo data: owner calls are not simulated or signed.</Notice>}
         </>
       )}
-      {sim && !sim.ok && <Notice kind="danger">Simulation reverted: {sim.error}</Notice>}
+      <div ref={simulationStatus} tabIndex={-1} role="group" aria-label="Simulation result">
+        <PoliteStatus>{simulating ? "Simulating the owner call." : sim?.ok ? "Simulation succeeded."
+          : sim ? `Simulation reverted: ${sim.error}` : ""}</PoliteStatus>
+      </div>
+      {sim && !sim.ok && <Notice kind="danger" announce={false}>Simulation reverted: {sim.error}</Notice>}
       {sim?.ok && (
         <Notice kind="success">
           Simulation succeeded. Return data:
@@ -410,7 +429,9 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
           Sign owner call
         </button>
       </div>
-      <TxStatus config={scope.config} state={tx.state} />
+      <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+        <TxStatus config={scope.config} state={tx.state} />
+      </div>
       {!scope.demo && scope.vault && (
         <p className="small muted">
           Vault <AddressText config={scope.config} address={scope.vault} />

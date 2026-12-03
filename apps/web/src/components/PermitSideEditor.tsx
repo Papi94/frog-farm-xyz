@@ -2,20 +2,31 @@
 
 import { useId } from "react";
 import { PERMIT_PRESETS } from "@/lib/permit";
-import { WINDOW_PRESETS, windowSecondsOf, type WizardSide } from "@/lib/wizard";
-import { durationLabel } from "./ui";
+import { parseAmount } from "@/lib/format";
+import { parseRateLimit, WINDOW_PRESETS, windowSecondsOf, type WizardSide } from "@/lib/wizard";
+import { durationLabel, FieldError, fieldErrorProps } from "./ui";
 
 export function PermitSideEditor({
-  sideKey, from, side, onChange, allowDisable = true,
+  sideKey, from, side, onChange, allowDisable = true, validate = false, decimals,
 }: {
   sideKey: "buy" | "sell";
   from: string;
   side: WizardSide;
   onChange: (patch: (s: WizardSide) => void) => void;
   allowDisable?: boolean;
+  validate?: boolean;
+  decimals?: number;
 }) {
   const windowId = useId();
   const seconds = windowSecondsOf(side);
+  const perTrade = validate && decimals !== undefined ? parseAmount(side.perTrade, decimals) : undefined;
+  const budget = validate && decimals !== undefined ? parseAmount(side.budget, decimals) : undefined;
+  const capError = validate ? (!perTrade ? "Enter a valid positive per-trade cap."
+    : budget !== undefined && perTrade > budget ? "The per-trade cap cannot exceed the total budget." : undefined) : undefined;
+  const budgetError = validate && !budget ? "Enter a valid positive total budget." : undefined;
+  const rateErrors = validate ? parseRateLimit(side).errors : [];
+  const executionsError = rateErrors.find((error) => error.startsWith("max executions"));
+  const windowError = rateErrors.find((error) => !error.startsWith("max executions"));
   const standard = PERMIT_PRESETS.Standard[sideKey];
   return (
     <fieldset className="permit-side">
@@ -32,17 +43,19 @@ export function PermitSideEditor({
             <label className="field">
               <span>Per-trade cap</span>
               <div className="flow-input-unit">
-                <input inputMode="decimal" value={side.perTrade} onChange={(e) => onChange((s) => void (s.perTrade = e.target.value))} />
+                <input {...fieldErrorProps(`${windowId}-cap`, capError)} inputMode="decimal" value={side.perTrade} onChange={(e) => onChange((s) => void (s.perTrade = e.target.value))} />
                 <span>{from}</span>
               </div>
+              <FieldError id={`${windowId}-cap`} message={capError} />
               <small>{allowDisable ? `Standard: ${standard[0]} ${from} per trade.` : "Maximum input per trade."}</small>
             </label>
             <label className="field">
               <span>Total budget</span>
               <div className="flow-input-unit">
-                <input inputMode="decimal" value={side.budget} onChange={(e) => onChange((s) => void (s.budget = e.target.value))} />
+                <input {...fieldErrorProps(`${windowId}-budget`, budgetError)} inputMode="decimal" value={side.budget} onChange={(e) => onChange((s) => void (s.budget = e.target.value))} />
                 <span>{from}</span>
               </div>
+              <FieldError id={`${windowId}-budget`} message={budgetError} />
               <small>{allowDisable ? `Total the operator can spend. Standard: ${standard[1]} ${from}.` : "Maximum input across the new grant."}</small>
             </label>
           </div>
@@ -52,9 +65,10 @@ export function PermitSideEditor({
               <label className="field">
                 <span>Max executions</span>
                 <div className="flow-input-unit">
-                  <input inputMode="numeric" value={side.maxExecutions} onChange={(e) => onChange((s) => void (s.maxExecutions = e.target.value))} />
+                  <input {...fieldErrorProps(`${windowId}-executions`, executionsError)} inputMode="numeric" value={side.maxExecutions} onChange={(e) => onChange((s) => void (s.maxExecutions = e.target.value))} />
                   <span>per window</span>
                 </div>
+                <FieldError id={`${windowId}-executions`} message={executionsError} />
               </label>
               <div className="field">
                 <span id={windowId}>Window</span>
@@ -73,7 +87,7 @@ export function PermitSideEditor({
               <label className="field">
                 <span>Custom window</span>
                 <div className="flow-input-unit">
-                  <input inputMode="decimal" value={side.customWindowHours} onChange={(e) => onChange((s) => void (s.customWindowHours = e.target.value))} />
+                  <input {...fieldErrorProps(`${windowId}-window-error`, windowError)} inputMode="decimal" value={side.customWindowHours} onChange={(e) => onChange((s) => void (s.customWindowHours = e.target.value))} />
                   <span>hours</span>
                 </div>
               </label>

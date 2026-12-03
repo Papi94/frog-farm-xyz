@@ -30,36 +30,37 @@ export interface OwnerCall {
 export interface ParsedOwnerCalls {
   calls: OwnerCall[];
   errors: string[];
+  fieldErrors: Partial<Record<keyof OwnerCallRow, string>>[];
 }
 
 /** Parses raw owner-call rows. Nothing is inferred: target, wei value, and calldata are taken exactly as typed. */
 export function parseOwnerCalls(rows: readonly OwnerCallRow[]): ParsedOwnerCalls {
   const calls: OwnerCall[] = [];
   const errors: string[] = [];
+  const fieldErrors: ParsedOwnerCalls["fieldErrors"] = [];
   if (rows.length === 0) errors.push("Add at least one call.");
   rows.forEach((row, i) => {
     const target = row.target.trim();
     const value = row.value.trim() || "0";
     const data = row.data.trim() || "0x";
-    let ok = true;
+    const rowErrors: ParsedOwnerCalls["fieldErrors"][number] = {};
     if (!isAddress(target, { strict: false }) || target.toLowerCase() === zeroAddress) {
-      errors.push(`Call ${i + 1}: target must be a non-zero address.`);
-      ok = false;
+      rowErrors.target = "target must be a non-zero address.";
     }
     if (!/^\d+$/.test(value) || BigInt(value) > maxUint256) {
-      errors.push(`Call ${i + 1}: value must be a whole number of wei.`);
-      ok = false;
+      rowErrors.value = "value must be a whole number of wei.";
     }
     if (!isHex(data, { strict: true }) || (data.length - 2) % 2 !== 0) {
-      errors.push(`Call ${i + 1}: calldata must be 0x-prefixed hex bytes.`);
-      ok = false;
+      rowErrors.data = "calldata must be 0x-prefixed hex bytes.";
     } else if (data !== "0x" && size(data as Hex) < 4) {
-      errors.push(`Call ${i + 1}: calldata shorter than a 4-byte selector.`);
-      ok = false;
+      rowErrors.data = "calldata shorter than a 4-byte selector.";
     }
-    if (ok) calls.push({ target: getAddress(target), value: BigInt(value), data: data as Hex });
+    fieldErrors.push(rowErrors);
+    const messages = Object.values(rowErrors);
+    if (messages.length === 0) calls.push({ target: getAddress(target), value: BigInt(value), data: data as Hex });
+    else errors.push(...messages.map((message) => `Call ${i + 1}: ${message}`));
   });
-  return { calls, errors };
+  return { calls, errors, fieldErrors };
 }
 
 export function encodeOwnerExecute(calls: readonly OwnerCall[]): Hex {

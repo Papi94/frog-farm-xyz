@@ -31,8 +31,8 @@ hr,.divider{height:1px;border:0;background:var(--line);margin:24px 0}
 :focus-visible{outline:3px solid #4476b5;outline-offset:4px}
 .icon{width:21px;height:21px;vertical-align:middle}
 .eyebrow{font-family:var(--mono);font-weight:700;font-size:.77rem;letter-spacing:.12em;text-transform:uppercase;margin-bottom:12px}
-.skip-link{position:fixed;left:16px;top:-80px;background:var(--ink);color:white;padding:12px 20px;z-index:200}
-.skip-link:focus{top:12px}
+.skip-link{position:fixed;left:16px;top:12px;background:var(--ink);color:white;padding:12px 20px;z-index:200}
+.skip-link:not(:focus){clip-path:inset(50%);width:1px;height:1px;padding:0;overflow:hidden;white-space:nowrap}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:46px;padding:11px 20px;border:1.5px solid var(--ink);border-radius:5px;background:var(--surface);color:var(--ink);font-weight:700;font-size:.94rem;line-height:1.25;transition:background .15s,transform .15s,box-shadow .15s;text-align:center;text-decoration:none}
 .btn:hover{background:#e8eddd;transform:translateY(-1px)}
 .btn:active{transform:translateY(1px)}
@@ -354,6 +354,7 @@ to{transform:none;opacity:1}
 .stepper{gap:12px;font-size:.76rem}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+  .btn:is(:hover,:active),.index-card:hover,.public-nav > a:not(.btn):hover{transform:none!important}
 }
 .reduce-motion *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 @media(max-width:420px){.app-topbar .chain-label{display:none}

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Address, Hex } from "viem";
 import { usePublicClient } from "wagmi";
 import type { ChainConfig } from "@/config/chains";
 import { useTx } from "@/lib/hooks";
 import { describeRevert } from "@/lib/revert";
 import { wasSubmitted, type TxOutcome } from "@/lib/tx";
-import { Modal, Notice, Receipt, TxStatus } from "./ui";
+import { Modal, Notice, PoliteStatus, Receipt, TxStatus } from "./ui";
 
 /**
  * Reviews one owner transaction: a receipt of every field, the raw calldata, an eth_call simulation from the owner, and
@@ -54,6 +54,7 @@ export function OwnerTxDialog({
   const tx = useTx();
   const [simulation, setSimulation] = useState<{ ok: true } | { ok: false; error: string } | undefined>();
   const [sent, setSent] = useState(false);
+  const transactionStatus = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +70,7 @@ export function OwnerTxDialog({
 
   const sign = async () => {
     if (!canSign || !signReady || simulation?.ok !== true || sent) return;
+    transactionStatus.current?.focus();
     const outcome = await tx.run(config.id, send);
     if (wasSubmitted(outcome)) {
       setSent(true);
@@ -105,14 +107,18 @@ export function OwnerTxDialog({
         {showRawCalldata && (
           <details className="flow-envelope">
             <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
-            <pre className="ff-raw">{data}</pre>
+            <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw transaction bytes">{data}</pre>
           </details>
         )}
+        <PoliteStatus>{!canSign ? "Signing is unavailable." : !simulation ? "Simulating the exact call."
+          : simulation.ok ? "Simulation of the exact call succeeded." : `Simulation reverted: ${simulation.error}`}</PoliteStatus>
         {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name} (demo mode never signs).</Notice>}
         {canSign && !simulation && <Notice kind="info">Simulating with eth_call from your account…</Notice>}
         {simulation?.ok && <Notice kind="success">Simulation of this exact call succeeded.</Notice>}
-        {simulation && !simulation.ok && <Notice kind="danger">Simulation reverted: {simulation.error}</Notice>}
-        <TxStatus config={config} state={tx.state} seal={seal} />
+        {simulation && !simulation.ok && <Notice kind="danger" announce={false}>Simulation reverted: {simulation.error}</Notice>}
+        <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+          <TxStatus config={config} state={tx.state} seal={seal} />
+        </div>
       </div>
     </Modal>
   );

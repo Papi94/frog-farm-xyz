@@ -42,7 +42,7 @@ describe("owner calls", () => {
   });
 
   it("rejects malformed rows", () => {
-    const { errors } = parseOwnerCalls([
+    const { errors, fieldErrors } = parseOwnerCalls([
       { target: "0x0000000000000000000000000000000000000000", value: "1.5", data: "0xabc" },
       { target: USDC, value: "0", data: "0x1234" },
     ]);
@@ -51,6 +51,14 @@ describe("owner calls", () => {
       "Call 1: value must be a whole number of wei.",
       "Call 1: calldata must be 0x-prefixed hex bytes.",
       "Call 2: calldata shorter than a 4-byte selector.",
+    ]);
+    expect(fieldErrors).toEqual([
+      {
+        target: "target must be a non-zero address.",
+        value: "value must be a whole number of wei.",
+        data: "calldata must be 0x-prefixed hex bytes.",
+      },
+      { data: "calldata shorter than a 4-byte selector." },
     ]);
   });
 

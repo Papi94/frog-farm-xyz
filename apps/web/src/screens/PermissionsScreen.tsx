@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -16,7 +16,10 @@ import { SpotArt } from "@/components/SpotArt";
 import { PermitStamp } from "@/components/PermitStamp";
 import {
   AddressText,
+  FieldError,
+  fieldErrorProps,
   Notice,
+  PoliteStatus,
   Receipt,
   TxStatus,
 } from "@/components/ui";
@@ -104,6 +107,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   });
   const [preset, setPreset] = useState<PermitPreset | "Custom">("Standard");
   const reviewPanel = useRef<HTMLElement>(null);
+  const transactionStatus = useRef<HTMLDivElement>(null);
+  const fieldId = useId();
   const adjust = useRef<HTMLDetailsElement>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
   const exactReceipt = useRef<HTMLDetailsElement>(null);
@@ -114,6 +119,12 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
 
   const formKey = JSON.stringify(form);
   const current = review?.formKey === formKey ? review : null;
+  const errors = current?.build.errors ?? [];
+  const operatorError = errors.find((error) => error.startsWith("Grant: enter the Farmhand operator") || error.startsWith("Grant: the operator cannot"));
+  const stableError = errors.find((error) => error.startsWith("Grant: choose a stable token"));
+  const assetError = errors.find((error) => error.startsWith("Grant: choose a stock token"));
+  const expiryError = errors.find((error) => error.startsWith("Grant: expiry"));
+  const adapterError = errors.find((error) => error.startsWith("Adapter:") || error.startsWith("setAdapter:"));
   const included = form.tokens.filter((t) => t.include);
   const findIncluded = (address: string) => included.find((row) => row.address.toLowerCase() === address.toLowerCase());
   const stable = findIncluded(form.grant.stableToken);
@@ -263,6 +274,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
 
   const sign = async () => {
     if (!current?.calls || !current.simulation || !("ok" in current.simulation) || !current.simulation.ok) return;
+    transactionStatus.current?.focus();
     const data = current.calls.map((c) => c.data);
     const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, { chainId: config.id, address: state.address, abi: frogVaultAbi, functionName: "multicall", args: [data] }),
@@ -276,6 +288,11 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   };
 
   const simulationOk = current?.simulation !== undefined && "ok" in current.simulation && current.simulation.ok;
+  const reviewMessage = reviewing ? "Building the exact transaction preview."
+    : reviewError ? `Preview failed: ${reviewError}`
+    : current?.simulation && "skipped" in current.simulation ? current.simulation.skipped
+    : current?.simulation && "ok" in current.simulation && !current.simulation.ok ? `Simulation reverted: ${current.simulation.error}`
+    : simulationOk ? "Simulation of the exact batch succeeded." : "";
   const canSign = scope.ownerActions && !!current?.calls && simulationOk && acknowledged && !tx.busy && !reviewing;
   const adapter = adapterInfo(config, form.adapter);
   const v4Pool = config.uniswapV4?.pools[form.grant.v4Pool];
@@ -314,7 +331,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           <div className="form-grid permit-pair-fields">
             <label className="field">
               <span>Stable token</span>
-              <select value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
+              <select {...fieldErrorProps(`${fieldId}-stable`, stableError)} value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
                 <option value="">Choose…</option>
                 {form.tokens.filter((row) => row.include || row.feed).map((t) => (
                   <option key={t.address} value={t.address}>
@@ -322,10 +339,11 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                   </option>
                 ))}
               </select>
+              <FieldError id={`${fieldId}-stable`} message={stableError} />
             </label>
             <label className="field">
               <span>Traded asset</span>
-              <select value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
+              <select {...fieldErrorProps(`${fieldId}-asset`, assetError)} value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
                 <option value="">Choose…</option>
                 {form.tokens.filter((row) => row.include || row.feed).map((t) => (
                   <option key={t.address} value={t.address}>
@@ -333,21 +351,10 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                   </option>
                 ))}
               </select>
+              <FieldError id={`${fieldId}-asset`} message={assetError} />
             </label>
           </div>
         </div>
-        <fieldset className="permit-presets">
-          <legend>Limits</legend>
-          <div className="ws-segment">
-            {(Object.keys(PERMIT_PRESETS) as PermitPreset[]).map((option) => (
-              <button key={option} type="button" className={`ws-segment-btn ${preset === option ? "is-active" : ""}`} aria-pressed={preset === option}
-                onClick={() => update((form) => applyPermitPreset(form, option), option)}>
-                {option}
-              </button>
-            ))}
-          </div>
-          {preset === "Custom" && <small className="muted">Custom settings</small>}
-        </fieldset>
         <div className="permit-summary">
           {summary.length ? (
             <ul>
@@ -362,6 +369,18 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             <p className="permit-unprotected">Unprotected tokens in this batch: {otherUnprotected.map((row) => row.symbol).join(", ")}. Default Farmhands refuse them.</p>
           )}
         </div>
+        <fieldset className="permit-presets">
+          <legend>Limits</legend>
+          <div className="ws-segment">
+            {(Object.keys(PERMIT_PRESETS) as PermitPreset[]).map((option) => (
+              <button key={option} type="button" className={`ws-segment-btn ${preset === option ? "is-active" : ""}`} aria-pressed={preset === option}
+                onClick={() => update((form) => applyPermitPreset(form, option), option)}>
+                {option}
+              </button>
+            ))}
+          </div>
+          {preset === "Custom" && <small className="muted">Custom settings</small>}
+        </fieldset>
         <div className="permit-simple-controls">
           <button type="button" className="btn btn-primary" onClick={runReview} disabled={reviewing || tx.busy}>
             <Icon name="permit" /> {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Review & sign"}
@@ -382,14 +401,16 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           {operatorMode === "custom" && (
             <label className="field permit-custom-operator">
               <span>Operator address</span>
-              <input value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
+              <input {...fieldErrorProps(`${fieldId}-operator`, operatorError)} value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
+              <FieldError id={`${fieldId}-operator`} message={operatorError} />
               <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
             </label>
           )}
           <div className="form-grid">
             <label className="field">
               <span>Expiry (days from now)</span>
-              <input inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value), "Custom")} />
+              <input {...fieldErrorProps(`${fieldId}-expiry`, expiryError)} inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value), "Custom")} />
+              <FieldError id={`${fieldId}-expiry`} message={expiryError} />
               <small>After expiry, the operator can no longer trade. Standard: {PERMIT_PRESETS.Standard.expiryDays} days.</small>
             </label>
             {activePair.map((row) => (
@@ -402,8 +423,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             ))}
           </div>
           <div className="grid-2 permit-limit-grid">
-            <PermitSideEditor sideKey="buy" from={stable?.symbol ?? "stable token"} side={form.grant.buy} onChange={(patch) => update((f) => patch(f.grant.buy), "Custom")} />
-            <PermitSideEditor sideKey="sell" from={asset?.symbol ?? "asset"} side={form.grant.sell} onChange={(patch) => update((f) => patch(f.grant.sell), "Custom")} />
+            <PermitSideEditor sideKey="buy" validate={errors.some((error) => /^(Buy|grant\[)/.test(error))} decimals={stable?.decimals} from={stable?.symbol ?? "stable token"} side={form.grant.buy} onChange={(patch) => update((f) => patch(f.grant.buy), "Custom")} />
+            <PermitSideEditor sideKey="sell" validate={errors.some((error) => /^(Sell|grant\[)/.test(error))} decimals={asset?.decimals} from={asset?.symbol ?? "asset"} side={form.grant.sell} onChange={(patch) => update((f) => patch(f.grant.sell), "Custom")} />
           </div>
         </div>
       </details>
@@ -423,6 +444,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
               <label className="field">
                 <span>Adapter address</span>
                 <input
+                  {...fieldErrorProps(`${fieldId}-adapter`, adapterError)}
                   value={form.adapter}
                   list={`adapters-${config.id}`}
                   placeholder="0x…"
@@ -441,6 +463,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                     </option>
                   ))}
                 </datalist>
+                <FieldError id={`${fieldId}-adapter`} message={adapterError} />
                 <small>{adapter ? `${adapter.label} · ${ENCODING_LABEL[adapter.routeEncoding]}` : form.adapter ? "Not in this chain's configuration: verify the deployment." : ""}</small>
               </label>
               <label className="field">
@@ -519,7 +542,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
               ))}
             </datalist>
             {form.tokens.map((row, i) => (
-              <TokenRowEditor key={row.address} config={config} row={row} onChange={(patch) => update((f) => patch(f.tokens[i]), "Custom")} />
+              <TokenRowEditor key={row.address} config={config} row={row} errors={errors} onChange={(patch) => update((f) => patch(f.tokens[i]), "Custom")} />
             ))}
             <CustomTokenAdder config={config} existing={form.tokens.map((t) => t.address.toLowerCase())} onAdd={(row) => update((f) => void f.tokens.push(row))} />
           </section>
@@ -527,9 +550,10 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         </div>
       </details>
 
+      <PoliteStatus>{reviewMessage}</PoliteStatus>
       <section className="permit-review" ref={reviewPanel} tabIndex={-1} aria-label="Transaction review" hidden={!reviewing && !review && !reviewError && tx.state.status === "idle"}>
         {reviewing && <Notice>Building the exact transaction preview…</Notice>}
-        {reviewError && <Notice kind="danger">Preview failed: {reviewError}</Notice>}
+        {reviewError && <Notice kind="danger" announce={false}>Preview failed: {reviewError}</Notice>}
         {review && !current && <Notice kind="info">The form changed since the last preview. Build it again.</Notice>}
         {current && current.build.errors.length > 0 && (
           <Notice kind="danger">
@@ -552,7 +576,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         )}
         {current?.simulation && "skipped" in current.simulation && <Notice kind="info">{current.simulation.skipped}</Notice>}
         {current?.simulation && "ok" in current.simulation && !current.simulation.ok && (
-          <Notice kind="danger">Simulation reverted: {current.simulation.error}</Notice>
+          <Notice kind="danger" announce={false}>Simulation reverted: {current.simulation.error}</Notice>
         )}
         {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
         {current?.preview?.warnings.map((warning) => <Notice key={warning} kind="danger">{warning}</Notice>)}
@@ -583,13 +607,23 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             </div>
           </>
         )}
-        <TxStatus config={config} state={tx.state} seal="granted" />
+        <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+          <TxStatus config={config} state={tx.state} seal="granted" />
+        </div>
       </section>
     </>
   );
 }
 
-function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: WizardTokenRow; onChange: (patch: (r: WizardTokenRow) => void) => void }) {
+function TokenRowEditor({ config, row, errors, onChange }: {
+  config: ChainConfig; row: WizardTokenRow; errors: readonly string[]; onChange: (patch: (r: WizardTokenRow) => void) => void;
+}) {
+  const id = useId();
+  const rowErrors = errors.filter((error) => error.startsWith(`${row.symbol || row.address}:`));
+  const feedError = rowErrors.find((error) => /feed (?:is not an address|for this token)/.test(error));
+  const spreadError = rowErrors.find((error) => error.includes("max spread"));
+  const ageError = rowErrors.find((error) => error.includes("max feed age"));
+  const confirmationError = rowErrors.find((error) => error.includes("tick the confirmation"));
   const feed = findFeed(config, row.feed);
   return (
     <fieldset className={`flow-param-group ff-token-row ${row.include ? "" : "ff-excluded"}`}>
@@ -609,27 +643,31 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
             <label className="field">
               <span>Chainlink USD feed</span>
               <input
+                {...fieldErrorProps(`${id}-feed`, feedError)}
                 value={row.feed}
                 placeholder="0x… feed address"
                 list={`feeds-${config.id}`}
                 disabled={row.disableOracle}
                 onChange={(e) => onChange((r) => void (r.feed = e.target.value))}
               />
+              <FieldError id={`${id}-feed`} message={feedError} />
               <small>{feed ? feed.description : row.feed ? "Not in config: verify it quotes this token in USD" : ""}</small>
             </label>
             <label className="field">
               <span>Max spread</span>
               <div className="flow-input-unit">
-                <input inputMode="numeric" value={row.spreadBps} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))} />
+                <input {...fieldErrorProps(`${id}-spread`, spreadError)} inputMode="numeric" value={row.spreadBps} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))} />
                 <span>bps</span>
               </div>
+              <FieldError id={`${id}-spread`} message={spreadError} />
             </label>
             <label className="field">
               <span>Max feed age</span>
               <div className="flow-input-unit">
-                <input inputMode="decimal" value={row.maxAgeHours} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))} />
+                <input {...fieldErrorProps(`${id}-age`, ageError)} inputMode="decimal" value={row.maxAgeHours} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))} />
                 <span>hours</span>
               </div>
+              <FieldError id={`${id}-age`} message={ageError} />
               <small>{Number.isFinite(Number(row.maxAgeHours)) ? `${Math.round(Number(row.maxAgeHours) * 3600)} s` : ""}</small>
             </label>
           </div>
@@ -657,8 +695,9 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
                     grant that uses {row.symbol}.
                   </p>
                   <label className="flow-check">
-                    <input type="checkbox" checked={row.confirmDisable} onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))} />
+                    <input {...fieldErrorProps(`${id}-confirm`, confirmationError)} type="checkbox" checked={row.confirmDisable} onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))} />
                     <span>I understand that swaps with {row.symbol} will have no oracle price protection and that default Farmhands will refuse this token.</span>
+                    <FieldError id={`${id}-confirm`} message={confirmationError} />
                   </label>
                 </Notice>
               )}
@@ -671,12 +710,14 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
 }
 
 function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; existing: string[]; onAdd: (row: WizardTokenRow) => void }) {
+  const errorId = useId();
   const client = usePublicClient({ chainId: config.id });
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const add = async () => {
+    if (busy) return;
     setError(undefined);
     const trimmed = address.trim();
     if (!isAddress(trimmed, { strict: false })) return setError("Not an address.");
@@ -714,12 +755,16 @@ function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; ex
     <div className="ff-inline-form">
       <label className="field">
         <span>Add another ERC-20</span>
-        <input aria-label="Custom token address" placeholder="0x… token address" value={address} onChange={(e) => setAddress(e.target.value)} />
+        <input {...fieldErrorProps(errorId, error)} aria-label="Custom token address" placeholder="0x… token address" value={address} readOnly={busy} onChange={(e) => {
+          setAddress(e.target.value);
+          setError(undefined);
+        }} />
+        <FieldError id={errorId} message={error} />
       </label>
-      <button type="button" className="btn btn-secondary" onClick={add} disabled={busy}>
+      <button type="button" className="btn btn-secondary" onClick={add} aria-disabled={busy}>
         Add token
       </button>
-      {error && <p className="flow-inline-error">{error}</p>}
+      <PoliteStatus>{busy ? "Reading the token." : error ?? ""}</PoliteStatus>
     </div>
   );
 }

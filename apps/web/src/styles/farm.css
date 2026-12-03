@@ -471,9 +471,6 @@
 .permit-review .permit-layer { margin: 0; }
 .permit-review .flow-check { margin: 0; }
 .permit-sign {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -522,7 +519,7 @@
   .permit-setup-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 14px; }
   .permit-setup-fields .permit-farmhand-picker { margin-bottom: 0; }
   .permit-slip:has(.permit-setup-fields) { padding-block: 18px; }
-  .permit-slip .permit-setup-fields + .permit-presets { margin-block: 8px; }
+  .permit-slip .permit-presets { margin-block: 8px; }
 }
 @media (max-width: 480px) {
   .permit-slip .permit-pair-fields { grid-template-columns: 1fr; }

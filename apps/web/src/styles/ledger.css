@@ -101,7 +101,6 @@
     min-height: 44px;
   }
   .read-permit-actions > :is(.btn, .text-link) { min-height: 44px; }
-  .permit-sign { position: static; }
 }
 
 .flow-template-selector { min-height: 48px; }

@@ -145,3 +145,10 @@ An opt-in integration test runs the same chain code against real contracts on a 
 anvil --port 8546 &
 FROGFARM_ANVIL_RPC_URL=http://127.0.0.1:8546 pnpm test anvil
 ```
+
+Start the demo on Base and run the keyboard acceptance script from `apps/web` with Python Playwright and Chromium available. The script checks focus, receipt order, and disabled demo signing at three viewport sizes. Screenshots go to `/tmp/ff-ui-refine/keyboard` by default.
+
+```sh
+NEXT_PUBLIC_DEMO_MODE=true NEXT_PUBLIC_SHOW_DESIGN_ROUTES=true NEXT_PUBLIC_DEFAULT_CHAIN_ID=8453 pnpm dev -p 3431
+FF_PREVIEW=http://127.0.0.1:3431 python3 -I accessibility/keyboard.py
+```

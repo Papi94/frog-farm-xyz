@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { isAddressEqual } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -26,7 +26,7 @@ import { OwnerTxDialog } from "./OwnerTxDialog";
 import { PermitSideEditor } from "./PermitSideEditor";
 import { PreviewView } from "./PreviewView";
 import { FieldLoading, ReadError, type VaultScope } from "./VaultGate";
-import { Notice } from "./ui";
+import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "./ui";
 
 interface Review {
   snapshot: ReplacementSnapshot;
@@ -69,12 +69,14 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   const [error, setError] = useState<string>();
   const [needsReview, setNeedsReview] = useState(false);
   const submitted = useRef(false);
+  const expiryId = useId();
 
   const original = baseline.grant;
   const routes = grantCreationRoutes(original, activity.data?.items ?? []);
   const draftLimits = readPermitLimits(limits, input.decimals);
   const sameTotal = draftLimits?.totalBudget === unused;
   const draftExpiry = parseReplacementExpiry(expiry);
+  const expiryError = error && draftExpiry === undefined ? "Enter a valid UTC expiry." : undefined;
   const canSign = Boolean(scope.ownerActions && scope.vault && isAddressEqual(scope.vault, vault));
   const available = input.decimals !== undefined && routes !== undefined;
   const sentence = (grantLimits: NonNullable<typeof draftLimits>, until: bigint) => permitSentence({
@@ -224,6 +226,8 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
             from={input.symbol}
             side={limits}
             allowDisable={false}
+            decimals={input.decimals}
+            validate={Boolean(error)}
             onChange={(change) => setLimits((previous) => {
               const next = { ...previous };
               change(next);
@@ -238,13 +242,15 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
           </div>
           <label className="field">
             <span>Expiry (UTC)</span>
-            <input type="datetime-local" step={1} value={expiry} onChange={(event) => setExpiry(event.target.value)} />
+            <input {...fieldErrorProps(expiryId, expiryError)} type="datetime-local" step={1} value={expiry} onChange={(event) => setExpiry(event.target.value)} />
+            <FieldError id={expiryId} message={expiryError} />
             <small>Enter the date and time in UTC.</small>
           </label>
           {draftLimits && draftExpiry !== undefined && <p className="permit-summary">{sentence(draftLimits, draftExpiry)}</p>}
           {error && <Notice kind="danger">{error}</Notice>}
+          <PoliteStatus>{reviewing ? "Checking the original grant and building the exact review." : ""}</PoliteStatus>
           <div className="actions">
-            <button type="button" className="btn btn-primary" onClick={() => void openReview()} disabled={reviewing}>
+            <button type="button" className="btn btn-primary" onClick={() => void openReview()} aria-disabled={reviewing}>
               {reviewing ? "Checking the grant…" : "Review new limits"}
             </button>
           </div>
