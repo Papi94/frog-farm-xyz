@@ -300,6 +300,10 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 	}
 	out := r.o.Ingest.PostReport(r.ctx, body)
 	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
+	if out.Status == StatusRejected && out.Code == report.CodeReporterNotAuthorized {
+		// The indexer holds no current authorization for this reporter; submit it again before the next report.
+		delete(r.acked, gk)
+	}
 	if out.Status != StatusAccepted || out.Attempts > 1 {
 		r.record(t, outcome)
 	} else {

@@ -217,7 +217,7 @@ After a tick's audit record is written, the farmhand hands the record to a bound
 
 | Tick outcome | Reports |
 | --- | --- |
-| Hold | One `hold` per configured grant: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer, the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
+| Hold | One `hold` per configured grant with a current authorization: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer when it was valid, the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
 | Swap decision | A `decision` for the decision's grant: assets, amounts, route hash and source, advisory quote, deadline, expiry, checks, simulation result with an error code only, and `dryRun`. |
 | Signed transaction | Also an `execution-context` with `txHash`, the decision report's sequence, and the simulated and quoted outputs. |
 | No validated decision, for example a snapshot error | Nothing. |
@@ -230,7 +230,7 @@ Each grant has its own counter in `<audit-log>.report-sequences.json`, next to t
 
 ### Delivery and failures
 
-Reports go to `INDEXER_INGEST_URL` + `/v1/ingest/reports`, and authorizations to `/v1/ingest/authorizations`. Each attempt times out after 5 seconds. A request gets at most 3 attempts, with 1 s and 2 s backoff, or the indexer's `retryAfterSeconds` up to 10 s. A retry resends the same bytes and never re-signs. The client follows no redirects and uses no proxy. A rejection, or any 4xx other than 408 and 429, is final. At shutdown the farmhand waits up to 20 seconds for queued reports.
+Reports go to `INDEXER_INGEST_URL` + `/v1/ingest/reports`, and authorizations to `/v1/ingest/authorizations`. When the indexer answers `reporter-not-authorized`, the reporter submits the authorization again before the next report. Each attempt times out after 5 seconds. A request gets at most 3 attempts, with 1 s and 2 s backoff, or the indexer's `retryAfterSeconds` up to 10 s. A retry resends the same bytes and never re-signs. The client follows no redirects and uses no proxy. A rejection, or any 4xx other than 408 and 429, is final. At shutdown the farmhand waits up to 20 seconds for queued reports.
 
 Reporting never blocks or changes a tick. The queue never blocks, and a full queue drops ticks and counts them. Failures go to the console and the audit log as fixed codes, without the indexer's address. The ingest URL is also registered with the redactor.
 

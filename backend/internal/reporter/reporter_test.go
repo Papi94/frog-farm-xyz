@@ -17,6 +17,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
@@ -407,5 +409,56 @@ func TestEnqueueIgnoresTicksWithoutDecision(t *testing.T) {
 	closeReporter(t, r)
 	if got, _, posts := idx.snapshot(); len(got) != 0 || posts != 0 {
 		t.Fatalf("reported a tick without a decision")
+	}
+}
+
+func TestInvalidProviderAnswerHoldOmitsAnswer(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	rec := holdRecord(t)
+	rec.Policy.Checks = rec.Policy.Checks[:1] // no failing check
+	rec.Answer = &provider.Answer{Provider: "mock", Model: "mock-1", Choice: decision.ChoiceBuy, Confidence: 1.5}
+	r.Enqueue(rec)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 2 || len(rejects) != 0 {
+		t.Fatalf("reports %d, rejects %v", len(got), rejects)
+	}
+	var p map[string]any
+	_ = json.Unmarshal(got[0].Verified.Payload, &p)
+	if p["reasonCode"] != ReasonInvalidProviderAnswer || p["provider"] != nil {
+		t.Fatalf("payload %s", got[0].Verified.Payload)
+	}
+}
+
+func TestAuthorizationResubmittedAfterNotAuthorized(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.auths = s.auths[:1]
+	r := s.mustStart(t, idx.srv.URL)
+	waitReports := func(n int) {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got, rejects, _ := idx.snapshot()
+			if len(got)+len(rejects) >= n || time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	r.Enqueue(holdRecord(t))
+	waitReports(1)
+	idx.mu.Lock()
+	idx.auths = map[string]report.VerifiedAuthorization{} // the indexer lost its authorization
+	idx.mu.Unlock()
+	r.Enqueue(holdRecord(t))
+	waitReports(2)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, rejects, posts := idx.snapshot()
+	if posts != 2 || len(rejects) != 1 || rejects[0] != report.CodeReporterNotAuthorized || len(got) != 2 ||
+		got[1].Verified.Report.Sequence != 3 {
+		t.Fatalf("posts %d, rejects %v, reports %d", posts, rejects, len(got))
 	}
 }

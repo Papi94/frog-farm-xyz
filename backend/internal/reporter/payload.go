@@ -98,7 +98,8 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 	for _, c := range rec.Policy.Checks {
 		t.checks = append(t.checks, checkJSON{Name: c.Name, OK: c.OK})
 	}
-	if a := rec.Answer; a != nil {
+	// An answer that failed validation is not reported; the hold's reason code says so.
+	if a := rec.Answer; a != nil && a.Validate() == nil {
 		t.answer = &providerJSON{Name: a.Provider, Model: a.Model, Answer: answerJSON{Choice: string(a.Choice), Confidence: a.Confidence}}
 	}
 
