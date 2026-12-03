@@ -62,6 +62,8 @@ contract UniswapV4AdapterVaultTest is Test {
             maxAmountPerTrade: 100e6,
             totalBudget: 300e6,
             expiry: uint64(block.timestamp + 1 days),
+            maxExecutionsPerWindow: 4,
+            windowSeconds: 6 hours,
             routeHashes: routes
         });
 
