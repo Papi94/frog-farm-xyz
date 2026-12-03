@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Hex } from "viem";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
@@ -13,7 +13,7 @@ import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { AddressText, Authority, ChainLabel, FieldPlaque, Notice, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
-import type { VaultState } from "@/lib/chainReads";
+import type { TokenView, VaultState } from "@/lib/chainReads";
 import { formatTokenAmount, parseAmount } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
 import { analyzeOwnerCall, encodeOwnerExecute, parseOwnerCalls, totalValue, type OwnerCallRow } from "@/lib/ownerCall";
@@ -87,7 +87,16 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const [token, setToken] = useState<string>(tokens.find((t) => (t.balance ?? 0n) > 0n)?.address ?? tokens[0]?.address ?? "");
   const [to, setTo] = useState<string>(scope.account ?? "");
   const [amount, setAmount] = useState("");
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState<{
+    vault: Address;
+    chainId: number;
+    account?: Address;
+    token: TokenView;
+    amount: bigint;
+    recipient: Address;
+  }>();
+  const closeReview = useCallback(() => setReview(undefined), []);
+  const currentReview = review?.vault === state.address && review.chainId === scope.config.id ? review : undefined;
 
   const selected = tokens.find((t) => t.address === token);
   const raw = selected?.decimals !== undefined ? parseAmount(amount, selected.decimals) : undefined;
@@ -130,7 +139,10 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) setReview(true);
+          if (valid && selected && raw !== undefined && recipient) {
+            // Keep the reviewed terms and starting balance available after the form resets or balances refresh.
+            setReview({ vault: state.address, chainId: scope.config.id, account: scope.account, token: selected, amount: raw, recipient });
+          }
         }}
       >
         <label className="field">
@@ -182,35 +194,36 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           </button>
         </div>
       </form>
-      {review && selected && raw !== undefined && recipient && scope.vault && (
+      {currentReview && (
         <OwnerTxDialog
           title="Review your withdrawal"
-          receiptTitle={amountText(raw, selected)}
+          receiptTitle={amountText(currentReview.amount, currentReview.token)}
           rows={[
-            ["From vault", <span key="v" className="mono break">{state.address}</span>],
+            ["From vault", <span key="v" className="mono break">{currentReview.vault}</span>],
             ["Function", "withdraw(address,address,uint256)"],
-            ["Token", <span key="t" className="mono break">{`${selected.symbol} · ${selected.address}`}</span>],
-            ["Amount", `${raw.toString()} raw = ${amountText(raw, selected)}`],
-            ["Destination", <span key="d" className="mono break">{recipient}</span>],
-            ["Balance before", selected.balance !== undefined ? amountText(selected.balance, selected) : "unknown"],
-            ["Balance after", selected.balance !== undefined ? amountText(selected.balance - raw, selected) : "unknown"],
+            ["Token", <span key="t" className="mono break">{`${currentReview.token.symbol} · ${currentReview.token.address}`}</span>],
+            ["Amount", `${currentReview.amount} raw = ${amountText(currentReview.amount, currentReview.token)}`],
+            ["Destination", <span key="d" className="mono break">{currentReview.recipient}</span>],
+            ["Balance before", currentReview.token.balance !== undefined ? amountText(currentReview.token.balance, currentReview.token) : "unknown"],
+            ["Balance after", currentReview.token.balance !== undefined ? amountText(currentReview.token.balance - currentReview.amount, currentReview.token) : "unknown"],
             ["Grant changes", "None"],
           ]}
           config={scope.config}
-          account={scope.account}
-          to={state.address}
-          data={encodeFunctionData({ abi: frogVaultAbi, functionName: "withdraw", args: [selected.address, recipient, raw] })}
-          canSign={scope.ownerActions}
+          account={currentReview.account}
+          to={currentReview.vault}
+          data={encodeFunctionData({ abi: frogVaultAbi, functionName: "withdraw", args: [currentReview.token.address, currentReview.recipient, currentReview.amount] })}
+          canSign={scope.ownerActions && currentReview.account === scope.account}
+          keepOpenWhileBusy
           send={() =>
             writeContract(wagmiConfig, {
               chainId: scope.config.id,
-              address: state.address,
+              address: currentReview.vault,
               abi: frogVaultAbi,
               functionName: "withdraw",
-              args: [selected.address, recipient, raw],
+              args: [currentReview.token.address, currentReview.recipient, currentReview.amount],
             })
           }
-          onClose={() => setReview(false)}
+          onClose={closeReview}
           onSubmitted={() => setAmount("")}
         />
       )}
