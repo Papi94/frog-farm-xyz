@@ -129,7 +129,7 @@ Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vault
 | --- | --- |
 | `contracts/` | Vault, permissions, typed on-chain adapters, and contract tests |
 | `backend/` | Go orchestrator, provider integration, simulations, execution audit, and signed reports |
-| `indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI |
+| `backend/cmd/indexer/`, `backend/internal/indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI. It shares the backend module to import `internal/report` and the vault bindings |
 | `apps/web/` | Vault setup, Farmhand assignment, permissions, and activity |
 | `schemas/` | Versioned Farmhand parameter, provider decision, and signed report schemas, with report test vectors |
 | `deploy/` | Chain configuration, deployment tooling, and deployment records |

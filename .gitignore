@@ -55,3 +55,7 @@ contracts/report/
 # Orchestrator outputs
 backend/farmhand
 farmhand-audit.jsonl
+
+# Indexer outputs
+backend/indexer
+indexer-data/

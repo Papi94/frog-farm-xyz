@@ -1,0 +1,22 @@
+{
+  "chainId": 31337,
+  "rpcUrl": "http://127.0.0.1:8545",
+  "factory": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "startBlock": 0,
+  "confirmations": 2,
+  "maxBlockRange": 2000,
+  "addressesPerQuery": 200,
+  "pollIntervalSeconds": 5,
+  "dataDir": "./indexer-data",
+  "ingest": {
+    "listen": "127.0.0.1:8081",
+    "reporterPerMinute": 60,
+    "reporterBurst": 20,
+    "globalPerMinute": 600,
+    "globalBurst": 100
+  },
+  "readApi": {
+    "listen": "127.0.0.1:8080",
+    "corsOrigins": ["http://localhost:3000"]
+  }
+}
