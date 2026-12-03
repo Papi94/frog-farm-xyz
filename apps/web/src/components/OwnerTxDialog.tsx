@@ -1,0 +1,103 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import type { Address, Hex } from "viem";
+import { usePublicClient } from "wagmi";
+import type { ChainConfig } from "@/config/chains";
+import { useTx } from "@/lib/hooks";
+import { describeRevert } from "@/lib/revert";
+import { wasSubmitted, type TxOutcome } from "@/lib/tx";
+import { Modal, Notice, Receipt, TxStatus } from "./ui";
+
+/**
+ * Reviews one owner transaction: a receipt of every field, the raw calldata, an eth_call simulation from the owner, and
+ * then the wallet signature. A submitted transaction closes the review so it cannot be re-signed blindly.
+ */
+export function OwnerTxDialog({
+  title,
+  receiptTitle,
+  rows,
+  config,
+  account,
+  to,
+  data,
+  canSign,
+  send,
+  onClose,
+  onSubmitted,
+  children,
+}: {
+  title: string;
+  receiptTitle: string;
+  rows: [string, ReactNode][];
+  config: ChainConfig;
+  account?: Address;
+  to: Address;
+  data: Hex;
+  canSign: boolean;
+  send: () => Promise<Hex>;
+  onClose: () => void;
+  onSubmitted?: (outcome: TxOutcome) => void;
+  children?: ReactNode;
+}) {
+  const client = usePublicClient({ chainId: config.id });
+  const tx = useTx();
+  const [simulation, setSimulation] = useState<{ ok: true } | { ok: false; error: string } | undefined>();
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!client || !account || !canSign) return;
+    client
+      .call({ account, to, data })
+      .then(() => !cancelled && setSimulation({ ok: true }))
+      .catch((e: unknown) => !cancelled && setSimulation({ ok: false, error: describeRevert(e) }));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, account, to, data, canSign]);
+
+  const sign = async () => {
+    const outcome = await tx.run(config.id, send);
+    if (wasSubmitted(outcome)) {
+      setSent(true);
+      onSubmitted?.(outcome);
+    }
+  };
+
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            {sent ? "Close" : "Back"}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign || simulation?.ok !== true || tx.busy || sent}>
+            Sign with owner wallet
+          </button>
+        </>
+      }
+    >
+      <div className="stack flow-review">
+        <Receipt
+          eyebrow={`Owner transaction · ${config.name} (${config.id})`}
+          title={receiptTitle}
+          rows={[...rows, ["To", <span key="to" className="mono break">{to}</span>], ["Value", "0"]]}
+          footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
+        />
+        {children}
+        <details className="flow-envelope">
+          <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
+          <pre className="ff-raw">{data}</pre>
+        </details>
+        {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name} (demo mode never signs).</Notice>}
+        {canSign && !simulation && <Notice kind="info">Simulating with eth_call from your account…</Notice>}
+        {simulation?.ok && <Notice kind="success">Simulation of this exact call succeeded.</Notice>}
+        {simulation && !simulation.ok && <Notice kind="danger">Simulation reverted: {simulation.error}</Notice>}
+        <TxStatus config={config} state={tx.state} />
+      </div>
+    </Modal>
+  );
+}

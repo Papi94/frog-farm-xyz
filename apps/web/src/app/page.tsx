@@ -1,5 +1,5 @@
-import { ClientApp } from "./ClientApp";
+import { Landing } from "@/screens/Landing";
 
 export default function Home() {
-  return <ClientApp />;
+  return <Landing />;
 }

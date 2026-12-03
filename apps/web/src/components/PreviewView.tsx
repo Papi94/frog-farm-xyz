@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { previewToText, type SetupPreview } from "@/lib/preview";
+import { Icon } from "./icons";
 
 /** Renders every call and field of the setup batch, with raw calldata, before the owner signs. */
 export function PreviewView({ preview }: { preview: SetupPreview }) {
@@ -12,55 +13,58 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
   };
 
   return (
-    <div className="preview">
-      <div className="row">
-        <strong>
-          {preview.signature} on {preview.chainName} (chain {preview.chainId})
-        </strong>
-        <button type="button" className="secondary" onClick={copy}>
-          {copied ? "Copied" : "Copy as text"}
+    <div className="ff-preview">
+      <div className="ff-preview-head">
+        <div>
+          <p className="eyebrow">Exact preview</p>
+          <strong className="mono break">
+            {preview.signature} [{preview.selector}]
+          </strong>
+          <p className="small muted">
+            to <span className="mono break">{preview.target}</span> on {preview.chainName} (chain {preview.chainId}), {preview.calls.length} calls, value 0
+          </p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-small" onClick={copy}>
+          <Icon name="copy" /> {copied ? "Copied" : "Copy as text"}
         </button>
       </div>
-      <p className="small">
-        to <span className="mono">{preview.target}</span>, selector <span className="mono">{preview.selector}</span>,{" "}
-        {preview.calls.length} calls, value 0
-      </p>
       {preview.warnings.map((w) => (
-        <p key={w} className="callout callout-danger">
-          {w}
-        </p>
+        <div key={w} className="notice notice-danger">
+          <Icon name="alert" />
+          <div>{w}</div>
+        </div>
       ))}
       {preview.calls.map((call) => (
-        <div key={call.index} className="preview-call">
+        <section key={call.index} className="ff-preview-call">
           <h3>
-            Call {call.index + 1} of {preview.calls.length}: <span className="mono">{call.signature}</span>{" "}
+            Call {call.index + 1} of {preview.calls.length}: <span className="mono break">{call.signature}</span>{" "}
             <span className="mono muted">[{call.selector}]</span>
           </h3>
           {call.items.map((item) => (
-            <div key={item.title} className="preview-item">
+            <div key={item.title} className="ff-preview-item">
               <h4 className="mono">{item.title}</h4>
               <dl className="kv">
                 {item.fields.map((f) => (
-                  <div key={f.label} className={f.warning ? "kv-row warn" : "kv-row"}>
+                  <div key={f.label} className={f.warning ? "ff-warn" : undefined}>
                     <dt className="mono">{f.label}</dt>
                     <dd className="mono break">
                       {f.value}
-                      {f.warning && <span className="field-warning">{f.warning}</span>}
+                      {f.warning && <span className="ff-field-warning">{f.warning}</span>}
                     </dd>
                   </div>
                 ))}
               </dl>
             </div>
           ))}
-          <details>
+          <details className="flow-envelope">
             <summary>Raw calldata ({(call.data.length - 2) / 2} bytes)</summary>
-            <pre className="raw">{call.data}</pre>
+            <pre className="ff-raw">{call.data}</pre>
           </details>
-        </div>
+        </section>
       ))}
-      <details>
+      <details className="flow-envelope">
         <summary>Raw multicall calldata ({(preview.data.length - 2) / 2} bytes)</summary>
-        <pre className="raw">{preview.data}</pre>
+        <pre className="ff-raw">{preview.data}</pre>
       </details>
     </div>
   );

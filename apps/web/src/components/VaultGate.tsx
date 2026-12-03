@@ -1,0 +1,109 @@
+"use client";
+
+import Link from "next/link";
+import type { ReactNode } from "react";
+import type { VaultState } from "@/lib/chainReads";
+import { errorMessage, useFieldName, useVaultOrigin, useVaultState, useWatchedVaults } from "@/lib/hooks";
+import { useFarm, useSelectedVault } from "./FarmContext";
+import { EmptyState, Notice } from "./ui";
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Everything a vault screen needs: the selected vault, its state, its factory origin, and whether owner actions apply. */
+export function useVaultScope() {
+  const farm = useFarm();
+  const selected = useSelectedVault();
+  const state = useVaultState(farm.config, selected.vault);
+  const origin = useVaultOrigin(farm.config, selected.vault, selected.fromFactoryScan);
+  const [name, setName] = useFieldName(farm.config.id, selected.vault);
+  const verified = origin.data?.status === "verified";
+  const isOwner = Boolean(state.data && farm.account && same(state.data.owner, farm.account));
+  /** Owner transactions are offered only for a factory-verified vault, owned by the connected live wallet. */
+  const ownerActions = verified && isOwner && farm.canSign;
+  return { ...farm, ...selected, state, origin, name, setName, verified, isOwner, ownerActions };
+}
+
+export type VaultScope = ReturnType<typeof useVaultScope>;
+
+/** Why owner actions are not available, or nothing when they are. */
+export function OwnerActionNote({ scope }: { scope: VaultScope }) {
+  if (scope.ownerActions) return null;
+  let text: string;
+  if (scope.demo) text = "Demo data: previews work, but nothing is signed or sent.";
+  else if (!scope.account) text = "Connect the owner wallet to sign owner transactions.";
+  else if (!scope.canSign) text = `Switch your wallet to ${scope.config.name} to sign.`;
+  else if (!scope.verified) text = "Owner actions stay off until the vault's factory origin is verified.";
+  else text = "The connected account is not this vault's owner. Owner actions are disabled.";
+  return <Notice kind={scope.demo ? "info" : "warning"}>{text}</Notice>;
+}
+
+/** Renders loading, empty, unverified, and error states; otherwise the screen with the loaded vault state. */
+export function VaultGate({ scope, children }: { scope: VaultScope; children: (state: VaultState) => ReactNode }) {
+  const watched = useWatchedVaults(scope.config.id, scope.account);
+  if (!scope.vault) {
+    return (
+      <EmptyState
+        eyebrow="A field of your own"
+        title={scope.account ? "No fields yet." : "Connect to see your fields."}
+        description={
+          scope.account
+            ? "Create a vault through the factory, or add a vault the factory created for you."
+            : "Connect the owner wallet. Your fields come from the factory's VaultCreated events."
+        }
+        actions={
+          <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
+            {scope.account ? "Create or add a vault" : "Connect wallet"}
+          </Link>
+        }
+      />
+    );
+  }
+  if (scope.origin.isLoading) return <Skeleton label="Checking the vault's factory origin" />;
+  if (scope.origin.error) {
+    return <Notice kind="danger">Could not check this vault&apos;s origin: {errorMessage(scope.origin.error)}. Owner actions stay off.</Notice>;
+  }
+  if (scope.origin.data?.status === "unverified") {
+    const remembered = watched.vaults.some((v) => same(v, scope.vault!));
+    return (
+      <section className="card ff-unverified">
+        <h2>Not a Frog Farm vault from the configured factory.</h2>
+        <Notice kind="danger">
+          <p>
+            <span className="mono break">{scope.vault}</span>
+          </p>
+          <p>{scope.origin.data.reason}</p>
+          <p>Owner actions are not offered for it. A look-alike contract can copy the vault&apos;s interface; only the factory&apos;s own VaultCreated event proves the origin.</p>
+        </Notice>
+        <div className="actions">
+          {remembered && (
+            <button type="button" className="btn btn-danger" onClick={() => watched.remove(scope.vault!)}>
+              Forget this address
+            </button>
+          )}
+          <Link className="btn btn-secondary" href="/farm">
+            Back to the farm
+          </Link>
+        </div>
+      </section>
+    );
+  }
+  if (scope.state.isLoading) return <Skeleton label="Loading the vault" />;
+  if (scope.state.error || !scope.state.data) {
+    return <Notice kind="danger">Could not read vault {scope.vault}: {errorMessage(scope.state.error)}</Notice>;
+  }
+  return <>{children(scope.state.data)}</>;
+}
+
+export function Skeleton({ label }: { label: string }) {
+  return (
+    <section className="card">
+      <div className="ws-skeleton-demo" role="status" aria-label={label}>
+        <span className="ws-skeleton ws-skeleton-short" />
+        <span className="ws-skeleton ws-skeleton-title" />
+        <span className="ws-skeleton ws-skeleton-line" />
+        <span className="ws-skeleton ws-skeleton-line" />
+      </div>
+      <p className="muted small">{label}…</p>
+    </section>
+  );
+}
