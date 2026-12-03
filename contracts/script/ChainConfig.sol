@@ -18,7 +18,7 @@ abstract contract ChainConfig is Script {
         return vm.readFile(CHAINS_JSON);
     }
 
-    function _chainPath(uint256 chainId) internal view returns (string memory) {
+    function _chainPath(uint256 chainId) internal pure returns (string memory) {
         return string.concat(".chains.", vm.toString(chainId));
     }
 
