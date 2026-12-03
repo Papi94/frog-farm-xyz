@@ -1,0 +1,323 @@
+// Package api serves the indexer's public, read-only API for the web UI. It has no write endpoints: any method
+// other than GET, HEAD, or a CORS preflight OPTIONS is refused before routing.
+//
+// Responses are built only from chain facts and stored signed reports. Nothing in them comes from another request's
+// connection, so the read API never exposes a report sender's network address.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
+)
+
+// Pagination limits.
+const (
+	DefaultLimit = 50
+	MaxLimit     = 200
+)
+
+// Handler serves the read API.
+type Handler struct {
+	st      *store.Store
+	origins map[string]bool
+	mux     *http.ServeMux
+}
+
+// New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
+func New(st *store.Store, corsOrigins []string) (*Handler, error) {
+	h := &Handler{st: st, origins: map[string]bool{}, mux: http.NewServeMux()}
+	for _, o := range corsOrigins {
+		if err := ValidateOrigin(o); err != nil {
+			return nil, err
+		}
+		h.origins[o] = true
+	}
+	h.mux.HandleFunc("GET /v1/status", h.status)
+	h.mux.HandleFunc("GET /v1/owners/{owner}/vaults", h.vaultsByOwner)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}", h.vault)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/tokens", h.tokens)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants", h.grants)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}", h.grant)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/authorization", h.authorization)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/reports", h.reports)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/executions", h.executions)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
+	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
+	return h, nil
+}
+
+var originPattern = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+
+// ValidateOrigin accepts a scheme://host[:port] browser origin. Wildcards are not allowed.
+func ValidateOrigin(o string) error {
+	if !originPattern.MatchString(o) {
+		return errors.New("CORS origin must be scheme://host[:port] without a path or wildcard")
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" {
+		return errors.New("CORS origin is not a valid URL")
+	}
+	if u.Scheme == "http" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+		return errors.New("CORS origin must use https except for localhost")
+	}
+	return nil
+}
+
+// ServeHTTP applies CORS and the method allowlist, then routes.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	hdr := w.Header()
+	hdr.Add("Vary", "Origin")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("Referrer-Policy", "no-referrer")
+	origin := r.Header.Get("Origin")
+	allowed := origin != "" && h.origins[origin]
+	if allowed {
+		hdr.Set("Access-Control-Allow-Origin", origin)
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		h.mux.ServeHTTP(w, r)
+	case http.MethodOptions:
+		if allowed && r.Header.Get("Access-Control-Request-Method") == http.MethodGet {
+			hdr.Set("Access-Control-Allow-Methods", "GET")
+			hdr.Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		fail(w, http.StatusForbidden, "cors-not-allowed")
+	default:
+		hdr.Set("Allow", "GET, HEAD, OPTIONS")
+		fail(w, http.StatusMethodNotAllowed, "method-not-allowed")
+	}
+}
+
+// list is a paginated response. NextOffset is null on the last page.
+type list[T any] struct {
+	Items      []T  `json:"items"`
+	Total      int  `json:"total"`
+	NextOffset *int `json:"nextOffset"`
+}
+
+func page[T any](items []T, total int, p store.Page) list[T] {
+	l := list[T]{Items: items, Total: total}
+	if next := p.Offset + len(items); next < total && len(items) > 0 {
+		l.NextOffset = &next
+	}
+	return l
+}
+
+func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
+	ok(w, h.st.Status())
+}
+
+func (h *Handler) vaultsByOwner(w http.ResponseWriter, r *http.Request) {
+	owner, good := address(w, r.PathValue("owner"))
+	if !good {
+		return
+	}
+	p, good := pagination(w, r)
+	if !good {
+		return
+	}
+	items, total := h.st.VaultsByOwner(owner, p)
+	ok(w, page(items, total, p))
+}
+
+func (h *Handler) vault(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	info, found := h.st.Vault(v)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, info)
+}
+
+func (h *Handler) tokens(w http.ResponseWriter, r *http.Request) {
+	v, p, good := vaultAndPage(w, r)
+	if !good {
+		return
+	}
+	items, total, found := h.st.Tokens(v, p)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, page(items, total, p))
+}
+
+func (h *Handler) grants(w http.ResponseWriter, r *http.Request) {
+	v, p, good := vaultAndPage(w, r)
+	if !good {
+		return
+	}
+	items, total, found := h.st.Grants(v, p)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, page(items, total, p))
+}
+
+func (h *Handler) grantView(w http.ResponseWriter, r *http.Request) (store.GrantView, bool) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return store.GrantView{}, false
+	}
+	id, good := grantID(w, r.PathValue("grantId"))
+	if !good {
+		return store.GrantView{}, false
+	}
+	g, found := h.st.Grant(v, id)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-grant")
+		return store.GrantView{}, false
+	}
+	return g, true
+}
+
+func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
+	if g, good := h.grantView(w, r); good {
+		ok(w, g)
+	}
+}
+
+func (h *Handler) authorization(w http.ResponseWriter, r *http.Request) {
+	g, good := h.grantView(w, r)
+	if !good {
+		return
+	}
+	if g.CurrentAuthorization == nil {
+		fail(w, http.StatusNotFound, "no-authorization")
+		return
+	}
+	ok(w, g.CurrentAuthorization)
+}
+
+func (h *Handler) reports(w http.ResponseWriter, r *http.Request) {
+	v, p, good := vaultAndPage(w, r)
+	if !good {
+		return
+	}
+	id, good := grantID(w, r.PathValue("grantId"))
+	if !good {
+		return
+	}
+	if _, found := h.st.Vault(v); !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	items, total := h.st.Reports(v, id, p)
+	ok(w, page(items, total, p))
+}
+
+func (h *Handler) executions(w http.ResponseWriter, r *http.Request) {
+	v, p, good := vaultAndPage(w, r)
+	if !good {
+		return
+	}
+	id := ""
+	if q := r.URL.Query(); q.Has("grantId") {
+		if id, good = grantID(w, q.Get("grantId")); !good {
+			return
+		}
+	}
+	items, total, found := h.st.Executions(v, id, p)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, page(items, total, p))
+}
+
+func (h *Handler) ownerCalls(w http.ResponseWriter, r *http.Request) {
+	v, p, good := vaultAndPage(w, r)
+	if !good {
+		return
+	}
+	items, total, found := h.st.OwnerCalls(v, p)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, page(items, total, p))
+}
+
+func vaultAndPage(w http.ResponseWriter, r *http.Request) (common.Address, store.Page, bool) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return common.Address{}, store.Page{}, false
+	}
+	p, good := pagination(w, r)
+	return v, p, good
+}
+
+var hexAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+
+func address(w http.ResponseWriter, s string) (common.Address, bool) {
+	if !hexAddress.MatchString(s) {
+		fail(w, http.StatusBadRequest, "bad-address")
+		return common.Address{}, false
+	}
+	return common.HexToAddress(s), true
+}
+
+var decimalID = regexp.MustCompile(`^[1-9][0-9]{0,77}$`)
+
+func grantID(w http.ResponseWriter, s string) (string, bool) {
+	if !decimalID.MatchString(s) {
+		fail(w, http.StatusBadRequest, "bad-grant-id")
+		return "", false
+	}
+	return s, true
+}
+
+func pagination(w http.ResponseWriter, r *http.Request) (store.Page, bool) {
+	q := r.URL.Query()
+	p := store.Page{Limit: DefaultLimit}
+	if s := q.Get("offset"); q.Has("offset") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 1<<30 || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-offset")
+			return p, false
+		}
+		p.Offset = n
+	}
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > MaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return p, false
+		}
+		p.Limit = n
+	}
+	return p, true
+}
+
+func ok(w http.ResponseWriter, v any) {
+	w.Header().Set("Cache-Control", "no-cache")
+	writeJSON(w, http.StatusOK, v)
+}
+
+func fail(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
