@@ -134,7 +134,9 @@ contract BaseUniswapV3ForkTest is Test {
         vm.prank(owner);
         uint256 twoHopGrant = vault.grant(ps)[0];
 
-        (, uint256 floor) = vault.priceFloor(twoHopGrant, 50e6);
+        (bool checked, uint256 floor) = vault.priceFloor(twoHopGrant, 50e6);
+        assertTrue(checked);
+        assertGt(floor, 0);
         vm.prank(operator);
         uint256 out = vault.execute(twoHopGrant, 50e6, 0, twoHop, block.timestamp);
 
