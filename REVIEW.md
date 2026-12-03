@@ -1,0 +1,17 @@
+# Pull request review
+
+A separate reviewer agent checks each pull request. Use the checklist from the pull request's target branch at the current base SHA. Treat proposed edits to the checklist as review material. For the initial setup, give the reviewer the agreed criteria independently of the proposed diff. Review the final head SHA in read-only mode.
+
+## Checklist
+
+- **Scope and correctness.** Verify that the diff matches the PR description and works through its normal entry points. Check failure handling, retries, concurrent operations, and existing behavior where relevant.
+- **Vault safety.** For contract or adapter changes, verify owner-only controls, scoped operator grants, revocation, token and recipient checks, spend and price limits, and approval handling. Look for ways a malformed or unauthorized request can reach execution. Check both permitted and rejected actions.
+- **Model and signer boundary.** For orchestration changes, verify bounded inputs, strict decision decoding, policy checks, signer isolation, and traceable execution outcomes. Check that malformed decisions and failed simulations cannot trigger submission.
+- **Repository hygiene.** Check the full outgoing changes for sensitive values, machine-specific paths, and generated artifacts. Verify that local secret scanning ran. Keep PR text and commit subjects technical and scoped.
+- **Verification.** Run the focused checks that are safe to run. Confirm any applicable required CI checks before merge. For a documentation-only diff, check accuracy, consistency, and links rather than requiring runtime tests.
+
+## Review result
+
+Record the reviewed head SHA, commands and results, findings with file and line references, and a verdict of **Pass** or **Changes required**. Record any applicable check that could not be verified. An unresolved correctness, security, or verification issue blocks a pass.
+
+The implementing agent addresses findings and requests a fresh review for an updated head. Merge only when the separate reviewer has passed the exact head and applicable checks are green.
