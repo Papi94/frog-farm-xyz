@@ -192,6 +192,25 @@ func authorizeReporter(args []string, getenv config.Getenv, stdout, stderr io.Wr
 	for _, a := range existing {
 		byGrant[a.Authorization.GrantID.String()] = a
 	}
+	// One file serves one reporter key: the farmhand refuses a file whose non-revocation entries name another
+	// reporter. A reporter change must therefore cover every grant the file still authorizes, so the result never
+	// mixes reporters.
+	if !revoke {
+		requested := map[string]bool{}
+		for _, g := range grants {
+			requested[g.String()] = true
+		}
+		var left []string
+		for _, a := range existing {
+			au := a.Authorization
+			if !au.IsRevocation() && au.Reporter != rep && !requested[au.GrantID.String()] {
+				left = append(left, au.GrantID.String())
+			}
+		}
+		if len(left) > 0 {
+			return fmt.Errorf("%s authorizes another reporter for grants %s; to change the reporter, include every grant it authorizes in --grants (or revoke them first)", out, strings.Join(left, ","))
+		}
+	}
 	var highest uint64
 	for _, g := range grants {
 		if a, ok := byGrant[g.String()]; ok {

@@ -343,3 +343,78 @@ func TestStartReporterRefusesOperatorKey(t *testing.T) {
 	defer cancel2()
 	_ = rep.Close(ctx2)
 }
+
+// A reporter change on some grants of a file that authorizes the old reporter on others would leave a mixed file
+// that no farmhand accepts, so it is refused; covering every authorized grant, or renewing the same reporter on a
+// subset, is accepted.
+func TestAuthorizeReporterRotationMustCoverEveryAuthorizedGrant(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "auth.json")
+	env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600)}
+	other := "0x90F79bf6EB2c4f870365E785982E1f101E93b906" // anvil account 3's address
+	run := func(grants, rep string) error {
+		_, err := runAuthorize(t, env, "--chain-id", "8453", "--vault", vectorVault, "--grants", grants, "--out", out,
+			"--reporter", rep, "--expires-at", vectorExpiry)
+		return err
+	}
+	read := func() []reporter.SignedAuthorization {
+		auths, err := reporter.ReadAuthorizations(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auths
+	}
+	if err := run("1,2", vectorReporter); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(out)
+
+	err := run("1", other)
+	if err == nil || !strings.Contains(err.Error(), "grants 2") {
+		t.Fatalf("partial rotation accepted: %v", err)
+	}
+	if after, _ := os.ReadFile(out); !bytes.Equal(before, after) {
+		t.Fatal("a refused rotation changed the file")
+	}
+
+	// Renewing the same reporter on one grant keeps the file usable.
+	if err := run("1", vectorReporter); err != nil {
+		t.Fatal(err)
+	}
+	if a := read(); a[0].Authorization.Nonce != 2 || a[1].Authorization.Nonce != 1 {
+		t.Fatalf("renewal nonces %d %d", a[0].Authorization.Nonce, a[1].Authorization.Nonce)
+	}
+
+	// After grant 2 is revoked, a rotation on grant 1 alone covers every authorized grant.
+	if _, err := runAuthorize(t, env, "--chain-id", "8453", "--vault", vectorVault, "--grants", "2", "--out", out, "--revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("1", other); err != nil {
+		t.Fatal(err)
+	}
+	a := read()
+	if a[0].Authorization.Reporter != common.HexToAddress(other) || a[0].Authorization.Nonce != 3 || !a[1].Authorization.IsRevocation() {
+		t.Fatalf("rotation %+v", a)
+	}
+
+	// A rotation that names every grant is accepted, and the farmhand accepts the resulting file.
+	if err := run("1,2", vectorReporter); err != nil {
+		t.Fatal(err)
+	}
+	a = read()
+	for _, x := range a {
+		if x.Authorization.Reporter != common.HexToAddress(vectorReporter) || x.Authorization.Nonce != 4 {
+			t.Fatalf("full rotation %+v", x.Authorization)
+		}
+	}
+	repFile := writeKey(t, dir, 2, 0o600)
+	cfg := reportingConfig(t, dir, repFile, out, "http://100.101.102.103:8081")
+	cfg.Params.GrantIDs.Sell = big.NewInt(2)
+	rep, err := startReporter(cfg, common.HexToAddress(vectorOperator), nil, &redact.Redactor{}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("farmhand refused the rotated file: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	_ = rep.Close(ctx)
+}

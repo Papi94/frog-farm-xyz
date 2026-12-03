@@ -186,7 +186,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
 
    At startup the farmhand verifies the authorization signatures. It requires the file's chain, vault, and operator to match its own, and every authorization that is not a revocation to name the reporter key's address. A mismatch stops startup. If the file revokes or omits every configured grant, the farmhand logs a warning and runs with reporting off. It still delivers the file's revocations, as described in step 4.
 
-4. **Rotate or revoke.** Re-run `authorize-reporter` for a new reporter or expiry. Without `--nonce`, it signs with a nonce one above the highest in the existing file and keeps other grants' entries. To stop reporting for a grant without revoking the grant itself, sign a revocation and submit it:
+4. **Rotate or revoke.** Re-run `authorize-reporter` for a new reporter or expiry. Without `--nonce`, it signs with a nonce one above the highest in the existing file and keeps other grants' entries. A farmhand accepts a file only when every entry that is not a revocation names its reporter key, so a reporter change must cover every grant the file still authorizes: `authorize-reporter` refuses, and leaves the file unchanged, when `--grants` would leave another grant authorized for the old reporter. Pass all those grants (or `--params`), or revoke the ones you want to drop first. Renewing the same reporter's expiry on a subset of grants is allowed. To stop reporting for a grant without revoking the grant itself, sign a revocation and submit it:
 
    ```sh
    OPERATOR_KEY_FILE=/secure/operator.key INDEXER_INGEST_URL=http://100.101.102.103:8081 \
@@ -203,7 +203,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
 | `--out` | Authorization file to write. Default `REPORTER_AUTHORIZATION_FILE`. Written atomically. An existing file must be for the same chain, vault, and operator. |
 | `--params` | Take the chain ID, vault, and grant IDs from a `stock-trader.v1` parameter file. |
 | `--chain-id`, `--vault`, `--grants` | The same values given directly, with grants as a comma-separated list. Use these instead of `--params`. |
-| `--reporter` | Reporter address. Default: the address of `REPORTER_KEY_FILE`. It must differ from the operator. |
+| `--reporter` | Reporter address. Default: the address of `REPORTER_KEY_FILE`. It must differ from the operator. When it differs from the reporter of an existing entry that is not a revocation, that entry's grant must be in `--grants`. |
 | `--expires-at`, `--expires-in` | Expiry as unix seconds or as a duration from now. Exactly one is required, and it must be in the future. |
 | `--nonce` | Authorization nonce. The default `0` picks one above the highest nonce for these grants in the existing file, or 1. An explicit nonce must be above it. |
 | `--revoke` | Sign revocations: the zero-address reporter with `expiresAt` 0. Do not combine with `--reporter` or `--expires-*`. |
