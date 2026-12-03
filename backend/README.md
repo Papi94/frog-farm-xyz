@@ -1,6 +1,6 @@
 # Frog Farm orchestrator
 
-This is the Go orchestrator for the Stock Trader Farmhand. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log.
+This is the Go orchestrator for the Stock Trader Farmhand. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log. When [signed reporting](#signed-reports) is configured, a background reporter then sends the tick to the indexer as a signed report.
 
 Requirements: Go 1.26 or later. `go.mod` pins the build toolchain to go1.27.4, so with `GOTOOLCHAIN=auto` (the Go default) an older local Go downloads that toolchain, verified through the Go checksum database. If your environment sets `GOTOOLCHAIN=path`, install go1.27.4 or run `GOTOOLCHAIN=auto go build ./cmd/farmhand`.
 
@@ -50,8 +50,9 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
 | `internal/audit` | Append-only JSONL records with secrets redacted. |
 | `internal/farmhand` | One tick, wiring the packages above. |
-| `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, and authorization coverage. Shared with the indexer. Not yet wired into the tick. |
-| `cmd/farmhand` | CLI. |
+| `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
+| `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
+| `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. |
 
 ## Usage
 
@@ -94,8 +95,11 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | `UNISWAP_API_KEY` or `UNISWAP_API_KEY_FILE` | Optional Trading API key. Without it, only static routes are used. |
 | `FARMHAND_MOCK_ANSWER` | `hold\|buy\|sell:<confidence>` for the `mock` provider. Default `hold:1`. |
 | `FEATURE_AGENT_PROPOSALS` | Reserved. See below. Default `false`. |
+| `REPORTER_KEY_FILE` | Path to a `0600` file holding the reporter's hex private key. It must not be the operator key. See [Signed reports](#signed-reports). |
+| `REPORTER_AUTHORIZATION_FILE` | The operator-signed authorization file written by `farmhand authorize-reporter`. |
+| `INDEXER_INGEST_URL` | Base URL of the indexer's private ingest listener, such as `http://100.101.102.103:8081`. `https` is required unless the host is loopback or a `100.64.0.0/10` tailnet address. No credentials, query, or fragment. |
 
-Secret files must not be readable by group or others.
+Secret files must not be readable by group or others. Signed reporting is on only when `REPORTER_KEY_FILE`, `REPORTER_AUTHORIZATION_FILE`, and `INDEXER_INGEST_URL` are all set. Setting only some of them is a startup error.
 
 ### `FEATURE_AGENT_PROPOSALS`
 
@@ -146,7 +150,89 @@ Each line holds:
 - simulation result, with `rateLimitedUntil` when the vault reverted with `RateLimited`
 - transaction hash, status, gas, and the parsed `Executed` event
 
+The reporter also appends a record with a `report` field, and no execution, for each report or authorization ingest that failed, was rejected, was skipped, or needed retries, and for ticks dropped from a full queue. These records hold only fixed codes: the kind, grant, sequence or nonce, status, the indexer's response code, the attempt count, and a transport category such as `timeout` or `unreachable`. They never hold error text or the indexer's address. They do not count as trades.
+
 Records are built from typed fields. Policy reasons, check details, and route notes are redacted and length-bounded before they are recorded or logged, since RPC errors can quote the RPC URL. Each line also passes through a redactor seeded with the configured API keys, the RPC URL, and its key-bearing parts (password, query values, long path segments), in both raw and JSON-escaped form. Private keys never enter a record.
+
+## Signed reports
+
+The farmhand can push signed reports of its ticks to the indexer, as specified in [design.md](../design.md) under "Indexer and backend reporting" and in [schemas/reports](../schemas/reports/README.md). The UI reads them from the indexer and labels them as Farmhand claims. On-chain facts always come from the chain. The backend never accepts inbound connections.
+
+### Setup
+
+1. **Create a reporter key.** It must be separate from the operator key: the farmhand refuses to start when `REPORTER_KEY_FILE` holds the operator key, and verifiers reject a reporter equal to the operator. Keep the file at mode `0600`, outside the repository.
+
+   ```sh
+   (umask 077; openssl rand -hex 32 > /secure/reporter.key)   # never printed; authorize-reporter derives the address
+   ```
+
+2. **Authorize it with the operator key.** This signs one `ReporterAuthorization` per grant and writes the authorization file. The vault, chain, and grant IDs come from the parameter file:
+
+   ```sh
+   OPERATOR_KEY_FILE=/secure/operator.key REPORTER_KEY_FILE=/secure/reporter.key \
+     ./farmhand authorize-reporter --params path/to/stock-trader.json --expires-in 720h \
+     --out /secure/reporter-authorization.json
+   ```
+
+   The file is a JSON array with one `authorization-request.v1` object per grant, exactly as posted to the indexer. It holds no secrets. Add `--submit` with `INDEXER_INGEST_URL` set to post the new authorizations right away. Otherwise the farmhand submits each one before its first report for that grant.
+
+3. **Run the farmhand with reporting.**
+
+   ```sh
+   OPERATOR_KEY_FILE=/secure/operator.key REPORTER_KEY_FILE=/secure/reporter.key \
+   REPORTER_AUTHORIZATION_FILE=/secure/reporter-authorization.json INDEXER_INGEST_URL=http://100.101.102.103:8081 \
+     ./farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
+   ```
+
+   At startup the farmhand verifies the authorization signatures. It requires the file's chain, vault, and operator to match its own, and every authorization that is not a revocation to name the reporter key's address. A mismatch stops startup. If the file revokes or omits every configured grant, the farmhand logs a warning and runs with reporting off.
+
+4. **Rotate or revoke.** Re-run `authorize-reporter` for a new reporter or expiry. Without `--nonce`, it signs with a nonce one above the highest in the existing file and keeps other grants' entries. To stop reporting for a grant without revoking the grant itself, sign a revocation and submit it:
+
+   ```sh
+   OPERATOR_KEY_FILE=/secure/operator.key INDEXER_INGEST_URL=http://100.101.102.103:8081 \
+     ./farmhand authorize-reporter --params path/to/stock-trader.json --revoke \
+     --out /secure/reporter-authorization.json --submit
+   ```
+
+   The indexer rejects the old reporter's reports once it stores the revocation.
+
+### `farmhand authorize-reporter` flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--out` | Authorization file to write. Default `REPORTER_AUTHORIZATION_FILE`. Written atomically. An existing file must be for the same chain, vault, and operator. |
+| `--params` | Take the chain ID, vault, and grant IDs from a `stock-trader.v1` parameter file. |
+| `--chain-id`, `--vault`, `--grants` | The same values given directly, with grants as a comma-separated list. Use these instead of `--params`. |
+| `--reporter` | Reporter address. Default: the address of `REPORTER_KEY_FILE`. It must differ from the operator. |
+| `--expires-at`, `--expires-in` | Expiry as unix seconds or as a duration from now. Exactly one is required, and it must be in the future. |
+| `--nonce` | Authorization nonce. The default `0` picks one above the highest nonce for these grants in the existing file, or 1. An explicit nonce must be above it. |
+| `--revoke` | Sign revocations: the zero-address reporter with `expiresAt` 0. Do not combine with `--reporter` or `--expires-*`. |
+| `--submit` | Post each new authorization to `INDEXER_INGEST_URL` + `/v1/ingest/authorizations`. Exits non-zero unless every authorization is `accepted` or `duplicate`. |
+
+The operator key comes only from `OPERATOR_KEY_FILE`, with the `0600` rule. The command never prints key material.
+
+### What is reported
+
+After a tick's audit record is written, the farmhand hands the record to a bounded queue of 16 ticks and continues. A background worker reports it:
+
+| Tick outcome | Reports |
+| --- | --- |
+| Hold | One `hold` per configured grant: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer, the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
+| Swap decision | A `decision` for the decision's grant: assets, amounts, route hash and source, advisory quote, deadline, expiry, checks, simulation result with an error code only, and `dryRun`. |
+| Signed transaction | Also an `execution-context` with `txHash`, the decision report's sequence, and the simulated and quoted outputs. |
+| No validated decision, for example a snapshot error | Nothing. |
+
+Payloads come from an explicit field allowlist. No free text is copied: reasons, check details, route notes, and error messages stay in the audit log. The `summary` and `note` fields are never sent. Every string passes through the audit redactor. The encoded bytes must pass the kind's schema (`report.ValidatePayload`) and contain no redacted value, or the report is not signed. The reporter hashes and signs exactly the bytes it sends and canonicalizes nothing.
+
+### Sequences
+
+Each grant has its own counter in `<audit-log>.report-sequences.json`, next to the audit log, mode `0600`. Before signing, the reporter commits the incremented counter: it writes a temporary file, fsyncs it, renames it over the old file, and fsyncs the directory. A crash can leave a gap but never reuses a sequence, and a restart or a reporter key rotation continues from the stored value. The file also keeps the last `issuedAt`, so `issuedAt` never goes backwards when the clock does. The farmhand refuses to start on a file it cannot parse and never resets it. As with the audit log, one process owns the file. A report that is skipped before signing, such as one waiting for an authorization, uses no sequence.
+
+### Delivery and failures
+
+Reports go to `INDEXER_INGEST_URL` + `/v1/ingest/reports`, and authorizations to `/v1/ingest/authorizations`. Each attempt times out after 5 seconds. A request gets at most 3 attempts, with 1 s and 2 s backoff, or the indexer's `retryAfterSeconds` up to 10 s. A retry resends the same bytes and never re-signs. The client follows no redirects and uses no proxy. A rejection, or any 4xx other than 408 and 429, is final. At shutdown the farmhand waits up to 20 seconds for queued reports.
+
+Reporting never blocks or changes a tick. The queue never blocks, and a full queue drops ticks and counts them. Failures go to the console and the audit log as fixed codes, without the indexer's address. The ingest URL is also registered with the redactor.
 
 ## Vault ABI
 
