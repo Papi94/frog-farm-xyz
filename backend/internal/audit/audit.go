@@ -58,6 +58,29 @@ type Record struct {
 	Decision      json.RawMessage  `json:"decision,omitempty"`
 	Execution     *exec.Result     `json:"execution,omitempty"`
 	Error         string           `json:"error,omitempty"`
+
+	// Report is set only on the separate records the reporter writes for a signed-report or authorization ingest
+	// that failed, was rejected, was skipped, or needed retries. Such records carry no execution, so they never count
+	// as trades.
+	Report *ReportOutcome `json:"report,omitempty"`
+}
+
+// ReportOutcome records one report or authorization ingest. It holds only fixed codes and categories, never the
+// indexer's address, the request, or error text.
+type ReportOutcome struct {
+	// Kind is the report kind, "authorization", or "queue" for reports dropped because the queue was full.
+	Kind     string `json:"kind"`
+	GrantID  string `json:"grantId,omitempty"`
+	Sequence uint64 `json:"sequence,omitempty"`
+	Nonce    uint64 `json:"nonce,omitempty"`
+	// Status is accepted, rejected, failed, skipped, or dropped.
+	Status string `json:"status"`
+	// Code is the indexer's response code, or the local reason a report was skipped.
+	Code     string `json:"code,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
+	// Problem is a fixed transport category such as timeout or unreachable.
+	Problem string `json:"problem,omitempty"`
+	Dropped int64  `json:"dropped,omitempty"`
 }
 
 // Log is an append-only JSONL writer.

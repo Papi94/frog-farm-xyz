@@ -1,0 +1,368 @@
+// Package reporter sends signed Farmhand reports to the indexer (design.md, "Indexer and backend reporting").
+//
+// After each tick's audit record is written, the farmhand hands the record to Enqueue, which copies the allowlisted
+// fields into a bounded queue and returns. A single worker then, per report: builds the payload from those fields,
+// passing every string through the audit redactor and checking the kind's schema; reserves the grant's next sequence
+// in a durable file; signs the exact payload bytes with the reporter key; and posts the request with a short timeout
+// and a few retries of the same bytes. Before the first report for a grant it submits the operator-signed
+// authorization. Failures are written to the audit log as fixed codes and never reach the trade path.
+package reporter
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+)
+
+// DefaultQueueSize bounds the ticks waiting to be reported. When the queue is full, new ticks are dropped and counted.
+const DefaultQueueSize = 16
+
+// Local skip codes recorded in the audit log.
+const (
+	SkipAuthorizationPending = "authorization-not-acknowledged"
+	SkipAuthorizationExpired = "authorization-expired"
+	SkipPayloadInvalid       = "payload-invalid"
+	FailSequenceStore        = "sequence-store"
+	FailSign                 = "sign"
+	FailEncode               = "encode"
+)
+
+// Auditor appends records. *audit.Log satisfies it.
+type Auditor interface {
+	Append(r audit.Record) error
+}
+
+// Options configures a Reporter.
+type Options struct {
+	ChainID  uint64
+	Vault    common.Address
+	Operator common.Address
+	// Key is the reporter key. It must not be the operator key.
+	Key *ecdsa.PrivateKey
+	// Authorizations is the operator-signed authorization file.
+	Authorizations []SignedAuthorization
+	Pairing        Pairing
+	Sequences      *Sequences
+	Ingest         *Client
+	// Redactor is the audit redactor. Every payload string passes through it.
+	Redactor *redact.Redactor
+	// Audit receives records for failed, rejected, skipped, dropped, or retried ingests. Optional.
+	Audit     Auditor
+	Logger    *slog.Logger
+	Now       func() time.Time
+	QueueSize int
+}
+
+// Reporter reports ticks to the indexer in the background.
+type Reporter struct {
+	o       Options
+	address common.Address
+	grants  []*big.Int // configured grants with a current authorization for this reporter, buy first
+	auths   map[string]SignedAuthorization
+	acked   map[string]bool // worker only
+	build   builder
+
+	mu      sync.Mutex
+	closed  bool
+	queue   chan tick
+	dropped atomic.Int64
+	done    chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+// New validates the reporter configuration and starts the worker. It refuses a reporter key equal to the operator
+// key, and an authorization file for another chain, vault, operator, or reporter.
+func New(o Options) (*Reporter, error) {
+	if o.Key == nil || o.Sequences == nil || o.Ingest == nil || o.Redactor == nil {
+		return nil, errors.New("reporter needs a key, a sequence store, an ingest client, and a redactor")
+	}
+	if o.ChainID == 0 || o.Vault == (common.Address{}) || o.Operator == (common.Address{}) {
+		return nil, errors.New("reporter needs a chain, vault, and operator")
+	}
+	addr := crypto.PubkeyToAddress(o.Key.PublicKey)
+	if addr == o.Operator {
+		return nil, errors.New("the reporter key is the operator key; use a separate reporter key")
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.QueueSize <= 0 {
+		o.QueueSize = DefaultQueueSize
+	}
+	r := &Reporter{
+		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{},
+		build: builder{red: o.Redactor}, queue: make(chan tick, o.QueueSize), done: make(chan struct{}),
+	}
+	for _, a := range o.Authorizations {
+		au := a.Authorization
+		if a.ChainID != o.ChainID || au.Vault != o.Vault {
+			return nil, errors.New("the authorization file is for another chain or vault")
+		}
+		if au.Operator != o.Operator {
+			return nil, fmt.Errorf("the authorization file is signed by operator %s, but this Farmhand's operator is %s", au.Operator.Hex(), o.Operator.Hex())
+		}
+		if !au.IsRevocation() && au.Reporter != addr {
+			return nil, fmt.Errorf("the authorization file names reporter %s, but the reporter key is %s", au.Reporter.Hex(), addr.Hex())
+		}
+		r.auths[grantKey(au.GrantID)] = a
+	}
+	now := uint64(max(o.Now().Unix(), 0))
+	for _, g := range []*big.Int{o.Pairing.BuyGrant, o.Pairing.SellGrant} {
+		if g == nil {
+			continue
+		}
+		a, ok := r.auths[grantKey(g)]
+		switch {
+		case !ok:
+			o.Logger.Warn("no reporter authorization for grant; its ticks are not reported", "grant", g.String())
+		case a.Authorization.IsRevocation():
+			o.Logger.Warn("reporter authorization for grant is revoked; its ticks are not reported", "grant", g.String())
+		default:
+			if a.Authorization.ExpiresAt < now {
+				o.Logger.Warn("reporter authorization has expired; reports for this grant are skipped", "grant", g.String())
+			}
+			r.grants = append(r.grants, g)
+		}
+	}
+	if len(r.grants) == 0 {
+		return nil, errors.New("the authorization file authorizes this reporter for none of the configured grants")
+	}
+	r.ctx, r.cancel = context.WithCancel(context.Background())
+	go r.run()
+	return r, nil
+}
+
+// Address returns the reporter address.
+func (r *Reporter) Address() common.Address { return r.address }
+
+// Enqueue queues the tick's report. It never blocks, returns nothing the caller could act on, and recovers from any
+// panic, so reporting cannot delay or change a tick. When the queue is full, the tick is dropped and counted.
+func (r *Reporter) Enqueue(rec audit.Record) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.o.Logger.Error("reporter: enqueue failed")
+		}
+	}()
+	t, ok := summarize(rec, r.o.Pairing)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	select {
+	case r.queue <- t:
+	default:
+		r.dropped.Add(1)
+	}
+}
+
+// Close stops accepting ticks and waits for the queued reports until ctx ends, then abandons the rest.
+func (r *Reporter) Close(ctx context.Context) error {
+	r.mu.Lock()
+	if !r.closed {
+		r.closed = true
+		close(r.queue)
+	}
+	r.mu.Unlock()
+	select {
+	case <-r.done:
+		r.cancel()
+		return nil
+	case <-ctx.Done():
+		r.cancel()
+		<-r.done
+		return ctx.Err()
+	}
+}
+
+func (r *Reporter) run() {
+	defer close(r.done)
+	for t := range r.queue {
+		if n := r.dropped.Swap(0); n > 0 {
+			r.record(t, audit.ReportOutcome{Kind: "queue", Status: "dropped", Dropped: n})
+		}
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					r.o.Logger.Error("reporter: report failed")
+				}
+			}()
+			r.process(t)
+		}()
+	}
+}
+
+func (r *Reporter) process(t tick) {
+	switch t.kind {
+	case decision.KindHold:
+		// A hold applies to every configured grant, so it is reported once per grant.
+		for _, g := range r.grants {
+			r.send(t, g, report.KindHold, func() ([]byte, error) { return r.build.hold(t, g) })
+		}
+	case decision.KindSwap:
+		if !r.active(t.grantID) {
+			return
+		}
+		seq := r.send(t, t.grantID, report.KindDecision, func() ([]byte, error) { return r.build.decision(t) })
+		if seq != 0 && t.txHash != "" {
+			r.send(t, t.grantID, report.KindExecutionContext, func() ([]byte, error) { return r.build.executionContext(t, seq) })
+		}
+	}
+}
+
+func (r *Reporter) active(g *big.Int) bool {
+	for _, a := range r.grants {
+		if a.Cmp(g) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// send reports one payload for grant and returns its sequence, or 0 when nothing was signed.
+func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byte, error)) uint64 {
+	if r.ctx.Err() != nil {
+		return 0
+	}
+	gk := grantKey(grant)
+	auth := r.auths[gk].Authorization
+	outcome := audit.ReportOutcome{Kind: kind, GrantID: gk}
+	now := uint64(max(r.o.Now().Unix(), 0))
+	if now > auth.ExpiresAt {
+		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired
+		r.record(t, outcome)
+		return 0
+	}
+	if !r.authorize(t, grant) {
+		outcome.Status, outcome.Code = "skipped", SkipAuthorizationPending
+		r.record(t, outcome)
+		return 0
+	}
+	payload, err := build()
+	if err != nil {
+		outcome.Status, outcome.Code = "skipped", SkipPayloadInvalid
+		r.record(t, outcome)
+		return 0
+	}
+	key := CounterKey{ChainID: r.o.ChainID, Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator}
+	seq, issuedAt, err := r.o.Sequences.Reserve(key, now)
+	if err != nil {
+		outcome.Status, outcome.Code = StatusFailed, FailSequenceStore
+		r.record(t, outcome)
+		return 0
+	}
+	outcome.Sequence = seq
+	if issuedAt > auth.ExpiresAt {
+		// The clock went backwards past expiry; the reserved sequence becomes a gap.
+		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired
+		r.record(t, outcome)
+		return 0
+	}
+	req, err := report.SignReport(r.o.ChainID, report.Report{
+		Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator, Reporter: r.address,
+		Sequence: seq, IssuedAt: issuedAt, Kind: kind,
+	}, payload, r.o.Key)
+	if err != nil {
+		outcome.Status, outcome.Code = StatusFailed, FailSign
+		r.record(t, outcome)
+		return 0
+	}
+	body, err := MarshalRequest(req)
+	if err != nil {
+		outcome.Status, outcome.Code = StatusFailed, FailEncode
+		r.record(t, outcome)
+		return seq
+	}
+	out := r.o.Ingest.PostReport(r.ctx, body)
+	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
+	if out.Status != StatusAccepted || out.Attempts > 1 {
+		r.record(t, outcome)
+	} else {
+		r.o.Logger.Debug("report accepted", "kind", kind, "grant", gk, "sequence", seq, "code", out.Code)
+	}
+	return seq
+}
+
+// authorize submits the grant's authorization once per run, before the first report that relies on it. A duplicate
+// counts as acknowledged. Until the indexer acknowledges it, reports for the grant are skipped without using a
+// sequence.
+func (r *Reporter) authorize(t tick, grant *big.Int) bool {
+	gk := grantKey(grant)
+	if r.acked[gk] {
+		return true
+	}
+	a := r.auths[gk]
+	outcome := audit.ReportOutcome{Kind: "authorization", GrantID: gk, Nonce: a.Authorization.Nonce}
+	body, err := MarshalRequest(a.Request)
+	if err != nil {
+		outcome.Status, outcome.Code = StatusFailed, FailEncode
+		r.record(t, outcome)
+		return false
+	}
+	out := r.o.Ingest.PostAuthorization(r.ctx, body)
+	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
+	if out.Status != StatusAccepted || out.Attempts > 1 {
+		r.record(t, outcome)
+	}
+	if out.Status == StatusAccepted {
+		r.acked[gk] = true
+		r.o.Logger.Info("reporter authorization acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
+	}
+	return r.acked[gk]
+}
+
+// record writes an outcome to the audit log and the console. Outcomes hold only fixed codes and categories.
+func (r *Reporter) record(t tick, o audit.ReportOutcome) {
+	attrs := []any{"kind", o.Kind, "status", o.Status}
+	for _, kv := range []struct {
+		k  string
+		v  any
+		ok bool
+	}{
+		{"grant", o.GrantID, o.GrantID != ""}, {"sequence", o.Sequence, o.Sequence != 0}, {"nonce", o.Nonce, o.Nonce != 0},
+		{"code", o.Code, o.Code != ""}, {"attempts", o.Attempts, o.Attempts != 0}, {"problem", o.Problem, o.Problem != ""},
+		{"dropped", o.Dropped, o.Dropped != 0},
+	} {
+		if kv.ok {
+			attrs = append(attrs, kv.k, kv.v)
+		}
+	}
+	r.o.Logger.Warn("report ingest", attrs...)
+	if r.o.Audit == nil {
+		return
+	}
+	rec := audit.Record{
+		Time:     r.o.Now().UTC(),
+		Farmhand: t.farmhand,
+		Strategy: t.strategy,
+		ChainID:  r.o.ChainID,
+		Vault:    r.o.Vault.Hex(),
+		Operator: r.o.Operator.Hex(),
+		DryRun:   t.dryRun,
+		Report:   &o,
+	}
+	if err := r.o.Audit.Append(rec); err != nil {
+		r.o.Logger.Error("reporter: audit append failed")
+	}
+}

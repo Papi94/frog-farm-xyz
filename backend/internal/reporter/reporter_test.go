@@ -1,0 +1,404 @@
+package reporter
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+)
+
+func compilePayloadSchema(t *testing.T, kind string) *jsonschema.Schema {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("../../../schemas/reports/payloads", kind+".v1.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	s, err := c.Compile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestReportsReachIndexerSignedAndVerified(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	r.Enqueue(swapRecord(t))
+	closeReporter(t, r)
+
+	got, rejects, authPosts := idx.snapshot()
+	if len(rejects) != 0 {
+		t.Fatalf("indexer rejected reports: %v", rejects)
+	}
+	// One authorization per grant, then: a hold for each grant, the decision, and the execution context.
+	if authPosts != 2 || len(got) != 4 {
+		t.Fatalf("auth posts %d, reports %d", authPosts, len(got))
+	}
+	type want struct {
+		kind  string
+		grant int64
+		seq   uint64
+	}
+	wants := []want{{"hold", 1, 1}, {"hold", 2, 1}, {"decision", 1, 2}, {"execution-context", 1, 3}}
+	schemas := map[string]*jsonschema.Schema{}
+	repAddr := crypto.PubkeyToAddress(s.reporter.PublicKey)
+	for i, w := range wants {
+		v := got[i].Verified
+		if v.Report.Kind != w.kind || v.Report.GrantID.Int64() != w.grant || v.Report.Sequence != w.seq {
+			t.Fatalf("report %d: %s grant %s seq %d", i, v.Report.Kind, v.Report.GrantID, v.Report.Sequence)
+		}
+		if v.Report.Reporter != repAddr || v.Report.IssuedAt != uint64(now.Unix()) || v.ChainID != chainID {
+			t.Fatalf("report %d header %+v", i, v.Report)
+		}
+		// The signature covers keccak256 of exactly the bytes sent.
+		if report.PayloadHash(v.Payload) != v.Report.PayloadHash {
+			t.Fatal("payload hash")
+		}
+		if schemas[w.kind] == nil {
+			schemas[w.kind] = compilePayloadSchema(t, w.kind)
+		}
+		inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(v.Payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := schemas[w.kind].Validate(inst); err != nil {
+			t.Fatalf("%s payload fails the JSON Schema: %v\n%s", w.kind, err, v.Payload)
+		}
+	}
+
+	var hold map[string]any
+	_ = json.Unmarshal(got[0].Verified.Payload, &hold)
+	if hold["reasonCode"] != "market-hours" {
+		t.Fatalf("hold reason %v", hold["reasonCode"])
+	}
+	var dec struct {
+		AssetIn, AssetOut, AmountIn, MinAmountOut, RouteHash, RouteSource, QuotedAmountOut string
+		Simulation                                                                         struct {
+			OK        bool
+			AmountOut string
+		}
+	}
+	_ = json.Unmarshal(got[2].Verified.Payload, &dec)
+	if dec.AssetIn != usdc.Hex() || dec.AssetOut != nvdac.Hex() || dec.AmountIn != "25000000" || dec.MinAmountOut != "13000000" ||
+		dec.RouteHash != crypto.Keccak256Hash(buyPath).Hex() || dec.RouteSource != "static" || dec.QuotedAmountOut != "13800000" ||
+		!dec.Simulation.OK || dec.Simulation.AmountOut != "13700000" {
+		t.Fatalf("decision payload %s", got[2].Verified.Payload)
+	}
+	var ec map[string]any
+	_ = json.Unmarshal(got[3].Verified.Payload, &ec)
+	if ec["txHash"] != txHash || ec["decisionSequence"] != "2" || ec["simulatedAmountOut"] != "13700000" {
+		t.Fatalf("execution context %s", got[3].Verified.Payload)
+	}
+	if outs := s.audit.outcomes(); len(outs) != 0 {
+		t.Fatalf("successful first attempts must not be audited: %+v", outs)
+	}
+}
+
+// secretRecord puts credentials, hosts, IPs, and paths into every free-text field an audit record has.
+func secretRecord(t *testing.T, base func(*testing.T) audit.Record, secrets []string) audit.Record {
+	rec := base(t)
+	text := strings.Join(secrets, " ")
+	rec.Error = "snapshot: " + text
+	rec.ProviderError = "provider: " + text
+	rec.Policy.Reason = text
+	for i := range rec.Policy.Checks {
+		rec.Policy.Checks[i].Detail = text
+	}
+	rec.Policy.RouteNotes = []string{text}
+	if rec.Execution != nil {
+		rec.Execution.Error = text
+		rec.Execution.Simulation.Error = text
+	}
+	return rec
+}
+
+func TestPayloadCarriesNoURLHostIPPathOrKey(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	rpcKey := strings.Repeat("rk", 12) // low-entropy fake credential
+	apiKey := strings.Repeat("ts", 16)
+	secrets := []string{
+		"https://base-mainnet.example-rpc.invalid/v2/" + rpcKey,
+		"wss://rpc.example.invalid/ws",
+		apiKey,
+		"api.typesafe.example.invalid",
+		"10.1.2.3", "100.101.102.103:8081", "[fd7a:115c:a1e0::1]",
+		"/etc/frog/operator.key", `C:\keys\reporter.key`,
+		anvilDevAccounts[1], anvilDevAccounts[2],
+	}
+	s.red.Add("https://base-mainnet.example-rpc.invalid/v2/"+rpcKey, rpcKey, apiKey)
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(secretRecord(t, holdRecord, secrets))
+	r.Enqueue(secretRecord(t, swapRecord, secrets))
+	closeReporter(t, r)
+
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 4 || len(rejects) != 0 {
+		t.Fatalf("reports %d, rejects %v", len(got), rejects)
+	}
+	ipv4 := regexp.MustCompile(`\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b`)
+	for _, g := range got {
+		p := string(g.Verified.Payload)
+		for _, sec := range append(secrets, rpcKey, "example", "typesafe", "frog/", "keys", redactPlaceholder) {
+			if strings.Contains(p, sec) {
+				t.Fatalf("payload carries %q: %s", sec, p)
+			}
+		}
+		for _, bad := range []string{"://", "/", "\\", "@", "localhost"} {
+			if strings.Contains(p, bad) {
+				t.Fatalf("payload carries %q: %s", bad, p)
+			}
+		}
+		if ipv4.MatchString(p) {
+			t.Fatalf("payload carries an IPv4 address: %s", p)
+		}
+		// Only the allowlisted members appear, at every level.
+		if err := report.ValidatePayload(g.Verified.Report.Kind, g.Verified.Payload); err != nil {
+			t.Fatal(err)
+		}
+		// The whole request carries no secret either.
+		for _, sec := range []string{rpcKey, apiKey, anvilDevAccounts[1], anvilDevAccounts[2], "100.101.102.103"} {
+			if bytes.Contains(g.Body, []byte(sec)) {
+				t.Fatalf("request body carries a secret")
+			}
+		}
+	}
+}
+
+const redactPlaceholder = "[redacted]"
+
+func TestUnsafeStringsAreNeverSigned(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.red.Add("mock-secret-model-name")
+	r := s.mustStart(t, idx.srv.URL)
+
+	hostModel := swapRecord(t)
+	hostModel.Answer.Model = "api.example.invalid"
+	hostModel.Decision = bytes.Replace(hostModel.Decision, []byte(`"model":"mock-1"`), []byte(`"model":"api.example.invalid"`), 1)
+	secretModel := swapRecord(t)
+	secretModel.Decision = bytes.Replace(secretModel.Decision, []byte(`"model":"mock-1"`), []byte(`"model":"mock-secret-model-name"`), 1)
+	r.Enqueue(hostModel)
+	r.Enqueue(secretModel)
+	closeReporter(t, r)
+
+	got, _, _ := idx.snapshot()
+	if len(got) != 0 {
+		t.Fatalf("unsafe payload was signed and sent: %s", got[0].Verified.Payload)
+	}
+	outs := s.audit.outcomes()
+	if len(outs) != 2 || outs[0].Code != SkipPayloadInvalid || outs[1].Code != SkipPayloadInvalid || outs[0].Sequence != 0 {
+		t.Fatalf("outcomes %+v", outs)
+	}
+	if seq, _ := r.o.Sequences.Last(CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.BuyGrant, Operator: r.o.Operator}); seq != 0 {
+		t.Fatal("a refused payload used a sequence")
+	}
+}
+
+func TestSequenceContinuesAcrossReporterRestarts(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	for range 2 {
+		r := s.mustStart(t, idx.srv.URL)
+		r.Enqueue(swapRecord(t))
+		closeReporter(t, r)
+	}
+	got, rejects, authPosts := idx.snapshot()
+	if len(rejects) != 0 || len(got) != 4 {
+		t.Fatalf("reports %d, rejects %v", len(got), rejects)
+	}
+	for i, g := range got {
+		if g.Verified.Report.Sequence != uint64(i+1) {
+			t.Fatalf("report %d has sequence %d", i, g.Verified.Report.Sequence)
+		}
+	}
+	// Each run submits the authorization once before its first report; the second submission is a duplicate.
+	if authPosts != 2 {
+		t.Fatalf("authorization posts %d", authPosts)
+	}
+}
+
+func TestReporterKeyEqualToOperatorKeyIsRefused(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.reporter = s.operator
+	if _, err := s.start(t, idx.srv.URL); err == nil || !strings.Contains(err.Error(), "operator key") {
+		t.Fatalf("reporter key equal to the operator key: %v", err)
+	}
+}
+
+func TestAuthorizationFileMustMatchFarmhand(t *testing.T) {
+	idx := newFakeIndexer(t)
+	other := crypto.PubkeyToAddress(devKey(t, 3).PublicKey)
+	exp := uint64(now.Add(time.Hour).Unix())
+	cases := map[string]func(s *setup){
+		"other reporter": func(s *setup) { s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, other, 1, exp)} },
+		"other operator": func(s *setup) {
+			s.auths = []SignedAuthorization{signAuth(t, devKey(t, 3), 1, crypto.PubkeyToAddress(s.reporter.PublicKey), 1, exp)}
+		},
+		"other chain": func(s *setup) { s.auths[0].ChainID = 1 },
+		"no configured grant": func(s *setup) {
+			s.auths = []SignedAuthorization{signAuth(t, s.operator, 9, crypto.PubkeyToAddress(s.reporter.PublicKey), 1, exp)}
+		},
+		"revoked": func(s *setup) {
+			s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, [20]byte{}, 2, 0)}
+		},
+	}
+	for name, mutate := range cases {
+		s := newSetup(t)
+		mutate(s)
+		if _, err := s.start(t, idx.srv.URL); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestRevokedGrantIsNotReported(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.auths[1] = signAuth(t, s.operator, 2, [20]byte{}, 2, 0) // grant 2 revoked
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, _, _ := idx.snapshot()
+	if len(got) != 1 || got[0].Verified.Report.GrantID.Int64() != 1 {
+		t.Fatalf("reports %d", len(got))
+	}
+}
+
+func TestAuthorizationOutageSkipsWithoutUsingSequences(t *testing.T) {
+	idx := newFakeIndexer(t)
+	idx.setDown(true)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(swapRecord(t))
+	closeReporter(t, r)
+	outs := s.audit.outcomes()
+	if len(outs) != 2 || outs[0].Kind != "authorization" || outs[0].Status != StatusFailed || outs[0].Code != "unavailable" ||
+		outs[0].Attempts != 2 || outs[1].Code != SkipAuthorizationPending {
+		t.Fatalf("outcomes %+v", outs)
+	}
+
+	idx.setDown(false)
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(swapRecord(t))
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(rejects) != 0 || len(got) != 2 || got[0].Verified.Report.Sequence != 1 {
+		t.Fatalf("after recovery: %d reports, rejects %v", len(got), rejects)
+	}
+}
+
+func TestReportOutageIsAuditedWithoutAddress(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t)) // authorizes both grants
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if got, _, _ := idx.snapshot(); len(got) == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	idx.setDown(true)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	outs := s.audit.outcomes()
+	if len(outs) != 2 || outs[0].Status != StatusFailed || outs[0].Sequence != 2 || outs[0].Problem != "http-503" {
+		t.Fatalf("outcomes %+v", outs)
+	}
+	b, _ := json.Marshal(s.audit.recs)
+	host := strings.TrimPrefix(idx.srv.URL, "http://")
+	if bytes.Contains(b, []byte(host)) || bytes.Contains(b, []byte("127.0.0.1")) {
+		t.Fatal("audit records carry the indexer address")
+	}
+}
+
+func TestExpiredAuthorizationIsSkipped(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	repAddr := crypto.PubkeyToAddress(s.reporter.PublicKey)
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, repAddr, 1, uint64(now.Unix()-1))}
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, _, authPosts := idx.snapshot()
+	outs := s.audit.outcomes()
+	if len(got) != 0 || authPosts != 0 || len(outs) != 1 || outs[0].Code != SkipAuthorizationExpired {
+		t.Fatalf("reports %d, auth posts %d, outcomes %+v", len(got), authPosts, outs)
+	}
+}
+
+func TestEnqueueNeverBlocksAndCountsDrops(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	s := newSetup(t)
+	s.ingest = ClientOptions{Timeout: 2 * time.Second, Attempts: 1}
+	seqs, _ := OpenSequences(s.seqPath)
+	client, _ := NewClient(srv.URL, s.ingest)
+	r, err := New(Options{ChainID: chainID, Vault: vaultAddr, Operator: crypto.PubkeyToAddress(s.operator.PublicKey), Key: s.reporter,
+		Authorizations: s.auths, Pairing: pairing, Sequences: seqs, Ingest: client, Redactor: s.red, Audit: s.audit,
+		Now: s.now, QueueSize: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for range 50 {
+		r.Enqueue(holdRecord(t))
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Enqueue blocked for %s", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := r.Close(ctx); err == nil {
+		t.Fatal("close should time out while the indexer hangs")
+	}
+	var dropped int64
+	for _, o := range s.audit.outcomes() {
+		dropped += o.Dropped
+	}
+	if dropped == 0 {
+		t.Fatal("dropped ticks were not counted")
+	}
+	r.Enqueue(holdRecord(t)) // after Close: ignored, no panic
+}
+
+func TestEnqueueIgnoresTicksWithoutDecision(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	rec := holdRecord(t)
+	rec.Decision = nil
+	rec.Error = "snapshot: read head failed"
+	r.Enqueue(rec)
+	r.Enqueue(audit.Record{})
+	closeReporter(t, r)
+	if got, _, posts := idx.snapshot(); len(got) != 0 || posts != 0 {
+		t.Fatalf("reported a tick without a decision")
+	}
+}
