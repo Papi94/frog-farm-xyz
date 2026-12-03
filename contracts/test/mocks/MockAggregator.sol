@@ -8,6 +8,8 @@ contract MockAggregator is IAggregatorV3 {
     int256 public answer;
     uint256 public startedAt;
     uint256 public updatedAt;
+    uint80 public roundId = 1;
+    uint80 public answeredInRound = 1;
 
     constructor(uint8 decimals_, int256 answer_) {
         decimals = decimals_;
@@ -20,7 +22,12 @@ contract MockAggregator is IAggregatorV3 {
         updatedAt = updatedAt_;
     }
 
+    function setRounds(uint80 roundId_, uint80 answeredInRound_) external {
+        roundId = roundId_;
+        answeredInRound = answeredInRound_;
+    }
+
     function latestRoundData() external view returns (uint80, int256, uint256, uint256, uint80) {
-        return (1, answer, startedAt, updatedAt, 1);
+        return (roundId, answer, startedAt, updatedAt, answeredInRound);
     }
 }

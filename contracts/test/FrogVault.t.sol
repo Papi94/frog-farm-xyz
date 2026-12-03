@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {FrogVault} from "../src/FrogVault.sol";
 import {FrogVaultFactory} from "../src/FrogVaultFactory.sol";
 import {PriceFloor} from "../src/libraries/PriceFloor.sol";
@@ -29,6 +30,8 @@ contract FrogVaultTest is Test {
 
     // 1 STOCK = 180 USD, 1 USDC = 1 USD. USDC has 6 decimals and STOCK has 8, like Coinbase stock tokens.
     uint256 internal constant FAIR_RATE_WAD = uint256(1e20) / 180;
+    // Allowed spread: 0 bps for USDC plus 100 bps for STOCK.
+    uint16 internal constant STOCK_SPREAD_BPS = 100;
 
     function setUp() public {
         vm.warp(1_800_000_000);
@@ -48,6 +51,7 @@ contract FrogVaultTest is Test {
 
         vm.startPrank(owner);
         vault.setAdapter(address(adapter), true);
+        vault.setTokens(_tokenSettings());
         grantId = vault.grant(_params())[0];
         vm.stopPrank();
     }
@@ -55,6 +59,31 @@ contract FrogVaultTest is Test {
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
+
+    function _cfg(address feed, uint16 spreadBps) internal pure returns (FrogVault.TokenConfig memory) {
+        return FrogVault.TokenConfig({
+            allowed: true,
+            oracleCheckDisabled: false,
+            feed: feed,
+            maxSpreadBps: spreadBps,
+            maxStaleness: 1 hours
+        });
+    }
+
+    function _setting(address token, FrogVault.TokenConfig memory c)
+        internal
+        pure
+        returns (FrogVault.TokenSetting[] memory s)
+    {
+        s = new FrogVault.TokenSetting[](1);
+        s[0] = FrogVault.TokenSetting({token: token, config: c});
+    }
+
+    function _tokenSettings() internal view returns (FrogVault.TokenSetting[] memory s) {
+        s = new FrogVault.TokenSetting[](2);
+        s[0] = FrogVault.TokenSetting({token: address(usdc), config: _cfg(address(usdcFeed), 0)});
+        s[1] = FrogVault.TokenSetting({token: address(stock), config: _cfg(address(stockFeed), STOCK_SPREAD_BPS)});
+    }
 
     function _param() internal view returns (FrogVault.GrantParams memory p) {
         bytes32[] memory routes = new bytes32[](1);
@@ -67,12 +96,6 @@ contract FrogVaultTest is Test {
             maxAmountPerTrade: 100e6,
             totalBudget: 250e6,
             expiry: uint64(block.timestamp + 7 days),
-            price: FrogVault.PriceBound({
-                feedIn: address(usdcFeed),
-                feedOut: address(stockFeed),
-                maxSlippageBps: 100,
-                maxStaleness: 1 hours
-            }),
             routeHashes: routes
         });
     }
@@ -87,11 +110,23 @@ contract FrogVaultTest is Test {
         return vault.execute(grantId, amountIn, 0, ROUTE, block.timestamp);
     }
 
+    function _floor(uint256 amountIn) internal view returns (uint256 floor) {
+        (, floor) = vault.priceFloor(grantId, amountIn);
+    }
+
     function _revokeGrant() internal {
         uint256[] memory ids = new uint256[](1);
         ids[0] = grantId;
         vm.prank(owner);
         vault.revoke(ids);
+    }
+
+    function _disableStockOracle() internal {
+        FrogVault.TokenConfig memory c;
+        c.allowed = true;
+        c.oracleCheckDisabled = true;
+        vm.prank(owner);
+        vault.setTokens(_setting(address(stock), c));
     }
 
     // ------------------------------------------------------------------
@@ -108,16 +143,22 @@ contract FrogVaultTest is Test {
         uint256[] memory ids = new uint256[](1);
         ids[0] = grantId;
         FrogVault.GrantParams[] memory ps = _params();
+        FrogVault.TokenSetting[] memory ts = _tokenSettings();
+        FrogVault.Call[] memory calls = new FrogVault.Call[](0);
 
         vm.startPrank(operator);
         vm.expectRevert(err);
         vault.setAdapter(address(adapter), true);
+        vm.expectRevert(err);
+        vault.setTokens(ts);
         vm.expectRevert(err);
         vault.grant(ps);
         vm.expectRevert(err);
         vault.revoke(ids);
         vm.expectRevert(err);
         vault.withdraw(address(usdc), operator, 1);
+        vm.expectRevert(err);
+        vault.ownerExecute(calls);
         vm.stopPrank();
     }
 
@@ -125,6 +166,173 @@ contract FrogVaultTest is Test {
         vm.prank(owner);
         vault.withdraw(address(usdc), owner, 1_000e6);
         assertEq(usdc.balanceOf(owner), 1_000e6);
+    }
+
+    // ------------------------------------------------------------------
+    // Owner arbitrary execution
+    // ------------------------------------------------------------------
+
+    function test_ownerExecute_runsArbitraryCalls() public {
+        vm.deal(address(this), 1 ether);
+        (bool sent,) = address(vault).call{value: 1 ether}("");
+        assertTrue(sent);
+
+        FrogVault.Call[] memory calls = new FrogVault.Call[](2);
+        calls[0] =
+            FrogVault.Call({target: address(usdc), value: 0, data: abi.encodeCall(IERC20.transfer, (owner, 2_000e6))});
+        calls[1] = FrogVault.Call({target: owner, value: 1 ether, data: ""});
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit FrogVault.OwnerCallExecuted(address(usdc), 0, IERC20.transfer.selector);
+        vm.prank(owner);
+        bytes[] memory results = vault.ownerExecute(calls);
+
+        assertTrue(abi.decode(results[0], (bool)));
+        assertEq(usdc.balanceOf(owner), 2_000e6);
+        assertEq(owner.balance, 1 ether);
+        assertEq(address(vault).balance, 0);
+    }
+
+    function test_ownerExecute_bubblesRevertsAtomically() public {
+        FrogVault.Call[] memory calls = new FrogVault.Call[](2);
+        calls[0] =
+            FrogVault.Call({target: address(usdc), value: 0, data: abi.encodeCall(IERC20.transfer, (owner, 1_000e6))});
+        calls[1] = FrogVault.Call({
+            target: address(usdc),
+            value: 0,
+            data: abi.encodeCall(IERC20.transfer, (owner, 1_000_000e6))
+        });
+        vm.prank(owner);
+        vm.expectRevert();
+        vault.ownerExecute(calls);
+        assertEq(usdc.balanceOf(address(vault)), 10_000e6);
+    }
+
+    function test_ownerExecute_rejectsCallDataToAccountWithoutCode() public {
+        address noCode = makeAddr("noCode");
+        FrogVault.Call[] memory calls = new FrogVault.Call[](1);
+        calls[0] = FrogVault.Call({target: noCode, value: 0, data: abi.encodeCall(IERC20.transfer, (owner, 1))});
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSignature("AddressEmptyCode(address)", noCode));
+        vault.ownerExecute(calls);
+    }
+
+    function test_ownerExecute_cannotBeReachedByOperatorThroughAdapter() public {
+        // An adapter reentering ownerExecute during a swap is not the owner, so it is rejected.
+        FrogVault.Call[] memory calls = new FrogVault.Call[](1);
+        calls[0] = FrogVault.Call({
+            target: address(usdc),
+            value: 0,
+            data: abi.encodeCall(IERC20.transfer, (attacker, 1_000e6))
+        });
+        adapter.setMode(MockSwapAdapter.Mode.Reenter);
+        adapter.setReenterCall(abi.encodeCall(FrogVault.ownerExecute, (calls)));
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(adapter)));
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+        assertEq(usdc.balanceOf(attacker), 0);
+    }
+
+    // ------------------------------------------------------------------
+    // Batched setup
+    // ------------------------------------------------------------------
+
+    function test_multicall_setsUpVaultInOneTransaction() public {
+        FrogVault fresh = factory.createVault(owner);
+        bytes[] memory data = new bytes[](3);
+        data[0] = abi.encodeCall(FrogVault.setAdapter, (address(adapter), true));
+        data[1] = abi.encodeCall(FrogVault.setTokens, (_tokenSettings()));
+        data[2] = abi.encodeCall(FrogVault.grant, (_params()));
+
+        vm.prank(owner);
+        fresh.multicall(data);
+
+        assertTrue(fresh.isAdapterEnabled(address(adapter)));
+        assertEq(fresh.getGrant(1).operator, operator);
+
+        vm.prank(attacker);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, attacker));
+        fresh.multicall(data);
+    }
+
+    // ------------------------------------------------------------------
+    // Token whitelist
+    // ------------------------------------------------------------------
+
+    function test_setTokens_rejectsUnsafeConfigWithoutExplicitOptOut() public {
+        vm.startPrank(owner);
+
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.InvalidTokenConfig.selector, address(stock)));
+        vault.setTokens(_setting(address(stock), _cfg(address(0), 100)));
+
+        FrogVault.TokenConfig memory c = _cfg(address(stockFeed), 100);
+        c.maxStaleness = 0;
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.InvalidTokenConfig.selector, address(stock)));
+        vault.setTokens(_setting(address(stock), c));
+
+        uint16 maxSpread = vault.MAX_TOKEN_SPREAD_BPS();
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.InvalidTokenConfig.selector, address(stock)));
+        vault.setTokens(_setting(address(stock), _cfg(address(stockFeed), maxSpread + 1)));
+
+        vm.expectRevert(FrogVault.ZeroAddress.selector);
+        vault.setTokens(_setting(address(0), _cfg(address(stockFeed), 100)));
+
+        vm.stopPrank();
+    }
+
+    function test_grant_rejectsTokenNotWhitelisted() public {
+        MockERC20 other = new MockERC20("Other", "OTH", 18);
+        FrogVault.GrantParams[] memory ps = _params();
+        ps[0].tokenOut = address(other);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.TokenNotAllowed.selector, address(other)));
+        vault.grant(ps);
+    }
+
+    function test_removingToken_blocksExecution() public {
+        FrogVault.TokenConfig memory c;
+        vm.prank(owner);
+        vault.setTokens(_setting(address(stock), c));
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.TokenNotAllowed.selector, address(stock)));
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+    }
+
+    function test_priceFloor_sumsBothTokenSpreads() public {
+        // 100 USDC at 180 USD per share less 100 bps: 0.5555... * 0.99 shares = 54_999_999.45 raw units, rounded up.
+        assertEq(_floor(100e6), 55_000_000);
+
+        vm.prank(owner);
+        vault.setTokens(_setting(address(usdc), _cfg(address(usdcFeed), 50)));
+        // Less 150 bps: 55_555_555 raw units (rounded down) * 0.985 = 54_722_221.7, rounded up.
+        assertEq(_floor(100e6), 54_722_222);
+    }
+
+    function test_oracleOptOut_requiresOperatorMinimumAndSkipsFloor() public {
+        _disableStockOracle();
+        (bool checked, uint256 floor) = vault.priceFloor(grantId, 100e6);
+        assertFalse(checked);
+        assertEq(floor, 0);
+
+        vm.prank(operator);
+        vm.expectRevert(FrogVault.MinOutputRequired.selector);
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+
+        // Without an oracle, a fill far below fair value passes if it meets the operator's minimum.
+        adapter.setRate(FAIR_RATE_WAD / 2);
+        uint256 expected = 100e6 * (FAIR_RATE_WAD / 2) / 1e18;
+        vm.prank(operator);
+        uint256 out = vault.execute(grantId, 100e6, expected, ROUTE, block.timestamp);
+        assertEq(out, expected);
+
+        // The opt-out does not survive turning the oracle back on.
+        vm.prank(owner);
+        vault.setTokens(_tokenSettings());
+        vm.prank(operator);
+        vm.expectRevert("slippage");
+        vault.execute(grantId, 100e6, 1, ROUTE, block.timestamp);
     }
 
     // ------------------------------------------------------------------
@@ -136,7 +344,6 @@ contract FrogVaultTest is Test {
         ps[0] = _param();
         ps[1] = _param();
         (ps[1].tokenIn, ps[1].tokenOut) = (address(stock), address(usdc));
-        (ps[1].price.feedIn, ps[1].price.feedOut) = (address(stockFeed), address(usdcFeed));
 
         vm.prank(owner);
         uint256[] memory ids = vault.grant(ps);
@@ -167,17 +374,12 @@ contract FrogVaultTest is Test {
         vault.grant(ps);
 
         ps = _params();
-        ps[0].price.maxSlippageBps = 5_001;
-        vm.expectRevert(FrogVault.InvalidGrant.selector);
-        vault.grant(ps);
-
-        ps = _params();
         ps[0].routeHashes = new bytes32[](0);
         vm.expectRevert(FrogVault.InvalidGrant.selector);
         vault.grant(ps);
 
         ps = _params();
-        ps[0].price.feedOut = address(0);
+        ps[0].operator = address(0);
         vm.expectRevert(FrogVault.ZeroAddress.selector);
         vault.grant(ps);
 
@@ -194,7 +396,7 @@ contract FrogVaultTest is Test {
     // ------------------------------------------------------------------
 
     function test_execute_swapDeliversProceedsToVault() public {
-        uint256 floor = vault.priceFloor(grantId, 100e6);
+        uint256 floor = _floor(100e6);
         uint256 expectedOut = 100e6 * FAIR_RATE_WAD / 1e18;
 
         vm.expectEmit(true, true, false, true, address(vault));
@@ -208,11 +410,6 @@ contract FrogVaultTest is Test {
         assertEq(usdc.balanceOf(address(vault)), 9_900e6);
         assertEq(vault.getGrant(grantId).spent, 100e6);
         assertEq(usdc.allowance(address(vault), address(adapter)), 0);
-    }
-
-    function test_priceFloor_matchesOracleLessSlippage() public view {
-        // 100 USDC at 180 USD per share, 1% slippage: 0.5555... * 0.99 shares = 54_999_999.45 raw units, rounded up.
-        assertEq(vault.priceFloor(grantId, 100e6), 55_000_000);
     }
 
     function test_execute_operatorMinAboveFloorIsKept() public {
@@ -318,16 +515,18 @@ contract FrogVaultTest is Test {
         assertEq(usdc.balanceOf(address(vault)), 10_000e6);
     }
 
-    function test_execute_rejectsReentry() public {
-        adapter.setMode(MockSwapAdapter.Mode.Reenter);
-        adapter.setReenterCall(abi.encodeCall(FrogVault.execute, (grantId, 1e6, 0, ROUTE, block.timestamp)));
+    function test_execute_rejectsReentryByAnotherPermittedOperator() public {
+        // The adapter is itself the operator of a second valid grant, so only the reentrancy guard stops the inner
+        // call.
         vm.prank(owner);
-        uint256 newGrant = vault.grant(_operatorGrant(address(adapter)))[0];
+        uint256 adapterGrant = vault.grant(_operatorGrant(address(adapter)))[0];
+        adapter.setMode(MockSwapAdapter.Mode.Reenter);
+        adapter.setReenterCall(abi.encodeCall(FrogVault.execute, (adapterGrant, 1e6, 0, ROUTE, block.timestamp)));
 
         vm.prank(operator);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSignature("ReentrancyGuardReentrantCall()"));
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
-        assertEq(vault.getGrant(newGrant).spent, 0);
+        assertEq(vault.getGrant(adapterGrant).spent, 0);
         assertEq(vault.getGrant(grantId).spent, 0);
     }
 
@@ -364,6 +563,18 @@ contract FrogVaultTest is Test {
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
     }
 
+    function test_execute_rejectsIncompleteOracleRound() public {
+        stockFeed.setRounds(0, 0);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PriceFloor.InvalidPrice.selector, address(stockFeed)));
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+
+        stockFeed.setRounds(5, 4);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PriceFloor.InvalidPrice.selector, address(stockFeed)));
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+    }
+
     function test_execute_rejectsWhileSequencerDownOrRecovering() public {
         sequencerFeed.set(1, block.timestamp - 2 hours);
         vm.prank(operator);
@@ -371,6 +582,11 @@ contract FrogVaultTest is Test {
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
 
         sequencerFeed.set(0, block.timestamp - 30 minutes);
+        vm.prank(operator);
+        vm.expectRevert(PriceFloor.SequencerGracePeriod.selector);
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+
+        sequencerFeed.set(0, block.timestamp + 1);
         vm.prank(operator);
         vm.expectRevert(PriceFloor.SequencerGracePeriod.selector);
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
@@ -420,7 +636,7 @@ contract FrogVaultTest is Test {
         rateWad = bound(rateWad, 0, FAIR_RATE_WAD * 2);
         adapter.setRate(rateWad);
         if (ignoreMin) adapter.setMode(MockSwapAdapter.Mode.IgnoreMinOut);
-        uint256 floor = vault.priceFloor(grantId, amountIn);
+        uint256 floor = _floor(amountIn);
 
         vm.prank(operator);
         try vault.execute(grantId, amountIn, 0, ROUTE, block.timestamp) returns (uint256 out) {

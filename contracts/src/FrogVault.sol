@@ -5,26 +5,43 @@ import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {Address} from "@openzeppelin/contracts/utils/Address.sol";
+import {Multicall} from "@openzeppelin/contracts/utils/Multicall.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ISwapAdapter} from "./interfaces/ISwapAdapter.sol";
 import {PriceFloor} from "./libraries/PriceFloor.sol";
 
 /// @title FrogVault
 /// @notice User-owned vault that lets scoped operators (Farmhands) swap through owner-approved adapters.
-/// @dev The owner controls withdrawals, adapters, grants and revocation. An operator can only call `execute` for its
-/// own active grants. Every execution is checked here against the grant, an oracle price floor that the operator
-/// cannot influence, and the vault's own balance changes.
-contract FrogVault is Ownable2Step, ReentrancyGuard {
+/// @dev The owner controls withdrawals, adapters, the token whitelist, grants, revocation, and arbitrary owner
+/// execution. An operator can only call `execute` for its own active grants. Every execution is checked against the
+/// grant, the owner's per-token price settings, and the vault's own balance changes. The owner can batch setup calls
+/// with `multicall`.
+contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     using SafeERC20 for IERC20;
 
-    uint16 public constant MAX_SLIPPAGE_BPS = 5_000;
+    uint16 internal constant BPS = 10_000;
+    /// @notice Upper bound for one token's spread. A swap's allowed spread is the sum for both tokens.
+    uint16 public constant MAX_TOKEN_SPREAD_BPS = 2_500;
 
-    /// @notice Independent price bound for a grant. Both feeds quote their token in the same unit (USD).
-    struct PriceBound {
-        address feedIn;
-        address feedOut;
-        uint16 maxSlippageBps;
+    /// @notice Owner settings for one token.
+    /// @param allowed Whether grants may use the token.
+    /// @param oracleCheckDisabled Explicit owner opt-out: swaps involving this token get no oracle floor and rely only
+    /// on the operator's non-zero minimum output. Unsafe for automated strategies; default Farmhands refuse it.
+    /// @param feed Chainlink feed quoting the token in USD. Ignored when the oracle check is disabled.
+    /// @param maxSpreadBps Maximum shortfall below the oracle value attributed to this token.
+    /// @param maxStaleness Maximum feed age in seconds.
+    struct TokenConfig {
+        bool allowed;
+        bool oracleCheckDisabled;
+        address feed;
+        uint16 maxSpreadBps;
         uint32 maxStaleness;
+    }
+
+    struct TokenSetting {
+        address token;
+        TokenConfig config;
     }
 
     struct GrantParams {
@@ -35,7 +52,6 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         uint256 maxAmountPerTrade;
         uint256 totalBudget;
         uint64 expiry;
-        PriceBound price;
         bytes32[] routeHashes;
     }
 
@@ -49,7 +65,12 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         uint256 spent;
         uint64 expiry;
         bool revoked;
-        PriceBound price;
+    }
+
+    struct Call {
+        address target;
+        uint256 value;
+        bytes data;
     }
 
     /// @notice L2 sequencer uptime feed checked before reading prices, or address(0) where none applies.
@@ -59,8 +80,17 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
     mapping(uint256 grantId => Grant) internal _grants;
     mapping(uint256 grantId => mapping(bytes32 routeHash => bool)) public isRouteAllowed;
     mapping(address adapter => bool) public isAdapterEnabled;
+    mapping(address token => TokenConfig) internal _tokens;
 
     event AdapterSet(address indexed adapter, bool enabled);
+    event TokenSet(
+        address indexed token,
+        bool allowed,
+        bool oracleCheckDisabled,
+        address feed,
+        uint16 maxSpreadBps,
+        uint32 maxStaleness
+    );
     event GrantCreated(
         uint256 indexed grantId,
         address indexed operator,
@@ -70,7 +100,6 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         uint256 maxAmountPerTrade,
         uint256 totalBudget,
         uint64 expiry,
-        PriceBound price,
         bytes32[] routeHashes
     );
     event GrantRevoked(uint256 indexed grantId);
@@ -85,9 +114,12 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         bytes32 routeHash
     );
     event Withdrawn(address indexed token, address indexed to, uint256 amount);
+    event OwnerCallExecuted(address indexed target, uint256 value, bytes4 selector);
 
     error ZeroAddress();
     error InvalidGrant();
+    error InvalidTokenConfig(address token);
+    error TokenNotAllowed(address token);
     error UnknownGrant(uint256 grantId);
     error NotOperator();
     error GrantRevokedError(uint256 grantId);
@@ -98,12 +130,16 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
     error ZeroAmount();
     error AmountAboveTradeLimit();
     error BudgetExceeded();
+    error MinOutputRequired();
     error OverSpent(uint256 spent, uint256 amountIn);
     error InsufficientOutput(uint256 received, uint256 minAmountOut);
 
     constructor(address owner_, address sequencerUptimeFeed_) Ownable(owner_) {
         sequencerUptimeFeed = sequencerUptimeFeed_;
     }
+
+    /// @notice Accepts native currency so owner calls can receive it. Only `ownerExecute` can move it out.
+    receive() external payable {}
 
     // ---------------------------------------------------------------------
     // Owner controls
@@ -113,6 +149,21 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         if (adapter == address(0)) revert ZeroAddress();
         isAdapterEnabled[adapter] = enabled;
         emit AdapterSet(adapter, enabled);
+    }
+
+    /// @notice Whitelists, reconfigures, or removes tokens. Changes apply to every later execution.
+    function setTokens(TokenSetting[] calldata settings) external onlyOwner {
+        for (uint256 i; i < settings.length; ++i) {
+            address token = settings[i].token;
+            TokenConfig calldata c = settings[i].config;
+            if (token == address(0)) revert ZeroAddress();
+            if (
+                c.allowed && !c.oracleCheckDisabled
+                    && (c.feed == address(0) || c.maxStaleness == 0 || c.maxSpreadBps > MAX_TOKEN_SPREAD_BPS)
+            ) revert InvalidTokenConfig(token);
+            _tokens[token] = c;
+            emit TokenSet(token, c.allowed, c.oracleCheckDisabled, c.feed, c.maxSpreadBps, c.maxStaleness);
+        }
     }
 
     /// @notice Creates several grants in one transaction.
@@ -142,12 +193,36 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         emit Withdrawn(token, to, amount);
     }
 
+    /// @notice Executes arbitrary calls from the vault. Owner only, so funds can never get stuck behind adapters or
+    /// grants. Operators and agents cannot reach this function.
+    function ownerExecute(Call[] calldata calls)
+        external
+        payable
+        onlyOwner
+        nonReentrant
+        returns (bytes[] memory results)
+    {
+        results = new bytes[](calls.length);
+        for (uint256 i; i < calls.length; ++i) {
+            Call calldata c = calls[i];
+            if (c.target == address(0)) revert ZeroAddress();
+            if (c.data.length == 0) {
+                // Plain native transfer, which may go to an account without code.
+                Address.sendValue(payable(c.target), c.value);
+            } else {
+                // Calls with data require contract code at the target and bubble its revert reason.
+                results[i] = Address.functionCallWithValue(c.target, c.data, c.value);
+            }
+            emit OwnerCallExecuted(c.target, c.value, c.data.length >= 4 ? bytes4(c.data[:4]) : bytes4(0));
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Operator execution
     // ---------------------------------------------------------------------
 
     /// @notice Swaps `amountIn` of the grant's input token through its adapter. The effective minimum output is the
-    /// larger of the operator's `minAmountOut` and the grant's oracle floor.
+    /// larger of the operator's `minAmountOut` and the oracle floor from the owner's token settings.
     function execute(uint256 grantId, uint256 amountIn, uint256 minAmountOut, bytes calldata route, uint256 deadline)
         external
         nonReentrant
@@ -167,8 +242,7 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         bytes32 routeHash = keccak256(route);
         if (!isRouteAllowed[grantId][routeHash]) revert RouteNotAllowed(routeHash);
 
-        uint256 floor = _priceFloor(g, amountIn);
-        if (minAmountOut < floor) minAmountOut = floor;
+        minAmountOut = _effectiveMinOut(g.tokenIn, g.tokenOut, amountIn, minAmountOut);
 
         g.spent += amountIn;
         uint256 spent;
@@ -187,11 +261,16 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         return _grants[grantId];
     }
 
+    function getToken(address token) external view returns (TokenConfig memory) {
+        return _tokens[token];
+    }
+
     /// @notice The oracle minimum output for `amountIn` under a grant, as `execute` would enforce it now.
-    function priceFloor(uint256 grantId, uint256 amountIn) external view returns (uint256) {
+    /// @return oracleChecked False when either token has the oracle check disabled; `floor` is then zero.
+    function priceFloor(uint256 grantId, uint256 amountIn) external view returns (bool oracleChecked, uint256 floor) {
         Grant storage g = _grants[grantId];
         if (g.operator == address(0)) revert UnknownGrant(grantId);
-        return _priceFloor(g, amountIn);
+        return _priceFloor(g.tokenIn, g.tokenOut, amountIn);
     }
 
     // ---------------------------------------------------------------------
@@ -199,16 +278,17 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
     // ---------------------------------------------------------------------
 
     function _createGrant(GrantParams calldata p) internal returns (uint256 grantId) {
-        if (
-            p.operator == address(0) || p.adapter == address(0) || p.tokenIn == address(0) || p.tokenOut == address(0)
-                || p.price.feedIn == address(0) || p.price.feedOut == address(0)
-        ) revert ZeroAddress();
+        if (p.operator == address(0) || p.adapter == address(0) || p.tokenIn == address(0) || p.tokenOut == address(0))
+        {
+            revert ZeroAddress();
+        }
         if (
             p.tokenIn == p.tokenOut || p.maxAmountPerTrade == 0 || p.maxAmountPerTrade > p.totalBudget
-                || p.expiry <= block.timestamp || p.price.maxSlippageBps > MAX_SLIPPAGE_BPS || p.price.maxStaleness == 0
-                || p.routeHashes.length == 0
+                || p.expiry <= block.timestamp || p.routeHashes.length == 0
         ) revert InvalidGrant();
         if (!isAdapterEnabled[p.adapter]) revert AdapterDisabled(p.adapter);
+        if (!_tokens[p.tokenIn].allowed) revert TokenNotAllowed(p.tokenIn);
+        if (!_tokens[p.tokenOut].allowed) revert TokenNotAllowed(p.tokenOut);
 
         grantId = nextGrantId++;
         _grants[grantId] = Grant({
@@ -220,8 +300,7 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
             totalBudget: p.totalBudget,
             spent: 0,
             expiry: p.expiry,
-            revoked: false,
-            price: p.price
+            revoked: false
         });
         for (uint256 i; i < p.routeHashes.length; ++i) {
             isRouteAllowed[grantId][p.routeHashes[i]] = true;
@@ -236,7 +315,6 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
             p.maxAmountPerTrade,
             p.totalBudget,
             p.expiry,
-            p.price,
             p.routeHashes
         );
     }
@@ -264,16 +342,36 @@ contract FrogVault is Ownable2Step, ReentrancyGuard {
         if (amountOut < minAmountOut) revert InsufficientOutput(amountOut, minAmountOut);
     }
 
-    function _priceFloor(Grant storage g, uint256 amountIn) internal view returns (uint256) {
+    /// @dev The larger of the operator's minimum and the oracle floor. Without an oracle check, the operator must
+    /// still name a non-zero minimum.
+    function _effectiveMinOut(address tokenIn, address tokenOut, uint256 amountIn, uint256 operatorMin)
+        internal
+        view
+        returns (uint256)
+    {
+        (bool oracleChecked, uint256 floor) = _priceFloor(tokenIn, tokenOut, amountIn);
+        if (!oracleChecked && operatorMin == 0) revert MinOutputRequired();
+        return operatorMin > floor ? operatorMin : floor;
+    }
+
+    function _priceFloor(address tokenIn, address tokenOut, uint256 amountIn)
+        internal
+        view
+        returns (bool oracleChecked, uint256 floor)
+    {
+        TokenConfig storage cIn = _tokens[tokenIn];
+        TokenConfig storage cOut = _tokens[tokenOut];
+        if (!cIn.allowed) revert TokenNotAllowed(tokenIn);
+        if (!cOut.allowed) revert TokenNotAllowed(tokenOut);
+        if (cIn.oracleCheckDisabled || cOut.oracleCheckDisabled) return (false, 0);
+
         PriceFloor.checkSequencer(sequencerUptimeFeed);
-        return PriceFloor.minAmountOut(
-            g.price.feedIn,
-            g.price.feedOut,
+        floor = PriceFloor.minAmountOut(
+            PriceFloor.Side(cIn.feed, cIn.maxStaleness, IERC20Metadata(tokenIn).decimals()),
+            PriceFloor.Side(cOut.feed, cOut.maxStaleness, IERC20Metadata(tokenOut).decimals()),
             amountIn,
-            IERC20Metadata(g.tokenIn).decimals(),
-            IERC20Metadata(g.tokenOut).decimals(),
-            g.price.maxSlippageBps,
-            g.price.maxStaleness
+            cIn.maxSpreadBps + cOut.maxSpreadBps
         );
+        return (true, floor);
     }
 }
