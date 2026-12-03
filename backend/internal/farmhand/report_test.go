@@ -48,16 +48,12 @@ func attachReporter(t *testing.T, h *harness, ingestURL string) *reporter.Report
 	if err != nil {
 		t.Fatal(err)
 	}
-	log, err := audit.Open(h.logPath, h.fh.Redactor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = log.Close() })
+	// The reporter appends to the farmhand's own *audit.Log, as cmd/farmhand does.
 	r, err := reporter.New(reporter.Options{
 		ChainID: 8453, Vault: vaultAddr, Operator: op, Key: repKey,
 		Authorizations: []reporter.SignedAuthorization{{ChainID: 8453, Authorization: a, Request: req}},
 		Pairing:        reporter.Pairing{BuyGrant: big.NewInt(1), StockToken: nvdac, QuoteToken: usdc},
-		Sequences:      seqs, Ingest: client, Redactor: h.fh.Redactor, Audit: log, Now: h.fh.Now,
+		Sequences:      seqs, Ingest: client, Redactor: h.fh.Redactor, Audit: h.fh.Audit, Now: h.fh.Now,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -224,5 +220,51 @@ func TestTickReportsVerifyAtIngest(t *testing.T) {
 	assertNoSecrets(t, string(text), h.key)
 	for _, r := range reports {
 		assertNoSecrets(t, string(r.Payload), h.key)
+	}
+}
+
+// The tick loop and the reporter worker append to one shared *audit.Log, as in cmd/farmhand. With the indexer
+// failing, the worker writes outcome records while ticks write theirs; every line must still be one whole record.
+func TestTicksAndReporterShareOneAuditLog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"schemaVersion":"1","status":"retry","code":"unavailable"}`))
+	}))
+	defer srv.Close()
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), okSim)
+	if _, ok := h.fh.Audit.(*audit.Log); !ok {
+		t.Fatal("the harness must use a real *audit.Log")
+	}
+	rep := attachReporter(t, h, srv.URL)
+	const ticks = 40
+	for range ticks {
+		if _, err := h.fh.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := rep.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(h.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tickRecs, reportRecs int
+	for n, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		var rec audit.Record
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d is torn: %v", n, err)
+		}
+		if rec.Report != nil {
+			reportRecs++
+		} else {
+			tickRecs++
+		}
+	}
+	if tickRecs != ticks || reportRecs == 0 {
+		t.Fatalf("tick records %d, report records %d", tickRecs, reportRecs)
 	}
 }

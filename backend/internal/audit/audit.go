@@ -84,7 +84,8 @@ type ReportOutcome struct {
 	Dropped int64  `json:"dropped,omitempty"`
 }
 
-// Log is an append-only JSONL writer.
+// Log is an append-only JSONL writer. It is safe for concurrent use: the farmhand's tick loop and the reporter's
+// worker share one Log, and mu makes each record one whole write, so lines never interleave.
 type Log struct {
 	mu       sync.Mutex
 	f        *os.File
@@ -122,8 +123,12 @@ func (l *Log) Append(r Record) error {
 	return l.f.Sync()
 }
 
-// Close closes the file.
-func (l *Log) Close() error { return l.f.Close() }
+// Close closes the file after any append in progress. Later appends fail.
+func (l *Log) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
+}
 
 // Trades returns the times of signed or submitted transactions recorded in the log at path, so cooldown and daily limits
 // survive restarts. A missing file means no trades.
