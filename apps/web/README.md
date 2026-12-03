@@ -1,6 +1,6 @@
 # Frog Farm web app
 
-Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v2, viem and TanStack Query with injected wallets only (browser extensions and EIP-6963 providers), so no WalletConnect project id is needed. The look, layout and screens follow the staged Frog Farm UI (v0.2): the farm map, vault fields, Farmhand passports, field permits and transaction receipts, wired to the real vault reads and writes.
+Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v3, viem and TanStack Query with injected wallets only (browser extensions and EIP-6963 providers), so no WalletConnect project id is needed. wagmi 3 makes the WalletConnect, Coinbase, MetaMask and Safe SDKs optional peers; they are not installed, and adding another connector means adding its SDK on purpose. The look, layout and screens follow the staged Frog Farm UI (v0.2): the farm map, vault fields, Farmhand passports, field permits and transaction receipts, wired to the real vault reads and writes.
 
 ## Requirements
 
@@ -21,6 +21,8 @@ npx -y pnpm@10.34.9 install --frozen-lockfile   # or run that exact version with
 ### Dependency policy
 
 [`pnpm-workspace.yaml`](pnpm-workspace.yaml) holds the install policy: no dependency runs install scripts (`allowBuilds` lists each one as not allowed, and `strictDepBuilds` fails on a new one until it is reviewed), new versions resolve only after 7 days (`minimumReleaseAge`), a version with weaker publish evidence than earlier ones is refused (`trustPolicy: no-downgrade`), and transitive git or tarball dependencies are blocked (`blockExoticSubdeps`). Install with `--frozen-lockfile` unless you are changing dependencies, and review lockfile diffs.
+
+Exceptions are narrow and commented in that file: one `trustPolicyExclude` for a hand-published dev-only release, and a `ws` override that lifts viem's pinned ws 8.21.0 past GHSA-37g9-w4hg-h9qr (remove it once viem pins 8.23.0 or later). When pnpm re-resolves part of the tree, it also re-checks the locked versions there, so a lockfile update can fail with `ERR_PNPM_NO_MATURE_MATCHING_VERSION` on a locked version under 7 days old. Wait until it is old enough, or exempt that exact version (`name@version`) in `minimumReleaseAgeExclude` for the update only, after reviewing it.
 
 ## Commands
 
