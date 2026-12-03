@@ -245,6 +245,7 @@ type setup struct {
 	now                func() time.Time
 	ingest             ClientOptions
 	logger             *slog.Logger // optional
+	ingestURL          string       // set by scriptedIndexer
 }
 
 func newSetup(t *testing.T) *setup {

@@ -12,8 +12,11 @@
 // not retried during a run, is submitted once at each startup while it stays in the file, and is logged at error level
 // and audited as leaving the old reporter authorized; the owner must sign a new revocation. A refusal a new signature
 // cannot fix (such as unsupported-chain, or a 404 from a wrong URL) is logged and audited the same way but tells the
-// owner to fix the indexer configuration, and is retried before each tick like a request without an answer. Failures
-// are written to the audit log as fixed codes and never reach the trade path.
+// owner to fix the indexer configuration, and is retried before each tick like a request without an answer. While
+// such a configuration error repeats unchanged, its log line and audit record are written at most once per
+// RepeatWindow, with a count of the repeats in between (see recordOutcome). A revocation the farmhand cannot even
+// encode is logged and audited like a final rejection. Failures are written to the audit log as fixed codes and never
+// reach the trade path.
 package reporter
 
 import (
@@ -39,6 +42,13 @@ import (
 
 // DefaultQueueSize bounds the ticks waiting to be reported. When the queue is full, new ticks are dropped and counted.
 const DefaultQueueSize = 16
+
+// RepeatWindow bounds the records of a configuration error that repeats unchanged. An authorization or revocation the
+// indexer refuses for a reason a new signature cannot fix (action fix-indexer-configuration) is submitted again
+// before each report or tick. Its first occurrence is logged and audited in full; identical occurrences within
+// RepeatWindow of the last written record are counted instead, and the next record written carries the count in
+// audit.ReportOutcome.Repeats. The messages below say "10 minutes"; a test keeps them in step.
+const RepeatWindow = 10 * time.Minute
 
 // Local skip codes recorded in the audit log.
 const (
@@ -86,7 +96,14 @@ const (
 	RevocationMisconfiguredMessage = "reporter revocation NOT STORED: the request was refused for a reason a new " +
 		"signature cannot fix, so the old reporter is STILL AUTHORIZED at the indexer. " + misconfiguredCauses +
 		" Do not sign a new revocation for this: fix the indexer configuration. The same revocation is submitted " +
-		"again before each tick until the indexer stores it or rejects it for good"
+		"again before each tick until the indexer stores it or rejects it for good. " + repeatsNote
+	// RevocationUnencodableMessage is logged at error level when the farmhand cannot encode a revocation from its
+	// authorization file into an ingest request, so it never reaches the indexer.
+	RevocationUnencodableMessage = "reporter revocation NOT SENT: the farmhand could not encode it into an ingest " +
+		"request, so the indexer never received it and the old reporter is STILL AUTHORIZED there. Encoding the " +
+		"same revocation fails the same way, so it is not retried during this run, and is tried once at each startup " +
+		"while it stays in the file. Sign a new revocation with farmhand authorize-reporter --revoke --submit, which " +
+		"encodes and submits it, then restart the farmhand"
 	// AuthorizationRejectedMessage is logged at warn level for a final rejection of an authorization.
 	AuthorizationRejectedMessage = "reporter authorization REJECTED by the indexer; reports for this grant stop. The " +
 		"rejection is final for these signed bytes: they are not retried during this run, and are submitted once at " +
@@ -98,7 +115,10 @@ const (
 	AuthorizationMisconfiguredMessage = "reporter authorization NOT STORED: the request was refused for a reason a " +
 		"new signature cannot fix, so this grant's reports are skipped. " + misconfiguredCauses + " Do not sign a new " +
 		"authorization for this: fix the indexer configuration. The same authorization is submitted again before each " +
-		"report for the grant"
+		"report for the grant. " + repeatsNote
+	// repeatsNote tells the reader of a configuration error that repeats are counted (RepeatWindow).
+	repeatsNote = "While the answer stays the same, it is logged and audited at most once every 10 minutes, with the " +
+		"number of repeats in between"
 	// misconfiguredCauses names what an AnswerMisconfigured refusal points at.
 	misconfiguredCauses = "For unsupported-chain, INDEXER_INGEST_URL reaches an indexer for another chain; for an HTTP " +
 		"error without an indexer answer, something other than the indexer's ingest endpoint answered (a wrong " +
@@ -162,6 +182,9 @@ type Reporter struct {
 	// revocations in the authorization file, by grant, until the indexer stores or finally rejects each one. Worker
 	// only.
 	revocations map[string]SignedAuthorization
+	// repeats holds, by kind and grant, the configuration error last recorded and the repeats counted since. Worker
+	// only.
+	repeats map[repeatSlot]*repeatState
 
 	mu      sync.Mutex
 	closed  bool
@@ -197,7 +220,7 @@ func New(o Options) (*Reporter, error) {
 	r := &Reporter{
 		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{}, rejected: map[string]string{},
 		build: builder{red: o.Redactor}, queue: make(chan tick, o.QueueSize), done: make(chan struct{}),
-		revocations: map[string]SignedAuthorization{},
+		revocations: map[string]SignedAuthorization{}, repeats: map[repeatSlot]*repeatState{},
 	}
 	for _, a := range o.Authorizations {
 		au := a.Authorization
@@ -320,6 +343,8 @@ func (r *Reporter) run() {
 	if abandoned > 0 {
 		r.record(last, audit.ReportOutcome{Kind: "queue", Status: StatusDropped, Code: DropShutdown, Dropped: abandoned})
 	}
+	// Repeats counted since the last record of each configuration error are written at shutdown.
+	r.safely(r.flushAllRepeats)
 }
 
 func (r *Reporter) safely(f func()) {
@@ -345,9 +370,18 @@ func (r *Reporter) safely(f func()) {
 //     error level and audited with EffectReporterStillAuthorized and ActionFixIndexerConfiguration, and submitted
 //     again before each tick, so it takes effect as soon as the configuration is fixed. Retrying is the safer choice:
 //     an owner who fixes the indexer side need not also restart the farmhand for the old reporter to stop, and the
-//     cost is one short request per tick, which is answered at once without client retries.
+//     cost is one short request per tick, which is answered at once without client retries. While the answer stays
+//     the same, the log line and the audit record are written at most once per RepeatWindow (recordOutcome).
 //   - AnswerNone (no answer, or unknown-vault from an indexer still catching up): audited and submitted again
 //     before the next tick.
+//
+// A revocation that cannot be encoded into a request (MarshalRequest fails) never reaches the indexer, so it is not
+// in effect either. It is logged at error level and audited with EffectReporterStillAuthorized and
+// ActionSignNewRevocation. Encoding is deterministic, a fixed struct checked against the ingest size limit, so the same
+// revocation would fail the same way before every tick: like a final rejection, it is not retried during this run, and
+// because the file is read at startup, every restart tries it once more and repeats the error until the owner replaces
+// it. authorize-reporter --submit encodes a new revocation with the same function, so the owner sees at once whether
+// the new one can be sent.
 //
 // The farmhand keeps trading: its own reports for the grant already stopped, since the file revokes it, and stopping
 // the farmhand would not change what the indexer holds.
@@ -368,8 +402,10 @@ func (r *Reporter) deliverRevocations(t tick) {
 		outcome := audit.ReportOutcome{Kind: "revocation", GrantID: gk, Nonce: a.Authorization.Nonce}
 		body, err := MarshalRequest(a.Request)
 		if err != nil {
+			// Not sent, so not in effect: never dropped silently. Not retried during this run (see above).
 			outcome.Status, outcome.Code = StatusFailed, FailEncode
-			r.record(t, outcome)
+			outcome.Effect, outcome.Action = EffectReporterStillAuthorized, ActionSignNewRevocation
+			r.recordOutcome(t, outcome)
 			delete(r.revocations, gk)
 			continue
 		}
@@ -378,21 +414,23 @@ func (r *Reporter) deliverRevocations(t tick) {
 		switch ClassifyAuthorization(out) {
 		case AnswerAccepted:
 			if out.Attempts > 1 {
-				r.record(t, outcome)
+				r.recordOutcome(t, outcome)
+			} else {
+				r.flushRepeats(repeatSlot{outcome.Kind, gk})
 			}
 			r.o.Logger.Info("reporter revocation acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
 			delete(r.revocations, gk)
 		case AnswerFinal:
 			outcome.Effect, outcome.Action = EffectReporterStillAuthorized, ActionSignNewRevocation
-			r.record(t, outcome)
+			r.recordOutcome(t, outcome)
 			delete(r.revocations, gk)
 		case AnswerMisconfigured:
 			// Kept: submitted again before the next tick.
 			outcome.Effect, outcome.Action = EffectReporterStillAuthorized, ActionFixIndexerConfiguration
-			r.record(t, outcome)
+			r.recordOutcome(t, outcome)
 		default:
 			// No answer (timeout, unreachable, 5xx, retry, unknown-vault): submitted again before the next tick.
-			r.record(t, outcome)
+			r.recordOutcome(t, outcome)
 		}
 	}
 }
@@ -524,7 +562,8 @@ const (
 // report. A final rejection (AnswerFinal, such as stale-nonce) is permanent for the same bytes: it is audited once with
 // ActionSignNewAuthorization, and the grant's reports are then skipped without resubmitting. A refusal a new
 // signature cannot fix (AnswerMisconfigured) is logged at error level, audited with ActionFixIndexerConfiguration, and
-// retried before the next report, so reporting resumes once the configuration is fixed.
+// retried before the next report, so reporting resumes once the configuration is fixed; while it repeats unchanged it
+// is logged and audited at most once per RepeatWindow (recordOutcome).
 func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	gk := grantKey(grant)
 	if r.acked[gk] {
@@ -538,7 +577,7 @@ func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	body, err := MarshalRequest(a.Request)
 	if err != nil {
 		outcome.Status, outcome.Code = StatusFailed, FailEncode
-		r.record(t, outcome)
+		r.recordOutcome(t, outcome)
 		return authPending
 	}
 	out := r.o.Ingest.PostAuthorization(r.ctx, body)
@@ -546,7 +585,9 @@ func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	switch ClassifyAuthorization(out) {
 	case AnswerAccepted:
 		if out.Attempts > 1 {
-			r.record(t, outcome)
+			r.recordOutcome(t, outcome)
+		} else {
+			r.flushRepeats(repeatSlot{outcome.Kind, gk})
 		}
 		r.acked[gk] = true
 		r.o.Logger.Info("reporter authorization acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
@@ -554,17 +595,101 @@ func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	case AnswerFinal:
 		r.rejected[gk] = a.Request.Signature
 		outcome.Effect, outcome.Action = EffectGrantNotReported, ActionSignNewAuthorization
-		r.record(t, outcome)
+		r.recordOutcome(t, outcome)
 		return authRejected
 	case AnswerMisconfigured:
 		outcome.Effect, outcome.Action = EffectGrantNotReported, ActionFixIndexerConfiguration
 	}
-	r.record(t, outcome)
+	r.recordOutcome(t, outcome)
 	return authPending
 }
 
+// repeatSlot names whose outcomes are compared for repeats: an authorization or a revocation, by grant.
+type repeatSlot struct{ kind, grant string }
+
+// repeatState is the configuration error last recorded for a slot and the identical occurrences counted since.
+type repeatState struct {
+	written time.Time // when a record of this outcome was last written: the start of the window
+	last    audit.ReportOutcome
+	lastAt  time.Time // the last occurrence, counted or written
+	lastT   tick
+	n       int64 // occurrences counted, not written, since written
+}
+
+// sameOutcome reports whether two outcomes are the same answer: every field but Attempts (the client's transport
+// retries) and Repeats.
+func sameOutcome(a, b audit.ReportOutcome) bool {
+	a.Attempts, b.Attempts, a.Repeats, b.Repeats = 0, 0, 0, 0
+	return a == b
+}
+
+// recordOutcome records an authorization or revocation outcome, bounding repeats of a configuration error.
+//
+// Only an outcome with ActionFixIndexerConfiguration is ever counted instead of written: it is the one answer that is
+// submitted again before every report or tick and logged at error level each time. Its first occurrence is written in
+// full. An identical occurrence (sameOutcome: the same kind, grant, nonce, status, code, problem, effect, and action)
+// less than RepeatWindow after the last written record of it is counted, not written or logged. The next identical
+// occurrence after the window is written with Repeats set to the count, and restarts the window. When the slot's
+// outcome changes (any other answer, including an accepted one that is not otherwise recorded) or the reporter stops,
+// the last counted occurrence is written first, with its own time and Repeats set to the number counted before it.
+// So every record stands for itself and Repeats earlier identical occurrences, and nothing is lost: occurrences equal
+// records plus the sum of Repeats. A clock that went backwards ends the window. Every other outcome is written as
+// before.
+func (r *Reporter) recordOutcome(t tick, o audit.ReportOutcome) {
+	slot := repeatSlot{o.Kind, o.GrantID}
+	at := r.o.Now()
+	if st := r.repeats[slot]; st != nil && sameOutcome(st.last, o) {
+		if d := at.Sub(st.written); d >= 0 && d < RepeatWindow {
+			st.n++
+			st.last, st.lastAt, st.lastT = o, at, t
+			return
+		}
+		o.Repeats = st.n
+		r.recordAt(t, o, at)
+		*st = repeatState{written: at, last: o, lastAt: at, lastT: t}
+		return
+	}
+	r.flushRepeats(slot)
+	r.recordAt(t, o, at)
+	if o.Action == ActionFixIndexerConfiguration {
+		r.repeats[slot] = &repeatState{written: at, last: o, lastAt: at, lastT: t}
+	}
+}
+
+// flushRepeats writes the slot's last counted occurrence, if any, with the count of the ones before it, and forgets
+// the slot.
+func (r *Reporter) flushRepeats(slot repeatSlot) {
+	st := r.repeats[slot]
+	delete(r.repeats, slot)
+	if st == nil || st.n == 0 {
+		return
+	}
+	o := st.last
+	o.Repeats = st.n - 1
+	r.recordAt(st.lastT, o, st.lastAt)
+}
+
+func (r *Reporter) flushAllRepeats() {
+	slots := make([]repeatSlot, 0, len(r.repeats))
+	for s := range r.repeats {
+		slots = append(slots, s)
+	}
+	sort.Slice(slots, func(i, j int) bool {
+		if slots[i].kind != slots[j].kind {
+			return slots[i].kind < slots[j].kind
+		}
+		return slots[i].grant < slots[j].grant
+	})
+	for _, s := range slots {
+		r.flushRepeats(s)
+	}
+}
+
 // record writes an outcome to the audit log and the console. Outcomes hold only fixed codes and categories.
-func (r *Reporter) record(t tick, o audit.ReportOutcome) {
+func (r *Reporter) record(t tick, o audit.ReportOutcome) { r.recordAt(t, o, r.o.Now()) }
+
+// recordAt is record for an outcome that happened at a given time.
+func (r *Reporter) recordAt(t tick, o audit.ReportOutcome, at time.Time) {
 	attrs := []any{"kind", o.Kind, "status", o.Status}
 	for _, kv := range []struct {
 		k  string
@@ -574,6 +699,7 @@ func (r *Reporter) record(t tick, o audit.ReportOutcome) {
 		{"grant", o.GrantID, o.GrantID != ""}, {"sequence", o.Sequence, o.Sequence != 0}, {"nonce", o.Nonce, o.Nonce != 0},
 		{"code", o.Code, o.Code != ""}, {"attempts", o.Attempts, o.Attempts != 0}, {"problem", o.Problem, o.Problem != ""},
 		{"dropped", o.Dropped, o.Dropped != 0}, {"effect", o.Effect, o.Effect != ""}, {"action", o.Action, o.Action != ""},
+		{"repeats", o.Repeats, o.Repeats != 0},
 	} {
 		if kv.ok {
 			attrs = append(attrs, kv.k, kv.v)
@@ -581,6 +707,8 @@ func (r *Reporter) record(t tick, o audit.ReportOutcome) {
 	}
 	revocation := o.Kind == "revocation"
 	switch {
+	case revocation && o.Code == FailEncode:
+		r.o.Logger.Error(RevocationUnencodableMessage, attrs...)
 	case o.Action == ActionSignNewRevocation:
 		r.o.Logger.Error(RevocationRejectedMessage, attrs...)
 	case o.Action == ActionFixIndexerConfiguration && revocation:
@@ -596,7 +724,7 @@ func (r *Reporter) record(t tick, o audit.ReportOutcome) {
 		return
 	}
 	rec := audit.Record{
-		Time:     r.o.Now().UTC(),
+		Time:     at.UTC(),
 		Farmhand: t.farmhand,
 		Strategy: t.strategy,
 		ChainID:  r.o.ChainID,

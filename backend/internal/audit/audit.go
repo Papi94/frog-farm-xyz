@@ -92,6 +92,15 @@ type ReportOutcome struct {
 	// sign-new-authorization-and-restart when the rejection is final for the signed bytes, or
 	// fix-indexer-configuration when a new signature would be refused the same way.
 	Action string `json:"action,omitempty"`
+	// Repeats counts identical earlier occurrences this record also stands for. It is set only on an authorization or
+	// revocation outcome with action fix-indexer-configuration, which the reporter meets before every report or tick
+	// while the indexer stays misconfigured. The first occurrence is written in full. Identical occurrences (the same
+	// kind, grant, nonce, status, code, problem, effect, and action) within the reporter's repeat window, 10 minutes
+	// after the last written record of that outcome, are counted instead of written. The next identical occurrence
+	// after the window is written with Repeats set to the count. When the outcome changes or the reporter stops, the
+	// last counted occurrence is written, with its own time and Repeats set to the number counted before it. So the
+	// number of occurrences is the number of records plus the sum of Repeats. Other outcomes never set it.
+	Repeats int64 `json:"repeats,omitempty"`
 }
 
 // Log is an append-only JSONL writer. It is safe for concurrent use: the farmhand's tick loop and the reporter's

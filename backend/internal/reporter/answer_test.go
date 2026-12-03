@@ -11,7 +11,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 )
+
+// occurrences counts the outcomes the records stand for: each record and its Repeats.
+func occurrences(outs []audit.ReportOutcome) int {
+	n := 0
+	for _, o := range outs {
+		n += 1 + int(o.Repeats)
+	}
+	return n
+}
 
 type classifyCase struct {
 	name       string
@@ -150,9 +161,10 @@ func answerServer(t *testing.T, httpStatus int, body string) (*httptest.Server, 
 // A revocation the indexer did not store is handled by class. A final rejection is posted once per run, logged at
 // error level with advice to sign a new revocation, and audited with sign-new-revocation-and-restart. A refusal a new
 // signature cannot fix is posted at startup and before each tick, logged at error level with advice to fix the
-// configuration and never to sign again, and audited with fix-indexer-configuration. unknown-vault is retried like
-// no answer, at warn level, with no effect or action. In every case but the last the old reporter is reported as
-// still authorized.
+// configuration and never to sign again, and audited with fix-indexer-configuration; with the clock standing still,
+// the repeats are counted, not written, and the last one is written at shutdown with the count of the others
+// (Repeats). unknown-vault is retried like no answer, at warn level, with no effect or action, and every attempt is
+// written. In every case but the last the old reporter is reported as still authorized.
 func TestRevocationAnswersAreHandledByClass(t *testing.T) {
 	for _, c := range []struct {
 		name       string
@@ -202,7 +214,11 @@ func TestRevocationAnswersAreHandledByClass(t *testing.T) {
 				t.Fatalf("revocation posted %d times, want %d", a, c.posts)
 			}
 			outs := s.audit.outcomes()
-			if len(outs) != c.posts {
+			records := c.posts
+			if c.action == ActionFixIndexerConfiguration {
+				records = 2 // the first, and the last carrying the repeats between
+			}
+			if len(outs) != records || occurrences(outs) != c.posts {
 				t.Fatalf("outcomes %+v", outs)
 			}
 			effect := EffectReporterStillAuthorized
@@ -235,7 +251,8 @@ func TestRevocationAnswersAreHandledByClass(t *testing.T) {
 // An authorization the indexer did not store is handled by class too. A final rejection is posted once and audited
 // with sign-new-authorization-and-restart, and the grant is not reported. A refusal a new signature cannot fix is
 // retried before each report, logged at error level, and audited with fix-indexer-configuration, never advising a new
-// signature. unknown-vault is retried with no action. Neither of the last two stops the grant for the run.
+// signature; repeats are counted as for revocations. unknown-vault is retried with no action. Neither of the last two
+// stops the grant for the run.
 func TestAuthorizationAnswersAreHandledByClass(t *testing.T) {
 	for _, c := range []struct {
 		name       string
@@ -286,18 +303,22 @@ func TestAuthorizationAnswersAreHandledByClass(t *testing.T) {
 			if c.action == "" {
 				effect = ""
 			}
-			var auths int
+			var auths []audit.ReportOutcome
 			for _, o := range s.audit.outcomes() {
 				if o.Kind != "authorization" {
 					continue
 				}
-				auths++
+				auths = append(auths, o)
 				if o.Status != StatusRejected || o.Effect != effect || o.Action != c.action {
 					t.Fatalf("outcome %+v", o)
 				}
 			}
-			if auths != c.posts {
-				t.Fatalf("authorization outcomes %d: %+v", auths, s.audit.outcomes())
+			records := c.posts
+			if c.action == ActionFixIndexerConfiguration {
+				records = 2
+			}
+			if len(auths) != records || occurrences(auths) != c.posts {
+				t.Fatalf("authorization outcomes %d: %+v", len(auths), s.audit.outcomes())
 			}
 			l := logs.String()
 			for _, w := range c.logWant {
