@@ -7,11 +7,12 @@ import { getAddress, isAddress, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
-import { farmhands } from "@/art/manifest";
+import { art, farmhands } from "@/art/manifest";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { PreviewView } from "@/components/PreviewView";
 import { PermitSideEditor } from "@/components/PermitSideEditor";
+import { SpotArt } from "@/components/SpotArt";
 import { PermitStamp } from "@/components/PermitStamp";
 import {
   AddressText,
@@ -36,6 +37,7 @@ import {
   buildWizardSetup,
   initialWizardForm,
   routesByHash,
+  wizardExpiry,
   type WizardBuild,
   type WizardForm,
   type WizardTokenRow,
@@ -81,6 +83,11 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
+  const farmhand = farmhands[config.farmhand];
+  const operatorAddress = scope.demo ? DEMO_OPERATOR : config.farmhandOperator;
+  const knownOperator = operatorAddress?.toLowerCase() === scope.account?.toLowerCase() || operatorAddress?.toLowerCase() === state.address.toLowerCase()
+    ? undefined : operatorAddress;
+  const [operatorMode, setOperatorMode] = useState<"known" | "custom">(customOperator || !knownOperator ? "custom" : "known");
   const [form, setForm] = useState<WizardForm>(() => {
     const initial = initialWizardForm(config);
     applyPermitPreset(initial, "Standard");
@@ -91,12 +98,15 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         initial.adapter = adapter.address;
         initial.grant.routeEncoding = adapter.routeEncoding;
       }
-      initial.grant.operator = DEMO_OPERATOR;
     }
+    if (!customOperator && knownOperator) initial.grant.operator = knownOperator;
     return initial;
   });
   const [preset, setPreset] = useState<PermitPreset | "Custom">("Standard");
   const reviewPanel = useRef<HTMLElement>(null);
+  const adjust = useRef<HTMLDetailsElement>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const exactReceipt = useRef<HTMLDetailsElement>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
@@ -109,7 +119,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   const stable = findIncluded(form.grant.stableToken);
   const asset = findIncluded(form.grant.stockToken);
   const activePair = [stable, stable === asset ? undefined : asset].filter((row): row is WizardTokenRow => row !== undefined);
-  const name = customOperator ? "Your operator" : farmhands[config.farmhand].name;
+  const name = operatorMode === "custom" ? "Your operator" : farmhand.name;
+  const draftExpiry = wizardExpiry(form.grant.expiryDays, state.nowSeconds);
   const reviewed = current?.preview ? current.build.input : undefined;
   const protectionFor = (address: string) => reviewed?.tokens.find((row) => row.token.toLowerCase() === address.toLowerCase())?.config;
   const draftProtection = (row?: WizardTokenRow) => row && ({
@@ -125,10 +136,10 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
         const exact = reviewed?.grants.find((grant) => grant.tokenIn.toLowerCase() === input.address.toLowerCase());
         const limits = exact ?? readPermitLimits(form.grant[side], input.decimals);
-        if (!limits || (!exact && (!Number.isFinite(Number(form.grant.expiryDays)) || Number(form.grant.expiryDays) <= 0))) {
+        if (!limits || draftExpiry === undefined) {
           return [{ side, text: `Enter valid ${side} limits and expiry to finish this permit.` }];
         }
-        return [{ side, text: permitSentence({ name, limits, input, output, side, expiry: exact?.expiry ?? { days: form.grant.expiryDays } }) }];
+        return [{ side, text: permitSentence({ name, limits, input, output, side, expiry: { days: form.grant.expiryDays, at: exact?.expiry ?? draftExpiry } }) }];
       })
     : [];
   const otherUnprotected = included.filter((row) => row.disableOracle && (summary.length === 0 || !activePair.includes(row)));
@@ -141,6 +152,18 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
       return next;
     });
     setAcknowledged(false);
+  };
+
+  const openLayer = (layer: HTMLDetailsElement | null) => {
+    if (!layer) return;
+    layer.open = true;
+    layer.querySelector("summary")?.focus();
+  };
+
+  const pickOperator = (mode: "known" | "custom") => {
+    if (mode === operatorMode) return;
+    setOperatorMode(mode);
+    update((draft) => { draft.grant.operator = mode === "known" ? knownOperator ?? "" : ""; });
   };
 
   const pickPairToken = (key: "stableToken" | "stockToken", next: string) => update((draft) => {
@@ -263,40 +286,55 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
       <section className="permit-slip" aria-labelledby="permit-title">
         <div className="permit-slip-head">
           <div>
-            <h2 id="permit-title">Work permit for {customOperator ? "your operator" : name}</h2>
-            <p>Choose the operator and the pair. The buy and sell limits are separate.</p>
-            {!customOperator && <Link className="text-link" href={vaultHref("/farmhands", scope.vault)}>Choose a Farmhand</Link>}
+            <h2 id="permit-title">Work permit for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
+            <p>Choose a Farmhand and a token pair. The buy and sell limits are separate.</p>
           </div>
           <PermitStamp draft>{current?.preview ? "Exact preview built" : "Draft permit"}</PermitStamp>
         </div>
-        <div className="form-grid permit-pair-fields">
-          <label className="field">
-            <span>{customOperator ? "Operator address" : "Farmhand operator"}</span>
-            <input value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
-            <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
-          </label>
-          <label className="field">
-            <span>Stable token</span>
-            <select value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
-              <option value="">Choose…</option>
-              {form.tokens.filter((row) => row.include || row.feed).map((t) => (
-                <option key={t.address} value={t.address}>
-                  {t.symbol}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Traded asset</span>
-            <select value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
-              <option value="">Choose…</option>
-              {form.tokens.filter((row) => row.include || row.feed).map((t) => (
-                <option key={t.address} value={t.address}>
-                  {t.symbol}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="permit-setup-fields">
+          <fieldset className="permit-farmhand-picker">
+            <legend>Farmhand</legend>
+            <div className="permit-farmhand-choice">
+              <label>
+                <input type="radio" name="permit-farmhand" checked={operatorMode === "known"} disabled={!knownOperator} onChange={() => pickOperator("known")} />
+                <SpotArt asset={config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
+                <span><strong>{farmhand.name}</strong><small>{farmhand.template}</small></span>
+              </label>
+              <div className="permit-farmhand-operator">
+                {knownOperator
+                  ? <small>Operator <AddressText address={knownOperator} /></small>
+                  : <small>Operator not configured for {config.name}.</small>}
+              </div>
+            </div>
+            <label className="permit-custom-choice">
+              <input type="radio" name="permit-farmhand" checked={operatorMode === "custom"} onChange={() => pickOperator("custom")} />
+              Bring your own operator
+            </label>
+          </fieldset>
+          <div className="form-grid permit-pair-fields">
+            <label className="field">
+              <span>Stable token</span>
+              <select value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
+                <option value="">Choose…</option>
+                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
+                  <option key={t.address} value={t.address}>
+                    {t.symbol}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Traded asset</span>
+              <select value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
+                <option value="">Choose…</option>
+                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
+                  <option key={t.address} value={t.address}>
+                    {t.symbol}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
         <fieldset className="permit-presets">
           <legend>Limits</legend>
@@ -319,20 +357,35 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           {summary.length > 0 && (
             <p className={protection.kind === "unprotected" ? "permit-unprotected" : "muted"}>{protectionText(protection)}</p>
           )}
+          {summary.length > 0 && !reviewed && <p className="small muted">The draft expiry uses the vault snapshot. Review fixes the date for signing.</p>}
           {otherUnprotected.length > 0 && (
             <p className="permit-unprotected">Unprotected tokens in this batch: {otherUnprotected.map((row) => row.symbol).join(", ")}. Default Farmhands refuse them.</p>
           )}
         </div>
-        <div className="actions">
+        <div className="permit-simple-controls">
           <button type="button" className="btn btn-primary" onClick={runReview} disabled={reviewing || tx.busy}>
             <Icon name="permit" /> {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Review & sign"}
           </button>
+          <div className="permit-layer-links">
+            <button type="button" onClick={() => openLayer(adjust.current)}>Adjust</button>
+            <button type="button" disabled={reviewing || tx.busy} onClick={() => current?.preview ? openLayer(exactReceipt.current) : void runReview()}>
+              Show exactly what I&apos;m signing
+            </button>
+            <button type="button" onClick={() => openLayer(advanced.current)}>Advanced</button>
+          </div>
         </div>
       </section>
 
-      <details className="permit-layer">
+      <details className="permit-layer" ref={adjust} open={customOperator || undefined}>
         <summary>Adjust limits</summary>
         <div className="permit-layer-body">
+          {operatorMode === "custom" && (
+            <label className="field permit-custom-operator">
+              <span>Operator address</span>
+              <input value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
+              <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
+            </label>
+          )}
           <div className="form-grid">
             <label className="field">
               <span>Expiry (days from now)</span>
@@ -355,7 +408,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         </div>
       </details>
 
-      <details className="permit-layer">
+      <details className="permit-layer" ref={advanced}>
         <summary>Advanced settings</summary>
         <div className="permit-layer-body">
           <section className="card flow-form-sheet">
@@ -505,8 +558,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         {current?.preview?.warnings.map((warning) => <Notice key={warning} kind="danger">{warning}</Notice>)}
         {current?.preview && (
           <>
-            <details className="permit-layer" open>
-              <summary>Show exactly what I&apos;m signing</summary>
+            <details className="permit-layer" ref={exactReceipt} open>
+              <summary>Exact transaction receipt</summary>
               <div className="permit-layer-body">
                 <Receipt
                   eyebrow={`Owner transaction · ${config.name}`}

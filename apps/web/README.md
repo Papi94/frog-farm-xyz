@@ -63,6 +63,8 @@ The header has the screen search (Cmd/Ctrl+K), a network picker, and the wallet 
 
 Chain settings live in one typed module, [`src/config/chains.ts`](src/config/chains.ts):
 
+Set the optional public operator addresses in [`.env.example`](.env.example) to make the chain's Farmhand selectable in the permit picker. Leave them blank to enter the operator under **Adjust**.
+
 | Chain | Id | Pre-configured |
 | --- | --- | --- |
 | Base | 8453 | USDC, NVDAc, AAPLc, TSLAc, GOOGLc (B20, 8 decimals); Chainlink USDC/USD, Coinbase NVDA and GOOGL feeds; sequencer uptime feed; Uniswap v3 SwapRouter02, QuoterV2 and the NVDAc/USDC 0.3% pool; v4 PoolManager, StateView, Quoter, and two exact PoolKeys (NVDAc/USDC behind the DynamicFee hook, hookless GOOGLc/USDC) |

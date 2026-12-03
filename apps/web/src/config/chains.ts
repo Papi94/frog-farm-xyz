@@ -102,6 +102,7 @@ export interface ChainConfig {
   stockTrader?: { stableToken: Address; stockToken: Address; v3Fee: number };
   /** Farmhand shown for this chain: Blue Chip (Stock Trader) on Base, Hopper on the Hedera testnet demo. */
   farmhand: "blue-chip" | "hash";
+  farmhandOperator?: Address;
   /** Native fee token, for display. */
   nativeSymbol: string;
 }
@@ -258,6 +259,7 @@ export const baseConfig: ChainConfig = {
   },
   stockTrader: { stableToken: BASE_USDC, stockToken: BASE_NVDAC, v3Fee: 3000 },
   farmhand: "blue-chip",
+  farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseFarmhandOperator),
   nativeSymbol: "ETH",
 };
 
@@ -346,6 +348,7 @@ export const hederaTestnetConfig: ChainConfig = {
   tokens: hederaTokens,
   stockTrader: hederaTusdc && hederaTwbtc ? { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 } : undefined,
   farmhand: "hash",
+  farmhandOperator: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS", rawEnv.hederaTestnetFarmhandOperator),
   nativeSymbol: "HBAR",
   feeds: [HEDERA_BTC_USD_FEED, HEDERA_ETH_USD_FEED, HEDERA_USDC_USD_FEED],
 };

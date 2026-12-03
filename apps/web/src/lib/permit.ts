@@ -88,7 +88,7 @@ export function permitSentence({
   limits: PermitLimits;
   input: PermitToken;
   output: PermitToken;
-  expiry: bigint | { days: string };
+  expiry: bigint | { days: string; at: bigint };
   side?: "buy" | "sell";
 }): string {
   const amount = (raw: bigint) => input.decimals === undefined
@@ -102,7 +102,7 @@ export function permitSentence({
     : formatDuration(limits.windowSeconds);
   const until = typeof expiry === "bigint"
     ? `until ${formatUtc(expiry).replace("T", " ").replace("Z", " UTC")}`
-    : `for ${expiry.days} ${Number(expiry.days) === 1 ? "day" : "days"}`;
+    : `for ${expiry.days} ${Number(expiry.days) === 1 ? "day" : "days"} (until ${formatUtc(expiry.at).replace("T", " ").replace("Z", " UTC")})`;
   return `${name} may ${trade} per trade, spend up to ${amount(limits.totalBudget)} in total, and make up to ${limits.maxExecutionsPerWindow} trades in each ${window} window, ${until}.`;
 }
 

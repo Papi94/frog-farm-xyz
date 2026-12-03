@@ -504,3 +504,25 @@
   border-radius: 4px 4px 5px 5px;
   box-shadow: inset 0 3px #fffdf545, inset 0 -2px #173b2820;
 }
+
+.permit-farmhand-picker { border: 0; padding: 0; margin: 0 0 12px; min-inline-size: 0; }
+.permit-farmhand-picker legend { font-weight: 700; margin-bottom: 5px; }
+.permit-farmhand-choice { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.permit-farmhand-choice label, .permit-custom-choice { display: inline-flex; gap: 9px; align-items: center; min-height: 44px; cursor: pointer; }
+.permit-farmhand-choice label { border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
+.permit-farmhand-choice label:has(:checked) { border-color: #6d875c; background: #eef0dd; }
+.permit-farmhand-choice label:has(:disabled) { cursor: default; }
+.permit-farmhand-choice img { width: 36px; height: 36px; border-radius: 5px; }
+.permit-farmhand-choice small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.permit-custom-operator { margin-bottom: 14px; }
+.permit-slip .permit-pair-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.permit-simple-controls, .permit-layer-links { display: flex; align-items: center; gap: 4px 14px; flex-wrap: wrap; }
+.permit-layer-links button { min-height: 44px; border: 0; background: transparent; padding: 0; font: inherit; font-weight: 700; text-align: left; text-decoration: underline; text-underline-offset: 4px; }
+.permit-layer-links button:disabled { opacity: .55; }
+@media (min-width: 1180px) {
+  .permit-setup-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 14px; }
+  .permit-setup-fields .permit-farmhand-picker { margin-bottom: 0; }
+}
+@media (max-width: 480px) {
+  .permit-slip .permit-pair-fields { grid-template-columns: 1fr; }
+}
