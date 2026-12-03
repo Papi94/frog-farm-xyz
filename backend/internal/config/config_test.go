@@ -1,0 +1,157 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	_ "time/tzdata"
+)
+
+const (
+	chainPath  = "../../config/base.json"
+	paramsPath = "../../../schemas/examples/farmhands/stock-trader.v1/valid/base-nvda.json"
+)
+
+// testAPIKey is a low-entropy fake credential.
+var testAPIKey = strings.Repeat("ts", 12)
+
+func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
+
+func TestBaseChainConfig(t *testing.T) {
+	c, err := LoadChain(chainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ChainID != 8453 || len(c.Tokens) != 2 || len(c.Uniswap.StaticRoutes) != 2 {
+		t.Fatalf("unexpected config %+v", c)
+	}
+	if c.Execution.MaxFeePerGas() != 2_000_000_000 {
+		t.Fatal("max fee")
+	}
+}
+
+func TestParseChainRejects(t *testing.T) {
+	base, _ := os.ReadFile(chainPath)
+	var m map[string]any
+	_ = json.Unmarshal(base, &m)
+	mutations := map[string]func(m map[string]any){
+		"unknown field": func(m map[string]any) { m["operatorKey"] = "0x01" },
+		"no chain id":   func(m map[string]any) { delete(m, "chainId") },
+		"http api":      func(m map[string]any) { m["uniswap"].(map[string]any)["tradingApiUrl"] = "http://x" },
+		"bad route": func(m map[string]any) {
+			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["path"] = "0xabc"
+		},
+		"bad timezone":    func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
+		"bad weekday":     func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
+		"ttl too long":    func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
+		"deadline < ttl":  func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
+		"token w/o feed":  func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
+		"short address":   func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
+		"duplicate token": func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
+	}
+	for name, f := range mutations {
+		var c map[string]any
+		_ = json.Unmarshal(base, &c)
+		f(c)
+		b, _ := json.Marshal(c)
+		if _, err := ParseChain(b); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	cfg, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{
+		EnvTypesafeAPIKey: testAPIKey,
+		EnvRPCURL:         "https://base.example.invalid/v1/rpc-key-0123456789",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FeatureAgentProposals {
+		t.Fatal("FEATURE_AGENT_PROPOSALS must default to false")
+	}
+	if cfg.TypesafeAPIKey.Value() != testAPIKey || cfg.AuditLog != DefaultAuditLog || cfg.TypesafeAPIURL != DefaultTypesafeAPIURL {
+		t.Fatalf("unexpected config")
+	}
+	for _, s := range []string{fmt.Sprint(cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg)} {
+		if strings.Contains(s, testAPIKey) || strings.Contains(s, "rpc-key-0123456789") {
+			t.Fatalf("formatted config leaks a secret: %s", s)
+		}
+	}
+	if b, _ := json.Marshal(cfg); strings.Contains(string(b), testAPIKey) {
+		t.Fatal("JSON config leaks a secret")
+	}
+
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{
+		EnvTypesafeAPIKey: testAPIKey, EnvFeatureAgentProposals: "true",
+	}))
+	if err != nil || !cfg.FeatureAgentProposals {
+		t.Fatalf("flag parse: %v", err)
+	}
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{
+		EnvTypesafeAPIKey: testAPIKey, EnvFeatureAgentProposals: "maybe",
+	})); err == nil {
+		t.Fatal("bad flag accepted")
+	}
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(nil)); err == nil {
+		t.Fatal("jev without key accepted")
+	}
+}
+
+func TestSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "key")
+	if err := os.WriteFile(p, []byte(testAPIKey+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{EnvTypesafeAPIKeyFile: p}
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(vars)); err == nil {
+		t.Fatal("group-readable secret file accepted")
+	}
+	_ = os.Chmod(p, 0o600)
+	cfg, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(vars))
+	if err != nil || cfg.TypesafeAPIKey.Value() != testAPIKey {
+		t.Fatalf("secret file: %v", err)
+	}
+	vars[EnvTypesafeAPIKey] = testAPIKey
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(vars)); err == nil {
+		t.Fatal("both value and file accepted")
+	}
+}
+
+func TestCrossCheck(t *testing.T) {
+	c, _ := LoadChain(chainPath)
+	c.ChainID = 296
+	if _, err := os.Stat(paramsPath); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	b, _ := json.Marshal(c)
+	p := filepath.Join(dir, "chain.json")
+	_ = os.WriteFile(p, b, 0o600)
+	if _, err := Load(Paths{ChainConfig: p, Params: paramsPath}, env(map[string]string{EnvTypesafeAPIKey: testAPIKey})); err == nil {
+		t.Fatal("chain mismatch accepted")
+	}
+}
+
+func TestMarketHours(t *testing.T) {
+	c, _ := LoadChain(chainPath)
+	ny, _ := time.LoadLocation("America/New_York")
+	cases := map[time.Time]bool{
+		time.Date(2026, 12, 3, 9, 29, 0, 0, ny):  false,
+		time.Date(2026, 12, 3, 9, 30, 0, 0, ny):  true,
+		time.Date(2026, 12, 3, 15, 59, 0, 0, ny): true,
+		time.Date(2026, 12, 3, 16, 0, 0, 0, ny):  false,
+		time.Date(2026, 12, 5, 11, 0, 0, 0, ny):  false, // Saturday
+	}
+	for ts, want := range cases {
+		if got := c.MarketHours.IsOpen(ts.UTC()); got != want {
+			t.Errorf("%s: got %v", ts, got)
+		}
+	}
+}

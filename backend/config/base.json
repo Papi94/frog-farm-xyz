@@ -1,0 +1,47 @@
+{
+  "name": "base",
+  "chainId": 8453,
+  "rpcUrl": "https://base.drpc.org",
+  "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
+  "tokens": [
+    {
+      "symbol": "USDC",
+      "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "feed": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B"
+    },
+    {
+      "symbol": "NVDAc",
+      "address": "0xb20000000000000000000078ee7ce2fE4908108C",
+      "feed": "0x04689a41629776563E6822F76f2e57D148d28513"
+    }
+  ],
+  "uniswap": {
+    "tradingApiUrl": "https://trade-api.gateway.uniswap.org",
+    "staticRoutes": [
+      {
+        "from": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "to": "0xb20000000000000000000078ee7ce2fE4908108C",
+        "path": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c"
+      },
+      {
+        "from": "0xb20000000000000000000078ee7ce2fE4908108C",
+        "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "path": "0xb20000000000000000000078ee7ce2fe4908108c000bb8833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+      }
+    ]
+  },
+  "marketHours": {
+    "timezone": "America/New_York",
+    "open": "09:30",
+    "close": "16:00",
+    "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri"]
+  },
+  "execution": {
+    "decisionTtlSeconds": 60,
+    "deadlineSeconds": 180,
+    "receiptTimeoutSeconds": 120,
+    "providerTimeoutSeconds": 20,
+    "maxGas": 800000,
+    "maxFeePerGasWei": "2000000000"
+  }
+}

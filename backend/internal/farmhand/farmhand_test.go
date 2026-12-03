@@ -1,0 +1,279 @@
+package farmhand
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/testutil"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
+)
+
+const (
+	apiKey = "ts_live_should_never_appear_0123456789"
+	rpcURL = "https://base.example.invalid/rpc/key-should-never-appear-42"
+)
+
+var (
+	now       = time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+	vaultAddr = common.HexToAddress("0x1000000000000000000000000000000000000001")
+	adapter   = common.HexToAddress("0x3000000000000000000000000000000000000003")
+	usdc      = common.HexToAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
+	nvdac     = common.HexToAddress("0xb20000000000000000000078ee7ce2fE4908108C")
+	usdcFeed  = common.HexToAddress("0x7e860098F58bBFC8648a4311b374B1D669a2bc6B")
+	nvdaFeed  = common.HexToAddress("0x04689a41629776563E6822F76f2e57D148d28513")
+	buyPath   = common.FromHex("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c")
+)
+
+type grantTuple struct {
+	Operator          common.Address
+	Adapter           common.Address
+	TokenIn           common.Address
+	TokenOut          common.Address
+	MaxAmountPerTrade *big.Int
+	TotalBudget       *big.Int
+	Spent             *big.Int
+	Expiry            uint64
+	Revoked           bool
+}
+
+type tokenTuple struct {
+	Allowed             bool
+	OracleCheckDisabled bool
+	Feed                common.Address
+	MaxSpreadBps        uint16
+	MaxStaleness        uint32
+}
+
+type fixedSnapshot struct{ s market.Snapshot }
+
+func (f fixedSnapshot) Read(context.Context, market.Request) (market.Snapshot, error) {
+	return f.s, nil
+}
+
+type errProvider struct{}
+
+func (errProvider) Name() string  { return "jev" }
+func (errProvider) Model() string { return "jev-1.14.0" }
+func (errProvider) Decide(context.Context, provider.Input) (provider.Answer, error) {
+	return provider.Answer{}, errors.New("upstream said: bad key " + apiKey)
+}
+
+type harness struct {
+	fh      *Farmhand
+	chain   *testutil.Chain
+	key     *ecdsa.PrivateKey
+	logPath string
+}
+
+func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, error)) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	k, _ := crypto.GenerateKey()
+	keyPath := filepath.Join(dir, "operator.key")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(crypto.FromECDSA(k))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := exec.LoadKeySigner(keyPath, big.NewInt(8453))
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := signer.Address()
+
+	c := testutil.New(uint64(now.Unix()))
+	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{Operator: op, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
+		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: new(big.Int), Expiry: uint64(now.Unix() + 86400)})
+	cfgs := map[common.Address]tokenTuple{
+		usdc:  {Allowed: true, Feed: usdcFeed, MaxSpreadBps: 100, MaxStaleness: 90000},
+		nvdac: {Allowed: true, Feed: nvdaFeed, MaxSpreadBps: 100, MaxStaleness: 90000},
+	}
+	c.Handle(vaultAddr, vault.ABI, "getToken", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
+		return vault.ABI.Methods["getToken"].Outputs.Pack(cfgs[args[0].(common.Address)])
+	})
+	c.Return(vaultAddr, vault.ABI, "isAdapterEnabled", true)
+	c.Return(vaultAddr, vault.ABI, "isRouteAllowed", true)
+	c.Return(vaultAddr, vault.ABI, "priceFloor", true, big.NewInt(13_000_000))
+	c.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) { return simulate() })
+	ev := vault.ABI.Events["Executed"]
+	data, _ := ev.Inputs.NonIndexed().Pack(usdc, nvdac, big.NewInt(25e6), big.NewInt(13_700_000), big.NewInt(13e6), vault.RouteHash(buyPath))
+	c.ReceiptFor = func(*types.Transaction) *types.Receipt {
+		return &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(101), Logs: []*types.Log{{
+			Address: vaultAddr, Data: data,
+			Topics: []common.Hash{ev.ID, common.BigToHash(big.NewInt(1)), common.BytesToHash(op.Bytes())}}}}
+	}
+
+	prm := params.StockTrader{ChainID: 8453, Vault: vaultAddr, GrantIDs: params.GrantIDs{Buy: big.NewInt(1)},
+		StockToken: nvdac, QuoteToken: usdc, TradeSize: "25", CooldownSeconds: 3600, MaxTradesPerDay: 4,
+		MinConfidence: 0.7, MarketHoursOnly: true, Provider: params.Provider{Name: "jev", Model: "jev-1.14.0"},
+		StrategyNotes: "Accumulate NVDAc."}
+	vc := vault.NewClient(c, vaultAddr)
+	resolver := &route.Resolver{ChainID: 8453, Static: []route.Static{{TokenIn: usdc, TokenOut: nvdac, Path: buyPath}}}
+	open := func(time.Time) bool { return true }
+	pol, err := policy.New(policy.Config{ChainID: 8453, Params: prm, Operator: op, MarketOpen: open,
+		ExpectedFeeds: map[common.Address]common.Address{usdc: usdcFeed, nvdac: nvdaFeed},
+		DecisionTTL:   time.Minute, Deadline: 3 * time.Minute}, vc, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, err := exec.New(c, exec.Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: op, Signer: signer,
+		ReceiptTimeout: time.Second, PollInterval: 5 * time.Millisecond, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := &redact.Redactor{}
+	red.Add(apiKey, rpcURL)
+	logPath := filepath.Join(dir, "audit.jsonl")
+	log, err := audit.Open(logPath, red)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+
+	snap := market.Snapshot{SchemaVersion: "1", ChainID: 8453, Vault: vaultAddr, BlockNumber: 100, BlockTime: now.Unix(),
+		Stock: market.Token{Symbol: "NVDAc", Address: nvdac, Decimals: 8, VaultBalance: new(big.Int),
+			Price: &market.Price{Feed: nvdaFeed, Answer: big.NewInt(180e8), Decimals: 8, Usable: true}},
+		Quote: market.Token{Symbol: "USDC", Address: usdc, Decimals: 6, VaultBalance: big.NewInt(1_000e6),
+			Price: &market.Price{Feed: usdcFeed, Answer: big.NewInt(1e8), Decimals: 8, Usable: true}},
+		Sequencer: &market.Sequencer{Up: true, Ready: true},
+	}
+	b, _ := vc.GetGrant(context.Background(), big.NewInt(1))
+	snap.Grants = []market.Grant{{Side: "buy", ID: big.NewInt(1), Grant: b, Remaining: b.Remaining(), AdapterEnabled: true}}
+
+	return &harness{
+		fh: &Farmhand{
+			Params: prm, Snapshots: fixedSnapshot{snap}, Provider: prov, ProviderTimeout: time.Second,
+			Policy: pol, Executor: ex, Audit: log, Redactor: red, MarketOpen: open, Operator: op.Hex(),
+			Now: func() time.Time { return now },
+		},
+		chain: c, key: k, logPath: logPath,
+	}
+}
+
+func okSim() ([]byte, error) {
+	return vault.ABI.Methods["execute"].Outputs.Pack(big.NewInt(13_700_000))
+}
+
+func readLog(t *testing.T, path string) (string, []audit.Record) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recs []audit.Record
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r audit.Record
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("bad audit line: %v", err)
+		}
+		recs = append(recs, r)
+	}
+	return string(b), recs
+}
+
+func assertNoSecrets(t *testing.T, text string, k *ecdsa.PrivateKey) {
+	t.Helper()
+	priv := hex.EncodeToString(crypto.FromECDSA(k))
+	for _, s := range []string{priv, strings.ToUpper(priv), apiKey, rpcURL, "key-should-never-appear"} {
+		if strings.Contains(text, s) {
+			t.Fatalf("audit log contains secret material %q", s[:8]+"...")
+		}
+	}
+}
+
+func TestTickBuySubmitsAndAudits(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), okSim)
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Execution == nil || rec.Execution.Status != exec.StatusConfirmed || len(h.chain.Sent) != 1 {
+		t.Fatalf("execution %+v", rec.Execution)
+	}
+	if len(h.fh.Trades) != 1 {
+		t.Fatal("trade not recorded")
+	}
+	text, recs := readLog(t, h.logPath)
+	assertNoSecrets(t, text, h.key)
+	r := recs[0]
+	if r.Strategy.Version != params.StrategyVersion || r.SnapshotHash == "" || r.Answer == nil || r.Policy == nil ||
+		r.Execution.TxHash == "" || len(r.Execution.Executed) != 1 {
+		t.Fatalf("incomplete audit record: %s", text)
+	}
+	d, err := decision.Decode(r.Decision, now)
+	if err != nil || d.Kind != decision.KindSwap || d.AmountIn.Int64() != 25e6 || d.MinAmountOut.Int64() != 13e6 {
+		t.Fatalf("audited decision %v %+v", err, d)
+	}
+	trades, err := audit.Trades(h.logPath)
+	if err != nil || len(trades) != 1 || !trades[0].Equal(now) {
+		t.Fatalf("trades from log: %v %v", trades, err)
+	}
+
+	// The next tick is inside the cooldown, so it holds without asking the provider.
+	mock := h.fh.Provider.(*provider.Mock)
+	rec, _ = h.fh.Tick(context.Background())
+	if rec.Policy.Kind != decision.KindHold || mock.Calls != 1 || len(h.chain.Sent) != 1 {
+		t.Fatalf("cooldown not enforced: %+v calls=%d", rec.Policy, mock.Calls)
+	}
+}
+
+func TestTickSimulationFailureDoesNotSubmit(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), func() ([]byte, error) {
+		return nil, testutil.Revert(vault.ABI, "GrantRevokedError", big.NewInt(1))
+	})
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Execution.Status != exec.StatusSimulationFailed || rec.Execution.Submitted || len(h.chain.Sent) != 0 {
+		t.Fatalf("submitted after failed simulation: %+v", rec.Execution)
+	}
+	if !strings.Contains(rec.Execution.Simulation.Error, "GrantRevokedError") || len(h.fh.Trades) != 0 {
+		t.Fatalf("simulation error %q", rec.Execution.Simulation.Error)
+	}
+}
+
+func TestTickProviderErrorHoldsAndRedacts(t *testing.T) {
+	h := newHarness(t, errProvider{}, okSim)
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Policy.Kind != decision.KindHold || rec.Execution != nil || len(h.chain.Sent) != 0 {
+		t.Fatalf("provider error must hold: %+v", rec.Policy)
+	}
+	text, _ := readLog(t, h.logPath)
+	assertNoSecrets(t, text, h.key)
+	if !strings.Contains(text, redact.Placeholder) {
+		t.Fatal("provider error was not redacted")
+	}
+}
+
+func TestTickLowConfidenceHolds(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.5), okSim)
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil || rec.Policy.Kind != decision.KindHold || len(h.chain.Sent) != 0 {
+		t.Fatalf("low confidence: %v %+v", err, rec.Policy)
+	}
+}

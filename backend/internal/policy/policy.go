@@ -1,0 +1,365 @@
+// Package policy turns a provider answer, the Farmhand parameters, and on-chain state into a decision.v1.
+//
+// The provider only picks hold, buy, or sell. Policy sets the size from the parameters (capped by the grant and the
+// vault balance), takes the minimum output from the vault's on-chain oracle floor, and uses only routes the grant
+// allows. It refuses grants whose tokens have the oracle check disabled or a spread above the recommended default.
+package policy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
+)
+
+// RecommendedMaxSpreadBps is the recommended per-token spread. Default Farmhands refuse tokens configured above it.
+const RecommendedMaxSpreadBps = 100
+
+// StrategyName is the Stock Trader template name recorded in decisions.
+const StrategyName = "stock-trader"
+
+// Reader is the on-chain vault state policy reads. *vault.Client satisfies it.
+type Reader interface {
+	GetGrant(ctx context.Context, id *big.Int) (vault.Grant, error)
+	GetToken(ctx context.Context, token common.Address) (vault.TokenConfig, error)
+	PriceFloor(ctx context.Context, id, amountIn *big.Int) (bool, *big.Int, error)
+	IsRouteAllowed(ctx context.Context, id *big.Int, routeHash common.Hash) (bool, error)
+	IsAdapterEnabled(ctx context.Context, adapter common.Address) (bool, error)
+}
+
+// Routes lists route candidates. *route.Resolver satisfies it.
+type Routes interface {
+	Candidates(ctx context.Context, tokenIn, tokenOut common.Address, amountIn *big.Int, swapper common.Address) ([]route.Candidate, []string)
+}
+
+// Config is the policy's fixed configuration.
+type Config struct {
+	ChainID  uint64
+	Params   params.StockTrader
+	Operator common.Address
+	// ExpectedFeeds maps token to the Chainlink feed from the chain config. A different vault feed is refused.
+	ExpectedFeeds map[common.Address]common.Address
+	MarketOpen    func(time.Time) bool
+	DecisionTTL   time.Duration
+	Deadline      time.Duration
+}
+
+// Check is one named policy check, recorded in the audit log.
+type Check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Result is the policy outcome.
+type Result struct {
+	Decision   decision.Decision `json:"-"`
+	Kind       decision.Kind     `json:"kind"`
+	Reason     string            `json:"reason,omitempty"`
+	Checks     []Check           `json:"checks"`
+	Route      *route.Candidate  `json:"route,omitempty"`
+	RouteNotes []string          `json:"routeNotes,omitempty"`
+	Floor      *big.Int          `json:"oracleFloor,omitempty"`
+	TargetIn   *big.Int          `json:"targetAmountIn,omitempty"`
+}
+
+func (r *Result) check(name string, ok bool, detail string) bool {
+	r.Checks = append(r.Checks, Check{Name: name, OK: ok, Detail: detail})
+	return ok
+}
+
+// Policy evaluates ticks.
+type Policy struct {
+	cfg    Config
+	reader Reader
+	routes Routes
+}
+
+// New validates the configuration and returns a policy.
+func New(cfg Config, reader Reader, routes Routes) (*Policy, error) {
+	if err := cfg.Params.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.ChainID != cfg.Params.ChainID {
+		return nil, errors.New("policy chain does not match params")
+	}
+	if cfg.Operator == (common.Address{}) {
+		return nil, errors.New("operator address is required")
+	}
+	if cfg.DecisionTTL <= 0 || cfg.DecisionTTL > decision.MaxTTL || cfg.Deadline < cfg.DecisionTTL || cfg.Deadline > decision.MaxDeadline {
+		return nil, errors.New("decision TTL and deadline out of bounds")
+	}
+	if cfg.MarketOpen == nil {
+		return nil, errors.New("market hours function is required")
+	}
+	if reader == nil || routes == nil {
+		return nil, errors.New("reader and routes are required")
+	}
+	return &Policy{cfg: cfg, reader: reader, routes: routes}, nil
+}
+
+func (p *Policy) strategy() decision.Strategy {
+	return decision.Strategy{Name: StrategyName, Version: params.StrategyVersion}
+}
+
+func (p *Policy) hold(now time.Time, res Result, reason string, ans *provider.Answer) Result {
+	res.Kind = decision.KindHold
+	res.Reason = reason
+	res.Decision = decision.Decision{
+		Kind:      decision.KindHold,
+		ChainID:   p.cfg.ChainID,
+		Vault:     p.cfg.Params.Vault,
+		ExpiresAt: now.Add(p.cfg.DecisionTTL).Unix(),
+		Reason:    reason,
+		Strategy:  p.strategy(),
+	}
+	if ans != nil {
+		res.Decision.Provider = &decision.Provider{
+			Name: ans.Provider, Model: ans.Model,
+			Answer: decision.Answer{Choice: ans.Choice, Confidence: ans.Confidence},
+		}
+	}
+	return res
+}
+
+// Hold returns a hold decision with a reason, for callers that stop before policy (for example provider errors).
+func (p *Policy) Hold(now time.Time, reason string) Result { return p.hold(now, Result{}, reason, nil) }
+
+// Gate runs the checks that do not need a provider answer. It returns ok=false with a hold result when the tick
+// should not ask the provider at all.
+func (p *Policy) Gate(now time.Time, snap market.Snapshot, trades []time.Time) (Result, bool) {
+	var res Result
+	if !p.gate(&res, now, snap, trades) {
+		return p.hold(now, res, failedReason(res), nil), false
+	}
+	return res, true
+}
+
+func (p *Policy) gate(res *Result, now time.Time, snap market.Snapshot, trades []time.Time) bool {
+	prm := p.cfg.Params
+	if !res.check("snapshot-binding", snap.ChainID == p.cfg.ChainID && snap.Vault == prm.Vault, "") {
+		return false
+	}
+	if prm.MarketHoursOnly && !res.check("market-hours", p.cfg.MarketOpen(now), "outside the configured session") {
+		return false
+	}
+	if snap.Sequencer != nil && !res.check("sequencer", snap.Sequencer.Ready, "sequencer down or in grace period") {
+		return false
+	}
+	var last time.Time
+	inDay := 0
+	for _, t := range trades {
+		if t.After(last) {
+			last = t
+		}
+		if now.Sub(t) < 24*time.Hour {
+			inDay++
+		}
+	}
+	cooldown := time.Duration(prm.CooldownSeconds) * time.Second
+	if !last.IsZero() && !res.check("cooldown", now.Sub(last) >= cooldown, fmt.Sprintf("last trade %s ago", now.Sub(last).Round(time.Second))) {
+		return false
+	}
+	return res.check("max-trades-per-day", inDay < prm.MaxTradesPerDay, fmt.Sprintf("%d trades in 24h", inDay))
+}
+
+func failedReason(res Result) string {
+	for _, c := range res.Checks {
+		if !c.OK {
+			if c.Detail != "" {
+				return c.Name + ": " + c.Detail
+			}
+			return c.Name
+		}
+	}
+	return "policy refused"
+}
+
+// Decide turns a validated provider answer into a hold or swap decision. Errors are chain read failures; every
+// policy refusal is a hold with a reason.
+func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot, ans provider.Answer, trades []time.Time) (Result, error) {
+	var res Result
+	a := &ans
+	if err := ans.Validate(); err != nil {
+		return p.hold(now, res, "invalid provider answer: "+err.Error(), nil), nil
+	}
+	if !p.gate(&res, now, snap, trades) {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	prm := p.cfg.Params
+	if ans.Choice == decision.ChoiceHold {
+		return p.hold(now, res, "provider chose hold", a), nil
+	}
+	if !res.check("min-confidence", ans.Confidence >= prm.MinConfidence,
+		fmt.Sprintf("%.3f < %.3f", ans.Confidence, prm.MinConfidence)) {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+
+	side := "buy"
+	grantID, tokenIn, tokenOut := prm.GrantIDs.Buy, prm.QuoteToken, prm.StockToken
+	inState := snap.Quote
+	if ans.Choice == decision.ChoiceSell {
+		side = "sell"
+		grantID, tokenIn, tokenOut = prm.GrantIDs.Sell, prm.StockToken, prm.QuoteToken
+		inState = snap.Stock
+	}
+	if !res.check("grant-configured", grantID != nil, "no "+side+" grant in params") {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+
+	deadline := now.Add(p.cfg.Deadline)
+	g, err := p.reader.GetGrant(ctx, grantID)
+	if err != nil {
+		return Result{}, fmt.Errorf("read grant: %w", err)
+	}
+	ok := res.check("grant-exists", g.Exists(), "") &&
+		res.check("grant-operator", g.Operator == p.cfg.Operator, "grant operator is not this Farmhand's signer") &&
+		res.check("grant-not-revoked", !g.Revoked, "") &&
+		res.check("grant-not-expired", uint64(deadline.Unix()) <= g.Expiry, "grant expires before the swap deadline") &&
+		res.check("grant-tokens", g.TokenIn == tokenIn && g.TokenOut == tokenOut, "grant token pair does not match the "+side+" side")
+	if !ok {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	enabled, err := p.reader.IsAdapterEnabled(ctx, g.Adapter)
+	if err != nil {
+		return Result{}, fmt.Errorf("read adapter: %w", err)
+	}
+	if !res.check("adapter-enabled", enabled, "") {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+
+	// Refuse unsafe token settings: default Farmhands only trade oracle-checked tokens at or below the default spread.
+	for _, t := range []common.Address{tokenIn, tokenOut} {
+		tc, err := p.reader.GetToken(ctx, t)
+		if err != nil {
+			return Result{}, fmt.Errorf("read token config: %w", err)
+		}
+		name := "token " + t.Hex()
+		ok := res.check("token-allowed", tc.Allowed, name) &&
+			res.check("token-oracle-checked", !tc.OracleCheckDisabled, name+" has the oracle check disabled") &&
+			res.check("token-spread", tc.MaxSpreadBps <= RecommendedMaxSpreadBps,
+				fmt.Sprintf("%s spread %d bps above the recommended %d", name, tc.MaxSpreadBps, RecommendedMaxSpreadBps))
+		if ok {
+			if want, has := p.cfg.ExpectedFeeds[t]; has {
+				ok = res.check("token-feed", tc.Feed == want, name+" feed differs from the chain config")
+			}
+		}
+		if !ok {
+			return p.hold(now, res, failedReason(res), a), nil
+		}
+	}
+
+	// Size comes from the parameters, never from the provider, and only shrinks to fit the grant and balance.
+	target, err := p.targetSize(side, snap)
+	if err != nil {
+		res.check("size", false, err.Error())
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	res.TargetIn = target
+	amountIn := minBig(target, g.MaxAmountPerTrade, g.Remaining(), inState.VaultBalance)
+	if !res.check("size", amountIn.Sign() > 0, fmt.Sprintf("target %s, per-trade cap %s, remaining %s, balance %s",
+		target, g.MaxAmountPerTrade, g.Remaining(), inState.VaultBalance)) {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+
+	// Route: only candidates whose hash the grant allows on-chain.
+	cands, notes := p.routes.Candidates(ctx, tokenIn, tokenOut, amountIn, prm.Vault)
+	res.RouteNotes = notes
+	var chosen *route.Candidate
+	for i := range cands {
+		allowed, err := p.reader.IsRouteAllowed(ctx, grantID, vault.RouteHash(cands[i].Path))
+		if err != nil {
+			return Result{}, fmt.Errorf("read route permission: %w", err)
+		}
+		if allowed {
+			chosen = &cands[i]
+			break
+		}
+		res.RouteNotes = append(res.RouteNotes, cands[i].Source+" route not allowed by grant")
+	}
+	if !res.check("route-allowed", chosen != nil, "no candidate route is allowed by the grant") {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	res.Route = chosen
+
+	// Minimum output: the vault's oracle floor, read on-chain. Never the provider's or the API's numbers.
+	checked, floor, err := p.reader.PriceFloor(ctx, grantID, amountIn)
+	if err != nil {
+		res.check("oracle-floor", false, err.Error())
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	res.Floor = floor
+	if !res.check("oracle-floor", checked && floor != nil && floor.Sign() > 0, "vault did not return an oracle-checked, non-zero floor") {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+
+	d := decision.Decision{
+		Kind:         decision.KindSwap,
+		ChainID:      p.cfg.ChainID,
+		Vault:        prm.Vault,
+		GrantID:      new(big.Int).Set(grantID),
+		AmountIn:     amountIn,
+		MinAmountOut: new(big.Int).Set(floor),
+		Route:        append([]byte(nil), chosen.Path...),
+		Deadline:     deadline.Unix(),
+		ExpiresAt:    now.Add(p.cfg.DecisionTTL).Unix(),
+		Provider: &decision.Provider{
+			Name: ans.Provider, Model: ans.Model,
+			Answer: decision.Answer{Choice: ans.Choice, Confidence: ans.Confidence},
+		},
+		Strategy: p.strategy(),
+	}
+	if err := decision.Validate(d, now); err != nil {
+		res.check("decision-valid", false, err.Error())
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	res.Kind = decision.KindSwap
+	res.Decision = d
+	return res, nil
+}
+
+// targetSize converts the parameter trade size into input token units. Sells convert the quote amount to stock
+// units with the oracle prices from the snapshot.
+func (p *Policy) targetSize(side string, snap market.Snapshot) (*big.Int, error) {
+	quoteAmt, err := p.cfg.Params.TradeSizeUnits(snap.Quote.Decimals)
+	if err != nil {
+		return nil, err
+	}
+	if side == "buy" {
+		return quoteAmt, nil
+	}
+	sp, qp := snap.Stock.Price, snap.Quote.Price
+	if sp == nil || qp == nil || !sp.Usable || !qp.Usable {
+		return nil, errors.New("oracle prices unavailable or stale")
+	}
+	// stock = quote * qPrice * 10^(stockDec + sFeedDec) / (sPrice * 10^(quoteDec + qFeedDec))
+	num := new(big.Int).Mul(quoteAmt, qp.Answer)
+	num.Mul(num, pow10(int64(snap.Stock.Decimals)+int64(sp.Decimals)))
+	den := new(big.Int).Mul(sp.Answer, pow10(int64(snap.Quote.Decimals)+int64(qp.Decimals)))
+	return num.Quo(num, den), nil
+}
+
+func pow10(n int64) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(n), nil) }
+
+func minBig(vals ...*big.Int) *big.Int {
+	var m *big.Int
+	for _, v := range vals {
+		if v == nil {
+			return new(big.Int)
+		}
+		if m == nil || v.Cmp(m) < 0 {
+			m = v
+		}
+	}
+	return new(big.Int).Set(m)
+}

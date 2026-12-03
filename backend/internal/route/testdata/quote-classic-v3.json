@@ -1,0 +1,53 @@
+{
+  "requestId": "4f6f0b6e-5b0a-4a7e-9d4d-2f1f3f0e9c11",
+  "routing": "CLASSIC",
+  "quote": {
+    "chainId": 8453,
+    "swapper": "0x1000000000000000000000000000000000000001",
+    "tradeType": "EXACT_INPUT",
+    "input": {
+      "amount": "25000000"
+    },
+    "output": {
+      "amount": "13702144",
+      "recipient": "0x1000000000000000000000000000000000000001"
+    },
+    "slippage": 0.5,
+    "priceImpact": 0.04,
+    "gasFee": "1220000000000",
+    "gasFeeUSD": "0.0042",
+    "gasFeeQuote": "4200",
+    "gasUseEstimate": "152000",
+    "routeString": "[V3] 100.00% = USDC -- 0.3% [0x60661b315553EB81872deEA9a66d567Cf0CCd33B] --> NVDAc",
+    "blockNumber": "39012345",
+    "quoteId": "a3d2a8c5-3e64-4c57-9d1f-6d7b8f0e2a90",
+    "txFailureReasons": [],
+    "route": [
+      [
+        {
+          "type": "v3-pool",
+          "address": "0x60661b315553EB81872deEA9a66d567Cf0CCd33B",
+          "tokenIn": {
+            "chainId": 8453,
+            "decimals": "6",
+            "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "symbol": "USDC"
+          },
+          "tokenOut": {
+            "chainId": 8453,
+            "decimals": "8",
+            "address": "0xb20000000000000000000078ee7ce2fE4908108C",
+            "symbol": "NVDAc"
+          },
+          "sqrtRatioX96": "3803523436592542862734",
+          "liquidity": "18446744073709551",
+          "tickCurrent": "-201345",
+          "fee": "3000",
+          "amountIn": "25000000",
+          "amountOut": "13702144"
+        }
+      ]
+    ]
+  },
+  "permitData": null
+}
