@@ -10,6 +10,7 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `home-panorama.webp` | 1800 × 667 · 196,436 B | Desktop home banner with the original owner's proportions and a full-width fence |
 | `crew-field-edge.webp` | 1200 × 73 · 37,638 B · alpha | Low planted border joining the crew to the lower landing sections |
 | `farm-map.webp` | 1536 × 1024 | Farm scene with four interactive HTML plots aligned to its growing beds |
+| `farm-atlas.webp` | 1536 × 1024 · 160,382 B | Farm workspace background. HTML plot positions align with its four beds |
 | `farmhand-bluechip.webp` | 640 × 640 | Blue Chip (Stock Trader on Base): passport and catalogue portrait |
 | `farmhand-bluechip-128.webp` | 128 × 128 | Blue Chip avatar on field cards, the header logo and small frames |
 | `farmhand-hash.webp` | 640 × 640 | Hopper (Hedera testnet demo Farmhand): passport and catalogue portrait |
@@ -53,6 +54,8 @@ Square waist-up portrait of a distinct classic Pepe Farmhand wearing a charcoal 
 ### Farm map
 
 Wide 3:2 overhead farm illustration with four large rectangular fields in a 2×2 layout, separated by a wide cross-shaped earth path. Quiet flat areas within the plots allow HTML cards to remain readable. Mix green crop rows, ploughed soil and seedlings. Small red barn and silo at the upper-right perimeter, pond at the lower-left, sparse trees and a coherent outer fence. No people, signs, labels, tokens or lettering.
+
+**Workspace atlas revision.** The built-in ImageGen tool produced a text-free orthographic field-guide print. Four geometric beds sit against a cream crossroads, with fine furrows, sparse sprouts, muted sage, clay and wheat. A dark woodland perimeter, slate-teal pond and rust outbuilding roof anchor the image. Separately rendered characters and HTML controls supply field state, names and selection. The full-size source is `generated/farm-atlas.png` in the staging folder.
 
 ### Spot illustrations (v0.2)
 

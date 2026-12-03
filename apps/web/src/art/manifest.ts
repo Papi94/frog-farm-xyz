@@ -19,6 +19,7 @@ export const art = {
   homePanorama: { src: "/art/home-panorama.webp", width: 1800, height: 667, alt: "" },
   customAgentFarmhand: { src: "/art/custom-agent-farmhand.webp", width: 384, height: 370, alt: "" },
   farmMap: { src: "/art/farm-map.webp", width: 1536, height: 1024, alt: "Top-down illustrated farm with four field plots and paths" },
+  farmAtlas: { src: "/art/farm-atlas.webp", width: 1536, height: 1024, alt: "" },
   blueChip: { src: "/art/farmhand-bluechip.webp", width: 640, height: 640, alt: "Blue Chip, a Pepe Farmhand holding a crop ledger" },
   blueChipAvatar: { src: "/art/farmhand-bluechip-128.webp", width: 128, height: 128, alt: "Blue Chip" },
   hash: { src: "/art/farmhand-hash.webp", width: 640, height: 640, alt: "Hopper, a Pepe Farmhand in a work cap carrying a seed bag" },

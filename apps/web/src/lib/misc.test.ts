@@ -254,6 +254,14 @@ describe("display amounts", () => {
 });
 
 describe("field status and the demo farm", () => {
+  it("leads with the current usage window and keeps expired or revoked permits accessible", async () => {
+    const { DEMO_FIELDS, demoVaultState } = await import("../demo/fixture");
+    const { inspectorPermits } = await import("./fieldStatus");
+    const clover = demoVaultState(DEMO_FIELDS[0].address)!;
+    const revoked = { ...clover.grants[0], id: 4n, revoked: true };
+    expect(inspectorPermits({ ...clover, grants: [revoked, ...clover.grants] }).map(({ id }) => id)).toEqual([1n, 2n, 4n]);
+  });
+
   it("keeps small farms in place and prioritizes active fields only when plots overflow", async () => {
     const { DEMO_FIELDS, demoVaultState } = await import("../demo/fixture");
     const { mapPlotIndices } = await import("./fieldStatus");

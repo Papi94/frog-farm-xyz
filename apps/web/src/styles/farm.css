@@ -24,6 +24,7 @@
 @media (min-width: 1180px) {
   .farm-workspace[data-view="map"]:has(.farm-selected) { grid-template-columns: minmax(0, 1.64fr) minmax(320px, 1fr); }
   .farm-workspace .farm-selected { border-left: 1px solid #80916f; border-top: 0; }
+  .farm-inspector-rail { border-top-right-radius: 9px; }
 }
 .farm-map-pane, .farm-selected { min-width: 0; }
 .farm-map-pane > :is(.card, .ws-illustrated-empty) { margin: 16px; }
@@ -32,7 +33,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
-  min-height: 60px;
+  min-height: 63px;
   padding: 6px 13px;
   border-bottom: 1px solid #80916f;
   background: #f0e8cc;
@@ -41,8 +42,12 @@
 .farm-workspace-rail h1 { margin: 0; font-size: clamp(1.42rem, 2.2vw, 1.9rem); }
 .farm-workspace-rail .ws-segment { padding: 2px; }
 .farm-workspace-rail .ws-segment-btn { min-height: 44px; padding: 6px 12px; }
-.farm-inspector-rail { font-weight: 700; }
-.farm-inspector-rail .icon { width: 19px; height: 19px; color: #46653a; }
+.farm-inspector-rail { flex-wrap: nowrap; }
+.farm-inspector-rail > .icon { width: 19px; height: 19px; color: #46653a; }
+.farm-inspector-title { flex: 1; min-width: 0; }
+.farm-inspector-title small { display: block; color: var(--muted); font-size: .7rem; }
+.farm-inspector-title h2 { margin: 0; font-size: clamp(1.17rem, 2vw, 1.55rem); overflow-wrap: anywhere; }
+.farm-inspector-rail > .badge { flex: 0 1 auto; white-space: normal; }
 .farm-overview-notes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
@@ -56,7 +61,7 @@
   position: relative;
   isolation: isolate;
   aspect-ratio: 3 / 2;
-  background: #acb875;
+  background: #234735;
   container-type: inline-size;
 }
 .farm-map-more {
@@ -84,10 +89,11 @@
 }
 .farm-plots {
   position: absolute;
-  inset: 18% 6.5% 11% 6.5%;
+  /* Match the top and bottom beds painted into farm-atlas.webp. */
+  inset: 17.6% 9.1% 13.6% 8.8%;
   display: grid;
-  grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
-  gap: 6% 3.75%;
+  grid-template: minmax(0, 1.11fr) minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  gap: 5.7% 3.7%;
 }
 .farm-plot {
   position: relative;
@@ -98,7 +104,7 @@
   min-height: 44px;
   padding: 0 5% 6%;
   border: 2px solid transparent;
-  border-radius: 8%;
+  border-radius: 4px;
   background: var(--plot-tint, transparent);
   text-align: left;
   transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
@@ -125,7 +131,7 @@
   object-fit: contain;
   object-position: center bottom;
   pointer-events: none;
-  filter: drop-shadow(1px 3px 1px #23331950);
+  filter: drop-shadow(1px 2px 1px #23331940);
   transition: transform 350ms ease;
 }
 .farm-plot[data-scene="active"]:is(:hover, :focus-visible) .farm-plot-art {
@@ -153,7 +159,7 @@
   max-width: 100%;
   padding: clamp(4px, 1.15cqw, 11px) clamp(6px, 1.4cqw, 15px);
   background: #fcf4d9;
-  border: 2px solid var(--sign-trim, #667a4c);
+  border: 1px solid var(--sign-trim, #667a4c);
   border-radius: 5px;
   box-shadow: 2px 3px 0 #23331988;
   line-height: 1.1;
@@ -176,8 +182,44 @@
   font-weight: 700;
 }
 .farm-selected { border-top: 1px solid #80916f; }
-.farm-selected .ws-field { border: 0; border-radius: 0 0 9px 0; box-shadow: none; }
-.farm-selected .ws-field-links .btn { flex: 0 1 auto; }
+.farm-inspector-body { padding: 12px 14px; overflow-wrap: anywhere; }
+.farm-inspector-balance > strong { display: block; font: 700 clamp(1.35rem, 2.5vw, 1.85rem)/1.2 var(--display); font-variant-numeric: tabular-nums; }
+.farm-inspector-balance > small, .farm-inspector-identity small { display: block; color: var(--muted); font-size: .75rem; }
+.farm-inspector-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  padding-block: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.farm-inspector-permits { border-top: 1px solid var(--line); }
+.farm-inspector-permit { padding-block: 8px 4px; }
+.farm-inspector-permit .read-permit-id { min-height: 44px; }
+.farm-inspector-permit .field-permit-heading { margin-bottom: 2px; }
+.farm-inspector-permit .read-permit-copy p { margin-bottom: 5px; font-size: .76rem; }
+.farm-permit-facts { margin: 0 0 5px; font-size: .82rem; }
+.farm-permit-facts > div { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; }
+.farm-permit-facts dd { margin: 0; font-weight: 700; }
+.farm-inspector-permit .read-permit-meter { gap: 6px; margin: 5px 0; padding: 8px; }
+.farm-inspector-permit :is(.pf-budget-heading, .pf-budget-heading strong, .pf-budget-caption) { font-size: .76rem; }
+.farm-inspector-permit .pf-budget-heading { margin-bottom: 4px; }
+.farm-inspector-permit .pf-budget-caption { margin-top: 3px; }
+.farm-inspector-permit .pf-budget-track { height: 12px; }
+.farm-inspector-permit .farm-window { display: none; }
+.farm-inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 10px; }
+.farm-inspector-actions > :is(.btn, .text-link), .farm-inspector-permit .read-permit-actions > :is(.btn, .text-link) { min-height: 44px; }
+.farm-inspector-actions .text-link { font-size: .86rem; }
+.farm-other-permits, .farm-permit-menu { border-top: 1px solid var(--line); }
+.farm-other-permits > summary, .farm-permit-menu > summary {
+  padding: 12px 0;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: .85rem;
+  font-weight: 700;
+}
+.farm-other-permits > .farm-inspector-permit + .farm-inspector-permit { border-top: 1px solid var(--line); }
 .ws-board-list .ws-field { transition: box-shadow 160ms ease, transform 160ms ease; }
 .ws-board-list .ws-field:is(:hover, :focus-within) { transform: translateY(-3px); box-shadow: 0 7px 0 #49613922, 0 12px 22px #173b2812; }
 .ws-field-rate-limited, .ws-field-paused { border-color: #8d8b66; }
@@ -307,9 +349,15 @@
 .vault-whitelist-table td:first-child { white-space: nowrap; }
 
 @media (max-width: 640px) {
+  .farm-overview { gap: 5px 8px; }
+  .farm-overview-metrics { gap: 3px 8px; }
+  .farm-overview-metrics > div { padding-right: 8px; }
+  .farm-overview-metrics dt { font-size: .68rem; }
+  .farm-overview > .btn { min-height: 44px; padding-inline: 9px; font-size: .78rem; }
   .farm-plot-art { left: 0; bottom: 15%; }
   .farm-plot-sign { border-width: 1px; }
   .farm-plot-sign strong { -webkit-line-clamp: 1; }
+  .farm-inspector-actions .btn { flex: 1; }
   .ff-preview-head .farm-preview-art { width: 38px; height: 38px; }
   .ff-preview-head .btn { flex-basis: 100%; }
   .flow-stepper .farm-step-icon { width: 27px; height: 27px; flex-basis: 27px; }

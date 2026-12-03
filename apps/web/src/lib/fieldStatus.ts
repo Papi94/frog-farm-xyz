@@ -51,6 +51,13 @@ export function mapPlotIndices(states: readonly (Pick<VaultState, "grants" | "ad
   return indices.sort((a, b) => Number(active(b)) - Number(active(a))).slice(0, 4);
 }
 
+/** Lead with the grant whose usage matters now. Keep every loaded grant accessible. */
+export function inspectorPermits(state: Pick<VaultState, "grants" | "nowSeconds">): GrantView[] {
+  const rank = (grant: GrantView) => grantStatus(grant, state.nowSeconds) !== "active"
+    ? 2 : grant.windowResetsAt > state.nowSeconds ? 0 : 1;
+  return [...state.grants].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
 export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
   let value: number | undefined;

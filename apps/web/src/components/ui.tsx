@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { formatUnits } from "viem";
 import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
-import { shortAddress } from "@/lib/format";
+import { formatUtc, shortAddress } from "@/lib/format";
 import type { TxState } from "@/lib/tx";
 import { windowProgress } from "@/lib/windowProgress";
 import { Icon, type IconName } from "./icons";
@@ -254,6 +254,7 @@ export function ExecutionsMeter({
   windowResetsAt,
   nowSeconds,
   inactive,
+  fullReset = false,
 }: {
   remaining: bigint;
   max: number;
@@ -262,13 +263,15 @@ export function ExecutionsMeter({
   nowSeconds: bigint;
   /** Revoked or expired grants cannot execute whatever the window says. */
   inactive?: string;
+  fullReset?: boolean;
 }) {
   const used = BigInt(max) > remaining ? BigInt(max) - remaining : 0n;
   const pct = max > 0 ? Math.min(100, (Number(used) / max) * 100) : 0;
   const open = windowResetsAt > 0n;
   const elapsed = inactive ? undefined : windowProgress(nowSeconds, windowResetsAt, windowSeconds);
+  const resetAt = fullReset ? formatUtc(windowResetsAt).replace("T", " ").replace(/Z$/, " UTC") : formatUtcShort(windowResetsAt);
   const reset = open
-    ? `Window resets ${formatUtcShort(windowResetsAt)} (${relative(windowResetsAt, nowSeconds)})`
+    ? `Window resets ${resetAt} (${relative(windowResetsAt, nowSeconds)})`
     : "No window open: the next execution starts one";
   return (
     <div className={`pf-budget ff-exec ${remaining === 0n && open ? "pf-budget-over" : ""}`}>
@@ -300,6 +303,7 @@ export function ExecutionsMeter({
       )}
       <div className="pf-budget-caption">
         <span>{inactive ?? reset}</span>
+        {inactive && fullReset && open && <span>{reset}</span>}
         <span>
           {max} per {durationLabel(windowSeconds)}
         </span>

@@ -6,15 +6,17 @@ import type { Address } from "viem";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
+import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
 import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
 import { Skeleton } from "@/components/VaultGate";
-import type { ActivityItem, VaultState } from "@/lib/chainReads";
-import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
+import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
+import type { ChainConfig } from "@/config/chains";
+import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
-import { symbolOf, tokenMeta } from "@/lib/tokens";
+import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
 import { describeActivity } from "@/lib/activityText";
 
 export function FarmMapScreen() {
@@ -111,7 +113,7 @@ export function FarmMapScreen() {
           ) : (
             <>
               <div className="farm-scene" role="group" aria-label="Farm map">
-                <SpotArt asset={art.farmMap} className="farm-scene-land" />
+                <SpotArt asset={art.farmAtlas} className="farm-scene-land" />
                 <div className="farm-plots" onKeyDown={focusAdjacentPlot}>
                   {plotIndices.map((index) => {
                     const entry = list[index];
@@ -140,11 +142,7 @@ export function FarmMapScreen() {
         </section>
         {view === "map" && selected && selectedIndex !== undefined && (
           <section id="selected-field" className="farm-selected" aria-label="Selected field">
-            <header className="farm-workspace-rail farm-inspector-rail">
-              <Icon name="clover" />
-              <span>Selected field</span>
-            </header>
-            <FieldCard key={selected.vault} entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
+            <FieldInspector entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
           </section>
         )}
       </div>
@@ -224,6 +222,100 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
         {unprotected && <span className="field-plot-unprotected">Unprotected</span>}
       </span>
     </button>
+  );
+}
+
+function FieldInspector({ entry, state, error }: { entry: FarmVault; state?: VaultState; error: unknown }) {
+  const { config, name, verified, unverified, info } = useFieldDisplay(entry, state, error);
+  const usd = state ? totalUsd(state) : undefined;
+  const permits = verified && state ? inspectorPermits(state) : [];
+  const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
+  const [featured, ...otherPermits] = permits;
+  const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
+  const vault = vaultHref("/vault", entry.vault);
+
+  return (
+    <>
+      <header className="farm-workspace-rail farm-inspector-rail">
+        <Icon name="clover" />
+        <div className="farm-inspector-title" aria-live="polite" aria-atomic="true">
+          <small>Selected</small>
+          <h2>{name}</h2>
+        </div>
+        <Status {...info} />
+      </header>
+      <div className="farm-inspector-body">
+        <div className="farm-inspector-balance">
+          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
+          <small>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</small>
+        </div>
+        {verified && state ? (
+          <>
+            <div className="farm-inspector-identity">
+              {operators.length > 0 && <Avatar farmhand={config.farmhand} size="sm" />}
+              <div>
+                <strong>{operators.length ? farmhands[config.farmhand].name : "No Farmhand yet"}</strong>
+                {operators.length > 0 && <small>{operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}</small>}
+              </div>
+              {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
+            </div>
+            <div className="farm-inspector-actions">
+              <Link className="btn btn-primary" href={vault}>Inspect vault <Icon name="arrow" /></Link>
+              {permitCount > 1n && <Link className="text-link" href={`${vault}&tab=permissions`}>See all permits</Link>}
+              {permitCount === 0n && <Link className="text-link" href={vaultHref("/permissions", entry.vault)}>Hire a Farmhand</Link>}
+            </div>
+            {featured && (
+              <section key={entry.vault} className="farm-inspector-permits" aria-label="Work permits">
+                <InspectorPermit grant={featured} state={state} config={config} />
+                {otherPermits.length > 0 && (
+                  <details className="farm-other-permits">
+                    <summary>Other permits ({otherPermits.length})</summary>
+                    {otherPermits.map((grant) => <InspectorPermit key={grant.id.toString()} grant={grant} state={state} config={config} />)}
+                  </details>
+                )}
+                {state.omittedGrants > 0n && <p className="small muted">{state.omittedGrants.toString()} older permits can be looked up by ID from the vault.</p>}
+              </section>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="small muted">
+              {unverified ? "Factory origin could not be verified. Owner actions are unavailable."
+                : error ? `Could not read the vault: ${errorMessage(error)}` : "Checking the vault and its permits…"}
+            </p>
+            <Link className="btn btn-primary" href={vault}>Inspect vault <Icon name="arrow" /></Link>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function InspectorPermit({ grant, state, config }: { grant: GrantView; state: VaultState; config: ChainConfig }) {
+  const status = grantStatusInfo(grant, state.nowSeconds);
+  return (
+    <article className="farm-inspector-permit" aria-label={`Grant #${grant.id}`}>
+      <div className="field-permit-heading">
+        <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
+          <Icon name="permit" /> Grant #{grant.id.toString()}
+        </Link>
+        <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
+        {status.label !== "Active" && <Status {...status} />}
+      </div>
+      <GrantPermit grant={grant} state={state} config={config} compact />
+      <details className="farm-permit-menu">
+        <summary>Permit actions</summary>
+        <div className="read-permit-actions">
+          {status.label === "Active" && (
+            <>
+              <Link className="btn btn-secondary btn-small" href={permitHref(state.address, grant.id, "change")}>Change limits</Link>
+              <Link className="btn btn-danger btn-small" href={permitHref(state.address, grant.id, "pause")}>Pause</Link>
+            </>
+          )}
+          <Link className="text-link" href={permitHref(state.address, grant.id, "activity")}>See activity</Link>
+        </div>
+      </details>
+    </article>
   );
 }
 
@@ -320,11 +412,11 @@ function FieldCard({ entry, state, error, compact }: { entry: FarmVault; state?:
 }
 
 function tokenSummary(state: VaultState): string {
-  const held = state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n && t.decimals !== undefined);
+  const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
   if (held.length === 0) return "Empty";
   return held
     .slice(0, 2)
-    .map((t) => `${(Number(t.balance) / 10 ** t.decimals!).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${t.symbol}`)
+    .map((token) => amountText(token.balance ?? 0n, token))
     .join(" · ");
 }
 
