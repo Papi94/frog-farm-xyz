@@ -7,7 +7,7 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [eip712.json](eip712.json) | EIP-712 domains, types in field order, type strings, kinds, and the signature and JSON value encodings. |
 | [payloads/decision.v1.schema.json](payloads/decision.v1.schema.json) | Payload for kind `decision`: a swap decision that passed policy, with its simulation outcome. |
 | [payloads/hold.v1.schema.json](payloads/hold.v1.schema.json) | Payload for kind `hold`: a reason code, an optional restricted summary, and the policy checks. |
-| [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the decision's sequence, and advisory amounts. |
+| [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the advisory `decisionSequence`, and advisory amounts. |
 | [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
 | [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
 | [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization as this whole object, with `schemaVersion`, `chainId`, `authorization`, and `signature` as accepted, and it can be a revocation. |
@@ -104,3 +104,4 @@ jq -r '.reports[0].signature.hex' schemas/reports/vectors.json   # the two lines
 - Decode `payloadBase64` to a `Uint8Array` and hash those bytes. Do not hash a re-serialized object or a JavaScript string.
 - Check `v` and low `s` before recovering, as above.
 - Reproduce `vectors.json` in the verifier's own tests.
+- Show executed amounts only from the on-chain `Executed` event. An `execution-context` report's `decisionSequence` is advisory and is not cross-checked at ingest: a verifier may link it to the `decision` report with that sequence for the same chain, vault, grant, and operator, but a missing or mismatched decision report must not change how the execution is shown.
