@@ -103,8 +103,7 @@ contract DeployScriptTest is Test {
 
         string memory json = vm.readFile(path);
         vm.removeFile(path);
-        // Leave no empty directory behind; keep any real local records.
-        try vm.removeDir("../deploy/records/31337", false) {} catch {}
+        // Keep the gitignored 31337/ directory: removing it could race the other suite writing its record.
         assertEq(vm.parseJsonUint(json, ".chainId"), 31_337);
         assertEq(vm.parseJsonString(json, ".chainKey"), "local");
         assertEq(vm.parseJsonAddress(json, ".frogVaultFactory"), address(d.factory));

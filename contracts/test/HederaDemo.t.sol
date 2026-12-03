@@ -126,7 +126,7 @@ contract HederaDemoTest is Test {
 
         string memory json = vm.readFile(path);
         vm.removeFile(path);
-        try vm.removeDir("../deploy/records/31337", false) {} catch {}
+        // Keep the gitignored 31337/ directory: removing it could race the other suite writing its record.
         assertEq(vm.parseJsonAddress(json, ".frogVault"), address(r.vault));
         assertEq(vm.parseJsonAddress(json, ".operator"), operator);
         assertEq(vm.parseJsonUint(json, ".grantId"), r.grantId);
