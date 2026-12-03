@@ -124,12 +124,43 @@ func (h *Handler) vaultsByOwner(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
-	p, good := pagination(w, r)
+	p, good := ownerPagination(w, r)
 	if !good {
 		return
 	}
-	items, total := h.st.VaultsByOwner(owner, p)
-	ok(w, page(items, total, p))
+	items, total, next := h.st.VaultsByOwner(owner, p)
+	ok(w, cursorList[store.Vault]{Items: items, Total: total, NextCursor: next})
+}
+
+// cursorList is a page of a list that is not append-only. NextCursor is null on the last page.
+type cursorList[T any] struct {
+	Items      []T  `json:"items"`
+	Total      int  `json:"total"`
+	NextCursor *int `json:"nextCursor"`
+}
+
+// ownerPagination reads cursor and limit. Offsets are refused, because an owner's list shifts when a vault is
+// transferred and an offset would then skip or repeat vaults.
+func ownerPagination(w http.ResponseWriter, r *http.Request) (store.OwnerPage, bool) {
+	q := r.URL.Query()
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return store.OwnerPage{}, false
+	}
+	p, good := pagination(w, r)
+	if !good {
+		return store.OwnerPage{}, false
+	}
+	op := store.OwnerPage{Limit: p.Limit}
+	if s := q.Get("cursor"); q.Has("cursor") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 1<<30 || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-cursor")
+			return op, false
+		}
+		op.From = n
+	}
+	return op, true
 }
 
 func (h *Handler) vault(w http.ResponseWriter, r *http.Request) {

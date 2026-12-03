@@ -153,7 +153,7 @@ func TestFollowerAgainstAnvil(t *testing.T) {
 		t.Fatalf("cursor %d, head %d", c.Block, head)
 	}
 
-	vs, _ := st.VaultsByOwner(anvilOwner, store.Page{Limit: 10})
+	vs, _, _ := st.VaultsByOwner(anvilOwner, store.OwnerPage{Limit: 10})
 	if len(vs) != 1 || vs[0].Address != vaultAddr || vs[0].Creator != anvilOwner {
 		t.Fatalf("vaults: %+v", vs)
 	}

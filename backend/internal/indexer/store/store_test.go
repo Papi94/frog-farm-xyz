@@ -79,10 +79,10 @@ func TestChainEventsAndReplay(t *testing.T) {
 		if c, ok := s.Cursor(); !ok || c.Block != wantCursor {
 			t.Fatalf("cursor %v %v, want %d", c, ok, wantCursor)
 		}
-		if vs, total := s.VaultsByOwner(owner2, store.Page{Limit: 10}); total != 1 || vs[0].Address != it.VectorVault || vs[0].Creator != it.Owner {
+		if vs, total, _ := s.VaultsByOwner(owner2, store.OwnerPage{Limit: 10}); total != 1 || vs[0].Address != it.VectorVault || vs[0].Creator != it.Owner {
 			t.Fatalf("vaults by new owner: %+v", vs)
 		}
-		if _, total := s.VaultsByOwner(it.Owner, store.Page{Limit: 10}); total != 0 {
+		if _, total, _ := s.VaultsByOwner(it.Owner, store.OwnerPage{Limit: 10}); total != 0 {
 			t.Fatal("previous owner still lists the vault")
 		}
 		toks, total, _ := s.Tokens(it.VectorVault, store.Page{Limit: 10})

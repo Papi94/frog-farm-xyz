@@ -104,12 +104,14 @@ The factory must create a vault, and the follower must confirm that creation, be
 
 ## Read API
 
-All endpoints are `GET`. Lists take `offset`, default 0, and `limit`, default 50 and at most 200. They return `{"items": [...], "total": n, "nextOffset": n|null}`. Lists only grow at the end, so offsets stay valid between pages. Addresses in paths are 40 hex digits in any case. Large integers are decimal strings.
+All endpoints are `GET`. Lists take `offset`, default 0, and `limit`, default 50 and at most 200. They return `{"items": [...], "total": n, "nextOffset": n|null}`. These lists only grow at the end, so offsets stay valid between pages.
+
+Vaults by owner is the exception, because a transfer removes a vault from one owner's list and adds it to another's, which would shift offsets. It takes `cursor`, default 0, and `limit`, refuses `offset`, and returns `{"items": [...], "total": n, "nextCursor": n|null}`. Pass `nextCursor` as the next request's `cursor`. The cursor is a position in the creation order of all the factory's vaults, which never changes, so a vault the owner keeps is never skipped or repeated when other vaults are transferred between page requests. A vault transferred to the owner meanwhile appears if it was created after the cursor. Addresses in paths are 40 hex digits in any case. Large integers are decimal strings.
 
 | Path | Returns |
 | --- | --- |
 | `/v1/status` | Chain ID, factory, start block, last indexed block, and vault count. |
-| `/v1/owners/{owner}/vaults` | Vaults the owner currently owns, in creation order. |
+| `/v1/owners/{owner}/vaults` | Vaults the owner currently owns, in creation order, paged with `cursor`. |
 | `/v1/vaults/{vault}` | One vault: owner, creator, and creation block, time, and transaction. |
 | `/v1/vaults/{vault}/tokens` | The latest `TokenSet` for each token. |
 | `/v1/vaults/{vault}/grants` | Grants with their limits, routes, and rate limit. Each includes `spent` (the sum of `Executed` `amountIn`), execution count, revocation block, time, and transaction, and `currentAuthorization` (the stored highest-nonce authorization in the `authorization-request.v1` shape, possibly a revocation). |
@@ -146,6 +148,6 @@ INDEXER_ANVIL_TEST=1 FOUNDRY_BIN=/path/to/foundry go test -run Anvil -v ./intern
 ```
 
 - `ingest` tests every rejection path, run through the HTTP handler: wrong signer, foreign grant, revoked before `issuedAt`, stale or future `issuedAt`, replayed or lower sequence, altered payload, schema violation, oversized body or payload, superseded nonce, zero-address revocation, expired authorization, unknown vault, unsupported chain, malformed body, RPC outage, rate limits, and concurrent submissions of one sequence. It also tests the happy path and every negative case from `schemas/reports/vectors.json`, with a restart in between. Every response is validated against its response schema. `TestEmbeddedPayloadSchemasMatchSpec` fails when the embedded payload schemas drift from `schemas/reports/payloads`.
-- `api` checks that no read endpoint, response header, store file, or log line contains a sender's address or forwarding header. It also checks that served records match `report-record.v1` and re-verify like the browser does, and it tests pagination, the CORS allowlist, and that no write method is served.
+- `api` checks that no read endpoint, response header, store file, or log line contains a sender's address or forwarding header. It also checks that served records match `report-record.v1` and re-verify like the browser does, and it tests pagination, including the vaults-by-owner cursor across a transfer between pages, the CORS allowlist, and that no write method is served.
 - `store` tests event decoding, replay, durable nonces, torn-line recovery, corruption and configuration mismatch, and the directory lock.
 - `follow` tests confirmations, bounded ranges, restart, deep reorgs (a replaced cursor block, a reorg during a range, a canonical chain shorter than the cursor, and a cursor block that is no longer found), transient cursor lookup errors, inconsistent logs, and range shrinking against a fake RPC, and the `null`-block mapping against a JSON-RPC server. `TestFollowerAgainstAnvil` starts anvil and runs `contracts/script/HederaDemo.s.sol` against it. The script deploys the factory and a vault, sets tokens, creates a rate-limited grant, swaps, and revokes. The test then adds an owner call with `eth_sendTransaction` from an unlocked anvil account, follows the chain, and checks every indexed fact. It also checks the on-chain `getGrant` read and revocation-time ingest against that chain. The script's broadcast files and the `deploy/records/31337/` record are gitignored.

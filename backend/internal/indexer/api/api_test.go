@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +313,69 @@ func TestPagination(t *testing.T) {
 	}
 	if rec := f.get(t, "/v1/vaults/0x000000000000000000000000000000000000dEaD/grants"); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown vault: HTTP %d", rec.Code)
+	}
+}
+
+// Vaults by owner page with a creation-order cursor, so a transfer between two page requests neither skips nor
+// repeats a vault the owner keeps.
+func TestVaultsByOwnerCursorIsStableAcrossTransfers(t *testing.T) {
+	f := newFixture(t)
+	vb := common.HexToAddress("0x00000000000000000000000000000000000000b0")
+	vc := common.HexToAddress("0x00000000000000000000000000000000000000c0")
+	vd := common.HexToAddress("0x00000000000000000000000000000000000000d0")
+	other := common.HexToAddress("0x00000000000000000000000000000000000000bb")
+	if err := f.st.CommitChain(store.ChainBatch{From: 6, To: 8, ToHash: indexertest.BlockHash(8), Logs: []store.RawLog{
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vb, indexertest.At{Block: 6}),
+		indexertest.VaultCreated(indexertest.Factory, other, common.Address{0xee}, indexertest.At{Block: 7}),
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vc, indexertest.At{Block: 7, Index: 1}),
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vd, indexertest.At{Block: 8}),
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+	type ownerPage struct {
+		Items      []store.Vault `json:"items"`
+		Total      int           `json:"total"`
+		NextCursor *int          `json:"nextCursor"`
+	}
+	path := "/v1/owners/" + indexertest.Owner.Hex() + "/vaults"
+	addrs := func(p ownerPage) []common.Address {
+		var out []common.Address
+		for _, v := range p.Items {
+			out = append(out, v.Address)
+		}
+		return out
+	}
+	var p1 ownerPage
+	f.getJSON(t, path+"?limit=2", &p1)
+	if got := addrs(p1); p1.Total != 4 || len(got) != 2 || got[0] != indexertest.VectorVault || got[1] != vb || p1.NextCursor == nil {
+		t.Fatalf("first page: %+v", p1)
+	}
+	// The owner transfers a vault from the first page away before reading the second page.
+	if err := f.st.CommitChain(store.ChainBatch{From: 9, To: 9, ToHash: indexertest.BlockHash(9), Logs: []store.RawLog{
+		indexertest.OwnershipTransferred(indexertest.VectorVault, indexertest.Owner, other, indexertest.At{Block: 9}),
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+	var p2 ownerPage
+	f.getJSON(t, path+"?limit=2&cursor="+strconv.Itoa(*p1.NextCursor), &p2)
+	if got := addrs(p2); p2.Total != 3 || len(got) != 2 || got[0] != vc || got[1] != vd || p2.NextCursor != nil {
+		t.Fatalf("second page after a transfer: %+v", p2)
+	}
+	// The new owner sees the vault; the empty last page has no cursor.
+	var p3 ownerPage
+	f.getJSON(t, "/v1/owners/"+other.Hex()+"/vaults?limit=1", &p3)
+	if got := addrs(p3); p3.Total != 2 || len(got) != 1 || got[0] != indexertest.VectorVault || p3.NextCursor == nil {
+		t.Fatalf("new owner: %+v", p3)
+	}
+	f.getJSON(t, path+"?cursor=1000", &p3)
+	if len(p3.Items) != 0 || p3.Total != 3 || p3.NextCursor != nil {
+		t.Fatalf("past the end: %+v", p3)
+	}
+	// Offsets are not accepted here, because they shift when ownership changes.
+	for _, q := range []string{"offset=1", "cursor=-1", "cursor=x", "cursor=+1"} {
+		if rec := f.get(t, path+"?"+q); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: HTTP %d", q, rec.Code)
+		}
 	}
 }
 

@@ -22,17 +22,40 @@ func window[T any](items []T, p Page) ([]T, int) {
 	return append([]T(nil), items[p.Offset:end]...), total
 }
 
-// VaultsByOwner returns the vaults currently owned by owner, in creation order, and their total count.
-func (s *Store) VaultsByOwner(owner common.Address, p Page) ([]Vault, int) {
+// OwnerPage selects vaults by creation index, the vault's position among all vaults the factory created. That index
+// never changes, so a cursor stays valid when ownership moves between pages, unlike an offset into the owner's list.
+type OwnerPage struct {
+	// From is the first creation index to consider: 0 for the first page, then the previous page's next cursor.
+	From  int
+	Limit int
+}
+
+// VaultsByOwner returns up to p.Limit vaults currently owned by owner with a creation index of at least p.From, in
+// creation order. total counts all vaults the owner currently has. next is the From of the following page, or nil
+// when no owned vault follows the returned ones.
+func (s *Store) VaultsByOwner(owner common.Address, p OwnerPage) (items []Vault, total int, next *int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var all []Vault
-	for _, a := range s.st.vaultOrder {
-		if v := s.st.vaults[a]; v.Owner == owner {
-			all = append(all, v.Vault)
+	items = []Vault{}
+	last := -1
+	for i, a := range s.st.vaultOrder {
+		v := s.st.vaults[a]
+		if v.Owner != owner {
+			continue
+		}
+		total++
+		if i < p.From {
+			continue
+		}
+		if len(items) < p.Limit {
+			items = append(items, v.Vault)
+			last = i
+		} else if next == nil && last >= 0 {
+			n := last + 1
+			next = &n
 		}
 	}
-	return window(all, p)
+	return items, total, next
 }
 
 // Vault returns one vault.
