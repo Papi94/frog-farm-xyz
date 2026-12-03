@@ -20,8 +20,8 @@ interface ISwapRouter02 {
 /// @title UniswapV3Adapter
 /// @notice Exact-input swaps through a configured Uniswap v3 SwapRouter02.
 /// @dev `route` is a packed v3 path: tokenIn | fee (uint24) | token | ... | tokenOut. The adapter checks that the path
-/// starts at `tokenIn` and ends at `tokenOut`, sends output only to `recipient`, and keeps no approvals or balances.
-/// It holds no state besides the router, so any caller can only spend its own tokens.
+/// starts at `tokenIn` and ends at `tokenOut`, sends output only back to the caller, and keeps no approvals or
+/// balances. It holds no state besides the router, so any caller can only spend and receive its own tokens.
 contract UniswapV3Adapter is ISwapAdapter {
     using SafeERC20 for IERC20;
 
@@ -31,6 +31,7 @@ contract UniswapV3Adapter is ISwapAdapter {
     ISwapRouter02 public immutable router;
 
     error InvalidPath();
+    error RecipientNotCaller();
     error PathTokenMismatch();
 
     constructor(ISwapRouter02 router_) {
@@ -45,6 +46,7 @@ contract UniswapV3Adapter is ISwapAdapter {
         address recipient,
         bytes calldata route
     ) external returns (uint256 amountOut) {
+        if (recipient != msg.sender) revert RecipientNotCaller();
         if (route.length < ADDR_SIZE + HOP_SIZE || (route.length - ADDR_SIZE) % HOP_SIZE != 0) revert InvalidPath();
         if (address(bytes20(route[:ADDR_SIZE])) != tokenIn) revert PathTokenMismatch();
         if (address(bytes20(route[route.length - ADDR_SIZE:])) != tokenOut) revert PathTokenMismatch();

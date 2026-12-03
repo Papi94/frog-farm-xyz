@@ -3,7 +3,6 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {UniswapV3Adapter, ISwapRouter02} from "../src/adapters/UniswapV3Adapter.sol";
-import {MockERC20} from "./mocks/MockERC20.sol";
 
 /// @notice Unit tests for path validation; swap behavior is covered by the Base fork tests.
 contract UniswapV3AdapterTest is Test {
@@ -14,6 +13,11 @@ contract UniswapV3AdapterTest is Test {
 
     function setUp() public {
         adapter = new UniswapV3Adapter(ISwapRouter02(makeAddr("router")));
+    }
+
+    function test_rejectsRecipientOtherThanCaller() public {
+        vm.expectRevert(UniswapV3Adapter.RecipientNotCaller.selector);
+        adapter.swap(a, b, 1, 0, c, abi.encodePacked(a, uint24(3000), b));
     }
 
     function test_rejectsMalformedPath() public {

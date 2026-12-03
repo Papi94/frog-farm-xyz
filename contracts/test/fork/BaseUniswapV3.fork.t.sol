@@ -147,14 +147,17 @@ contract BaseUniswapV3ForkTest is Test {
         vault.execute(buyGrant, 50e6, 0, otherFee, block.timestamp);
     }
 
-    function test_fork_operatorCannotChooseRecipient() public {
-        // The adapter only sends to the recipient the vault passes, which is always the vault. A caller using the
-        // adapter directly can only spend its own tokens.
+    function test_fork_directAdapterCallCannotTouchVaultOrRedirectOutput() public {
+        // A direct caller can only spend its own tokens and receive the output itself. Redirecting the output of the
+        // vault's swaps is rejected in the vault unit tests (test_execute_rejectsChangedRecipient).
         deal(USDC, attacker, 50e6);
         vm.startPrank(attacker);
         IERC20(USDC).approve(address(adapter), 50e6);
-        adapter.swap(USDC, NVDAC, 50e6, 0, attacker, buyPath);
+        vm.expectRevert(UniswapV3Adapter.RecipientNotCaller.selector);
+        adapter.swap(USDC, NVDAC, 50e6, 0, address(vault), buyPath);
+        uint256 out = adapter.swap(USDC, NVDAC, 50e6, 0, attacker, buyPath);
         vm.stopPrank();
+        assertEq(IERC20(NVDAC).balanceOf(attacker), out);
         assertEq(IERC20(USDC).balanceOf(address(vault)), 1_000e6);
         assertEq(IERC20(NVDAC).balanceOf(address(vault)), 0);
     }
