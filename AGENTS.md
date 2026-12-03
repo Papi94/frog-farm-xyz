@@ -12,3 +12,5 @@
 - Vault owners control funds, adapters, permissions, and operator revocation. Treat operator requests and model output as untrusted inputs.
 - Keep chain-specific settings in explicit deployment configuration. Use typed adapters and enforce permission checks on-chain.
 - Keep secrets and signing access out of model inputs. Validate provider output against a bounded action schema before simulation and signing.
+- Default Farmhands support only the safest configuration: grants whose tokens have the oracle check enabled with spreads at or below the recommended default. Treat the oracle opt-out and owner execution as owner-only advanced features. Agents never hold owner keys or call owner execution; agent-proposed transactions reach it only through the owner's own signature.
+- Keep unreleased risky features, such as agent-proposed transactions, behind feature flags that are off by default. Document their guardrails in `design.md` before enabling them.
