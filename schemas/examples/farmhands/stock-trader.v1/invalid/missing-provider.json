@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "stock-trader",
+  "chainId": 8453,
+  "vault": "0x1000000000000000000000000000000000000001",
+  "grantIds": {
+    "buy": "1",
+    "sell": "2"
+  },
+  "assets": {
+    "stock": "0xb20000000000000000000078ee7ce2fE4908108C",
+    "quote": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+  },
+  "tradeSize": "25",
+  "cooldownSeconds": 3600,
+  "maxTradesPerDay": 4,
+  "minConfidence": 0.7,
+  "marketHoursOnly": true,
+  "strategyNotes": "Accumulate NVDAc on weakness, trim on strength. Small size."
+}

@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:farmhands:stock-trader:v1",
+  "title": "Stock Trader Farmhand operating parameters, version 1",
+  "description": "Operating parameters the owner chooses for the Stock Trader Farmhand. They are distinct from the on-chain grants: the vault enforces the grants, and the orchestrator applies these parameters within them. Parameters can only narrow what a grant allows.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "chainId",
+    "vault",
+    "grantIds",
+    "assets",
+    "tradeSize",
+    "cooldownSeconds",
+    "maxTradesPerDay",
+    "minConfidence",
+    "marketHoursOnly",
+    "provider"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "farmhand": {
+      "const": "stock-trader"
+    },
+    "chainId": {
+      "description": "EVM chain ID the vault lives on, for example 8453 for Base.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "grantIds": {
+      "description": "Vault grant IDs the Farmhand may use. The buy grant swaps the quote token into the stock token; the sell grant swaps back.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "buy": {
+          "$ref": "#/$defs/grantId"
+        },
+        "sell": {
+          "$ref": "#/$defs/grantId"
+        }
+      }
+    },
+    "assets": {
+      "description": "Token addresses the Farmhand trades.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stock",
+        "quote"
+      ],
+      "properties": {
+        "stock": {
+          "description": "Stock token, for example a Coinbase B20 stock token on Base.",
+          "$ref": "#/$defs/address"
+        },
+        "quote": {
+          "description": "Quote token (USDC).",
+          "$ref": "#/$defs/address"
+        }
+      }
+    },
+    "tradeSize": {
+      "description": "Target size of one trade in quote token units as a decimal string, for example \"25.5\" USDC. Must be greater than zero. Sell trades convert it to stock units with the oracle prices.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{1,18})?$",
+      "not": {
+        "pattern": "^0(\\.0+)?$"
+      }
+    },
+    "cooldownSeconds": {
+      "description": "Minimum time between two trades.",
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 604800
+    },
+    "maxTradesPerDay": {
+      "description": "Maximum number of trades in any rolling 24 hour window.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 48
+    },
+    "minConfidence": {
+      "description": "Minimum provider confidence required to act on a buy or sell answer.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "marketHoursOnly": {
+      "description": "Trade only during the stock's configured regular market session.",
+      "type": "boolean"
+    },
+    "provider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "model"
+      ],
+      "properties": {
+        "name": {
+          "description": "Decision provider. \"mock\" is a deterministic provider for dry runs and tests.",
+          "enum": [
+            "jev",
+            "mock"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9.-]*$"
+        }
+      }
+    },
+    "strategyNotes": {
+      "description": "Short owner notes passed to the provider as context. They cannot change sizes, limits, or prices.",
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^[^\u0000-\u001f\u007f]*$"
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "grantId": {
+      "description": "Vault grant ID as a decimal string (uint256).",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,76}$"
+    }
+  }
+}
