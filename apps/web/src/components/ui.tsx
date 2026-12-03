@@ -8,11 +8,13 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { formatUnits } from "viem";
-import { farmhands, type FarmhandId } from "@/art/manifest";
+import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { shortAddress } from "@/lib/format";
 import type { TxState } from "@/lib/tx";
+import { windowProgress } from "@/lib/windowProgress";
 import { Icon, type IconName } from "./icons";
+import { SpotArt } from "./SpotArt";
 
 export { Icon };
 
@@ -226,7 +228,7 @@ export function BudgetMeter({
         </strong>
       </div>
       <div
-        className="pf-budget-track"
+        className="pf-budget-track farm-crop-track"
         role="meter"
         aria-label={label}
         aria-valuemin={0}
@@ -264,6 +266,7 @@ export function ExecutionsMeter({
   const used = BigInt(max) > remaining ? BigInt(max) - remaining : 0n;
   const pct = max > 0 ? Math.min(100, (Number(used) / max) * 100) : 0;
   const open = windowResetsAt > 0n;
+  const elapsed = inactive ? undefined : windowProgress(nowSeconds, windowResetsAt, windowSeconds);
   const reset = open
     ? `Window resets ${formatUtcShort(windowResetsAt)} (${relative(windowResetsAt, nowSeconds)})`
     : "No window open: the next execution starts one";
@@ -276,7 +279,7 @@ export function ExecutionsMeter({
         </strong>
       </div>
       <div
-        className="pf-budget-track"
+        className="pf-budget-track farm-exec-track"
         role="meter"
         aria-label="Executions used in the current rate-limit window"
         aria-valuemin={0}
@@ -286,6 +289,15 @@ export function ExecutionsMeter({
       >
         <span style={{ ["--pf-budget" as string]: `${pct.toFixed(2)}%` }} />
       </div>
+      {elapsed !== undefined && (
+        <div className="farm-window" aria-hidden="true">
+          <Icon name="sun" />
+          <span className="farm-window-path">
+            <span style={{ left: `${elapsed}%` }} />
+          </span>
+          <Icon name="moon" />
+        </div>
+      )}
       <div className="pf-budget-caption">
         <span>{inactive ?? reset}</span>
         <span>
@@ -347,8 +359,12 @@ export function Stepper({ current, labels }: { current: number; labels: string[]
   return (
     <ol className="flow-stepper">
       {labels.map((label, i) => (
-        <li key={label} className={i === current ? "current" : i < current ? "done" : ""}>
-          <span>{i < current ? "✓" : i + 1}</span>
+        <li key={label} className={i === current ? "current" : i < current ? "done" : ""} aria-current={i === current ? "step" : undefined}>
+          <span className="farm-step-icon" aria-hidden="true">
+            {i === current && i < 2
+              ? <SpotArt asset={i === 0 ? art.seedSatchel : art.permissionGate} />
+              : <Icon name={i < current ? "check" : (["sprout", "gate", "permit"][i] ?? "permit")} />}
+          </span>
           {label}
         </li>
       ))}
@@ -451,7 +467,7 @@ export function EmptyState({
   eyebrow = "Room to grow",
   title,
   description,
-  art = "field-rest",
+  art: scene = "field-rest",
   actions,
 }: {
   eyebrow?: string;
@@ -463,8 +479,7 @@ export function EmptyState({
   return (
     <div className="ws-illustrated-empty">
       <section className="pf-empty">
-        {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
-        <img className="pf-empty-art" src={`/art/${art}.webp`} alt="" loading="lazy" />
+        <SpotArt className="pf-empty-art" asset={scene === "permission-gate" ? art.permissionGate : art.fieldRest} />
         <div className="pf-empty-copy">
           <p className="eyebrow">{eyebrow}</p>
           <h2>{title}</h2>
@@ -560,7 +575,7 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
         onClose();
       } else if (e.key === "Tab" && ref.current) {
         const focusable = Array.from(
-          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])"),
+          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-child"),
         ).filter((el) => el.getClientRects().length > 0);
         if (focusable.length === 0) return;
         const first = focusable[0];
@@ -597,8 +612,8 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   );
 }
 
-export function TxStatus({ config, state }: { config: ChainConfig; state: TxState }) {
-  if (state.status === "idle") return null;
+export function TxStatus({ config, state, seal }: { config: ChainConfig; state: TxState; seal?: "granted" | "revoked" }) {
+  if (state.status === "idle") return <div role="status" />;
   const hash = "hash" in state ? state.hash : undefined;
   const link = hash ? explorerUrl(config, "tx", hash) : undefined;
   const kind = state.status === "confirmed" ? "success" : state.status === "failed" ? "danger" : "warning";
@@ -611,19 +626,37 @@ export function TxStatus({ config, state }: { config: ChainConfig; state: TxStat
       state.status === "unconfirmed" ? state.error : ""
     }). Check the transaction in the explorer before doing anything again; it may still be mined.`,
   }[state.status];
+  const phases = ["signing", "pending", "confirmed"];
+  const phase = phases.indexOf(state.status);
+  const confirmedSeal = state.status === "confirmed" && seal;
+  const illustration = state.status === "pending" ? art.seedSatchel : undefined;
   return (
-    <div className={`notice notice-${kind} ff-tx`} role="status">
-      <Icon name={kind === "success" ? "check" : kind === "danger" ? "alert" : "clock"} />
-      <div>
-        {label}{" "}
-        {hash &&
-          (link ? (
-            <a className="mono" href={link} target="_blank" rel="noreferrer">
-              {shortAddress(hash)}
-            </a>
-          ) : (
-            <span className="mono">{hash}</span>
-          ))}
+    <div role="status">
+      <div key={state.status} className={`notice notice-${kind} ff-tx farm-tx`}>
+        <div className={`farm-tx-mark ${kind === "success" ? "farm-stamp" : ""}`} aria-hidden="true">
+          {illustration
+            ? <SpotArt asset={illustration} />
+            : <Icon name={confirmedSeal === "revoked" ? "gate" : kind === "success" ? "check" : kind === "danger" ? "alert" : state.status === "signing" ? "wallet" : "clock"} />}
+        </div>
+        <div className="farm-tx-copy">
+          {phase >= 0 && (
+            <ol className="farm-tx-phases" aria-label="Transaction progress">
+              {["Sign", "Confirming", "Confirmed"].map((step, i) => (
+                <li key={step} aria-current={i === phase ? "step" : undefined} data-complete={i < phase}>{step}</li>
+              ))}
+            </ol>
+          )}
+          {confirmedSeal && <strong className="farm-tx-seal">{confirmedSeal === "granted" ? "Permissions granted" : "Permissions revoked"}</strong>}
+          {label}{" "}
+          {hash &&
+            (link ? (
+              <a className="mono" href={link} target="_blank" rel="noreferrer">
+                {shortAddress(hash)}
+              </a>
+            ) : (
+              <span className="mono">{hash}</span>
+            ))}
+        </div>
       </div>
     </div>
   );

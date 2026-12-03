@@ -163,7 +163,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
             Change settings
           </Link>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap vault-whitelist-table" role="region" aria-label="Token whitelist" tabIndex={0}>
           <table>
             <thead>
               <tr>

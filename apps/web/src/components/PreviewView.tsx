@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { art } from "@/art/manifest";
 import { previewToText, type SetupPreview } from "@/lib/preview";
 import { Icon } from "./icons";
+import { SpotArt } from "./SpotArt";
 
 /** Renders every call and field of the setup batch, with raw calldata, before the owner signs. */
 export function PreviewView({ preview }: { preview: SetupPreview }) {
@@ -15,6 +17,7 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
   return (
     <div className="ff-preview">
       <div className="ff-preview-head">
+        <SpotArt asset={art.permissionGate} className="farm-preview-art" />
         <div>
           <p className="eyebrow">Exact preview</p>
           <strong className="mono break">

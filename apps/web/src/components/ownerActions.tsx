@@ -59,6 +59,7 @@ export function useRevoke(scope: VaultScope, state: VaultState | undefined) {
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
       title="Call the Farmhand in"
+      seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],

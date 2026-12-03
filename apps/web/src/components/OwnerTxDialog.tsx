@@ -25,6 +25,7 @@ export function OwnerTxDialog({
   send,
   onClose,
   onSubmitted,
+  seal,
   children,
 }: {
   title: string;
@@ -38,6 +39,7 @@ export function OwnerTxDialog({
   send: () => Promise<Hex>;
   onClose: () => void;
   onSubmitted?: (outcome: TxOutcome) => void;
+  seal?: "revoked";
   children?: ReactNode;
 }) {
   const client = usePublicClient({ chainId: config.id });
@@ -96,7 +98,7 @@ export function OwnerTxDialog({
         {canSign && !simulation && <Notice kind="info">Simulating with eth_call from your account…</Notice>}
         {simulation?.ok && <Notice kind="success">Simulation of this exact call succeeded.</Notice>}
         {simulation && !simulation.ok && <Notice kind="danger">Simulation reverted: {simulation.error}</Notice>}
-        <TxStatus config={config} state={tx.state} />
+        <TxStatus config={config} state={tx.state} seal={seal} />
       </div>
     </Modal>
   );

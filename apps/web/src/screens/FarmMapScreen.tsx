@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Address } from "viem";
+import { art, type ArtAsset } from "@/art/manifest";
+import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, PageHeading, Status, formatUtcShort, relative } from "@/components/ui";
+import { Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
-import { activeGrants, FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
+import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { symbolOf, tokenMeta } from "@/lib/tokens";
@@ -20,6 +23,9 @@ export function FarmMapScreen() {
   const { list, owned } = useFarmVaults();
   const states = useVaultStates(config, list.map((v) => v.vault));
   const [view, setView] = useState<"map" | "list">("map");
+  const [selectedVault, setSelectedVault] = useState<Address>();
+  const selectedIndex = Math.max(0, list.findIndex((entry) => entry.vault === selectedVault));
+  const selected = list[selectedIndex];
 
   const loaded = states.map((s) => s.data).filter((s): s is VaultState => Boolean(s));
   const values = loaded.map(totalUsd);
@@ -54,7 +60,7 @@ export function FarmMapScreen() {
           }
         />
       ) : (
-        <>
+        <div className="ws-dashboard">
           <div className="ws-stats">
             <div className="ws-stat">
               <span>Total vault value</span>
@@ -78,80 +84,144 @@ export function FarmMapScreen() {
               <small>Fields with an active grant and enabled adapter</small>
             </div>
           </div>
-          <div className="ws-dashboard">
-            <section className="ws-map-section" aria-label="Your vault fields">
-              <div className="ws-section-line">
-                <div>
-                  <h2>Around the farm</h2>
-                  <p className="muted small">
-                    {owned.data
-                      ? `VaultCreated events, blocks ${owned.data.fromBlock}–${owned.data.toBlock}.`
-                      : owned.isFetching
-                        ? "Scanning the factory's VaultCreated events…"
-                        : "Select a field to inspect its vault."}
-                  </p>
-                </div>
-                <div className="ws-segment" role="group" aria-label="Farm view">
-                  {(["map", "list"] as const).map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      className={`ws-segment-btn ${mode === v ? "is-active" : ""}`}
-                      aria-pressed={mode === v}
-                      disabled={forceList && v === "map"}
-                      title={forceList && v === "map" ? "The map has four field slots" : undefined}
-                      onClick={() => setView(v)}
-                    >
-                      {v === "map" ? "Map" : "List"}
-                    </button>
-                  ))}
-                </div>
+          <section className="ws-map-section" aria-label="Your vault fields">
+            <div className="ws-section-line">
+              <div>
+                <h2>Around the farm</h2>
+                <p className="muted small">
+                  {owned.data
+                    ? `VaultCreated events, blocks ${owned.data.fromBlock}–${owned.data.toBlock}.`
+                    : owned.isFetching
+                      ? "Scanning the factory's VaultCreated events…"
+                      : "Select a field to inspect its vault."}
+                </p>
               </div>
-              {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
-              {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
-              {list.length === 0 && !owned.isFetching ? (
-                <EmptyState
-                  eyebrow="A field of your own"
-                  title="Your first field starts here."
-                  description="A vault holds your funds. You choose which Farmhand can request which actions."
-                  actions={
-                    <Link className="btn btn-primary" href="/deploy">
-                      Create a vault
-                    </Link>
-                  }
-                />
-              ) : (
-                <div className={`ws-farm-board ${mode === "list" ? "ws-board-list" : ""}`}>
-                  <div className="ws-field-grid">
-                    {list.map((v, i) => (
-                      <FieldCard key={v.vault} entry={v} state={states[i]?.data} error={states[i]?.error} />
+              <div className="ws-segment" role="group" aria-label="Farm view">
+                {(["map", "list"] as const).map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`ws-segment-btn ${mode === v ? "is-active" : ""}`}
+                    aria-pressed={mode === v}
+                    disabled={forceList && v === "map"}
+                    title={forceList && v === "map" ? "The map has four field slots" : undefined}
+                    onClick={() => setView(v)}
+                  >
+                    {v === "map" ? "Map" : "List"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
+            {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
+            {list.length === 0 ? owned.isFetching ? (
+              <Skeleton label="Scanning the farm for vaults" />
+            ) : (
+              <EmptyState
+                eyebrow="A field of your own"
+                title="Your first field starts here."
+                description="A vault holds your funds. You choose which Farmhand can request which actions."
+                actions={
+                  <Link className="btn btn-primary" href="/deploy">
+                    Create a vault
+                  </Link>
+                }
+              />
+            ) : mode === "list" ? (
+              <div className="ws-board-list">
+                {list.map((v, i) => (
+                  <FieldCard key={v.vault} entry={v} state={states[i]?.data} error={states[i]?.error} />
+                ))}
+              </div>
+            ) : selected && (
+              <>
+                <div className="farm-scene" role="group" aria-label="Farm map">
+                  <SpotArt asset={art.farmMap} className="farm-scene-land" />
+                  <div className="farm-plots">
+                    {list.map((entry, i) => (
+                      <FieldPlot
+                        key={entry.vault}
+                        entry={entry}
+                        state={states[i]?.data}
+                        error={states[i]?.error}
+                        selected={i === selectedIndex}
+                        onSelect={() => setSelectedVault(entry.vault)}
+                      />
                     ))}
                   </div>
-                  <div className="ws-map-caption">
-                    FARM MAP / {config.name.toUpperCase()} · {demo ? "DEMO SNAPSHOT" : "LIVE"}
-                  </div>
                 </div>
-              )}
-            </section>
-            <aside className="ws-dashboard-aside">
-              <Noticeboard entries={list} states={loaded} />
-              <Journal vault={list[0]?.vault} />
-              <OwnerNote />
-            </aside>
-          </div>
-        </>
+                <div id="selected-field" className="farm-selected" role="region" aria-label="Selected field">
+                  <FieldCard key={selected.vault} entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
+                </div>
+              </>
+            )}
+          </section>
+          <aside className="ws-dashboard-aside">
+            <Noticeboard entries={list} states={loaded} />
+            <Journal vault={list[0]?.vault} />
+            <OwnerNote />
+          </aside>
+        </div>
       )}
     </>
   );
 }
 
-function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultState; error: unknown }) {
+function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error: unknown) {
   const { config } = useFarm();
   const [name] = useFieldName(config.id, entry.vault);
   const origin = useVaultOrigin(config, entry.vault, entry.source === "factory");
   const unverified = origin.data?.status === "unverified";
-  const status = state ? fieldStatus(state) : undefined;
-  const info = unverified ? { label: "Unverified", kind: "danger" as const } : status ? FIELD_STATUS[status] : { label: "Loading", kind: "neutral" as const };
+  const status = state ? fieldSceneStatus(state) : undefined;
+  const scene = unverified ? "unverified" : status ?? (error ? "unreadable" : "loading");
+  const info = {
+    ...FIELD_STATUS,
+    "rate-limited": { label: "Rate-limited", kind: "warning" },
+    unverified: { label: "Unverified", kind: "danger" },
+    unreadable: { label: "Unreadable", kind: "danger" },
+    loading: { label: "Loading", kind: "neutral" },
+  } as const;
+  return { config, name, unverified, status, scene, info: info[scene] };
+}
+
+function FieldPlot({ entry, state, error, selected, onSelect }: {
+  entry: FarmVault; state?: VaultState; error: unknown; selected: boolean; onSelect: () => void;
+}) {
+  const { config, name, scene, info } = useFieldDisplay(entry, state, error);
+  const worker = config.farmhand === "hash" ? art.hashAtWork : art.blueChipAtWork;
+  const plotArt: Record<typeof scene, ArtAsset> = {
+    active: worker,
+    "rate-limited": art.restingFarmhand,
+    unassigned: art.seedSatchel,
+    paused: art.permissionGate,
+    revoked: art.permissionGate,
+    expired: art.fieldRest,
+    unverified: art.permissionGate,
+    unreadable: art.fieldRest,
+    loading: art.seedSatchel,
+  };
+  return (
+    <button
+      type="button"
+      className="farm-plot"
+      data-scene={scene}
+      aria-pressed={selected}
+      aria-controls="selected-field"
+      onClick={onSelect}
+    >
+      <SpotArt asset={plotArt[scene]} className="farm-plot-art" />
+      {scene === "active" && <Icon name="sprout" className="farm-plot-sprout" />}
+      {scene === "rate-limited" && <Icon name="clock" className="farm-plot-clock" />}
+      <span className="farm-plot-sign">
+        <strong>{name}</strong>
+        <span className="farm-plot-status">{info.label}</span>
+      </span>
+    </button>
+  );
+}
+
+function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultState; error: unknown }) {
+  const { config, name, unverified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
@@ -164,7 +234,9 @@ function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultSta
         : "Reading the vault…"
       : status === "active" && pair
         ? `Tending the ${symbolOf(state, pair.tokenIn, config)} / ${symbolOf(state, pair.tokenOut, config)} rows`
-        : status === "unassigned"
+        : status === "rate-limited"
+          ? "The rate-limit windows for enabled grants are used up."
+          : status === "unassigned"
           ? "No Farmhand assigned · no operator grants"
           : status === "paused"
             ? "Adapter disabled · owner approval required"
@@ -173,7 +245,7 @@ function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultSta
               : "Grant expired · owner action needed";
 
   return (
-    <article className={`ws-field ws-field-${status === "revoked" || unverified ? "revoked" : status === "expired" ? "expired" : "active"}`}>
+    <article className={`ws-field ws-field-${scene}`}>
       <div className="ws-field-top">
         <ChainLabel name={config.name} testnet={config.testnet} />
         <Status {...info} />

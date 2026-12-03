@@ -254,6 +254,18 @@ describe("display amounts", () => {
 });
 
 describe("field status and the demo farm", () => {
+  it("shows the rate-limit scene only when every enabled active grant has exhausted a current window", async () => {
+    const { DEMO_FIELDS, demoVaultState } = await import("../demo/fixture");
+    const { fieldSceneStatus } = await import("./fieldStatus");
+    const oat = demoVaultState(DEMO_FIELDS[1]!.address)!;
+    expect(fieldSceneStatus(oat)).toBe("rate-limited");
+    const [first, second] = oat.grants;
+    expect(fieldSceneStatus({ ...oat, grants: [{ ...first!, remaining: 1n }, second!] })).toBe("active");
+    expect(fieldSceneStatus({ ...oat, nowSeconds: first!.windowResetsAt })).toBe("active");
+    expect(fieldSceneStatus({ ...oat, adapters: [] })).toBe("paused");
+    expect(fieldSceneStatus({ ...oat, grants: [] })).toBe("unassigned");
+  });
+
   it("labels the four demo fields like FrogVault.execute would", async () => {
     const { DEMO_FIELDS, demoVaultState } = await import("@/demo/fixture");
     const { fieldStatus } = await import("./fieldStatus");

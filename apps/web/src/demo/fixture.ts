@@ -44,7 +44,10 @@ export const DEMO_FIELDS: DemoField[] = [
 function grants(key: DemoField["key"]): GrantView[] {
   const revoked = key === "reed";
   const expiry = key === "south" ? EXPIRED : LATER;
+  const oat = key === "oat";
   const common = { operator: DEMO_OPERATOR, adapter: DEMO_V3_ADAPTER, expiry, revoked, maxExecutionsPerWindow: 4, windowSeconds: 21_600 };
+  const resets = 1_796_395_320n;
+  const oatWindow = { windowStart: resets - 21_600n, executionsInWindow: 4, remaining: 0n, windowResetsAt: resets };
   const clover = key === "clover";
   return [
     {
@@ -59,6 +62,7 @@ function grants(key: DemoField["key"]): GrantView[] {
       executionsInWindow: 0,
       remaining: 4n,
       windowResetsAt: 0n,
+      ...(oat ? { ...oatWindow, spent: 400_000_000n } : {}),
     },
     {
       id: 1n,
@@ -72,7 +76,8 @@ function grants(key: DemoField["key"]): GrantView[] {
       windowStart: clover ? 1_796_373_720n : 0n,
       executionsInWindow: clover ? 1 : 0,
       remaining: clover ? 3n : 4n,
-      windowResetsAt: clover ? 1_796_395_320n : 0n,
+      windowResetsAt: clover ? resets : 0n,
+      ...(oat ? { ...oatWindow, spent: 400_000_000n } : {}),
     },
   ];
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { EmptyState, ExecutionsMeter, Notice, PageHeading, Status, TxStatus } from "@/components/ui";
+import { FieldLoading } from "@/components/VaultGate";
 import { baseConfig } from "@/config/chains";
 import type { TxState } from "@/lib/tx";
 
@@ -25,13 +26,7 @@ export function StatesScreen() {
             <h2>Loading a field</h2>
             <Status label="Loading" />
           </div>
-          <div className="ws-skeleton-demo" role="status" aria-label="Loading vault preview">
-            <span className="ws-skeleton ws-skeleton-short" />
-            <span className="ws-skeleton ws-skeleton-title" />
-            <span className="ws-skeleton ws-skeleton-line" />
-            <span className="ws-skeleton ws-skeleton-line" />
-            <span className="ws-skeleton ws-skeleton-button" />
-          </div>
+          <FieldLoading label="Loading vault preview" />
           <p className="muted small">The layout stays stable while balances and permissions load.</p>
         </section>
         <EmptyState
@@ -64,7 +59,7 @@ export function StatesScreen() {
           <h2>Transaction feedback</h2>
           <div className="stack">
             {SAMPLE_STATES.map((s) => (
-              <TxStatus key={s.status} config={baseConfig} state={s} />
+              <TxStatus key={s.status} config={baseConfig} state={s} seal="granted" />
             ))}
           </div>
         </section>

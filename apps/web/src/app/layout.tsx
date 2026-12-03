@@ -6,6 +6,7 @@ import "@/styles/flows.css";
 import "@/styles/workspace.css";
 import "@/styles/components.css";
 import "@/styles/app.css";
+import "@/styles/farm.css";
 
 export const metadata: Metadata = {
   title: "Frog Farm · Your farm. Your rules.",

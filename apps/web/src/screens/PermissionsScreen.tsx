@@ -458,7 +458,7 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
                 Sign setup transaction
               </button>
             </div>
-            <TxStatus config={config} state={tx.state} />
+            <TxStatus config={config} state={tx.state} seal="granted" />
             <p className="small muted">Editing any field invalidates the preview. A submitted batch needs a fresh preview before it can be signed again.</p>
           </section>
         </aside>

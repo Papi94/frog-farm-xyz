@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { art } from "@/art/manifest";
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage, useFieldName, useVaultOrigin, useVaultState, useWatchedVaults } from "@/lib/hooks";
 import { useFarm, useSelectedVault } from "./FarmContext";
+import { SpotArt } from "./SpotArt";
 import { EmptyState, Notice } from "./ui";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -94,16 +96,18 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
   return <>{children(scope.state.data)}</>;
 }
 
-export function Skeleton({ label }: { label: string }) {
+export function FieldLoading({ label }: { label: string }) {
   return (
-    <section className="card">
-      <div className="ws-skeleton-demo" role="status" aria-label={label}>
-        <span className="ws-skeleton ws-skeleton-short" />
-        <span className="ws-skeleton ws-skeleton-title" />
-        <span className="ws-skeleton ws-skeleton-line" />
-        <span className="ws-skeleton ws-skeleton-line" />
+    <div className="farm-loading" role="status">
+      <SpotArt asset={art.seedSatchel} />
+      <div>
+        <p className="muted small">{label}…</p>
+        <div className="farm-loading-row" aria-hidden="true" />
       </div>
-      <p className="muted small">{label}…</p>
-    </section>
+    </div>
   );
+}
+
+export function Skeleton({ label }: { label: string }) {
+  return <section className="card"><FieldLoading label={label} /></section>;
 }

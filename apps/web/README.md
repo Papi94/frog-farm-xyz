@@ -91,7 +91,7 @@ The generated files are committed so the app builds without a Solidity toolchain
 
 ## What the app does
 
-- **Farm map.** Each vault is a field card with its Chainlink USD estimate (or token balances), status, Farmhand, and, for every active grant, the executions remaining and the window reset time from `executionsRemaining(grantId)`. The map art has four field slots; with more fields, or without a wallet, the list view is used.
+- **Farm map.** Select an illustrated plot with a pointer or keyboard to read the vault's Chainlink USD estimate (or token balances), status, Farmhand, and every active grant's executions remaining and window reset from `executionsRemaining(grantId)`. A field shows the rate-limit scene when every enabled active grant has exhausted its current window. Switch to List to read all field cards together. Farms with more than four fields use List automatically.
 - **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. The backend decision audit comes later, behind a flag.
 - **Permissions.** One owner transaction, `vault.multicall([setAdapter, setTokens, grant])`:
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.

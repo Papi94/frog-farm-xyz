@@ -36,6 +36,7 @@ const CORE: Record<string, string> = {
   menu: "M4 6h16M4 12h16M4 18h16",
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l4 2",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2",
+  moon: "M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z",
   upload: "M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6",
   alert: "m12 3 10 17H2L12 3ZM12 9v5m0 3v.1",
   eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",

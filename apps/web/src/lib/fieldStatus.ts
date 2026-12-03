@@ -31,6 +31,15 @@ export function activeGrants(state: Pick<VaultState, "grants" | "nowSeconds">): 
   return state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
 }
 
+export function fieldSceneStatus(state: Pick<VaultState, "grants" | "adapters" | "nowSeconds">): FieldStatus | "rate-limited" {
+  const status = fieldStatus(state);
+  if (status !== "active") return status;
+  const enabledGrants = activeGrants(state).filter((g) =>
+    state.adapters.some((a) => a.enabled && a.address.toLowerCase() === g.adapter.toLowerCase()),
+  );
+  return enabledGrants.every((g) => g.remaining === 0n && g.windowResetsAt > state.nowSeconds) ? "rate-limited" : "active";
+}
+
 /** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
 export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
   let value: number | undefined;

@@ -23,6 +23,10 @@ export const art = {
   hashAvatar: { src: "/art/farmhand-hash-128.webp", width: 128, height: 128, alt: "Hash" },
   fieldRest: { src: "/art/field-rest.webp", width: 640, height: 640, alt: "" },
   permissionGate: { src: "/art/permission-gate.webp", width: 640, height: 640, alt: "" },
+  blueChipAtWork: { src: "/art/blue-chip-at-work.webp", width: 384, height: 389, alt: "" },
+  hashAtWork: { src: "/art/hash-at-work.webp", width: 384, height: 421, alt: "" },
+  restingFarmhand: { src: "/art/resting-farmhand.webp", width: 384, height: 410, alt: "" },
+  seedSatchel: { src: "/art/seed-satchel.webp", width: 384, height: 256, alt: "" },
 } as const satisfies Record<string, ArtAsset>;
 
 export type FarmhandId = "blue-chip" | "hash";
