@@ -4,7 +4,7 @@ Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v2, viem an
 
 ## Requirements
 
-- Node.js 20.9 or later (tested with 20.13.1)
+- Node.js 24 LTS: 24.23.0 is pinned in [`.nvmrc`](.nvmrc) and is the tested version; `engines` allows 22.12 or later. Node 20 is end of life. With nvm: `nvm install && nvm use` in `apps/web`.
 - pnpm 10.34.9, pinned with its sha512 in `package.json` `packageManager`
 
 ### Getting pnpm

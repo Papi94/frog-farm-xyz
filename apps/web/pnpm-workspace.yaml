@@ -21,7 +21,3 @@ trustPolicy: no-downgrade
 
 # Transitive dependencies must come from the registry, not git or tarball URLs.
 blockExoticSubdeps: true
-
-overrides:
-  # Vite 7 and 8 need Node ^20.19 or >=22.12.
-  vite: ^6.4.6
