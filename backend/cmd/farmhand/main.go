@@ -197,13 +197,20 @@ func run(args []string) (err error) {
 	}
 	defer log.Close()
 
-	// Signed reporting runs beside the loop. A misconfiguration stops startup; once running, reporting failures are
-	// only logged and audited.
+	// Signed reporting runs beside the loop. A misconfiguration stops startup; a file that revokes every configured
+	// grant turns reporting off; once running, reporting failures are only logged and audited.
 	var reports *reporter.Reporter
 	if cfg.Reporting.Enabled() {
-		if reports, err = startReporter(cfg, operator, log, red, logger); err != nil {
+		reports, err = startReporter(cfg, operator, log, red, logger)
+		switch {
+		case errors.Is(err, reporter.ErrNoAuthorizedGrants):
+			logger.Warn("signed reporting is off: " + reporter.ErrNoAuthorizedGrants.Error())
+			reports, err = nil, nil
+		case err != nil:
 			return err
 		}
+	}
+	if reports != nil {
 		defer func() {
 			dctx, cancel := context.WithTimeout(context.Background(), reportDrainTimeout)
 			defer cancel()

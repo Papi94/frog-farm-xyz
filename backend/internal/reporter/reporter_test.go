@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -263,8 +264,14 @@ func TestAuthorizationFileMustMatchFarmhand(t *testing.T) {
 	for name, mutate := range cases {
 		s := newSetup(t)
 		mutate(s)
-		if _, err := s.start(t, idx.srv.URL); err == nil {
+		_, err := s.start(t, idx.srv.URL)
+		if err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+		// Only a file that leaves no configured grant authorized turns reporting off; mismatches are errors.
+		nothing := name == "no configured grant" || name == "revoked"
+		if errors.Is(err, ErrNoAuthorizedGrants) != nothing {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

@@ -41,6 +41,10 @@ const (
 	FailEncode               = "encode"
 )
 
+// ErrNoAuthorizedGrants means the authorization file revokes or omits every configured grant, so there is nothing to
+// report. It is not a misconfiguration: after a revocation the farmhand keeps trading without reports.
+var ErrNoAuthorizedGrants = errors.New("the authorization file authorizes this reporter for none of the configured grants")
+
 // Auditor appends records. *audit.Log satisfies it.
 type Auditor interface {
 	Append(r audit.Record) error
@@ -143,7 +147,7 @@ func New(o Options) (*Reporter, error) {
 		}
 	}
 	if len(r.grants) == 0 {
-		return nil, errors.New("the authorization file authorizes this reporter for none of the configured grants")
+		return nil, ErrNoAuthorizedGrants
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	go r.run()

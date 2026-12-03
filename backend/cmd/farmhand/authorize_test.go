@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -327,5 +328,14 @@ func TestStartReporterRefusesOperatorKey(t *testing.T) {
 	// An authorization signed by another operator is refused.
 	if _, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), common.HexToAddress(vectorReporter[:41]+"0"), nil, red, logger); err == nil {
 		t.Fatal("authorization for another operator accepted")
+	}
+
+	// After a revocation there is nothing to report; run turns reporting off instead of refusing to trade.
+	if _, err := runAuthorize(t, map[string]string{config.EnvOperatorKeyFile: opFile}, "--chain-id", "8453", "--vault", vectorVault,
+		"--grants", "1", "--out", authFile, "--revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), operator, nil, red, logger); !errors.Is(err, reporter.ErrNoAuthorizedGrants) {
+		t.Fatalf("revoked file: %v", err)
 	}
 }
