@@ -6,10 +6,10 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 
 | File | Dimensions | Use |
 | --- | --- | --- |
-| `hero-farm.webp` | 1536 × 1024 · 421,426 B | Landing-page farm illustration, with the center Farmhand's hat corrected |
+| `hero-farm.webp` | 1152 × 768 · 188,966 B | Landing-page farm illustration, with the center Farmhand's hat corrected |
 | `home-panorama.webp` | 1800 × 667 · 196,436 B | Desktop home banner with the original owner's proportions and a full-width fence |
 | `crew-field-edge.webp` | 1200 × 73 · 37,638 B · alpha | Low planted border joining the crew to the lower landing sections |
-| `farm-map.webp` | 1536 × 1024 | Farm scene with four interactive HTML plots aligned to its growing beds |
+| `farm-map.webp` | 1200 × 800 · 183,300 B | Below-the-fold landing map illustration |
 | `farm-atlas.webp` | 1536 × 1024 · 160,382 B | Farm workspace background. HTML plot positions align with its four beds |
 | `farmhand-bluechip.webp` | 640 × 640 | Blue Chip (Stock Trader on Base): passport and catalogue portrait |
 | `farmhand-bluechip-128.webp` | 128 × 128 | Blue Chip avatar on field cards, the header logo and small frames |

@@ -12,13 +12,13 @@ export interface ArtAsset {
 export const art = {
   hero: {
     src: "/art/hero-farm.webp",
-    width: 1536,
-    height: 1024,
+    width: 1152,
+    height: 768,
     alt: "Pepe farmer with folded arms standing behind a straight wooden fence, watching two Farmhands tending crops near a red barn.",
   },
   homePanorama: { src: "/art/home-panorama.webp", width: 1800, height: 667, alt: "" },
   customAgentFarmhand: { src: "/art/custom-agent-farmhand.webp", width: 384, height: 370, alt: "" },
-  farmMap: { src: "/art/farm-map.webp", width: 1536, height: 1024, alt: "Top-down illustrated farm with four field plots and paths" },
+  farmMap: { src: "/art/farm-map.webp", width: 1200, height: 800, alt: "Top-down illustrated farm with four field plots and paths" },
   farmAtlas: { src: "/art/farm-atlas.webp", width: 1536, height: 1024, alt: "" },
   blueChip: { src: "/art/farmhand-bluechip.webp", width: 640, height: 640, alt: "Blue Chip, a Pepe Farmhand holding a crop ledger" },
   blueChipAvatar: { src: "/art/farmhand-bluechip-128.webp", width: 128, height: 128, alt: "Blue Chip" },
