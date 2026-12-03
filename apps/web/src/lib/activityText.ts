@@ -19,7 +19,7 @@ export interface ActivityText {
   summary: string;
   label: string;
   kind: "success" | "info" | "warning" | "danger" | "neutral";
-  icon: "check" | "shield" | "lock" | "tools" | "wallet" | "alert" | "clock";
+  icon: "check" | "permit" | "leaf" | "lock" | "tools" | "wallet" | "alert" | "clock";
 }
 
 /** Plain-language description of one vault event. Raw arguments stay available in the inspector. */
@@ -46,7 +46,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         summary: `${amountText(arg.maxAmountPerTrade as bigint, tIn)} per trade, ${amountText(arg.totalBudget as bigint, tIn)} budget, expires ${formatUtc(arg.expiry as bigint)}; operator ${shortAddress(String(arg.operator))}`,
         label: "Granted",
         kind: "info",
-        icon: "shield",
+        icon: "permit",
       };
     }
     case "GrantRateLimitSet":
@@ -77,7 +77,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
             : `Oracle checked by ${shortAddress(String(arg.feed))}, spread ${formatBps(Number(arg.maxSpreadBps))}, max feed age ${formatDuration(Number(arg.maxStaleness))}`,
         label: disabled ? "Oracle off" : "Token set",
         kind: disabled ? "warning" : "neutral",
-        icon: disabled ? "alert" : "tools",
+        icon: disabled ? "alert" : "leaf",
       };
     }
     case "AdapterSet":

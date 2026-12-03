@@ -495,9 +495,8 @@
 }
 
 /* Financial rows use ledger rules and tabular figures. Token marks read like seed packets. */
-.ws-balance-card, .ws-activity-list { box-shadow: inset 3px 0 #a7b794; }
+.ws-balance-card { box-shadow: inset 3px 0 #a7b794; }
 .ws-token-amount, .ws-event-status > span:last-child { font-variant-numeric: tabular-nums; }
-.ws-activity-row:nth-child(even) { background: #fcfaee; }
 .ws-activity-row:is(:hover, :focus-visible) { background: #eef2e3; }
 .ws-activity-row:focus-visible { outline-offset: -4px; }
 .pf-token-symbol {

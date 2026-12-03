@@ -163,6 +163,11 @@ export function demoActivity(vault: Address): ScanResult<ActivityItem> {
           minAmountOut: 270_100_000n,
           routeHash: SELL_ROUTE,
         }),
+        item("OwnerCallExecuted", 39_044_000n, {
+          target: USDC,
+          value: 0n,
+          selector: "0x70a08231",
+        }),
       );
     }
     if (field.key === "reed") {

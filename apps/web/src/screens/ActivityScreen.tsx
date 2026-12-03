@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { ActivityList } from "@/components/ActivityList";
-import { Icon } from "@/components/icons";
 import { Notice, PageHeading } from "@/components/ui";
 import { useVaultScope, VaultGate } from "@/components/VaultGate";
 import { ACTIVITY_FILTERS, describeActivity, type ActivityFilter } from "@/lib/activityText";
@@ -19,20 +18,10 @@ export function ActivityScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="The farm journal"
-        title="Every action leaves a trail."
-        description={`On-chain events for ${scope.vault ? scope.name : "your field"}: swaps, grants and their rate limits, revocations, token and adapter settings, withdrawals and owner calls.`}
+        eyebrow="Vault journal"
+        title="Activity"
+        description={`On-chain events for ${scope.vault ? scope.name : "your field"}.`}
       />
-      <div className="ws-journal-banner">
-        <div>
-          <Icon name="activity" />
-          <strong>Grant → rate limit → execution → revocation</strong>
-        </div>
-        <p>
-          Every row is a vault event you can verify on-chain. Off-chain decision records (validation, policy and simulation) come later from the backend,
-          behind a feature flag.
-        </p>
-      </div>
       <VaultGate scope={scope}>
         {(state) => {
           const kinds = ACTIVITY_FILTERS.find((f) => f.id === filter)?.kinds ?? [];

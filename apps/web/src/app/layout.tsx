@@ -8,6 +8,7 @@ import "@/styles/components.css";
 import "@/styles/app.css";
 import "@/styles/farm.css";
 import "@/styles/permit-management.css";
+import "@/styles/ledger.css";
 import "@/styles/home.css";
 
 export const metadata: Metadata = {
