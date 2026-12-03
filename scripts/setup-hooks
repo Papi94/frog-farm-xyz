@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+./scripts/scan-secrets --version
+git config --local core.hooksPath .githooks
+printf '%s\n' 'Installed the Frog Farm Git hooks.'

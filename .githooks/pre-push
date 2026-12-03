@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+while read -r local_ref local_oid remote_ref remote_oid; do
+    # Deletions introduce no objects.
+    if [ "$local_ref" = '(delete)' ]; then
+        continue
+    fi
+
+    if ! commit=$(git rev-parse --verify "${local_oid}^{commit}"); then
+        printf 'Cannot scan %s because it does not resolve to a commit.\n' "$local_ref" >&2
+        exit 1
+    fi
+
+    # A new ref or missing remote history gets a full ancestry scan.
+    range=$commit
+    if remote_commit=$(git rev-parse --verify "${remote_oid}^{commit}" 2>/dev/null); then
+        range="$remote_commit..$commit"
+    fi
+    ./scripts/scan-secrets --log-opts="--full-history -m --no-renames $range"
+done

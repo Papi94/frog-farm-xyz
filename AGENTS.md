@@ -1,0 +1,14 @@
+# Frog Farm engineering instructions
+
+## Contributions
+
+- Start each scoped change on a branch from the current `main`. Keep the branch focused and use a pull request for review before merging.
+- Commit coherent changes as they pass the relevant checks. Use short, technical subjects such as `Validate Farmhand trade limits`. Explain design rationale or verification in the body when helpful. Base commit messages and pull requests on the code and verifiable behavior.
+- Install repository hooks with `./scripts/setup-hooks`. Review the staged diff before committing and review every outgoing commit before pushing. Fix secret findings before retrying. Keep real secrets outside the checkout and use placeholders in tracked configuration examples.
+- Verify the normal entry point for every change. For security-sensitive contract changes, cover a valid action, a rejected action, and authorization revocation.
+
+## Architecture
+
+- Vault owners control funds, adapters, permissions, and operator revocation. Treat operator requests and model output as untrusted inputs.
+- Keep chain-specific settings in explicit deployment configuration. Use typed adapters and enforce permission checks on-chain.
+- Keep secrets and signing access out of model inputs. Validate provider output against a bounded action schema before simulation and signing.
