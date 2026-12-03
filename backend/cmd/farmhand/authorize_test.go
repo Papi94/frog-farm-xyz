@@ -1,0 +1,331 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
+)
+
+// Anvil development accounts 1 (operator) and 2 (reporter), as in schemas/reports/vectors.json. Public test values
+// only; never fund them.
+var anvilDevAccounts = map[int]string{
+	1: "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+	2: "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a",
+}
+
+const (
+	vectorVault    = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+	vectorReporter = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+	vectorOperator = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+	vectorExpiry   = "1801353600"
+)
+
+// cliNow precedes the vectors' expiresAt.
+var cliNow = time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+
+func writeKey(t *testing.T, dir string, i int, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(dir, "anvil-"+string(rune('0'+i))+".hex")
+	if err := os.WriteFile(p, []byte("0x"+anvilDevAccounts[i]+"\n"), mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func envMap(m map[string]string) config.Getenv { return func(k string) string { return m[k] } }
+
+func runAuthorize(t *testing.T, env map[string]string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := authorizeReporter(args, envMap(env), &out, io.Discard, func() time.Time { return cliNow })
+	return out.String(), err
+}
+
+func vectorRequests(t *testing.T) [][]byte {
+	t.Helper()
+	b, err := os.ReadFile("../../../schemas/reports/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Authorizations []struct {
+			Request json.RawMessage `json:"request"`
+		} `json:"authorizations"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	var out [][]byte
+	for _, a := range v.Authorizations {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, a.Request); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, buf.Bytes())
+	}
+	return out
+}
+
+func fileRequests(t *testing.T, path string) [][]byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raws []json.RawMessage
+	if err := json.Unmarshal(b, &raws); err != nil {
+		t.Fatal(err)
+	}
+	out := make([][]byte, len(raws))
+	for i, r := range raws {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, r); err != nil {
+			t.Fatal(err)
+		}
+		out[i] = buf.Bytes()
+	}
+	return out
+}
+
+// authorize-reporter reproduces the authorization and revocation vectors in schemas/reports/vectors.json byte for
+// byte from the same inputs.
+func TestAuthorizeReporterReproducesVectors(t *testing.T) {
+	want := vectorRequests(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "reporter-authorization.json")
+	env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600)}
+	base := []string{"--chain-id", "8453", "--vault", vectorVault, "--grants", "1", "--out", out}
+
+	stdout, err := runAuthorize(t, env, append(base, "--reporter", vectorReporter, "--expires-at", vectorExpiry)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileRequests(t, out); len(got) != 1 || !bytes.Equal(got[0], want[0]) {
+		t.Fatalf("authorization differs from the vector:\n got %s\nwant %s", got[0], want[0])
+	}
+	if !strings.Contains(stdout, "nonce 1") || strings.Contains(stdout, anvilDevAccounts[1]) {
+		t.Fatalf("stdout %q", stdout)
+	}
+
+	// The reporter address can come from REPORTER_KEY_FILE instead of --reporter.
+	out2 := filepath.Join(dir, "from-key.json")
+	env2 := map[string]string{config.EnvOperatorKeyFile: env[config.EnvOperatorKeyFile], config.EnvReporterKeyFile: writeKey(t, dir, 2, 0o600)}
+	if _, err := runAuthorize(t, env2, "--chain-id", "8453", "--vault", vectorVault, "--grants", "1", "--out", out2,
+		"--expires-at", vectorExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileRequests(t, out2); !bytes.Equal(got[0], want[0]) {
+		t.Fatal("reporter from REPORTER_KEY_FILE differs from the vector")
+	}
+
+	// --revoke picks the next nonce and signs the zero-address reporter with expiresAt 0.
+	if _, err := runAuthorize(t, env, append(base, "--revoke")...); err != nil {
+		t.Fatal(err)
+	}
+	if got := fileRequests(t, out); len(got) != 1 || !bytes.Equal(got[0], want[1]) {
+		t.Fatalf("revocation differs from the vector:\n got %s\nwant %s", got[0], want[1])
+	}
+	auths, err := reporter.ReadAuthorizations(out)
+	if err != nil || !auths[0].Authorization.IsRevocation() || auths[0].Authorization.Nonce != 2 {
+		t.Fatalf("revocation file: %v", err)
+	}
+}
+
+func TestAuthorizeReporterKeepsOtherGrantsAndUsesParams(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "auth.json")
+	env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600)}
+	p, err := params.Load("../../../schemas/examples/farmhands/stock-trader.v1/valid/base-nvda.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runAuthorize(t, env, "--params", "../../../schemas/examples/farmhands/stock-trader.v1/valid/base-nvda.json",
+		"--reporter", vectorReporter, "--expires-in", "720h", "--out", out); err != nil {
+		t.Fatal(err)
+	}
+	auths, err := reporter.ReadAuthorizations(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grants []*big.Int
+	for _, g := range []*big.Int{p.GrantIDs.Buy, p.GrantIDs.Sell} {
+		if g != nil {
+			grants = append(grants, g)
+		}
+	}
+	if len(auths) != len(grants) || auths[0].Authorization.Vault != p.Vault || auths[0].ChainID != p.ChainID ||
+		auths[0].Authorization.ExpiresAt != uint64(cliNow.Add(720*time.Hour).Unix()) {
+		t.Fatalf("params authorizations %+v", auths)
+	}
+	// Revoking one grant keeps the other grant's authorization.
+	if len(grants) == 2 {
+		if _, err := runAuthorize(t, env, "--chain-id", "8453", "--vault", p.Vault.Hex(), "--grants", grants[1].String(),
+			"--revoke", "--out", out); err != nil {
+			t.Fatal(err)
+		}
+		auths, _ = reporter.ReadAuthorizations(out)
+		if len(auths) != 2 || auths[0].Authorization.IsRevocation() == auths[1].Authorization.IsRevocation() {
+			t.Fatalf("after revoking one grant: %+v", auths)
+		}
+	}
+}
+
+func TestAuthorizeReporterRefuses(t *testing.T) {
+	dir := t.TempDir()
+	opFile := writeKey(t, dir, 1, 0o600)
+	env := map[string]string{config.EnvOperatorKeyFile: opFile}
+	existing := filepath.Join(dir, "existing.json")
+	base := []string{"--chain-id", "8453", "--vault", vectorVault, "--grants", "1"}
+	if _, err := runAuthorize(t, env, append(base, "--out", existing, "--reporter", vectorReporter, "--expires-at", vectorExpiry, "--nonce", "5")...); err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(dir, "open.hex")
+	_ = os.WriteFile(open, []byte(anvilDevAccounts[1]), 0o644)
+	fresh := filepath.Join(dir, "fresh.json")
+	cases := map[string]struct {
+		env  map[string]string
+		args []string
+	}{
+		"reporter is operator": {env, append(base, "--out", fresh, "--reporter", vectorOperator, "--expires-at", vectorExpiry)},
+		"reporter key is operator key": {map[string]string{config.EnvOperatorKeyFile: opFile, config.EnvReporterKeyFile: opFile},
+			append(base, "--out", fresh, "--expires-at", vectorExpiry)},
+		"stale nonce":          {env, append(base, "--out", existing, "--reporter", vectorReporter, "--expires-at", vectorExpiry, "--nonce", "5")},
+		"expired":              {env, append(base, "--out", fresh, "--reporter", vectorReporter, "--expires-at", "1000")},
+		"no expiry":            {env, append(base, "--out", fresh, "--reporter", vectorReporter)},
+		"revoke with expiry":   {env, append(base, "--out", fresh, "--revoke", "--expires-at", vectorExpiry)},
+		"revoke with reporter": {env, append(base, "--out", fresh, "--revoke", "--reporter", vectorReporter)},
+		"params and flags": {env, []string{"--params", "x.json", "--chain-id", "8453", "--out", fresh, "--reporter", vectorReporter,
+			"--expires-at", vectorExpiry}},
+		"no operator key":       {map[string]string{}, append(base, "--out", fresh, "--reporter", vectorReporter, "--expires-at", vectorExpiry)},
+		"readable operator key": {map[string]string{config.EnvOperatorKeyFile: open}, append(base, "--out", fresh, "--reporter", vectorReporter, "--expires-at", vectorExpiry)},
+		"no output":             {env, append(base, "--reporter", vectorReporter, "--expires-at", vectorExpiry)},
+		"other vault in file": {env, []string{"--chain-id", "8453", "--vault", vectorOperator, "--grants", "1", "--out", existing,
+			"--reporter", vectorReporter, "--expires-at", vectorExpiry}},
+		"bad grant": {env, []string{"--chain-id", "8453", "--vault", vectorVault, "--grants", "0", "--out", fresh, "--reporter", vectorReporter,
+			"--expires-at", vectorExpiry}},
+		"submit without url": {env, append(base, "--out", fresh, "--reporter", vectorReporter, "--expires-at", vectorExpiry, "--submit")},
+	}
+	for name, c := range cases {
+		_ = os.Remove(fresh)
+		if _, err := runAuthorize(t, c.env, c.args...); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), anvilDevAccounts[1]) {
+			t.Errorf("%s: error quotes key material", name)
+		}
+	}
+	// A refused run leaves the existing file untouched and writes no new one.
+	if auths, err := reporter.ReadAuthorizations(existing); err != nil || auths[0].Authorization.Nonce != 5 {
+		t.Fatalf("existing file changed: %v", err)
+	}
+	if _, err := os.Stat(fresh); err == nil {
+		t.Fatal("a refused run wrote an authorization file")
+	}
+}
+
+func TestAuthorizeReporterSubmit(t *testing.T) {
+	var mu sync.Mutex
+	var got []report.VerifiedAuthorization
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		b, _ := report.ReadBody(r.Body)
+		req, err := report.DecodeAuthorizationRequest(b)
+		if err == nil && r.URL.Path == reporter.AuthorizationsPath {
+			var v report.VerifiedAuthorization
+			if v, err = req.Verify(); err == nil {
+				got = append(got, v)
+				_, _ = w.Write([]byte(`{"schemaVersion":"1","status":"accepted","code":"accepted"}`))
+				return
+			}
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"schemaVersion":"1","status":"rejected","code":"malformed"}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600), config.EnvIndexerIngestURL: srv.URL}
+	stdout, err := runAuthorize(t, env, "--chain-id", "8453", "--vault", vectorVault, "--grants", "1,2", "--out",
+		filepath.Join(dir, "a.json"), "--reporter", vectorReporter, "--expires-at", vectorExpiry, "--submit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Authorization.Reporter != common.HexToAddress(vectorReporter) ||
+		strings.Count(stdout, "submit accepted (accepted)") != 2 || strings.Contains(stdout, strings.TrimPrefix(srv.URL, "http://")) {
+		t.Fatalf("submitted %d, stdout %q", len(got), stdout)
+	}
+}
+
+func reportingConfig(t *testing.T, dir, keyFile, authFile, url string) config.Config {
+	t.Helper()
+	return config.Config{
+		Chain: config.Chain{ChainID: 8453},
+		Params: params.StockTrader{ChainID: 8453, Vault: common.HexToAddress(vectorVault),
+			GrantIDs: params.GrantIDs{Buy: big.NewInt(1)}},
+		AuditLog:  filepath.Join(dir, "farmhand-audit.jsonl"),
+		Reporting: config.Reporting{KeyFile: keyFile, AuthorizationFile: authFile, IngestURL: url},
+	}
+}
+
+// The farmhand refuses to start reporting when REPORTER_KEY_FILE holds the operator key.
+func TestStartReporterRefusesOperatorKey(t *testing.T) {
+	dir := t.TempDir()
+	opFile := writeKey(t, dir, 1, 0o600)
+	authFile := filepath.Join(dir, "auth.json")
+	if _, err := runAuthorize(t, map[string]string{config.EnvOperatorKeyFile: opFile}, "--chain-id", "8453", "--vault", vectorVault,
+		"--grants", "1", "--out", authFile, "--reporter", vectorReporter, "--expires-at", vectorExpiry); err != nil {
+		t.Fatal(err)
+	}
+	operator := common.HexToAddress(vectorOperator)
+	logger := slog.New(slog.DiscardHandler)
+	red := &redact.Redactor{}
+	url := "http://100.101.102.103:8081"
+
+	_, err := startReporter(reportingConfig(t, dir, opFile, authFile, url), operator, nil, red, logger)
+	if err == nil || !strings.Contains(err.Error(), "operator key") {
+		t.Fatalf("operator key accepted as reporter key: %v", err)
+	}
+
+	repFile := writeKey(t, dir, 2, 0o600)
+	_ = os.Chmod(repFile, 0o644)
+	if _, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), operator, nil, red, logger); err == nil {
+		t.Fatal("group-readable reporter key accepted")
+	}
+	_ = os.Chmod(repFile, 0o600)
+	rep, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), operator, nil, red, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Address() != common.HexToAddress(vectorReporter) {
+		t.Fatal("reporter address")
+	}
+	if got := red.String("dial tcp 100.101.102.103:8081: refused"); strings.Contains(got, "100.101.102.103") {
+		t.Fatalf("ingest address not redacted: %s", got)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = rep.Close(ctx)
+
+	// An authorization signed by another operator is refused.
+	if _, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), common.HexToAddress(vectorReporter[:41]+"0"), nil, red, logger); err == nil {
+		t.Fatal("authorization for another operator accepted")
+	}
+}

@@ -1,5 +1,8 @@
 // Command farmhand runs the Stock Trader Farmhand: one tick by default, or a loop with --interval.
 // With --dry-run it simulates swaps from the grant operator address and never signs or submits.
+// With REPORTER_KEY_FILE, REPORTER_AUTHORIZATION_FILE, and INDEXER_INGEST_URL set, it also sends signed reports.
+//
+// `farmhand authorize-reporter` signs the reporter authorization file with the operator key.
 package main
 
 import (
@@ -16,6 +19,7 @@ import (
 	_ "time/tzdata" // market hours need IANA zones on hosts without zoneinfo
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
@@ -26,29 +30,45 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
+// reportDrainTimeout bounds how long shutdown waits for queued reports.
+const reportDrainTimeout = 20 * time.Second
+
 func main() {
-	if err := run(); err != nil {
+	var err error
+	if len(os.Args) > 1 && os.Args[1] == "authorize-reporter" {
+		err = authorizeReporter(os.Args[2:], os.Getenv, os.Stdout, os.Stderr, time.Now)
+	} else {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "farmhand:", err)
 		os.Exit(1)
 	}
 }
 
-func run() (err error) {
+func run(args []string) (err error) {
 	var (
 		paths    config.Paths
 		interval time.Duration
 		dryRun   bool
 	)
-	flag.StringVar(&paths.ChainConfig, "chain-config", "", "chain config JSON (or "+config.EnvChainConfig+")")
-	flag.StringVar(&paths.Params, "params", "", "stock-trader.v1 parameters JSON (or "+config.EnvParams+")")
-	flag.StringVar(&paths.AuditLog, "audit-log", "", "append-only audit JSONL (or "+config.EnvAuditLog+")")
-	flag.DurationVar(&interval, "interval", 0, "run a tick every interval; 0 runs one tick and exits")
-	flag.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
-	flag.Parse()
+	fs := flag.NewFlagSet("farmhand", flag.ExitOnError)
+	fs.StringVar(&paths.ChainConfig, "chain-config", "", "chain config JSON (or "+config.EnvChainConfig+")")
+	fs.StringVar(&paths.Params, "params", "", "stock-trader.v1 parameters JSON (or "+config.EnvParams+")")
+	fs.StringVar(&paths.AuditLog, "audit-log", "", "append-only audit JSONL (or "+config.EnvAuditLog+")")
+	fs.DurationVar(&interval, "interval", 0, "run a tick every interval; 0 runs one tick and exits")
+	fs.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q; the only subcommand is authorize-reporter", fs.Arg(0))
+	}
 	if interval != 0 && interval < 30*time.Second {
 		return errors.New("--interval must be 0 or at least 30s")
 	}
@@ -177,6 +197,22 @@ func run() (err error) {
 	}
 	defer log.Close()
 
+	// Signed reporting runs beside the loop. A misconfiguration stops startup; once running, reporting failures are
+	// only logged and audited.
+	var reports *reporter.Reporter
+	if cfg.Reporting.Enabled() {
+		if reports, err = startReporter(cfg, operator, log, red, logger); err != nil {
+			return err
+		}
+		defer func() {
+			dctx, cancel := context.WithTimeout(context.Background(), reportDrainTimeout)
+			defer cancel()
+			if reports.Close(dctx) != nil {
+				logger.Warn("reporter: queued reports abandoned at shutdown")
+			}
+		}()
+	}
+
 	stock, _ := cfg.Chain.Token(prm.StockToken)
 	quote, _ := cfg.Chain.Token(prm.QuoteToken)
 	fh := &farmhand.Farmhand{
@@ -201,9 +237,13 @@ func run() (err error) {
 		Now:             time.Now,
 		Trades:          trades,
 	}
+	if reports != nil {
+		fh.Reports = reports
+	}
 
 	logger.Info("farmhand starting", "chain", cfg.Chain.Name, "chainId", cfg.Chain.ChainID, "vault", prm.Vault.Hex(),
-		"operator", operator.Hex(), "provider", prov.Name(), "model", prov.Model(), "dryRun", dryRun, "interval", interval)
+		"operator", operator.Hex(), "provider", prov.Name(), "model", prov.Model(), "dryRun", dryRun, "interval", interval,
+		"reporting", reports != nil)
 	for {
 		rec, err := fh.Tick(ctx)
 		attrs := []any{"decision", kindOf(rec), "snapshot", rec.SnapshotHash}
@@ -236,6 +276,54 @@ func run() (err error) {
 		case <-time.After(interval):
 		}
 	}
+}
+
+// startReporter loads the reporter key and authorization file and starts the reporter. It refuses a reporter key
+// that is the operator key. The ingest URL is registered with the redactor, so the indexer's address never reaches
+// logs or audit records.
+func startReporter(cfg config.Config, operator common.Address, log reporter.Auditor, red *redact.Redactor, logger *slog.Logger) (*reporter.Reporter, error) {
+	key, err := config.ReadKeyFile(cfg.Reporting.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", config.EnvReporterKeyFile, err)
+	}
+	if crypto.PubkeyToAddress(key.PublicKey) == operator {
+		return nil, fmt.Errorf("%s holds the operator key; reports must be signed by a separate reporter key", config.EnvReporterKeyFile)
+	}
+	auths, err := reporter.ReadAuthorizations(cfg.Reporting.AuthorizationFile)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", config.EnvReporterAuthorizationFile, err)
+	}
+	red.Add(reporter.URLParts(cfg.Reporting.IngestURL)...)
+	client, err := reporter.NewClient(cfg.Reporting.IngestURL, reporter.ClientOptions{})
+	if err != nil {
+		return nil, err
+	}
+	seqs, err := reporter.OpenSequences(reporter.SequencePath(cfg.AuditLog))
+	if err != nil {
+		return nil, err
+	}
+	prm := cfg.Params
+	rep, err := reporter.New(reporter.Options{
+		ChainID:        cfg.Chain.ChainID,
+		Vault:          prm.Vault,
+		Operator:       operator,
+		Key:            key,
+		Authorizations: auths,
+		Pairing: reporter.Pairing{
+			BuyGrant: prm.GrantIDs.Buy, SellGrant: prm.GrantIDs.Sell,
+			StockToken: prm.StockToken, QuoteToken: prm.QuoteToken,
+		},
+		Sequences: seqs,
+		Ingest:    client,
+		Redactor:  red,
+		Audit:     log,
+		Logger:    logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("signed reporting: %w", err)
+	}
+	logger.Info("signed reporting enabled", "reporter", rep.Address().Hex(), "sequences", seqs.Path())
+	return rep, nil
 }
 
 func kindOf(r audit.Record) string {

@@ -113,6 +113,16 @@ func NewClient(base string, o ClientOptions) (*Client, error) {
 	return &Client{reports: endpoint(ReportsPath), authorizations: endpoint(AuthorizationsPath), http: &c, o: o}, nil
 }
 
+// URLParts returns the ingest URL and its host forms for a redactor, so the indexer's address is removed from any
+// text that might quote it. The redactor ignores values shorter than eight characters.
+func URLParts(raw string) []string {
+	out := []string{raw}
+	if u, err := url.Parse(raw); err == nil {
+		out = append(out, u.String(), u.Host, u.Hostname())
+	}
+	return out
+}
+
 // PostReport sends a report-request.v1 body.
 func (c *Client) PostReport(ctx context.Context, body []byte) Outcome {
 	return c.post(ctx, c.reports, body)
