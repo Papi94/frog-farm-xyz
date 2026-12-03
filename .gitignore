@@ -25,3 +25,6 @@ coverage/
 contracts/cache/
 contracts/out/
 contracts/broadcast/
+
+# Local anvil deployment records
+deploy/records/31337/

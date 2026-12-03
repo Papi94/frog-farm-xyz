@@ -6,6 +6,11 @@ solc_version = "0.8.28"
 evm_version = "cancun"
 optimizer = true
 optimizer_runs = 200
+# Scripts read the explicit chain config and write deployment records. File access is limited to these paths.
+fs_permissions = [
+    { access = "read", path = "../deploy/chains.json" },
+    { access = "read-write", path = "../deploy/records" },
+]
 
 [fuzz]
 runs = 512
