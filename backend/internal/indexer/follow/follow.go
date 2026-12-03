@@ -1,0 +1,320 @@
+// Package follow is the indexer's chain follower. It is the only source of on-chain facts: it reads VaultCreated from
+// the configured factory and the followed events of every vault the factory created, in bounded eth_getLogs ranges,
+// only up to the head minus the configured confirmations.
+//
+// Restart safety comes from the store's cursor. Reorg safety comes from confirmations plus two checks: every log's
+// block hash must match the canonical block at its height when the range is processed, and before each range the
+// stored cursor's hash must still be canonical. A reorg deeper than the confirmations fails the second check and
+// stops the follower with ErrDeepReorg instead of serving facts from an abandoned fork.
+package follow
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"sort"
+	"time"
+
+	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rpc"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
+)
+
+// Block is the part of a block header the follower uses.
+type Block struct {
+	Number uint64
+	Hash   common.Hash
+	Time   uint64
+}
+
+// RPC is the chain access the follower needs.
+type RPC interface {
+	BlockNumber(ctx context.Context) (uint64, error)
+	BlockByNumber(ctx context.Context, n uint64) (Block, error)
+	FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error)
+}
+
+// EthRPC implements RPC over a JSON-RPC client. It reads block hashes as the node reports them instead of
+// recomputing them from decoded headers, so chains with non-standard headers work too.
+type EthRPC struct {
+	C *rpc.Client
+}
+
+// BlockNumber returns the latest block number.
+func (e EthRPC) BlockNumber(ctx context.Context) (uint64, error) {
+	var n hexutil.Uint64
+	if err := e.C.CallContext(ctx, &n, "eth_blockNumber"); err != nil {
+		return 0, err
+	}
+	return uint64(n), nil
+}
+
+// BlockByNumber returns a block's number, hash, and timestamp.
+func (e EthRPC) BlockByNumber(ctx context.Context, n uint64) (Block, error) {
+	var raw *struct {
+		Number    hexutil.Uint64 `json:"number"`
+		Hash      common.Hash    `json:"hash"`
+		Timestamp hexutil.Uint64 `json:"timestamp"`
+	}
+	if err := e.C.CallContext(ctx, &raw, "eth_getBlockByNumber", hexutil.EncodeUint64(n), false); err != nil {
+		return Block{}, err
+	}
+	if raw == nil || uint64(raw.Number) != n || raw.Hash == (common.Hash{}) {
+		return Block{}, fmt.Errorf("block %d not available", n)
+	}
+	return Block{Number: n, Hash: raw.Hash, Time: uint64(raw.Timestamp)}, nil
+}
+
+// FilterLogs runs eth_getLogs.
+func (e EthRPC) FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error) {
+	arg := map[string]any{
+		"fromBlock": hexutil.EncodeBig(q.FromBlock),
+		"toBlock":   hexutil.EncodeBig(q.ToBlock),
+		"address":   q.Addresses,
+		"topics":    q.Topics,
+	}
+	var logs []types.Log
+	if err := e.C.CallContext(ctx, &logs, "eth_getLogs", arg); err != nil {
+		return nil, err
+	}
+	return logs, nil
+}
+
+// Config bounds the follower.
+type Config struct {
+	Factory       common.Address
+	StartBlock    uint64
+	Confirmations uint64
+	// MaxBlockRange is the largest eth_getLogs range. The follower halves it after a failed query and grows it back.
+	MaxBlockRange uint64
+	// AddressesPerQuery bounds the vault addresses in one eth_getLogs filter.
+	AddressesPerQuery int
+	PollInterval      time.Duration
+	// PersistEvery is how often a range without logs is written to the store. Ranges with logs are always written.
+	PersistEvery time.Duration
+	// RedactError renders an RPC error for the log without credentials from the RPC URL.
+	RedactError func(error) string
+}
+
+// ErrDeepReorg means a block the follower already processed is no longer canonical: a reorg went deeper than the
+// configured confirmations. The stored facts may be wrong, so the follower stops.
+var ErrDeepReorg = errors.New("follow: a processed block is no longer canonical; the reorg is deeper than the configured confirmations")
+
+var errInconsistent = errors.New("follow: logs and block hashes disagree; retrying the range")
+
+// Follower follows one factory into one store.
+type Follower struct {
+	rpc         RPC
+	st          *store.Store
+	cfg         Config
+	logger      *slog.Logger
+	rangeSize   uint64
+	lastPersist time.Time
+	now         func() time.Time
+}
+
+// New returns a follower. The store's meta must match cfg.Factory and cfg.StartBlock.
+func New(r RPC, st *store.Store, cfg Config, logger *slog.Logger) (*Follower, error) {
+	m := st.Meta()
+	if m.Factory != cfg.Factory || m.StartBlock != cfg.StartBlock {
+		return nil, errors.New("follow: store was opened for another factory or start block")
+	}
+	if cfg.MaxBlockRange == 0 || cfg.AddressesPerQuery <= 0 || cfg.PollInterval <= 0 {
+		return nil, errors.New("follow: maxBlockRange, addressesPerQuery, and pollInterval must be positive")
+	}
+	if cfg.RedactError == nil {
+		cfg.RedactError = func(error) string { return "rpc error" }
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Follower{rpc: r, st: st, cfg: cfg, logger: logger, rangeSize: cfg.MaxBlockRange, now: time.Now}, nil
+}
+
+// Run follows the chain until ctx ends or a deep reorg is detected. Transient RPC errors are logged and retried
+// with backoff.
+func (f *Follower) Run(ctx context.Context) error {
+	backoff := f.cfg.PollInterval
+	for {
+		more, err := f.Step(ctx)
+		if errors.Is(err, ErrDeepReorg) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		wait := f.cfg.PollInterval
+		if err != nil {
+			f.logger.Warn("chain follower step failed", "error", f.cfg.RedactError(err), "retryIn", backoff.String())
+			wait = backoff
+			backoff = min(2*backoff, 5*time.Minute)
+		} else {
+			backoff = f.cfg.PollInterval
+			if more {
+				continue
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// Step processes at most one block range. It reports whether more confirmed blocks are waiting.
+func (f *Follower) Step(ctx context.Context) (bool, error) {
+	head, err := f.rpc.BlockNumber(ctx)
+	if err != nil {
+		return false, err
+	}
+	if head < f.cfg.Confirmations {
+		return false, nil
+	}
+	safe := head - f.cfg.Confirmations
+	next := f.cfg.StartBlock
+	if cur, ok := f.st.Cursor(); ok {
+		b, err := f.rpc.BlockByNumber(ctx, cur.Block)
+		if err != nil {
+			return false, err
+		}
+		if b.Hash != cur.Hash {
+			return false, ErrDeepReorg
+		}
+		next = cur.Block + 1
+	}
+	if next > safe {
+		return false, nil
+	}
+	to := min(safe, next+f.rangeSize-1)
+	logs, err := f.fetch(ctx, next, to)
+	if err != nil {
+		// Providers cap ranges and response sizes; retry with a smaller range.
+		f.rangeSize = max(1, f.rangeSize/2)
+		return false, err
+	}
+	batch, err := f.batch(ctx, next, to, logs)
+	if err != nil {
+		return false, err
+	}
+	now := f.now()
+	persist := len(batch.Logs) > 0 || now.Sub(f.lastPersist) >= f.cfg.PersistEvery
+	if err := f.st.CommitChain(batch, persist); err != nil {
+		return false, err
+	}
+	if persist {
+		f.lastPersist = now
+	}
+	if len(batch.Logs) > 0 {
+		f.logger.Info("indexed blocks", "from", next, "to", to, "logs", len(batch.Logs))
+	}
+	f.rangeSize = min(f.cfg.MaxBlockRange, 2*f.rangeSize)
+	return to < safe, nil
+}
+
+func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, error) {
+	q := ethereum.FilterQuery{
+		FromBlock: new(big.Int).SetUint64(from),
+		ToBlock:   new(big.Int).SetUint64(to),
+		Addresses: []common.Address{f.cfg.Factory},
+		Topics:    [][]common.Hash{{store.VaultCreatedTopic}},
+	}
+	created, err := f.rpc.FilterLogs(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	known := map[common.Address]bool{}
+	vaults := f.st.VaultAddresses()
+	for _, v := range vaults {
+		known[v] = true
+	}
+	var out []types.Log
+	for _, l := range created {
+		if l.Address != f.cfg.Factory || len(l.Topics) != 3 || l.Topics[0] != store.VaultCreatedTopic {
+			continue
+		}
+		out = append(out, l)
+		v := common.BytesToAddress(l.Topics[2][12:])
+		if !known[v] {
+			known[v] = true
+			vaults = append(vaults, v)
+		}
+	}
+	topics := [][]common.Hash{store.VaultEventTopics()}
+	for i := 0; i < len(vaults); i += f.cfg.AddressesPerQuery {
+		chunk := vaults[i:min(len(vaults), i+f.cfg.AddressesPerQuery)]
+		q := ethereum.FilterQuery{
+			FromBlock: new(big.Int).SetUint64(from),
+			ToBlock:   new(big.Int).SetUint64(to),
+			Addresses: chunk,
+			Topics:    topics,
+		}
+		logs, err := f.rpc.FilterLogs(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range logs {
+			if known[l.Address] {
+				out = append(out, l)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *Follower) batch(ctx context.Context, from, to uint64, logs []types.Log) (store.ChainBatch, error) {
+	blocks := map[uint64]Block{}
+	get := func(n uint64) (Block, error) {
+		if b, ok := blocks[n]; ok {
+			return b, nil
+		}
+		b, err := f.rpc.BlockByNumber(ctx, n)
+		if err != nil {
+			return Block{}, err
+		}
+		blocks[n] = b
+		return b, nil
+	}
+	sort.SliceStable(logs, func(i, j int) bool {
+		if logs[i].BlockNumber != logs[j].BlockNumber {
+			return logs[i].BlockNumber < logs[j].BlockNumber
+		}
+		return logs[i].Index < logs[j].Index
+	})
+	b := store.ChainBatch{From: from, To: to}
+	for i, l := range logs {
+		if l.Removed || l.BlockNumber < from || l.BlockNumber > to {
+			return store.ChainBatch{}, errInconsistent
+		}
+		if i > 0 && l.BlockNumber == logs[i-1].BlockNumber && l.Index == logs[i-1].Index {
+			if l.BlockHash != logs[i-1].BlockHash || l.TxHash != logs[i-1].TxHash {
+				return store.ChainBatch{}, errInconsistent
+			}
+			continue
+		}
+		blk, err := get(l.BlockNumber)
+		if err != nil {
+			return store.ChainBatch{}, err
+		}
+		if blk.Hash != l.BlockHash {
+			return store.ChainBatch{}, errInconsistent
+		}
+		b.Logs = append(b.Logs, store.RawLog{
+			Address: l.Address, Topics: l.Topics, Data: l.Data,
+			Block: l.BlockNumber, BlockHash: l.BlockHash, BlockTime: blk.Time,
+			TxHash: l.TxHash, TxIndex: l.TxIndex, Index: l.Index,
+		})
+	}
+	last, err := get(to)
+	if err != nil {
+		return store.ChainBatch{}, err
+	}
+	b.ToHash = last.Hash
+	return b, nil
+}
