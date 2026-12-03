@@ -137,6 +137,8 @@ contract BaseUniswapV4ForkTest is Test {
             maxAmountPerTrade: perTrade,
             totalBudget: budget,
             expiry: uint64(block.timestamp + 1 days),
+            maxExecutionsPerWindow: 4,
+            windowSeconds: 6 hours,
             routeHashes: routes
         });
     }
