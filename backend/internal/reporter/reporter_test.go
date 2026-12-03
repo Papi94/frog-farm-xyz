@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -711,4 +712,72 @@ func TestUndeliveredReportIsDroppedAndItsSequenceNeverReused(t *testing.T) {
 	if seq, _ := r.o.Sequences.Last(CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.BuyGrant, Operator: r.o.Operator}); seq != 3 {
 		t.Fatalf("stored sequence %d", seq)
 	}
+}
+
+// A permanent authorization rejection is audited once and not resubmitted before every later report. Only a report
+// rejected as reporter-not-authorized resubmits an acknowledged authorization; other report rejections do not.
+func TestRejectedAuthorizationIsNotResubmitted(t *testing.T) {
+	type counts struct{ auths, reports int }
+	serve := func(authCode, reportCode string) (*httptest.Server, func() counts) {
+		var mu sync.Mutex
+		var c counts
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			code := reportCode
+			if r.URL.Path == AuthorizationsPath {
+				c.auths++
+				code = authCode
+			} else {
+				c.reports++
+			}
+			if code == "accepted" {
+				respond(w, http.StatusOK, "accepted", "accepted")
+				return
+			}
+			respond(w, http.StatusBadRequest, "rejected", code)
+		}))
+		t.Cleanup(srv.Close)
+		return srv, func() counts { mu.Lock(); defer mu.Unlock(); return c }
+	}
+	for _, code := range []string{"stale-nonce", "signer-mismatch", "operator-mismatch"} {
+		t.Run(code, func(t *testing.T) {
+			srv, got := serve(code, "accepted")
+			s := newSetup(t)
+			s.auths = s.auths[:1]
+			r := s.mustStart(t, srv.URL)
+			for range 3 {
+				r.Enqueue(holdRecord(t))
+			}
+			closeReporter(t, r)
+			if c := got(); c.auths != 1 || c.reports != 0 {
+				t.Fatalf("authorization posts %d, report posts %d", c.auths, c.reports)
+			}
+			outs := s.audit.outcomes()
+			if len(outs) != 1 || outs[0].Kind != "authorization" || outs[0].Status != StatusRejected || outs[0].Code != code {
+				t.Fatalf("outcomes %+v", outs)
+			}
+			// A restart submits it again, once.
+			r = s.mustStart(t, srv.URL)
+			r.Enqueue(holdRecord(t))
+			r.Enqueue(holdRecord(t))
+			closeReporter(t, r)
+			if c := got(); c.auths != 2 || c.reports != 0 {
+				t.Fatalf("after restart: authorization posts %d, report posts %d", c.auths, c.reports)
+			}
+		})
+	}
+	t.Run("other report rejections", func(t *testing.T) {
+		srv, got := serve("accepted", "sequence-not-increasing")
+		s := newSetup(t)
+		s.auths = s.auths[:1]
+		r := s.mustStart(t, srv.URL)
+		for range 3 {
+			r.Enqueue(holdRecord(t))
+		}
+		closeReporter(t, r)
+		if c := got(); c.auths != 1 || c.reports != 3 {
+			t.Fatalf("authorization posts %d, report posts %d", c.auths, c.reports)
+		}
+	})
 }

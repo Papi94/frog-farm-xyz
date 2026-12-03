@@ -93,7 +93,11 @@ type Reporter struct {
 	grants  []*big.Int // configured grants with a current authorization for this reporter, buy first
 	auths   map[string]SignedAuthorization
 	acked   map[string]bool // worker only
-	build   builder
+	// rejected holds, by grant, the signature of an authorization the indexer rejected. A rejection is permanent for
+	// those bytes, so the grant's reports are skipped without resubmitting until the authorization changes (the file
+	// is read at startup, so a new file takes effect at restart). Worker only.
+	rejected map[string]string
+	build    builder
 	// revocations in the authorization file, by grant, until the indexer answers each one. Worker only.
 	revocations map[string]SignedAuthorization
 
@@ -129,7 +133,7 @@ func New(o Options) (*Reporter, error) {
 		o.QueueSize = DefaultQueueSize
 	}
 	r := &Reporter{
-		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{},
+		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{}, rejected: map[string]string{},
 		build: builder{red: o.Redactor}, queue: make(chan tick, o.QueueSize), done: make(chan struct{}),
 		revocations: map[string]SignedAuthorization{},
 	}
@@ -352,7 +356,11 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 		r.record(t, outcome)
 		return 0
 	}
-	if !r.authorize(t, grant) {
+	switch r.authorize(t, grant) {
+	case authRejected:
+		// Audited once, when the indexer rejected the authorization.
+		return 0
+	case authPending:
 		outcome.Status, outcome.Code = "skipped", SkipAuthorizationPending
 		r.record(t, outcome)
 		return 0
@@ -399,7 +407,8 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 		outcome.Status = StatusDropped
 	}
 	if out.Status == StatusRejected && out.Code == report.CodeReporterNotAuthorized {
-		// The indexer holds no current authorization for this reporter; submit it again before the next report.
+		// The indexer holds no current authorization for this reporter; submit it again before the next report. This
+		// is the only answer that resubmits an acknowledged authorization.
 		delete(r.acked, gk)
 	}
 	if out.Status != StatusAccepted || out.Attempts > 1 {
@@ -410,32 +419,52 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 	return seq
 }
 
+type authState int
+
+const (
+	authAcked authState = iota
+	authPending
+	authRejected
+)
+
 // authorize submits the grant's authorization once per run, before the first report that relies on it. A duplicate
 // counts as acknowledged. Until the indexer acknowledges it, reports for the grant are skipped without using a
-// sequence.
-func (r *Reporter) authorize(t tick, grant *big.Int) bool {
+// sequence. A failed request is retried before the next report. A rejection (stale-nonce, signer-mismatch, or any
+// other code the indexer rejects with) is permanent for the same bytes: it is audited once, and the grant's reports
+// are then skipped without resubmitting.
+func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	gk := grantKey(grant)
 	if r.acked[gk] {
-		return true
+		return authAcked
 	}
 	a := r.auths[gk]
+	if sig, ok := r.rejected[gk]; ok && sig == a.Request.Signature {
+		return authRejected
+	}
 	outcome := audit.ReportOutcome{Kind: "authorization", GrantID: gk, Nonce: a.Authorization.Nonce}
 	body, err := MarshalRequest(a.Request)
 	if err != nil {
 		outcome.Status, outcome.Code = StatusFailed, FailEncode
 		r.record(t, outcome)
-		return false
+		return authPending
 	}
 	out := r.o.Ingest.PostAuthorization(r.ctx, body)
 	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
 	if out.Status != StatusAccepted || out.Attempts > 1 {
 		r.record(t, outcome)
 	}
-	if out.Status == StatusAccepted {
+	switch out.Status {
+	case StatusAccepted:
 		r.acked[gk] = true
 		r.o.Logger.Info("reporter authorization acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
+		return authAcked
+	case StatusRejected:
+		r.rejected[gk] = a.Request.Signature
+		r.o.Logger.Warn("reporter authorization rejected; reports for this grant stop until the authorization file changes",
+			"grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
+		return authRejected
 	}
-	return r.acked[gk]
+	return authPending
 }
 
 // record writes an outcome to the audit log and the console. Outcomes hold only fixed codes and categories.
