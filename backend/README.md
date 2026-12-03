@@ -20,11 +20,16 @@ Policy holds with a reason in these cases:
 - The adapter is disabled.
 - The provider's confidence is below `minConfidence`.
 - The market is closed and `marketHoursOnly` is set.
+- The grant has no executions left in its on-chain rate-limit window: `executionsRemaining(grantId)` returns 0. The reason names the window reset time. When every configured grant is rate limited, the tick holds before asking the provider.
 - The cooldown or `maxTradesPerDay` would be exceeded.
 - The L2 sequencer is down.
 - No allowed route exists.
 
-The vault enforces the grant and the oracle floor again at execution.
+The vault enforces the grant, its rate limit, and the oracle floor again at execution. If another instance uses the grant's last execution after the policy read, the simulation reverts with `RateLimited(windowResetsAt)`. The orchestrator records it as a `simulation-failed` result with a readable reason, `grant rate limited until <time>`, and `rateLimitedUntil`, and does not submit.
+
+### Trade limits across restarts and instances
+
+The cooldown and `maxTradesPerDay` history comes only from the local audit log (`--audit-log`). It survives restarts of one instance, but another instance, or this instance with a different or deleted audit log, does not see those trades. The cross-instance bound is the grant's on-chain rate limit: `maxExecutionsPerWindow` successful executions per `windowSeconds`, enforced by the vault for every caller. The recommended default is 4 per 6 hours. Read it with `executionsRemaining(grantId)`.
 
 ## Packages
 
@@ -33,8 +38,8 @@ The vault enforces the grant and the oracle floor again at execution.
 | `internal/config` | Chain config JSON, Farmhand parameters, and environment. Secrets are wrapped so they never print. |
 | `internal/params` | Strict loader for `schemas/farmhands/stock-trader.v1`. |
 | `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
-| `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding and `Executed` parsing. |
-| `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state, and sequencer. |
+| `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
+| `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
 | `internal/provider` | `Provider` interface, the JEV System One client, and a deterministic mock. |
 | `internal/route` | Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
 | `internal/policy` | Answer, parameters, and chain state to a hold or swap decision. |
@@ -62,7 +67,7 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | --- | --- |
 | `--chain-config` | Chain config JSON, for example [config/base.json](config/base.json). |
 | `--params` | Stock Trader parameters (`stock-trader.v1`). Examples are in `../schemas/examples/farmhands/stock-trader.v1/valid/`. |
-| `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. |
+| `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. It is the only source of that history; see [Trade limits across restarts and instances](#trade-limits-across-restarts-and-instances). |
 | `--interval` | Run a tick every interval. `0`, the default, runs one tick. The minimum is 30s. |
 | `--dry-run` | Simulate only. Never signs or submits. |
 
@@ -129,11 +134,11 @@ Each line holds:
 
 - strategy and provider versions
 - chain, vault, and operator address
-- snapshot and snapshot hash
+- snapshot and snapshot hash, including each grant's remaining executions and window reset time
 - provider answer or provider error
-- policy checks and result
+- policy checks and result, including the chosen grant's remaining executions
 - the `decision.v1` JSON
-- simulation result
+- simulation result, with `rateLimitedUntil` when the vault reverted with `RateLimited`
 - transaction hash, status, gas, and the parsed `Executed` event
 
 Records are built from typed fields. Policy reasons, check details, and route notes are redacted and length-bounded before they are recorded or logged, since RPC errors can quote the RPC URL. Each line also passes through a redactor seeded with the configured API keys, the RPC URL, and its key-bearing parts (password, query values, long path segments), in both raw and JSON-escaped form. Private keys never enter a record.

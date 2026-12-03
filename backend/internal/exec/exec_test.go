@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +93,41 @@ func TestSimulationFailurePreventsSubmission(t *testing.T) {
 		t.Fatalf("simulation result %+v", res.Simulation)
 	}
 	t.Log(res.Simulation.Error)
+}
+
+// Another instance can use the grant's last execution after policy read executionsRemaining. The vault then reverts
+// the simulation with RateLimited, which must surface as a readable reason with the reset time and never submit.
+func TestSimulationRateLimitedRevertIsDecoded(t *testing.T) {
+	chain := testutil.New(uint64(now.Unix()))
+	e, _ := executor(t, chain, false)
+	resetsAt := now.Add(4 * time.Hour).Unix()
+	chain.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return nil, testutil.Revert(vault.ABI, "RateLimited", big.NewInt(resetsAt))
+	})
+	res := e.Run(context.Background(), swap())
+	if res.Status != StatusSimulationFailed || res.Submitted || res.Signed || len(chain.Sent) != 0 {
+		t.Fatalf("rate-limited simulation reached submission: %+v", res)
+	}
+	if res.RateLimitedUntil != resetsAt {
+		t.Fatalf("rateLimitedUntil %d, want %d", res.RateLimitedUntil, resetsAt)
+	}
+	want := "grant rate limited until " + time.Unix(resetsAt, 0).UTC().Format(time.RFC3339)
+	if res.Simulation == nil || !strings.HasPrefix(res.Simulation.Error, want) ||
+		!strings.Contains(res.Simulation.Error, fmt.Sprintf("RateLimited(%d)", resetsAt)) {
+		t.Fatalf("simulation error %q, want prefix %q", res.Simulation.Error, want)
+	}
+	b, _ := json.Marshal(res)
+	if !strings.Contains(string(b), fmt.Sprintf(`"rateLimitedUntil":%d`, resetsAt)) {
+		t.Fatalf("result JSON lacks rateLimitedUntil: %s", b)
+	}
+
+	// Other reverts carry no reset time.
+	chain.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return nil, testutil.Revert(vault.ABI, "BudgetExceeded")
+	})
+	if res := e.Run(context.Background(), swap()); res.RateLimitedUntil != 0 || strings.Contains(res.Simulation.Error, "rate limited") {
+		t.Fatalf("non-rate-limit revert: %+v %q", res, res.Simulation.Error)
+	}
 }
 
 func TestSimulatedOutputBelowMinPreventsSubmission(t *testing.T) {

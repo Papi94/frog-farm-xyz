@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -35,6 +36,7 @@ type Reader interface {
 	PriceFloor(ctx context.Context, id, amountIn *big.Int) (bool, *big.Int, error)
 	IsRouteAllowed(ctx context.Context, id *big.Int, routeHash common.Hash) (bool, error)
 	IsAdapterEnabled(ctx context.Context, adapter common.Address) (bool, error)
+	ExecutionsRemaining(ctx context.Context, id *big.Int) (vault.RateLimit, error)
 }
 
 // Routes lists route candidates. *route.Resolver satisfies it.
@@ -71,6 +73,8 @@ type Result struct {
 	RouteNotes []string          `json:"routeNotes,omitempty"`
 	Floor      *big.Int          `json:"oracleFloor,omitempty"`
 	TargetIn   *big.Int          `json:"targetAmountIn,omitempty"`
+	// RateLimit is the chosen grant's on-chain executionsRemaining reading, read just before deciding.
+	RateLimit *vault.RateLimit `json:"rateLimit,omitempty"`
 }
 
 func (r *Result) check(name string, ok bool, detail string) bool {
@@ -156,6 +160,11 @@ func (p *Policy) gate(res *Result, now time.Time, snap market.Snapshot, trades [
 	if snap.Sequencer != nil && !res.check("sequencer", snap.Sequencer.Ready, "sequencer down or in grace period") {
 		return false
 	}
+	// The vault's per-grant rate limit binds every orchestrator instance. Skip the provider when no configured grant
+	// has an execution left; Decide checks the chosen grant again.
+	if limited, detail := allRateLimited(snap); limited && !res.check("rate-limit", false, detail) {
+		return false
+	}
 	var last time.Time
 	inDay := 0
 	for _, t := range trades {
@@ -171,6 +180,34 @@ func (p *Policy) gate(res *Result, now time.Time, snap market.Snapshot, trades [
 		return false
 	}
 	return res.check("max-trades-per-day", inDay < prm.MaxTradesPerDay, fmt.Sprintf("%d trades in 24h", inDay))
+}
+
+// allRateLimited reports whether the snapshot has grants and every one has no executions left in its window.
+func allRateLimited(snap market.Snapshot) (bool, string) {
+	if len(snap.Grants) == 0 {
+		return false, ""
+	}
+	parts := make([]string, 0, len(snap.Grants))
+	for _, g := range snap.Grants {
+		if !g.RateLimited() {
+			return false, ""
+		}
+		parts = append(parts, fmt.Sprintf("%s grant %s: %s", g.Side, g.ID, rateLimitDetail(*g.RateLimit, snap.BlockTime)))
+	}
+	return true, strings.Join(parts, "; ")
+}
+
+// rateLimitDetail describes an executionsRemaining reading, naming the reset time and how far away it is in chain time.
+func rateLimitDetail(rl vault.RateLimit, chainNow int64) string {
+	s := fmt.Sprintf("%d executions left", rl.Remaining)
+	if rl.WindowResetsAt == 0 {
+		return s + ", no window open"
+	}
+	s += ", window resets at " + vault.FormatTime(rl.WindowResetsAt)
+	if wait := rl.WindowResetsAt - chainNow; wait > 0 {
+		s += fmt.Sprintf(" (in %s)", time.Duration(wait)*time.Second)
+	}
+	return s
 }
 
 func failedReason(res Result) string {
@@ -235,6 +272,14 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 		return Result{}, fmt.Errorf("read adapter: %w", err)
 	}
 	if !res.check("adapter-enabled", enabled, "") {
+		return p.hold(now, res, failedReason(res), a), nil
+	}
+	rl, err := p.reader.ExecutionsRemaining(ctx, grantID)
+	if err != nil {
+		return Result{}, fmt.Errorf("read rate limit: %w", err)
+	}
+	res.RateLimit = &rl
+	if !res.check("rate-limit", rl.Remaining > 0, side+" grant: "+rateLimitDetail(rl, snap.BlockTime)) {
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 

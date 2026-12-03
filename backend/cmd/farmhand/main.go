@@ -207,8 +207,14 @@ func run() error {
 		if rec.Policy != nil && rec.Policy.Reason != "" {
 			attrs = append(attrs, "reason", red.String(rec.Policy.Reason))
 		}
+		if rec.Policy != nil && rec.Policy.RateLimit != nil {
+			attrs = append(attrs, "executionsRemaining", rec.Policy.RateLimit.Remaining)
+		}
 		if rec.Execution != nil {
 			attrs = append(attrs, "execution", rec.Execution.Status, "tx", rec.Execution.TxHash)
+			if sim := rec.Execution.Simulation; sim != nil && !sim.OK && sim.Error != "" {
+				attrs = append(attrs, "simulationError", red.String(sim.Error))
+			}
 			if rec.Execution.Error != "" {
 				attrs = append(attrs, "executionError", red.String(rec.Execution.Error))
 			}

@@ -41,6 +41,7 @@ type fakeReader struct {
 	floorEr error
 	adapter bool
 	floorIn []*big.Int
+	limits  map[int64]vault.RateLimit
 }
 
 func (f *fakeReader) GetGrant(_ context.Context, id *big.Int) (vault.Grant, error) {
@@ -59,6 +60,12 @@ func (f *fakeReader) IsRouteAllowed(_ context.Context, _ *big.Int, h common.Hash
 func (f *fakeReader) IsAdapterEnabled(context.Context, common.Address) (bool, error) {
 	return f.adapter, nil
 }
+func (f *fakeReader) ExecutionsRemaining(_ context.Context, id *big.Int) (vault.RateLimit, error) {
+	if rl, ok := f.limits[id.Int64()]; ok {
+		return rl, nil
+	}
+	return vault.RateLimit{Remaining: 4}, nil // default 4 per window, no window open
+}
 
 type fakeRoutes struct{ cands []route.Candidate }
 
@@ -75,7 +82,7 @@ func (f fakeRoutes) Candidates(_ context.Context, in, out common.Address, _ *big
 func grant(in, out common.Address, perTrade, budget int64) vault.Grant {
 	return vault.Grant{Operator: operator, Adapter: adapter, TokenIn: in, TokenOut: out,
 		MaxAmountPerTrade: big.NewInt(perTrade), TotalBudget: big.NewInt(budget), Spent: new(big.Int),
-		Expiry: uint64(now.Add(24 * time.Hour).Unix())}
+		Expiry: uint64(now.Add(24 * time.Hour).Unix()), MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600}
 }
 
 func token(feed common.Address, spread uint16) vault.TokenConfig {
@@ -329,4 +336,74 @@ func TestSnapshotBinding(t *testing.T) {
 	p, _, snap := setup(t)
 	snap.Vault = operator
 	wantHold(t, decide(t, p, snap, answer(decision.ChoiceBuy, 0.9)), "snapshot-binding")
+}
+
+func TestRateLimitAllowsWithExecutionsLeft(t *testing.T) {
+	p, r, snap := setup(t)
+	resetsAt := now.Add(2 * time.Hour).Unix()
+	r.limits = map[int64]vault.RateLimit{1: {Remaining: 1, WindowResetsAt: resetsAt}}
+	snap.Grants = []market.Grant{{Side: "buy", ID: big.NewInt(1), RateLimit: &vault.RateLimit{Remaining: 1, WindowResetsAt: resetsAt}}}
+	if _, ok := p.Gate(now, snap, nil); !ok {
+		t.Fatal("gate held with one execution left")
+	}
+	res := decide(t, p, snap, answer(decision.ChoiceBuy, 0.9))
+	if res.Kind != decision.KindSwap {
+		t.Fatalf("want swap with one execution left, got hold: %s", res.Reason)
+	}
+	if res.RateLimit == nil || res.RateLimit.Remaining != 1 || res.RateLimit.WindowResetsAt != resetsAt {
+		t.Fatalf("result does not record the rate limit: %+v", res.RateLimit)
+	}
+	if !hasCheck(res, "rate-limit", true) {
+		t.Fatalf("no passing rate-limit check: %+v", res.Checks)
+	}
+}
+
+func TestRateLimitHoldsWhenNoExecutionsLeft(t *testing.T) {
+	resetsAt := now.Add(5*time.Hour + 30*time.Minute)
+	limited := vault.RateLimit{Remaining: 0, WindowResetsAt: resetsAt.Unix()}
+	wantReason := "window resets at " + resetsAt.UTC().Format(time.RFC3339) + " (in 5h30m0s)"
+
+	// Decide: the chosen grant is out of executions even though the snapshot still showed one.
+	p, r, snap := setup(t)
+	r.limits = map[int64]vault.RateLimit{1: limited}
+	res := decide(t, p, snap, answer(decision.ChoiceBuy, 0.9))
+	wantHold(t, res, "rate-limit: buy grant: 0 executions left, "+wantReason)
+	if res.RateLimit == nil || res.RateLimit.Remaining != 0 || len(r.floorIn) != 0 {
+		t.Fatalf("rate limit not recorded or floor read after refusal: %+v", res.RateLimit)
+	}
+	// The other side's grant still has executions.
+	if res := decide(t, p, snap, answer(decision.ChoiceSell, 0.9)); res.Kind != decision.KindSwap {
+		t.Fatalf("sell grant blocked by the buy grant's limit: %s", res.Reason)
+	}
+
+	// Gate: every configured grant is out of executions, so the provider is not asked.
+	snap.Grants = []market.Grant{
+		{Side: "buy", ID: big.NewInt(1), RateLimit: &limited},
+		{Side: "sell", ID: big.NewInt(2), RateLimit: &limited},
+	}
+	gres, ok := p.Gate(now, snap, nil)
+	if ok {
+		t.Fatal("gate passed with every grant rate limited")
+	}
+	wantHold(t, gres, "rate-limit: buy grant 1: 0 executions left, "+wantReason)
+	if !strings.Contains(gres.Reason, "sell grant 2") {
+		t.Fatalf("gate reason omits the sell grant: %s", gres.Reason)
+	}
+	if _, _, err := decision.RoundTrip(gres.Decision, now); err != nil {
+		t.Fatalf("gate hold fails round trip: %v", err)
+	}
+	// One grant with executions left keeps the gate open.
+	snap.Grants[1].RateLimit = &vault.RateLimit{Remaining: 2, WindowResetsAt: resetsAt.Unix()}
+	if _, ok := p.Gate(now, snap, nil); !ok {
+		t.Fatal("gate held while the sell grant has executions left")
+	}
+}
+
+func hasCheck(res Result, name string, ok bool) bool {
+	for _, c := range res.Checks {
+		if c.Name == name && c.OK == ok {
+			return true
+		}
+	}
+	return false
 }

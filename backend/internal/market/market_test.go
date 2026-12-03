@@ -36,15 +36,19 @@ type tokenTuple struct {
 }
 
 type grantTuple struct {
-	Operator          common.Address
-	Adapter           common.Address
-	TokenIn           common.Address
-	TokenOut          common.Address
-	MaxAmountPerTrade *big.Int
-	TotalBudget       *big.Int
-	Spent             *big.Int
-	Expiry            uint64
-	Revoked           bool
+	Operator               common.Address
+	Adapter                common.Address
+	TokenIn                common.Address
+	TokenOut               common.Address
+	MaxAmountPerTrade      *big.Int
+	TotalBudget            *big.Int
+	Spent                  *big.Int
+	Expiry                 uint64
+	Revoked                bool
+	MaxExecutionsPerWindow uint32
+	WindowSeconds          uint32
+	WindowStart            uint64
+	ExecutionsInWindow     uint32
 }
 
 func feed(c *testutil.Chain, addr common.Address, answer int64, startedAt, updatedAt int64) {
@@ -67,7 +71,13 @@ func TestSnapshot(t *testing.T) {
 		return getToken.Outputs.Pack(cfg[args[0].(common.Address)])
 	})
 	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{Operator: operator, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
-		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: big.NewInt(50e6), Expiry: blockTime + 86400})
+		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: big.NewInt(50e6), Expiry: blockTime + 86400,
+		MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600, WindowStart: blockTime - 600, ExecutionsInWindow: 1})
+	resetsAt := int64(blockTime - 600 + 6*3600)
+	remaining := int64(3)
+	c.Handle(vaultAddr, vault.ABI, "executionsRemaining", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return vault.ABI.Methods["executionsRemaining"].Outputs.Pack(big.NewInt(remaining), big.NewInt(resetsAt))
+	})
 	c.Return(vaultAddr, vault.ABI, "isAdapterEnabled", true)
 	feed(c, usdcFeed, 99_990_000, blockTime-100, blockTime-100)
 	feed(c, nvdaFeed, 180_12000000, blockTime-7200, blockTime-7200) // older than the 1h limit
@@ -97,5 +107,44 @@ func TestSnapshot(t *testing.T) {
 	b, _ := json.Marshal(v)
 	if strings.Contains(string(b), "0x") {
 		t.Fatalf("provider view leaks addresses: %s", b)
+	}
+
+	// The snapshot carries the vault's executionsRemaining reading, which the audit log records.
+	g := s.Grants[0]
+	if g.RateLimit == nil || g.RateLimit.Remaining != 3 || g.RateLimit.WindowResetsAt != resetsAt || g.RateLimited() {
+		t.Fatalf("rate limit %+v", g.RateLimit)
+	}
+	sj, _ := json.Marshal(s)
+	if !strings.Contains(string(sj), `"rateLimit":{"remaining":3,"windowResetsAt":`) {
+		t.Fatalf("snapshot JSON lacks the rate limit: %s", sj)
+	}
+
+	// With no executions left the grant is rate limited and the provider is told it cannot buy.
+	remaining = 0
+	if s, err = NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr, StockToken: nvdac,
+		StockSymbol: "NVDAc", QuoteToken: usdc, QuoteSymbol: "USDC", BuyGrant: big.NewInt(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Grants[0].RateLimited() || s.ProviderView(true).CanBuy {
+		t.Fatalf("rate-limited grant still usable: %+v", s.Grants[0].RateLimit)
+	}
+}
+
+func TestSnapshotSkipsRateLimitForMissingGrant(t *testing.T) {
+	c := testutil.New(blockTime)
+	for _, tok := range []common.Address{usdc, nvdac} {
+		c.Return(tok, ERC20, "decimals", uint8(6))
+		c.Return(tok, ERC20, "balanceOf", big.NewInt(0))
+	}
+	c.Return(vaultAddr, vault.ABI, "getToken", tokenTuple{})
+	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{MaxAmountPerTrade: new(big.Int), TotalBudget: new(big.Int), Spent: new(big.Int)})
+	// No executionsRemaining handler: the vault reverts UnknownGrant for a grant that was never created.
+	s, err := NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr, StockToken: nvdac,
+		QuoteToken: usdc, BuyGrant: big.NewInt(7)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Grants[0].RateLimit != nil || s.Grants[0].RateLimited() {
+		t.Fatalf("missing grant has a rate limit: %+v", s.Grants[0])
 	}
 }

@@ -88,7 +88,12 @@ type Grant struct {
 	Remaining      *big.Int    `json:"remaining"`
 	Expired        bool        `json:"expired"`
 	AdapterEnabled bool        `json:"adapterEnabled"`
+	// RateLimit is the vault's executionsRemaining reading. It is nil for a grant that was never created.
+	RateLimit *vault.RateLimit `json:"rateLimit,omitempty"`
 }
+
+// RateLimited reports whether the vault allows no more executions under the grant in the current window.
+func (g Grant) RateLimited() bool { return g.RateLimit != nil && g.RateLimit.Remaining == 0 }
 
 // Sequencer is the L2 sequencer uptime state.
 type Sequencer struct {
@@ -198,6 +203,11 @@ func (r *Reader) Read(ctx context.Context, req Request) (Snapshot, error) {
 			if gs.AdapterEnabled, err = vc.IsAdapterEnabled(ctx, g.Adapter); err != nil {
 				return Snapshot{}, fmt.Errorf("read adapter: %w", err)
 			}
+			rl, err := vc.ExecutionsRemaining(ctx, side.id)
+			if err != nil {
+				return Snapshot{}, fmt.Errorf("read %s grant rate limit: %w", side.name, err)
+			}
+			gs.RateLimit = &rl
 		}
 		s.Grants = append(s.Grants, gs)
 	}
@@ -309,10 +319,16 @@ func (s Snapshot) ProviderView(marketOpen bool) View {
 		v.QuotePriceUSD = units.Format(p.Answer, p.Decimals)
 	}
 	if g, ok := s.GrantBySide("buy"); ok {
-		v.CanBuy = g.Grant.Exists() && !g.Grant.Revoked && !g.Expired && g.Remaining.Sign() > 0 && s.Quote.VaultBalance.Sign() > 0
+		v.CanBuy = g.Usable() && s.Quote.VaultBalance.Sign() > 0
 	}
 	if g, ok := s.GrantBySide("sell"); ok {
-		v.CanSell = g.Grant.Exists() && !g.Grant.Revoked && !g.Expired && g.Remaining.Sign() > 0 && s.Stock.VaultBalance.Sign() > 0
+		v.CanSell = g.Usable() && s.Stock.VaultBalance.Sign() > 0
 	}
 	return v
+}
+
+// Usable reports whether the grant exists, is live, has budget left, and is not rate limited in this snapshot.
+func (g Grant) Usable() bool {
+	return g.Grant.Exists() && !g.Grant.Revoked && !g.Expired && g.Remaining != nil && g.Remaining.Sign() > 0 &&
+		!g.RateLimited()
 }

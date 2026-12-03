@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -50,6 +51,11 @@ type Grant struct {
 	Spent             *big.Int
 	Expiry            uint64
 	Revoked           bool
+	// Rate limit: at most MaxExecutionsPerWindow successful executions per WindowSeconds fixed window.
+	MaxExecutionsPerWindow uint32
+	WindowSeconds          uint32
+	WindowStart            uint64
+	ExecutionsInWindow     uint32
 }
 
 // Exists reports whether the grant was created.
@@ -145,6 +151,27 @@ func (c *Client) PriceFloor(ctx context.Context, id, amountIn *big.Int) (bool, *
 	return vals[0].(bool), vals[1].(*big.Int), nil
 }
 
+// RateLimit is the grant's execution allowance as FrogVault.executionsRemaining reports it.
+type RateLimit struct {
+	// Remaining is how many more executions the operator can make now.
+	Remaining uint64 `json:"remaining"`
+	// WindowResetsAt is the unix time when the current window ends, or 0 when no window is open.
+	WindowResetsAt int64 `json:"windowResetsAt"`
+}
+
+// ExecutionsRemaining reads how many executions the grant still allows in the current window and when it resets.
+func (c *Client) ExecutionsRemaining(ctx context.Context, id *big.Int) (RateLimit, error) {
+	vals, err := c.call(ctx, "executionsRemaining", id)
+	if err != nil {
+		return RateLimit{}, err
+	}
+	remaining, resetsAt := vals[0].(*big.Int), vals[1].(*big.Int)
+	if !remaining.IsUint64() || !resetsAt.IsInt64() {
+		return RateLimit{}, errors.New("executionsRemaining: value out of range")
+	}
+	return RateLimit{Remaining: remaining.Uint64(), WindowResetsAt: resetsAt.Int64()}, nil
+}
+
 // IsRouteAllowed reports whether the grant allows a route hash.
 func (c *Client) IsRouteAllowed(ctx context.Context, id *big.Int, routeHash common.Hash) (bool, error) {
 	vals, err := c.call(ctx, "isRouteAllowed", id, routeHash)
@@ -223,11 +250,28 @@ func formatArg(v any) string {
 // RevertError carries decoded revert data from a failed call.
 type RevertError struct {
 	Reason string
-	Err    error
+	// Name is the custom error name, empty for Error(string) and unknown reverts.
+	Name string
+	// Args are the decoded custom error arguments.
+	Args []any
+	Err  error
 }
 
 func (e *RevertError) Error() string { return "reverted: " + e.Reason }
 func (e *RevertError) Unwrap() error { return e.Err }
+
+// RateLimitedUntil returns the window reset time of a RateLimited(windowResetsAt) revert in err's chain.
+func RateLimitedUntil(err error) (int64, bool) {
+	var re *RevertError
+	if !errors.As(err, &re) || re.Name != "RateLimited" || len(re.Args) != 1 {
+		return 0, false
+	}
+	at, ok := re.Args[0].(*big.Int)
+	if !ok || !at.IsInt64() {
+		return 0, false
+	}
+	return at.Int64(), true
+}
 
 type dataError interface {
 	ErrorData() interface{}
@@ -247,16 +291,24 @@ func WrapRevert(err error) error {
 	if decErr != nil {
 		return err
 	}
-	return &RevertError{Reason: DecodeRevert(data), Err: err}
+	name, args, reason := decodeRevert(data)
+	return &RevertError{Reason: reason, Name: name, Args: args, Err: err}
 }
 
 // DecodeRevert renders revert data as "ErrorName(args)" using the vault ABI, or as the Error(string) reason.
+// RateLimited also names the window reset time in UTC.
 func DecodeRevert(data []byte) string {
+	_, _, reason := decodeRevert(data)
+	return reason
+}
+
+// decodeRevert returns the custom error name and arguments (empty for other reverts) and the rendered reason.
+func decodeRevert(data []byte) (string, []any, string) {
 	if len(data) < 4 {
-		return "empty revert data"
+		return "", nil, "empty revert data"
 	}
 	if reason, err := abi.UnpackRevert(data); err == nil {
-		return reason
+		return "", nil, reason
 	}
 	var sel [4]byte
 	copy(sel[:], data[:4])
@@ -264,14 +316,21 @@ func DecodeRevert(data []byte) string {
 		if bytes.Equal(e.ID[:4], sel[:]) {
 			vals, err := e.Inputs.Unpack(data[4:])
 			if err != nil || len(vals) == 0 {
-				return name
+				return name, nil, name
 			}
 			parts := make([]string, len(vals))
 			for i, v := range vals {
 				parts[i] = formatArg(v)
 			}
-			return name + "(" + strings.Join(parts, ",") + ")"
+			reason := name + "(" + strings.Join(parts, ",") + ")"
+			if at, ok := vals[0].(*big.Int); ok && name == "RateLimited" && at.IsInt64() {
+				reason += ": grant execution limit reached; window resets at " + FormatTime(at.Int64())
+			}
+			return name, vals, reason
 		}
 	}
-	return "unknown error 0x" + hex.EncodeToString(sel[:])
+	return "", nil, "unknown error 0x" + hex.EncodeToString(sel[:])
 }
+
+// FormatTime renders a unix time as RFC 3339 in UTC.
+func FormatTime(unix int64) string { return time.Unix(unix, 0).UTC().Format(time.RFC3339) }

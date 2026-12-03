@@ -124,6 +124,10 @@ type Result struct {
 	Executed   []vault.Executed `json:"executed,omitempty"`
 	Error      string           `json:"error,omitempty"`
 	SubmitTime time.Time        `json:"-"`
+
+	// RateLimitedUntil is the window reset time when the vault refused the swap with RateLimited, for example because
+	// another instance used the grant's last execution after the policy read.
+	RateLimitedUntil int64 `json:"rateLimitedUntil,omitempty"`
 }
 
 // Options configures an Executor.
@@ -188,8 +192,8 @@ func (e *Executor) Run(ctx context.Context, d decision.Decision) Result {
 	}
 	msg := ethereum.CallMsg{From: e.o.From, To: &e.o.Vault, Data: data}
 
-	sim := e.simulate(ctx, msg, d)
-	res := Result{Simulation: &sim}
+	sim, rateLimitedUntil := e.simulate(ctx, msg, d)
+	res := Result{Simulation: &sim, RateLimitedUntil: rateLimitedUntil}
 	if !sim.OK {
 		res.Status = StatusSimulationFailed
 		return res
@@ -219,30 +223,41 @@ func (e *Executor) precheck(d decision.Decision, now time.Time) error {
 	return nil
 }
 
-func (e *Executor) simulate(ctx context.Context, msg ethereum.CallMsg, d decision.Decision) Simulation {
+// simulate runs execute with eth_call. It also returns the window reset time when the vault reverted with RateLimited.
+func (e *Executor) simulate(ctx context.Context, msg ethereum.CallMsg, d decision.Decision) (Simulation, int64) {
 	sim := Simulation{From: e.o.From.Hex()}
 	out, err := e.chain.CallContract(ctx, msg, nil)
 	if err != nil {
-		sim.Error = bounded(vault.WrapRevert(err).Error())
-		return sim
+		err = vault.WrapRevert(err)
+		sim.Error = bounded(err.Error())
+		if at, ok := vault.RateLimitedUntil(err); ok {
+			// Lead with the readable cause so it survives truncation.
+			sim.Error = bounded("grant rate limited until " + vault.FormatTime(at) + ": " + err.Error())
+			return sim, at
+		}
+		return sim, 0
 	}
 	amountOut, err := vault.UnpackExecute(out)
 	if err != nil {
 		sim.Error = "decode simulation result: " + err.Error()
-		return sim
+		return sim, 0
 	}
 	sim.AmountOut = amountOut
 	if amountOut.Cmp(d.MinAmountOut) < 0 {
 		sim.Error = "simulated output below minAmountOut"
-		return sim
+		return sim, 0
 	}
 	sim.OK = true
-	return sim
+	return sim, 0
 }
 
 func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result) Result {
 	fail := func(err error) Result {
-		res.Status, res.Error = StatusSubmitFailed, bounded(vault.WrapRevert(err).Error())
+		err = vault.WrapRevert(err)
+		res.Status, res.Error = StatusSubmitFailed, bounded(err.Error())
+		if at, ok := vault.RateLimitedUntil(err); ok {
+			res.RateLimitedUntil = at
+		}
 		return res
 	}
 	gas, err := e.chain.EstimateGas(ctx, msg)

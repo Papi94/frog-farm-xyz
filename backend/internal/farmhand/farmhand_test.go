@@ -48,15 +48,19 @@ var (
 )
 
 type grantTuple struct {
-	Operator          common.Address
-	Adapter           common.Address
-	TokenIn           common.Address
-	TokenOut          common.Address
-	MaxAmountPerTrade *big.Int
-	TotalBudget       *big.Int
-	Spent             *big.Int
-	Expiry            uint64
-	Revoked           bool
+	Operator               common.Address
+	Adapter                common.Address
+	TokenIn                common.Address
+	TokenOut               common.Address
+	MaxAmountPerTrade      *big.Int
+	TotalBudget            *big.Int
+	Spent                  *big.Int
+	Expiry                 uint64
+	Revoked                bool
+	MaxExecutionsPerWindow uint32
+	WindowSeconds          uint32
+	WindowStart            uint64
+	ExecutionsInWindow     uint32
 }
 
 type tokenTuple struct {
@@ -86,6 +90,17 @@ type harness struct {
 	chain   *testutil.Chain
 	key     *ecdsa.PrivateKey
 	logPath string
+	// limit is what the vault's executionsRemaining returns.
+	limit vault.RateLimit
+}
+
+// withSnapshotLimit makes the snapshot report rl for the buy grant.
+func (h *harness) withSnapshotLimit(rl vault.RateLimit) {
+	snap := h.fh.Snapshots.(fixedSnapshot).s
+	g := snap.Grants[0]
+	g.RateLimit = &rl
+	snap.Grants = []market.Grant{g}
+	h.fh.Snapshots = fixedSnapshot{snap}
 }
 
 func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, error)) *harness {
@@ -104,7 +119,8 @@ func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, e
 
 	c := testutil.New(uint64(now.Unix()))
 	c.Return(vaultAddr, vault.ABI, "getGrant", grantTuple{Operator: op, Adapter: adapter, TokenIn: usdc, TokenOut: nvdac,
-		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: new(big.Int), Expiry: uint64(now.Unix() + 86400)})
+		MaxAmountPerTrade: big.NewInt(100e6), TotalBudget: big.NewInt(300e6), Spent: new(big.Int), Expiry: uint64(now.Unix() + 86400),
+		MaxExecutionsPerWindow: 4, WindowSeconds: 6 * 3600})
 	cfgs := map[common.Address]tokenTuple{
 		usdc:  {Allowed: true, Feed: usdcFeed, MaxSpreadBps: 100, MaxStaleness: 90000},
 		nvdac: {Allowed: true, Feed: nvdaFeed, MaxSpreadBps: 100, MaxStaleness: 90000},
@@ -113,6 +129,11 @@ func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, e
 		return vault.ABI.Methods["getToken"].Outputs.Pack(cfgs[args[0].(common.Address)])
 	})
 	c.Return(vaultAddr, vault.ABI, "isAdapterEnabled", true)
+	h := &harness{limit: vault.RateLimit{Remaining: 4}}
+	c.Handle(vaultAddr, vault.ABI, "executionsRemaining", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return vault.ABI.Methods["executionsRemaining"].Outputs.Pack(new(big.Int).SetUint64(h.limit.Remaining),
+			big.NewInt(h.limit.WindowResetsAt))
+	})
 	c.Return(vaultAddr, vault.ABI, "isRouteAllowed", true)
 	c.Return(vaultAddr, vault.ABI, "priceFloor", true, big.NewInt(13_000_000))
 	c.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) { return simulate() })
@@ -159,16 +180,16 @@ func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, e
 		Sequencer: &market.Sequencer{Up: true, Ready: true},
 	}
 	b, _ := vc.GetGrant(context.Background(), big.NewInt(1))
-	snap.Grants = []market.Grant{{Side: "buy", ID: big.NewInt(1), Grant: b, Remaining: b.Remaining(), AdapterEnabled: true}}
+	snap.Grants = []market.Grant{{Side: "buy", ID: big.NewInt(1), Grant: b, Remaining: b.Remaining(), AdapterEnabled: true,
+		RateLimit: &vault.RateLimit{Remaining: 4}}}
 
-	return &harness{
-		fh: &Farmhand{
-			Params: prm, Snapshots: fixedSnapshot{snap}, Provider: prov, ProviderTimeout: time.Second,
-			Policy: pol, Executor: ex, Audit: log, Redactor: red, MarketOpen: open, Operator: op.Hex(),
-			Now: func() time.Time { return now },
-		},
-		chain: c, key: k, logPath: logPath,
+	h.fh = &Farmhand{
+		Params: prm, Snapshots: fixedSnapshot{snap}, Provider: prov, ProviderTimeout: time.Second,
+		Policy: pol, Executor: ex, Audit: log, Redactor: red, MarketOpen: open, Operator: op.Hex(),
+		Now: func() time.Time { return now },
 	}
+	h.chain, h.key, h.logPath = c, k, logPath
+	return h
 }
 
 func okSim() ([]byte, error) {
@@ -335,5 +356,74 @@ func TestTickSignedButSendFailedCountsTowardCooldown(t *testing.T) {
 	rec, _ = h.fh.Tick(context.Background())
 	if rec.Policy.Kind != decision.KindHold || len(h.chain.Sent) != 1 {
 		t.Fatalf("cooldown not enforced after a failed send: %+v", rec.Policy)
+	}
+}
+
+// With no executions left on the grant, the tick holds before asking the provider. The hold names the reset time
+// and the audit record carries the vault's executionsRemaining reading.
+func TestTickHoldsOnRateLimit(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), okSim)
+	resetsAt := now.Add(90 * time.Minute)
+	h.limit = vault.RateLimit{Remaining: 0, WindowResetsAt: resetsAt.Unix()}
+	h.withSnapshotLimit(h.limit)
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock := h.fh.Provider.(*provider.Mock)
+	if rec.Policy == nil || rec.Policy.Kind != decision.KindHold || rec.Execution != nil || mock.Calls != 0 ||
+		len(h.chain.Sent) != 0 {
+		t.Fatalf("rate limit not enforced: %+v calls=%d", rec.Policy, mock.Calls)
+	}
+	want := "rate-limit: buy grant 1: 0 executions left, window resets at " + resetsAt.UTC().Format(time.RFC3339) +
+		" (in 1h30m0s)"
+	if rec.Policy.Reason != want {
+		t.Fatalf("reason %q, want %q", rec.Policy.Reason, want)
+	}
+	text, recs := readLog(t, h.logPath)
+	g := recs[0].Snapshot.Grants[0]
+	if g.RateLimit == nil || g.RateLimit.Remaining != 0 || g.RateLimit.WindowResetsAt != resetsAt.Unix() {
+		t.Fatalf("audit snapshot lacks the rate limit: %s", text)
+	}
+	d, err := decision.Decode(recs[0].Decision, now)
+	if err != nil || d.Kind != decision.KindHold || d.Reason != want {
+		t.Fatalf("audited hold %v %+v", err, d)
+	}
+
+	// With an execution left the tick trades, and the audit record shows how many remained before it.
+	h.limit = vault.RateLimit{Remaining: 1, WindowResetsAt: resetsAt.Unix()}
+	h.withSnapshotLimit(h.limit)
+	rec, err = h.fh.Tick(context.Background())
+	if err != nil || rec.Execution == nil || rec.Execution.Status != exec.StatusConfirmed {
+		t.Fatalf("allowed tick: %v %+v", err, rec.Execution)
+	}
+	_, recs = readLog(t, h.logPath)
+	if rl := recs[1].Policy.RateLimit; rl == nil || rl.Remaining != 1 {
+		t.Fatalf("audit policy lacks executions remaining: %+v", recs[1].Policy)
+	}
+}
+
+// When another instance uses the last execution between the policy read and the simulation, the vault reverts with
+// RateLimited. The tick records a readable reason with the reset time and does not count a trade.
+func TestTickRateLimitedSimulationIsReadable(t *testing.T) {
+	resetsAt := now.Add(3 * time.Hour).Unix()
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), func() ([]byte, error) {
+		return nil, testutil.Revert(vault.ABI, "RateLimited", big.NewInt(resetsAt))
+	})
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Execution == nil || rec.Execution.Status != exec.StatusSimulationFailed || rec.Execution.Signed ||
+		len(h.chain.Sent) != 0 || len(h.fh.Trades) != 0 {
+		t.Fatalf("execution %+v", rec.Execution)
+	}
+	want := "grant rate limited until " + time.Unix(resetsAt, 0).UTC().Format(time.RFC3339)
+	if !strings.HasPrefix(rec.Execution.Simulation.Error, want) || rec.Execution.RateLimitedUntil != resetsAt {
+		t.Fatalf("simulation error %q until %d", rec.Execution.Simulation.Error, rec.Execution.RateLimitedUntil)
+	}
+	text, _ := readLog(t, h.logPath)
+	if !strings.Contains(text, want) || !strings.Contains(text, `"rateLimitedUntil":`) {
+		t.Fatalf("audit log lacks the rate-limit reason: %s", text)
 	}
 }
