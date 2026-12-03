@@ -7,7 +7,8 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | File | Dimensions | Use |
 | --- | --- | --- |
 | `hero-farm.webp` | 1536 × 1024 · 421,426 B | Landing-page farm illustration, with the center Farmhand's hat corrected |
-| `home-panorama.webp` | 1800 × 667 · 216,726 B | Desktop home banner with the fence running across the full width |
+| `home-panorama.webp` | 1800 × 667 · 196,436 B | Desktop home banner with the original owner's proportions and a full-width fence |
+| `crew-field-edge.webp` | 1200 × 73 · 37,638 B · alpha | Low planted border joining the crew to the lower landing sections |
 | `farm-map.webp` | 1536 × 1024 | Farm scene with four interactive HTML plots aligned to its growing beds |
 | `farmhand-bluechip.webp` | 640 × 640 | Blue Chip (Stock Trader on Base): passport and catalogue portrait |
 | `farmhand-bluechip-128.webp` | 128 × 128 | Blue Chip avatar on field cards, the header logo and small frames |
@@ -75,6 +76,8 @@ The built-in ImageGen tool mocked up the whole home screen from a browser screen
 
 - **`home-panorama.webp`:** Recompose the original farm in a wide panorama. Preserve the foreground owner's folded arms above two coherent fence rails, the two Farmhands and their single hats, crop rows, barn and silo. Run the fence across the whole lower edge. Fade the landscape into cream paper across the left third for HTML copy. Keep flat dark ink and retro stippling.
 - **`custom-agent-farmhand.webp`:** A waist-up classic Pepe farm mechanic with heavy eyelids, broad reddish-brown lips, one cream canvas cap, a rust-red bandana and faded denim overalls. He holds a small spanner and a potted sprout. Frame the silhouette on genuine alpha. Use flat ink and restrained stippling. Both assets exclude text, logos, UI and watermarks.
+- **Panorama revision:** Keep the wide background and fence intact. Match the original owner's wider head, relaxed eyes, curved lips, single straw hat and folded-arm pose. Save the full-size revision as `home-panorama-v2.png`.
+- **Field edge:** A low panoramic fringe of grass, clover and seedlings in muted olive ink with a shared root edge. Use sparse tufts and genuine alpha. Keep it text-free. The WebP crops the transparent margins of `crew-field-edge.png`.
 
 ## Replacing or extending artwork
 

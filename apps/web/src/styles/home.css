@@ -29,10 +29,12 @@
 .home-network label:hover input:not(:checked) + span { border-color: #859675; }
 .home-network input:focus-visible + span { outline: 3px solid #4476b5; outline-offset: 2px; }
 
-/* One frame connects the illustrated fence, ownership strip and crew. */
-.home-banner {
+/* The same frame runs from the illustrated fence down to the network notes. */
+.home-scene {
   --home-gutter: clamp(20px, 3.2vw, 48px);
-  margin: 16px clamp(14px, 2vw, 30px) 30px;
+  width: calc(100% - 2 * clamp(14px, 2vw, 30px));
+  max-width: 1380px;
+  margin: 16px auto 30px;
   border: 3px solid var(--ink);
   border-radius: 26px;
   background: #f6edda;
@@ -58,6 +60,7 @@
 .hero-copy .actions { margin-top: 20px; gap: 16px; }
 .hero-copy .btn { min-height: 48px; }
 .hero-copy .btn .icon { width: 17px; height: 17px; }
+.home-crew-jump .icon { width: 15px; height: 15px; transform: rotate(90deg); }
 .hero-art { display: block; min-width: 0; }
 .hero-art img {
   width: 100%;
@@ -92,20 +95,21 @@
   grid-template-columns: minmax(0, .88fr) minmax(0, 3.25fr);
   align-items: center;
   gap: 14px 22px;
-  padding: 18px var(--home-gutter) 22px;
+  padding: 18px var(--home-gutter) 34px;
   border-top: 2px solid #7c8e65;
-  border-radius: 0 0 23px 23px;
+  background: url("/art/crew-field-edge.webp") center bottom / auto 33px repeat-x;
 }
 .home-crew h2 { font-size: clamp(1.55rem, 2.55vw, 2.55rem); margin: 0; max-width: 12ch; }
 .home-crew-list {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 6px;
   list-style: none;
   padding: 0;
   margin: 0;
 }
 .home-crew-list > li { margin: 0; }
+.home-crew-list > li + li { border-left: 1px solid #c4c19f; padding-left: 6px; }
 .home-crew-link {
   display: grid;
   grid-template-columns: clamp(52px, 6.3vw, 90px) minmax(0, 1fr) auto;
@@ -113,13 +117,12 @@
   height: 100%;
   gap: 10px;
   padding: 7px 12px 7px 8px;
-  border: 1px solid #82916d;
-  border-radius: 10px;
-  background: #fbf4e2;
+  border: 1px solid transparent;
+  border-radius: 7px;
   line-height: 1.25;
   transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
-.home-crew-link:is(:hover, :focus-visible) { background: #fff8e4; border-color: var(--ink); box-shadow: 0 3px 0 #a9b592; }
+.home-crew-link:is(:hover, :focus-visible) { background: #fff8e4; border-color: #82916d; }
 .home-crew-link strong { display: block; font: 700 clamp(.95rem, 1.45vw, 1.32rem) / 1.1 var(--display); }
 .home-crew-link small { display: block; margin-top: 6px; font-size: .79rem; color: #4b6047; }
 .home-crew-portrait {
@@ -131,6 +134,43 @@
 }
 .home-crew-link:is(:hover, :focus-visible) .home-crew-portrait { transform: translateY(-3px) rotate(-2deg); }
 .home-crew-arrow { width: 17px; height: 17px; }
+
+.home-how, .home-preview { background: #e8edda; }
+.home-how { padding: 30px var(--home-gutter) 34px; }
+.home-how h2, .home-preview h2 { font-size: clamp(1.8rem, 3.3vw, 3rem); margin-bottom: 16px; }
+.home-how .how-grid { gap: 18px 28px; margin-top: 18px; }
+.home-how .how-step { border: 0; padding: 0; min-width: 0; }
+.home-step-icon {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  margin-bottom: 10px;
+  border: 1px solid #a6b28d;
+  border-radius: 50%;
+  background: #f5f0db;
+  color: #47643e;
+}
+.home-preview {
+  display: grid;
+  grid-template-columns: minmax(0, .67fr) minmax(0, 1.33fr);
+  align-items: center;
+  border-top: 1px solid #b2be9c;
+}
+.home-preview-copy { padding: 24px var(--home-gutter); }
+.home-preview-copy p { max-width: 33ch; color: #465b41; }
+.home-preview-copy .icon { width: 15px; height: 15px; }
+.home-preview-art { position: relative; }
+.home-preview-art img { width: 100%; height: auto; aspect-ratio: 3 / 2; }
+.home-map-link { position: absolute; inset: auto auto 14px 14px; }
+.home-scene .chain-strip {
+  margin: 0;
+  border: 0;
+  border-top: 2px solid #5a7455;
+  border-radius: 0 0 23px 23px;
+}
+.home-scene .chain-strip > div { background: #f3eed9; padding-inline: var(--home-gutter); }
+.home-scene .chain-icon { flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) {
   .home-crew-link:is(:hover, :focus-visible) .home-crew-portrait { transform: none; }
 }
@@ -158,7 +198,7 @@
   .hero-copy p { max-width: 42ch; }
 }
 @media (max-width: 620px) {
-  .home-banner { border-width: 2px; border-radius: 17px; margin-top: 12px; }
+  .home-scene { border-width: 2px; border-radius: 17px; margin-top: 12px; }
   .landing-hero { padding: 20px 16px 0; }
   .hero-art { margin-inline: -16px; }
   .hero-art img { border-inline: 0; border-bottom: 0; border-radius: 0; }
@@ -169,9 +209,13 @@
   .hero-copy .text-link { font-size: .85rem; }
   .ownership-strip, .home-crew-list { grid-template-columns: 1fr; }
   .ownership-strip > div + div { border-left: 0; padding-left: 0; }
-  .home-crew { gap: 10px; border-radius: 0 0 15px 15px; }
+  .home-crew { gap: 10px; background-size: auto 25px; padding-bottom: 26px; }
+  .home-crew-list > li + li { border-left: 0; border-top: 1px solid #c4c19f; padding-left: 0; padding-top: 6px; }
   .home-crew-link { grid-template-columns: 71px minmax(0, 1fr) auto; }
   .home-crew-portrait { height: 68px; }
+  .home-preview { grid-template-columns: 1fr; }
+  .home-map-link { min-height: 42px; }
+  .home-scene .chain-strip { border-radius: 0 0 15px 15px; }
 }
 @media (max-width: 360px) {
   .home-header { padding-inline: 12px; column-gap: 8px; }

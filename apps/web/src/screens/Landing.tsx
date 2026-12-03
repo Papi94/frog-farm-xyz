@@ -4,7 +4,7 @@ import { Brand } from "@/components/Brand";
 import { HomeNetworkSwitch } from "@/components/HomeNetworkSwitch";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { Avatar, Status, TokenPair } from "@/components/ui";
+import { Status } from "@/components/ui";
 import { features } from "@/config/features";
 
 /** Public landing page: the prototype's hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
@@ -26,7 +26,7 @@ export function Landing() {
           </Link>
         </nav>
       </header>
-      <main id="main" className="landing-main" tabIndex={-1}>
+      <main id="main" className="landing-main home-scene" tabIndex={-1}>
         <section className="home-banner" aria-labelledby="home-title">
           <div className="landing-hero">
             <div className="hero-copy">
@@ -40,7 +40,7 @@ export function Landing() {
                 <Link className="btn btn-primary" href={features.demoMode ? "/farm" : "/connect"}>
                   Enter the farm <Icon name="arrow" />
                 </Link>
-                <a className="text-link" href="#crew">Meet the crew</a>
+                <a className="text-link home-crew-jump" href="#crew">Meet the crew <Icon name="arrow" /></a>
               </div>
             </div>
             <picture className="hero-art">
@@ -100,63 +100,43 @@ export function Landing() {
             </section>
           </div>
         </section>
-        <section className="landing-section how-section" id="how-it-works">
-          <div className="section-heading">
-            <div>
-              <h2>How it works</h2>
-            </div>
-          </div>
+        <section className="home-how" id="how-it-works">
+          <h2>How it works</h2>
           <div className="how-grid">
             <article className="how-step">
-              <Icon name="wallet" />
+              <span className="home-step-icon"><Icon name="wallet" /></span>
               <h3>Create a vault</h3>
               <p>You control withdrawals, adapters, the token whitelist and permissions.</p>
             </article>
             <article className="how-step">
-              <Icon name="seed" />
+              <span className="home-step-icon"><Icon name="seed" /></span>
               <h3>Choose a Farmhand</h3>
               <p>Pick a strategy and tell it how to trade. Permissions are set separately.</p>
             </article>
             <article className="how-step">
-              <Icon name="shield" />
+              <span className="home-step-icon"><Icon name="shield" /></span>
               <h3>Grant permissions</h3>
               <p>Whitelist tokens with Chainlink bounds, then grant an exact route, spend caps, a rate limit and an expiry.</p>
             </article>
             <article className="how-step">
-              <Icon name="book" />
+              <span className="home-step-icon"><Icon name="book" /></span>
               <h3>Review activity</h3>
               <p>See swaps, grants, rate-limit changes, revocations and owner calls on-chain.</p>
             </article>
           </div>
         </section>
-        <section className="landing-section farm-preview-section">
-          <div className="farm-preview-art">
-            {/* eslint-disable-next-line @next/next/no-img-element -- map art */}
-            <img src={art.farmMap.src} alt={art.farmMap.alt} loading="lazy" />
-            <div className="preview-field-label">
-              <Avatar size="sm" />
-              <div>
-                <strong>Your field</strong>
-                <small>Your vault · your Farmhand · your limits</small>
-              </div>
-              <Status label="Active" kind="success" />
-            </div>
+        <section className="home-preview" aria-labelledby="home-map-title">
+          <div className="home-preview-copy">
+            <h2 id="home-map-title">Farm map</h2>
+            <p>See balances, assigned Farmhands and the trades left in each grant’s current window.</p>
+            <Link className="text-link" href="/activity">Read the journal <Icon name="arrow" /></Link>
           </div>
-          <div className="farm-preview-copy">
-            <h2>Farm map</h2>
-            <p>See your balances, assigned Farmhands and the trades left in each grant’s current window.</p>
-            <p>
-              <TokenPair from="USDC" to="NVDAc" size="sm" />
-            </p>
-            <p>Revoking permission stops every later execution. Your funds remain in the vault you own.</p>
-            <div className="actions">
-              <Link className="btn btn-primary" href="/farm">
-                {features.demoMode ? "Explore the demo farm" : "Open your farm"}
-              </Link>
-              <Link className="text-link" href="/activity">
-                Read the journal
-              </Link>
-            </div>
+          <div className="home-preview-art">
+            {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised farm map artwork */}
+            <img src={art.farmMap.src} alt={art.farmMap.alt} width={art.farmMap.width} height={art.farmMap.height} loading="lazy" decoding="async" />
+            <Link className="btn btn-wheat home-map-link" href="/farm">
+              {features.demoMode ? "Open demo farm map" : "Open your farm map"} <Icon name="arrow" />
+            </Link>
           </div>
         </section>
         <section className="chain-strip" aria-label="Chain availability">
