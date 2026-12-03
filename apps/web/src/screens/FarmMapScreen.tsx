@@ -73,7 +73,7 @@ export function FarmMapScreen() {
             <dd>{permitted}</dd>
           </div>
         </dl>
-        <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>
+        {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
       </div>
       {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
       {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
@@ -103,7 +103,7 @@ export function FarmMapScreen() {
             <EmptyState
               title="Your first field starts here."
               description="A vault holds your funds. You choose which Farmhand can request which actions."
-              actions={<Link className="btn btn-primary" href="/deploy">Create a vault</Link>}
+              actions={<Link className="btn btn-primary" href="/deploy">Create your field</Link>}
             />
           ) : view === "list" ? (
             <div className="ws-board-list">

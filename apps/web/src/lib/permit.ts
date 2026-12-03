@@ -111,7 +111,7 @@ export function grantPermitProtection(grant: GrantView, state: VaultState): Perm
   return permitProtection(setting(grant.tokenIn), setting(grant.tokenOut));
 }
 
-export function storedPermitSentence(name: string, grant: GrantView, state: VaultState, config: ChainConfig): string {
+export function storedPermitSentence(name: string, grant: PermitLimits & Pick<GrantParamsInput, "tokenIn" | "tokenOut" | "expiry">, state: VaultState, config: ChainConfig): string {
   return permitSentence({
     name,
     limits: grant,
@@ -119,6 +119,13 @@ export function storedPermitSentence(name: string, grant: GrantView, state: Vaul
     output: tokenMeta(state, grant.tokenOut, config),
     expiry: grant.expiry,
   });
+}
+
+export function replacementPermitDiff(original: GrantView, replacement: GrantParamsInput, state: VaultState, config: ChainConfig) {
+  return {
+    before: storedPermitSentence("The operator", original, state, config),
+    after: storedPermitSentence("The operator", replacement, state, config),
+  };
 }
 
 /** Replacements keep the operator, adapter, pair and the entire original route set. */

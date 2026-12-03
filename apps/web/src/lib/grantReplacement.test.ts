@@ -6,7 +6,7 @@ import { DEMO_FIELDS, demoActivity, demoVaultState } from "@/demo/fixture";
 import {
   fetchReplacementSnapshot, matchingReplacementRoutes, parseReplacementExpiry, remainingPermitBudget, replacementReviewError, replacementSnapshot,
 } from "./grantReplacement";
-import { grantCreationRoutes, replacementGrant } from "./permit";
+import { grantCreationRoutes, replacementGrant, replacementPermitDiff } from "./permit";
 import { buildReplacementPreview, previewToText } from "./preview";
 import { encodeSingleHop, routeHash } from "./route";
 import { encodeMulticall } from "./vaultCalls";
@@ -63,6 +63,11 @@ describe("replace grant limits", () => {
       { functionName: "revoke", args: [[grant.id]] },
       { functionName: "grant", args: [[replacement]] },
     ]);
+    const diff = replacementPermitDiff(grant, replacement, state, baseConfig);
+    expect(diff.before).toContain("250 USDC for NVDAc per trade, spend up to 1000 USDC in total");
+    expect(diff.before).toContain("4 trades in each 6-hour window, until 2026-12-31 23:59:00 UTC");
+    expect(diff.after).toContain("50 USDC for NVDAc per trade, spend up to 750 USDC in total");
+    expect(diff.after).toContain("2 trades in each 6-hour window, until 2026-12-31 23:59:01 UTC");
     const text = previewToText(exactPreview);
     expect(text).toContain(`grantIds[0]: ${grant.id}`);
     expect(text).toContain(`${routes[0]} (v3 path`);

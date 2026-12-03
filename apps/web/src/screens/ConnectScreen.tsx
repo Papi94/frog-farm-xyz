@@ -101,7 +101,7 @@ export function ConnectScreen() {
                   </Link>
                 ) : (
                   <Link className={`btn btn-primary ${account ? "" : "ff-disabled"}`} href="/deploy" aria-disabled={!account}>
-                    Create your first vault
+                    Create your field
                   </Link>
                 )}
                 <Link className="btn btn-secondary" href="/farmhands">

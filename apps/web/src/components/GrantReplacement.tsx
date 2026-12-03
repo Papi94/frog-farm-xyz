@@ -16,7 +16,7 @@ import {
 import { useActivity } from "@/lib/hooks";
 import {
   editPermitLimits, grantCreationRoutes, permitProtection, permitSentence, protectionText, readPermitLimits,
-  replacementGrant, storedPermitSentence,
+  replacementGrant, replacementPermitDiff, storedPermitSentence,
 } from "@/lib/permit";
 import { buildReplacementPreview, replacementCalls, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
@@ -147,8 +147,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       setReview({
         snapshot,
         preview,
-        before: storedPermitSentence("The operator", snapshot.grant, state, config),
-        after: sentence(replacement, replacement.expiry),
+        ...replacementPermitDiff(snapshot.grant, replacement, state, config),
         expiry: replacement.expiry,
         runs: replacement.maxExecutionsPerWindow,
       });

@@ -522,6 +522,8 @@
 @media (min-width: 1180px) {
   .permit-setup-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; gap: 14px; }
   .permit-setup-fields .permit-farmhand-picker { margin-bottom: 0; }
+  .permit-slip:has(.permit-setup-fields) { padding-block: 18px; }
+  .permit-slip .permit-setup-fields + .permit-presets { margin-block: 8px; }
 }
 @media (max-width: 480px) {
   .permit-slip .permit-pair-fields { grid-template-columns: 1fr; }

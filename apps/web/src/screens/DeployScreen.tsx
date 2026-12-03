@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { getAddress, isAddress, parseEventLogs, type Address } from "viem";
@@ -26,6 +27,8 @@ export function DeployScreen() {
   const [manual, setManual] = useState("");
   const [checking, setChecking] = useState(false);
   const [addError, setAddError] = useState<string>();
+  const [createdField, setCreatedField] = useState<{ address: Address; chainId: number; owner: Address }>();
+  const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField.address : undefined;
 
   const open = (vault: Address, fieldName?: string) => {
     if (fieldName?.trim()) window.localStorage.setItem(NAME_KEY(config.id, vault), fieldName.trim().slice(0, 40));
@@ -33,7 +36,8 @@ export function DeployScreen() {
   };
 
   const create = async () => {
-    if (!config.factory || !account) return;
+    if (!config.factory || !account || !canSign || createdHere) return;
+    setCreatedField(undefined);
     const factory = config.factory;
     const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, { chainId: config.id, address: factory, abi: frogVaultFactoryAbi, functionName: "createVault", args: [account] }),
@@ -44,7 +48,8 @@ export function DeployScreen() {
     );
     if (created) {
       watched.add(created.args.vault);
-      open(created.args.vault, name);
+      if (name.trim()) window.localStorage.setItem(NAME_KEY(config.id, created.args.vault), name.trim().slice(0, 40));
+      setCreatedField({ address: created.args.vault, chainId: config.id, owner: account });
     }
   };
 
@@ -71,7 +76,7 @@ export function DeployScreen() {
 
   return (
     <>
-      <PageHeading eyebrow="Plant a new field" title="Create your vault." description="A field on the map. A vault you own on-chain." />
+      <PageHeading eyebrow="Plant a new field" title="Create your field" description="A field on the map. A vault you own on-chain." />
       <Stepper current={0} labels={["Configure", "Review", "Sign & create"]} />
       <div className="flow-two-columns">
         <section className="card flow-form-sheet">
@@ -117,11 +122,17 @@ export function DeployScreen() {
               <p>
                 <Icon name="eye" /> Your wallet shows the exact factory call before signing.
               </p>
-              <button type="button" className="btn btn-primary" onClick={create} disabled={!canSign || !config.factory || tx.busy}>
+              <button type="button" className="btn btn-primary" onClick={create} disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}>
                 Create vault on {config.name}
               </button>
             </div>
-            <TxStatus config={config} state={tx.state} />
+            {(!createdField || createdHere) && <TxStatus config={config} state={tx.state} />}
+            {createdHere && (
+              <div className="actions">
+                <Link className="btn btn-primary" href={vaultHref("/permissions", createdHere)}>Hire your first Farmhand</Link>
+                <Link className="text-link" href={vaultHref("/vault", createdHere)}>Inspect vault</Link>
+              </div>
+            )}
           </div>
         </section>
         <aside className="stack">
