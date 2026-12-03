@@ -129,6 +129,7 @@
         "method": "Read-only eth_call: USDC symbol/decimals, feed descriptions, SwapRouter02.factory() and WETH9().",
         "unverified": [
           "tokens.USDC.feedHeartbeatSeconds",
+          "tokens.USDC.maxStalenessSeconds",
           "tokens.WETH.feedHeartbeatSeconds",
           "tokens.WETH.maxStalenessSeconds"
         ]

@@ -283,7 +283,9 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         return _tokens[token];
     }
 
-    /// @notice The oracle minimum output for `amountIn` under a grant, as `execute` would enforce it now.
+    /// @notice The oracle component of the minimum output for `amountIn` under a grant, read at current prices.
+    /// @dev `execute` enforces the larger of this floor, the operator's minimum, and one raw unit, so a floor that
+    /// rounds to zero on a tiny trade still cannot accept an empty fill.
     /// @return oracleChecked False when either token has the oracle check disabled; `floor` is then zero.
     function priceFloor(uint256 grantId, uint256 amountIn) external view returns (bool oracleChecked, uint256 floor) {
         Grant storage g = _grants[grantId];
