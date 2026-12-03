@@ -217,9 +217,11 @@ After a tick's audit record is written, the farmhand hands the record to a bound
 
 | Tick outcome | Reports |
 | --- | --- |
-| Hold | One `hold` per configured grant with a current authorization: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer when it was valid, the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
-| Swap decision | A `decision` for the decision's grant: assets, amounts, route hash and source, advisory quote, deadline, expiry, checks, simulation result with an error code only, and `dryRun`. |
+| Hold | One `hold` per configured grant with a current authorization: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer when it was valid and its model fits the report schema's model pattern (otherwise the optional `provider` block is omitted), the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
+| Swap decision | A `decision` for the decision's grant: the provider answer, assets, amounts, route hash and source, advisory quote, deadline, expiry, checks, simulation result with an error code only, and `dryRun`. |
 | Signed transaction | Also an `execution-context` with `txHash`, the decision report's sequence, and the simulated and quoted outputs. |
+
+The provider model is reported as is when it fits the report schema, such as `jev-1.15.0-rc1` or `typesafe/jev-1.14`. A model the provider accepts but the schema rejects, such as one shaped like a dotted hostname, is never sent: a hold omits its optional `provider` block, and a decision, whose `provider` block is required, reports the model as `unreportable-model`. A confirmed swap therefore always produces its `decision` and `execution-context` reports.
 | No validated decision, for example a snapshot error | Nothing. |
 
 Payloads come from an explicit field allowlist. No free text is copied: reasons, check details, route notes, and error messages stay in the audit log. The `summary` and `note` fields are never sent. Every string passes through the audit redactor. The encoded bytes must pass the kind's schema (`report.ValidatePayload`) and contain no redacted value, or the report is not signed. The reporter hashes and signs exactly the bytes it sends and canonicalizes nothing.

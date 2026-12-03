@@ -186,7 +186,9 @@ func TestPayloadCarriesNoURLHostIPPathOrKey(t *testing.T) {
 
 const redactPlaceholder = "[redacted]"
 
-func TestUnsafeStringsAreNeverSigned(t *testing.T) {
+// A model name shaped like a hostname, or holding a redacted value, is never signed or sent. The decision is still
+// reported with the model replaced, so the swap keeps its decision and execution-context reports.
+func TestUnsafeModelsAreNeverSent(t *testing.T) {
 	idx := newFakeIndexer(t)
 	s := newSetup(t)
 	s.red.Add("mock-secret-model-name")
@@ -201,15 +203,37 @@ func TestUnsafeStringsAreNeverSigned(t *testing.T) {
 	r.Enqueue(secretModel)
 	closeReporter(t, r)
 
-	got, _, _ := idx.snapshot()
-	if len(got) != 0 {
-		t.Fatalf("unsafe payload was signed and sent: %s", got[0].Verified.Payload)
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 4 || len(rejects) != 0 {
+		t.Fatalf("reports %d, rejects %v, outcomes %+v", len(got), rejects, s.audit.outcomes())
+	}
+	for i, g := range got {
+		p := string(g.Verified.Payload)
+		if strings.Contains(p, "example") || strings.Contains(p, "secret") || strings.Contains(p, redactPlaceholder) {
+			t.Fatalf("unsafe payload was signed and sent: %s", p)
+		}
+		if i%2 == 0 && !strings.Contains(p, `"model":"`+UnreportableModel+`"`) {
+			t.Fatalf("decision %d payload %s", i, p)
+		}
+	}
+	if outs := s.audit.outcomes(); len(outs) != 0 {
+		t.Fatalf("outcomes %+v", outs)
+	}
+
+	// Any other string that fails the schema after redaction stops the report before it uses a sequence.
+	r = s.mustStart(t, idx.srv.URL)
+	secretStrategy := holdRecord(t)
+	secretStrategy.Strategy.Name = "mock-secret-model-name"
+	r.Enqueue(secretStrategy)
+	closeReporter(t, r)
+	if got, _, _ := idx.snapshot(); len(got) != 4 {
+		t.Fatalf("unsafe hold was sent: %s", got[len(got)-1].Verified.Payload)
 	}
 	outs := s.audit.outcomes()
 	if len(outs) != 2 || outs[0].Code != SkipPayloadInvalid || outs[1].Code != SkipPayloadInvalid || outs[0].Sequence != 0 {
 		t.Fatalf("outcomes %+v", outs)
 	}
-	if seq, _ := r.o.Sequences.Last(CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.BuyGrant, Operator: r.o.Operator}); seq != 0 {
+	if seq, _ := r.o.Sequences.Last(CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.SellGrant, Operator: r.o.Operator}); seq != 0 {
 		t.Fatal("a refused payload used a sequence")
 	}
 }
@@ -460,23 +484,84 @@ func TestAuthorizationResubmittedAfterNotAuthorized(t *testing.T) {
 	}
 }
 
-func TestHoldOmitsProviderWithModelOutsideReportSchema(t *testing.T) {
-	idx := newFakeIndexer(t)
-	s := newSetup(t)
-	r := s.mustStart(t, idx.srv.URL)
-	rec := holdRecord(t)
-	// The provider accepts this model name; the report schema does not.
-	rec.Answer = &provider.Answer{Provider: "jev", Model: "jev-1.15.0-rc1", Choice: decision.ChoiceHold, Confidence: 0.6}
-	r.Enqueue(rec)
-	closeReporter(t, r)
-	got, rejects, _ := idx.snapshot()
-	if len(got) != 2 || len(rejects) != 0 {
-		t.Fatalf("reports %d, rejects %v, outcomes %+v", len(got), rejects, s.audit.outcomes())
+// Model names the provider accepts: one the report schema also accepts, and one it rejects (a dotted hostname).
+const (
+	prereleaseModel = "jev-1.15.0-rc1"
+	hostnameModel   = "rpc.example.com"
+)
+
+// A hold carries the provider block when its model fits the report schema and omits the optional block otherwise.
+func TestHoldProviderModel(t *testing.T) {
+	for model, want := range map[string]any{prereleaseModel: prereleaseModel, hostnameModel: nil} {
+		t.Run(model, func(t *testing.T) {
+			idx := newFakeIndexer(t)
+			s := newSetup(t)
+			r := s.mustStart(t, idx.srv.URL)
+			rec := holdRecord(t)
+			rec.Answer = &provider.Answer{Provider: "jev", Model: model, Choice: decision.ChoiceHold, Confidence: 0.6}
+			if rec.Answer.Validate() != nil {
+				t.Fatal("the provider must accept the model")
+			}
+			r.Enqueue(rec)
+			closeReporter(t, r)
+			got, rejects, _ := idx.snapshot()
+			if len(got) != 2 || len(rejects) != 0 {
+				t.Fatalf("reports %d, rejects %v, outcomes %+v", len(got), rejects, s.audit.outcomes())
+			}
+			var p struct {
+				ReasonCode string
+				Provider   *struct{ Model string }
+			}
+			_ = json.Unmarshal(got[0].Verified.Payload, &p)
+			var gotModel any
+			if p.Provider != nil {
+				gotModel = p.Provider.Model
+			}
+			if p.ReasonCode != "market-hours" || gotModel != want {
+				t.Fatalf("payload %s", got[0].Verified.Payload)
+			}
+		})
 	}
-	var p map[string]any
-	_ = json.Unmarshal(got[0].Verified.Payload, &p)
-	if p["reasonCode"] != "market-hours" || p["provider"] != nil {
-		t.Fatalf("payload %s", got[0].Verified.Payload)
+}
+
+// A confirmed swap always produces its decision and execution-context reports: a model that fits the schema is
+// reported as is, and one that does not is replaced, since the decision schema requires the provider block.
+func TestSwapReportedWhateverTheProviderModel(t *testing.T) {
+	for model, want := range map[string]string{prereleaseModel: prereleaseModel, hostnameModel: UnreportableModel} {
+		t.Run(model, func(t *testing.T) {
+			idx := newFakeIndexer(t)
+			s := newSetup(t)
+			r := s.mustStart(t, idx.srv.URL)
+			rec := swapRecord(t)
+			prov := &decision.Provider{Name: "jev", Model: model, Answer: decision.Answer{Choice: decision.ChoiceBuy, Confidence: 0.9}}
+			d, err := decision.Decode(rec.Decision, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.Provider = prov
+			if rec.Decision, err = decision.Encode(d, now); err != nil {
+				t.Fatalf("the decision must accept the model: %v", err)
+			}
+			rec.Answer = &provider.Answer{Provider: "jev", Model: model, Choice: decision.ChoiceBuy, Confidence: 0.9}
+			r.Enqueue(rec)
+			closeReporter(t, r)
+			got, rejects, _ := idx.snapshot()
+			if len(got) != 2 || len(rejects) != 0 || got[0].Verified.Report.Kind != report.KindDecision ||
+				got[1].Verified.Report.Kind != report.KindExecutionContext {
+				t.Fatalf("reports %d, rejects %v, outcomes %+v", len(got), rejects, s.audit.outcomes())
+			}
+			var p struct{ Provider struct{ Name, Model string } }
+			_ = json.Unmarshal(got[0].Verified.Payload, &p)
+			if p.Provider.Name != "jev" || p.Provider.Model != want {
+				t.Fatalf("decision payload %s", got[0].Verified.Payload)
+			}
+			if bytes.Contains(got[0].Verified.Payload, []byte("example.com")) {
+				t.Fatal("hostname-like model reported")
+			}
+			if outs := s.audit.outcomes(); len(outs) != 0 {
+				t.Fatalf("outcomes %+v", outs)
+			}
+		})
 	}
 }
 

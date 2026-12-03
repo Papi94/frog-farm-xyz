@@ -52,7 +52,8 @@ var (
 	uintRe          = regexp.MustCompile(`^(0|[1-9][0-9]{0,77})$`)
 	positiveUintRe  = regexp.MustCompile(`^[1-9][0-9]{0,77}$`)
 	codeRe          = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
-	modelRe         = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[0-9]+){0,3}$`)
+	modelRe         = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[0-9][a-z0-9_-]*)*(/[a-z0-9][a-z0-9_-]*(\.[0-9][a-z0-9_-]*)*)*$`)
+	modelNoLetterRe = regexp.MustCompile(`(^|/)[0-9._-]*(/|$)`) // the schema's "not": a segment without a letter
 	strategyNameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	strategyVerRe   = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 	safeTextRe      = regexp.MustCompile(`^[ ,;()]*([A-Za-z0-9_'#%+=<>-]{1,24}[ ,;()]+)*[A-Za-z0-9_'#%+=<>-]{0,24}$`)
@@ -65,8 +66,12 @@ var (
 // characters), as used for reason codes, check names, and simulation error codes.
 func IsCode(s string) bool { return len(s) <= maxCodeLen && codeRe.MatchString(s) }
 
-// IsModel reports whether s fits the payload schemas' provider model pattern.
-func IsModel(s string) bool { return s != "" && len(s) <= maxModelLen && modelRe.MatchString(s) }
+// IsModel reports whether s fits the payload schemas' provider model identifier: at most 64 lowercase letters,
+// digits, '.', '-', '_', and '/', with each '/' segment starting with a letter or digit and containing a letter, and
+// each '.' followed by a digit. Examples: "jev-1.15.0-rc1", "typesafe/jev-1.14".
+func IsModel(s string) bool {
+	return s != "" && len(s) <= maxModelLen && modelRe.MatchString(s) && !modelNoLetterRe.MatchString(s)
+}
 
 // IsSafeText reports whether s fits the payload schemas' restricted free text (summary, note).
 func IsSafeText(s string) bool {

@@ -98,10 +98,9 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 	for _, c := range rec.Policy.Checks {
 		t.checks = append(t.checks, checkJSON{Name: c.Name, OK: c.OK})
 	}
-	// An answer that failed validation is not reported; the hold's reason code says so. Neither is one whose model
-	// name the provider accepts but the report schema does not (for example "jev-1.15.0-rc1"): the hold is still
-	// reported, without the optional provider block, instead of failing the schema check.
-	if a := rec.Answer; a != nil && a.Validate() == nil && report.IsModel(a.Model) {
+	// An answer that failed validation is not reported; the hold's reason code says so. A model name the provider
+	// accepts but the report schema does not is handled when the payload is built (see builder.model).
+	if a := rec.Answer; a != nil && a.Validate() == nil {
 		t.answer = &providerJSON{Name: a.Provider, Model: a.Model, Answer: answerJSON{Choice: string(a.Choice), Confidence: a.Confidence}}
 	}
 
@@ -298,8 +297,19 @@ func (b builder) checks(t tick) []checkJSON {
 	return out
 }
 
-func (b builder) provider(p providerJSON) providerJSON {
-	return providerJSON{Name: b.s(p.Name), Model: b.s(p.Model), Answer: answerJSON{Choice: b.s(p.Answer.Choice), Confidence: p.Answer.Confidence}}
+// UnreportableModel replaces, in a decision report, a provider model name that the provider accepted but the report
+// schema's model pattern (report.IsModel) rejects, such as a dotted hostname. The decision schema requires the
+// provider block, so the decision and its execution-context are still reported instead of failing the schema check.
+const UnreportableModel = "unreportable-model"
+
+// model returns the redacted model name and whether it fits the report schema.
+func (b builder) model(m string) (string, bool) {
+	m = b.s(m)
+	return m, report.IsModel(m)
+}
+
+func (b builder) provider(p providerJSON, model string) providerJSON {
+	return providerJSON{Name: b.s(p.Name), Model: model, Answer: answerJSON{Choice: b.s(p.Answer.Choice), Confidence: p.Answer.Confidence}}
 }
 
 func (b builder) hold(t tick, grant *big.Int) ([]byte, error) {
@@ -309,9 +319,12 @@ func (b builder) hold(t tick, grant *big.Int) ([]byte, error) {
 		ReasonCode:    b.s(t.reasonCode),
 		Checks:        b.checks(t),
 	}
+	// The provider block is optional in a hold: one whose model does not fit the schema is omitted.
 	if t.answer != nil {
-		pr := b.provider(*t.answer)
-		p.Provider = &pr
+		if m, ok := b.model(t.answer.Model); ok {
+			pr := b.provider(*t.answer, m)
+			p.Provider = &pr
+		}
 	}
 	if at, ok := t.rateLimitedUntil[grantKey(grant)]; ok {
 		p.RateLimitedUntil = at
@@ -320,10 +333,15 @@ func (b builder) hold(t tick, grant *big.Int) ([]byte, error) {
 }
 
 func (b builder) decision(t tick) ([]byte, error) {
+	// The provider block is required in a decision: a model that does not fit the schema is replaced.
+	m, ok := b.model(t.answer.Model)
+	if !ok {
+		m = UnreportableModel
+	}
 	p := decisionV1{
 		SchemaVersion: "1",
 		Strategy:      b.strategy(t),
-		Provider:      b.provider(*t.answer),
+		Provider:      b.provider(*t.answer, m),
 		AssetIn:       b.s(t.assetIn.Hex()),
 		AssetOut:      b.s(t.assetOut.Hex()),
 		AmountIn:      b.s(t.amountIn.String()),
