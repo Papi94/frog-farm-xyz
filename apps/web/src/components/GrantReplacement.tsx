@@ -73,6 +73,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   const original = baseline.grant;
   const routes = grantCreationRoutes(original, activity.data?.items ?? []);
   const draftLimits = readPermitLimits(limits, input.decimals);
+  const sameTotal = draftLimits?.totalBudget === unused;
   const draftExpiry = parseReplacementExpiry(expiry);
   const canSign = Boolean(scope.ownerActions && scope.vault && isAddressEqual(scope.vault, vault));
   const available = input.decimals !== undefined && routes !== undefined;
@@ -230,7 +231,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
             })}
           />
           <div className="permit-budget-helper">
-            <button type="button" className="btn btn-secondary btn-small" disabled={unused === 0n} onClick={applySameTotal}>
+            <button type="button" className="btn btn-secondary btn-small" disabled={unused === 0n || sameTotal} onClick={applySameTotal}>
               Keep the same total
             </button>
             <small className="muted">{amountText(unused, input)} left from the original budget. The trade cap is limited to this amount.</small>
@@ -252,17 +253,18 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       {review && (
         <OwnerTxDialog
           title="Review change to grant limits"
-          receiptTitle={`Replaces #${original.id} with #${review.snapshot.nextGrantId}`}
+          receiptTitle="Replacement transaction"
           rows={[
             ["Price protection", protectionText(permitProtection(review.snapshot.input, review.snapshot.output))],
           ]}
           reviewSummary={(locked) => (
             <section className="permit-summary" aria-label="Before and after">
+              <p><strong>Replaces #{original.id.toString()} with #{review.snapshot.nextGrantId.toString()}</strong></p>
               <p><strong>Before</strong><br /><ReviewedSentence text={review.before} /></p>
               <p className="muted">{amountText(review.snapshot.grant.spent, input)} spent · {review.snapshot.grant.remaining.toString()} trades left this window</p>
               <p><strong>After</strong><br /><ReviewedSentence text={review.after} /></p>
               <p>{review.budgetText}</p>
-              <button type="button" className="btn btn-secondary btn-small" onClick={applySameTotal} disabled={locked || unused === 0n}>
+              <button type="button" className="btn btn-secondary btn-small" onClick={applySameTotal} disabled={locked || unused === 0n || sameTotal}>
                 Keep the same total
               </button>
             </section>

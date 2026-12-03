@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -22,6 +23,15 @@ import { wasSubmitted } from "@/lib/tx";
 
 export function WithdrawScreen() {
   const scope = useVaultScope();
+  const showOwnerCall = useSearchParams().get("ownerCall") === "1";
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const readyVault = scope.verified ? scope.state.data?.address : undefined;
+  useEffect(() => {
+    if (!showOwnerCall || !readyVault || !advanced.current) return;
+    advanced.current.open = true;
+    advanced.current.querySelector("summary")?.focus({ preventScroll: true });
+    advanced.current.scrollIntoView({ block: "start" });
+  }, [readyVault, showOwnerCall]);
   return (
     <>
       <PageHeading eyebrow="Owner controls" title="Your harvest. Your call." description="Only the owner can withdraw funds. Farmhands cannot reach this function." />
@@ -55,7 +65,7 @@ export function WithdrawScreen() {
               </aside>
             </div>
             <section className="card ff-advanced-card">
-              <details>
+              <details id="owner-call" ref={advanced} open={showOwnerCall || undefined}>
                 <summary>
                   <span className="flow-form-kicker">
                     <Icon name="alert" /> ADVANCED

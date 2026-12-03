@@ -16,7 +16,6 @@ import {
   Kv,
   Notice,
   OwnerNote,
-  PageHeading,
   Passport,
   Status,
   TokenChip,
@@ -55,28 +54,12 @@ export function VaultScreen() {
       <Link className="ws-back text-link" href="/farm">
         Back to the farm
       </Link>
-      <PageHeading
-        eyebrow="User-owned vault"
-        title={scope.vault ? scope.name : "Vault detail"}
-        description="You hold the funds. Your Farmhand works within the permissions you grant."
-        actions={
-          scope.vault && (
-            <>
-              <Link className="btn btn-primary" href={vaultHref("/withdraw", scope.vault)}>
-                Withdraw
-              </Link>
-              <Link className="btn btn-danger" href={vaultHref("/revoke", scope.vault)}>
-                Revoke access
-              </Link>
-            </>
-          )
-        }
-      />
+      {!scope.vault && <h1>Vault detail</h1>}
       <VaultGate scope={scope}>
         {(state) => (
           <>
             <Summary scope={scope} state={state} />
-            <OwnerActionNote scope={scope} />
+            {!scope.demo && <OwnerActionNote scope={scope} />}
             <VaultSections
               key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}`}
               scope={scope}
@@ -155,20 +138,31 @@ function Summary({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const status = fieldStatus(state);
   return (
     <>
-      <div className="ws-vault-summary">
-        <div>
-          <span className="small muted">{scope.demo ? "Demo vault value" : "Chainlink USD estimate"}</span>
-          <strong>{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
+      <header className="vault-ledger vault-detail-heading">
+        <div className="vault-ledger-rail">
+          <h1><Icon name="field" /> {scope.name}</h1>
+          <div className="read-permit-badges">
+            <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
+            <Status {...FIELD_STATUS[status]} />
+            {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
+          </div>
         </div>
-        <div className="ws-vault-badges">
-          <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
-          <Status {...FIELD_STATUS[status]} />
-          {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
-          <span className="mono small">
-            Owner <AddressText config={scope.demo ? undefined : scope.config} address={state.owner} />
-          </span>
+        <div className="vault-detail-summary">
+          <div>
+            <strong className="vault-detail-value">{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
+            <small className="muted">{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}{scope.demo && " · Demo data"}</small>
+            <div className="vault-detail-address">Owner <AddressText config={scope.demo ? undefined : scope.config} address={state.owner} /></div>
+          </div>
+          <div className="vault-owner-tools" aria-label="Owner-only actions">
+            <span className="vault-owner-label"><Icon name="lock" /> Owner only</span>
+            <div className="actions">
+              <Link className="btn btn-primary btn-small" href={vaultHref("/withdraw", state.address)}>Withdraw</Link>
+              <Link className="btn btn-secondary btn-small" href={`${vaultHref("/withdraw", state.address)}&ownerCall=1#owner-call`}>Advanced owner call</Link>
+              <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", state.address)}>Revoke access</Link>
+            </div>
+          </div>
         </div>
-      </div>
+      </header>
       {status === "paused" && <Notice kind="warning">The adapter for the active grants is disabled. They cannot execute until the owner enables it.</Notice>}
       {status === "revoked" && (
         <Notice kind="danger">Operator access is revoked. Every later execution with these grants is blocked. You keep ownership and withdrawal control.</Notice>
@@ -183,27 +177,30 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const [nameDraft, setNameDraft] = useState("");
   return (
     <>
-      <section className="card ws-balance-card">
-        <div className="card-head">
-          <div>
-            <span className="eyebrow">VAULT INVENTORY</span>
-            <h2>What is growing here</h2>
-          </div>
+      <section className="vault-ledger" aria-label="Balances">
+        <header className="vault-ledger-rail">
+          <h2><Icon name="crate" /> Balances</h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
-        </div>
-        {state.tokens.map((t) => (
-          <div key={t.address} className="ws-balance-row">
-            <div className="ws-asset-identity">
-              <TokenChip symbol={t.symbol} />
-              <span className="ws-asset-name">{findToken(scope.config, t.address)?.name ?? shortAddress(t.address)}</span>
-            </div>
-            <div className="ws-token-amount">
-              <strong>{t.balance === undefined ? "?" : amountText(t.balance, t)}</strong>
-              <span>{t.usdValue !== undefined ? formatUsd(t.usdValue) : t.balance === 0n ? "$0.00" : "No fresh price"}</span>
-            </div>
-          </div>
-        ))}
-        <p className="ws-price-note">
+        </header>
+        <table className="vault-balance-table">
+          <thead>
+            <tr><th scope="col">Asset</th><th scope="col">Balance</th><th scope="col">USD estimate</th></tr>
+          </thead>
+          <tbody>
+            {state.tokens.map((t) => (
+              <tr key={t.address}>
+                <th scope="row">
+                  <TokenChip symbol={t.symbol} />
+                  <small>{findToken(scope.config, t.address)?.name ?? shortAddress(t.address)}</small>
+                </th>
+                <td>{t.balance === undefined ? "Unavailable" : amountText(t.balance, t)}</td>
+                <td>{t.usdValue !== undefined ? formatUsd(t.usdValue) : t.balance === 0n ? "$0.00" : "No fresh price"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {state.tokens.length === 0 && <p className="vault-ledger-note">No token balances available.</p>}
+        <p className="vault-ledger-note">
           {scope.demo
             ? "Demo balances and prices. No live market data."
             : "USD values use each token's Chainlink feed when it is fresh. They are estimates for display; swaps are bounded by the vault's oracle floor."}
@@ -511,8 +508,7 @@ function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: Vau
         </div>
       )}
       <p className="muted small">
-        Vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}. Off-chain decision records arrive
-        later, behind a feature flag.
+        Vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
       </p>
       <ActivityList items={items} state={state} config={scope.config} demo={scope.demo} />
     </>
