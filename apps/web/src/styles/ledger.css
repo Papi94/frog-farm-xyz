@@ -108,6 +108,7 @@
 .flow-template-selector:has(input:focus-visible) { outline: 3px solid #4476b5; outline-offset: -4px; }
 .flow-template-selector:has(input:disabled) { cursor: wait; }
 .flow-template-option:not(.is-selected) .flow-template-selector { background: var(--surface); }
+.flow-template-option .pf-passport-photo-corner { display: none; }
 
 .ledger-form { margin-bottom: 8px; }
 .ledger-form-body { padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
