@@ -1,0 +1,28 @@
+{
+  "blockNumber": 67025697,
+  "chainId": 84532,
+  "chainKey": "base-sepolia",
+  "deployer": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "frogVaultFactory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
+  "schemaVersion": 1,
+  "sequencerUptimeFeed": "0x0000000000000000000000000000000000000000",
+  "timestamp": 1796327008,
+  "transactions": [
+    {
+      "contractName": "FrogVaultFactory",
+      "function": null,
+      "hash": "0xcd08fdddffbf8fbbf7cbff916f41e3b82a035d734610652c9493fca7a8aec8c8",
+      "contractAddress": "0x725ac6355fa3d7d0a722f2b32021916a16837b16",
+      "status": "0x1"
+    },
+    {
+      "contractName": "UniswapV3Adapter",
+      "function": null,
+      "hash": "0x83e8efac86649d6757e1cb4662ee2ea33f7fe545f12043fb10ebdcf0068c6922",
+      "contractAddress": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+      "status": "0x1"
+    }
+  ],
+  "uniswapV3Adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+  "uniswapV3Router": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4"
+}

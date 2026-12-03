@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "notes": [
+    "Explicit per-chain deployment configuration. Chains are keyed by decimal chain ID.",
+    "A null address means not available or not chosen; deploy scripts treat it as absent.",
+    "Every address was checked with read-only calls on 2026-12-04 unless it appears in that chain's verification.unverified list.",
+    "oracleDefaults are the recommended vault token settings. Default Farmhands only act on oracle-checked tokens with maxSpreadBps <= 100."
+  ],
+  "oracleDefaults": {
+    "maxSpreadBps": 100,
+    "maxStalenessRule": "feed heartbeat + 1 hour",
+    "maxStalenessSeconds24hHeartbeat": 90000
+  },
+  "chains": {
+    "8453": {
+      "key": "base",
+      "name": "Base",
+      "chainId": 8453,
+      "testnet": false,
+      "rpcUrls": ["https://mainnet.base.org", "https://base.drpc.org"],
+      "explorer": {
+        "name": "Basescan",
+        "url": "https://basescan.org",
+        "addressUrl": "https://basescan.org/address/{address}",
+        "txUrl": "https://basescan.org/tx/{hash}"
+      },
+      "evmVersion": "cancun",
+      "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
+      "features": {
+        "agentProposedTransactions": false
+      },
+      "tokens": {
+        "USDC": {
+          "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "decimals": 6,
+          "chainlinkUsdFeed": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
+          "feedHeartbeatSeconds": 86400,
+          "maxStalenessSeconds": 90000,
+          "maxSpreadBps": 100
+        },
+        "NVDAc": {
+          "address": "0xb20000000000000000000078ee7ce2fE4908108C",
+          "decimals": 8,
+          "chainlinkUsdFeed": "0x04689a41629776563E6822F76f2e57D148d28513",
+          "feedHeartbeatSeconds": 86400,
+          "maxStalenessSeconds": 90000,
+          "maxSpreadBps": 100,
+          "notes": "Coinbase B20 stock token. Feed 'Coinbase NVDA' quotes the token price including its multiplier, 8 decimals, 24/5 market hours. Fork tests need Foundry >= 1.9 with --network base --hardfork base:Denim."
+        },
+        "AAPLc": {
+          "address": "0xb200000000000000000000C2e324d24d7eEcd1fb",
+          "decimals": 8,
+          "chainlinkUsdFeed": null,
+          "notes": "Coinbase B20 stock token. Look up and verify its Coinbase Chainlink feed before whitelisting."
+        },
+        "TSLAc": {
+          "address": "0xb2000000000000000000001e800a7f5189430cD0",
+          "decimals": 8,
+          "chainlinkUsdFeed": null,
+          "notes": "Coinbase B20 stock token. Look up and verify its Coinbase Chainlink feed before whitelisting."
+        }
+      },
+      "uniswap": {
+        "v3SwapRouter02": "0x2626664c2603336E57B271c5C0b26F421741e481",
+        "v3Factory": "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+        "v3QuoterV2": "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
+        "v4PoolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+        "v4StateView": "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
+        "v4Quoter": "0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47",
+        "v4DynamicFeeHook": "0x81f989dcB1677ccEa3A4f822aa871c08bD2400C4",
+        "pools": {
+          "v3-NVDAc-USDC-3000": {
+            "address": "0x60661b315553EB81872deEA9a66d567Cf0CCd33B",
+            "pair": ["USDC", "NVDAc"],
+            "pairNotes": "Symbols from this chain's tokens section, in pool order (token0 first).",
+            "fee": 3000
+          }
+        },
+        "notes": "Most v4 stock/USDC pools use the DynamicFee hook (fee 0x800000, tickSpacing 10, currency0 = USDC). Its owner can raise fees to ~99.99%, so only the vault's oracle floor protects output."
+      },
+      "verification": {
+        "checkedAt": "2026-12-04",
+        "method": "Read-only eth_call / eth_getCode: token symbols and decimals, feed descriptions, SwapRouter02.factory(), QuoterV2.factory(), V4Quoter.poolManager(), pool token0/token1/fee, contract code present.",
+        "unverified": []
+      }
+    },
+    "84532": {
+      "key": "base-sepolia",
+      "name": "Base Sepolia",
+      "chainId": 84532,
+      "testnet": true,
+      "rpcUrls": ["https://sepolia.base.org"],
+      "explorer": {
+        "name": "Basescan Sepolia",
+        "url": "https://sepolia.basescan.org",
+        "addressUrl": "https://sepolia.basescan.org/address/{address}",
+        "txUrl": "https://sepolia.basescan.org/tx/{hash}"
+      },
+      "evmVersion": "cancun",
+      "sequencerUptimeFeed": null,
+      "sequencerUptimeFeedNotes": "No Chainlink L2 sequencer uptime feed is configured for Base Sepolia. Testnet vaults deploy without the sequencer check.",
+      "features": {
+        "agentProposedTransactions": false
+      },
+      "tokens": {
+        "USDC": {
+          "address": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+          "decimals": 6,
+          "chainlinkUsdFeed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+          "feedHeartbeatSeconds": 86400,
+          "maxStalenessSeconds": 90000,
+          "maxSpreadBps": 100
+        },
+        "WETH": {
+          "address": "0x4200000000000000000000000000000000000006",
+          "decimals": 18,
+          "chainlinkUsdFeed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
+          "feedHeartbeatSeconds": null,
+          "maxStalenessSeconds": null,
+          "notes": "ETH / USD feed. Confirm the heartbeat on data.chain.link before setting maxStaleness."
+        }
+      },
+      "uniswap": {
+        "v3SwapRouter02": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
+        "v3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24"
+      },
+      "verification": {
+        "checkedAt": "2026-12-04",
+        "method": "Read-only eth_call: USDC symbol/decimals, feed descriptions, SwapRouter02.factory() and WETH9().",
+        "unverified": [
+          "tokens.USDC.feedHeartbeatSeconds",
+          "tokens.WETH.feedHeartbeatSeconds",
+          "tokens.WETH.maxStalenessSeconds"
+        ]
+      }
+    },
+    "296": {
+      "key": "hedera-testnet",
+      "name": "Hedera Testnet",
+      "chainId": 296,
+      "testnet": true,
+      "rpcUrls": ["https://testnet.hashio.io/api"],
+      "explorer": {
+        "name": "HashScan",
+        "url": "https://hashscan.io/testnet",
+        "addressUrl": "https://hashscan.io/testnet/address/{address}",
+        "txUrl": "https://hashscan.io/testnet/transaction/{hash}"
+      },
+      "evmVersion": "cancun",
+      "sequencerUptimeFeed": null,
+      "sequencerUptimeFeedNotes": "Hedera has no sequencer; factories pass address(0).",
+      "features": {
+        "agentProposedTransactions": false
+      },
+      "chainlink": {
+        "BTC_USD": "0x058fE79CB5775d4b167920Ca6036B824805A9ABd",
+        "ETH_USD": "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
+        "USDC_USD": "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5"
+      },
+      "demo": {
+        "notes": "Hedera testnet has no BTC/ETH liquidity we control. The demo deploys plain ERC20 test tokens and OracleSwapAdapter (demo-only). Plain ERC20 contracts need no HTS association.",
+        "tWBTC": { "decimals": 8, "chainlinkUsdFeed": "0x058fE79CB5775d4b167920Ca6036B824805A9ABd", "maxStalenessSeconds": 90000, "maxSpreadBps": 100 },
+        "tUSDC": { "decimals": 6, "chainlinkUsdFeed": "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5", "maxStalenessSeconds": 90000, "maxSpreadBps": 100 },
+        "adapterSpreadBps": 50
+      },
+      "saucerswap": {
+        "v2SwapRouter": "0x0000000000000000000000000000000000159398",
+        "v2Factory": "0x00000000000000000000000000000000001243eE",
+        "notes": "SaucerSwap V2 is a Uniswap v3 SwapRouter fork whose exactInputSingle struct has a deadline field (selector 0x414bf389). UniswapV3Adapter is not compatible with it."
+      },
+      "verification": {
+        "checkedAt": "2026-12-04",
+        "method": "Read-only eth_call: feed decimals and latestRoundData (fresh within minutes). description() on the BTC/USD feed reverted through the Hashio relay, so feeds are identified by address and latestRoundData only. SaucerSwap router bytecode contains selector 0x414bf389 and factory()/WHBAR() respond.",
+        "unverified": ["saucerswap.v2SwapRouter", "saucerswap.v2Factory"]
+      }
+    },
+    "295": {
+      "key": "hedera-mainnet",
+      "name": "Hedera Mainnet",
+      "chainId": 295,
+      "testnet": false,
+      "rpcUrls": ["https://mainnet.hashio.io/api"],
+      "explorer": {
+        "name": "HashScan",
+        "url": "https://hashscan.io/mainnet",
+        "addressUrl": "https://hashscan.io/mainnet/address/{address}",
+        "txUrl": "https://hashscan.io/mainnet/transaction/{hash}"
+      },
+      "evmVersion": "cancun",
+      "sequencerUptimeFeed": null,
+      "sequencerUptimeFeedNotes": "Hedera has no sequencer; factories pass address(0).",
+      "features": {
+        "agentProposedTransactions": false
+      },
+      "chainlink": {},
+      "chainlinkNotes": "No Hedera mainnet feeds are configured yet. Look them up on data.chain.link and verify them before whitelisting tokens.",
+      "tokens": {
+        "USDC": {
+          "address": "0x000000000000000000000000000000000006f89a",
+          "decimals": 6,
+          "chainlinkUsdFeed": null,
+          "notes": "Native HTS token 0.0.456858. Unlike plain ERC20 contracts, an account or contract must be associated with an HTS token before it can receive it. A vault would associate through ownerExecute (for example IHRC719 associate() on the token address)."
+        }
+      },
+      "saucerswap": {
+        "v2SwapRouter": "0x00000000000000000000000000000000003c437a",
+        "v2Factory": "0x00000000000000000000000000000000003c3951",
+        "notes": "See the testnet entry. UniswapV3Adapter is not compatible with it."
+      },
+      "verification": {
+        "checkedAt": "2026-12-04",
+        "method": "Read-only eth_call: USDC symbol/decimals; SaucerSwap router bytecode contains selector 0x414bf389 and factory()/WHBAR() respond.",
+        "unverified": ["saucerswap.v2SwapRouter", "saucerswap.v2Factory"]
+      }
+    }
+  }
+}
