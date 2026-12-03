@@ -418,3 +418,37 @@ func TestAuthorizeReporterRotationMustCoverEveryAuthorizedGrant(t *testing.T) {
 	defer cancel()
 	_ = rep.Close(ctx)
 }
+
+// startReporter logs one consistent state: enabled when a configured grant is reported, and off, without an
+// "enabled" line, when the file only revokes.
+func TestStartReporterLogsReportingState(t *testing.T) {
+	dir := t.TempDir()
+	opEnv := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600)}
+	repFile := writeKey(t, dir, 2, 0o600)
+	authFile := filepath.Join(dir, "auth.json")
+	base := []string{"--chain-id", "8453", "--vault", vectorVault, "--grants", "1", "--out", authFile}
+	start := func() string {
+		var buf bytes.Buffer
+		rep, err := startReporter(reportingConfig(t, dir, repFile, authFile, "http://100.101.102.103:8081"),
+			common.HexToAddress(vectorOperator), nil, &redact.Redactor{}, slog.New(slog.NewTextHandler(&buf, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		defer cancel()
+		_ = rep.Close(ctx)
+		return buf.String()
+	}
+	if _, err := runAuthorize(t, opEnv, append(base, "--reporter", vectorReporter, "--expires-at", vectorExpiry)...); err != nil {
+		t.Fatal(err)
+	}
+	if out := start(); !strings.Contains(out, "signed reporting enabled") || strings.Contains(out, "is off") {
+		t.Fatalf("authorized file logged:\n%s", out)
+	}
+	if _, err := runAuthorize(t, opEnv, append(base, "--revoke")...); err != nil {
+		t.Fatal(err)
+	}
+	if out := start(); strings.Contains(out, "enabled") || !strings.Contains(out, "signed reporting is off") {
+		t.Fatalf("revoked file logged:\n%s", out)
+	}
+}

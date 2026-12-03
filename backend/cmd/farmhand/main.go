@@ -210,8 +210,6 @@ func run(args []string) (err error) {
 			reports, err = nil, nil
 		case err != nil:
 			return err
-		case !reports.Reporting():
-			logger.Warn("signed reporting is off: " + reporter.ErrNoAuthorizedGrants.Error() + "; delivering its revocations only")
 		}
 	}
 	if reports != nil {
@@ -335,7 +333,12 @@ func startReporter(cfg config.Config, operator common.Address, log reporter.Audi
 	if err != nil {
 		return nil, fmt.Errorf("signed reporting: %w", err)
 	}
-	logger.Info("signed reporting enabled", "reporter", rep.Address().Hex(), "sequences", seqs.Path())
+	if rep.Reporting() {
+		logger.Info("signed reporting enabled", "reporter", rep.Address().Hex(), "sequences", seqs.Path())
+	} else {
+		logger.Warn("signed reporting is off: "+reporter.ErrNoAuthorizedGrants.Error()+"; delivering its revocations only",
+			"reporter", rep.Address().Hex())
+	}
 	return rep, nil
 }
 
