@@ -24,13 +24,17 @@ type fakeRPC struct {
 	hashes   map[uint64]common.Hash
 	logs     []types.Log
 	failLogs int
-	ranges   [][2]uint64
+	// failBlocks makes the next eth_getBlockByNumber calls fail with a transient error.
+	failBlocks int
+	// missing blocks are below the head but not found, as on a node that dropped an abandoned fork.
+	missing map[uint64]bool
+	ranges  [][2]uint64
 	// duringLogs runs once, inside the next eth_getLogs call, with the lock held.
 	duringLogs func()
 }
 
 func newFakeRPC(head uint64) *fakeRPC {
-	f := &fakeRPC{head: head, hashes: map[uint64]common.Hash{}}
+	f := &fakeRPC{head: head, hashes: map[uint64]common.Hash{}, missing: map[uint64]bool{}}
 	for n := uint64(0); n <= 1000; n++ {
 		f.hashes[n] = indexertest.BlockHash(n)
 	}
@@ -55,8 +59,12 @@ func (f *fakeRPC) BlockNumber(context.Context) (uint64, error) {
 func (f *fakeRPC) BlockByNumber(_ context.Context, n uint64) (follow.Block, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if n > f.head {
-		return follow.Block{}, errors.New("not found")
+	if f.failBlocks > 0 {
+		f.failBlocks--
+		return follow.Block{}, errors.New("connection reset by peer")
+	}
+	if n > f.head || f.missing[n] {
+		return follow.Block{}, ethereum.NotFound
 	}
 	return follow.Block{Number: n, Hash: f.hashes[n], Time: 1000 + n}, nil
 }
@@ -237,6 +245,92 @@ func TestFollowerDetectsDeepReorgDuringARange(t *testing.T) {
 	}
 	if !errors.Is(err, follow.ErrDeepReorg) {
 		t.Fatalf("deep reorg during a range was not detected: %v", err)
+	}
+}
+
+func (f *fakeRPC) set(fn func(*fakeRPC)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
+}
+
+// caughtUp returns a follower whose cursor is at block 8 of a chain with head 10.
+func caughtUp(t *testing.T) (*fakeRPC, *store.Store, *follow.Follower) {
+	t.Helper()
+	rpc := newFakeRPC(10)
+	rpc.add(indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, indexertest.VectorVault, indexertest.At{Block: 4}))
+	st := openStore(t, t.TempDir())
+	t.Cleanup(func() { st.Close() })
+	f, err := follow.New(rpc, st, cfg(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain(t, f)
+	if c, _ := st.Cursor(); c.Block != 8 {
+		t.Fatalf("cursor %+v", c)
+	}
+	return rpc, st, f
+}
+
+// A reorg onto a shorter canonical chain leaves the stored cursor above the head. That is a deep reorg, also when
+// the new head is below the confirmations, and not a transient error to retry forever.
+func TestFollowerStopsWhenCanonicalChainIsShorter(t *testing.T) {
+	for _, head := range []uint64{7, 5, 1, 0} {
+		rpc, st, f := caughtUp(t)
+		rpc.set(func(r *fakeRPC) { r.head = head })
+		if _, err := f.Step(context.Background()); !errors.Is(err, follow.ErrDeepReorg) {
+			t.Fatalf("head %d below the cursor: %v", head, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		if err := f.Run(ctx); !errors.Is(err, follow.ErrDeepReorg) {
+			t.Fatalf("head %d: Run: %v", head, err)
+		}
+		cancel()
+		if c, _ := st.Cursor(); c.Block != 8 {
+			t.Fatalf("cursor moved: %+v", c)
+		}
+	}
+}
+
+// A node that no longer has the cursor block, at a height at or below its head, has dropped the fork it was on.
+func TestFollowerStopsWhenCursorBlockIsMissing(t *testing.T) {
+	for _, head := range []uint64{10, 12, 30} {
+		rpc, _, f := caughtUp(t)
+		rpc.set(func(r *fakeRPC) { r.head = head; r.missing[8] = true })
+		if _, err := f.Step(context.Background()); !errors.Is(err, follow.ErrDeepReorg) {
+			t.Fatalf("head %d, cursor block not found: %v", head, err)
+		}
+	}
+}
+
+// Any other failure to read the cursor block is transient: the step fails, Run keeps going, and the follower
+// continues once the RPC answers again.
+func TestFollowerRetriesTransientCursorLookupErrors(t *testing.T) {
+	rpc, st, f := caughtUp(t)
+	rpc.set(func(r *fakeRPC) { r.head = 10; r.failBlocks = 1 })
+	if _, err := f.Step(context.Background()); err == nil || errors.Is(err, follow.ErrDeepReorg) {
+		t.Fatalf("transient cursor lookup error: %v", err)
+	}
+	rpc.set(func(r *fakeRPC) { r.head = 14; r.failBlocks = 3 })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.Run(ctx) }()
+	for {
+		if c, _ := st.Cursor(); c.Block == 12 {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("Run stopped on transient errors: %v", err)
+		case <-ctx.Done():
+			t.Fatal("follower did not recover from transient errors")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run: %v", err)
 	}
 }
 

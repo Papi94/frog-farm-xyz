@@ -7,6 +7,8 @@
 // keep the same hash from before the cursor check until the range is built, and before each range the stored
 // cursor's hash must still be canonical. A reorg deeper than the confirmations fails the cursor check, in the same
 // step or the next one, and stops the follower with ErrDeepReorg instead of serving facts from an abandoned fork.
+// The cursor check also fails when the canonical head is below the cursor block, or when the node reports the cursor
+// block as not found; only other RPC errors are treated as transient and retried.
 package follow
 
 import (
@@ -37,6 +39,7 @@ type Block struct {
 // RPC is the chain access the follower needs.
 type RPC interface {
 	BlockNumber(ctx context.Context) (uint64, error)
+	// BlockByNumber returns an error wrapping ethereum.NotFound when the node has no block at that height.
 	BlockByNumber(ctx context.Context, n uint64) (Block, error)
 	FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error)
 }
@@ -56,7 +59,8 @@ func (e EthRPC) BlockNumber(ctx context.Context) (uint64, error) {
 	return uint64(n), nil
 }
 
-// BlockByNumber returns a block's number, hash, and timestamp.
+// BlockByNumber returns a block's number, hash, and timestamp. A null result, which is how nodes answer for a
+// height they do not have, returns ethereum.NotFound. Other malformed answers are ordinary errors.
 func (e EthRPC) BlockByNumber(ctx context.Context, n uint64) (Block, error) {
 	var raw *struct {
 		Number    hexutil.Uint64 `json:"number"`
@@ -66,8 +70,11 @@ func (e EthRPC) BlockByNumber(ctx context.Context, n uint64) (Block, error) {
 	if err := e.C.CallContext(ctx, &raw, "eth_getBlockByNumber", hexutil.EncodeUint64(n), false); err != nil {
 		return Block{}, err
 	}
-	if raw == nil || uint64(raw.Number) != n || raw.Hash == (common.Hash{}) {
-		return Block{}, fmt.Errorf("block %d not available", n)
+	if raw == nil {
+		return Block{}, fmt.Errorf("block %d: %w", n, ethereum.NotFound)
+	}
+	if uint64(raw.Number) != n || raw.Hash == (common.Hash{}) {
+		return Block{}, fmt.Errorf("block %d: malformed eth_getBlockByNumber result", n)
 	}
 	return Block{Number: n, Hash: raw.Hash, Time: uint64(raw.Timestamp)}, nil
 }
@@ -175,11 +182,16 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	cur, hasCursor := f.st.Cursor()
+	// A canonical chain shorter than the processed one means the processed blocks were abandoned. Check it before
+	// the confirmations, so a head that also falls below them is not mistaken for a young chain.
+	if hasCursor && head < cur.Block {
+		return false, ErrDeepReorg
+	}
 	if head < f.cfg.Confirmations {
-		return false, nil
+		return false, f.checkCursor(ctx, cur, hasCursor)
 	}
 	safe := head - f.cfg.Confirmations
-	cur, hasCursor := f.st.Cursor()
 	next := f.cfg.StartBlock
 	if hasCursor {
 		next = cur.Block + 1
@@ -226,12 +238,16 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	return to < safe, nil
 }
 
-// checkCursor returns ErrDeepReorg when the stored cursor block is no longer canonical.
+// checkCursor returns ErrDeepReorg when the stored cursor block is no longer canonical: its hash changed or the node
+// reports it as not found. Callers have already checked that the head is not below it. Other errors are transient.
 func (f *Follower) checkCursor(ctx context.Context, cur store.Cursor, hasCursor bool) error {
 	if !hasCursor {
 		return nil
 	}
 	b, err := f.rpc.BlockByNumber(ctx, cur.Block)
+	if errors.Is(err, ethereum.NotFound) {
+		return ErrDeepReorg
+	}
 	if err != nil {
 		return err
 	}
