@@ -495,6 +495,14 @@ func CrossCheck(c Chain, p params.StockTrader) error {
 	return nil
 }
 
+// CheckRPCURL applies the RPC URL scheme rules: https or wss, or plain http or ws only on loopback hosts. The indexer
+// uses the same rules as the orchestrator.
+func CheckRPCURL(raw string) error { return checkRPCURL(raw) }
+
+// URLSecretParts returns the forms of an RPC URL that a redactor must remove: the URL as parsed and as net/http prints
+// it, and the parts that usually carry a key (password, user name, query values, long path segments).
+func URLSecretParts(raw string) []string { return append([]string{raw}, urlSecretParts(raw)...) }
+
 // checkRPCURL accepts https and wss RPC endpoints, and plain http or ws only on loopback hosts for local nodes. The
 // orchestrator signs with the operator key, so a plaintext remote RPC could be read or tampered with in transit.
 func checkRPCURL(raw string) error {

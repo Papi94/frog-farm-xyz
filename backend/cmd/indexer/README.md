@@ -1,0 +1,153 @@
+# Frog Farm indexer
+
+The indexer implements the components in [design.md](../../../design.md) under "Indexer and backend reporting". It runs as one process with three parts:
+
+- **Chain follower.** It follows `VaultCreated` from the configured `FrogVaultFactory`. For every vault the factory created, it also follows `TokenSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, and `OwnershipTransferred`. The last one keeps "vaults by owner" correct after an `Ownable2Step` transfer. On-chain facts come only from the follower.
+- **Ingest listener.** This private `http.Server` should listen on the tailnet address only. It serves `POST /v1/ingest/authorizations` and `POST /v1/ingest/reports`, as specified in [schemas/reports](../../../schemas/reports/README.md).
+- **Read API listener.** This public `http.Server` is read-only and serves the web UI.
+
+The code lives in the backend Go module, not in a separate `indexer/` module. Go's `internal` rule allows only packages inside `backend/` to import `backend/internal/report`, the shared report implementation. The same rule covers the `FrogVault` ABI bindings in `internal/vault` and the RPC URL rules in `internal/config`. A separate module would have to copy or re-export them, and it would bring a second dependency set to verify. The indexer adds no new Go modules. Storage uses only the standard library, and the payload schemas are checked with `santhosh-tekuri/jsonschema/v6`, which the backend already requires.
+
+| Package | Responsibility |
+| --- | --- |
+| `cmd/indexer` | Command: configuration, listeners, timeouts, and shutdown. |
+| `internal/indexer/config` | Strict config file loader, `INDEXER_RPC_URL` override, and the ingest bind-address check. |
+| `internal/indexer/follow` | Chain follower: bounded `eth_getLogs` ranges, confirmations, reorg checks, and a restart-safe cursor. |
+| `internal/indexer/store` | Durable append-only store, replayed into memory at startup. |
+| `internal/indexer/ingest` | Ingest handlers and every check from design.md, plus per-signer and global rate limits. |
+| `internal/indexer/api` | Read API with pagination and a CORS allowlist. |
+| `internal/indexer/indexertest` | Test helpers: anvil's public development keys, log builders, and a fake grant reader. |
+
+## Run
+
+```sh
+cd backend
+go build ./cmd/indexer
+./indexer --config config/indexer.example.json
+```
+
+| Flag or variable | Meaning |
+| --- | --- |
+| `--config` or `INDEXER_CONFIG` | Config file path. |
+| `INDEXER_RPC_URL` | Overrides `rpcUrl`. Treat it as a secret: provider URLs often embed keys. The indexer redacts it from errors and logs. |
+| `--allow-public-ingest` | Allows the ingest listener on a wildcard or public address. Use it only for the public HTTPS fallback; see [Deployment](#deployment). Off by default. |
+
+At startup the indexer checks that the RPC reports the configured chain ID. It then opens the data directory, which holds a lock so only one indexer uses it. It binds both listeners before it starts the follower. It stops on `SIGINT` or `SIGTERM`, and also when a listener fails or the follower detects a reorg deeper than its confirmations.
+
+## Configuration
+
+[config/indexer.example.json](../../config/indexer.example.json) is a minimal example for a local anvil chain. Unknown fields are rejected.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `chainId` | required | The chain to index. The RPC must report the same ID, and ingest rejects any other chain with `unsupported-chain`. |
+| `rpcUrl` | required unless `INDEXER_RPC_URL` is set | Must use `https` or `wss`. Plain `http` or `ws` is accepted only for loopback hosts, the same rule as the orchestrator. |
+| `factory` | required | The `FrogVaultFactory` address. Only vaults it created are indexed and accepted at ingest. |
+| `startBlock` | `0` | The first block to scan. Use the factory's deployment block. |
+| `confirmations` | `0` | The follower reads only up to `head - confirmations`. Use at least 2 on an L2 and more on L1. |
+| `maxBlockRange` | `2000` | The largest `eth_getLogs` range, at most 100000. A failed query halves the range, which then grows back. |
+| `addressesPerQuery` | `200` | The most vault addresses in one `eth_getLogs` filter. |
+| `pollIntervalSeconds` | `5` | Wait between polls once the follower has caught up. |
+| `dataDir` | required | Directory for the store. It is created with mode `0700` and the log file with `0600`. |
+| `ingest.listen` | required | `ip:port` on the tailnet interface. |
+| `ingest.reporterPerMinute`, `ingest.reporterBurst` | `60`, `20` | Token bucket per verified signer: the reporter for reports, the operator for authorizations. |
+| `ingest.globalPerMinute`, `ingest.globalBurst` | `600`, `100` | Token bucket for all ingest requests, checked before decoding. |
+| `readApi.listen` | required | `host:port` of the public read API. It must differ from `ingest.listen`. |
+| `readApi.corsOrigins` | `[]` | Exact browser origins, such as `https://app.example`. Wildcards and paths are rejected, and plain `http` is allowed only for `localhost`. |
+
+## Deployment
+
+- **Run ingest on the tailnet only.** Set `ingest.listen` to the indexer host's Tailscale address, such as `100.101.102.103:8081`. The indexer refuses to start when `ingest.listen` is `0.0.0.0`, `[::]`, has an empty host, is a hostname, or is a public IP. Loopback, private (RFC 1918 and IPv6 ULA, which includes Tailscale's `fd7a:115c:a1e0::/48`), and `100.64.0.0/10` addresses are accepted. Restrict the ingest port to the backend host with Tailscale ACLs.
+- **Public fallback.** Without a tailnet, put ingest behind an HTTPS reverse proxy and start the indexer with `--allow-public-ingest`. The backend's address is then visible to the proxy host. Turn off access logging for the ingest routes on the proxy, because the indexer itself never logs or stores remote addresses.
+- **Read API.** Expose `readApi.listen` through a TLS-terminating reverse proxy or the platform's HTTPS ingress, and list the web UI's origin in `readApi.corsOrigins`. The read API has no write endpoints. It answers any method other than `GET`, `HEAD`, or a CORS preflight with `405`.
+- **Remote addresses.** No handler reads `RemoteAddr` or forwarding headers. Responses never echo a request. Both servers discard `net/http`'s internal error log, which can contain client addresses in TLS and panic messages. The tests check that the read API, the store file, and the log never contain a sender's address.
+- **Backups.** The store is one append-only file, `indexer.log`. Back it up while the indexer is stopped, or copy it and let the next start drop a torn final line.
+
+## Ingest
+
+Both endpoints read at most 16 KiB of the body and reject a larger one with `payload-too-large` before decoding. They accept `Content-Type: application/json` or no content type. Requests are decoded strictly: unknown, missing, repeated, or differently cased members are `malformed`. Responses follow `authorization-response.v1` and `report-response.v1`. They carry only `schemaVersion`, `status`, `code`, and, for `retry`, `retryAfterSeconds` with a matching `Retry-After` header.
+
+An **authorization** is accepted when:
+
+1. its signature recovers to `operator` for the configured chain (`report.AuthorizationRequest.Verify`), and the request names the configured chain;
+2. the factory created the vault (`unknown-vault` otherwise);
+3. `getGrant(grantId).operator` equals `operator`, read with `eth_call` at the latest block (`operator-mismatch`). A failed read returns `retry` with `unavailable`;
+4. `nonce` is above the stored highest nonce for the vault, grant, and operator (`stale-nonce`). Resubmitting the stored authorization with the same signature returns `duplicate`;
+5. for a non-zero `reporter`, `expiresAt` is in the future (`authorization-expired`). A revocation is accepted whatever its `expiresAt`.
+
+The new highest-nonce authorization is written and synced to disk before the indexer responds.
+
+A **report** is accepted when:
+
+1. its signature recovers to `reporter`, `keccak256(payload)` equals `payloadHash`, and the payload passes the byte rules and its kind's JSON Schema (`payload-invalid`);
+2. the factory created the vault;
+3. the stored highest-nonce authorization for the vault, grant, and operator names this reporter. A revocation or another reporter returns `reporter-not-authorized`. Its signature must also recover to `operator` over the authorization rebuilt from the report's chain, vault, grant, operator, and reporter, and `issuedAt` must not be after its `expiresAt` (`authorization-expired`);
+4. `getGrant(grantId).operator` equals `operator` on-chain;
+5. the grant was not revoked at or before `issuedAt`. The revocation time is the `GrantRevoked` block time from the follower. Reports issued earlier are kept as history. If `getGrant` shows the grant revoked but the follower has not yet confirmed the revocation block, the indexer cannot know the revocation time, so it answers `retry` with `unavailable`;
+6. `issuedAt` is within five minutes of the indexer's clock (`clock-skew`);
+7. `sequence` is above the last stored sequence for the vault, grant, and operator, and `issuedAt` is not before that report's `issuedAt` (`sequence-not-increasing`).
+
+A resubmission with the same sequence and signature returns `duplicate`. The indexer checks for it before any chain read, so the backend can retry after a lost response even during an RPC outage. Steps 3, 5, and 7 run again under the store lock, so two concurrent submissions cannot both take one sequence, and a revocation stored meanwhile applies.
+
+The factory must create a vault, and the follower must confirm that creation, before any ingest for the vault succeeds. Until then the indexer answers `unknown-vault`.
+
+| HTTP status | Codes |
+| --- | --- |
+| 200 | `accepted`, `duplicate` |
+| 400 | `malformed`, `unsupported-chain`, `payload-hash-mismatch`, `payload-invalid`, `clock-skew` |
+| 403 | `bad-signature`, `signer-mismatch`, `reporter-not-authorized`, `authorization-expired`, `operator-mismatch`, `grant-revoked` |
+| 404 | `unknown-vault` |
+| 409 | `stale-nonce`, `sequence-not-increasing` |
+| 413 | `payload-too-large` |
+| 429 | `rate-limited` (retry) |
+| 503 | `unavailable` (retry) |
+
+## Read API
+
+All endpoints are `GET`. Lists take `offset`, default 0, and `limit`, default 50 and at most 200. They return `{"items": [...], "total": n, "nextOffset": n|null}`. These lists only grow at the end, so offsets stay valid between pages.
+
+Vaults by owner is the exception, because a transfer removes a vault from one owner's list and adds it to another's, which would shift offsets. It takes `cursor`, default 0, and `limit`, refuses `offset`, and returns `{"items": [...], "total": n, "nextCursor": n|null}`. Pass `nextCursor` as the next request's `cursor`. The cursor is a position in the creation order of all the factory's vaults, which never changes, so a vault the owner keeps is never skipped or repeated when other vaults are transferred between page requests. A vault transferred to the owner meanwhile appears if it was created after the cursor. Addresses in paths are 40 hex digits in any case. Large integers are decimal strings.
+
+| Path | Returns |
+| --- | --- |
+| `/v1/status` | Chain ID, factory, start block, last indexed block, and vault count. |
+| `/v1/owners/{owner}/vaults` | Vaults the owner currently owns, in creation order, paged with `cursor`. |
+| `/v1/vaults/{vault}` | One vault: owner, creator, and creation block, time, and transaction. |
+| `/v1/vaults/{vault}/tokens` | The latest `TokenSet` for each token. |
+| `/v1/vaults/{vault}/grants` | Grants with their limits, routes, and rate limit. Each includes `spent` (the sum of `Executed` `amountIn`), execution count, revocation block, time, and transaction, and `currentAuthorization` (the stored highest-nonce authorization in the `authorization-request.v1` shape, possibly a revocation). |
+| `/v1/vaults/{vault}/grants/{grantId}` | One grant. This and the grant's `authorization` and `reports` endpoints answer `404` with `unknown-grant` until the follower has indexed the grant's `GrantCreated`, and with `unknown-vault` for a vault the factory did not create. |
+| `/v1/vaults/{vault}/grants/{grantId}/authorization` | The grant's current authorization with the operator's signature. |
+| `/v1/vaults/{vault}/grants/{grantId}/reports` | Accepted reports in sequence order. Each follows [report-record.v1](../../../schemas/reports/envelopes/report-record.v1.schema.json): the signed message, the reporter signature, the exact payload bytes as base64, the full authorization message and operator signature it was accepted under, and the indexer's `receivedAt`. |
+| `/v1/vaults/{vault}/executions` | `Executed` events in chain order, optionally filtered with `?grantId=`. Each includes `contextReports`: the sequences of `execution-context` reports that name the event's transaction and match its vault, grant, and operator. The UI shows such a report only next to that event. |
+| `/v1/vaults/{vault}/owner-calls` | `OwnerCallExecuted` events: target, value, and selector. |
+
+Token balances are not indexed or served, a deliberate deferral in this first version of the indexer. The browser reads each vault's token balances directly from the chain, for example with `balanceOf` on the tokens listed by `/v1/vaults/{vault}/tokens`. Balances change with every transfer, including plain ERC-20 transfers into the vault that emit no vault event, so following them would mean following every token's `Transfer` logs or polling `balanceOf`. design.md records the same deferral.
+
+## Storage
+
+The store is a single append-only file, `<dataDir>/indexer.log`. Each line is `<crc32c> <JSON record>`. Its first record binds the directory to the chain ID, factory, and start block; a different configuration refuses to open it. Records are:
+
+- **chain batch**: the raw logs of a block range, verbatim with block hash, block time, transaction hash, and log index, and the new cursor (last block and its hash);
+- **authorization**: the message and signature exactly as received, with `receivedAt`;
+- **report**: the message, signature, and payload base64 exactly as received, with the covering authorization and `receivedAt`.
+
+Every append is synced before the indexer acknowledges it. On start, the indexer replays the file into memory and decodes the logs with the same code it uses live. It drops a torn final line from a crash during an append. It refuses to start if any other line is damaged. To bound writes, a range without logs is written at most once a minute. After a restart, the follower re-reads those empty blocks.
+
+Limitations: the whole state is held in memory, and the file is never compacted. That suits the hackathon's scale. A reorg deeper than `confirmations` stops the follower, because it found that the stored cursor block is no longer canonical: its hash changed, the node reports it as not found, or the canonical head is below it. To recover, start with a new data directory, raise `confirmations`, and have the backend resubmit its authorizations.
+
+## Follower details
+
+Each step reads the head, checks that the stored cursor's block hash is still canonical, and processes the next range up to `head - confirmations`. First it queries `VaultCreated` from the factory. Then it queries the followed vault events for all known vaults and the vaults created in that range, in chunks of `addressesPerQuery`. A vault's own logs from its creation block are applied after its `VaultCreated`. Every log's block hash must match the node's block at that height, and the range's last block must keep the hash it had before the cursor check, or the range is retried. The second rule catches a reorg that lands while the range is read, even one that replaces only blocks without followed logs; the next step's cursor check then stops the follower if the reorg reached a processed block. A head below the stored cursor block, or a cursor block the node reports as not found (a `null` block), is a deep reorg and stops the follower, also when the head is below `confirmations`. Other RPC errors are transient: they are logged with the RPC URL redacted and retried with backoff. Point `rpcUrl` at one node or at a provider with a consistent view of the chain, because a load balancer that answers from a node lagging behind the cursor makes the follower stop.
+
+## Tests
+
+```sh
+cd backend
+go test ./internal/indexer/...
+INDEXER_ANVIL_TEST=1 FOUNDRY_BIN=/path/to/foundry go test -run Anvil -v ./internal/indexer/follow/
+```
+
+- `ingest` tests every rejection path, run through the HTTP handler: wrong signer, foreign grant, revoked before `issuedAt`, stale or future `issuedAt`, replayed or lower sequence, altered payload, schema violation, oversized body or payload, superseded nonce, zero-address revocation, expired authorization, unknown vault, unsupported chain, malformed body, RPC outage, rate limits, and concurrent submissions of one sequence. It also tests the happy path and every negative case from `schemas/reports/vectors.json`, with a restart in between. Every response is validated against its response schema. `TestEmbeddedPayloadSchemasMatchSpec` fails when the embedded payload schemas drift from `schemas/reports/payloads`.
+- `api` checks that no read endpoint, response header, store file, or log line contains a sender's address or forwarding header. It also checks that served records match `report-record.v1` and re-verify like the browser does, and it tests pagination, including the vaults-by-owner cursor across a transfer between pages, the CORS allowlist, and that no write method is served.
+- `store` tests event decoding, replay, durable nonces, torn-line recovery, corruption and configuration mismatch, and the directory lock.
+- `follow` tests confirmations, bounded ranges, restart, deep reorgs (a replaced cursor block, a reorg during a range, a canonical chain shorter than the cursor, and a cursor block that is no longer found), transient cursor lookup errors, inconsistent logs, and range shrinking against a fake RPC, and the `null`-block mapping against a JSON-RPC server. `TestFollowerAgainstAnvil` starts anvil and runs `contracts/script/HederaDemo.s.sol` against it. It finally reverts anvil to a snapshot below the cursor and checks that the follower stops with a deep reorg. The script deploys the factory and a vault, sets tokens, creates a rate-limited grant, swaps, and revokes. The test then adds an owner call with `eth_sendTransaction` from an unlocked anvil account, follows the chain, and checks every indexed fact. It also checks the on-chain `getGrant` read and revocation-time ingest against that chain. The script's broadcast files and the `deploy/records/31337/` record are gitignored.

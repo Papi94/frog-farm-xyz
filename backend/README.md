@@ -52,6 +52,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/farmhand` | One tick, wiring the packages above. |
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, and authorization coverage. Shared with the indexer. Not yet wired into the tick. |
 | `cmd/farmhand` | CLI. |
+| `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
 ## Usage
 
