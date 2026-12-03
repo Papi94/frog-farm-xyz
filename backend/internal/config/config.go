@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -166,8 +167,8 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 	if rpc == "" {
 		return Config{}, fmt.Errorf("set rpcUrl in the chain config or %s", EnvRPCURL)
 	}
-	if _, err := url.ParseRequestURI(rpc); err != nil {
-		return Config{}, errors.New("RPC URL is not a valid URL")
+	if err := checkRPCURL(rpc); err != nil {
+		return Config{}, err
 	}
 	cfg.RPCURL = redact.NewSecret(rpc)
 
@@ -493,4 +494,28 @@ func CrossCheck(c Chain, p params.StockTrader) error {
 		return errors.New("params assets.quote is not in the chain config")
 	}
 	return nil
+}
+
+// checkRPCURL accepts https and wss RPC endpoints, and plain http or ws only on loopback hosts for local nodes. The
+// orchestrator signs with the operator key, so a plaintext remote RPC could be read or tampered with in transit.
+func checkRPCURL(raw string) error {
+	u, err := url.ParseRequestURI(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("RPC URL is not a valid URL")
+	}
+	switch u.Scheme {
+	case "https", "wss":
+		return nil
+	case "http", "ws":
+		host := u.Hostname()
+		if host == "localhost" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return errors.New("RPC URL must use https or wss unless it points at localhost")
+	default:
+		return errors.New("RPC URL must use https or wss")
+	}
 }
