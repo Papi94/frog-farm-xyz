@@ -4,7 +4,7 @@ import { frogVaultAbi } from "@/abi";
 import { baseConfig } from "@/config/chains";
 import { DEMO_FIELDS, demoActivity, demoVaultState } from "@/demo/fixture";
 import {
-  fetchReplacementSnapshot, matchingReplacementRoutes, parseReplacementExpiry, remainingPermitBudget, replacementReviewError, replacementSnapshot,
+  fetchReplacementSnapshot, keepSamePermitTotal, matchingReplacementRoutes, parseReplacementExpiry, remainingPermitBudget, replacementBudgetText, replacementReviewError, replacementSnapshot,
 } from "./grantReplacement";
 import { grantCreationRoutes, replacementGrant, replacementPermitDiff } from "./permit";
 import { buildReplacementPreview, previewToText } from "./preview";
@@ -23,6 +23,16 @@ describe("replace grant limits", () => {
     const { grant } = clover();
     expect(remainingPermitBudget(grant)).toBe(750_000_000n);
     expect(remainingPermitBudget({ ...grant, spent: grant.totalBudget + 1n })).toBe(0n);
+    expect(keepSamePermitTotal(grant, 90_000_000n)).toEqual({ totalBudget: 750_000_000n, maxAmountPerTrade: 90_000_000n });
+    expect(keepSamePermitTotal(grant, 900_000_000n)).toEqual({ totalBudget: 750_000_000n, maxAmountPerTrade: 750_000_000n });
+    expect(keepSamePermitTotal({ ...grant, spent: grant.totalBudget }, 1n)).toEqual({ totalBudget: 0n, maxAmountPerTrade: 0n });
+  });
+
+  it("explains that the new allowance is additional to the amount already spent", () => {
+    const { grant } = clover();
+    expect(replacementBudgetText(grant, 750_000_000n, { symbol: "USDC", decimals: 6 })).toBe(
+      "This creates a new grant. Its spend and trade counters start at zero. The Farmhand can spend up to 750 USDC more, on top of the 250 USDC already spent under grant #1.",
+    );
   });
 
   it("builds one exact revoke-plus-grant multicall, preserving every original route hash", () => {

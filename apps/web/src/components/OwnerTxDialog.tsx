@@ -47,7 +47,7 @@ export function OwnerTxDialog({
   signReady?: boolean;
   showRawCalldata?: boolean;
   keepOpenWhileBusy?: boolean;
-  reviewSummary?: ReactNode;
+  reviewSummary?: ReactNode | ((locked: boolean) => ReactNode);
   children?: ReactNode;
 }) {
   const client = usePublicClient({ chainId: config.id });
@@ -94,7 +94,7 @@ export function OwnerTxDialog({
       }
     >
       <div className="stack flow-review">
-        {reviewSummary}
+        {typeof reviewSummary === "function" ? reviewSummary(tx.busy || sent) : reviewSummary}
         <Receipt
           eyebrow={`Owner transaction · ${config.name} (${config.id})`}
           title={receiptTitle}

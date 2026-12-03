@@ -528,3 +528,7 @@
 @media (max-width: 480px) {
   .permit-slip .permit-pair-fields { grid-template-columns: 1fr; }
 }
+
+.permit-review-date { white-space: nowrap; }
+.permit-budget-helper { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.permit-budget-helper .btn, .permit-summary .btn { min-height: 44px; }

@@ -4,6 +4,7 @@ import type { ChainConfig } from "@/config/chains";
 import type { GrantView, VaultState } from "./chainReads";
 import { grantStatus } from "./policy";
 import { encodeSingleHop, encodeTokenPair, encodeV4PoolKey, routeHash, V3_FEE_TIERS } from "./route";
+import { amountText, type TokenMeta } from "./tokens";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface ReplacementSnapshot {
@@ -18,6 +19,15 @@ export interface ReplacementSnapshot {
 
 export function remainingPermitBudget(grant: Pick<GrantView, "spent" | "totalBudget">): bigint {
   return grant.spent < grant.totalBudget ? grant.totalBudget - grant.spent : 0n;
+}
+
+export function keepSamePermitTotal(grant: Pick<GrantView, "spent" | "totalBudget">, cap: bigint) {
+  const totalBudget = remainingPermitBudget(grant);
+  return { totalBudget, maxAmountPerTrade: cap < totalBudget ? cap : totalBudget };
+}
+
+export function replacementBudgetText(original: Pick<GrantView, "id" | "spent">, newBudget: bigint, token: TokenMeta): string {
+  return `This creates a new grant. Its spend and trade counters start at zero. The Farmhand can spend up to ${amountText(newBudget, token)} more, on top of the ${amountText(original.spent, token)} already spent under grant #${original.id}.`;
 }
 
 export function replacementSnapshot(state: VaultState, grant: GrantView): ReplacementSnapshot {

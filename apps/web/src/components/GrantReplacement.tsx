@@ -8,10 +8,10 @@ import { frogVaultAbi } from "@/abi";
 import { adapterInfo } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
-import { formatUtc } from "@/lib/format";
+import { formatTokenAmount, formatUtc, parseAmount } from "@/lib/format";
 import {
-  fetchReplacementSnapshot, matchingReplacementRoutes, parseReplacementExpiry,
-  remainingPermitBudget, replacementReviewError, replacementSnapshot, type ReplacementSnapshot,
+  fetchReplacementSnapshot, keepSamePermitTotal, matchingReplacementRoutes, parseReplacementExpiry,
+  remainingPermitBudget, replacementBudgetText, replacementReviewError, replacementSnapshot, type ReplacementSnapshot,
 } from "@/lib/grantReplacement";
 import { useActivity } from "@/lib/hooks";
 import {
@@ -35,6 +35,12 @@ interface Review {
   before: string;
   expiry: bigint;
   runs: number;
+  budgetText: string;
+}
+
+function ReviewedSentence({ text }: { text: string }) {
+  const match = text.match(/^(.* until )(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC)\.$/);
+  return match ? <>{match[1]}<span className="permit-review-date">{match[2]}</span>.</> : text;
 }
 
 export function GrantReplacement({ scope, state, grant, onClose }: {
@@ -54,8 +60,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   const unused = remainingPermitBudget(baseline.grant);
   const [limits, setLimits] = useState(() => editPermitLimits({
     ...baseline.grant,
-    totalBudget: unused,
-    maxAmountPerTrade: unused < baseline.grant.maxAmountPerTrade ? unused : baseline.grant.maxAmountPerTrade,
+    ...keepSamePermitTotal(baseline.grant, baseline.grant.maxAmountPerTrade),
   }, input.decimals ?? 0));
   const [expiry, setExpiry] = useState(() => formatUtc(baseline.grant.expiry).slice(0, 19));
   const [review, setReview] = useState<Review>();
@@ -74,6 +79,18 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   const sentence = (grantLimits: NonNullable<typeof draftLimits>, until: bigint) => permitSentence({
     name: "The operator", limits: grantLimits, input, output, expiry: until,
   });
+  const applySameTotal = () => {
+    const decimals = input.decimals;
+    if (decimals === undefined || unused === 0n || submitted.current) return;
+    setLimits((previous) => {
+      const cap = parseAmount(previous.perTrade, decimals) ?? original.maxAmountPerTrade;
+      const kept = keepSamePermitTotal(original, cap);
+      return { ...previous, perTrade: formatTokenAmount(kept.maxAmountPerTrade, decimals), budget: formatTokenAmount(kept.totalBudget, decimals) };
+    });
+    setReview(undefined);
+    setAcknowledged(false);
+    setError(undefined);
+  };
 
   const closeReview = useCallback(() => {
     if (submitted.current) {
@@ -150,6 +167,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
         ...replacementPermitDiff(snapshot.grant, replacement, state, config),
         expiry: replacement.expiry,
         runs: replacement.maxExecutionsPerWindow,
+        budgetText: replacementBudgetText(snapshot.grant, replacement.totalBudget, input),
       });
     } catch (err) {
       setError(errorMessage(err));
@@ -211,6 +229,12 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
               return next;
             })}
           />
+          <div className="permit-budget-helper">
+            <button type="button" className="btn btn-secondary btn-small" disabled={unused === 0n} onClick={applySameTotal}>
+              Keep the same total
+            </button>
+            <small className="muted">{amountText(unused, input)} left from the original budget. The trade cap is limited to this amount.</small>
+          </div>
           <label className="field">
             <span>Expiry (UTC)</span>
             <input type="datetime-local" step={1} value={expiry} onChange={(event) => setExpiry(event.target.value)} />
@@ -228,17 +252,21 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       {review && (
         <OwnerTxDialog
           title="Review change to grant limits"
-          receiptTitle={`Replace grant #${original.id}`}
+          receiptTitle={`Replaces #${original.id} with #${review.snapshot.nextGrantId}`}
           rows={[
             ["Price protection", protectionText(permitProtection(review.snapshot.input, review.snapshot.output))],
           ]}
-          reviewSummary={
+          reviewSummary={(locked) => (
             <section className="permit-summary" aria-label="Before and after">
-              <p><strong>Before</strong><br />{review.before}</p>
+              <p><strong>Before</strong><br /><ReviewedSentence text={review.before} /></p>
               <p className="muted">{amountText(review.snapshot.grant.spent, input)} spent · {review.snapshot.grant.remaining.toString()} trades left this window</p>
-              <p><strong>After</strong><br />{review.after}</p>
+              <p><strong>After</strong><br /><ReviewedSentence text={review.after} /></p>
+              <p>{review.budgetText}</p>
+              <button type="button" className="btn btn-secondary btn-small" onClick={applySameTotal} disabled={locked || unused === 0n}>
+                Keep the same total
+              </button>
             </section>
-          }
+          )}
           config={config}
           account={account}
           to={vault}
@@ -253,7 +281,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
           onSubmitted={() => { submitted.current = true; }}
         >
           <Notice kind="warning">
-            The replacement starts with a fresh budget. Its first trade opens a new window for up to {review.runs} trades.
+            The first trade on the new grant opens a window for up to {review.runs} trades.
             The app checks usage again before opening the wallet. A trade may still confirm before the replacement.
             Submit one replacement at a time. Concurrent replacements can create two active grants.
           </Notice>
