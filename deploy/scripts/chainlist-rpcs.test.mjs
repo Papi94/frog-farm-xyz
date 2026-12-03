@@ -45,4 +45,12 @@ test("unknown chains return null", () => {
 test("rejects malformed URLs", () => {
   assert.equal(isKeylessHttps("not a url"), false);
   assert.equal(isKeylessHttps("https://testnet.hashio.io/api"), true);
+  for (const keyed of [
+    "https://rpc.example.org/?projectId=abc",
+    "https://rpc.example.org/v1?auth=abc",
+    "https://lb.example.org/ogrpc?network=base&dkey=abc",
+    "https://rpc.example.org/#token",
+  ]) {
+    assert.equal(isKeylessHttps(keyed), false, keyed);
+  }
 });

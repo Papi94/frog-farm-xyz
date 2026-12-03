@@ -127,7 +127,11 @@
       "verification": {
         "checkedAt": "2026-12-04",
         "method": "Read-only eth_call: USDC symbol/decimals, feed descriptions, SwapRouter02.factory() and WETH9().",
-        "unverified": ["tokens.USDC.feedHeartbeatSeconds"]
+        "unverified": [
+          "tokens.USDC.feedHeartbeatSeconds",
+          "tokens.WETH.feedHeartbeatSeconds",
+          "tokens.WETH.maxStalenessSeconds"
+        ]
       }
     },
     "296": {
@@ -166,7 +170,7 @@
       },
       "verification": {
         "checkedAt": "2026-12-04",
-        "method": "Read-only eth_call: feed decimals, descriptions and latestRoundData (fresh within minutes); SaucerSwap router bytecode contains selector 0x414bf389 and factory()/WHBAR() respond.",
+        "method": "Read-only eth_call: feed decimals and latestRoundData (fresh within minutes). description() on the BTC/USD feed reverted through the Hashio relay, so feeds are identified by address and latestRoundData only. SaucerSwap router bytecode contains selector 0x414bf389 and factory()/WHBAR() respond.",
         "unverified": ["saucerswap.v2SwapRouter", "saucerswap.v2Factory"]
       }
     },

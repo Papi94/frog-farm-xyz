@@ -9,6 +9,29 @@ import {OracleSwapAdapter} from "../src/demo/OracleSwapAdapter.sol";
 import {DemoToken} from "../src/demo/DemoToken.sol";
 import {PriceFloor} from "../src/libraries/PriceFloor.sol";
 import {MockAggregator} from "./mocks/MockAggregator.sol";
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+/// @notice Takes a 1% fee on every transfer, so the receiver gets less than the requested amount.
+contract FeeOnTransferToken is ERC20 {
+    constructor() ERC20("Fee", "FEE") {}
+
+    function decimals() public pure override returns (uint8) {
+        return 6;
+    }
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        if (from != address(0) && to != address(0)) {
+            uint256 fee = value / 100;
+            super._update(from, address(0), fee);
+            value -= fee;
+        }
+        super._update(from, to, value);
+    }
+}
 
 contract OracleSwapAdapterTest is Test {
     address internal owner = makeAddr("owner");
@@ -180,6 +203,21 @@ contract OracleSwapAdapterTest is Test {
         vm.stopPrank();
         assertEq(usdc.balanceOf(trader), 10_000e6);
         assertEq(wbtc.balanceOf(attacker), 0);
+    }
+
+    function test_swap_rejectsFeeOnTransferInput() public {
+        FeeOnTransferToken fee = new FeeOnTransferToken();
+        vm.prank(owner);
+        adapter.setFeed(address(fee), address(usdcFeed), MAX_AGE);
+        fee.mint(trader, 100e6);
+        uint256 inventory = wbtc.balanceOf(address(adapter));
+
+        vm.startPrank(trader);
+        fee.approve(address(adapter), 50e6);
+        vm.expectRevert(abi.encodeWithSelector(OracleSwapAdapter.InputShortfall.selector, 49.5e6, 50e6));
+        adapter.swap(address(fee), address(wbtc), 50e6, 0, trader, abi.encodePacked(address(fee), address(wbtc)));
+        vm.stopPrank();
+        assertEq(wbtc.balanceOf(address(adapter)), inventory);
     }
 
     function test_swap_requiresCallerApproval() public {

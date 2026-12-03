@@ -60,6 +60,7 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
     error RecipientNotCaller();
     error InsufficientOutput(uint256 amountOut, uint256 minAmountOut);
     error InsufficientInventory(uint256 available, uint256 amountOut);
+    error InputShortfall(uint256 received, uint256 amountIn);
 
     constructor(address owner_, address sequencerUptimeFeed_, uint16 spreadBps_) Ownable(owner_) {
         sequencerUptimeFeed = sequencerUptimeFeed_;
@@ -131,7 +132,11 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
         uint256 available = IERC20(tokenOut).balanceOf(address(this));
         if (available < amountOut) revert InsufficientInventory(available, amountOut);
 
+        // Pay out only for input actually received, so fee-on-transfer or rebasing tokens cannot drain inventory.
+        uint256 inBefore = IERC20(tokenIn).balanceOf(address(this));
         IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
+        uint256 received = IERC20(tokenIn).balanceOf(address(this)) - inBefore;
+        if (received != amountIn) revert InputShortfall(received, amountIn);
         IERC20(tokenOut).safeTransfer(recipient, amountOut);
         emit Swapped(msg.sender, recipient, tokenIn, tokenOut, amountIn, amountOut);
     }

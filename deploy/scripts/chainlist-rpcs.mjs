@@ -43,7 +43,8 @@ function parseArgs(argv) {
 }
 
 // Chainlist marks key-bearing URLs with ${...} templates, but some entries embed a key directly in the path or
-// query. Reject both, plus anything that is not plain HTTPS.
+// query. Reject both, plus anything that is not plain HTTPS. Keyless public RPCs need no query string, so any query
+// string fails closed (for example ?projectId=, ?auth= or ?dkey=).
 const KEY_PATTERNS = [
   /\$\{/, // template placeholder such as ${INFURA_API_KEY}
   /[{}]/,
@@ -62,6 +63,7 @@ export function isKeylessHttps(url) {
   }
   if (parsed.protocol !== "https:") return false;
   if (parsed.username || parsed.password) return false;
+  if (parsed.search || parsed.hash) return false;
   return !KEY_PATTERNS.some((re) => re.test(url));
 }
 
