@@ -1,0 +1,50 @@
+# Frog Farm secret-scanning rules. scripts/scan-secrets always passes this file explicitly, so a .gitleaks.toml or
+# GITLEAKS_CONFIG elsewhere cannot replace it. The defaults stay enabled; these rules cover secrets this project
+# handles that the defaults miss.
+title = "Frog Farm gitleaks rules"
+
+[extend]
+useDefault = true
+
+# A 64-hex private key next to a key-like name. Transaction hashes, pool IDs and other bytes32 values use different
+# names, so they do not match.
+[[rules]]
+id = "evm-private-key"
+description = "EVM private key assigned to a key-like name"
+regex = '''(?i)(?:private[_-]?key|priv[_-]?key|secret[_-]?key|signer[_-]?key|operator[_-]?key|owner[_-]?key|deployer[_-]?key|wallet[_-]?key|\bpk)["'`]?\s*[:=]\s*["'`]?(?:0x)?([0-9a-f]{64})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["key", "pk"]
+
+# Any 64-hex value in a file whose name says it holds a key.
+[[rules]]
+id = "evm-private-key-file"
+description = "64-hex value in a key file"
+path = '''(?i)(?:\.hex$|(?:^|/)[^/]*(?:private|operator|owner|deployer|signer|wallet)[^/]*key[^/]*$)'''
+regex = '''(?:0x)?([0-9a-fA-F]{64})'''
+secretGroup = 1
+entropy = 3.0
+
+# RPC URLs that embed a provider key in the path.
+[[rules]]
+id = "keyed-rpc-url"
+description = "RPC URL with an embedded provider key"
+regex = '''(?i)https?://[^\s"'<>]*(?:alchemy\.com/v2/|infura\.io/v3/|quiknode\.pro/|ankr\.com/[a-z0-9_]+/|chainstack\.com/|blastapi\.io/|getblock\.io/)([A-Za-z0-9_-]{16,})'''
+secretGroup = 1
+keywords = ["alchemy", "infura", "quiknode", "ankr", "chainstack", "blastapi", "getblock"]
+
+# RPC URLs that pass a key as a query parameter, such as dRPC's dkey.
+[[rules]]
+id = "keyed-rpc-query"
+description = "RPC URL with a key query parameter"
+regex = '''(?i)https?://[^\s"'<>]+[?&](?:dkey|apikey|api_key|key|token|auth|projectid)=([A-Za-z0-9_-]{16,})'''
+secretGroup = 1
+keywords = ["dkey", "apikey", "api_key", "key=", "token=", "auth=", "projectid"]
+
+# BIP-39 seed phrases assigned to a seed-like name.
+[[rules]]
+id = "bip39-mnemonic"
+description = "Seed phrase assigned to a mnemonic or seed name"
+regex = '''(?i)(?:mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|secret[_ -]?phrase)["'`]?\s*[:=]\s*["'`]((?:[a-z]{3,8}[ \t]+){11,23}[a-z]{3,8})["'`]'''
+secretGroup = 1
+keywords = ["mnemonic", "seed", "phrase"]
