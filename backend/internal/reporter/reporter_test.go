@@ -377,6 +377,54 @@ func TestExpiredAuthorizationIsSkipped(t *testing.T) {
 	}
 }
 
+// An authorization that expires before the issuedAt the reporter would assign is skipped before a sequence is
+// reserved. Here the clock went backwards: now is before expiresAt, but the stored last issuedAt is after it. The
+// skipped report uses no sequence, so the first report after the authorization is renewed takes the next unused one.
+func TestExpiredAuthorizationConsumesNoSequence(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	repAddr := crypto.PubkeyToAddress(s.reporter.PublicKey)
+	key := CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.BuyGrant, Operator: crypto.PubkeyToAddress(s.operator.PublicKey)}
+	s.auths = s.auths[:1]
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t)) // sequence 1, issuedAt now
+	closeReporter(t, r)
+
+	// The clock is an hour behind and the new authorization expires half an hour before the stored issuedAt.
+	s.now = func() time.Time { return now.Add(-time.Hour) }
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, repAddr, 2, uint64(now.Add(-30*time.Minute).Unix()))}
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	var skipped []audit.ReportOutcome
+	for _, o := range s.audit.outcomes() {
+		if o.Kind == report.KindHold {
+			skipped = append(skipped, o)
+		}
+	}
+	if len(skipped) != 1 || skipped[0].Status != "skipped" || skipped[0].Code != SkipAuthorizationExpired || skipped[0].Sequence != 0 {
+		t.Fatalf("hold outcomes %+v", skipped)
+	}
+	seqs, err := OpenSequences(s.seqPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seq, at := seqs.Last(key); seq != 1 || at != uint64(now.Unix()) {
+		t.Fatalf("the skipped report changed the stored counter: sequence %d, issuedAt %d", seq, at)
+	}
+
+	// Renewed, with the clock right again: the next report uses sequence 2, leaving no gap.
+	s.now = func() time.Time { return now }
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, repAddr, 3, uint64(now.Add(time.Hour).Unix()))}
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(rejects) != 0 || len(got) != 2 || got[0].Verified.Report.Sequence != 1 || got[1].Verified.Report.Sequence != 2 {
+		t.Fatalf("reports %d, rejects %v", len(got), rejects)
+	}
+}
+
 func TestEnqueueNeverBlocksAndCountsDrops(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

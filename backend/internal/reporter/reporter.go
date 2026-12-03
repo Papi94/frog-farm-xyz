@@ -372,19 +372,22 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 		return 0
 	}
 	key := CounterKey{ChainID: r.o.ChainID, Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator}
-	seq, issuedAt, err := r.o.Sequences.Reserve(key, now)
+	// Every skip happens before this point or inside Reserve, which reserves nothing when the issuedAt it would assign
+	// (never below the last one, so it can exceed now after the clock went backwards) is past the authorization's
+	// expiry. A skipped report therefore uses no sequence. Only a failure after the reservation, such as a signing
+	// error, leaves a gap, as a crash would.
+	seq, issuedAt, err := r.o.Sequences.Reserve(key, now, auth.ExpiresAt)
+	if errors.Is(err, ErrIssuedAfterLimit) {
+		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired
+		r.record(t, outcome)
+		return 0
+	}
 	if err != nil {
 		outcome.Status, outcome.Code = StatusFailed, FailSequenceStore
 		r.record(t, outcome)
 		return 0
 	}
 	outcome.Sequence = seq
-	if issuedAt > auth.ExpiresAt {
-		// The clock went backwards past expiry; the reserved sequence becomes a gap.
-		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired
-		r.record(t, outcome)
-		return 0
-	}
 	req, err := report.SignReport(r.o.ChainID, report.Report{
 		Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator, Reporter: r.address,
 		Sequence: seq, IssuedAt: issuedAt, Kind: kind,

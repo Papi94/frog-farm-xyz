@@ -137,9 +137,15 @@ func (s *Sequences) Last(k CounterKey) (sequence, issuedAt uint64) {
 	return c.sequence, c.issuedAt
 }
 
+// ErrIssuedAfterLimit means the issuedAt Reserve would assign is after the caller's limit, typically the
+// authorization's expiresAt after the clock went backwards. Nothing was reserved.
+var ErrIssuedAfterLimit = errors.New("issuedAt would be after the limit")
+
 // Reserve increments k's counter, sets issuedAt to max(now, the last issuedAt), and durably writes the file before
-// returning them. On a write error the counter is unchanged in memory and nothing may be signed.
-func (s *Sequences) Reserve(k CounterKey, now uint64) (sequence, issuedAt uint64, err error) {
+// returning them. When that issuedAt would be after notAfter, it returns ErrIssuedAfterLimit and reserves nothing, so
+// a report skipped for that reason uses no sequence. On a write error the counter is unchanged in memory and nothing
+// may be signed.
+func (s *Sequences) Reserve(k CounterKey, now, notAfter uint64) (sequence, issuedAt uint64, err error) {
 	if k.GrantID == nil || k.GrantID.Sign() <= 0 {
 		return 0, 0, errors.New("counter needs a grant ID")
 	}
@@ -148,6 +154,9 @@ func (s *Sequences) Reserve(k CounterKey, now uint64) (sequence, issuedAt uint64
 	c, ok := s.counters[k.id()]
 	if !ok {
 		c = counter{key: CounterKey{ChainID: k.ChainID, Vault: k.Vault, GrantID: new(big.Int).Set(k.GrantID), Operator: k.Operator}}
+	}
+	if max(now, c.issuedAt) > notAfter {
+		return 0, 0, ErrIssuedAfterLimit
 	}
 	if c.sequence == math.MaxUint64 {
 		return 0, 0, errors.New("report sequence exhausted")

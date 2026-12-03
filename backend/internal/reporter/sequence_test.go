@@ -1,6 +1,8 @@
 package reporter
 
 import (
+	"errors"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -22,12 +24,12 @@ func TestSequencesPersistAcrossRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for want := uint64(1); want <= 3; want++ {
-		seq, at, err := s.Reserve(k1, 1000+want)
+		seq, at, err := s.Reserve(k1, 1000+want, math.MaxUint64)
 		if err != nil || seq != want || at != 1000+want {
 			t.Fatalf("reserve: %d %d %v", seq, at, err)
 		}
 	}
-	if seq, _, _ := s.Reserve(k2, 1000); seq != 1 {
+	if seq, _, _ := s.Reserve(k2, 1000, math.MaxUint64); seq != 1 {
 		t.Fatal("grants share a counter")
 	}
 
@@ -36,11 +38,11 @@ func TestSequencesPersistAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq, at, err := s.Reserve(k1, 500)
+	seq, at, err := s.Reserve(k1, 500, math.MaxUint64)
 	if err != nil || seq != 4 || at != 1003 {
 		t.Fatalf("after restart: seq %d issuedAt %d err %v", seq, at, err)
 	}
-	if seq, _, _ := s.Reserve(k2, 2000); seq != 2 {
+	if seq, _, _ := s.Reserve(k2, 2000, math.MaxUint64); seq != 2 {
 		t.Fatalf("grant 2 after restart: %d", seq)
 	}
 
@@ -61,21 +63,21 @@ func TestSequenceWriteFailureReservesNothing(t *testing.T) {
 	path := filepath.Join(dir, "a"+SequenceSuffix)
 	k := CounterKey{ChainID: 8453, Vault: vaultAddr, GrantID: big.NewInt(1), Operator: vaultAddr}
 	s, _ := OpenSequences(path)
-	if _, _, err := s.Reserve(k, 1); err != nil {
+	if _, _, err := s.Reserve(k, 1, math.MaxUint64); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if _, _, err := s.Reserve(k, 2); err == nil {
+	if _, _, err := s.Reserve(k, 2, math.MaxUint64); err == nil {
 		t.Skip("directory permissions are not enforced here")
 	}
 	if seq, _ := s.Last(k); seq != 1 {
 		t.Fatalf("failed write advanced the counter to %d", seq)
 	}
 	_ = os.Chmod(dir, 0o700)
-	if seq, _, err := s.Reserve(k, 3); err != nil || seq != 2 {
+	if seq, _, err := s.Reserve(k, 3, math.MaxUint64); err != nil || seq != 2 {
 		t.Fatalf("after recovery: %d %v", seq, err)
 	}
 }
@@ -96,5 +98,33 @@ func TestCorruptSequenceFileIsNotReset(t *testing.T) {
 		if _, err := OpenSequences(path); err == nil {
 			t.Errorf("corrupt file %q accepted", body)
 		}
+	}
+}
+
+// Reserve reserves nothing when the issuedAt it would assign is past the limit, including when the clock went
+// backwards and the last issuedAt is past it.
+func TestSequenceReserveRefusesIssuedAtAfterLimit(t *testing.T) {
+	s, err := OpenSequences(SequencePath(filepath.Join(t.TempDir(), "audit.jsonl")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := CounterKey{ChainID: 8453, Vault: common.HexToAddress("0x01"), GrantID: big.NewInt(1), Operator: common.HexToAddress("0x02")}
+	if seq, at, err := s.Reserve(k, 1000, 1000); err != nil || seq != 1 || at != 1000 {
+		t.Fatalf("seq %d, issuedAt %d, err %v", seq, at, err)
+	}
+	for _, now := range []uint64{1001, 900} { // past the limit; clock went backwards below the last issuedAt
+		if _, _, err := s.Reserve(k, now, 999); !errors.Is(err, ErrIssuedAfterLimit) {
+			t.Fatalf("now %d: %v", now, err)
+		}
+	}
+	if seq, at := s.Last(k); seq != 1 || at != 1000 {
+		t.Fatalf("a refused reservation changed the counter: %d, %d", seq, at)
+	}
+	reopened, err := OpenSequences(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seq, _, err := reopened.Reserve(k, 1000, 2000); err != nil || seq != 2 {
+		t.Fatalf("next reservation %d, %v", seq, err)
 	}
 }
