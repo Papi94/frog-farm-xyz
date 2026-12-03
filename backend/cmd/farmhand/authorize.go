@@ -262,7 +262,7 @@ func authorizeReporter(args []string, getenv config.Getenv, stdout, stderr io.Wr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	var rejected, failed int
+	var c submitCounts
 	for _, a := range fresh {
 		body, err := reporter.MarshalRequest(a.Request)
 		if err != nil {
@@ -276,56 +276,101 @@ func authorizeReporter(args []string, getenv config.Getenv, stdout, stderr io.Wr
 		if o.Problem != "" {
 			line += " [" + o.Problem + "]"
 		}
-		switch o.Status {
-		case reporter.StatusAccepted:
-		case reporter.StatusRejected:
-			rejected++
+		switch reporter.ClassifyAuthorization(o) {
+		case reporter.AnswerAccepted:
+		case reporter.AnswerFinal:
+			c.final++
 			if revoke {
 				line += ": revocation REJECTED, the old reporter is STILL AUTHORIZED at the indexer for this grant"
 			} else {
 				line += ": authorization REJECTED"
 			}
+		case reporter.AnswerMisconfigured:
+			c.misconfigured++
+			if revoke {
+				line += ": revocation NOT STORED, the old reporter is STILL AUTHORIZED at the indexer for this grant; " +
+					"fix the indexer configuration"
+			} else {
+				line += ": authorization NOT STORED; fix the indexer configuration"
+			}
 		default:
-			failed++
+			c.none++
+			if o.Status == reporter.StatusRejected {
+				c.catchingUp++
+				line += ": the indexer does not know this vault yet"
+			}
 		}
 		fmt.Fprintln(stdout, line)
 	}
-	return submitError(revoke, rejected, failed, len(fresh))
+	return submitError(revoke, c, len(fresh))
 }
 
-// submitError explains the --submit outcome. A rejection is final: neither this command nor the farmhand can make
-// the indexer accept the same bytes, so the owner must sign again. Only a request without an answer is submitted
-// again by the farmhand.
-func submitError(revoke bool, rejected, failed, total int) error {
+// submitCounts counts the --submit answers by reporter.ClassifyAuthorization class. catchingUp counts the answers
+// without effect that were unknown-vault rejections; they are also in none.
+type submitCounts struct{ final, misconfigured, none, catchingUp int }
+
+// submitError explains the --submit outcome by class. A final rejection cannot be fixed by resending the same bytes,
+// so the owner must sign again; the farmhand does not retry it during a run and submits it once at each startup while
+// it stays in the file. A refusal a new signature cannot fix needs a configuration change, not a new signature; the
+// farmhand submits it again during a run, as it does a request without an answer.
+func submitError(revoke bool, c submitCounts, total int) error {
+	what, one := "authorizations", "authorization"
+	if revoke {
+		what, one = "revocations", "revocation"
+	}
 	var parts []string
-	if rejected > 0 {
+	if c.final > 0 {
 		if revoke {
 			parts = append(parts, fmt.Sprintf("%d of %d revocations were REJECTED by the indexer. A rejected revocation is not in "+
 				"effect: the indexer kept its current authorization for those grants, so the old reporter is STILL AUTHORIZED "+
-				"there (unless the indexer already holds a newer revocation). The rejection is final and the farmhand does not "+
-				"resubmit it; while it stays in the file, a farmhand with signed reporting configured logs an error and audits it at every startup. Sign a new "+
-				"revocation with --revoke and a --nonce above the indexer's nonce for the grant (stale-nonce; the indexer serves "+
-				"it at /v1/vaults/<vault>/grants/<grant>/authorization), or with the correct operator key (signer-mismatch), then "+
-				"restart the farmhand", rejected, total))
+				"there (unless the indexer already holds a newer revocation). The rejection is final for these signed bytes: "+
+				"a farmhand with signed reporting configured does not retry them during a run, but submits them once at each "+
+				"startup while they stay in the file, and logs an error and audits each rejection. Sign a new revocation with "+
+				"--revoke: for stale-nonce, with a --nonce above the indexer's nonce for the grant (the indexer serves it at "+
+				"/v1/vaults/<vault>/grants/<grant>/authorization); for operator-mismatch or signer-mismatch, with the grant's "+
+				"operator key as %s; then restart the farmhand", c.final, total, config.EnvOperatorKeyFile))
 		} else {
 			parts = append(parts, fmt.Sprintf("%d of %d authorizations were REJECTED by the indexer, so it will reject this "+
-				"reporter's reports for those grants. The rejection is final: the farmhand submits the same authorization once "+
-				"per start and stops reporting for the grant when it is rejected again. Sign a new authorization (for stale-nonce, "+
-				"with a --nonce above the indexer's), then restart the farmhand", rejected, total))
+				"reporter's reports for those grants. The rejection is final for these signed bytes: the farmhand does not "+
+				"retry them during a run, but submits them once at each startup while they stay in the file, and stops "+
+				"reporting for the grant when they are rejected again. Sign a new authorization (for stale-nonce, with a "+
+				"--nonce above the indexer's; for operator-mismatch or signer-mismatch, with the grant's operator key as %s; "+
+				"for authorization-expired, with a later expiry), then restart the farmhand", c.final, total, config.EnvOperatorKeyFile))
 		}
 	}
-	if failed > 0 {
-		what := "authorizations"
-		retry := "the farmhand submits them again before its first report for each grant"
+	if c.misconfigured > 0 {
+		effect := "the indexer did not store them and will reject this reporter's reports for those grants"
 		if revoke {
-			what = "revocations"
-			retry = "a farmhand with signed reporting configured submits them again at startup and before each queued tick " +
-				"until the indexer accepts or rejects them"
+			effect = "a revocation the indexer did not store is not in effect, so the old reporter is STILL AUTHORIZED " +
+				"at the indexer for those grants"
 		}
-		parts = append(parts, fmt.Sprintf("%d of %d %s got no answer from the indexer; the file is written, and %s", failed, total, what, retry))
+		parts = append(parts, fmt.Sprintf("%d of %d %s were NOT STORED: they were refused for a reason a new signature "+
+			"cannot fix (unsupported-chain, malformed, payload-too-large, an HTTP error without an indexer answer, or a "+
+			"code this farmhand does not know), and %s. Do not sign a new %s for this. Check that %s reaches the ingest "+
+			"listener of the indexer for this chain directly, and that the indexer runs a matching version. The file is "+
+			"written, and %s", c.misconfigured, total, what, effect, one, config.EnvIndexerIngestURL, retryText(revoke)))
+	}
+	if c.none > 0 {
+		line := fmt.Sprintf("%d of %d %s got no answer from the indexer; the file is written, and %s", c.none, total, what, retryText(revoke))
+		if c.catchingUp > 0 {
+			line += fmt.Sprintf(". %d of them were refused with unknown-vault: the indexer has not followed the chain up to "+
+				"this vault yet, for example while a new indexer catches up; if it persists, check that the indexer "+
+				"follows this vault", c.catchingUp)
+		}
+		parts = append(parts, line)
 	}
 	if len(parts) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(parts, ". "))
+}
+
+// retryText says when the farmhand submits again a request it keeps.
+func retryText(revoke bool) string {
+	if revoke {
+		return "a farmhand with signed reporting configured submits them again at startup and before each queued tick " +
+			"until the indexer stores them or rejects them for good"
+	}
+	return "the farmhand submits them again before each report for the grant until the indexer stores them or rejects " +
+		"them for good"
 }

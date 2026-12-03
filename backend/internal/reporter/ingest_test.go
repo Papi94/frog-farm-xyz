@@ -85,7 +85,7 @@ func TestIngestOutcomes(t *testing.T) {
 			steps:  []func(http.ResponseWriter){func(w http.ResponseWriter) { respond(w, 400, "rejected", "sequence-not-increasing") }},
 			status: StatusRejected, code: "sequence-not-increasing", attempts: 1,
 		},
-		"404 without body is final": {
+		"404 without body is not resent and keeps its status": {
 			steps:  []func(http.ResponseWriter){raw(404, "not found")},
 			status: StatusRejected, attempts: 1, problem: "http-404",
 		},

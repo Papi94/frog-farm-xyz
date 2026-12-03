@@ -702,10 +702,11 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 }
 func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
-// A revocation the indexer rejects is not in effect: with stale-nonce, the indexer keeps the newer authorization,
+// A revocation the indexer rejects with stale-nonce is not in effect: the indexer keeps the newer authorization,
 // which still names the old reporter. The rejection is final for those bytes, so the farmhand does not resend them
-// before each tick, but it logs at error level and audits that the old reporter is still authorized, at every startup
-// while the revocation stays in the file. A new revocation with a higher nonce then takes effect.
+// during a run, but it submits them once at each startup while the revocation stays in the file, and each time logs
+// at error level and audits that the old reporter is still authorized. A new revocation with a higher nonce then
+// takes effect. Against the fake indexer's real checks; TestRevocationAnswersAreHandledByClass covers each class.
 func TestRejectedRevocationIsReportedAsNotInEffect(t *testing.T) {
 	idx := newFakeIndexer(t)
 	s := newSetup(t)
@@ -739,7 +740,8 @@ func TestRejectedRevocationIsReportedAsNotInEffect(t *testing.T) {
 		}
 		l := logs.String()
 		for _, want := range []string{"level=ERROR", "REJECTED", "STILL AUTHORIZED", "--nonce", "restart",
-			"effect=" + EffectReporterStillAuthorized, "code=stale-nonce", "grant=1"} {
+			"not retried during this run", "submitted once at each startup", "effect=" + EffectReporterStillAuthorized,
+			"action=" + ActionSignNewRevocation, "code=stale-nonce", "grant=1"} {
 			if !strings.Contains(l, want) {
 				t.Fatalf("run %d: log lacks %q:\n%s", run, want, l)
 			}
@@ -846,7 +848,7 @@ func TestUndeliveredReportIsDroppedAndItsSequenceNeverReused(t *testing.T) {
 	}
 }
 
-// A permanent authorization rejection is audited once and not resubmitted before every later report. Only a report
+// A final authorization rejection (AnswerFinal) is audited once and not resubmitted before every later report. Only a report
 // rejected as reporter-not-authorized resubmits an acknowledged authorization; other report rejections do not.
 func TestRejectedAuthorizationIsNotResubmitted(t *testing.T) {
 	type counts struct{ auths, reports int }
@@ -886,7 +888,8 @@ func TestRejectedAuthorizationIsNotResubmitted(t *testing.T) {
 				t.Fatalf("authorization posts %d, report posts %d", c.auths, c.reports)
 			}
 			outs := s.audit.outcomes()
-			if len(outs) != 1 || outs[0].Kind != "authorization" || outs[0].Status != StatusRejected || outs[0].Code != code {
+			if len(outs) != 1 || outs[0].Kind != "authorization" || outs[0].Status != StatusRejected || outs[0].Code != code ||
+				outs[0].Effect != EffectGrantNotReported || outs[0].Action != ActionSignNewAuthorization {
 				t.Fatalf("outcomes %+v", outs)
 			}
 			// A restart submits it again, once.

@@ -7,10 +7,13 @@
 // and a few retries of the same bytes. A signed report the indexer has not answered after those retries is dropped
 // and audited; its sequence is never reused, so verifiers see the gap. Before the first report for a grant it submits the operator-signed
 // authorization. It also delivers every revocation in the authorization file, at startup and then before each queued
-// tick until the indexer answers, so a revocation reaches the indexer even when its own submission failed. A
-// rejected revocation is final: it is logged at error level and audited as leaving the old reporter authorized, at
-// every startup while it stays in the file, and the owner must sign a new one. Failures are written to the audit log
-// as fixed codes and never reach the trade path.
+// tick until the indexer stores or finally rejects it, so a revocation reaches the indexer even when its own
+// submission failed. ClassifyAuthorization decides what a rejection means. A final rejection (such as stale-nonce) is
+// not retried during a run, is submitted once at each startup while it stays in the file, and is logged at error level
+// and audited as leaving the old reporter authorized; the owner must sign a new revocation. A refusal a new signature
+// cannot fix (such as unsupported-chain, or a 404 from a wrong URL) is logged and audited the same way but tells the
+// owner to fix the indexer configuration, and is retried before each tick like a request without an answer. Failures
+// are written to the audit log as fixed codes and never reach the trade path.
 package reporter
 
 import (
@@ -51,20 +54,54 @@ const (
 
 // Effect and action codes for an outcome the owner must act on.
 const (
-	// EffectReporterStillAuthorized: the indexer rejected a revocation, so it keeps its current authorization for
-	// the grant and the reporter that revocation was meant to stop stays authorized there.
+	// EffectReporterStillAuthorized: the indexer did not store a revocation, so it keeps its current authorization
+	// for the grant and the reporter that revocation was meant to stop stays authorized there.
 	EffectReporterStillAuthorized = "reporter-still-authorized"
-	// ActionSignNewRevocation: sign a new revocation with a nonce above the indexer's (or a corrected signature) and
-	// restart the farmhand.
+	// EffectGrantNotReported: the indexer did not store the grant's authorization, so the farmhand does not report the
+	// grant.
+	EffectGrantNotReported = "grant-not-reported"
+	// ActionSignNewRevocation: the rejection is final for these bytes (AnswerFinal). Sign a new revocation (a nonce
+	// above the indexer's, or the grant's operator key) and restart the farmhand.
 	ActionSignNewRevocation = "sign-new-revocation-and-restart"
+	// ActionSignNewAuthorization: the same for an authorization.
+	ActionSignNewAuthorization = "sign-new-authorization-and-restart"
+	// ActionFixIndexerConfiguration: a new signature would be refused the same way (AnswerMisconfigured). Fix
+	// INDEXER_INGEST_URL, the indexer's chain, or whatever stands between them; the farmhand keeps submitting the
+	// same bytes.
+	ActionFixIndexerConfiguration = "fix-indexer-configuration"
 )
 
-// RevocationRejectedMessage is logged at error level when the indexer rejects a revocation.
-const RevocationRejectedMessage = "reporter revocation REJECTED by the indexer: it did not store the revocation and " +
-	"kept its current authorization for this grant, so the old reporter is STILL AUTHORIZED there (unless that " +
-	"authorization is itself a newer revocation). The rejection is final and is not resubmitted. Sign a new " +
-	"revocation with farmhand authorize-reporter --revoke and a --nonce above the indexer's nonce for the grant (or " +
-	"with the correct operator key), then restart the farmhand"
+// Messages logged for an authorization or revocation the indexer did not store and the owner must act on.
+const (
+	// RevocationRejectedMessage is logged at error level for a final rejection of a revocation.
+	RevocationRejectedMessage = "reporter revocation REJECTED by the indexer: it did not store the revocation and " +
+		"kept its current authorization for this grant, so the old reporter is STILL AUTHORIZED there (unless that " +
+		"authorization is itself a newer revocation). The rejection is final for these signed bytes: they are not " +
+		"retried during this run, and are submitted once at each startup while they stay in the file. Sign a new " +
+		"revocation with farmhand authorize-reporter --revoke (for stale-nonce, with a --nonce above the indexer's " +
+		"nonce for the grant; for operator-mismatch or signer-mismatch, with the grant's operator key), then restart " +
+		"the farmhand"
+	// RevocationMisconfiguredMessage is logged at error level when a revocation is refused for a reason a new
+	// signature cannot fix.
+	RevocationMisconfiguredMessage = "reporter revocation NOT STORED: the request was refused for a reason a new " +
+		"signature cannot fix (an indexer for another chain, a wrong INDEXER_INGEST_URL, something other than the " +
+		"indexer answering, or an indexer running another envelope version), so the old reporter is STILL AUTHORIZED " +
+		"at the indexer. Do not sign a new revocation for this: fix the indexer configuration. The same revocation is " +
+		"submitted again before each tick until the indexer stores it or rejects it for good"
+	// AuthorizationRejectedMessage is logged at warn level for a final rejection of an authorization.
+	AuthorizationRejectedMessage = "reporter authorization REJECTED by the indexer; reports for this grant stop. The " +
+		"rejection is final for these signed bytes: they are not retried during this run, and are submitted once at " +
+		"each startup while they stay in the file. Sign a new authorization with farmhand authorize-reporter (for " +
+		"stale-nonce, with a --nonce above the indexer's; for operator-mismatch or signer-mismatch, with the grant's " +
+		"operator key; for authorization-expired, with a later expiry), then restart the farmhand"
+	// AuthorizationMisconfiguredMessage is logged at error level when an authorization is refused for a reason a new
+	// signature cannot fix.
+	AuthorizationMisconfiguredMessage = "reporter authorization NOT STORED: the request was refused for a reason a " +
+		"new signature cannot fix (an indexer for another chain, a wrong INDEXER_INGEST_URL, something other than " +
+		"the indexer answering, or an indexer running another envelope version), so this grant's reports are " +
+		"skipped. Do not sign a new authorization for this: fix the indexer configuration. The same authorization is " +
+		"submitted again before each report for the grant"
+)
 
 // StatusDropped marks a report that will never be delivered: a signed report the indexer did not answer within the
 // bounded attempts (its sequence is never reused, so it leaves a gap verifiers can see), a report abandoned at
@@ -112,12 +149,13 @@ type Reporter struct {
 	grants  []*big.Int // configured grants with a current authorization for this reporter, buy first
 	auths   map[string]SignedAuthorization
 	acked   map[string]bool // worker only
-	// rejected holds, by grant, the signature of an authorization the indexer rejected. A rejection is permanent for
-	// those bytes, so the grant's reports are skipped without resubmitting until the authorization changes (the file
-	// is read at startup, so a new file takes effect at restart). Worker only.
+	// rejected holds, by grant, the signature of an authorization the indexer rejected with AnswerFinal. That is
+	// permanent for those bytes, so the grant's reports are skipped without resubmitting until the authorization
+	// changes (the file is read at startup, so a new file takes effect at restart). Worker only.
 	rejected map[string]string
 	build    builder
-	// revocations in the authorization file, by grant, until the indexer answers each one. Worker only.
+	// revocations in the authorization file, by grant, until the indexer stores or finally rejects each one. Worker
+	// only.
 	revocations map[string]SignedAuthorization
 
 	mu      sync.Mutex
@@ -288,16 +326,26 @@ func (r *Reporter) safely(f func()) {
 	f()
 }
 
-// deliverRevocations submits each revocation the indexer has not answered yet. An accepted or duplicate answer, or a
-// rejection, is final for those bytes, and a failed request is retried before the next tick.
+// deliverRevocations submits each revocation the indexer has not stored or finally rejected yet, classifying each
+// answer with ClassifyAuthorization:
 //
-// A rejection means the revocation is not in effect: for stale-nonce, the indexer holds an authorization with a nonce
-// at or above this one, which still names the old reporter unless it is a newer revocation. Resending the same bytes
-// cannot change that answer, so it is not retried during this run. It is logged at error level and audited with
-// EffectReporterStillAuthorized and ActionSignNewRevocation, and because the file is read at startup, every restart
-// submits it again and repeats the error and the audit record until the owner replaces it. The farmhand keeps
-// trading: its own reports for the grant already stopped, since the file revokes it, and stopping the farmhand would
-// not change what the indexer holds.
+//   - AnswerAccepted (accepted or duplicate): done.
+//   - AnswerFinal: the revocation is not in effect. For stale-nonce, the indexer holds an authorization with a nonce
+//     at or above this one, which still names the old reporter unless it is a newer revocation. Resending the same
+//     bytes cannot change that answer, so they are not retried during this run. It is logged at error level and
+//     audited with EffectReporterStillAuthorized and ActionSignNewRevocation, and because the file is read at
+//     startup, every restart submits it once again and repeats the error and the audit record until the owner
+//     replaces it.
+//   - AnswerMisconfigured: also not in effect, but a new signature would be refused the same way. It is logged at
+//     error level and audited with EffectReporterStillAuthorized and ActionFixIndexerConfiguration, and submitted
+//     again before each tick, so it takes effect as soon as the configuration is fixed. Retrying is the safer choice:
+//     an owner who fixes the indexer side need not also restart the farmhand for the old reporter to stop, and the
+//     cost is one short request per tick, which is answered at once without client retries.
+//   - AnswerNone (no answer, or unknown-vault from an indexer still catching up): audited and submitted again
+//     before the next tick.
+//
+// The farmhand keeps trading: its own reports for the grant already stopped, since the file revokes it, and stopping
+// the farmhand would not change what the indexer holds.
 func (r *Reporter) deliverRevocations(t tick) {
 	if len(r.revocations) == 0 || r.ctx.Err() != nil {
 		return
@@ -322,27 +370,26 @@ func (r *Reporter) deliverRevocations(t tick) {
 		}
 		out := r.o.Ingest.PostAuthorization(r.ctx, body)
 		outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
-		switch out.Status {
-		case StatusAccepted:
+		switch ClassifyAuthorization(out) {
+		case AnswerAccepted:
 			if out.Attempts > 1 {
 				r.record(t, outcome)
 			}
 			r.o.Logger.Info("reporter revocation acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
 			delete(r.revocations, gk)
-		case StatusRejected:
-			r.recordRevocationRejected(t, outcome)
+		case AnswerFinal:
+			outcome.Effect, outcome.Action = EffectReporterStillAuthorized, ActionSignNewRevocation
+			r.record(t, outcome)
 			delete(r.revocations, gk)
+		case AnswerMisconfigured:
+			// Kept: submitted again before the next tick.
+			outcome.Effect, outcome.Action = EffectReporterStillAuthorized, ActionFixIndexerConfiguration
+			r.record(t, outcome)
 		default:
-			// No answer (timeout, unreachable, 5xx, retry): submitted again before the next tick.
+			// No answer (timeout, unreachable, 5xx, retry, unknown-vault): submitted again before the next tick.
 			r.record(t, outcome)
 		}
 	}
-}
-
-// recordRevocationRejected audits a rejected revocation and logs it at error level.
-func (r *Reporter) recordRevocationRejected(t tick, o audit.ReportOutcome) {
-	o.Effect, o.Action = EffectReporterStillAuthorized, ActionSignNewRevocation
-	r.record(t, o)
 }
 
 func (r *Reporter) process(t tick) {
@@ -468,9 +515,11 @@ const (
 
 // authorize submits the grant's authorization once per run, before the first report that relies on it. A duplicate
 // counts as acknowledged. Until the indexer acknowledges it, reports for the grant are skipped without using a
-// sequence. A failed request is retried before the next report. A rejection (stale-nonce, signer-mismatch, or any
-// other code the indexer rejects with) is permanent for the same bytes: it is audited once, and the grant's reports
-// are then skipped without resubmitting.
+// sequence. A request without an answer, or rejected with unknown-vault (AnswerNone), is retried before the next
+// report. A final rejection (AnswerFinal, such as stale-nonce) is permanent for the same bytes: it is audited once with
+// ActionSignNewAuthorization, and the grant's reports are then skipped without resubmitting. A refusal a new
+// signature cannot fix (AnswerMisconfigured) is logged at error level, audited with ActionFixIndexerConfiguration, and
+// retried before the next report, so reporting resumes once the configuration is fixed.
 func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	gk := grantKey(grant)
 	if r.acked[gk] {
@@ -489,20 +538,23 @@ func (r *Reporter) authorize(t tick, grant *big.Int) authState {
 	}
 	out := r.o.Ingest.PostAuthorization(r.ctx, body)
 	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
-	if out.Status != StatusAccepted || out.Attempts > 1 {
-		r.record(t, outcome)
-	}
-	switch out.Status {
-	case StatusAccepted:
+	switch ClassifyAuthorization(out) {
+	case AnswerAccepted:
+		if out.Attempts > 1 {
+			r.record(t, outcome)
+		}
 		r.acked[gk] = true
 		r.o.Logger.Info("reporter authorization acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
 		return authAcked
-	case StatusRejected:
+	case AnswerFinal:
 		r.rejected[gk] = a.Request.Signature
-		r.o.Logger.Warn("reporter authorization rejected; reports for this grant stop until the authorization file changes",
-			"grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
+		outcome.Effect, outcome.Action = EffectGrantNotReported, ActionSignNewAuthorization
+		r.record(t, outcome)
 		return authRejected
+	case AnswerMisconfigured:
+		outcome.Effect, outcome.Action = EffectGrantNotReported, ActionFixIndexerConfiguration
 	}
+	r.record(t, outcome)
 	return authPending
 }
 
@@ -522,9 +574,17 @@ func (r *Reporter) record(t tick, o audit.ReportOutcome) {
 			attrs = append(attrs, kv.k, kv.v)
 		}
 	}
-	if o.Effect == EffectReporterStillAuthorized {
+	revocation := o.Kind == "revocation"
+	switch {
+	case o.Action == ActionSignNewRevocation:
 		r.o.Logger.Error(RevocationRejectedMessage, attrs...)
-	} else {
+	case o.Action == ActionFixIndexerConfiguration && revocation:
+		r.o.Logger.Error(RevocationMisconfiguredMessage, attrs...)
+	case o.Action == ActionFixIndexerConfiguration:
+		r.o.Logger.Error(AuthorizationMisconfiguredMessage, attrs...)
+	case o.Action == ActionSignNewAuthorization:
+		r.o.Logger.Warn(AuthorizationRejectedMessage, attrs...)
+	default:
 		r.o.Logger.Warn("report ingest", attrs...)
 	}
 	if r.o.Audit == nil {

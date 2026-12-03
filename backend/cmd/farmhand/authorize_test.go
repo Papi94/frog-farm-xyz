@@ -274,68 +274,146 @@ func TestAuthorizeReporterSubmit(t *testing.T) {
 	}
 }
 
-// A revocation the indexer rejects is not in effect, and the CLI says so: REJECTED, the old reporter STILL
-// AUTHORIZED, and a new revocation with a higher --nonce plus a restart needed. It never claims the farmhand will get
-// the rejected bytes accepted. A revocation without an answer is still described as retried by the farmhand.
-func TestAuthorizeReporterSubmitRevocationRejectedOrFailed(t *testing.T) {
+// authorize-reporter --submit explains each answer by its reporter.ClassifyAuthorization class, for revocations and
+// authorizations alike. A final rejection (the signed content will never be stored) tells the owner to sign again and
+// says the farmhand does not retry it during a run but submits it once at each startup. A refusal a new signature
+// cannot fix (a bodyless 4xx from a wrong URL or a proxy, unsupported-chain, malformed, payload-too-large, or an
+// unknown code) tells the owner to fix the configuration and never to sign again. unknown-vault, from an indexer still
+// catching up, is described like a request without an answer. Every revocation the indexer did not store says the
+// old reporter is STILL AUTHORIZED, except a request without an answer, which the farmhand keeps submitting.
+func TestAuthorizeReporterSubmitExplainsEachAnswer(t *testing.T) {
+	type answer struct {
+		httpStatus int
+		body       string // empty: a bodyless reply
+	}
+	rejected := func(httpStatus int, code string) answer {
+		return answer{httpStatus, `{"schemaVersion":"1","status":"rejected","code":"` + code + `"}`}
+	}
+	// Phrases each class's message must hold.
+	finalRevoke := []string{"1 of 1 revocations were REJECTED", "not in effect", "old reporter is STILL AUTHORIZED",
+		"does not retry them during a run", "submits them once at each startup while they stay in the file",
+		"--revoke: for stale-nonce, with a --nonce above the indexer's nonce", "grant's operator key", "restart the farmhand"}
+	finalAuth := []string{"1 of 1 authorizations were REJECTED", "does not retry them during a run",
+		"submits them once at each startup while they stay in the file", "Sign a new authorization",
+		"with a --nonce above the indexer's", "restart the farmhand"}
+	misRevoke := []string{"1 of 1 revocations were NOT STORED", "a new signature cannot fix", "old reporter is STILL AUTHORIZED",
+		"Do not sign a new revocation", "Check that INDEXER_INGEST_URL", "before each queued tick"}
+	misAuth := []string{"1 of 1 authorizations were NOT STORED", "a new signature cannot fix", "Do not sign a new authorization",
+		"Check that INDEXER_INGEST_URL", "before each report for the grant"}
+	noneRevoke := []string{"1 of 1 revocations got no answer", "submits them again at startup and before each queued tick"}
+	noneAuth := []string{"1 of 1 authorizations got no answer", "submits them again before each report for the grant"}
+	catchUp := []string{"refused with unknown-vault", "catches up"}
+	// Advice to sign again, which only a final rejection may give.
+	signAgain := []string{"--nonce above", "Sign a new", "operator key", "restart the farmhand"}
+
+	type class struct {
+		revoke, auth []string // phrases for --revoke and for an authorization
+		markers      []string // phrases no other class's message may hold
+		line         string   // per-grant line suffix for an authorization; "" for none
+		lineRevoke   string
+	}
+	final := class{finalRevoke, finalAuth, []string{"were REJECTED", "does not retry them during a run"},
+		": authorization REJECTED", ": revocation REJECTED, the old reporter is STILL AUTHORIZED at the indexer for this grant"}
+	mis := class{misRevoke, misAuth, []string{"were NOT STORED", "Do not sign a new", "fix the indexer configuration"},
+		": authorization NOT STORED; fix the indexer configuration",
+		": revocation NOT STORED, the old reporter is STILL AUTHORIZED at the indexer for this grant; fix the indexer configuration"}
+	none := class{noneRevoke, noneAuth, []string{"got no answer"}, "", ""}
+	classes := []class{final, mis, none}
 	for _, tc := range []struct {
-		name, status, code string
-		httpStatus         int
-		want, notWant      []string
-		wantLine           string
+		name string
+		a    answer
+		c    class
+		line string // the start of the per-grant line
 	}{
-		{
-			name: "rejected", status: "rejected", code: "stale-nonce", httpStatus: http.StatusConflict,
-			want: []string{"2 of 2 revocations were REJECTED", "not in effect", "old reporter is STILL AUTHORIZED",
-				"does not resubmit", "--revoke and a --nonce above the indexer's nonce", "restart the farmhand",
-				"every startup"},
-			notWant:  []string{"until the indexer answers", "submits them again", "got no answer"},
-			wantLine: "submit rejected (stale-nonce): revocation REJECTED, the old reporter is STILL AUTHORIZED",
-		},
-		{
-			name: "no answer", status: "retry", code: "unavailable", httpStatus: http.StatusServiceUnavailable,
-			want:     []string{"2 of 2 revocations got no answer", "submits them again at startup and before each queued tick"},
-			notWant:  []string{"REJECTED", "STILL AUTHORIZED"},
-			wantLine: "submit failed (unavailable)",
-		},
+		{"stale-nonce", rejected(409, "stale-nonce"), final, "submit rejected (stale-nonce)"},
+		{"operator-mismatch", rejected(403, "operator-mismatch"), final, "submit rejected (operator-mismatch)"},
+		{"signer-mismatch", rejected(403, "signer-mismatch"), final, "submit rejected (signer-mismatch)"},
+		{"bad-signature", rejected(403, "bad-signature"), final, "submit rejected (bad-signature)"},
+		{"authorization-expired", rejected(403, "authorization-expired"), final, "submit rejected (authorization-expired)"},
+		{"unsupported-chain", rejected(400, "unsupported-chain"), mis, "submit rejected (unsupported-chain)"},
+		{"malformed", rejected(400, "malformed"), mis, "submit rejected (malformed)"},
+		{"payload-too-large", rejected(413, "payload-too-large"), mis, "submit rejected (payload-too-large)"},
+		{"unknown code", rejected(400, "grant-revoked"), mis, "submit rejected (grant-revoked)"},
+		{"bodyless 404", answer{404, ""}, mis, "submit rejected [http-404]"},
+		{"bodyless 401", answer{401, ""}, mis, "submit rejected [http-401]"},
+		{"unknown-vault", rejected(404, "unknown-vault"), none,
+			"submit rejected (unknown-vault): the indexer does not know this vault yet"},
+		{"no answer", answer{503, `{"schemaVersion":"1","status":"retry","code":"unavailable"}`}, none,
+			"submit failed (unavailable) [http-503]"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_, _ = report.ReadBody(r.Body)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tc.httpStatus)
-				_, _ = w.Write([]byte(`{"schemaVersion":"1","status":"` + tc.status + `","code":"` + tc.code + `"}`))
-			}))
-			defer srv.Close()
-			dir := t.TempDir()
-			env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600), config.EnvIndexerIngestURL: srv.URL}
-			out := filepath.Join(dir, "a.json")
-			stdout, err := runAuthorize(t, env, "--chain-id", "8453", "--vault", vectorVault, "--grants", "1,2", "--out", out,
-				"--revoke", "--submit")
-			if err == nil {
-				t.Fatal("--submit succeeded")
+		for _, revoke := range []bool{true, false} {
+			if tc.name == "no answer" && !revoke {
+				continue // slow (client backoff); the authorization path shares the code
 			}
-			msg := err.Error()
-			for _, w := range tc.want {
-				if !strings.Contains(msg, w) {
-					t.Errorf("error lacks %q: %s", w, msg)
+			name := tc.name + "/authorization"
+			if revoke {
+				name = tc.name + "/revocation"
+			}
+			t.Run(name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = report.ReadBody(r.Body)
+					if tc.a.body != "" {
+						w.Header().Set("Content-Type", "application/json")
+					}
+					w.WriteHeader(tc.a.httpStatus)
+					_, _ = w.Write([]byte(tc.a.body))
+				}))
+				defer srv.Close()
+				dir := t.TempDir()
+				env := map[string]string{config.EnvOperatorKeyFile: writeKey(t, dir, 1, 0o600), config.EnvIndexerIngestURL: srv.URL}
+				out := filepath.Join(dir, "a.json")
+				args := []string{"--chain-id", "8453", "--vault", vectorVault, "--grants", "1", "--out", out, "--submit"}
+				want, line := tc.c.auth, tc.line+tc.c.line
+				if revoke {
+					args = append(args, "--revoke")
+					want, line = tc.c.revoke, tc.line+tc.c.lineRevoke
+				} else {
+					args = append(args, "--reporter", vectorReporter, "--expires-at", vectorExpiry)
 				}
-			}
-			for _, w := range tc.notWant {
-				if strings.Contains(msg, w) || strings.Contains(stdout, w) {
-					t.Errorf("output contains %q: %s\n%s", w, msg, stdout)
+				if tc.name == "unknown-vault" {
+					want = append(append([]string(nil), want...), catchUp...)
 				}
-			}
-			if strings.Count(stdout, tc.wantLine) != 2 {
-				t.Errorf("stdout lacks %q twice:\n%s", tc.wantLine, stdout)
-			}
-			if host := strings.TrimPrefix(srv.URL, "http://"); strings.Contains(msg, host) || strings.Contains(stdout, host) {
-				t.Error("output carries the indexer address")
-			}
-			if reqs := fileRequests(t, out); len(reqs) != 2 {
-				t.Fatalf("file holds %d entries", len(reqs))
-			}
-		})
+				stdout, err := runAuthorize(t, env, args...)
+				if err == nil {
+					t.Fatal("--submit succeeded")
+				}
+				msg := err.Error()
+				for _, w := range want {
+					if !strings.Contains(msg, w) {
+						t.Errorf("error lacks %q: %s", w, msg)
+					}
+				}
+				for _, other := range classes {
+					if other.line == tc.c.line {
+						continue
+					}
+					for _, p := range other.markers {
+						if strings.Contains(msg, p) || strings.Contains(stdout, p) {
+							t.Errorf("output holds another class's %q: %s\n%s", p, msg, stdout)
+						}
+					}
+				}
+				if tc.c.line != final.line {
+					for _, p := range signAgain {
+						if strings.Contains(msg, p) {
+							t.Errorf("error advises signing again (%q): %s", p, msg)
+						}
+					}
+				}
+				if (tc.c.line == none.line) == strings.Contains(msg+stdout, "STILL AUTHORIZED") && revoke {
+					t.Errorf("STILL AUTHORIZED is wrong for this class:\n%s\n%s", msg, stdout)
+				}
+				if strings.Count(stdout, "grant 1: "+line+"\n") != 1 {
+					t.Errorf("stdout lacks the line %q:\n%s", "grant 1: "+line, stdout)
+				}
+				if host := strings.TrimPrefix(srv.URL, "http://"); strings.Contains(msg, host) || strings.Contains(stdout, host) {
+					t.Error("output carries the indexer address")
+				}
+				if reqs := fileRequests(t, out); len(reqs) != 1 {
+					t.Fatalf("file holds %d entries", len(reqs))
+				}
+			})
+		}
 	}
 }
 

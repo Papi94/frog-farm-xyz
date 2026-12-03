@@ -85,10 +85,12 @@ type ReportOutcome struct {
 	Problem string `json:"problem,omitempty"`
 	Dropped int64  `json:"dropped,omitempty"`
 	// Effect is a fixed code for what the outcome leaves in place at the indexer, set when the owner must act. A
-	// rejected revocation sets reporter-still-authorized: the indexer did not store it and keeps its current
-	// authorization for the grant.
+	// revocation the indexer did not store sets reporter-still-authorized: the indexer keeps its current
+	// authorization for the grant. An authorization it did not store sets grant-not-reported.
 	Effect string `json:"effect,omitempty"`
-	// Action is a fixed code for what the owner must do about Effect, such as sign-new-revocation-and-restart.
+	// Action is a fixed code for what the owner must do about Effect: sign-new-revocation-and-restart or
+	// sign-new-authorization-and-restart when the rejection is final for the signed bytes, or
+	// fix-indexer-configuration when a new signature would be refused the same way.
 	Action string `json:"action,omitempty"`
 }
 

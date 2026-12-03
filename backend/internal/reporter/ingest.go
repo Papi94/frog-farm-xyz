@@ -26,7 +26,7 @@ const (
 // Outcome statuses.
 const (
 	StatusAccepted = "accepted" // stored, or an identical earlier submission was (code duplicate)
-	StatusRejected = "rejected" // permanent: resending the same bytes cannot succeed
+	StatusRejected = "rejected" // a rejection or another 4xx, not resent at once; see ClassifyAuthorization
 	StatusFailed   = "failed"   // the indexer was unreachable, slow, or kept asking to retry
 )
 
@@ -161,7 +161,9 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte) Outcome
 			retryAfter = time.Duration(resp.body.RetryAfterSeconds) * time.Second
 		case (resp.valid && resp.body.Status == StatusRejected) ||
 			(resp.status >= 400 && resp.status < 500 && resp.status != http.StatusRequestTimeout):
-			// A rejection, or a client error without a valid body. The same bytes cannot succeed later.
+			// A rejection, or a client error without a valid body. Resending at once would get the same answer, so the
+			// client stops here. A client error without a valid body keeps its HTTP status in Problem, so callers can
+			// tell it from the indexer's own answer (ClassifyAuthorization).
 			o := Outcome{Status: StatusRejected, Code: resp.body.Code, Attempts: attempt}
 			if !resp.valid {
 				o.Problem = "http-" + strconv.Itoa(resp.status)
