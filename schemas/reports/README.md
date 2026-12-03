@@ -36,7 +36,7 @@ The ingest response schemas list the codes. `backend/internal/report` returns th
 
 | Code | Meaning |
 | --- | --- |
-| `malformed` | The body does not match the envelope: unknown, missing, repeated, or differently cased members, or a bad value format. |
+| `malformed` | The body does not match the envelope: unknown, missing, repeated, or differently cased members, a bad value format, or a `reporter` equal to the `operator`. |
 | `bad-signature` | The signature has `v` other than 27 or 28, a high or out-of-range `s` or `r`, or does not recover. |
 | `signer-mismatch` | The signature recovers to an address other than the operator (authorization) or the reporter (report). A wrong chain, vault, grant, kind, or field always ends here. |
 | `payload-hash-mismatch` | `keccak256(payload)` differs from `payloadHash`. |
@@ -44,7 +44,8 @@ The ingest response schemas list the codes. `backend/internal/report` returns th
 | `reporter-not-authorized` | The stored highest-nonce authorization is a revocation or names another reporter, or none is stored. |
 | `authorization-expired` | The report's `issuedAt` is after the authorization's `expiresAt`, or a new non-revocation authorization has already expired. |
 | `stale-nonce` | An authorization's nonce is not above the stored highest nonce. |
-| `unsupported-chain`, `unknown-vault`, `operator-mismatch`, `grant-revoked`, `clock-skew`, `sequence-not-increasing` | Chain and ordering checks from design.md. |
+| `sequence-not-increasing` | The report's `sequence` is not above the last stored sequence for its chain, vault, grant, and operator, or its `issuedAt` is before that stored report's `issuedAt`. |
+| `unsupported-chain`, `unknown-vault`, `operator-mismatch`, `grant-revoked`, `clock-skew` | Chain checks from design.md. |
 | `rate-limited`, `unavailable` | Retry later, after `retryAfterSeconds` when given. |
 
 ## Test vectors

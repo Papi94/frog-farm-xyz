@@ -1,7 +1,9 @@
 package report
 
 import (
+	"bytes"
 	"encoding/base64"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -311,5 +313,90 @@ func TestErrorDetailNeverQuotesInput(t *testing.T) {
 	_, err = req.Verify()
 	if err == nil || strings.Contains(err.Error(), secretish) {
 		t.Errorf("error %v quotes request content", err)
+	}
+}
+
+// TestReporterMustDifferFromOperator keeps the reporter key separate from the transaction key: neither signer nor
+// verifier accepts an authorization or report that names the operator as its reporter.
+func TestReporterMustDifferFromOperator(t *testing.T) {
+	a, r := testPair(t)
+	a.Reporter = a.Operator
+	if _, err := SignAuthorization(testChain, a, devKey(t, 1)); CodeOf(err) != CodeMalformed {
+		t.Errorf("SignAuthorization with reporter == operator: %v, want malformed", err)
+	}
+	r.Reporter = r.Operator
+	if _, err := SignReport(testChain, r, []byte(`{}`), devKey(t, 1)); CodeOf(err) != CodeMalformed {
+		t.Errorf("SignReport with reporter == operator: %v, want malformed", err)
+	}
+
+	// A request whose message names the operator as reporter is rejected before signature recovery, even when the
+	// operator key signed it.
+	r.PayloadHash = PayloadHash([]byte(`{}`))
+	if _, err := r.Digest(testChain); CodeOf(err) != CodeMalformed {
+		t.Fatalf("Digest with reporter == operator: %v, want malformed", err)
+	}
+	a2, r2 := testPair(t)
+	areq, err := SignAuthorization(testChain, a2, devKey(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	areq.Authorization.Reporter = areq.Authorization.Operator
+	if _, err := areq.Verify(); CodeOf(err) != CodeMalformed {
+		t.Errorf("authorization request with reporter == operator: %v, want malformed", err)
+	}
+	rreq, err := SignReport(testChain, r2, []byte(`{}`), devKey(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rreq.Report.Reporter = rreq.Report.Operator
+	if _, err := rreq.Verify(); CodeOf(err) != CodeMalformed {
+		t.Errorf("report request with reporter == operator: %v, want malformed", err)
+	}
+}
+
+type endlessReader struct{ n int }
+
+func (e *endlessReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	e.n += len(p)
+	return len(p), nil
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+func TestReadBodyBounded(t *testing.T) {
+	exact := bytes.Repeat([]byte(" "), MaxRequestBytes)
+	if b, err := ReadBody(bytes.NewReader(exact)); err != nil || len(b) != MaxRequestBytes {
+		t.Errorf("body at the limit: %d bytes, %v", len(b), err)
+	}
+	if _, err := ReadBody(bytes.NewReader(append(exact, ' '))); CodeOf(err) != CodePayloadTooLarge {
+		t.Errorf("body one byte over the limit: %v, want payload-too-large", err)
+	}
+	endless := &endlessReader{}
+	if _, err := ReadBody(endless); CodeOf(err) != CodePayloadTooLarge {
+		t.Errorf("endless body: %v, want payload-too-large", err)
+	}
+	if endless.n > MaxRequestBytes+1+512 {
+		t.Errorf("read %d bytes of an endless body", endless.n)
+	}
+	if _, err := ReadBody(failingReader{}); CodeOf(err) != CodeMalformed || strings.Contains(err.Error(), "reset") {
+		t.Errorf("failing reader: %v, want malformed without the read error text", err)
+	}
+
+	v := loadVectors(t)
+	b, err := ReadBody(bytes.NewReader(compact(t, v.Reports[0].Request)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := DecodeReportRequest(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := req.Verify(); err != nil {
+		t.Errorf("vector request read through ReadBody: %v", err)
 	}
 }

@@ -91,6 +91,19 @@ func keySet(keys ...string) map[string]bool {
 	return m
 }
 
+// ReadBody reads an ingest request body of at most MaxRequestBytes. It stops reading one byte past the limit, so an
+// oversized or endless body is rejected with payload-too-large without being buffered.
+func ReadBody(r io.Reader) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, MaxRequestBytes+1))
+	if err != nil {
+		return nil, malformed("request body could not be read")
+	}
+	if len(b) > MaxRequestBytes {
+		return nil, &Error{Code: CodePayloadTooLarge, Detail: "request body is too large"}
+	}
+	return b, nil
+}
+
 // DecodeAuthorizationRequest strictly decodes an authorization ingest request: one JSON object, no unknown,
 // differently cased, or duplicate member names. It does not verify the signature.
 func DecodeAuthorizationRequest(b []byte) (AuthorizationRequest, error) {

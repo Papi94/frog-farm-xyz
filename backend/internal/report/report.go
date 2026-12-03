@@ -115,6 +115,9 @@ func (a Authorization) validate() error {
 	if a.Vault == (common.Address{}) || a.Operator == (common.Address{}) {
 		return malformed("vault and operator must be non-zero")
 	}
+	if a.Reporter == a.Operator {
+		return malformed("reporter must differ from operator")
+	}
 	if a.Nonce == 0 {
 		return malformed("nonce must be at least 1")
 	}
@@ -127,6 +130,9 @@ func (r Report) validate() error {
 	}
 	if r.Vault == (common.Address{}) || r.Operator == (common.Address{}) || r.Reporter == (common.Address{}) {
 		return malformed("vault, operator, and reporter must be non-zero")
+	}
+	if r.Reporter == r.Operator {
+		return malformed("reporter must differ from operator")
 	}
 	if r.Sequence == 0 || r.IssuedAt == 0 {
 		return malformed("sequence and issuedAt must be at least 1")
