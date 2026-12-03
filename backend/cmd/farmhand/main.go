@@ -37,7 +37,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (err error) {
 	var (
 		paths    config.Paths
 		interval time.Duration
@@ -54,6 +54,9 @@ func run() error {
 	}
 
 	red := &redact.Redactor{}
+	// Every error leaving run is printed by main, so redact it here once. Tick and RPC errors can quote the RPC URL,
+	// which may embed a provider key.
+	defer func() { err = redactedError(red, err) }()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	cfg, err := config.Load(paths, nil)
@@ -260,4 +263,12 @@ func newProvider(cfg config.Config) (provider.Provider, error) {
 		return provider.NewMock(p.Model, choice, conf), nil
 	}
 	return nil, fmt.Errorf("unknown provider %q", p.Name)
+}
+
+// redactedError returns err with every configured secret removed, or nil.
+func redactedError(red *redact.Redactor, err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(red.Error(err))
 }

@@ -73,6 +73,11 @@ func Open(path string, r *redact.Redactor) (*Log, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The create mode applies only to new files; tighten an existing log that is readable by others.
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return nil, err
+	}
 	return &Log{f: f, redactor: r}, nil
 }
 

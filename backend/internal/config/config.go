@@ -411,10 +411,9 @@ func (c Chain) Validate() error {
 	if e.MaxGas < 100_000 || e.MaxGas > 10_000_000 {
 		return errors.New("execution.maxGas must be within [100000, 10000000]")
 	}
-	if e.MaxFeePerGasWei != "" {
-		if _, ok := parseWei(e.MaxFeePerGasWei); !ok {
-			return errors.New("execution.maxFeePerGasWei must be a decimal integer string")
-		}
+	// A fee cap is required: without it the signer would accept whatever fee a faulty or hostile RPC suggests.
+	if _, ok := parseWei(e.MaxFeePerGasWei); !ok {
+		return errors.New("execution.maxFeePerGasWei is required and must be a positive decimal integer string")
 	}
 	return nil
 }
@@ -424,7 +423,7 @@ func parseWei(s string) (uint64, bool) {
 	return v, err == nil && v > 0
 }
 
-// MaxFeePerGas returns the configured fee cap in wei, or 0 when unset.
+// MaxFeePerGas returns the configured fee cap in wei. Validate requires it.
 func (e Execution) MaxFeePerGas() uint64 {
 	v, _ := parseWei(e.MaxFeePerGasWei)
 	return v

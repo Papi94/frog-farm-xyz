@@ -148,3 +148,15 @@ func TestSnapshotSkipsRateLimitForMissingGrant(t *testing.T) {
 		t.Fatalf("missing grant has a rate limit: %+v", s.Grants[0])
 	}
 }
+
+func TestSnapshotRejectsHeaderWithoutNumber(t *testing.T) {
+	c := testutil.New(blockTime)
+	c.Head.Number = nil
+	if _, err := NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr}); err == nil {
+		t.Fatal("expected an error for a header without a block number")
+	}
+	c.Head = nil
+	if _, err := NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr}); err == nil {
+		t.Fatal("expected an error for a nil header")
+	}
+}

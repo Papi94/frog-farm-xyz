@@ -61,7 +61,7 @@ func executor(t *testing.T, chain *testutil.Chain, dryRun bool) (*Executor, *Key
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := New(chain, Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: s.Address(), Signer: s, DryRun: dryRun,
+	e, err := New(chain, Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: s.Address(), Signer: s, DryRun: dryRun, MaxFeePerGas: big.NewInt(50_000_000_000),
 		ReceiptTimeout: time.Second, PollInterval: 10 * time.Millisecond, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
@@ -237,6 +237,22 @@ func TestGasAndFeeCaps(t *testing.T) {
 	e.o.MaxFeePerGas = big.NewInt(1) // below the base fee
 	if res := e.Run(context.Background(), swap()); res.Status != StatusSubmitFailed || len(chain.Sent) != 0 {
 		t.Fatalf("fee cap ignored: %+v", res)
+	}
+}
+
+func TestSubmitRefusesWithoutFeeCap(t *testing.T) {
+	chain := testutil.New(uint64(now.Unix()))
+	path, _ := keyFile(t, 0o600)
+	s, _ := LoadKeySigner(path, big.NewInt(8453))
+	e, err := New(chain, Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: s.Address(), Signer: s,
+		Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain.Return(vaultAddr, vault.ABI, "execute", big.NewInt(14e6))
+	res := e.Run(context.Background(), swap())
+	if res.Status != StatusSubmitFailed || res.Signed || len(chain.Sent) != 0 {
+		t.Fatalf("signed without a fee cap: %+v", res)
 	}
 }
 

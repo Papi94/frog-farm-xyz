@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -163,6 +164,9 @@ func (r *Reader) Read(ctx context.Context, req Request) (Snapshot, error) {
 	head, err := r.chain.HeaderByNumber(ctx, nil)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("read head: %w", err)
+	}
+	if head == nil || head.Number == nil {
+		return Snapshot{}, errors.New("read head: RPC returned a header without a block number")
 	}
 	block := head.Number
 	now := int64(head.Time)

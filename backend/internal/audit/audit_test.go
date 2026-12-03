@@ -50,3 +50,22 @@ func TestAppendOnlyRedactedRecords(t *testing.T) {
 		t.Fatal("missing log should mean no trades")
 	}
 }
+
+func TestOpenTightensExistingLogPermissions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "farmhand-audit.jsonl")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Open(path, &redact.Redactor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("mode %o, want 600", mode)
+	}
+}

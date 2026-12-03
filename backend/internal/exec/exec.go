@@ -138,7 +138,7 @@ type Options struct {
 	Signer         Signer         // nil disables submission
 	DryRun         bool
 	MaxGas         uint64
-	MaxFeePerGas   *big.Int // optional fee cap
+	MaxFeePerGas   *big.Int // required fee cap; submit refuses to sign without it
 	ReceiptTimeout time.Duration
 	PollInterval   time.Duration
 	Now            func() time.Time
@@ -267,6 +267,9 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 	gasLimit := gas + gas/5
 	if gasLimit > e.o.MaxGas {
 		return fail(fmt.Errorf("gas limit %d above cap %d", gasLimit, e.o.MaxGas))
+	}
+	if e.o.MaxFeePerGas == nil || e.o.MaxFeePerGas.Sign() <= 0 {
+		return fail(errors.New("no fee cap configured; refusing to sign without maxFeePerGasWei"))
 	}
 	nonce, err := e.chain.PendingNonceAt(ctx, e.o.From)
 	if err != nil {

@@ -158,7 +158,7 @@ func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, e
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex, err := exec.New(c, exec.Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: op, Signer: signer,
+	ex, err := exec.New(c, exec.Options{ChainID: big.NewInt(8453), Vault: vaultAddr, From: op, Signer: signer, MaxFeePerGas: big.NewInt(50_000_000_000),
 		ReceiptTimeout: time.Second, PollInterval: 5 * time.Millisecond, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)

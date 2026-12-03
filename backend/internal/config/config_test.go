@@ -52,6 +52,8 @@ func TestParseChainRejects(t *testing.T) {
 		"token w/o feed":  func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
 		"short address":   func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
 		"duplicate token": func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
+		"no fee cap":      func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
+		"zero fee cap":    func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
 	}
 	for name, f := range mutations {
 		var c map[string]any
