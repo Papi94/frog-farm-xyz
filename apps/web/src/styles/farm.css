@@ -23,8 +23,17 @@
 }
 @media (min-width: 1180px) {
   .farm-workspace[data-view="map"]:has(.farm-selected) { grid-template-columns: minmax(0, 1.64fr) minmax(320px, 1fr); }
-  .farm-workspace .farm-selected { border-left: 1px solid #80916f; border-top: 0; }
-  .farm-inspector-rail { border-top-right-radius: 9px; }
+  .farm-workspace .farm-selected {
+    /* Let the scene size the grid row, even when several permits are expanded. */
+    display: flex;
+    flex-direction: column;
+    height: 0;
+    min-height: 100%;
+    border-left: 1px solid #80916f;
+    border-top: 0;
+  }
+  .farm-inspector-rail { flex: none; border-top-right-radius: 9px; }
+  .farm-inspector-body { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 }
 .farm-map-pane, .farm-selected { min-width: 0; }
 .farm-map-pane > :is(.card, .ws-illustrated-empty) { margin: 16px; }
