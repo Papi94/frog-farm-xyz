@@ -874,7 +874,7 @@ func TestRejectedAuthorizationIsNotResubmitted(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv, func() counts { mu.Lock(); defer mu.Unlock(); return c }
 	}
-	for _, code := range []string{"stale-nonce", "signer-mismatch", "operator-mismatch"} {
+	for _, code := range []string{"stale-nonce", "operator-mismatch", "authorization-expired"} {
 		t.Run(code, func(t *testing.T) {
 			srv, got := serve(code, "accepted")
 			s := newSetup(t)

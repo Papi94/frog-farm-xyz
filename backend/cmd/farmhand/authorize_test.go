@@ -277,8 +277,9 @@ func TestAuthorizeReporterSubmit(t *testing.T) {
 // authorize-reporter --submit explains each answer by its reporter.ClassifyAuthorization class, for revocations and
 // authorizations alike. A final rejection (the signed content will never be stored) tells the owner to sign again and
 // says the farmhand does not retry it during a run but submits it once at each startup. A refusal a new signature
-// cannot fix (a bodyless 4xx from a wrong URL or a proxy, unsupported-chain, malformed, payload-too-large, or an
-// unknown code) tells the owner to fix the configuration and never to sign again. unknown-vault, from an indexer still
+// cannot fix (a bodyless 4xx from a wrong URL or a proxy, unsupported-chain, malformed, payload-too-large,
+// bad-signature, signer-mismatch, or an unknown code) tells the owner to fix the configuration and never to sign
+// again. unknown-vault, from an indexer still
 // catching up, is described like a request without an answer. Every revocation the indexer did not store says the
 // old reporter is STILL AUTHORIZED, except a request without an answer, which the farmhand keeps submitting.
 func TestAuthorizeReporterSubmitExplainsEachAnswer(t *testing.T) {
@@ -292,19 +293,23 @@ func TestAuthorizeReporterSubmitExplainsEachAnswer(t *testing.T) {
 	// Phrases each class's message must hold.
 	finalRevoke := []string{"1 of 1 revocations were REJECTED", "not in effect", "old reporter is STILL AUTHORIZED",
 		"does not retry them during a run", "submits them once at each startup while they stay in the file",
-		"--revoke: for stale-nonce, with a --nonce above the indexer's nonce", "grant's operator key", "restart the farmhand"}
+		"--revoke: for stale-nonce, with a --nonce above the indexer's nonce",
+		"for operator-mismatch, signed by the grant's current on-chain operator", "restart the farmhand"}
 	finalAuth := []string{"1 of 1 authorizations were REJECTED", "does not retry them during a run",
 		"submits them once at each startup while they stay in the file", "Sign a new authorization",
-		"with a --nonce above the indexer's", "restart the farmhand"}
+		"with a --nonce above the indexer's", "for operator-mismatch, signed by the grant's current on-chain operator",
+		"for authorization-expired, with a later expiry", "restart the farmhand"}
 	misRevoke := []string{"1 of 1 revocations were NOT STORED", "a new signature cannot fix", "old reporter is STILL AUTHORIZED",
-		"Do not sign a new revocation", "Check that INDEXER_INGEST_URL", "before each queued tick"}
+		"Do not sign a new revocation", "Check that INDEXER_INGEST_URL", "before each queued tick",
+		"the request was altered on the way or the indexer verifies differently (check the indexer version and any proxy)"}
 	misAuth := []string{"1 of 1 authorizations were NOT STORED", "a new signature cannot fix", "Do not sign a new authorization",
-		"Check that INDEXER_INGEST_URL", "before each report for the grant"}
+		"Check that INDEXER_INGEST_URL", "before each report for the grant",
+		"the request was altered on the way or the indexer verifies differently (check the indexer version and any proxy)"}
 	noneRevoke := []string{"1 of 1 revocations got no answer", "submits them again at startup and before each queued tick"}
 	noneAuth := []string{"1 of 1 authorizations got no answer", "submits them again before each report for the grant"}
 	catchUp := []string{"refused with unknown-vault", "catches up"}
 	// Advice to sign again, which only a final rejection may give.
-	signAgain := []string{"--nonce above", "Sign a new", "operator key", "restart the farmhand"}
+	signAgain := []string{"--nonce above", "Sign a new", "on-chain operator", "operator key", "restart the farmhand"}
 
 	type class struct {
 		revoke, auth []string // phrases for --revoke and for an authorization
@@ -327,12 +332,12 @@ func TestAuthorizeReporterSubmitExplainsEachAnswer(t *testing.T) {
 	}{
 		{"stale-nonce", rejected(409, "stale-nonce"), final, "submit rejected (stale-nonce)"},
 		{"operator-mismatch", rejected(403, "operator-mismatch"), final, "submit rejected (operator-mismatch)"},
-		{"signer-mismatch", rejected(403, "signer-mismatch"), final, "submit rejected (signer-mismatch)"},
-		{"bad-signature", rejected(403, "bad-signature"), final, "submit rejected (bad-signature)"},
 		{"authorization-expired", rejected(403, "authorization-expired"), final, "submit rejected (authorization-expired)"},
 		{"unsupported-chain", rejected(400, "unsupported-chain"), mis, "submit rejected (unsupported-chain)"},
 		{"malformed", rejected(400, "malformed"), mis, "submit rejected (malformed)"},
 		{"payload-too-large", rejected(413, "payload-too-large"), mis, "submit rejected (payload-too-large)"},
+		{"signer-mismatch", rejected(403, "signer-mismatch"), mis, "submit rejected (signer-mismatch)"},
+		{"bad-signature", rejected(403, "bad-signature"), mis, "submit rejected (bad-signature)"},
 		{"unknown code", rejected(400, "grant-revoked"), mis, "submit rejected (grant-revoked)"},
 		{"bodyless 404", answer{404, ""}, mis, "submit rejected [http-404]"},
 		{"bodyless 401", answer{401, ""}, mis, "submit rejected [http-401]"},

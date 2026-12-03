@@ -25,13 +25,15 @@ type classifyCase struct {
 var classifyCases = []classifyCase{
 	{"stale-nonce", 409, rejectedBody("stale-nonce"), AnswerFinal},
 	{"operator-mismatch", 403, rejectedBody("operator-mismatch"), AnswerFinal},
-	{"signer-mismatch", 403, rejectedBody("signer-mismatch"), AnswerFinal},
-	{"bad-signature", 403, rejectedBody("bad-signature"), AnswerFinal},
 	{"authorization-expired", 403, rejectedBody("authorization-expired"), AnswerFinal},
 	{"unknown-vault", 404, rejectedBody("unknown-vault"), AnswerNone},
 	{"unsupported-chain", 400, rejectedBody("unsupported-chain"), AnswerMisconfigured},
 	{"malformed", 400, rejectedBody("malformed"), AnswerMisconfigured},
 	{"payload-too-large", 413, rejectedBody("payload-too-large"), AnswerMisconfigured},
+	// The farmhand verified the signature with the indexer's own check before sending it, so these mean the bytes
+	// changed on the way or the indexer verifies differently; a new signature would fail the same way.
+	{"signer-mismatch", 403, rejectedBody("signer-mismatch"), AnswerMisconfigured},
+	{"bad-signature", 403, rejectedBody("bad-signature"), AnswerMisconfigured},
 	// Not defined for authorizations: the conservative default.
 	{"grant-revoked", 403, rejectedBody("grant-revoked"), AnswerMisconfigured},
 	{"some-future-code", 400, rejectedBody("some-future-code"), AnswerMisconfigured},
@@ -51,9 +53,10 @@ func rejectedBody(code string) string {
 	return `{"schemaVersion":"1","status":"rejected","code":"` + code + `"}`
 }
 
-// Each answer gets the class its meaning calls for: only a rejection of the signed content is final; unknown-vault,
-// from an indexer still catching up, counts as no answer; and every other refusal, including a bodyless 4xx and any
-// code the authorization endpoint does not define, is a configuration problem.
+// Each answer gets the class its meaning calls for: only a rejection a new signature fixes (stale-nonce,
+// operator-mismatch, authorization-expired) is final; unknown-vault, from an indexer still catching up, counts as no
+// answer; and every other refusal, including bad-signature and signer-mismatch for bytes the farmhand verified itself,
+// a bodyless 4xx, and any code the authorization endpoint does not define, is a configuration problem.
 func TestClassifyAuthorization(t *testing.T) {
 	for _, c := range classifyCases {
 		t.Run(c.name, func(t *testing.T) {
@@ -78,8 +81,9 @@ func TestClassifyAuthorization(t *testing.T) {
 	}
 }
 
-// Every code the authorization response schema allows with status rejected has an explicit case above, so a code
-// added to the schema must be classified on purpose.
+// Every code the authorization response schema allows with status rejected has an explicit case in
+// classifyRejection, not the conservative default, and a case in the table above, so a code added to the schema must
+// be classified on purpose.
 func TestClassifyAuthorizationCoversSchemaCodes(t *testing.T) {
 	b, err := os.ReadFile("../../../schemas/reports/envelopes/authorization-response.v1.schema.json")
 	if err != nil {
@@ -103,9 +107,16 @@ func TestClassifyAuthorizationCoversSchemaCodes(t *testing.T) {
 		if slices.Contains(notRejected, code) {
 			continue
 		}
+		if _, known := classifyRejection(code); !known {
+			t.Errorf("rejection code %q falls through to the default case of classifyRejection", code)
+		}
 		if !slices.ContainsFunc(classifyCases, func(c classifyCase) bool { return c.body == rejectedBody(code) }) {
 			t.Errorf("rejection code %q has no classification case", code)
 		}
+	}
+	// The default case reports itself, so the check above can catch a fall-through.
+	if a, known := classifyRejection("some-future-code"); known || a != AnswerMisconfigured {
+		t.Errorf("default case: %d, known %v", a, known)
 	}
 }
 
@@ -156,7 +167,16 @@ func TestRevocationAnswersAreHandledByClass(t *testing.T) {
 			[]string{"level=ERROR", "REJECTED", "STILL AUTHORIZED", "--nonce", "not retried during this run",
 				"submitted once at each startup"}, []string{"fix the indexer configuration"}},
 		{"operator-mismatch", 403, rejectedBody("operator-mismatch"), 1, ActionSignNewRevocation,
-			[]string{"level=ERROR", "REJECTED", "STILL AUTHORIZED", "operator key"}, []string{"fix the indexer configuration"}},
+			[]string{"level=ERROR", "REJECTED", "STILL AUTHORIZED", "signed by the grant's current on-chain operator"},
+			[]string{"fix the indexer configuration", "operator key", "signer-mismatch"}},
+		{"signer-mismatch", 403, rejectedBody("signer-mismatch"), 4, ActionFixIndexerConfiguration,
+			[]string{"level=ERROR", "NOT STORED", "STILL AUTHORIZED", "Do not sign a new revocation",
+				"the request was altered on the way or the indexer verifies differently (check the indexer version and any proxy)",
+				"submitted again before each tick"}, []string{"--nonce", "REJECTED", "restart", "operator key", "on-chain operator"}},
+		{"bad-signature", 403, rejectedBody("bad-signature"), 4, ActionFixIndexerConfiguration,
+			[]string{"level=ERROR", "NOT STORED", "STILL AUTHORIZED", "Do not sign a new revocation",
+				"the request was altered on the way or the indexer verifies differently"},
+			[]string{"--nonce", "REJECTED", "restart", "operator key", "on-chain operator"}},
 		{"unsupported-chain", 400, rejectedBody("unsupported-chain"), 4, ActionFixIndexerConfiguration,
 			[]string{"level=ERROR", "NOT STORED", "STILL AUTHORIZED", "Do not sign a new revocation", "fix the indexer configuration",
 				"submitted again before each tick"}, []string{"--nonce", "REJECTED", "restart"}},
@@ -232,6 +252,17 @@ func TestAuthorizationAnswersAreHandledByClass(t *testing.T) {
 		{"unsupported-chain", 400, rejectedBody("unsupported-chain"), 3, ActionFixIndexerConfiguration,
 			[]string{"level=ERROR", "NOT STORED", "Do not sign a new authorization", "submitted again before each report"},
 			[]string{"--nonce", "REJECTED", "restart"}},
+		{"authorization-expired", 403, rejectedBody("authorization-expired"), 1, ActionSignNewAuthorization,
+			[]string{"level=WARN", "REJECTED", "for authorization-expired, with a later expiry"},
+			[]string{"level=ERROR", "fix the indexer configuration", "operator key"}},
+		{"signer-mismatch", 403, rejectedBody("signer-mismatch"), 3, ActionFixIndexerConfiguration,
+			[]string{"level=ERROR", "NOT STORED", "Do not sign a new authorization",
+				"the request was altered on the way or the indexer verifies differently (check the indexer version and any proxy)"},
+			[]string{"--nonce", "REJECTED", "restart", "operator key", "on-chain operator"}},
+		{"bad-signature", 403, rejectedBody("bad-signature"), 3, ActionFixIndexerConfiguration,
+			[]string{"level=ERROR", "NOT STORED", "Do not sign a new authorization",
+				"the request was altered on the way or the indexer verifies differently"},
+			[]string{"--nonce", "REJECTED", "restart", "operator key", "on-chain operator"}},
 		{"bodyless 404", 404, "", 3, ActionFixIndexerConfiguration,
 			[]string{"level=ERROR", "NOT STORED", "problem=http-404"}, []string{"--nonce", "REJECTED"}},
 		{"unknown-vault", 404, rejectedBody("unknown-vault"), 3, "",

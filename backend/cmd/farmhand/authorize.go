@@ -327,14 +327,14 @@ func submitError(revoke bool, c submitCounts, total int) error {
 				"a farmhand with signed reporting configured does not retry them during a run, but submits them once at each "+
 				"startup while they stay in the file, and logs an error and audits each rejection. Sign a new revocation with "+
 				"--revoke: for stale-nonce, with a --nonce above the indexer's nonce for the grant (the indexer serves it at "+
-				"/v1/vaults/<vault>/grants/<grant>/authorization); for operator-mismatch or signer-mismatch, with the grant's "+
-				"operator key as %s; then restart the farmhand", c.final, total, config.EnvOperatorKeyFile))
+				"/v1/vaults/<vault>/grants/<grant>/authorization); for operator-mismatch, signed by the grant's current "+
+				"on-chain operator as %s; then restart the farmhand", c.final, total, config.EnvOperatorKeyFile))
 		} else {
 			parts = append(parts, fmt.Sprintf("%d of %d authorizations were REJECTED by the indexer, so it will reject this "+
 				"reporter's reports for those grants. The rejection is final for these signed bytes: the farmhand does not "+
 				"retry them during a run, but submits them once at each startup while they stay in the file, and stops "+
 				"reporting for the grant when they are rejected again. Sign a new authorization (for stale-nonce, with a "+
-				"--nonce above the indexer's; for operator-mismatch or signer-mismatch, with the grant's operator key as %s; "+
+				"--nonce above the indexer's; for operator-mismatch, signed by the grant's current on-chain operator as %s; "+
 				"for authorization-expired, with a later expiry), then restart the farmhand", c.final, total, config.EnvOperatorKeyFile))
 		}
 	}
@@ -345,10 +345,13 @@ func submitError(revoke bool, c submitCounts, total int) error {
 				"at the indexer for those grants"
 		}
 		parts = append(parts, fmt.Sprintf("%d of %d %s were NOT STORED: they were refused for a reason a new signature "+
-			"cannot fix (unsupported-chain, malformed, payload-too-large, an HTTP error without an indexer answer, or a "+
-			"code this farmhand does not know), and %s. Do not sign a new %s for this. Check that %s reaches the ingest "+
-			"listener of the indexer for this chain directly, and that the indexer runs a matching version. The file is "+
-			"written, and %s", c.misconfigured, total, what, effect, one, config.EnvIndexerIngestURL, retryText(revoke)))
+			"cannot fix (unsupported-chain, malformed, payload-too-large, bad-signature, signer-mismatch, an HTTP error "+
+			"without an indexer answer, or a code this farmhand does not know), and %s. Do not sign a new %s for this. "+
+			"This command verified each signature with the indexer's own check before submitting it, so for malformed, "+
+			"payload-too-large, bad-signature, or signer-mismatch the request was altered on the way or the indexer "+
+			"verifies differently (check the indexer version and any proxy). Check that %s reaches the ingest listener "+
+			"of the indexer for this chain directly, and that the indexer runs a matching version. The file is written, "+
+			"and %s", c.misconfigured, total, what, effect, one, config.EnvIndexerIngestURL, retryText(revoke)))
 	}
 	if c.none > 0 {
 		line := fmt.Sprintf("%d of %d %s got no answer from the indexer; the file is written, and %s", c.none, total, what, retryText(revoke))

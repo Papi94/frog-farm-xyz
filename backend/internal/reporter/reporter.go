@@ -61,13 +61,13 @@ const (
 	// grant.
 	EffectGrantNotReported = "grant-not-reported"
 	// ActionSignNewRevocation: the rejection is final for these bytes (AnswerFinal). Sign a new revocation (a nonce
-	// above the indexer's, or the grant's operator key) and restart the farmhand.
+	// above the indexer's, or signed by the grant's current on-chain operator) and restart the farmhand.
 	ActionSignNewRevocation = "sign-new-revocation-and-restart"
 	// ActionSignNewAuthorization: the same for an authorization.
 	ActionSignNewAuthorization = "sign-new-authorization-and-restart"
 	// ActionFixIndexerConfiguration: a new signature would be refused the same way (AnswerMisconfigured). Fix
-	// INDEXER_INGEST_URL, the indexer's chain, or whatever stands between them; the farmhand keeps submitting the
-	// same bytes.
+	// INDEXER_INGEST_URL, the indexer's chain or version, or whatever stands between them; the farmhand keeps
+	// submitting the same bytes.
 	ActionFixIndexerConfiguration = "fix-indexer-configuration"
 )
 
@@ -79,28 +79,33 @@ const (
 		"authorization is itself a newer revocation). The rejection is final for these signed bytes: they are not " +
 		"retried during this run, and are submitted once at each startup while they stay in the file. Sign a new " +
 		"revocation with farmhand authorize-reporter --revoke (for stale-nonce, with a --nonce above the indexer's " +
-		"nonce for the grant; for operator-mismatch or signer-mismatch, with the grant's operator key), then restart " +
+		"nonce for the grant; for operator-mismatch, signed by the grant's current on-chain operator), then restart " +
 		"the farmhand"
 	// RevocationMisconfiguredMessage is logged at error level when a revocation is refused for a reason a new
 	// signature cannot fix.
 	RevocationMisconfiguredMessage = "reporter revocation NOT STORED: the request was refused for a reason a new " +
-		"signature cannot fix (an indexer for another chain, a wrong INDEXER_INGEST_URL, something other than the " +
-		"indexer answering, or an indexer running another envelope version), so the old reporter is STILL AUTHORIZED " +
-		"at the indexer. Do not sign a new revocation for this: fix the indexer configuration. The same revocation is " +
-		"submitted again before each tick until the indexer stores it or rejects it for good"
+		"signature cannot fix, so the old reporter is STILL AUTHORIZED at the indexer. " + misconfiguredCauses +
+		" Do not sign a new revocation for this: fix the indexer configuration. The same revocation is submitted " +
+		"again before each tick until the indexer stores it or rejects it for good"
 	// AuthorizationRejectedMessage is logged at warn level for a final rejection of an authorization.
 	AuthorizationRejectedMessage = "reporter authorization REJECTED by the indexer; reports for this grant stop. The " +
 		"rejection is final for these signed bytes: they are not retried during this run, and are submitted once at " +
 		"each startup while they stay in the file. Sign a new authorization with farmhand authorize-reporter (for " +
-		"stale-nonce, with a --nonce above the indexer's; for operator-mismatch or signer-mismatch, with the grant's " +
-		"operator key; for authorization-expired, with a later expiry), then restart the farmhand"
+		"stale-nonce, with a --nonce above the indexer's; for operator-mismatch, signed by the grant's current " +
+		"on-chain operator; for authorization-expired, with a later expiry), then restart the farmhand"
 	// AuthorizationMisconfiguredMessage is logged at error level when an authorization is refused for a reason a new
 	// signature cannot fix.
 	AuthorizationMisconfiguredMessage = "reporter authorization NOT STORED: the request was refused for a reason a " +
-		"new signature cannot fix (an indexer for another chain, a wrong INDEXER_INGEST_URL, something other than " +
-		"the indexer answering, or an indexer running another envelope version), so this grant's reports are " +
-		"skipped. Do not sign a new authorization for this: fix the indexer configuration. The same authorization is " +
-		"submitted again before each report for the grant"
+		"new signature cannot fix, so this grant's reports are skipped. " + misconfiguredCauses + " Do not sign a new " +
+		"authorization for this: fix the indexer configuration. The same authorization is submitted again before each " +
+		"report for the grant"
+	// misconfiguredCauses names what an AnswerMisconfigured refusal points at.
+	misconfiguredCauses = "For unsupported-chain, INDEXER_INGEST_URL reaches an indexer for another chain; for an HTTP " +
+		"error without an indexer answer, something other than the indexer's ingest endpoint answered (a wrong " +
+		"INDEXER_INGEST_URL or a proxy); for malformed, payload-too-large, bad-signature, or signer-mismatch, the " +
+		"farmhand verified these bytes itself, so the request was altered on the way or the indexer verifies " +
+		"differently (check the indexer version and any proxy); for a code this farmhand does not know, the indexer " +
+		"runs another version."
 )
 
 // StatusDropped marks a report that will never be delivered: a signed report the indexer did not answer within the
