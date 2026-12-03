@@ -205,10 +205,13 @@ func run() error {
 		rec, err := fh.Tick(ctx)
 		attrs := []any{"decision", kindOf(rec), "snapshot", rec.SnapshotHash}
 		if rec.Policy != nil && rec.Policy.Reason != "" {
-			attrs = append(attrs, "reason", rec.Policy.Reason)
+			attrs = append(attrs, "reason", red.String(rec.Policy.Reason))
 		}
 		if rec.Execution != nil {
 			attrs = append(attrs, "execution", rec.Execution.Status, "tx", rec.Execution.TxHash)
+			if rec.Execution.Error != "" {
+				attrs = append(attrs, "executionError", red.String(rec.Execution.Error))
+			}
 		}
 		if err != nil {
 			logger.Error("tick failed", append(attrs, "err", red.Error(err))...)

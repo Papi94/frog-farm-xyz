@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
@@ -109,6 +110,7 @@ func (f *Farmhand) tick(ctx context.Context, now time.Time, rec *audit.Record) e
 }
 
 func (f *Farmhand) finish(ctx context.Context, now time.Time, rec *audit.Record, res policy.Result) error {
+	res = f.redactResult(res)
 	rec.Policy = &res
 	// Only a decision that survives the strict decision.v1 encoder and decoder reaches the executor.
 	d, raw, err := decision.RoundTrip(res.Decision, now)
@@ -125,8 +127,44 @@ func (f *Farmhand) finish(ctx context.Context, now time.Time, rec *audit.Record,
 		out.Simulation.Error = f.Redactor.String(out.Simulation.Error)
 	}
 	rec.Execution = &out
-	if out.Submitted {
+	if out.Submitted || out.Signed {
 		f.Trades = append(f.Trades, now)
 	}
 	return nil
+}
+
+// maxDetailBytes bounds one policy check detail or route note, which can carry RPC or API error text.
+const maxDetailBytes = 512
+
+// redactResult removes registered secrets from the free text in a policy result (hold reasons, check details, and
+// route notes can carry RPC error text that includes the RPC URL) and then bounds it, so the hold decision stays
+// valid and nothing secret reaches the audit log or the console.
+func (f *Farmhand) redactResult(res policy.Result) policy.Result {
+	res.Reason = decision.BoundReason(f.Redactor.String(res.Reason))
+	res.Decision.Reason = decision.BoundReason(f.Redactor.String(res.Decision.Reason))
+	checks := make([]policy.Check, len(res.Checks))
+	for i, c := range res.Checks {
+		c.Detail = boundText(f.Redactor.String(c.Detail))
+		checks[i] = c
+	}
+	res.Checks = checks
+	notes := make([]string, len(res.RouteNotes))
+	for i, n := range res.RouteNotes {
+		notes[i] = boundText(f.Redactor.String(n))
+	}
+	if len(notes) > 0 {
+		res.RouteNotes = notes
+	}
+	return res
+}
+
+func boundText(s string) string {
+	if len(s) <= maxDetailBytes {
+		return s
+	}
+	cut := maxDetailBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "...(truncated)"
 }

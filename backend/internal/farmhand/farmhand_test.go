@@ -277,3 +277,63 @@ func TestTickLowConfidenceHolds(t *testing.T) {
 		t.Fatalf("low confidence: %v %+v", err, rec.Policy)
 	}
 }
+
+// An RPC failure while reading the oracle floor puts net/http error text, which includes the RPC URL, into the hold
+// reason. The URL (here with a query key and an "&" that JSON escapes) must not reach the audit log or the result,
+// and a long reason must still produce a valid hold decision.
+func TestTickRPCErrorInHoldReasonIsRedactedAndBounded(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), okSim)
+	keyedURL := "https://rpc.example.invalid/ogrpc?network=base&dkey=" + strings.Repeat("k", 24)
+	h.fh.Redactor.Add(keyedURL)
+	h.chain.Handle(vaultAddr, vault.ABI, "priceFloor", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return nil, errors.New(`Post "` + keyedURL + `": dial tcp 192.0.2.1:443: i/o timeout ` + strings.Repeat("x", 300))
+	})
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	if rec.Policy == nil || rec.Policy.Kind != decision.KindHold || len(h.chain.Sent) != 0 || rec.Execution != nil {
+		t.Fatalf("RPC error must hold without execution: %+v", rec.Policy)
+	}
+	d, err := decision.Decode(rec.Decision, now)
+	if err != nil || d.Kind != decision.KindHold || !strings.HasPrefix(d.Reason, "oracle-floor") {
+		t.Fatalf("hold decision %v %+v", err, d)
+	}
+	text, _ := readLog(t, h.logPath)
+	assertNoSecrets(t, text, h.key)
+	key := strings.Repeat("k", 24)
+	inResult, _ := json.Marshal(rec.Policy)
+	for _, s := range []string{text, rec.Policy.Reason, d.Reason, string(inResult)} {
+		if strings.Contains(s, key) {
+			t.Fatalf("RPC key leaked: %s", s)
+		}
+	}
+	if !strings.Contains(text, redact.Placeholder) {
+		t.Fatal("RPC URL was not redacted")
+	}
+}
+
+// A send error does not prove the node dropped a signed transaction, so it still counts toward the cooldown.
+func TestTickSignedButSendFailedCountsTowardCooldown(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 0.9), okSim)
+	h.chain.SendErr = errors.New("context deadline exceeded")
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Execution == nil || rec.Execution.Status != exec.StatusSubmitFailed || rec.Execution.Submitted ||
+		!rec.Execution.Signed || rec.Execution.TxHash == "" {
+		t.Fatalf("execution %+v", rec.Execution)
+	}
+	if len(h.fh.Trades) != 1 {
+		t.Fatal("signed transaction not counted")
+	}
+	if trades, err := audit.Trades(h.logPath); err != nil || len(trades) != 1 {
+		t.Fatalf("trades from log: %v %v", trades, err)
+	}
+	h.chain.SendErr = nil
+	rec, _ = h.fh.Tick(context.Background())
+	if rec.Policy.Kind != decision.KindHold || len(h.chain.Sent) != 1 {
+		t.Fatalf("cooldown not enforced after a failed send: %+v", rec.Policy)
+	}
+}

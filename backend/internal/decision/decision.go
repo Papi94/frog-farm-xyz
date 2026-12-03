@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -297,6 +298,30 @@ func validateProvider(p Provider) error {
 		return errors.New("provider confidence must be within [0, 1]")
 	}
 	return nil
+}
+
+// MaxReasonBytes is the longest reason a decision may carry.
+const MaxReasonBytes = maxReason
+
+// BoundReason turns free text into a valid decision reason: control characters become spaces and the text is cut to
+// MaxReasonBytes on a UTF-8 boundary. Redact secrets before calling it, so a cut never leaves a partial secret behind.
+func BoundReason(s string) string {
+	s = strings.ToValidUTF8(s, "?")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+	if len(s) <= maxReason {
+		return s
+	}
+	const ellipsis = "..."
+	cut := maxReason - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
 }
 
 func hasControl(s string) bool {

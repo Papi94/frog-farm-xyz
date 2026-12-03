@@ -62,7 +62,7 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | --- | --- |
 | `--chain-config` | Chain config JSON, for example [config/base.json](config/base.json). |
 | `--params` | Stock Trader parameters (`stock-trader.v1`). Examples are in `../schemas/examples/farmhands/stock-trader.v1/valid/`. |
-| `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Submitted trades in it count toward the cooldown and daily limit after a restart. |
+| `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. |
 | `--interval` | Run a tick every interval. `0`, the default, runs one tick. The minimum is 30s. |
 | `--dry-run` | Simulate only. Never signs or submits. |
 
@@ -136,7 +136,7 @@ Each line holds:
 - simulation result
 - transaction hash, status, gas, and the parsed `Executed` event
 
-Records are built from typed fields. Each line also passes through a redactor seeded with the configured API keys and the RPC URL. Private keys never enter a record.
+Records are built from typed fields. Policy reasons, check details, and route notes are redacted and length-bounded before they are recorded or logged, since RPC errors can quote the RPC URL. Each line also passes through a redactor seeded with the configured API keys, the RPC URL, and its key-bearing parts (password, query values, long path segments), in both raw and JSON-escaped form. Private keys never enter a record.
 
 ## Vault ABI
 

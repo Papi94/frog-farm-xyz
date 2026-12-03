@@ -39,6 +39,8 @@ type Chain struct {
 	Gas        uint64
 	Nonce      uint64
 	Tip        *big.Int
+	// SendErr, when set, is returned by SendTransaction after the transaction is recorded.
+	SendErr error
 }
 
 // New returns an empty fake chain at block 100.
@@ -129,7 +131,7 @@ func (c *Chain) SendTransaction(_ context.Context, tx *types.Transaction) error 
 	if c.ReceiptFor != nil {
 		c.Receipts[tx.Hash()] = c.ReceiptFor(tx)
 	}
-	return nil
+	return c.SendErr
 }
 
 // TransactionReceipt returns a stored receipt or ethereum.NotFound.

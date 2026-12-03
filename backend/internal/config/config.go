@@ -186,9 +186,38 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 	return cfg, nil
 }
 
-// Secrets returns every credential value so callers can register them with a redactor.
+// Secrets returns every credential value so callers can register them with a redactor. Besides the full RPC URL it
+// returns the URL as net/http prints it and the parts that usually carry a key (password, query values, long path
+// segments), so the key is removed even from errors that reformat the URL.
 func (c Config) Secrets() []string {
-	return []string{c.RPCURL.Value(), c.TypesafeAPIKey.Value(), c.UniswapAPIKey.Value()}
+	out := []string{c.RPCURL.Value(), c.TypesafeAPIKey.Value(), c.UniswapAPIKey.Value()}
+	return append(out, urlSecretParts(c.RPCURL.Value())...)
+}
+
+// minPathSecretLen is the shortest RPC URL path segment treated as a credential.
+const minPathSecretLen = 16
+
+func urlSecretParts(raw string) []string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	out := []string{u.String(), u.Redacted()}
+	if p, ok := u.User.Password(); ok {
+		out = append(out, p)
+	}
+	if u.User != nil {
+		out = append(out, u.User.Username())
+	}
+	for _, vals := range u.Query() {
+		out = append(out, vals...)
+	}
+	for _, seg := range strings.Split(u.Path, "/") {
+		if len(seg) >= minPathSecretLen {
+			out = append(out, seg)
+		}
+	}
+	return out
 }
 
 func first(vals ...string) string {

@@ -155,3 +155,22 @@ func TestMarketHours(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretsCoverRPCURLParts(t *testing.T) {
+	query := strings.Repeat("q", 20)
+	pathKey := strings.Repeat("p", 20)
+	pass := strings.Repeat("w", 12)
+	rpc := "https://user:" + pass + "@rpc.example.invalid/v2/" + pathKey + "?network=base&dkey=" + query
+	cfg, err := Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{
+		EnvTypesafeAPIKey: testAPIKey, EnvRPCURL: rpc,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(cfg.Secrets(), "\n")
+	for _, want := range []string{rpc, query, pathKey, pass, testAPIKey} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Secrets() misses a credential part of length %d", len(want))
+		}
+	}
+}

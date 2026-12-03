@@ -2,6 +2,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 )
@@ -48,14 +49,21 @@ type Redactor struct {
 	secrets []string
 }
 
-// Add registers values to remove. Values shorter than eight characters are ignored.
+// Add registers values to remove. Values shorter than eight characters are ignored. Each value is also registered in
+// its JSON string encoding (for example "&" as "\u0026"), so it is still found after a record is marshalled.
 func (r *Redactor) Add(values ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, v := range values {
 		v = strings.TrimSpace(v)
-		if len(v) >= minSecretLen {
-			r.secrets = append(r.secrets, v)
+		if len(v) < minSecretLen {
+			continue
+		}
+		r.secrets = append(r.secrets, v)
+		if b, err := json.Marshal(v); err == nil {
+			if enc := string(b[1 : len(b)-1]); enc != v {
+				r.secrets = append(r.secrets, enc)
+			}
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -148,5 +149,21 @@ func TestValidateRejectsHoldWithSwapFields(t *testing.T) {
 	d.Kind = KindHold
 	if err := Validate(d, now); err == nil {
 		t.Fatal("hold with swap fields validated")
+	}
+}
+
+func TestBoundReason(t *testing.T) {
+	long := strings.Repeat("é", 150) + "\n\x00tail"
+	got := BoundReason(long)
+	if len(got) > MaxReasonBytes || hasControl(got) || !utf8.ValidString(got) {
+		t.Fatalf("bound reason invalid: %d bytes %q", len(got), got)
+	}
+	if BoundReason("cooldown: last trade 9s ago") != "cooldown: last trade 9s ago" {
+		t.Fatal("short reason changed")
+	}
+	d := Decision{Kind: KindHold, ChainID: 8453, Vault: common.HexToAddress("0x1000000000000000000000000000000000000001"),
+		ExpiresAt: time.Now().Add(time.Minute).Unix(), Reason: got, Strategy: Strategy{Name: "stock-trader", Version: "1.0.0"}}
+	if _, _, err := RoundTrip(d, time.Now()); err != nil {
+		t.Fatalf("bounded reason rejected: %v", err)
 	}
 }

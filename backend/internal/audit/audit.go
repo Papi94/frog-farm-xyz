@@ -96,7 +96,7 @@ func (l *Log) Append(r Record) error {
 // Close closes the file.
 func (l *Log) Close() error { return l.f.Close() }
 
-// Trades returns the times of submitted transactions recorded in the log at path, so cooldown and daily limits
+// Trades returns the times of signed or submitted transactions recorded in the log at path, so cooldown and daily limits
 // survive restarts. A missing file means no trades.
 func Trades(path string) ([]time.Time, error) {
 	f, err := os.Open(path)
@@ -119,12 +119,13 @@ func tradesFrom(r io.Reader) ([]time.Time, error) {
 			Time      time.Time `json:"time"`
 			Execution *struct {
 				Submitted bool `json:"submitted"`
+				Signed    bool `json:"signed"`
 			} `json:"execution"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
 			return nil, fmt.Errorf("audit log line: %w", err)
 		}
-		if rec.Execution != nil && rec.Execution.Submitted {
+		if rec.Execution != nil && (rec.Execution.Submitted || rec.Execution.Signed) {
 			out = append(out, rec.Time)
 		}
 	}

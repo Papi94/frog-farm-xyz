@@ -111,9 +111,12 @@ type Simulation struct {
 
 // Result is the execution outcome.
 type Result struct {
-	Status     string           `json:"status"`
-	Simulation *Simulation      `json:"simulation,omitempty"`
-	Submitted  bool             `json:"submitted"`
+	Status     string      `json:"status"`
+	Simulation *Simulation `json:"simulation,omitempty"`
+	Submitted  bool        `json:"submitted"`
+	// Signed is true once a transaction was signed. A send error does not prove the node dropped it, so a signed
+	// transaction counts toward the cooldown and daily limit even when Submitted is false.
+	Signed     bool             `json:"signed,omitempty"`
 	TxHash     string           `json:"txHash,omitempty"`
 	Nonce      *uint64          `json:"nonce,omitempty"`
 	GasUsed    uint64           `json:"gasUsed,omitempty"`
@@ -292,13 +295,14 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 	if err != nil {
 		return fail(errors.New("sign transaction failed"))
 	}
+	res.Signed = true
+	res.TxHash = signed.Hash().Hex()
+	res.Nonce = &nonce
 	if err := e.chain.SendTransaction(ctx, signed); err != nil {
 		return fail(fmt.Errorf("send: %w", err))
 	}
 	res.Submitted = true
 	res.SubmitTime = e.o.Now()
-	res.TxHash = signed.Hash().Hex()
-	res.Nonce = &nonce
 	return e.wait(ctx, signed.Hash(), res)
 }
 
