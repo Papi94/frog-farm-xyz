@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { getAddress, isAddress, type Address } from "viem";
-import { useAccount } from "wagmi";
+import { useConnection } from "wagmi";
 import { CHAIN_PREFERENCE_KEY, chainConfigs, defaultChainConfig, getChainConfig, type ChainConfig } from "@/config/chains";
 import { features } from "@/config/features";
 import { DEMO_OWNER } from "@/demo/fixture";
@@ -23,7 +23,7 @@ export interface FarmContextValue {
 const FarmContext = createContext<FarmContextValue | null>(null);
 
 export function FarmProvider({ children }: { children: ReactNode }) {
-  const { address, chainId, isConnected } = useAccount();
+  const { address, chainId, isConnected } = useConnection();
   const [storedChain, setStoredChain] = useLocalStorage(CHAIN_PREFERENCE_KEY);
   const demo = features.demoMode;
   // Follow the wallet's network when it is supported; otherwise use the chain picked in the app.

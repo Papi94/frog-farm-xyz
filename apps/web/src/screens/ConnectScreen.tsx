@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useAccount, useConnect, useSwitchChain } from "wagmi";
+import { useConnection, useConnect, useConnectors, useSwitchChain, type Connector } from "wagmi";
 import { useFarm, useFarmVaults } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { AddressText, ChainLabel, EmptyState, PageHeading, Status } from "@/components/ui";
@@ -11,9 +11,10 @@ import { chainConfigs } from "@/config/chains";
 
 export function ConnectScreen() {
   const { config, account, demo, pickChain } = useFarm();
-  const { isConnected } = useAccount();
-  const { connect, connectors, isPending, error } = useConnect();
-  const { switchChain } = useSwitchChain();
+  const { isConnected } = useConnection();
+  const { mutate: connect, isPending, error } = useConnect();
+  const connectors: readonly Connector[] = useConnectors();
+  const { mutate: switchChain } = useSwitchChain();
   const { list, owned } = useFarmVaults();
 
   return (

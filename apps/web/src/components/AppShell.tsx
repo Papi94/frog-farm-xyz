@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
+import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 import { chainConfigs } from "@/config/chains";
 import { configWarnings } from "@/config/env";
 import { findScreens, NAV_GROUPS } from "@/config/routes";
@@ -160,8 +160,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function ChainPicker() {
   const { config, pickChain, demo } = useFarm();
-  const { isConnected } = useAccount();
-  const { switchChain, isPending } = useSwitchChain();
+  const { isConnected } = useConnection();
+  const { mutate: switchChain, isPending } = useSwitchChain();
   return (
     <label className="chain-label ff-chain-picker">
       <span className="sr-only">Network</span>
@@ -189,9 +189,9 @@ function ChainPicker() {
 
 function WalletButton() {
   const { demo, account, config } = useFarm();
-  const { chainId } = useAccount();
-  const { disconnect } = useDisconnect();
-  const { switchChain } = useSwitchChain();
+  const { chainId } = useConnection();
+  const { mutate: disconnect } = useDisconnect();
+  const { mutate: switchChain } = useSwitchChain();
   const [open, setOpen] = useState(false);
   if (!account) {
     return (
