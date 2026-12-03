@@ -68,7 +68,8 @@ type Record struct {
 // ReportOutcome records one report or authorization ingest. It holds only fixed codes and categories, never the
 // indexer's address, the request, or error text.
 type ReportOutcome struct {
-	// Kind is the report kind, "authorization", or "queue" for reports dropped because the queue was full.
+	// Kind is the report kind, "authorization", "revocation", or "queue" for reports dropped because the queue was
+	// full.
 	Kind     string `json:"kind"`
 	GrantID  string `json:"grantId,omitempty"`
 	Sequence uint64 `json:"sequence,omitempty"`

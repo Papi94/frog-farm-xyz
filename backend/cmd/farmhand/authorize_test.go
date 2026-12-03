@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -330,12 +329,17 @@ func TestStartReporterRefusesOperatorKey(t *testing.T) {
 		t.Fatal("authorization for another operator accepted")
 	}
 
-	// After a revocation there is nothing to report; run turns reporting off instead of refusing to trade.
+	// After a revocation there is nothing to report; run turns reporting off instead of refusing to trade, but the
+	// reporter still delivers the revocation.
 	if _, err := runAuthorize(t, map[string]string{config.EnvOperatorKeyFile: opFile}, "--chain-id", "8453", "--vault", vectorVault,
 		"--grants", "1", "--out", authFile, "--revoke"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startReporter(reportingConfig(t, dir, repFile, authFile, url), operator, nil, red, logger); !errors.Is(err, reporter.ErrNoAuthorizedGrants) {
+	rep, err = startReporter(reportingConfig(t, dir, repFile, authFile, url), operator, nil, red, logger)
+	if err != nil || rep.Reporting() {
 		t.Fatalf("revoked file: %v", err)
 	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel2()
+	_ = rep.Close(ctx2)
 }

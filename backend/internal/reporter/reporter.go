@@ -5,7 +5,9 @@
 // passing every string through the audit redactor and checking the kind's schema; reserves the grant's next sequence
 // in a durable file; signs the exact payload bytes with the reporter key; and posts the request with a short timeout
 // and a few retries of the same bytes. Before the first report for a grant it submits the operator-signed
-// authorization. Failures are written to the audit log as fixed codes and never reach the trade path.
+// authorization. It also delivers every revocation in the authorization file, at startup and then before each queued
+// tick until the indexer answers, so a revocation reaches the indexer even when its own submission failed. Failures
+// are written to the audit log as fixed codes and never reach the trade path.
 package reporter
 
 import (
@@ -15,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,8 +44,9 @@ const (
 	FailEncode               = "encode"
 )
 
-// ErrNoAuthorizedGrants means the authorization file revokes or omits every configured grant, so there is nothing to
-// report. It is not a misconfiguration: after a revocation the farmhand keeps trading without reports.
+// ErrNoAuthorizedGrants means the authorization file neither authorizes this reporter for a configured grant nor
+// holds a revocation to deliver, so there is nothing to send. It is not a misconfiguration: the farmhand keeps trading
+// without reports. A file that only revokes still starts a Reporter, which delivers the revocations; see Reporting.
 var ErrNoAuthorizedGrants = errors.New("the authorization file authorizes this reporter for none of the configured grants")
 
 // Auditor appends records. *audit.Log satisfies it.
@@ -69,6 +73,9 @@ type Options struct {
 	Logger    *slog.Logger
 	Now       func() time.Time
 	QueueSize int
+	// Farmhand and Strategy label the audit records of revocations delivered at startup, before any tick. Optional.
+	Farmhand string
+	Strategy audit.Strategy
 }
 
 // Reporter reports ticks to the indexer in the background.
@@ -79,6 +86,8 @@ type Reporter struct {
 	auths   map[string]SignedAuthorization
 	acked   map[string]bool // worker only
 	build   builder
+	// revocations in the authorization file, by grant, until the indexer answers each one. Worker only.
+	revocations map[string]SignedAuthorization
 
 	mu      sync.Mutex
 	closed  bool
@@ -114,6 +123,7 @@ func New(o Options) (*Reporter, error) {
 	r := &Reporter{
 		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{},
 		build: builder{red: o.Redactor}, queue: make(chan tick, o.QueueSize), done: make(chan struct{}),
+		revocations: map[string]SignedAuthorization{},
 	}
 	for _, a := range o.Authorizations {
 		au := a.Authorization
@@ -127,6 +137,11 @@ func New(o Options) (*Reporter, error) {
 			return nil, fmt.Errorf("the authorization file names reporter %s, but the reporter key is %s", au.Reporter.Hex(), addr.Hex())
 		}
 		r.auths[grantKey(au.GrantID)] = a
+		if au.IsRevocation() {
+			// Delivered for every grant in the file: the operator signed it, and it stops a reporter key that may be
+			// compromised, whether or not this Farmhand trades on that grant.
+			r.revocations[grantKey(au.GrantID)] = a
+		}
 	}
 	now := uint64(max(o.Now().Unix(), 0))
 	for _, g := range []*big.Int{o.Pairing.BuyGrant, o.Pairing.SellGrant} {
@@ -146,7 +161,7 @@ func New(o Options) (*Reporter, error) {
 			r.grants = append(r.grants, g)
 		}
 	}
-	if len(r.grants) == 0 {
+	if len(r.grants) == 0 && len(r.revocations) == 0 {
 		return nil, ErrNoAuthorizedGrants
 	}
 	r.ctx, r.cancel = context.WithCancel(context.Background())
@@ -156,6 +171,10 @@ func New(o Options) (*Reporter, error) {
 
 // Address returns the reporter address.
 func (r *Reporter) Address() common.Address { return r.address }
+
+// Reporting reports whether any configured grant is reported. When it is false, the Reporter only delivers the
+// revocations in its authorization file.
+func (r *Reporter) Reporting() bool { return len(r.grants) > 0 }
 
 // Enqueue queues the tick's report. It never blocks, returns nothing the caller could act on, and recovers from any
 // panic, so reporting cannot delay or change a tick. When the queue is full, the tick is dropped and counted.
@@ -202,18 +221,64 @@ func (r *Reporter) Close(ctx context.Context) error {
 
 func (r *Reporter) run() {
 	defer close(r.done)
+	r.safely(func() { r.deliverRevocations(tick{farmhand: r.o.Farmhand, strategy: r.o.Strategy}) })
 	for t := range r.queue {
 		if n := r.dropped.Swap(0); n > 0 {
 			r.record(t, audit.ReportOutcome{Kind: "queue", Status: "dropped", Dropped: n})
 		}
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					r.o.Logger.Error("reporter: report failed")
-				}
-			}()
+		r.safely(func() {
+			r.deliverRevocations(t)
 			r.process(t)
-		}()
+		})
+	}
+}
+
+func (r *Reporter) safely(f func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.o.Logger.Error("reporter: report failed")
+		}
+	}()
+	f()
+}
+
+// deliverRevocations submits each revocation the indexer has not answered yet. An accepted or duplicate answer, or a
+// rejection, is final for those bytes: a stale-nonce rejection means the indexer already holds a newer authorization.
+// A failed request is retried before the next tick.
+func (r *Reporter) deliverRevocations(t tick) {
+	if len(r.revocations) == 0 || r.ctx.Err() != nil {
+		return
+	}
+	keys := make([]string, 0, len(r.revocations))
+	for gk := range r.revocations {
+		keys = append(keys, gk)
+	}
+	sort.Strings(keys)
+	for _, gk := range keys {
+		if r.ctx.Err() != nil {
+			return
+		}
+		a := r.revocations[gk]
+		outcome := audit.ReportOutcome{Kind: "revocation", GrantID: gk, Nonce: a.Authorization.Nonce}
+		body, err := MarshalRequest(a.Request)
+		if err != nil {
+			outcome.Status, outcome.Code = StatusFailed, FailEncode
+			r.record(t, outcome)
+			delete(r.revocations, gk)
+			continue
+		}
+		out := r.o.Ingest.PostAuthorization(r.ctx, body)
+		outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
+		if out.Status != StatusAccepted || out.Attempts > 1 {
+			r.record(t, outcome)
+		}
+		switch out.Status {
+		case StatusAccepted:
+			r.o.Logger.Info("reporter revocation acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
+			delete(r.revocations, gk)
+		case StatusRejected:
+			delete(r.revocations, gk)
+		}
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
@@ -197,8 +198,9 @@ func run(args []string) (err error) {
 	}
 	defer log.Close()
 
-	// Signed reporting runs beside the loop. A misconfiguration stops startup; a file that revokes every configured
-	// grant turns reporting off; once running, reporting failures are only logged and audited.
+	// Signed reporting runs beside the loop. A misconfiguration stops startup; a file that revokes or omits every
+	// configured grant turns reporting off, though its revocations are still delivered; once running, reporting
+	// failures are only logged and audited.
 	var reports *reporter.Reporter
 	if cfg.Reporting.Enabled() {
 		reports, err = startReporter(cfg, operator, log, red, logger)
@@ -208,6 +210,8 @@ func run(args []string) (err error) {
 			reports, err = nil, nil
 		case err != nil:
 			return err
+		case !reports.Reporting():
+			logger.Warn("signed reporting is off: " + reporter.ErrNoAuthorizedGrants.Error() + "; delivering its revocations only")
 		}
 	}
 	if reports != nil {
@@ -250,7 +254,7 @@ func run(args []string) (err error) {
 
 	logger.Info("farmhand starting", "chain", cfg.Chain.Name, "chainId", cfg.Chain.ChainID, "vault", prm.Vault.Hex(),
 		"operator", operator.Hex(), "provider", prov.Name(), "model", prov.Model(), "dryRun", dryRun, "interval", interval,
-		"reporting", reports != nil)
+		"reporting", reports != nil && reports.Reporting())
 	for {
 		rec, err := fh.Tick(ctx)
 		attrs := []any{"decision", kindOf(rec), "snapshot", rec.SnapshotHash}
@@ -325,6 +329,8 @@ func startReporter(cfg config.Config, operator common.Address, log reporter.Audi
 		Redactor:  red,
 		Audit:     log,
 		Logger:    logger,
+		Farmhand:  params.Farmhand,
+		Strategy:  audit.Strategy{Name: policy.StrategyName, Version: params.StrategyVersion},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("signed reporting: %w", err)

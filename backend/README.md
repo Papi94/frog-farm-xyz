@@ -184,7 +184,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
      ./farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
    ```
 
-   At startup the farmhand verifies the authorization signatures. It requires the file's chain, vault, and operator to match its own, and every authorization that is not a revocation to name the reporter key's address. A mismatch stops startup. If the file revokes or omits every configured grant, the farmhand logs a warning and runs with reporting off.
+   At startup the farmhand verifies the authorization signatures. It requires the file's chain, vault, and operator to match its own, and every authorization that is not a revocation to name the reporter key's address. A mismatch stops startup. If the file revokes or omits every configured grant, the farmhand logs a warning and runs with reporting off. It still delivers the file's revocations, as described in step 4.
 
 4. **Rotate or revoke.** Re-run `authorize-reporter` for a new reporter or expiry. Without `--nonce`, it signs with a nonce one above the highest in the existing file and keeps other grants' entries. To stop reporting for a grant without revoking the grant itself, sign a revocation and submit it:
 
@@ -194,7 +194,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
      --out /secure/reporter-authorization.json --submit
    ```
 
-   The indexer rejects the old reporter's reports once it stores the revocation.
+   The indexer rejects the old reporter's reports once it stores the revocation. If `--submit` fails, for example during an indexer outage, keep the three reporting variables set: a farmhand started with the file posts every revocation in it at startup and again before each queued tick until the indexer accepts or rejects it. Each failed attempt is audited as a `revocation` outcome.
 
 ### `farmhand authorize-reporter` flags
 

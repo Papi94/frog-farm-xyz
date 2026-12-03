@@ -263,6 +263,9 @@ func authorizeReporter(args []string, getenv config.Getenv, stdout, stderr io.Wr
 		}
 	}
 	if failed > 0 {
+		if revoke {
+			return fmt.Errorf("%d of %d revocations were not accepted; the file is written, and a farmhand with signed reporting configured submits it again at startup and before each queued tick until the indexer answers", failed, len(fresh))
+		}
 		return fmt.Errorf("%d of %d authorizations were not accepted; the file is written, and the farmhand submits it again before its first report", failed, len(fresh))
 	}
 	return nil

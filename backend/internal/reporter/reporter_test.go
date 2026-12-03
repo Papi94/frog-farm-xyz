@@ -259,9 +259,6 @@ func TestAuthorizationFileMustMatchFarmhand(t *testing.T) {
 		"no configured grant": func(s *setup) {
 			s.auths = []SignedAuthorization{signAuth(t, s.operator, 9, crypto.PubkeyToAddress(s.reporter.PublicKey), 1, exp)}
 		},
-		"revoked": func(s *setup) {
-			s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, [20]byte{}, 2, 0)}
-		},
 	}
 	for name, mutate := range cases {
 		s := newSetup(t)
@@ -270,9 +267,9 @@ func TestAuthorizationFileMustMatchFarmhand(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-		// Only a file that leaves no configured grant authorized turns reporting off; mismatches are errors.
-		nothing := name == "no configured grant" || name == "revoked"
-		if errors.Is(err, ErrNoAuthorizedGrants) != nothing {
+		// Only a file with nothing to send turns reporting off; mismatches are errors. A file that only revokes starts a
+		// Reporter that delivers the revocations (TestRevocationsAreDeliveredAndRetried).
+		if errors.Is(err, ErrNoAuthorizedGrants) != (name == "no configured grant") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -460,5 +457,89 @@ func TestAuthorizationResubmittedAfterNotAuthorized(t *testing.T) {
 	if posts != 2 || len(rejects) != 1 || rejects[0] != report.CodeReporterNotAuthorized || len(got) != 2 ||
 		got[1].Verified.Report.Sequence != 3 {
 		t.Fatalf("posts %d, rejects %v, reports %d", posts, rejects, len(got))
+	}
+}
+
+// A revocation whose own submission failed must still reach the indexer: the farmhand delivers the file's
+// revocations at startup, retries them before each tick until the indexer answers, and the revoked reporter's later
+// reports are then rejected.
+func TestRevocationsAreDeliveredAndRetried(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	repAddr := crypto.PubkeyToAddress(s.reporter.PublicKey)
+	exp := uint64(now.Add(time.Hour).Unix())
+
+	// The indexer stores the original authorization for both grants.
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	if got, rejects, _ := idx.snapshot(); len(got) != 2 || len(rejects) != 0 {
+		t.Fatalf("setup: reports %d, rejects %v", len(got), rejects)
+	}
+
+	// The operator revokes both grants while the indexer is down, so the CLI's --submit failed.
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, [20]byte{}, 2, 0), signAuth(t, s.operator, 2, [20]byte{}, 2, 0)}
+	idx.setDown(true)
+	r = s.mustStart(t, idx.srv.URL)
+	if r.Reporting() {
+		t.Fatal("a file that revokes every grant must not report")
+	}
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	var failed int
+	for _, o := range s.audit.outcomes() {
+		if o.Kind == "revocation" && o.Status == StatusFailed {
+			failed++
+		}
+	}
+	if failed != 4 { // two grants, at startup and before the tick
+		t.Fatalf("failed revocation outcomes %d: %+v", failed, s.audit.outcomes())
+	}
+
+	// The indexer comes back; the next run delivers both revocations at startup and answers duplicates afterwards.
+	idx.setDown(false)
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	idx.mu.Lock()
+	for _, g := range []string{"1", "2"} {
+		if a := idx.auths[g]; !a.Authorization.IsRevocation() || a.Authorization.Nonce != 2 {
+			idx.mu.Unlock()
+			t.Fatalf("grant %s: stored authorization %+v", g, a.Authorization)
+		}
+	}
+	idx.mu.Unlock()
+
+	// A farmhand still holding the old file is now rejected: its authorization is stale and its reports unauthorized.
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, repAddr, 1, exp)}
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 2 || len(rejects) == 0 || rejects[len(rejects)-1] != "stale-nonce" {
+		t.Fatalf("after revocation: reports %d, rejects %v", len(got), rejects)
+	}
+}
+
+func TestPartialRevocationIsDeliveredBesideReports(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.auths[1] = signAuth(t, s.operator, 2, [20]byte{}, 2, 0) // grant 2 revoked, grant 1 still reported
+	r := s.mustStart(t, idx.srv.URL)
+	if !r.Reporting() {
+		t.Fatal("grant 1 is authorized")
+	}
+	r.Enqueue(holdRecord(t))
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	got, rejects, posts := idx.snapshot()
+	// One revocation at startup and one authorization before the first report; nothing is resubmitted.
+	if len(got) != 2 || len(rejects) != 0 || posts != 2 {
+		t.Fatalf("reports %d, rejects %v, authorization posts %d", len(got), rejects, posts)
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if a := idx.auths["2"]; !a.Authorization.IsRevocation() {
+		t.Fatal("revocation for grant 2 not stored")
 	}
 }
