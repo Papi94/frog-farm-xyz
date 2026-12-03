@@ -407,3 +407,55 @@ func hasCheck(res Result, name string, ok bool) bool {
 	}
 	return false
 }
+
+// The audit log records every check. A passing check must not carry text that describes a failure, and a failing
+// check must still explain itself.
+func TestPassingChecksCarryNoFailureText(t *testing.T) {
+	p, _, snap := setup(t)
+	res := decide(t, p, snap, answer(decision.ChoiceBuy, 0.9), now.Add(-time.Hour))
+	if res.Kind != decision.KindSwap {
+		t.Fatalf("want swap, got hold: %s", res.Reason)
+	}
+	failureText := []string{"outside", "down", "not ", "no ", "disabled", "above", "differs", "expires", "<"}
+	stateful := map[string]bool{"cooldown": false, "max-trades-per-day": false, "min-confidence": false,
+		"rate-limit": false, "token-allowed": false, "size": false}
+	for _, c := range res.Checks {
+		if !c.OK {
+			t.Fatalf("swap with failing check %+v", c)
+		}
+		if _, ok := stateful[c.Name]; ok {
+			stateful[c.Name] = c.Detail != ""
+			continue
+		}
+		for _, f := range failureText {
+			if strings.Contains(c.Detail, f) {
+				t.Fatalf("passing check %q carries failure text %q", c.Name, c.Detail)
+			}
+		}
+		if c.Detail != "" {
+			t.Fatalf("passing check %q carries detail %q", c.Name, c.Detail)
+		}
+	}
+	for name, recorded := range stateful {
+		if !recorded {
+			t.Fatalf("passing check %q lost its observed state", name)
+		}
+	}
+	if c := findCheck(res, "min-confidence"); c.Detail != "confidence 0.900, minimum 0.700" {
+		t.Fatalf("min-confidence detail %q", c.Detail)
+	}
+
+	// A failing check keeps its explanation.
+	p.cfg.MarketOpen = func(time.Time) bool { return false }
+	res = decide(t, p, snap, answer(decision.ChoiceBuy, 0.9))
+	wantHold(t, res, "market-hours: outside the configured session")
+}
+
+func findCheck(res Result, name string) Check {
+	for _, c := range res.Checks {
+		if c.Name == name {
+			return c
+		}
+	}
+	return Check{}
+}

@@ -77,8 +77,19 @@ type Result struct {
 	RateLimit *vault.RateLimit `json:"rateLimit,omitempty"`
 }
 
-func (r *Result) check(name string, ok bool, detail string) bool {
-	r.Checks = append(r.Checks, Check{Name: name, OK: ok, Detail: detail})
+// check records a check whose detail explains a failure. A passing check records no detail, so the audit log never
+// shows failure text next to ok:true.
+func (r *Result) check(name string, ok bool, failure string) bool {
+	if ok {
+		failure = ""
+	}
+	r.Checks = append(r.Checks, Check{Name: name, OK: ok, Detail: failure})
+	return ok
+}
+
+// observe records a check whose detail states the observed values, which is accurate whether it passes or fails.
+func (r *Result) observe(name string, ok bool, state string) bool {
+	r.Checks = append(r.Checks, Check{Name: name, OK: ok, Detail: state})
 	return ok
 }
 
@@ -176,10 +187,10 @@ func (p *Policy) gate(res *Result, now time.Time, snap market.Snapshot, trades [
 		}
 	}
 	cooldown := time.Duration(prm.CooldownSeconds) * time.Second
-	if !last.IsZero() && !res.check("cooldown", now.Sub(last) >= cooldown, fmt.Sprintf("last trade %s ago", now.Sub(last).Round(time.Second))) {
+	if !last.IsZero() && !res.observe("cooldown", now.Sub(last) >= cooldown, fmt.Sprintf("last trade %s ago", now.Sub(last).Round(time.Second))) {
 		return false
 	}
-	return res.check("max-trades-per-day", inDay < prm.MaxTradesPerDay, fmt.Sprintf("%d trades in 24h", inDay))
+	return res.observe("max-trades-per-day", inDay < prm.MaxTradesPerDay, fmt.Sprintf("%d trades in 24h", inDay))
 }
 
 // allRateLimited reports whether the snapshot has grants and every one has no executions left in its window.
@@ -237,8 +248,8 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 	if ans.Choice == decision.ChoiceHold {
 		return p.hold(now, res, "provider chose hold", a), nil
 	}
-	if !res.check("min-confidence", ans.Confidence >= prm.MinConfidence,
-		fmt.Sprintf("%.3f < %.3f", ans.Confidence, prm.MinConfidence)) {
+	if !res.observe("min-confidence", ans.Confidence >= prm.MinConfidence,
+		fmt.Sprintf("confidence %.3f, minimum %.3f", ans.Confidence, prm.MinConfidence)) {
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 
@@ -279,7 +290,7 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 		return Result{}, fmt.Errorf("read rate limit: %w", err)
 	}
 	res.RateLimit = &rl
-	if !res.check("rate-limit", rl.Remaining > 0, side+" grant: "+rateLimitDetail(rl, snap.BlockTime)) {
+	if !res.observe("rate-limit", rl.Remaining > 0, side+" grant: "+rateLimitDetail(rl, snap.BlockTime)) {
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 
@@ -290,7 +301,7 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 			return Result{}, fmt.Errorf("read token config: %w", err)
 		}
 		name := "token " + t.Hex()
-		ok := res.check("token-allowed", tc.Allowed, name) &&
+		ok := res.observe("token-allowed", tc.Allowed, name) &&
 			res.check("token-oracle-checked", !tc.OracleCheckDisabled, name+" has the oracle check disabled") &&
 			res.check("token-spread", tc.MaxSpreadBps <= RecommendedMaxSpreadBps,
 				fmt.Sprintf("%s spread %d bps above the recommended %d", name, tc.MaxSpreadBps, RecommendedMaxSpreadBps))
@@ -312,7 +323,7 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 	}
 	res.TargetIn = target
 	amountIn := minBig(target, g.MaxAmountPerTrade, g.Remaining(), inState.VaultBalance)
-	if !res.check("size", amountIn.Sign() > 0, fmt.Sprintf("target %s, per-trade cap %s, remaining %s, balance %s",
+	if !res.observe("size", amountIn.Sign() > 0, fmt.Sprintf("target %s, per-trade cap %s, remaining %s, balance %s",
 		target, g.MaxAmountPerTrade, g.Remaining(), inState.VaultBalance)) {
 		return p.hold(now, res, failedReason(res), a), nil
 	}
