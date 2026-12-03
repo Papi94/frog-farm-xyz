@@ -25,6 +25,7 @@ trustPolicyExclude:
 blockExoticSubdeps: true
 
 overrides:
-  # viem 2.58.8 pins ws 8.21.0, which has GHSA-37g9-w4hg-h9qr (fixed in 8.23.0). ^8.23.0 rather than
-  # ^8.23.1 so the override resolves under the 7-day minimumReleaseAge. Remove once viem pins >=8.23.0.
+  # viem 2.58.8 pins ws 8.21.0, which has GHSA-37g9-w4hg-h9qr (fixed in 8.23.0). The range starts at 8.23.0 so a
+  # fresh resolution can satisfy the 7-day minimumReleaseAge; the current lockfile carries the audited 8.23.1, which
+  # was already locked on main before this policy existed. Remove once viem pins >=8.23.0.
   ws@>=8.0.0 <8.23.0: ^8.23.0
