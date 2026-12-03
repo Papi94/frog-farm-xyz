@@ -74,14 +74,19 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 
 ### Report authenticity
 
-- **Keys.** Each Farmhand has a dedicated reporter key, separate from the operator key that submits transactions. The operator authorizes it once with an EIP-712 `ReporterAuthorization` (`vault`, `grantId`, `operator`, `reporter`, `expiresAt`). The report signer can therefore run in a process with no transaction key. It signs only the report domain below, never arbitrary payloads.
+- **Keys.** Each Farmhand has a dedicated reporter key, separate from the operator key that submits transactions. The report signer can therefore run in a process with no transaction key. It signs only the report domain below, never arbitrary payloads.
+- **Reporter authorization.** The operator authorizes a reporter with EIP-712 typed data:
+  - domain: `name` "Frog Farm Reporter Authorization", `version` "1", `chainId`, `verifyingContract` = the vault;
+  - message `ReporterAuthorization`: `vault`, `grantId`, `operator`, `reporter`, `nonce`, `expiresAt`.
+
+  Verifiers rebuild this struct from the report's own `vault`, `grantId`, `operator`, and `reporter` and from the report's chain. An authorization for another chain, vault, or grant therefore never verifies. The indexer accepts only the highest `nonce` it has seen for a chain, vault, grant, and operator. To rotate or revoke a reporter, the operator signs a new authorization with a higher nonce, using the zero address as `reporter` to revoke, without revoking the grant.
 - **Report signature.** Each report is EIP-712 typed data signed by the reporter key. Domain: `name` "Frog Farm Report", `version` "1", `chainId`, `verifyingContract` = the vault. Message: `vault`, `grantId`, `operator`, `reporter`, `sequence`, `issuedAt` (unix seconds), `kind`, and `payloadHash`. EIP-712 signatures cannot be replayed as transactions.
 - **Payload hashing.** `payloadHash` is the keccak256 of the exact UTF-8 payload bytes sent in the request. The indexer stores and serves those bytes verbatim, and verifiers hash the same bytes. Because no re-serialization is involved, Go and browser implementations cannot disagree about canonical JSON.
-- **Sequences.** `sequence` strictly increases per chain, vault, grant, and operator, so each grant has its own counter.
+- **Sequences.** `sequence` strictly increases per chain, vault, grant, and operator, so each grant has its own counter. The backend stores the counter durably per grant, next to its audit log, so restarts and reporter key rotations continue from the last value.
 - **Kinds.** `decision`, `hold`, and `execution-context`. An `execution-context` report is non-authoritative: it must name a transaction hash, and the indexer and UI show it only next to the matching on-chain `Executed` event.
 - **Indexer checks.** The indexer stores a report only if all of these hold:
   - the report signature recovers to `reporter`;
-  - the `ReporterAuthorization` recovers to `operator` and has not expired;
+  - the `ReporterAuthorization` rebuilt from the report's chain, vault, grant, operator, and reporter recovers to `operator`, carries the highest nonce seen for that grant, and `issuedAt` is not after its `expiresAt`;
   - `getGrant(grantId).operator` equals `operator` on-chain;
   - the grant was not revoked before `issuedAt`. Revocation sets a flag and leaves `operator` unchanged, so reports issued before the `GrantRevoked` block time stay as history, and later ones are rejected;
   - `issuedAt` is within five minutes of the indexer's clock;
@@ -93,9 +98,11 @@ The web UI reads from an indexer, never from the backend. The backend never acce
   - recomputes the payload hash;
   - verifies both signatures;
   - checks the operator and revocation time on-chain;
-  - checks that sequences for each grant strictly increase with no duplicates, and that `issuedAt` follows the same order and is not in the future.
+  - checks that sequences for each grant strictly increase with no duplicates, and that `issuedAt` follows the same order and is not in the future;
+  - checks the authorization's nonce and expiry the same way the indexer does;
+  - marks the newest report for a grant as stale, showing its age, when it is older than the Farmhand's expected reporting interval. The default is twice the tick interval, at least 15 minutes.
 
-  A compromised indexer can withhold reports but cannot forge, alter, reorder, or replay them unnoticed.
+  A compromised indexer cannot forge or alter reports. It can withhold them or serve old ones, but the UI makes withheld or stale data visible instead of presenting it as current.
 - **Trust boundary.** "Verified" means the operator's authorized reporter signed the report. It does not mean the content is accurate. A compromised reporter or operator key can sign misleading reports, but it cannot move funds beyond its grants, because the vault enforces those on-chain. On-chain facts always override reports, and the UI labels reports as Farmhand claims.
 - **Report content.** Payloads use a versioned schema with an explicit field allowlist and length limits. They must not contain RPC URLs, hostnames, IP addresses, file paths, API keys, private keys, or provider credentials. The backend passes every payload through the same redactor it uses for audit records, which removes the configured RPC URL and its embedded key parts and the provider API keys. The indexer rejects payloads with fields outside the schema.
 
