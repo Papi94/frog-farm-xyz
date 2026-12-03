@@ -351,7 +351,7 @@ func TestReportOutageIsAuditedWithoutAddress(t *testing.T) {
 	r.Enqueue(holdRecord(t))
 	closeReporter(t, r)
 	outs := s.audit.outcomes()
-	if len(outs) != 2 || outs[0].Status != StatusFailed || outs[0].Sequence != 2 || outs[0].Problem != "http-503" {
+	if len(outs) != 2 || outs[0].Status != StatusDropped || outs[0].Sequence != 2 || outs[0].Problem != "http-503" {
 		t.Fatalf("outcomes %+v", outs)
 	}
 	b, _ := json.Marshal(s.audit.recs)
@@ -408,12 +408,25 @@ func TestEnqueueNeverBlocksAndCountsDrops(t *testing.T) {
 	if err := r.Close(ctx); err == nil {
 		t.Fatal("close should time out while the indexer hangs")
 	}
-	var dropped int64
+	// One tick was taken by the worker, which then hung on the indexer. The other 49 were dropped, either from the
+	// full queue or at shutdown, and every one is audited.
+	var full, shutdown int64
 	for _, o := range s.audit.outcomes() {
-		dropped += o.Dropped
+		if o.Kind != "queue" {
+			continue
+		}
+		if o.Status != StatusDropped {
+			t.Fatalf("queue outcome %+v", o)
+		}
+		switch o.Code {
+		case DropQueueFull:
+			full += o.Dropped
+		case DropShutdown:
+			shutdown += o.Dropped
+		}
 	}
-	if dropped == 0 {
-		t.Fatal("dropped ticks were not counted")
+	if full == 0 || shutdown == 0 || full+shutdown != 49 {
+		t.Fatalf("dropped from the full queue %d, at shutdown %d: %+v", full, shutdown, s.audit.outcomes())
 	}
 	r.Enqueue(holdRecord(t)) // after Close: ignored, no panic
 }
@@ -646,5 +659,56 @@ func TestPartialRevocationIsDeliveredBesideReports(t *testing.T) {
 	defer idx.mu.Unlock()
 	if a := idx.auths["2"]; !a.Authorization.IsRevocation() {
 		t.Fatal("revocation for grant 2 not stored")
+	}
+}
+
+// Delivery is bounded. Retries resend the identical signed bytes; a report still undelivered after the bounded
+// attempts is dropped and audited with its sequence, which is never reused, so the next report leaves a visible gap.
+func TestUndeliveredReportIsDroppedAndItsSequenceNeverReused(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	s.auths = s.auths[:1]
+	idx.failReports = 1 // the first attempt of the first report fails; its retry succeeds
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+	idx.mu.Lock()
+	bodies := append([][]byte(nil), idx.bodies...)
+	idx.failReports = 2 // both attempts of the next report fail
+	idx.mu.Unlock()
+	got, _, _ := idx.snapshot()
+	if len(bodies) != 2 || !bytes.Equal(bodies[0], bodies[1]) || len(got) != 1 || !bytes.Equal(got[0].Body, bodies[0]) {
+		t.Fatalf("retry did not resend the identical signed bytes: %d bodies, %d reports", len(bodies), len(got))
+	}
+	if outs := s.audit.outcomes(); len(outs) != 1 || outs[0].Status != StatusAccepted || outs[0].Attempts != 2 {
+		t.Fatalf("retried report outcomes %+v", outs)
+	}
+
+	r = s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t)) // sequence 2: dropped
+	r.Enqueue(holdRecord(t)) // sequence 3: delivered
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 2 || len(rejects) != 0 || got[1].Verified.Report.Sequence != 3 {
+		t.Fatalf("reports %d, rejects %v", len(got), rejects)
+	}
+	idx.mu.Lock()
+	dropped := idx.bodies[2:4]
+	idx.mu.Unlock()
+	if !bytes.Equal(dropped[0], dropped[1]) {
+		t.Fatal("the dropped report's retry changed its bytes")
+	}
+	var drops []audit.ReportOutcome
+	for _, o := range s.audit.outcomes() {
+		if o.Status == StatusDropped {
+			drops = append(drops, o)
+		}
+	}
+	if len(drops) != 1 || drops[0].Kind != report.KindHold || drops[0].Sequence != 2 || drops[0].Attempts != 2 ||
+		drops[0].Problem != "http-503" {
+		t.Fatalf("drop outcomes %+v", drops)
+	}
+	if seq, _ := r.o.Sequences.Last(CounterKey{ChainID: chainID, Vault: vaultAddr, GrantID: pairing.BuyGrant, Operator: r.o.Operator}); seq != 3 {
+		t.Fatalf("stored sequence %d", seq)
 	}
 }

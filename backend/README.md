@@ -150,7 +150,7 @@ Each line holds:
 - simulation result, with `rateLimitedUntil` when the vault reverted with `RateLimited`
 - transaction hash, status, gas, and the parsed `Executed` event
 
-The reporter also appends a record with a `report` field, and no execution, for each report or authorization ingest that failed, was rejected, was skipped, or needed retries, and for ticks dropped from a full queue. These records hold only fixed codes: the kind, grant, sequence or nonce, status, the indexer's response code, the attempt count, and a transport category such as `timeout` or `unreachable`. They never hold error text or the indexer's address. They do not count as trades.
+The reporter also appends a record with a `report` field, and no execution, for each report or authorization ingest that failed, was rejected, was skipped, was dropped, or needed retries, and for ticks dropped from a full queue or at shutdown. These records hold only fixed codes: the kind, grant, sequence or nonce, status, the indexer's response code, the attempt count, and a transport category such as `timeout` or `unreachable`. They never hold error text or the indexer's address. They do not count as trades.
 
 Records are built from typed fields. Policy reasons, check details, and route notes are redacted and length-bounded before they are recorded or logged, since RPC errors can quote the RPC URL. Each line also passes through a redactor seeded with the configured API keys, the RPC URL, and its key-bearing parts (password, query values, long path segments), in both raw and JSON-escaped form. Private keys never enter a record.
 
@@ -232,7 +232,9 @@ Each grant has its own counter in `<audit-log>.report-sequences.json`, next to t
 
 ### Delivery and failures
 
-Reports go to `INDEXER_INGEST_URL` + `/v1/ingest/reports`, and authorizations to `/v1/ingest/authorizations`. When the indexer answers `reporter-not-authorized`, the reporter submits the authorization again before the next report. Each attempt times out after 5 seconds. A request gets at most 3 attempts, with 1 s and 2 s backoff, or the indexer's `retryAfterSeconds` up to 10 s. A retry resends the same bytes and never re-signs. The client follows no redirects and uses no proxy. A rejection, or any 4xx other than 408 and 429, is final. At shutdown the farmhand waits up to 20 seconds for queued reports.
+Reports go to `INDEXER_INGEST_URL` + `/v1/ingest/reports`, and authorizations to `/v1/ingest/authorizations`. When the indexer answers `reporter-not-authorized`, the reporter submits the authorization again before the next report. Each attempt times out after 5 seconds. A request gets at most 3 attempts, with 1 s and 2 s backoff, or the indexer's `retryAfterSeconds` up to 10 s. A retry resends the identical signed bytes and never re-signs. The client follows no redirects and uses no proxy. A rejection, or any 4xx other than 408 and 429, is final. At shutdown the farmhand waits up to 20 seconds for queued reports.
+
+Delivery is bounded and nothing is kept for later. A signed report the indexer has not answered after the bounded attempts is dropped and audited with status `dropped`, its kind, grant, sequence, attempt count, and transport category. Its sequence is never reused, so the next report for the grant skips it and verifiers see the gap. Ticks dropped from a full queue, or left in the queue when the shutdown wait ends, are audited as `queue` outcomes with status `dropped`, code `queue-full` or `shutdown`, and their count. They were never signed and use no sequence.
 
 Reporting never blocks or changes a tick. The queue never blocks, and a full queue drops ticks and counts them. Failures go to the console and the audit log as fixed codes, without the indexer's address. The ingest URL is also registered with the redactor.
 

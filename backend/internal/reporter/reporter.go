@@ -4,7 +4,8 @@
 // fields into a bounded queue and returns. A single worker then, per report: builds the payload from those fields,
 // passing every string through the audit redactor and checking the kind's schema; reserves the grant's next sequence
 // in a durable file; signs the exact payload bytes with the reporter key; and posts the request with a short timeout
-// and a few retries of the same bytes. Before the first report for a grant it submits the operator-signed
+// and a few retries of the same bytes. A signed report the indexer has not answered after those retries is dropped
+// and audited; its sequence is never reused, so verifiers see the gap. Before the first report for a grant it submits the operator-signed
 // authorization. It also delivers every revocation in the authorization file, at startup and then before each queued
 // tick until the indexer answers, so a revocation reaches the indexer even when its own submission failed. Failures
 // are written to the audit log as fixed codes and never reach the trade path.
@@ -42,7 +43,14 @@ const (
 	FailSequenceStore        = "sequence-store"
 	FailSign                 = "sign"
 	FailEncode               = "encode"
+	DropQueueFull            = "queue-full"
+	DropShutdown             = "shutdown"
 )
+
+// StatusDropped marks a report that will never be delivered: a signed report the indexer did not answer within the
+// bounded attempts (its sequence is never reused, so it leaves a gap verifiers can see), a report abandoned at
+// shutdown, or ticks dropped from a full queue or at shutdown. Every drop is audited.
+const StatusDropped = "dropped"
 
 // ErrNoAuthorizedGrants means the authorization file neither authorizes this reporter for a configured grant nor
 // holds a revocation to deliver, so there is nothing to send. It is not a misconfiguration: the farmhand keeps trading
@@ -221,15 +229,30 @@ func (r *Reporter) Close(ctx context.Context) error {
 
 func (r *Reporter) run() {
 	defer close(r.done)
-	r.safely(func() { r.deliverRevocations(tick{farmhand: r.o.Farmhand, strategy: r.o.Strategy}) })
+	last := tick{farmhand: r.o.Farmhand, strategy: r.o.Strategy}
+	r.safely(func() { r.deliverRevocations(last) })
+	var abandoned int64
 	for t := range r.queue {
+		last = t
 		if n := r.dropped.Swap(0); n > 0 {
-			r.record(t, audit.ReportOutcome{Kind: "queue", Status: "dropped", Dropped: n})
+			r.record(t, audit.ReportOutcome{Kind: "queue", Status: StatusDropped, Code: DropQueueFull, Dropped: n})
+		}
+		if r.ctx.Err() != nil {
+			// Close gave up waiting: the rest of the queue is dropped without signing, and counted below.
+			abandoned++
+			continue
 		}
 		r.safely(func() {
 			r.deliverRevocations(t)
 			r.process(t)
 		})
+	}
+	// Ticks dropped after the last one dequeued, and ticks abandoned at shutdown, are audited too.
+	if n := r.dropped.Swap(0); n > 0 {
+		r.record(last, audit.ReportOutcome{Kind: "queue", Status: StatusDropped, Code: DropQueueFull, Dropped: n})
+	}
+	if abandoned > 0 {
+		r.record(last, audit.ReportOutcome{Kind: "queue", Status: StatusDropped, Code: DropShutdown, Dropped: abandoned})
 	}
 }
 
@@ -310,13 +333,19 @@ func (r *Reporter) active(g *big.Int) bool {
 }
 
 // send reports one payload for grant and returns its sequence, or 0 when nothing was signed.
+//
+// Delivery is bounded: the client makes a few attempts, each resending exactly the signed body built here, and never
+// re-signs. A signed report the indexer has not answered after those attempts is dropped and audited with its
+// sequence. The sequence is never reused, so the drop is a visible gap.
 func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byte, error)) uint64 {
+	gk := grantKey(grant)
+	outcome := audit.ReportOutcome{Kind: kind, GrantID: gk}
 	if r.ctx.Err() != nil {
+		outcome.Status, outcome.Code = StatusDropped, DropShutdown
+		r.record(t, outcome)
 		return 0
 	}
-	gk := grantKey(grant)
 	auth := r.auths[gk].Authorization
-	outcome := audit.ReportOutcome{Kind: kind, GrantID: gk}
 	now := uint64(max(r.o.Now().Unix(), 0))
 	if now > auth.ExpiresAt {
 		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired
@@ -359,12 +388,16 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 	}
 	body, err := MarshalRequest(req)
 	if err != nil {
-		outcome.Status, outcome.Code = StatusFailed, FailEncode
+		outcome.Status, outcome.Code = StatusDropped, FailEncode
 		r.record(t, outcome)
 		return seq
 	}
 	out := r.o.Ingest.PostReport(r.ctx, body)
 	outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
+	if out.Status == StatusFailed {
+		// The bounded attempts are used up without an answer. The signed bytes are discarded, not kept for later.
+		outcome.Status = StatusDropped
+	}
 	if out.Status == StatusRejected && out.Code == report.CodeReporterNotAuthorized {
 		// The indexer holds no current authorization for this reporter; submit it again before the next report.
 		delete(r.acked, gk)

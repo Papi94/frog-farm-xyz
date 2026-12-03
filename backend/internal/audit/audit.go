@@ -74,7 +74,9 @@ type ReportOutcome struct {
 	GrantID  string `json:"grantId,omitempty"`
 	Sequence uint64 `json:"sequence,omitempty"`
 	Nonce    uint64 `json:"nonce,omitempty"`
-	// Status is accepted, rejected, failed, skipped, or dropped.
+	// Status is accepted, rejected, failed, skipped, or dropped. A signed report is dropped when the indexer did not
+	// answer within the bounded attempts; its sequence is never reused. Ticks dropped from a full queue or at
+	// shutdown are dropped too, with Dropped counting them.
 	Status string `json:"status"`
 	// Code is the indexer's response code, or the local reason a report was skipped.
 	Code     string `json:"code,omitempty"`

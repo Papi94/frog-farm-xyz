@@ -103,14 +103,16 @@ type fakeIndexer struct {
 	t   *testing.T
 	srv *httptest.Server
 
-	mu        sync.Mutex
-	down      bool // answer 503 unavailable
-	auths     map[string]report.VerifiedAuthorization
-	authPosts int
-	reports   []received
-	rejects   []string
-	lastSeq   map[string]uint64
-	bodies    [][]byte
+	mu   sync.Mutex
+	down bool // answer 503 unavailable
+	// failReports answers that many report posts with 503 unavailable, after recording their bodies.
+	failReports int
+	auths       map[string]report.VerifiedAuthorization
+	authPosts   int
+	reports     []received
+	rejects     []string
+	lastSeq     map[string]uint64
+	bodies      [][]byte
 }
 
 func newFakeIndexer(t *testing.T) *fakeIndexer {
@@ -189,6 +191,11 @@ func (f *fakeIndexer) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.bodies = append(f.bodies, b)
+	if f.failReports > 0 {
+		f.failReports--
+		respond(w, http.StatusServiceUnavailable, "retry", "unavailable")
+		return
+	}
 	req, err := report.DecodeReportRequest(b)
 	if err != nil {
 		f.reject(w, report.CodeOf(err))
