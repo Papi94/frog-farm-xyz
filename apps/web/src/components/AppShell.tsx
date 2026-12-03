@@ -119,7 +119,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
           {demo && (
             <Notice kind="info">
-              <strong>Demo data.</strong> These vaults, balances, grants and events are examples on fake <span className="mono">0xde30…</span> addresses.
+              <strong>Demo data.</strong>{" "}
+              {pathname !== "/farm" && <>These vaults, balances, grants and events are examples on fake <span className="mono">0xde30…</span> addresses. </>}
               No wallet connects and nothing is signed.
             </Notice>
           )}

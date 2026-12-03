@@ -351,6 +351,7 @@
 @media (max-width: 640px) {
   .app-topbar .pf-quicknav { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; }
   .app-topbar .topbar-right { gap: 5px; }
+  .app-main:has(.farm-workspace) { padding-top: 16px; }
   .farm-overview { gap: 5px 8px; }
   .farm-overview-metrics { gap: 3px 8px; }
   .farm-overview-metrics > div { padding-right: 8px; }
@@ -411,7 +412,24 @@
 .permit-slip-head h2 { margin-bottom: 6px; }
 .permit-slip-head p { margin: 0; color: var(--muted); }
 .permit-slip-head .text-link { margin-top: 3px; font-size: .87rem; }
-.permit-slip-head img { width: clamp(44px, 8vw, 78px); height: auto; flex-shrink: 0; }
+.permit-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 3px double #648055;
+  border-radius: 4px;
+  background: #eef0dd;
+  color: #2d4d32;
+  font: 700 .83rem/1.3 var(--display);
+}
+.permit-stamp[data-draft] { border-color: #9c8248; background: #f5ebcc; color: #574726; }
+.permit-stamp .icon { width: 16px; height: 16px; }
+.permit-slip-head .permit-stamp { flex: 0 0 auto; }
+.read-permit-id:has(.permit-stamp) { border: 0; }
+.read-permit-id:hover .permit-stamp { border-color: var(--ink); }
 .permit-pair-fields { grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); }
 .permit-presets { padding: 0; border: 0; margin: 14px 0; min-width: 0; }
 .permit-presets legend { font-weight: 700; margin-bottom: 5px; }
@@ -464,6 +482,7 @@
 @media (max-width: 480px) {
   .permit-layer-body { padding-inline: 12px; }
   .permit-side { padding-inline: 10px; }
+  .permit-slip-head { flex-wrap: wrap; }
 }
 
 /* Financial rows use ledger rules and tabular figures. Token marks read like seed packets. */

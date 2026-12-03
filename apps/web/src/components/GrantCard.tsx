@@ -9,7 +9,7 @@ import { grantPermitProtection } from "@/lib/permit";
 import { defaultFarmhandEligibility, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
 import { GrantPermit } from "./GrantPermit";
-import { Icon } from "./icons";
+import { PermitStamp } from "./PermitStamp";
 import { AddressText, Kv, Status, TokenPair, type StatusKind } from "./ui";
 
 const STATUS: Record<ReturnType<typeof grantStatus>, { label: string; kind: StatusKind }> = {
@@ -52,7 +52,7 @@ export function GrantCard({
     <article className="card ws-grant-card read-permit" data-selected={selected || undefined} aria-label={`Grant #${g.id}`}>
       <div className="ws-grant-heading">
         <div>
-          <span className="read-permit-id"><Icon name="permit" /> Grant #{g.id.toString()}</span>
+          <PermitStamp>Grant #{g.id.toString()}</PermitStamp>
           <TokenPair from={tIn.symbol} to={tOut.symbol} />
         </div>
         <div className="read-permit-badges">

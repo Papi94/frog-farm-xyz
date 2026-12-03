@@ -9,6 +9,7 @@ import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
+import { PermitStamp } from "@/components/PermitStamp";
 import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
 import { Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
@@ -297,7 +298,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
     <article className="farm-inspector-permit" aria-label={`Grant #${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
-          <Icon name="permit" /> Grant #{grant.id.toString()}
+          <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
         {status.label !== "Active" && <Status {...status} />}
@@ -382,7 +383,7 @@ function FieldCard({ entry, state, error, compact }: { entry: FarmVault; state?:
               <li key={grant.id.toString()}>
                 <div className="field-permit-heading">
                   <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
-                    <Icon name="permit" /> Grant #{grant.id.toString()}
+                    <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
                   </Link>
                   <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
                 </div>

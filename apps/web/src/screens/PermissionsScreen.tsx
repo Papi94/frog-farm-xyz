@@ -7,12 +7,12 @@ import { getAddress, isAddress, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
-import { art, farmhands } from "@/art/manifest";
+import { farmhands } from "@/art/manifest";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { PreviewView } from "@/components/PreviewView";
-import { SpotArt } from "@/components/SpotArt";
 import { PermitSideEditor } from "@/components/PermitSideEditor";
+import { PermitStamp } from "@/components/PermitStamp";
 import {
   AddressText,
   Notice,
@@ -267,7 +267,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             <p>Choose the operator and the pair. The buy and sell limits are separate.</p>
             {!customOperator && <Link className="text-link" href={vaultHref("/farmhands", scope.vault)}>Choose a Farmhand</Link>}
           </div>
-          <SpotArt asset={art.permissionGate} />
+          <PermitStamp draft>{current?.preview ? "Exact preview built" : "Draft permit"}</PermitStamp>
         </div>
         <div className="form-grid permit-pair-fields">
           <label className="field">
