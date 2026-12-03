@@ -265,6 +265,8 @@ contract OracleSwapAdapterTest is Test {
             100e6,
             300e6,
             uint64(block.timestamp + 1 days),
+            4,
+            6 hours,
             routes
         );
 

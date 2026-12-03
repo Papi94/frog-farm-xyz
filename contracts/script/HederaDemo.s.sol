@@ -28,6 +28,9 @@ import {ChainConfig} from "./ChainConfig.sol";
 /// to separate the operator; without it the owner also acts as operator.
 contract HederaDemo is ChainConfig {
     uint256 internal constant HEDERA_TESTNET_CHAIN_ID = 296;
+    /// @dev Recommended default rate limit: 4 executions per 6-hour window.
+    uint32 internal constant DEMO_MAX_EXECUTIONS = 4;
+    uint32 internal constant DEMO_WINDOW = 6 hours;
 
     struct DemoConfig {
         address owner;
@@ -179,6 +182,8 @@ contract HederaDemo is ChainConfig {
             maxAmountPerTrade: c.maxAmountPerTrade,
             totalBudget: c.totalBudget,
             expiry: uint64(block.timestamp) + c.grantDuration,
+            maxExecutionsPerWindow: DEMO_MAX_EXECUTIONS,
+            windowSeconds: DEMO_WINDOW,
             routeHashes: routeHashes
         });
 
