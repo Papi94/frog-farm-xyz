@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient"
@@ -225,5 +227,33 @@ func TestFollowerAgainstAnvil(t *testing.T) {
 	}
 	if code := post(ingest.PathReports, sign(2, g.RevokedAt)); code != ingest.CodeGrantRevoked {
 		t.Fatalf("report issued at the revocation: %s", code)
+	}
+
+	// A deep reorg onto a shorter chain: index more blocks, then revert anvil to a snapshot below the new cursor.
+	// The node answers null for the dropped cursor block, and the follower stops instead of retrying.
+	var snap hexutil.Big
+	if err := rc.CallContext(ctx, &snap, "evm_snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := rc.CallContext(ctx, nil, "anvil_mine", hexutil.Uint64(10)); err != nil {
+		t.Fatal(err)
+	}
+	drain(t, f)
+	cur, _ := st.Cursor()
+	var reverted bool
+	if err := rc.CallContext(ctx, &reverted, "evm_revert", &snap); err != nil || !reverted {
+		t.Fatalf("evm_revert: %v %v", reverted, err)
+	}
+	if head, _ := eth.BlockNumber(ctx); head >= cur.Block {
+		t.Fatalf("head %d after the revert, cursor %d", head, cur.Block)
+	}
+	if _, err := eth.BlockByNumber(ctx, cur.Block); !errors.Is(err, ethereum.NotFound) {
+		t.Fatalf("dropped cursor block: %v, want ethereum.NotFound", err)
+	}
+	if _, err := f.Step(ctx); !errors.Is(err, follow.ErrDeepReorg) {
+		t.Fatalf("step after the chain shrank below the cursor: %v", err)
+	}
+	if c, _ := st.Cursor(); c != cur {
+		t.Fatalf("cursor moved from %+v to %+v", cur, c)
 	}
 }
