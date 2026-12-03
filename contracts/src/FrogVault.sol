@@ -52,6 +52,8 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         uint256 maxAmountPerTrade;
         uint256 totalBudget;
         uint64 expiry;
+        uint32 maxExecutionsPerWindow;
+        uint32 windowSeconds;
         bytes32[] routeHashes;
     }
 
@@ -65,6 +67,10 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         uint256 spent;
         uint64 expiry;
         bool revoked;
+        uint32 maxExecutionsPerWindow;
+        uint32 windowSeconds;
+        uint64 windowStart;
+        uint32 executionsInWindow;
     }
 
     struct Call {
@@ -102,6 +108,7 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         uint64 expiry,
         bytes32[] routeHashes
     );
+    event GrantRateLimitSet(uint256 indexed grantId, uint32 maxExecutionsPerWindow, uint32 windowSeconds);
     event GrantRevoked(uint256 indexed grantId);
     event Executed(
         uint256 indexed grantId,
@@ -130,6 +137,7 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     error ZeroAmount();
     error AmountAboveTradeLimit();
     error BudgetExceeded();
+    error RateLimited(uint256 windowResetsAt);
     error MinOutputRequired();
     error OverSpent(uint256 spent, uint256 amountIn);
     error InsufficientOutput(uint256 received, uint256 minAmountOut);
@@ -238,6 +246,7 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         if (amountIn == 0) revert ZeroAmount();
         if (amountIn > g.maxAmountPerTrade) revert AmountAboveTradeLimit();
         if (g.spent + amountIn > g.totalBudget) revert BudgetExceeded();
+        _consumeExecution(g);
 
         bytes32 routeHash = keccak256(route);
         if (!isRouteAllowed[grantId][routeHash]) revert RouteNotAllowed(routeHash);
@@ -259,6 +268,15 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
 
     function getGrant(uint256 grantId) external view returns (Grant memory) {
         return _grants[grantId];
+    }
+
+    /// @notice Executions the operator can still make now, and when the current window ends (zero if none is open).
+    function executionsRemaining(uint256 grantId) external view returns (uint256 remaining, uint256 windowResetsAt) {
+        Grant storage g = _grants[grantId];
+        if (g.operator == address(0)) revert UnknownGrant(grantId);
+        uint256 windowEnd = uint256(g.windowStart) + g.windowSeconds;
+        if (block.timestamp >= windowEnd) return (g.maxExecutionsPerWindow, 0);
+        return (g.maxExecutionsPerWindow - g.executionsInWindow, windowEnd);
     }
 
     function getToken(address token) external view returns (TokenConfig memory) {
@@ -284,7 +302,8 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         }
         if (
             p.tokenIn == p.tokenOut || p.maxAmountPerTrade == 0 || p.maxAmountPerTrade > p.totalBudget
-                || p.expiry <= block.timestamp || p.routeHashes.length == 0
+                || p.expiry <= block.timestamp || p.routeHashes.length == 0 || p.maxExecutionsPerWindow == 0
+                || p.windowSeconds == 0
         ) revert InvalidGrant();
         if (!isAdapterEnabled[p.adapter]) revert AdapterDisabled(p.adapter);
         if (!_tokens[p.tokenIn].allowed) revert TokenNotAllowed(p.tokenIn);
@@ -300,7 +319,11 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
             totalBudget: p.totalBudget,
             spent: 0,
             expiry: p.expiry,
-            revoked: false
+            revoked: false,
+            maxExecutionsPerWindow: p.maxExecutionsPerWindow,
+            windowSeconds: p.windowSeconds,
+            windowStart: 0,
+            executionsInWindow: 0
         });
         for (uint256 i; i < p.routeHashes.length; ++i) {
             isRouteAllowed[grantId][p.routeHashes[i]] = true;
@@ -317,6 +340,21 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
             p.expiry,
             p.routeHashes
         );
+        emit GrantRateLimitSet(grantId, p.maxExecutionsPerWindow, p.windowSeconds);
+    }
+
+    /// @dev Counts one execution against the grant's fixed window. A window starts at the first execution after the
+    /// previous one ends, so up to twice the limit can land around a window boundary. Reverted executions roll back
+    /// and do not count.
+    function _consumeExecution(Grant storage g) internal {
+        if (block.timestamp >= uint256(g.windowStart) + g.windowSeconds) {
+            g.windowStart = uint64(block.timestamp);
+            g.executionsInWindow = 0;
+        }
+        if (g.executionsInWindow >= g.maxExecutionsPerWindow) {
+            revert RateLimited(uint256(g.windowStart) + g.windowSeconds);
+        }
+        ++g.executionsInWindow;
     }
 
     function _swapAndVerify(

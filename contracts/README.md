@@ -18,6 +18,10 @@ BASE_FORK_TESTS=true forge test --match-path 'test/fork/*' --network base --hard
 
 They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist.
 
+## Grant limits
+
+Each grant bounds the operator with a per-trade cap, a total budget, an expiry, allowed route hashes, and a rate limit of `maxExecutionsPerWindow` successful executions per `windowSeconds` fixed window. The recommended default is 4 per 6 hours. `executionsRemaining(grantId)` returns the executions left and when the current window resets.
+
 ## Adapters
 
 | Adapter | Route encoding | Venue |

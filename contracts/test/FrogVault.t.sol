@@ -33,6 +33,8 @@ contract FrogVaultTest is Test {
     uint256 internal constant FAIR_RATE_WAD = uint256(1e20) / 180;
     // Allowed spread: 0 bps for USDC plus 100 bps for STOCK.
     uint16 internal constant STOCK_SPREAD_BPS = 100;
+    // Recommended default rate-limit window.
+    uint32 internal constant WINDOW = 6 hours;
 
     function setUp() public {
         vm.warp(1_800_000_000);
@@ -97,6 +99,8 @@ contract FrogVaultTest is Test {
             maxAmountPerTrade: 100e6,
             totalBudget: 250e6,
             expiry: uint64(block.timestamp + 7 days),
+            maxExecutionsPerWindow: 10,
+            windowSeconds: WINDOW,
             routeHashes: routes
         });
     }
@@ -380,6 +384,16 @@ contract FrogVaultTest is Test {
         vault.grant(ps);
 
         ps = _params();
+        ps[0].maxExecutionsPerWindow = 0;
+        vm.expectRevert(FrogVault.InvalidGrant.selector);
+        vault.grant(ps);
+
+        ps = _params();
+        ps[0].windowSeconds = 0;
+        vm.expectRevert(FrogVault.InvalidGrant.selector);
+        vault.grant(ps);
+
+        ps = _params();
         ps[0].operator = address(0);
         vm.expectRevert(FrogVault.ZeroAddress.selector);
         vault.grant(ps);
@@ -621,6 +635,91 @@ contract FrogVaultTest is Test {
         vm.prank(operator);
         vm.expectRevert(PriceFloor.SequencerGracePeriod.selector);
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+    }
+
+    // ------------------------------------------------------------------
+    // Rate limit
+    // ------------------------------------------------------------------
+
+    function _grantWithLimit(uint32 maxExecutions) internal returns (uint256 id) {
+        FrogVault.GrantParams[] memory ps = _params();
+        ps[0].maxExecutionsPerWindow = maxExecutions;
+        ps[0].totalBudget = 10_000e6;
+        vm.prank(owner);
+        id = vault.grant(ps)[0];
+    }
+
+    function _warpWithFreshPrices(uint256 timestamp) internal {
+        vm.warp(timestamp);
+        usdcFeed.set(1e8, timestamp);
+        stockFeed.set(180e8, timestamp);
+    }
+
+    function test_rateLimit_blocksExecutionsAboveLimitUntilWindowEnds() public {
+        uint256 id = _grantWithLimit(2);
+        (uint256 remaining, uint256 resetsAt) = vault.executionsRemaining(id);
+        assertEq(remaining, 2);
+        assertEq(resetsAt, 0);
+
+        uint256 start = block.timestamp;
+        vm.startPrank(operator);
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+        _warpWithFreshPrices(start + 1 hours);
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+        (remaining, resetsAt) = vault.executionsRemaining(id);
+        assertEq(remaining, 0);
+        assertEq(resetsAt, start + WINDOW);
+
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.RateLimited.selector, start + WINDOW));
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+
+        _warpWithFreshPrices(start + WINDOW - 1);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.RateLimited.selector, start + WINDOW));
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+
+        // The window resets once it ends, and a new window starts at the next execution.
+        _warpWithFreshPrices(start + WINDOW);
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+        vm.stopPrank();
+        (remaining, resetsAt) = vault.executionsRemaining(id);
+        assertEq(remaining, 1);
+        assertEq(resetsAt, start + 2 * WINDOW);
+    }
+
+    function test_rateLimit_failedExecutionsDoNotCount() public {
+        uint256 id = _grantWithLimit(1);
+        adapter.setRate(0);
+        vm.prank(operator);
+        vm.expectRevert("slippage");
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+        (uint256 remaining,) = vault.executionsRemaining(id);
+        assertEq(remaining, 1);
+
+        adapter.setRate(FAIR_RATE_WAD);
+        vm.prank(operator);
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+        vm.prank(operator);
+        vm.expectPartialRevert(FrogVault.RateLimited.selector);
+        vault.execute(id, 10e6, 0, ROUTE, block.timestamp);
+    }
+
+    function test_rateLimit_isPerGrant() public {
+        uint256 a = _grantWithLimit(1);
+        uint256 b = _grantWithLimit(1);
+        vm.startPrank(operator);
+        vault.execute(a, 10e6, 0, ROUTE, block.timestamp);
+        vault.execute(b, 10e6, 0, ROUTE, block.timestamp);
+        vm.expectPartialRevert(FrogVault.RateLimited.selector);
+        vault.execute(a, 10e6, 0, ROUTE, block.timestamp);
+        vm.stopPrank();
+    }
+
+    function test_grant_emitsRateLimit() public {
+        FrogVault.GrantParams[] memory ps = _params();
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit FrogVault.GrantRateLimitSet(grantId + 1, 10, WINDOW);
+        vm.prank(owner);
+        vault.grant(ps);
     }
 
     // ------------------------------------------------------------------
