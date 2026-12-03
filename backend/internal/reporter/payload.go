@@ -98,8 +98,10 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 	for _, c := range rec.Policy.Checks {
 		t.checks = append(t.checks, checkJSON{Name: c.Name, OK: c.OK})
 	}
-	// An answer that failed validation is not reported; the hold's reason code says so.
-	if a := rec.Answer; a != nil && a.Validate() == nil {
+	// An answer that failed validation is not reported; the hold's reason code says so. Neither is one whose model
+	// name the provider accepts but the report schema does not (for example "jev-1.15.0-rc1"): the hold is still
+	// reported, without the optional provider block, instead of failing the schema check.
+	if a := rec.Answer; a != nil && a.Validate() == nil && report.IsModel(a.Model) {
 		t.answer = &providerJSON{Name: a.Provider, Model: a.Model, Answer: answerJSON{Choice: string(a.Choice), Confidence: a.Confidence}}
 	}
 

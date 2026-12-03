@@ -460,6 +460,26 @@ func TestAuthorizationResubmittedAfterNotAuthorized(t *testing.T) {
 	}
 }
 
+func TestHoldOmitsProviderWithModelOutsideReportSchema(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	rec := holdRecord(t)
+	// The provider accepts this model name; the report schema does not.
+	rec.Answer = &provider.Answer{Provider: "jev", Model: "jev-1.15.0-rc1", Choice: decision.ChoiceHold, Confidence: 0.6}
+	r.Enqueue(rec)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	if len(got) != 2 || len(rejects) != 0 {
+		t.Fatalf("reports %d, rejects %v, outcomes %+v", len(got), rejects, s.audit.outcomes())
+	}
+	var p map[string]any
+	_ = json.Unmarshal(got[0].Verified.Payload, &p)
+	if p["reasonCode"] != "market-hours" || p["provider"] != nil {
+		t.Fatalf("payload %s", got[0].Verified.Payload)
+	}
+}
+
 // A revocation whose own submission failed must still reach the indexer: the farmhand delivers the file's
 // revocations at startup, retries them before each tick until the indexer answers, and the revoked reporter's later
 // reports are then rejected.
