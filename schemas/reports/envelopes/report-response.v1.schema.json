@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:envelopes:report-response:v1",
+  "title": "Report ingest response, version 1",
+  "description": "Response body of POST /v1/ingest/reports. It never echoes the request or any network address. HTTP 200 carries accepted, 4xx carries rejected, and 429 or 503 carries retry. A resubmission of an already stored report (same chain, vault, grant, operator, sequence, and signature) is accepted with code duplicate, so the backend can retry after a lost response. A body over 16384 bytes is rejected with payload-too-large before it is decoded.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "code"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "rejected",
+        "retry"
+      ]
+    },
+    "code": {
+      "enum": [
+        "accepted",
+        "duplicate",
+        "malformed",
+        "unsupported-chain",
+        "unknown-vault",
+        "bad-signature",
+        "signer-mismatch",
+        "reporter-not-authorized",
+        "authorization-expired",
+        "operator-mismatch",
+        "grant-revoked",
+        "clock-skew",
+        "sequence-not-increasing",
+        "payload-hash-mismatch",
+        "payload-invalid",
+        "payload-too-large",
+        "rate-limited",
+        "unavailable"
+      ]
+    },
+    "retryAfterSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "code": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "retry"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "code": {
+            "enum": [
+              "rate-limited",
+              "unavailable"
+            ]
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "retryAfterSeconds"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "rejected"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "code": {
+            "not": {
+              "enum": [
+                "accepted",
+                "duplicate",
+                "rate-limited",
+                "unavailable"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

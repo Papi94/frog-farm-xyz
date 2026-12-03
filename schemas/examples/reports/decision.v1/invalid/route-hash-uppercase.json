@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  },
+  "provider": {
+    "name": "jev",
+    "model": "jev-1.14.0",
+    "answer": {
+      "choice": "buy",
+      "confidence": 0.82
+    }
+  },
+  "assetIn": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "assetOut": "0xb20000000000000000000078ee7ce2fE4908108C",
+  "amountIn": "25000000",
+  "minAmountOut": "13512345",
+  "routeHash": "0x2B1E2B4C1D1c8f1e0f6c3a5d7e9b0a1c2d3e4f5061728394a5b6c7d8e9f00112",
+  "deadline": 1798761720,
+  "expiresAt": 1798761660,
+  "checks": [
+    {
+      "name": "market-hours",
+      "ok": true
+    },
+    {
+      "name": "oracle-floor",
+      "ok": true
+    }
+  ],
+  "simulation": {
+    "ok": true
+  },
+  "dryRun": false
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  },
+  "checks": [
+    {
+      "name": "snapshot-binding",
+      "ok": true
+    },
+    {
+      "name": "market-hours",
+      "ok": false
+    }
+  ],
+  "reasonCode": "rate-limit",
+  "summary": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+}

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  },
+  "checks": [
+    {
+      "name": "snapshot-binding",
+      "ok": true
+    },
+    {
+      "name": "market-hours",
+      "ok": false
+    }
+  ],
+  "reasonCode": "market-hours",
+  "summary": "market closed (outside the configured session)"
+}

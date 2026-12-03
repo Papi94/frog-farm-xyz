@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "1",
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1"
+  },
+  "reasonCode": "provider-error",
+  "checks": []
+}
