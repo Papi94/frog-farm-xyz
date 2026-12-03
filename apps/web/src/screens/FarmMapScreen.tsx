@@ -11,7 +11,7 @@ import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components
 import { Icon } from "@/components/icons";
 import { PermitStamp } from "@/components/PermitStamp";
 import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
-import { Skeleton } from "@/components/VaultGate";
+import { FieldLoading, ReadError, Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import type { ChainConfig } from "@/config/chains";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
@@ -75,7 +75,7 @@ export function FarmMapScreen() {
         </dl>
         {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
       </div>
-      {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
+      {owned.error && <ReadError title="Vault scan failed" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>}
       {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
 
       <div className="farm-workspace" data-view={view}>
@@ -98,8 +98,8 @@ export function FarmMapScreen() {
             </div>
           </header>
           {list.length === 0 ? owned.isFetching ? (
-            <Skeleton label="Scanning the farm for vaults" />
-          ) : (
+            !owned.error && <Skeleton label="Scanning the farm for vaults" />
+          ) : !owned.error && (
             <EmptyState
               title="Your first field starts here."
               description="A vault holds your funds. You choose which Farmhand can request which actions."
@@ -108,7 +108,7 @@ export function FarmMapScreen() {
           ) : view === "list" ? (
             <div className="ws-board-list">
               {list.map((entry, index) => (
-                <FieldCard key={entry.vault} entry={entry} state={states[index]?.data} error={states[index]?.error} compact />
+                <FieldCard key={entry.vault} entry={entry} state={states[index]?.data} error={states[index]?.error} retrying={states[index]?.isFetching} onRetry={() => void states[index]?.refetch()} compact />
               ))}
             </div>
           ) : (
@@ -143,7 +143,7 @@ export function FarmMapScreen() {
         </section>
         {view === "map" && selected && selectedIndex !== undefined && (
           <section id="selected-field" className="farm-selected" aria-label="Selected field">
-            <FieldInspector entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
+            <FieldInspector entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} retrying={states[selectedIndex]?.isFetching} onRetry={() => void states[selectedIndex]?.refetch()} />
           </section>
         )}
       </div>
@@ -185,7 +185,7 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
     unreadable: { label: "Unreadable", kind: "danger" },
     loading: { label: "Loading", kind: "neutral" },
   } as const;
-  return { config, name, unverified, verified: origin.data?.status === "verified", status, scene, info: info[scene] };
+  return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info: info[scene] };
 }
 
 function FieldPlot({ entry, state, error, selected, onSelect }: {
@@ -226,8 +226,16 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
   );
 }
 
-function FieldInspector({ entry, state, error }: { entry: FarmVault; state?: VaultState; error: unknown }) {
-  const { config, name, verified, unverified, info } = useFieldDisplay(entry, state, error);
+interface FieldReadProps {
+  entry: FarmVault;
+  state?: VaultState;
+  error: unknown;
+  retrying?: boolean;
+  onRetry: () => void;
+}
+
+function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadProps) {
+  const { config, name, origin, verified, unverified, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const permits = verified && state ? inspectorPermits(state) : [];
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
@@ -280,10 +288,10 @@ function FieldInspector({ entry, state, error }: { entry: FarmVault; state?: Vau
           </>
         ) : (
           <>
-            <p className="small muted">
-              {unverified ? "Factory origin could not be verified. Owner actions are unavailable."
-                : error ? `Could not read the vault: ${errorMessage(error)}` : "Checking the vault and its permits…"}
-            </p>
+            {origin.error ? <ReadError title="Could not check the vault’s origin" retrying={origin.isFetching} onRetry={() => void origin.refetch()}>{errorMessage(origin.error)}</ReadError>
+              : unverified ? <p className="small muted">Factory origin could not be verified. Owner actions are unavailable.</p>
+              : error ? <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>{errorMessage(error)}</ReadError>
+              : <FieldLoading label="Checking the vault and its permits" />}
             <Link className="btn btn-primary" href={vault}>Inspect vault <Icon name="arrow" /></Link>
           </>
         )}
@@ -320,7 +328,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
   );
 }
 
-function FieldCard({ entry, state, error, compact }: { entry: FarmVault; state?: VaultState; error: unknown; compact?: boolean }) {
+function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldReadProps & { compact?: boolean }) {
   const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
@@ -374,7 +382,10 @@ function FieldCard({ entry, state, error, compact }: { entry: FarmVault; state?:
           <span>{operators.length === 0 ? "Choose a strategy template" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
         </div>
       </div>
-      <p className="ws-field-note">{note}</p>
+      {!state && !unverified ? (
+        error ? <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>{errorMessage(error)}</ReadError>
+          : <FieldLoading label="Reading the vault" />
+      ) : <p className="ws-field-note">{note}</p>}
       {verified && state && active.length > 0 && (
         <details className="field-permits" aria-label="Active work permits" open={!compact}>
           <summary>Work permits ({active.length})</summary>
@@ -485,7 +496,9 @@ function Journal({ vault }: { vault?: Address }) {
     <section className="card ws-journal">
       <div className="eyebrow">FRESH FROM THE FIELD</div>
       <h3>The latest activity</h3>
-      {latest.length === 0 && <p className="small muted">{activity.isFetching ? "Reading events…" : "No events in the scanned range yet."}</p>}
+      {activity.error && <ReadError title="Could not read recent events" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
+      {!activity.data && !activity.error && vault && <FieldLoading label="Reading recent events" />}
+      {activity.data && latest.length === 0 && <p className="small muted">No events in the scanned range yet.</p>}
       {latest.map((a, i) => {
         const text = describeActivity(a, (t) => tokenMeta(undefined, t, config));
         return (

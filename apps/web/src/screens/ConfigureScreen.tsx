@@ -132,7 +132,7 @@ export function ConfigureScreen() {
           </section>
           <section className="flow-gate-note flow-permission-outline">
             {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
-            <img src="/art/permission-gate.webp" alt="Farm gate representing separate on-chain permissions" />
+            <img src="/art/permission-gate.webp" loading="lazy" decoding="async" alt="Farm gate representing separate on-chain permissions" />
             <div>
               <span className="eyebrow">ON-CHAIN PERMISSIONS</span>
               <h3>The fence around the field.</h3>

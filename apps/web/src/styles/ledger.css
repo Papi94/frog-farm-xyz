@@ -108,3 +108,31 @@
 .flow-template-selector:has(input:focus-visible) { outline: 3px solid #4476b5; outline-offset: -4px; }
 .flow-template-selector:has(input:disabled) { cursor: wait; }
 .flow-template-option:not(.is-selected) .flow-template-selector { background: var(--surface); }
+
+.ledger-form { margin-bottom: 8px; }
+.ledger-form-body { padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
+.ledger-form .kv { margin-top: 8px; }
+.ledger-sheet { border-top: 3px solid #658051; }
+.ledger-loading { padding: 10px 16px; }
+.flow-chain-choice:has(input:focus-visible) { outline: 3px solid #4476b5; outline-offset: 2px; }
+
+.farm-read-error {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  margin-block: 8px;
+  border: 1px solid #d8b8a8;
+  border-left: 3px solid #9a5341;
+  border-radius: 6px;
+  background: #fbf0e8;
+  overflow-wrap: anywhere;
+}
+.farm-read-error img { width: 64px; height: auto; }
+.farm-read-error p { margin: 3px 0 8px; font-size: .85rem; }
+
+.farm-not-found { max-width: 730px; margin: clamp(20px, 6vw, 76px) auto; padding-inline: 16px; }
+.farm-not-found .ledger-form-body { padding: 20px; }
+.farm-not-found .farm-not-found-art { width: min(150px, 40%); height: auto; margin-bottom: 12px; }
+.farm-not-found h1 { margin-bottom: 8px; }

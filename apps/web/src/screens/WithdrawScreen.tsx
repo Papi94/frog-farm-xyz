@@ -34,7 +34,7 @@ export function WithdrawScreen() {
   }, [readyVault, showOwnerCall]);
   return (
     <>
-      <PageHeading eyebrow="Owner controls" title="Your harvest. Your call." description="Only the owner can withdraw funds. Farmhands cannot reach this function." />
+      <PageHeading eyebrow="Owner controls" title="Withdraw" description="Only the owner can withdraw funds. Farmhands cannot reach this function." />
       <VaultGate scope={scope}>
         {(state) => (
           <>
@@ -44,12 +44,9 @@ export function WithdrawScreen() {
               <Withdraw scope={scope} state={state} />
               <aside className="stack">
                 <Authority title="Keep the final say." description="Your funds stay in your vault until you, the owner, choose to withdraw." />
-                <section className="card flow-owner-tools">
-                  <span className="flow-form-kicker">
-                    <Icon name="tools" /> OWNER&apos;S TOOL SHED
-                  </span>
-                  <h3>Every control has its place.</h3>
-                  <div className="flow-owner-links">
+                <section className="vault-ledger ledger-form flow-owner-tools">
+                  <header className="vault-ledger-rail"><h2><Icon name="tools" /> More owner controls</h2></header>
+                  <div className="flow-owner-links ledger-form-body">
                     <Link className="btn btn-secondary" href={vaultHref("/adapters", scope.vault)}>
                       <Icon name="tools" /> Manage enabled adapters
                     </Link>
@@ -64,8 +61,9 @@ export function WithdrawScreen() {
                 <Notice>Withdrawing does not revoke permissions. A Farmhand can only act within its remaining grants and the vault&apos;s balance.</Notice>
               </aside>
             </div>
-            <section className="card ff-advanced-card">
-              <details id="owner-call" ref={advanced} open={showOwnerCall || undefined}>
+            <section className="vault-ledger ff-advanced-card">
+              <header className="vault-ledger-rail"><h2><Icon name="lock" /> Owner only</h2></header>
+              <details className="ledger-form-body" id="owner-call" ref={advanced} open={showOwnerCall || undefined}>
                 <summary>
                   <span className="flow-form-kicker">
                     <Icon name="alert" /> ADVANCED
@@ -99,7 +97,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const valid = Boolean(selected && raw !== undefined && raw > 0n && recipient && !tooMuch);
 
   return (
-    <section className="card flow-form-sheet flow-withdraw-sheet">
+    <section className="card flow-form-sheet flow-withdraw-sheet ledger-sheet">
       <div className="flow-form-kicker">
         <Icon name="wallet" /> OWNER WITHDRAWAL
       </div>

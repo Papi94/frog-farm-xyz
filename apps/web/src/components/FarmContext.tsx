@@ -68,17 +68,17 @@ export function useFarmVaults() {
 }
 
 /** The vault in `?vault=`, else the owner's first field. */
-export function useSelectedVault(): { vault?: Address; fromFactoryScan: boolean; explicit: boolean } {
+export function useSelectedVault() {
   const params = useSearchParams();
-  const { list } = useFarmVaults();
+  const { list, owned } = useFarmVaults();
   const raw = params.get("vault")?.trim();
   if (raw && isAddress(raw, { strict: false })) {
     const vault = getAddress(raw);
     const entry = list.find((v) => v.vault.toLowerCase() === vault.toLowerCase());
-    return { vault, fromFactoryScan: entry?.source === "factory", explicit: true };
+    return { vault, fromFactoryScan: entry?.source === "factory", explicit: true, discovery: owned };
   }
   const first = list[0];
-  return { vault: first?.vault, fromFactoryScan: first?.source === "factory", explicit: false };
+  return { vault: first?.vault, fromFactoryScan: first?.source === "factory", explicit: false, discovery: owned };
 }
 
 /** Route with the selected vault in the query string. */

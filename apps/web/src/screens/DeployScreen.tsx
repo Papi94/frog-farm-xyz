@@ -79,15 +79,12 @@ export function DeployScreen() {
       <PageHeading eyebrow="Plant a new field" title="Create your field" description="A field on the map. A vault you own on-chain." />
       <Stepper current={0} labels={["Configure", "Review", "Sign & create"]} />
       <div className="flow-two-columns">
-        <section className="card flow-form-sheet">
-          <div className="flow-form-kicker">
-            <Icon name="leaf" /> FIELD REGISTRATION
-          </div>
-          <div className="card-head">
-            <h2>A name. A network. Your keys.</h2>
+        <section className="vault-ledger ledger-form">
+          <header className="vault-ledger-rail">
+            <h2><Icon name="field" /> Field registration</h2>
             <ChainLabel name={config.name} testnet={config.testnet} />
-          </div>
-          <div className="stack">
+          </header>
+          <div className="stack ledger-form-body">
             <label className="field">
               <span>Field name</span>
               <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
@@ -137,23 +134,22 @@ export function DeployScreen() {
         </section>
         <aside className="stack">
           <Authority title="The keys stay with you." description="The factory keeps no control over the vault. An operator cannot withdraw, enable adapters, grant itself more, or revoke you." />
-          <section className="card flow-form-sheet">
-            <div className="flow-form-kicker">
-              <Icon name="search" /> ADD AN EXISTING VAULT
+          <section className="vault-ledger ledger-form">
+            <header className="vault-ledger-rail"><h2><Icon name="search" /> Add an existing vault</h2></header>
+            <div className="ledger-form-body">
+              <p className="small muted">
+                Vaults outside the scan window can be added by address. The app checks the configured factory&apos;s VaultCreated event first, so
+                look-alike contracts are refused.
+              </p>
+              <label className="field">
+                <span>Vault address</span>
+                <input value={manual} placeholder="0x…" onChange={(e) => setManual(e.target.value)} />
+              </label>
+              <button type="button" className="btn btn-secondary" onClick={add} disabled={checking || demo || !account}>
+                {checking ? "Checking the factory…" : "Verify and add"}
+              </button>
+              {addError && <Notice kind="danger">{addError}</Notice>}
             </div>
-            <h3>Already planted?</h3>
-            <p className="small muted">
-              Vaults outside the scan window can be added by address. The app checks the configured factory&apos;s VaultCreated event first, so
-              look-alike contracts are refused.
-            </p>
-            <label className="field">
-              <span>Vault address</span>
-              <input value={manual} placeholder="0x…" onChange={(e) => setManual(e.target.value)} />
-            </label>
-            <button type="button" className="btn btn-secondary" onClick={add} disabled={checking || demo || !account}>
-              {checking ? "Checking the factory…" : "Verify and add"}
-            </button>
-            {addError && <Notice kind="danger">{addError}</Notice>}
           </section>
         </aside>
       </div>

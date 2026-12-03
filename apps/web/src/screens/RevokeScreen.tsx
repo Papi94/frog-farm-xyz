@@ -7,7 +7,7 @@ import { grantStatusInfo } from "@/components/GrantCard";
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
 import { EmptyState, FieldPlaque, Kv, Notice, PageHeading, Status } from "@/components/ui";
-import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
+import { FieldLoading, OwnerActionNote, ReadError, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
 import { errorMessage, useGrantLookup } from "@/lib/hooks";
@@ -109,7 +109,7 @@ function Revoke({ scope, state }: { scope: VaultScope; state: VaultState }) {
         <aside className="stack">
           <section className="flow-gate-note">
             {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
-            <img src="/art/permission-gate.webp" alt="A closed wooden farm gate" />
+            <img src="/art/permission-gate.webp" loading="lazy" decoding="async" alt="A closed wooden farm gate" />
             <div>
               <span className="eyebrow">THE FENCE CLOSES ON-CHAIN</span>
               <h3>Once confirmed, the gate stays shut.</h3>
@@ -157,7 +157,8 @@ function LookupById({ scope, state, onAdd }: { scope: VaultScope; state: VaultSt
         </button>
       </form>
       {error && <p className="flow-inline-error">{error}</p>}
-      {lookup.error && <Notice kind="danger">Lookup failed: {errorMessage(lookup.error)}</Notice>}
+      {query !== undefined && lookup.isLoading && <FieldLoading label="Looking up the grant" />}
+      {lookup.error && <ReadError title="Grant lookup failed" retrying={lookup.isFetching} onRetry={() => void lookup.refetch()}>{errorMessage(lookup.error)}</ReadError>}
       {query !== undefined && lookup.data === null && <Notice kind="warning">Grant #{query.toString()} does not exist on this vault.</Notice>}
       {g && (
         <div className="ff-lookup">

@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { ActivityList } from "@/components/ActivityList";
-import { Notice, PageHeading } from "@/components/ui";
-import { useVaultScope, VaultGate } from "@/components/VaultGate";
+import { PageHeading } from "@/components/ui";
+import { ReadError, Skeleton, useVaultScope, VaultGate } from "@/components/VaultGate";
 import { ACTIVITY_FILTERS, describeActivity, type ActivityFilter } from "@/lib/activityText";
 import { errorMessage, useActivity } from "@/lib/hooks";
 import { tokenMeta } from "@/lib/tokens";
@@ -63,9 +63,9 @@ export function ActivityScreen() {
                 </form>
                 <span className="ws-count mono">{items.length} ENTRIES</span>
               </div>
-              {activity.error && <Notice kind="warning">Activity scan failed: {errorMessage(activity.error)}</Notice>}
+              {activity.error && <ReadError title="Activity scan failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
               {!activity.data ? (
-                <p className="muted">Reading vault events…</p>
+                !activity.error && <Skeleton label="Reading vault events" />
               ) : (
                 <>
                   <ActivityList items={items} state={state} config={scope.config} demo={scope.demo} />

@@ -25,7 +25,7 @@ import { buildFloorSimulation, decodeFloorSimulation, validateGrant, type FloorR
 import { OwnerTxDialog } from "./OwnerTxDialog";
 import { PermitSideEditor } from "./PermitSideEditor";
 import { PreviewView } from "./PreviewView";
-import type { VaultScope } from "./VaultGate";
+import { FieldLoading, ReadError, type VaultScope } from "./VaultGate";
 import { Notice } from "./ui";
 
 interface Review {
@@ -211,8 +211,8 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
         <p>{storedPermitSentence("The operator", original, state, config)}</p>
         <p>{amountText(original.spent, input)} spent · {amountText(unused, input)} left · {original.remaining.toString()} trades left this window</p>
       </div>
-      {activity.isPending && <p className="muted" role="status">Finding the original routes…</p>}
-      {activity.isError && <Notice kind="danger">Could not check the original routes: {errorMessage(activity.error)}</Notice>}
+      {activity.isPending && <FieldLoading label="Finding the original routes" />}
+      {activity.isError && <ReadError title="Could not check the original routes" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
       {!activity.isPending && !activity.isError && !routes && (
         <Notice kind="warning">The grant’s creation event is outside the available activity history or did not match this grant. Its full route set is required to replace it.</Notice>
       )}

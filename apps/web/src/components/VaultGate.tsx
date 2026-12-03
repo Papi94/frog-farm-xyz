@@ -43,6 +43,12 @@ export function OwnerActionNote({ scope }: { scope: VaultScope }) {
 export function VaultGate({ scope, children }: { scope: VaultScope; children: (state: VaultState) => ReactNode }) {
   const watched = useWatchedVaults(scope.config.id, scope.account);
   if (!scope.vault) {
+    if (scope.account && scope.discovery.isLoading) return <Skeleton label="Finding your fields" />;
+    if (scope.account && scope.discovery.error) {
+      return <ReadError title="Could not find your fields" retrying={scope.discovery.isFetching} onRetry={() => void scope.discovery.refetch()}>
+        {errorMessage(scope.discovery.error)}
+      </ReadError>;
+    }
     return (
       <EmptyState
         eyebrow="A field of your own"
@@ -62,7 +68,9 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
   }
   if (scope.origin.isLoading) return <Skeleton label="Checking the vault's factory origin" />;
   if (scope.origin.error) {
-    return <Notice kind="danger">Could not check this vault&apos;s origin: {errorMessage(scope.origin.error)}. Owner actions stay off.</Notice>;
+    return <ReadError title="Could not check the vault’s factory origin" retrying={scope.origin.isFetching} onRetry={() => void scope.origin.refetch()}>
+      {errorMessage(scope.origin.error)}. Owner actions stay off.
+    </ReadError>;
   }
   if (scope.origin.data?.status === "unverified") {
     const remembered = watched.vaults.some((v) => same(v, scope.vault!));
@@ -91,7 +99,9 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
   }
   if (scope.state.isLoading) return <Skeleton label="Loading the vault" />;
   if (scope.state.error || !scope.state.data) {
-    return <Notice kind="danger">Could not read vault {scope.vault}: {errorMessage(scope.state.error)}</Notice>;
+    return <ReadError title="Could not read the vault" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>
+      {errorMessage(scope.state.error)}
+    </ReadError>;
   }
   return <>{children(scope.state.data)}</>;
 }
@@ -109,5 +119,21 @@ export function FieldLoading({ label }: { label: string }) {
 }
 
 export function Skeleton({ label }: { label: string }) {
-  return <section className="card"><FieldLoading label={label} /></section>;
+  return <section className="vault-ledger ledger-loading"><FieldLoading label={label} /></section>;
+}
+
+export function ReadError({ title, children, retrying = false, onRetry }: {
+  title: string; children: ReactNode; retrying?: boolean; onRetry: () => void;
+}) {
+  if (retrying) return <FieldLoading label="Retrying the network read" />;
+  return (
+    <div className="farm-read-error" role="alert">
+      <SpotArt asset={art.fieldRest} />
+      <div>
+        <strong>{title}</strong>
+        <p>{children}</p>
+        <button className="btn btn-secondary btn-small" type="button" onClick={onRetry}>Retry</button>
+      </div>
+    </div>
+  );
 }

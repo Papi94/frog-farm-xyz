@@ -21,7 +21,7 @@ import {
   TokenChip,
 } from "@/components/ui";
 import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
-import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
+import { OwnerActionNote, ReadError, Skeleton, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
@@ -496,8 +496,8 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
 
 function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: VaultState; permit?: bigint }) {
   const activity = useActivity(scope.config, state.address);
-  if (activity.error) return <Notice kind="warning">Activity scan failed: {errorMessage(activity.error)}</Notice>;
-  if (!activity.data) return <p className="muted">Reading vault events…</p>;
+  if (activity.error) return <ReadError title="Activity scan failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>;
+  if (!activity.data) return <Skeleton label="Reading vault events" />;
   const items = permit === undefined ? activity.data.items : activity.data.items.filter((entry) => entry.args.grantId === permit);
   return (
     <>
