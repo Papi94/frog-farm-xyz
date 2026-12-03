@@ -121,7 +121,7 @@ Vaults by owner is the exception, because a transfer removes a vault from one ow
 | `/v1/vaults/{vault}/executions` | `Executed` events in chain order, optionally filtered with `?grantId=`. Each includes `contextReports`: the sequences of `execution-context` reports that name the event's transaction and match its vault, grant, and operator. The UI shows such a report only next to that event. |
 | `/v1/vaults/{vault}/owner-calls` | `OwnerCallExecuted` events: target, value, and selector. |
 
-The read API does not serve token balances yet. The browser reads them from the chain.
+Token balances are not indexed or served, a deliberate deferral in this first version of the indexer. The browser reads each vault's token balances directly from the chain, for example with `balanceOf` on the tokens listed by `/v1/vaults/{vault}/tokens`. Balances change with every transfer, including plain ERC-20 transfers into the vault that emit no vault event, so following them would mean following every token's `Transfer` logs or polling `balanceOf`. design.md records the same deferral.
 
 ## Storage
 
