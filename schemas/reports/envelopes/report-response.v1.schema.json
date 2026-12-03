@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:reports:envelopes:report-response:v1",
   "title": "Report ingest response, version 1",
-  "description": "Response body of POST /v1/ingest/reports. It never echoes the request or any network address. HTTP 200 carries accepted, 4xx carries rejected, and 429 or 503 carries retry. A resubmission of an already stored report (same chain, vault, grant, operator, sequence, and signature) is accepted with code duplicate, so the backend can retry after a lost response.",
+  "description": "Response body of POST /v1/ingest/reports. It never echoes the request or any network address. HTTP 200 carries accepted, 4xx carries rejected, and 429 or 503 carries retry. A resubmission of an already stored report (same chain, vault, grant, operator, sequence, and signature) is accepted with code duplicate, so the backend can retry after a lost response. A body over 16384 bytes is rejected with payload-too-large before it is decoded.",
   "type": "object",
   "additionalProperties": false,
   "required": [

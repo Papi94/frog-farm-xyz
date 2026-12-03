@@ -40,7 +40,8 @@ The ingest response schemas list the codes. `backend/internal/report` returns th
 | `bad-signature` | The signature has `v` other than 27 or 28, a high or out-of-range `s` or `r`, or does not recover. |
 | `signer-mismatch` | The signature recovers to an address other than the operator (authorization) or the reporter (report). A wrong chain, vault, grant, kind, or field always ends here. |
 | `payload-hash-mismatch` | `keccak256(payload)` differs from `payloadHash`. |
-| `payload-invalid`, `payload-too-large` | The payload breaks the byte rules or the kind's schema, or exceeds 8192 bytes. |
+| `payload-invalid` | The report payload breaks the byte rules or the kind's schema. |
+| `payload-too-large` | A request body on either ingest endpoint exceeds 16384 bytes and is rejected before it is decoded, or a report payload exceeds 8192 bytes. It is the only payload code an authorization response can carry. |
 | `reporter-not-authorized` | The stored highest-nonce authorization is a revocation or names another reporter, or none is stored. |
 | `authorization-expired` | The report's `issuedAt` is after the authorization's `expiresAt`, or a new non-revocation authorization has already expired. |
 | `stale-nonce` | An authorization's nonce is not above the stored highest nonce. |

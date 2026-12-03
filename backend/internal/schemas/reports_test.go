@@ -1,10 +1,12 @@
 package schemas
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
@@ -217,5 +219,36 @@ func TestReportRecordSchema(t *testing.T) {
 		if schemaValid(s, record(r, auth, map[string]any{"senderAddress": "100.64.0.7"})) == nil {
 			t.Errorf("%s: record with a sender address passed the schema", vec.Name)
 		}
+	}
+}
+
+// TestOversizedIngestResponses checks that the code the Go reader and decoders return for an ingest body over
+// MaxRequestBytes is a code the matching response schema allows, for both ingest endpoints.
+func TestOversizedIngestResponses(t *testing.T) {
+	big := []byte(`{"schemaVersion":"1","pad":"` + strings.Repeat("a", report.MaxRequestBytes) + `"}`)
+	for _, tc := range []struct {
+		name   string
+		schema string
+		decode func([]byte) error
+	}{
+		{"authorization", "reports/envelopes/authorization-response.v1.schema.json",
+			func(b []byte) error { _, err := report.DecodeAuthorizationRequest(b); return err }},
+		{"report", "reports/envelopes/report-response.v1.schema.json",
+			func(b []byte) error { _, err := report.DecodeReportRequest(b); return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := compile(t, tc.schema)
+			_, readErr := report.ReadBody(bytes.NewReader(big))
+			for _, err := range []error{readErr, tc.decode(big)} {
+				code := report.CodeOf(err)
+				if code != report.CodePayloadTooLarge {
+					t.Fatalf("oversized body: code %q, want %q", code, report.CodePayloadTooLarge)
+				}
+				resp := []byte(`{"schemaVersion":"1","status":"rejected","code":"` + code + `"}`)
+				if err := schemaValid(s, resp); err != nil {
+					t.Errorf("response for an oversized body fails the schema: %v", err)
+				}
+			}
+		})
 	}
 }
