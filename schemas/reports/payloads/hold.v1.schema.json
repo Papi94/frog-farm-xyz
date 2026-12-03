@@ -96,11 +96,14 @@
       "pattern": "^[ ,;()]*([A-Za-z0-9_'#%+=<>-]{1,24}[ ,;()]+)*[A-Za-z0-9_'#%+=<>-]{0,24}$"
     },
     "model": {
-      "description": "Starts with a letter. Dots only before digits, so it cannot hold a hostname or an IP address.",
+      "description": "Provider model identifier, such as jev-1.15.0-rc1 or typesafe/jev-1.14: lowercase letters, digits, '.', '-', '_', and '/', at most 64 bytes. '/' separates segments; each segment starts with a letter or digit and contains at least one letter. A '.' must be followed by a digit. It has no ':', '@', or whitespace, so it cannot hold a URL, host:port, or credentials, and the '.' and letter rules keep out dotted hostnames and IP addresses.",
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^[a-z][a-z0-9-]*(\\.[0-9]+){0,3}$"
+      "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*(/[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*)*$",
+      "not": {
+        "pattern": "(^|/)[0-9._-]*(/|$)"
+      }
     },
     "strategy": {
       "type": "object",

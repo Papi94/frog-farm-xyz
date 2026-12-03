@@ -252,3 +252,45 @@ func TestOversizedIngestResponses(t *testing.T) {
 		})
 	}
 }
+
+// TestReportModelPattern checks the provider model identifier in the decision and hold payload schemas: realistic
+// model IDs, including pre-release and namespaced ones, pass, while anything that could carry a URL, host:port,
+// dotted hostname, IP address, or credential fails.
+func TestReportModelPattern(t *testing.T) {
+	good := []string{
+		"jev-1.15.0-rc1", "typesafe/jev-1.14", "jev-1.14.0", "mock", "mock-1", "qwen2.5-7b", "llama_3.1-8b",
+		"01-ai/yi-1.5-34b", "jev-1.0.0-rc.1", "a", strings.Repeat("a", 64),
+	}
+	bad := []string{
+		"https://x", "a@b", "host:8545", strings.Repeat("a", 65), "",
+		"rpc.example.com", "10.0.0.1", "typesafe/10.0.0.1", "x/evil.com", "jev-1.14.", "Jev-1.14", "-jev", "_jev",
+		"/etc/jev", "typesafe//jev", "typesafe/", "jev 1.14", "jev\t1", "jev..1", "user:pass@host",
+	}
+	for _, kind := range []string{"decision", "hold"} {
+		s := compile(t, "reports/payloads/"+kind+".v1.schema.json")
+		valid := fixtures(t, "reports/"+kind+".v1/valid")
+		base := valid[map[string]string{"decision": "swap-simulated.json", "hold": "provider-hold.json"}[kind]]
+		with := func(model string) []byte {
+			var m map[string]any
+			if err := json.Unmarshal(base, &m); err != nil {
+				t.Fatal(err)
+			}
+			m["provider"].(map[string]any)["model"] = model
+			b, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		for _, model := range good {
+			if err := schemaValid(s, with(model)); err != nil {
+				t.Errorf("%s: model %q rejected: %v", kind, model, err)
+			}
+		}
+		for _, model := range bad {
+			if schemaValid(s, with(model)) == nil {
+				t.Errorf("%s: model %q accepted", kind, model)
+			}
+		}
+	}
+}
