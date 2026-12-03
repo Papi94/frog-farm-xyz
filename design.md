@@ -63,7 +63,7 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 ### Components
 
 - **Backend orchestrator (private).** It runs on a host with no inbound ports. It makes only outbound connections: to its RPC, its decision provider, and the indexer ingest endpoints.
-- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, balances and grant state. It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI.
+- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, and grant state. It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI. Token balances are deliberately deferred in the first indexer: it does not index or serve them, and the browser reads each vault's token balances directly from the chain through its own RPC.
 - **On-chain facts always come from the chain.** A report can point to a transaction hash, but the indexer and the UI show executions, balances, and grant state only from chain data.
 
 ### Keeping the backend's address private
@@ -129,7 +129,7 @@ Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vault
 | --- | --- |
 | `contracts/` | Vault, permissions, typed on-chain adapters, and contract tests |
 | `backend/` | Go orchestrator, provider integration, simulations, execution audit, and signed reports |
-| `indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI |
+| `backend/cmd/indexer/`, `backend/internal/indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI. It shares the backend module to import `internal/report` and the vault bindings |
 | `apps/web/` | Vault setup, Farmhand assignment, permissions, and activity |
 | `schemas/` | Versioned Farmhand parameter, provider decision, and signed report schemas, with report test vectors |
 | `deploy/` | Chain configuration, deployment tooling, and deployment records |

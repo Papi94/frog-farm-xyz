@@ -1,0 +1,470 @@
+package store
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/core/types"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
+)
+
+// RawLog is a chain log as the follower fetched it, stored verbatim with its block time. Replaying the store decodes
+// the same logs again, so live indexing and a restart share one code path.
+type RawLog struct {
+	Address   common.Address `json:"address"`
+	Topics    []common.Hash  `json:"topics"`
+	Data      hexutil.Bytes  `json:"data"`
+	Block     uint64         `json:"block"`
+	BlockHash common.Hash    `json:"blockHash"`
+	BlockTime uint64         `json:"blockTime"`
+	TxHash    common.Hash    `json:"txHash"`
+	TxIndex   uint           `json:"txIndex"`
+	Index     uint           `json:"logIndex"`
+}
+
+// Cursor is the last block the follower has fully processed, with its hash for reorg detection.
+type Cursor struct {
+	Block uint64      `json:"block"`
+	Hash  common.Hash `json:"hash"`
+}
+
+// ChainBatch is the result of processing blocks From to To inclusive. Logs are in chain order.
+type ChainBatch struct {
+	From   uint64      `json:"from"`
+	To     uint64      `json:"to"`
+	ToHash common.Hash `json:"toHash"`
+	Logs   []RawLog    `json:"logs,omitempty"`
+}
+
+// Vault is an indexed vault created by the configured factory.
+type Vault struct {
+	Address      common.Address `json:"address"`
+	Owner        common.Address `json:"owner"`
+	Creator      common.Address `json:"creator"`
+	CreatedBlock uint64         `json:"createdBlock"`
+	CreatedAt    uint64         `json:"createdAt"`
+	CreatedTx    common.Hash    `json:"createdTx"`
+}
+
+// Token is a vault's latest TokenSet for one token.
+type Token struct {
+	Token               common.Address `json:"token"`
+	Allowed             bool           `json:"allowed"`
+	OracleCheckDisabled bool           `json:"oracleCheckDisabled"`
+	Feed                common.Address `json:"feed"`
+	MaxSpreadBps        uint16         `json:"maxSpreadBps"`
+	MaxStaleness        uint32         `json:"maxStaleness"`
+	UpdatedBlock        uint64         `json:"updatedBlock"`
+	UpdatedAt           uint64         `json:"updatedAt"`
+}
+
+// Grant is an indexed grant. Spent is the sum of its Executed amountIn, which is what the vault charges.
+type Grant struct {
+	GrantID                string         `json:"grantId"`
+	Operator               common.Address `json:"operator"`
+	Adapter                common.Address `json:"adapter"`
+	TokenIn                common.Address `json:"tokenIn"`
+	TokenOut               common.Address `json:"tokenOut"`
+	MaxAmountPerTrade      string         `json:"maxAmountPerTrade"`
+	TotalBudget            string         `json:"totalBudget"`
+	Spent                  string         `json:"spent"`
+	Expiry                 uint64         `json:"expiry"`
+	RouteHashes            []common.Hash  `json:"routeHashes"`
+	MaxExecutionsPerWindow uint32         `json:"maxExecutionsPerWindow"`
+	WindowSeconds          uint32         `json:"windowSeconds"`
+	Executions             uint64         `json:"executions"`
+	CreatedBlock           uint64         `json:"createdBlock"`
+	CreatedAt              uint64         `json:"createdAt"`
+	CreatedTx              common.Hash    `json:"createdTx"`
+	Revoked                bool           `json:"revoked"`
+	RevokedBlock           uint64         `json:"revokedBlock,omitempty"`
+	RevokedAt              uint64         `json:"revokedAt,omitempty"`
+	RevokedTx              *common.Hash   `json:"revokedTx,omitempty"`
+}
+
+// Execution is an Executed event.
+type Execution struct {
+	GrantID      string         `json:"grantId"`
+	Operator     common.Address `json:"operator"`
+	TokenIn      common.Address `json:"tokenIn"`
+	TokenOut     common.Address `json:"tokenOut"`
+	AmountIn     string         `json:"amountIn"`
+	AmountOut    string         `json:"amountOut"`
+	MinAmountOut string         `json:"minAmountOut"`
+	RouteHash    common.Hash    `json:"routeHash"`
+	Block        uint64         `json:"block"`
+	BlockTime    uint64         `json:"blockTime"`
+	TxHash       common.Hash    `json:"txHash"`
+	LogIndex     uint           `json:"logIndex"`
+}
+
+// OwnerCall is an OwnerCallExecuted event.
+type OwnerCall struct {
+	Target    common.Address `json:"target"`
+	Value     string         `json:"value"`
+	Selector  string         `json:"selector"`
+	Block     uint64         `json:"block"`
+	BlockTime uint64         `json:"blockTime"`
+	TxHash    common.Hash    `json:"txHash"`
+	LogIndex  uint           `json:"logIndex"`
+}
+
+// SignedAuthorization is a ReporterAuthorization message with the operator's signature, both exactly as received.
+// It has the shape of authorization-request.v1 without the envelope members.
+type SignedAuthorization struct {
+	Authorization report.AuthorizationMessage `json:"authorization"`
+	Signature     string                      `json:"signature"`
+}
+
+// AuthorizationRecord is an accepted authorization or revocation.
+type AuthorizationRecord struct {
+	ChainID       uint64                      `json:"chainId"`
+	Authorization report.AuthorizationMessage `json:"authorization"`
+	Signature     string                      `json:"signature"`
+	ReceivedAt    int64                       `json:"receivedAt"`
+}
+
+// ReportRecord is an accepted report in the report-record.v1 shape: the signed message and signature, the exact
+// payload bytes as base64, and the authorization that covered it. It never holds the sender's network address.
+type ReportRecord struct {
+	SchemaVersion string               `json:"schemaVersion"`
+	ChainID       uint64               `json:"chainId"`
+	Report        report.ReportMessage `json:"report"`
+	Signature     string               `json:"signature"`
+	PayloadBase64 string               `json:"payloadBase64"`
+	Authorization SignedAuthorization  `json:"authorization"`
+	ReceivedAt    int64                `json:"receivedAt"`
+}
+
+// StreamKey identifies a report stream: the chain is fixed per store, so vault, grant, and operator.
+type StreamKey struct {
+	Vault    common.Address
+	GrantID  string
+	Operator common.Address
+}
+
+// Authorization is a stored authorization with its parsed message.
+type Authorization struct {
+	Record AuthorizationRecord
+	Parsed report.Authorization
+}
+
+// Report is a stored report with its parsed message. TxHash is set for execution-context reports.
+type Report struct {
+	Record ReportRecord
+	Parsed report.Report
+	TxHash common.Hash
+}
+
+type grantState struct {
+	Grant
+	spent *big.Int
+}
+
+type vaultState struct {
+	Vault
+	tokens     map[common.Address]*Token
+	tokenOrder []common.Address
+	grants     map[string]*grantState
+	grantOrder []string
+	executions []Execution
+	ownerCalls []OwnerCall
+}
+
+type stream struct {
+	current *Authorization
+	history []*Authorization
+	reports []*Report
+	bySeq   map[uint64]*Report
+	// contexts maps a transaction hash to the sequences of execution-context reports that name it.
+	contexts map[common.Hash][]uint64
+}
+
+type grantRef struct {
+	vault   common.Address
+	grantID string
+}
+
+type state struct {
+	factory    common.Address
+	cursor     *Cursor
+	vaults     map[common.Address]*vaultState
+	vaultOrder []common.Address
+	streams    map[StreamKey]*stream
+	// grantStreams lists the stream keys of each grant in creation order.
+	grantStreams map[grantRef][]StreamKey
+}
+
+func newState(factory common.Address) *state {
+	return &state{
+		factory:      factory,
+		vaults:       map[common.Address]*vaultState{},
+		streams:      map[StreamKey]*stream{},
+		grantStreams: map[grantRef][]StreamKey{},
+	}
+}
+
+func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
+	// Register vaults first: a vault's constructor logs precede the factory's VaultCreated in the same transaction.
+	for _, l := range b.Logs {
+		if l.Address == st.factory && len(l.Topics) > 0 && l.Topics[0] == VaultCreatedTopic {
+			if err := st.addVault(l); err != nil {
+				logger.Warn("skipping malformed VaultCreated log", "block", l.Block, "logIndex", l.Index)
+			}
+		}
+	}
+	for _, l := range b.Logs {
+		if l.Address == st.factory {
+			continue
+		}
+		v := st.vaults[l.Address]
+		if v == nil || l.Block < v.CreatedBlock || len(l.Topics) == 0 {
+			continue
+		}
+		name, ok := vaultEventByID[l.Topics[0]]
+		if !ok {
+			continue
+		}
+		if err := st.applyVaultLog(v, name, l); err != nil {
+			logger.Warn("skipping malformed vault log", "event", name, "block", l.Block, "logIndex", l.Index)
+		}
+	}
+	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
+}
+
+func (st *state) addVault(l RawLog) error {
+	if len(l.Topics) != 3 {
+		return errLayout
+	}
+	owner, err := topicAddress(l.Topics[1])
+	if err != nil {
+		return err
+	}
+	addr, err := topicAddress(l.Topics[2])
+	if err != nil {
+		return err
+	}
+	if _, ok := st.vaults[addr]; ok || addr == (common.Address{}) {
+		return nil
+	}
+	st.vaults[addr] = &vaultState{
+		Vault: Vault{
+			Address: addr, Owner: owner, Creator: owner,
+			CreatedBlock: l.Block, CreatedAt: l.BlockTime, CreatedTx: l.TxHash,
+		},
+		tokens: map[common.Address]*Token{},
+		grants: map[string]*grantState{},
+	}
+	st.vaultOrder = append(st.vaultOrder, addr)
+	return nil
+}
+
+func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
+	switch name {
+	case evOwnershipTransferred:
+		if len(l.Topics) != 3 {
+			return errLayout
+		}
+		owner, err := topicAddress(l.Topics[2])
+		if err != nil {
+			return err
+		}
+		v.Owner = owner
+	case evTokenSet:
+		vals, err := unpack(name, l, 2)
+		if err != nil || len(vals) != 5 {
+			return errLayout
+		}
+		token, err := topicAddress(l.Topics[1])
+		if err != nil {
+			return err
+		}
+		allowed, err1 := asBool(vals[0])
+		disabled, err2 := asBool(vals[1])
+		feed, err3 := asAddress(vals[2])
+		spread, ok4 := vals[3].(uint16)
+		stale, ok5 := vals[4].(uint32)
+		if err1 != nil || err2 != nil || err3 != nil || !ok4 || !ok5 {
+			return errLayout
+		}
+		t := v.tokens[token]
+		if t == nil {
+			t = &Token{Token: token}
+			v.tokens[token] = t
+			v.tokenOrder = append(v.tokenOrder, token)
+		}
+		t.Allowed, t.OracleCheckDisabled, t.Feed, t.MaxSpreadBps, t.MaxStaleness = allowed, disabled, feed, spread, stale
+		t.UpdatedBlock, t.UpdatedAt = l.Block, l.BlockTime
+	case evGrantCreated:
+		vals, err := unpack(name, l, 4)
+		if err != nil || len(vals) != 6 {
+			return errLayout
+		}
+		id := new(big.Int).SetBytes(l.Topics[1][:]).String()
+		operator, err1 := topicAddress(l.Topics[2])
+		adapter, err2 := topicAddress(l.Topics[3])
+		tokenIn, err3 := asAddress(vals[0])
+		tokenOut, err4 := asAddress(vals[1])
+		maxPer, err5 := asBig(vals[2])
+		budget, err6 := asBig(vals[3])
+		expiry, ok7 := vals[4].(uint64)
+		routes, ok8 := vals[5].([][32]byte)
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil || !ok7 || !ok8 {
+			return errLayout
+		}
+		if _, exists := v.grants[id]; exists {
+			return nil
+		}
+		g := &grantState{spent: new(big.Int)}
+		g.GrantID, g.Operator, g.Adapter, g.TokenIn, g.TokenOut = id, operator, adapter, tokenIn, tokenOut
+		g.MaxAmountPerTrade, g.TotalBudget, g.Expiry = maxPer.String(), budget.String(), expiry
+		g.RouteHashes = make([]common.Hash, len(routes))
+		for i, r := range routes {
+			g.RouteHashes[i] = common.Hash(r)
+		}
+		g.CreatedBlock, g.CreatedAt, g.CreatedTx = l.Block, l.BlockTime, l.TxHash
+		v.grants[id] = g
+		v.grantOrder = append(v.grantOrder, id)
+	case evGrantRateLimitSet:
+		vals, err := unpack(name, l, 2)
+		if err != nil || len(vals) != 2 {
+			return errLayout
+		}
+		maxExec, ok1 := vals[0].(uint32)
+		window, ok2 := vals[1].(uint32)
+		if !ok1 || !ok2 {
+			return errLayout
+		}
+		if g := v.grants[new(big.Int).SetBytes(l.Topics[1][:]).String()]; g != nil {
+			g.MaxExecutionsPerWindow, g.WindowSeconds = maxExec, window
+		}
+	case evGrantRevoked:
+		if len(l.Topics) != 2 || len(l.Data) != 0 {
+			return errLayout
+		}
+		if g := v.grants[new(big.Int).SetBytes(l.Topics[1][:]).String()]; g != nil && !g.Revoked {
+			tx := l.TxHash
+			g.Revoked, g.RevokedBlock, g.RevokedAt, g.RevokedTx = true, l.Block, l.BlockTime, &tx
+		}
+	case evExecuted:
+		evs, err := vault.ParseExecuted(v.Address, []*types.Log{{
+			Address: l.Address, Topics: l.Topics, Data: l.Data,
+		}})
+		if err != nil || len(evs) != 1 {
+			return errLayout
+		}
+		e := evs[0]
+		ex := Execution{
+			GrantID: e.GrantID.String(), Operator: e.Operator, TokenIn: e.TokenIn, TokenOut: e.TokenOut,
+			AmountIn: e.AmountIn.String(), AmountOut: e.AmountOut.String(), MinAmountOut: e.MinAmountOut.String(),
+			RouteHash: e.RouteHash, Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash, LogIndex: l.Index,
+		}
+		v.executions = append(v.executions, ex)
+		if g := v.grants[ex.GrantID]; g != nil {
+			g.Executions++
+			g.spent.Add(g.spent, e.AmountIn)
+		}
+	case evOwnerCallExecuted:
+		vals, err := unpack(name, l, 2)
+		if err != nil || len(vals) != 2 {
+			return errLayout
+		}
+		target, err1 := topicAddress(l.Topics[1])
+		value, err2 := asBig(vals[0])
+		sel, ok3 := vals[1].([4]byte)
+		if err1 != nil || err2 != nil || !ok3 {
+			return errLayout
+		}
+		v.ownerCalls = append(v.ownerCalls, OwnerCall{
+			Target: target, Value: value.String(), Selector: hexutil.Encode(sel[:]),
+			Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash, LogIndex: l.Index,
+		})
+	}
+	return nil
+}
+
+func (st *state) stream(k StreamKey, create bool) *stream {
+	s := st.streams[k]
+	if s == nil && create {
+		s = &stream{bySeq: map[uint64]*Report{}, contexts: map[common.Hash][]uint64{}}
+		st.streams[k] = s
+		ref := grantRef{k.Vault, k.GrantID}
+		st.grantStreams[ref] = append(st.grantStreams[ref], k)
+	}
+	return s
+}
+
+// KeyOfAuthorization returns the stream key of a parsed authorization.
+func KeyOfAuthorization(a report.Authorization) StreamKey {
+	return StreamKey{Vault: a.Vault, GrantID: a.GrantID.String(), Operator: a.Operator}
+}
+
+// KeyOfReport returns the stream key of a parsed report.
+func KeyOfReport(r report.Report) StreamKey {
+	return StreamKey{Vault: r.Vault, GrantID: r.GrantID.String(), Operator: r.Operator}
+}
+
+func parseAuthorization(rec AuthorizationRecord) (*Authorization, error) {
+	a, err := rec.Authorization.Parse()
+	if err != nil {
+		return nil, err
+	}
+	return &Authorization{Record: rec, Parsed: a}, nil
+}
+
+func parseReport(rec ReportRecord) (*Report, error) {
+	r, err := rec.Report.Parse()
+	if err != nil {
+		return nil, err
+	}
+	out := &Report{Record: rec, Parsed: r}
+	if r.Kind == report.KindExecutionContext {
+		payload, err := base64.StdEncoding.Strict().DecodeString(rec.PayloadBase64)
+		if err != nil {
+			return nil, err
+		}
+		h, err := ContextTxHash(payload)
+		if err != nil {
+			return nil, err
+		}
+		out.TxHash = h
+	}
+	return out, nil
+}
+
+// ContextTxHash returns the txHash of an execution-context payload that already passed its schema.
+func ContextTxHash(payload []byte) (common.Hash, error) {
+	var p struct {
+		TxHash string `json:"txHash"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return common.Hash{}, err
+	}
+	b, err := hexutil.Decode(p.TxHash)
+	if err != nil || len(b) != common.HashLength {
+		return common.Hash{}, fmt.Errorf("execution-context txHash is not bytes32")
+	}
+	return common.BytesToHash(b), nil
+}
+
+func (st *state) applyAuthorization(a *Authorization) {
+	s := st.stream(KeyOfAuthorization(a.Parsed), true)
+	s.current = a
+	s.history = append(s.history, a)
+}
+
+func (st *state) applyReport(r *Report) {
+	s := st.stream(KeyOfReport(r.Parsed), true)
+	s.reports = append(s.reports, r)
+	s.bySeq[r.Parsed.Sequence] = r
+	if r.Parsed.Kind == report.KindExecutionContext {
+		s.contexts[r.TxHash] = append(s.contexts[r.TxHash], r.Parsed.Sequence)
+	}
+}
