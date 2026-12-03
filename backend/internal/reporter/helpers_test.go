@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -243,6 +244,7 @@ type setup struct {
 	audit              *memAudit
 	now                func() time.Time
 	ingest             ClientOptions
+	logger             *slog.Logger // optional
 }
 
 func newSetup(t *testing.T) *setup {
@@ -272,7 +274,7 @@ func (s *setup) start(t *testing.T, ingestURL string) (*Reporter, error) {
 	return New(Options{
 		ChainID: chainID, Vault: vaultAddr, Operator: crypto.PubkeyToAddress(s.operator.PublicKey), Key: s.reporter,
 		Authorizations: s.auths, Pairing: pairing, Sequences: seqs, Ingest: client, Redactor: s.red, Audit: s.audit,
-		Now: s.now,
+		Now: s.now, Logger: s.logger,
 	})
 }
 

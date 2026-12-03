@@ -7,8 +7,10 @@
 // and a few retries of the same bytes. A signed report the indexer has not answered after those retries is dropped
 // and audited; its sequence is never reused, so verifiers see the gap. Before the first report for a grant it submits the operator-signed
 // authorization. It also delivers every revocation in the authorization file, at startup and then before each queued
-// tick until the indexer answers, so a revocation reaches the indexer even when its own submission failed. Failures
-// are written to the audit log as fixed codes and never reach the trade path.
+// tick until the indexer answers, so a revocation reaches the indexer even when its own submission failed. A
+// rejected revocation is final: it is logged at error level and audited as leaving the old reporter authorized, at
+// every startup while it stays in the file, and the owner must sign a new one. Failures are written to the audit log
+// as fixed codes and never reach the trade path.
 package reporter
 
 import (
@@ -46,6 +48,23 @@ const (
 	DropQueueFull            = "queue-full"
 	DropShutdown             = "shutdown"
 )
+
+// Effect and action codes for an outcome the owner must act on.
+const (
+	// EffectReporterStillAuthorized: the indexer rejected a revocation, so it keeps its current authorization for
+	// the grant and the reporter that revocation was meant to stop stays authorized there.
+	EffectReporterStillAuthorized = "reporter-still-authorized"
+	// ActionSignNewRevocation: sign a new revocation with a nonce above the indexer's (or a corrected signature) and
+	// restart the farmhand.
+	ActionSignNewRevocation = "sign-new-revocation-and-restart"
+)
+
+// RevocationRejectedMessage is logged at error level when the indexer rejects a revocation.
+const RevocationRejectedMessage = "reporter revocation REJECTED by the indexer: it did not store the revocation and " +
+	"kept its current authorization for this grant, so the old reporter is STILL AUTHORIZED there (unless that " +
+	"authorization is itself a newer revocation). The rejection is final and is not resubmitted. Sign a new " +
+	"revocation with farmhand authorize-reporter --revoke and a --nonce above the indexer's nonce for the grant (or " +
+	"with the correct operator key), then restart the farmhand"
 
 // StatusDropped marks a report that will never be delivered: a signed report the indexer did not answer within the
 // bounded attempts (its sequence is never reused, so it leaves a gap verifiers can see), a report abandoned at
@@ -270,8 +289,15 @@ func (r *Reporter) safely(f func()) {
 }
 
 // deliverRevocations submits each revocation the indexer has not answered yet. An accepted or duplicate answer, or a
-// rejection, is final for those bytes: a stale-nonce rejection means the indexer already holds a newer authorization.
-// A failed request is retried before the next tick.
+// rejection, is final for those bytes, and a failed request is retried before the next tick.
+//
+// A rejection means the revocation is not in effect: for stale-nonce, the indexer holds an authorization with a nonce
+// at or above this one, which still names the old reporter unless it is a newer revocation. Resending the same bytes
+// cannot change that answer, so it is not retried during this run. It is logged at error level and audited with
+// EffectReporterStillAuthorized and ActionSignNewRevocation, and because the file is read at startup, every restart
+// submits it again and repeats the error and the audit record until the owner replaces it. The farmhand keeps
+// trading: its own reports for the grant already stopped, since the file revokes it, and stopping the farmhand would
+// not change what the indexer holds.
 func (r *Reporter) deliverRevocations(t tick) {
 	if len(r.revocations) == 0 || r.ctx.Err() != nil {
 		return
@@ -296,17 +322,27 @@ func (r *Reporter) deliverRevocations(t tick) {
 		}
 		out := r.o.Ingest.PostAuthorization(r.ctx, body)
 		outcome.Status, outcome.Code, outcome.Attempts, outcome.Problem = out.Status, out.Code, out.Attempts, out.Problem
-		if out.Status != StatusAccepted || out.Attempts > 1 {
-			r.record(t, outcome)
-		}
 		switch out.Status {
 		case StatusAccepted:
+			if out.Attempts > 1 {
+				r.record(t, outcome)
+			}
 			r.o.Logger.Info("reporter revocation acknowledged", "grant", gk, "nonce", a.Authorization.Nonce, "code", out.Code)
 			delete(r.revocations, gk)
 		case StatusRejected:
+			r.recordRevocationRejected(t, outcome)
 			delete(r.revocations, gk)
+		default:
+			// No answer (timeout, unreachable, 5xx, retry): submitted again before the next tick.
+			r.record(t, outcome)
 		}
 	}
+}
+
+// recordRevocationRejected audits a rejected revocation and logs it at error level.
+func (r *Reporter) recordRevocationRejected(t tick, o audit.ReportOutcome) {
+	o.Effect, o.Action = EffectReporterStillAuthorized, ActionSignNewRevocation
+	r.record(t, o)
 }
 
 func (r *Reporter) process(t tick) {
@@ -480,13 +516,17 @@ func (r *Reporter) record(t tick, o audit.ReportOutcome) {
 	}{
 		{"grant", o.GrantID, o.GrantID != ""}, {"sequence", o.Sequence, o.Sequence != 0}, {"nonce", o.Nonce, o.Nonce != 0},
 		{"code", o.Code, o.Code != ""}, {"attempts", o.Attempts, o.Attempts != 0}, {"problem", o.Problem, o.Problem != ""},
-		{"dropped", o.Dropped, o.Dropped != 0},
+		{"dropped", o.Dropped, o.Dropped != 0}, {"effect", o.Effect, o.Effect != ""}, {"action", o.Action, o.Action != ""},
 	} {
 		if kv.ok {
 			attrs = append(attrs, kv.k, kv.v)
 		}
 	}
-	r.o.Logger.Warn("report ingest", attrs...)
+	if o.Effect == EffectReporterStillAuthorized {
+		r.o.Logger.Error(RevocationRejectedMessage, attrs...)
+	} else {
+		r.o.Logger.Warn("report ingest", attrs...)
+	}
 	if r.o.Audit == nil {
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -685,6 +686,89 @@ func TestRevocationsAreDeliveredAndRetried(t *testing.T) {
 	got, rejects, _ := idx.snapshot()
 	if len(got) != 2 || len(rejects) == 0 || rejects[len(rejects)-1] != "stale-nonce" {
 		t.Fatalf("after revocation: reports %d, rejects %v", len(got), rejects)
+	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the reporter's worker and the test to share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *syncBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// A revocation the indexer rejects is not in effect: with stale-nonce, the indexer keeps the newer authorization,
+// which still names the old reporter. The rejection is final for those bytes, so the farmhand does not resend them
+// before each tick, but it logs at error level and audits that the old reporter is still authorized, at every startup
+// while the revocation stays in the file. A new revocation with a higher nonce then takes effect.
+func TestRejectedRevocationIsReportedAsNotInEffect(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	repAddr := crypto.PubkeyToAddress(s.reporter.PublicKey)
+	// The indexer holds nonce 5 for the reporter on grant 1, for example from an earlier file.
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, repAddr, 5, uint64(now.Add(time.Hour).Unix()))}
+	r := s.mustStart(t, idx.srv.URL)
+	r.Enqueue(holdRecord(t))
+	closeReporter(t, r)
+
+	// The owner's file revokes grant 1 with a stale nonce, 2.
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, [20]byte{}, 2, 0)}
+	for run := 1; run <= 2; run++ {
+		var logs syncBuffer
+		s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+		s.audit = &memAudit{}
+		_, _, postsBefore := idx.snapshot()
+		r = s.mustStart(t, idx.srv.URL)
+		for range 3 {
+			r.Enqueue(holdRecord(t))
+		}
+		closeReporter(t, r)
+		_, _, posts := idx.snapshot()
+		if posts-postsBefore != 1 {
+			t.Fatalf("run %d: a rejected revocation was posted %d times", run, posts-postsBefore)
+		}
+		outs := s.audit.outcomes()
+		if len(outs) != 1 || outs[0].Kind != "revocation" || outs[0].Status != StatusRejected || outs[0].Code != "stale-nonce" ||
+			outs[0].Nonce != 2 || outs[0].Effect != EffectReporterStillAuthorized || outs[0].Action != ActionSignNewRevocation {
+			t.Fatalf("run %d: outcomes %+v", run, outs)
+		}
+		l := logs.String()
+		for _, want := range []string{"level=ERROR", "REJECTED", "STILL AUTHORIZED", "--nonce", "restart",
+			"effect=" + EffectReporterStillAuthorized, "code=stale-nonce", "grant=1"} {
+			if !strings.Contains(l, want) {
+				t.Fatalf("run %d: log lacks %q:\n%s", run, want, l)
+			}
+		}
+		if strings.Contains(l, strings.TrimPrefix(idx.srv.URL, "http://")) {
+			t.Fatal("log carries the indexer address")
+		}
+		idx.mu.Lock()
+		stored := idx.auths["1"].Authorization
+		idx.mu.Unlock()
+		if stored.IsRevocation() || stored.Reporter != repAddr || stored.Nonce != 5 {
+			t.Fatalf("run %d: indexer holds %+v", run, stored)
+		}
+	}
+
+	// A revocation above the indexer's nonce is accepted, with no error and no effect.
+	var logs syncBuffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	s.audit = &memAudit{}
+	s.auths = []SignedAuthorization{signAuth(t, s.operator, 1, [20]byte{}, 6, 0)}
+	r = s.mustStart(t, idx.srv.URL)
+	closeReporter(t, r)
+	if outs := s.audit.outcomes(); len(outs) != 0 || strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("accepted revocation: outcomes %+v, logs %s", outs, logs.String())
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if a := idx.auths["1"].Authorization; !a.IsRevocation() || a.Nonce != 6 {
+		t.Fatalf("indexer holds %+v", a)
 	}
 }
 

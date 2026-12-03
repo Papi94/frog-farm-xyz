@@ -84,6 +84,12 @@ type ReportOutcome struct {
 	// Problem is a fixed transport category such as timeout or unreachable.
 	Problem string `json:"problem,omitempty"`
 	Dropped int64  `json:"dropped,omitempty"`
+	// Effect is a fixed code for what the outcome leaves in place at the indexer, set when the owner must act. A
+	// rejected revocation sets reporter-still-authorized: the indexer did not store it and keeps its current
+	// authorization for the grant.
+	Effect string `json:"effect,omitempty"`
+	// Action is a fixed code for what the owner must do about Effect, such as sign-new-revocation-and-restart.
+	Action string `json:"action,omitempty"`
 }
 
 // Log is an append-only JSONL writer. It is safe for concurrent use: the farmhand's tick loop and the reporter's
