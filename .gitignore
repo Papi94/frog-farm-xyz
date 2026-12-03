@@ -6,6 +6,7 @@
 .envrc
 .envrc.local
 .netrc
+.npmrc
 .npmrc.local
 .pypirc
 .git-credentials
@@ -28,3 +29,25 @@ contracts/broadcast/
 
 # Local anvil deployment records
 deploy/records/31337/
+
+# Key material and wallet files
+keystore/
+keystores/
+**/UTC--*
+*.hex
+id_rsa*
+id_ed25519*
+*.secret
+
+# Local agent tooling
+.claude/
+
+# Other build and debug outputs
+coverage.out
+*.test
+__debug_bin*
+backend/bin/
+lcov.info
+contracts/report/
+.vercel/
+.turbo/
