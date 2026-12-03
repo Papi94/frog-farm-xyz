@@ -4,9 +4,14 @@ import { useCallback, useState } from "react";
 import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import { features } from "@/config/features";
+import type { PageRequest } from "@/lib/reports/indexer";
+import { executionMatches } from "@/lib/reports/presentation";
+import type { ReportRow } from "@/lib/reports/stream";
+import { useReports } from "@/lib/reports/useReports";
 import { describeActivity } from "@/lib/activityText";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { tokenMeta } from "@/lib/tokens";
+import { FarmhandReports, ReportEntry, ReportProofDialog } from "./FarmhandReports";
 import { Icon } from "./icons";
 import { EmptyState, explorerUrl, Kv, Modal, Status } from "./ui";
 
@@ -16,23 +21,33 @@ function argText(value: unknown): string {
 }
 
 /** Vault events as journal rows; each opens an inspector with the exact event arguments. */
-export function ActivityList({ items, state, config, demo }: { items: ActivityItem[]; state?: VaultState; config: ChainConfig; demo: boolean }) {
+export function ActivityList({ items, chainItems, state, config, demo, permit }: {
+  items: ActivityItem[]; chainItems: ActivityItem[]; state: VaultState; config: ChainConfig; demo: boolean; permit?: bigint;
+}) {
   const [open, setOpen] = useState<ActivityItem | null>(null);
+  const [proof, setProof] = useState<ReportRow | null>(null);
+  const [selection, setSelection] = useState<{ vault: Address; grant: bigint; page?: PageRequest }>();
+  const selected = selection?.vault === state.address ? selection : undefined;
+  const grant = permit ?? selected?.grant ?? (demo ? 1n : state.grants.find((item) => !item.revoked)?.id ?? state.grants[0]?.id);
+  const page = selected?.grant === grant ? selected?.page : undefined;
+  const reports = useReports(config, state, chainItems, demo, grant, page);
+  const reportRows = reports.isError ? [] : reports.data?.rows ?? [];
+  const executionNotes = reportRows.map((row) => ({ row, event: items.find((event) => executionMatches(row, event)) }));
   const close = useCallback(() => setOpen(null), []);
+  const closeProof = useCallback(() => setProof(null), []);
   const meta = (t: Address) => tokenMeta(state, t, config);
-  if (items.length === 0) {
-    return (
-      <>
-        <EmptyState title="No matching events" description="Try another event type or search." />
-        <FarmhandReportsSlot />
-      </>
-    );
-  }
+  const onPage = (page?: PageRequest) => {
+    if (grant !== undefined) setSelection({ vault: state.address, grant, page });
+  };
   const text = open ? describeActivity(open, meta) : undefined;
   const tx = open?.transactionHash && !demo ? explorerUrl(config, "tx", open.transactionHash) : undefined;
   return (
     <>
-      <section className="vault-ledger" aria-label="On-chain activity">
+      {features.farmhandReports && <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
+        demo={demo} grant={grant} onGrant={permit === undefined && state.grants.length > 1
+          ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
+        changePage={onPage} onProof={setProof} />}
+      {items.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> On-chain events</h2>
           <span>Newest first</span>
@@ -40,6 +55,7 @@ export function ActivityList({ items, state, config, demo }: { items: ActivityIt
         <ol className="vault-ledger-events" role="list">
           {items.map((a, i) => {
             const t = describeActivity(a, meta);
+            const notes = executionNotes.filter(({ event }) => event === a);
             return (
               <li key={`${a.transactionHash}-${a.logIndex}-${i}`}>
                 <button type="button" className="ws-activity-row" onClick={() => setOpen(a)}>
@@ -61,12 +77,15 @@ export function ActivityList({ items, state, config, demo }: { items: ActivityIt
                     <Icon name="chevron" />
                   </span>
                 </button>
+                {notes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
+                  <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)} />
+                </div>)}
               </li>
             );
           })}
         </ol>
-      </section>
-      <FarmhandReportsSlot />
+      </section> : <EmptyState title="No matching events" description="Try another event type or search." />}
+      {proof && <ReportProofDialog row={proof} onClose={closeProof} />}
       {open && text && (
         <Modal
           title={text.title}
@@ -110,17 +129,5 @@ export function ActivityList({ items, state, config, demo }: { items: ActivityIt
         </Modal>
       )}
     </>
-  );
-}
-
-function FarmhandReportsSlot() {
-  if (!features.farmhandReports) return null;
-  return (
-    <section className="vault-ledger farmhand-report-slot" aria-label="Farmhand reports (signed)">
-      <header className="vault-ledger-rail">
-        <h2><Icon name="permit" /> Farmhand reports (signed)</h2>
-      </header>
-      <p>Signed reports are not connected yet.</p>
-    </section>
   );
 }

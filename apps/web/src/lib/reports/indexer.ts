@@ -1,0 +1,107 @@
+import type { Address } from "viem";
+import { rawEnv } from "@/config/env";
+import { isAuthorizationRequest } from "./envelopes";
+import { exact, strictJson } from "./json";
+
+export function indexerUrl(value: string | undefined): URL | undefined {
+  if (!value?.trim()) return;
+  try {
+    const url = new URL(value.trim());
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) return url;
+  } catch {
+    return;
+  }
+}
+
+export const reportsIndexer = indexerUrl(rawEnv.indexerUrl);
+const timeoutMs = 8000;
+export const REPORTS_PAGE_SIZE = 20;
+const maxPageBytes = 256 * 1024;
+const maxAuthorizationBytes = 2048;
+const maxOffset = 1 << 30;
+
+export type Missing = "unknown-vault" | "unknown-grant" | "no-authorization";
+type ResponseBody = { body: unknown } | { missing: Missing };
+
+async function read(base: URL, path: string, cap: number, signal: AbortSignal): Promise<ResponseBody> {
+  const url = new URL(base);
+  const [pathname, search] = path.split("?");
+  url.pathname = `${base.pathname.replace(/\/$/, "")}${pathname}`;
+  url.search = search ?? "";
+  const response = await fetch(url, {
+    method: "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+    credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+    headers: { Accept: "application/json" },
+  });
+  const maxBytes = response.status === 404 ? Math.min(512, cap) : cap;
+  if ((!response.ok && response.status !== 404) || Number(response.headers.get("content-length")) > maxBytes ||
+    !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body) {
+    await response.body?.cancel();
+    throw new Error("The indexer did not return a bounded JSON response.");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  let consumed = 0;
+  let source = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      consumed += value.byteLength;
+      if (consumed > maxBytes) throw new Error("The indexer response exceeded the size limit.");
+      source += decoder.decode(value, { stream: true });
+    }
+    const body = strictJson(source + decoder.decode());
+    if (response.ok) return { body };
+    if (exact(body, ["error"]) && (body.error === "unknown-vault" || body.error === "unknown-grant" || body.error === "no-authorization")) {
+      return { missing: body.error };
+    }
+    throw new Error("The indexer returned an unrecognized response.");
+  } finally {
+    await reader.cancel();
+  }
+}
+
+function integer(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= maxOffset;
+}
+
+export type PageRequest = { offset: number; limit?: number };
+export type ReportsPage = { items: unknown[]; total: number; nextOffset: number | null };
+function parsePage(value: unknown, offset: number, limit: number): ReportsPage {
+  if (!exact(value, ["items", "total", "nextOffset"]) || !integer(value.total) ||
+    !Array.isArray(value.items) || value.items.length !== Math.max(0, Math.min(limit, value.total - offset))) {
+    throw new Error("The indexer returned an invalid report page.");
+  }
+  const end = offset + value.items.length;
+  const nextOffset = end < value.total ? end : null;
+  if (value.nextOffset !== nextOffset) throw new Error("The indexer returned an invalid page offset.");
+  return { items: value.items, total: value.total, nextOffset };
+}
+
+export function reportClient(base: URL, vault: Address, grantId: bigint) {
+  const path = `/v1/vaults/${vault}/grants/${grantId}`;
+  async function page(signal: AbortSignal, offset = 0, limit = REPORTS_PAGE_SIZE) {
+    if (!integer(offset) || !integer(limit) || limit < 1 || limit > REPORTS_PAGE_SIZE) throw new Error("Invalid report page request.");
+    const result = await read(base, `${path}/reports?offset=${offset}&limit=${limit}`, maxPageBytes, signal);
+    if ("missing" in result) {
+      if (result.missing === "no-authorization") throw new Error("The report page response was invalid.");
+      return result;
+    }
+    return { page: parsePage(result.body, offset, limit), offset };
+  }
+  async function latest(signal: AbortSignal) {
+    const first = await page(signal, 0, 1);
+    if (!("page" in first)) return first;
+    const offset = Math.max(0, first.page.total - REPORTS_PAGE_SIZE);
+    if (first.page.total <= 1) return first;
+    return page(signal, offset);
+  }
+  async function authorization(signal: AbortSignal) {
+    const result = await read(base, `${path}/authorization`, maxAuthorizationBytes, signal);
+    if ("missing" in result) return result;
+    if (!isAuthorizationRequest(result.body)) throw new Error("The indexer returned a malformed reporter authorization.");
+    return { authorization: result.body };
+  }
+  return { page, latest, authorization };
+}

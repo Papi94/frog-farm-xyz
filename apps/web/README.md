@@ -94,7 +94,7 @@ The generated files are committed so the app builds without a Solidity toolchain
 ## What the app does
 
 - **Farm map.** Select a plot with a pointer or keyboard. The selected-field pane shows its Chainlink USD estimate (or token balances), Farmhand, spend caps, budgets, remaining executions and UTC resets. A field shows the rate-limit scene when every enabled active grant has exhausted its current window. Larger farms show the four most relevant plots with active fields first. Open **+N more fields** or **List** to see every vault.
-- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. The backend decision audit comes later, behind a flag.
+- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. A feature flag adds the separate signed-report ledger.
 - **Permissions.** One owner transaction, `vault.multicall([setAdapter, setTokens, grant])`:
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.
   2. Token whitelist: per token, Chainlink USD feed (pre-filled), max spread (default 100 bps, cap 2,500), and max feed age (default 25 h). Disabling the oracle check sits under **Advanced** and needs an explicit confirmation.
@@ -113,8 +113,11 @@ Model output, API responses, and operator requests never reach this app's signin
 ## Feature flags
 
 - `NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS` (default `false`) is reserved for agent-proposed owner transactions ([design.md](../../design.md#agent-proposed-transactions-feature-flagged)). The slot in [`src/components/AgentProposals.tsx`](src/components/AgentProposals.tsx) renders nothing even when the flag is on.
+- `NEXT_PUBLIC_FEATURE_FARMHAND_REPORTS` (default `false`) shows signed Farmhand reports in Activity. Set `NEXT_PUBLIC_INDEXER_URL` to the public read API base and allow the app’s origin in the indexer CORS configuration. When the URL is blank, the ledger says **Reports not connected**. Demo mode uses the shared signed vectors and shows verified, invalid and stale examples without an indexer.
 - `NEXT_PUBLIC_DEMO_MODE` (default `false`), above.
 - `NEXT_PUBLIC_SHOW_DESIGN_ROUTES` (default `false`) exposes `/style`, `/components` and `/index`.
+
+The browser checks the reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. A report can be withheld by the indexer. Execution notes only appear with a matching on-chain event and do not supply executed amounts.
 
 ## Design system, artwork and font
 

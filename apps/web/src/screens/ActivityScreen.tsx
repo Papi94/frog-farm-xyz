@@ -68,7 +68,7 @@ export function ActivityScreen() {
                 !activity.error && <Skeleton label="Reading vault events" />
               ) : (
                 <>
-                  <ActivityList items={items} state={state} config={scope.config} demo={scope.demo} />
+                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} state={state} config={scope.config} demo={scope.demo} />
                   <p className="ws-audit-footnote">
                     {scope.demo
                       ? "Demo data: every address, block and transaction here is sample data."
