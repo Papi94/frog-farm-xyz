@@ -16,7 +16,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/deploy", title: "Create or add a vault", description: "Factory deployment, or add a factory-verified vault by address.", icon: "plus" },
   { path: "/farm", title: "The farm map", description: "Your fields, their Farmhands, balances and permission health.", icon: "grid" },
   { path: "/vault", title: "Vault detail", description: "Balances, grants with spend and rate limits, Farmhand and activity.", icon: "layers" },
-  { path: "/farmhands", title: "Meet the Farmhands", description: "Blue Chip on Base and Hash on the Hedera testnet demo.", icon: "seed" },
+  { path: "/farmhands", title: "Meet the Farmhands", description: "Blue Chip on Base and Hopper on the Hedera testnet demo.", icon: "seed" },
   { path: "/configure", title: "Working instructions", description: "Schema-driven parameters, kept separate from permissions.", icon: "tools" },
   { path: "/permissions", title: "Set the fences", description: "Adapter, token whitelist, grants with rate limits, exact preview and signing.", icon: "shield" },
   { path: "/revoke", title: "Revoke permissions", description: "Revoke selected grants, including older grants by id.", icon: "lock" },

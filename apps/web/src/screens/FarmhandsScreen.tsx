@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { farmhands } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { Notice, PageHeading, Passport } from "@/components/ui";
@@ -45,7 +46,7 @@ export function FarmhandsScreen() {
         description="Predefined strategies with a familiar face. You choose the parameters; your vault enforces the permissions."
         actions={
           <Link className="btn btn-primary" href={vaultHref("/configure", vault)}>
-            Configure {config.farmhand === "hash" ? "Hash" : "Stock Trader"}
+            Configure {config.farmhand === "hash" ? farmhands.hash.name : "Stock Trader"}
           </Link>
         }
       />

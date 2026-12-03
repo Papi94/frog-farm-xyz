@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Address } from "viem";
-import { art, type ArtAsset } from "@/art/manifest";
+import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
@@ -266,7 +266,7 @@ function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultSta
           <Avatar farmhand={config.farmhand} size="sm" status={info} />
         )}
         <div>
-          <strong>{operators.length === 0 ? "No Farmhand yet" : config.farmhand === "hash" ? "Hash" : "Blue Chip"}</strong>
+          <strong>{operators.length === 0 ? "No Farmhand yet" : farmhands[config.farmhand].name}</strong>
           <span>{operators.length === 0 ? "Choose a strategy template" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
         </div>
       </div>

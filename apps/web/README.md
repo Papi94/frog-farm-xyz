@@ -48,7 +48,7 @@ To show the app without a wallet, build or run it with `NEXT_PUBLIC_DEMO_MODE=tr
 | `/deploy` | `factory.createVault(owner)`, and adding an existing vault by address after a factory check |
 | `/farm` | Farm map: field cards over the farm art (Map/List), totals, noticeboard, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
-| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip on Base, Hash on the Hedera testnet demo) and the schema-driven working instructions |
+| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip on Base, Hopper on the Hedera testnet demo) and the schema-driven working instructions |
 | `/permissions` | Parameters → Permissions → Review & sign: adapter, token whitelist, grants with rate limits, exact preview, one `multicall` |
 | `/revoke` | Revoke selected grants, or any older grant by id |
 | `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera demo adapter, KyberSwap pending review |

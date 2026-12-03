@@ -100,7 +100,7 @@ export interface ChainConfig {
   uniswapV4?: UniswapV4Config;
   /** Default pair for the chain's Farmhand: the stable token and the traded asset (a stock token, or tWBTC). */
   stockTrader?: { stableToken: Address; stockToken: Address; v3Fee: number };
-  /** Farmhand shown for this chain: Blue Chip (Stock Trader) on Base, Hash on the Hedera testnet demo. */
+  /** Farmhand shown for this chain: Blue Chip (Stock Trader) on Base, Hopper on the Hedera testnet demo. */
   farmhand: "blue-chip" | "hash";
   /** Native fee token, for display. */
   nativeSymbol: string;
@@ -351,6 +351,7 @@ export const hederaTestnetConfig: ChainConfig = {
 };
 
 export const chainConfigs: readonly ChainConfig[] = [baseConfig, hederaTestnetConfig];
+export const CHAIN_PREFERENCE_KEY = "frogfarm:chain";
 
 export function getChainConfig(chainId: number | undefined): ChainConfig | undefined {
   return chainConfigs.find((c) => c.id === chainId);
