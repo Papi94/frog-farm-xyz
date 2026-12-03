@@ -19,7 +19,8 @@ contract UniswapV4AdapterTest is Test {
     MockERC20 internal token1;
     address internal t0;
     address internal t1;
-    address internal recipient = makeAddr("recipient");
+    // The adapter only pays its caller, which is this test contract.
+    address internal recipient = address(this);
 
     function setUp() public {
         manager = new MockPoolManager();
@@ -52,6 +53,13 @@ contract UniswapV4AdapterTest is Test {
     // ---------------------------------------------------------------------
     // Route validation
     // ---------------------------------------------------------------------
+
+    function test_rejectsRecipientOtherThanCaller() public {
+        vm.expectRevert(UniswapV4Adapter.RecipientNotCaller.selector);
+        adapter.swap(t0, t1, 1, 0, makeAddr("thirdParty"), _route());
+        vm.expectRevert(UniswapV4Adapter.RecipientNotCaller.selector);
+        adapter.swap(t0, t1, 1, 0, address(0), _route());
+    }
 
     function test_decodeRouteSetsDirection() public view {
         (PoolKey memory key, bool zeroForOne) = adapter.decodeRoute(t0, t1, _route());
@@ -116,10 +124,11 @@ contract UniswapV4AdapterTest is Test {
 
     function test_fullFillPaysOwedAndDeliversOutput() public {
         manager.setDelta(-100e6, 5e8);
+        uint256 t1Before = token1.balanceOf(recipient);
         uint256 out = adapter.swap(t0, t1, 100e6, 5e8, recipient, _route());
 
         assertEq(out, 5e8);
-        assertEq(token1.balanceOf(recipient), 5e8);
+        assertEq(token1.balanceOf(recipient) - t1Before, 5e8);
         assertEq(token0.balanceOf(address(this)), 900e6);
         assertEq(token0.balanceOf(address(manager)), 1_100e6);
         _assertAdapterEmpty();
@@ -132,10 +141,11 @@ contract UniswapV4AdapterTest is Test {
 
     function test_oneForZeroUsesUpperPriceLimit() public {
         manager.setDelta(7e6, -2e8);
+        uint256 t0Before = token0.balanceOf(recipient);
         uint256 out = adapter.swap(t1, t0, 2e8, 0, recipient, _route());
 
         assertEq(out, 7e6);
-        assertEq(token0.balanceOf(recipient), 7e6);
+        assertEq(token0.balanceOf(recipient) - t0Before, 7e6);
         (bool zeroForOne, int256 amountSpecified, uint160 limit) = manager.lastParams();
         assertFalse(zeroForOne);
         assertEq(amountSpecified, -2e8);

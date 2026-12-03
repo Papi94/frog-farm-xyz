@@ -24,7 +24,7 @@ import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
 /// oracle-checked tokens. Owners should grant hooked pools only for tokens with the oracle check enabled.
 ///
 /// The adapter pulls `amountIn` from the caller, pays the PoolManager only what the swap actually owes (at most
-/// `amountIn`), sends the output to `recipient`, and returns any unused input to the caller. It keeps no balances or
+/// `amountIn`), sends the output to `recipient`, which must be the caller, and returns any unused input to the caller. It keeps no balances or
 /// approvals and holds no state besides the PoolManager, so any caller can only spend its own tokens.
 contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
     using SafeERC20 for IERC20;
@@ -44,6 +44,7 @@ contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
     }
 
     error InvalidRoute();
+    error RecipientNotCaller();
     error NativeCurrencyNotSupported();
     error PoolTokenMismatch();
     error AmountInTooLarge();
@@ -65,6 +66,7 @@ contract UniswapV4Adapter is ISwapAdapter, IUnlockCallback {
         address recipient,
         bytes calldata route
     ) external returns (uint256 amountOut) {
+        if (recipient != msg.sender) revert RecipientNotCaller();
         (PoolKey memory key, bool zeroForOne) = decodeRoute(tokenIn, tokenOut, route);
         // amountSpecified is -int256(amountIn) and the PoolManager accounts in int128.
         if (amountIn > uint256(uint128(type(int128).max))) revert AmountInTooLarge();
