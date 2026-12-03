@@ -118,8 +118,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
           {demo && (
             <Notice kind="info">
-              <strong>Demo data.</strong> These fields, balances, grants and events are the staged prototype&apos;s sample farm on
-              fake <span className="mono">0xde30…</span> addresses. No wallet connects and nothing is signed.
+              <strong>Demo data.</strong> These vaults, balances, grants and events are examples on fake <span className="mono">0xde30…</span> addresses.
+              No wallet connects and nothing is signed.
             </Notice>
           )}
           <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>

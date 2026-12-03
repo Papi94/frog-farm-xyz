@@ -562,8 +562,15 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Accessible dialog: focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. */
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, footer, closeDisabled = false }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  closeDisabled?: boolean;
+}) {
   const ref = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -572,7 +579,7 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        if (!closeButton.current?.disabled) onClose();
       } else if (e.key === "Tab" && ref.current) {
         const focusable = Array.from(
           ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-child"),
@@ -580,7 +587,10 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
+        if (!ref.current.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -597,11 +607,11 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
     };
   }, [onClose]);
   return (
-    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onClick={(e) => !closeDisabled && e.target === e.currentTarget && onClose()}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
         <header className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}>
+          <button ref={closeButton} type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={closeDisabled}>
             <Icon name="close" />
           </button>
         </header>

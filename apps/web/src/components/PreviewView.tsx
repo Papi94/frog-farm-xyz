@@ -7,7 +7,7 @@ import { Icon } from "./icons";
 import { SpotArt } from "./SpotArt";
 
 /** Renders every call and field of the setup batch, with raw calldata, before the owner signs. */
-export function PreviewView({ preview }: { preview: SetupPreview }) {
+export function PreviewView({ preview, showWarnings = true }: { preview: SetupPreview; showWarnings?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(previewToText(preview));
@@ -31,7 +31,7 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
           <Icon name="copy" /> {copied ? "Copied" : "Copy as text"}
         </button>
       </div>
-      {preview.warnings.map((w) => (
+      {showWarnings && preview.warnings.map((w) => (
         <div key={w} className="notice notice-danger">
           <Icon name="alert" />
           <div>{w}</div>

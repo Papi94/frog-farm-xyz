@@ -6,8 +6,9 @@ import type { Address } from "viem";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
+import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
-import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, PageHeading, Status, formatUtcShort, relative } from "@/components/ui";
+import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, PageHeading, Status, TokenPair } from "@/components/ui";
 import { Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
@@ -130,7 +131,7 @@ export function FarmMapScreen() {
             ) : mode === "list" ? (
               <div className="ws-board-list">
                 {list.map((v, i) => (
-                  <FieldCard key={v.vault} entry={v} state={states[i]?.data} error={states[i]?.error} />
+                  <FieldCard key={v.vault} entry={v} state={states[i]?.data} error={states[i]?.error} compact />
                 ))}
               </div>
             ) : selected && (
@@ -181,14 +182,15 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
     unreadable: { label: "Unreadable", kind: "danger" },
     loading: { label: "Loading", kind: "neutral" },
   } as const;
-  return { config, name, unverified, status, scene, info: info[scene] };
+  return { config, name, unverified, verified: origin.data?.status === "verified", status, scene, info: info[scene] };
 }
 
 function FieldPlot({ entry, state, error, selected, onSelect }: {
   entry: FarmVault; state?: VaultState; error: unknown; selected: boolean; onSelect: () => void;
 }) {
-  const { config, name, scene, info } = useFieldDisplay(entry, state, error);
+  const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
   const worker = config.farmhand === "hash" ? art.hashAtWork : art.blueChipAtWork;
+  const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const plotArt: Record<typeof scene, ArtAsset> = {
     active: worker,
     "rate-limited": art.restingFarmhand,
@@ -215,15 +217,17 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
       <span className="farm-plot-sign">
         <strong>{name}</strong>
         <span className="farm-plot-status">{info.label}</span>
+        {unprotected && <span className="field-plot-unprotected">Unprotected</span>}
       </span>
     </button>
   );
 }
 
-function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultState; error: unknown }) {
-  const { config, name, unverified, status, scene, info } = useFieldDisplay(entry, state, error);
+function FieldCard({ entry, state, error, compact }: { entry: FarmVault; state?: VaultState; error: unknown; compact?: boolean }) {
+  const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
+  const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
   const pair = active[0] ?? state?.grants[0];
   const note = unverified
@@ -248,7 +252,10 @@ function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultSta
     <article className={`ws-field ws-field-${scene}`}>
       <div className="ws-field-top">
         <ChainLabel name={config.name} testnet={config.testnet} />
-        <Status {...info} />
+        <div className="read-permit-badges">
+          <Status {...info} />
+          {unprotected && <Status label="Unprotected" kind="danger" />}
+        </div>
       </div>
       <Link className="ws-field-name" href={vaultHref("/vault", entry.vault)}>
         {name}
@@ -270,29 +277,39 @@ function FieldCard({ entry, state, error }: { entry: FarmVault; state?: VaultSta
           <span>{operators.length === 0 ? "Choose a strategy template" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
         </div>
       </div>
-      {state && active.length > 0 && (
-        <ul className="ff-field-exec" aria-label="Executions remaining per active grant">
-          {active.map((g) => (
-            <li key={g.id.toString()}>
-              <span className="mono">
-                #{g.id.toString()} {symbolOf(state, g.tokenIn, config)}→{symbolOf(state, g.tokenOut, config)}
-              </span>
-              <strong>
-                {g.remaining.toString()} of {g.maxExecutionsPerWindow} left
-              </strong>
-              <span>{g.windowResetsAt > 0n ? `resets ${formatUtcShort(g.windowResetsAt).slice(11)} (${relative(g.windowResetsAt, state.nowSeconds)})` : "no window open"}</span>
-            </li>
-          ))}
-        </ul>
-      )}
       <p className="ws-field-note">{note}</p>
+      {verified && state && active.length > 0 && (
+        <details className="field-permits" aria-label="Active work permits" open={!compact}>
+          <summary>Work permits ({active.length})</summary>
+          <ul className="field-permit-list">
+            {active.map((grant) => (
+              <li key={grant.id.toString()}>
+                <div className="field-permit-heading">
+                  <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
+                    <Icon name="permit" /> Grant #{grant.id.toString()}
+                  </Link>
+                  <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
+                </div>
+                <GrantPermit grant={grant} state={state} config={config} />
+                <div className="read-permit-actions">
+                  <Link className="btn btn-secondary btn-small" href={permitHref(entry.vault, grant.id, "change")}>Change limits</Link>
+                  <Link className="btn btn-danger btn-small" href={permitHref(entry.vault, grant.id, "pause")}>Pause</Link>
+                  <Link className="text-link" href={permitHref(entry.vault, grant.id, "activity")}>See activity</Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <div className="ws-field-links">
         <Link className="btn btn-small btn-primary" href={vaultHref("/vault", entry.vault)}>
           Inspect vault
         </Link>
-        <Link className="btn btn-small btn-secondary" href={vaultHref("/permissions", entry.vault)}>
-          Permissions
-        </Link>
+        {verified && (
+          <Link className="btn btn-small btn-secondary" href={vaultHref("/permissions", entry.vault)}>
+            {status === "unassigned" ? "Hire a Farmhand" : "New work permit"}
+          </Link>
+        )}
       </div>
     </article>
   );

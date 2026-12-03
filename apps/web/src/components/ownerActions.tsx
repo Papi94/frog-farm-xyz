@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Address } from "viem";
 import { useConfig } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -52,13 +52,22 @@ export function useAdapterToggle(scope: VaultScope) {
 
 
 /** revoke(grantIds) through the owner review dialog. */
-export function useRevoke(scope: VaultScope, state: VaultState | undefined) {
+export function useRevoke(
+  scope: VaultScope,
+  state: VaultState | undefined,
+  options?: { pause?: boolean; initial?: GrantView; restoreFocus?: () => void },
+) {
   const wagmiConfig = useConfig();
-  const [grants, setGrants] = useState<GrantView[] | null>(null);
+  const [grants, setGrants] = useState<GrantView[] | null>(() => options?.initial ? [options.initial] : null);
+  const restoreFocus = options?.restoreFocus;
+  const close = useCallback(() => {
+    setGrants(null);
+    if (restoreFocus) requestAnimationFrame(restoreFocus);
+  }, [restoreFocus]);
   const ids = grants?.map((g) => g.id) ?? [];
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title="Call the Farmhand in"
+      title={options?.pause ? "Pause this permit" : "Call the Farmhand in"}
       seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
@@ -79,11 +88,13 @@ export function useRevoke(scope: VaultScope, state: VaultState | undefined) {
       to={scope.vault}
       data={encodeRevoke(ids)}
       canSign={scope.ownerActions}
+      keepOpenWhileBusy={options?.pause}
       send={() =>
         writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
       }
-      onClose={() => setGrants(null)}
+      onClose={close}
     >
+      {options?.pause && <Notice kind="warning">Pausing permanently revokes this grant and blocks every later trade under it.</Notice>}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Proposed but unexecuted actions are blocked once it confirms.</Notice>
     </OwnerTxDialog>
   );

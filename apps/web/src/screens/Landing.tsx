@@ -90,7 +90,7 @@ export function Landing() {
                   </Link>
                 </li>
                 <li>
-                  <Link className="home-crew-link" href="/permissions">
+                  <Link className="home-crew-link" href="/permissions?operator=custom">
                     <SpotArt asset={art.customAgentFarmhand} className="home-crew-portrait" />
                     <span><strong>Bring your own agent</strong><small>Set operator permissions</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />

@@ -26,6 +26,10 @@ export function OwnerTxDialog({
   onClose,
   onSubmitted,
   seal,
+  signReady = true,
+  showRawCalldata = true,
+  keepOpenWhileBusy = false,
+  reviewSummary,
   children,
 }: {
   title: string;
@@ -39,7 +43,11 @@ export function OwnerTxDialog({
   send: () => Promise<Hex>;
   onClose: () => void;
   onSubmitted?: (outcome: TxOutcome) => void;
-  seal?: "revoked";
+  seal?: "granted" | "revoked";
+  signReady?: boolean;
+  showRawCalldata?: boolean;
+  keepOpenWhileBusy?: boolean;
+  reviewSummary?: ReactNode;
   children?: ReactNode;
 }) {
   const client = usePublicClient({ chainId: config.id });
@@ -60,6 +68,7 @@ export function OwnerTxDialog({
   }, [client, account, to, data, canSign]);
 
   const sign = async () => {
+    if (!canSign || !signReady || simulation?.ok !== true || sent) return;
     const outcome = await tx.run(config.id, send);
     if (wasSubmitted(outcome)) {
       setSent(true);
@@ -67,22 +76,25 @@ export function OwnerTxDialog({
     }
   };
 
+  const locked = keepOpenWhileBusy && tx.busy;
   return (
     <Modal
       title={title}
       onClose={onClose}
+      closeDisabled={locked}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={locked}>
             {sent ? "Close" : "Back"}
           </button>
-          <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign || simulation?.ok !== true || tx.busy || sent}>
+          <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign || !signReady || simulation?.ok !== true || tx.busy || sent}>
             Sign with owner wallet
           </button>
         </>
       }
     >
       <div className="stack flow-review">
+        {reviewSummary}
         <Receipt
           eyebrow={`Owner transaction · ${config.name} (${config.id})`}
           title={receiptTitle}
@@ -90,10 +102,12 @@ export function OwnerTxDialog({
           footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
         />
         {children}
-        <details className="flow-envelope">
-          <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
-          <pre className="ff-raw">{data}</pre>
-        </details>
+        {showRawCalldata && (
+          <details className="flow-envelope">
+            <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
+            <pre className="ff-raw">{data}</pre>
+          </details>
+        )}
         {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name} (demo mode never signs).</Notice>}
         {canSign && !simulation && <Notice kind="info">Simulating with eth_call from your account…</Notice>}
         {simulation?.ok && <Notice kind="success">Simulation of this exact call succeeded.</Notice>}

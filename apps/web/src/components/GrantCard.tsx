@@ -5,9 +5,12 @@ import type { ChainConfig } from "@/config/chains";
 import { adapterLabel } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { formatDuration, formatRelative, formatUtc } from "@/lib/format";
+import { grantPermitProtection } from "@/lib/permit";
 import { defaultFarmhandEligibility, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
-import { AddressText, BudgetMeter, ExecutionsMeter, Kv, Status, TokenPair, type StatusKind } from "./ui";
+import { GrantPermit } from "./GrantPermit";
+import { Icon } from "./icons";
+import { AddressText, Kv, Status, TokenPair, type StatusKind } from "./ui";
 
 const STATUS: Record<ReturnType<typeof grantStatus>, { label: string; kind: StatusKind }> = {
   active: { label: "Active", kind: "success" },
@@ -27,12 +30,14 @@ export function GrantCard({
   config,
   footer,
   adapterName,
+  selected,
 }: {
   grant: GrantView;
   state: VaultState;
   config: ChainConfig;
   footer?: ReactNode;
   adapterName?: string;
+  selected?: boolean;
 }) {
   const tIn = tokenMeta(state, g.tokenIn, config);
   const tOut = tokenMeta(state, g.tokenOut, config);
@@ -43,41 +48,35 @@ export function GrantCard({
     { label: tIn.symbol, config: cfgIn },
     { label: tOut.symbol, config: cfgOut },
   ]);
-  const adapterEnabled = state.adapters.some((a) => a.enabled && a.address.toLowerCase() === g.adapter.toLowerCase());
   return (
-    <article className="card ws-grant-card">
+    <article className="card ws-grant-card read-permit" data-selected={selected || undefined} aria-label={`Grant #${g.id}`}>
       <div className="ws-grant-heading">
         <div>
-          <span className="eyebrow">TOKEN DIRECTION</span>
+          <span className="read-permit-id"><Icon name="permit" /> Grant #{g.id.toString()}</span>
           <TokenPair from={tIn.symbol} to={tOut.symbol} />
         </div>
-        <Status {...STATUS[status]} />
+        <div className="read-permit-badges">
+          <Status {...STATUS[status]} />
+          {grantPermitProtection(g, state).kind === "unprotected" && <Status label="Unprotected" kind="danger" />}
+        </div>
       </div>
-      <code className="ws-id">Grant #{g.id.toString()}</code>
-      <div className="ws-grant-meter">
-        <BudgetMeter used={g.spent} limit={g.totalBudget} decimals={tIn.decimals} symbol={tIn.symbol} label="Cumulative spend on this grant" />
-        <ExecutionsMeter
-          remaining={g.remaining}
-          max={g.maxExecutionsPerWindow}
-          windowSeconds={g.windowSeconds}
-          windowResetsAt={g.windowResetsAt}
-          nowSeconds={state.nowSeconds}
-          inactive={status === "active" ? (adapterEnabled ? undefined : "Adapter disabled: no executions until it is enabled") : `Grant ${status}: no further executions`}
+      <GrantPermit grant={g} state={state} config={config} />
+      <details className="read-permit-details">
+        <summary>Grant details</summary>
+        <Kv
+          rows={[
+            ["Operator", <AddressText key="o" config={config} address={g.operator} />],
+            ["Adapter", <span key="a">{adapterName ?? adapterLabel(config, g.adapter)} <AddressText config={config} address={g.adapter} /></span>],
+            ["Per-trade cap", amountText(g.maxAmountPerTrade, tIn)],
+            ["Total budget", amountText(g.totalBudget, tIn)],
+            ["Spent", amountText(g.spent, tIn)],
+            ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
+            ["Expiry (UTC)", `${formatUtc(g.expiry)} (${formatRelative(g.expiry, state.nowSeconds)})`],
+            ["Output recipient", "This vault (enforced by the adapter and the vault)"],
+            ["Default Farmhand", eligibility.eligible ? "Eligible" : `Will refuse: ${eligibility.reasons.join(" ")}`],
+          ]}
         />
-      </div>
-      <Kv
-        rows={[
-          ["Operator", <AddressText key="o" config={config} address={g.operator} />],
-          ["Adapter", <span key="a">{adapterName ?? adapterLabel(config, g.adapter)} <AddressText config={config} address={g.adapter} /></span>],
-          ["Per-trade cap", amountText(g.maxAmountPerTrade, tIn)],
-          ["Total budget", amountText(g.totalBudget, tIn)],
-          ["Spent", amountText(g.spent, tIn)],
-          ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
-          ["Expiry (UTC)", `${formatUtc(g.expiry)} (${formatRelative(g.expiry, state.nowSeconds)})`],
-          ["Output recipient", "This vault (enforced by the adapter and the vault)"],
-          ["Default Farmhand", eligibility.eligible ? "Eligible" : `Will refuse: ${eligibility.reasons.join(" ")}`],
-        ]}
-      />
+      </details>
       {footer && <div className="ws-grant-footer">{footer}</div>}
     </article>
   );

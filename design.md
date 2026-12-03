@@ -112,6 +112,13 @@ A Farmhand is a predefined strategy template with versioned JSON parameter defin
 
 Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vaults as fields and assigned Farmhands as characters in a farm-map overview. Use a detail panel for balances, permissions, assignment, activity, and revocation. Start with mockups, then create website artwork with ImageGen.
 
+### Approvals experience
+
+- Start with one work permit covering the selected directions. Careful, Standard and Busy fill safe editable defaults. Adjust exposes the per-direction budget, per-trade cap and rate window, plus expiry and per-token spread. The draft reuses the same amount and rate parsers as the transaction builder. After review, the permit uses the exact grants and UTC expiry in the batch.
+- Review builds and simulates the exact owner transaction. The receipt exposes the calls, raw values, routes, available oracle-floor readings and copyable calldata. Signing still requires a successful simulation and explicit acknowledgement. Editing a value invalidates the review.
+- Advanced holds adapter setup, routes, token whitelisting, feed overrides and the explicit oracle opt-out. An unprotected permit stays marked after signing. Default Farmhands refuse tokens without price protection or above the recommended spread.
+- Existing permits show usage and reset times. Pause revokes a grant for every later trade. Changing limits replaces one grant in an atomic revoke-and-grant batch, preserving its operator, adapter, pair and routes. The review shows the old and new limits and explains that the replacement starts a new budget and rate window.
+
 ## Repository map
 
 | Path | Responsibility |

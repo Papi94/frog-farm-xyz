@@ -8,12 +8,15 @@ import {
   DEFAULT_MAX_EXECUTIONS_PER_WINDOW,
   DEFAULT_WINDOW_SECONDS,
   buildSetupCalls,
+  encodeGrant,
   encodeMulticall,
+  encodeRevoke,
   exceedsDefaultRate,
   type FloorResult,
-  type SetupFunctionName,
+  type GrantParamsInput,
   type SetupInput,
   type TokenConfigInput,
+  type VaultCall,
 } from "./vaultCalls";
 
 export interface TokenMeta {
@@ -83,7 +86,7 @@ export interface PreviewItem {
 
 export interface PreviewCall {
   index: number;
-  functionName: SetupFunctionName;
+  functionName: VaultCall["functionName"];
   signature: string;
   selector: Hex;
   data: Hex;
@@ -102,7 +105,7 @@ export interface SetupPreview {
   warnings: string[];
 }
 
-function signatureOf(name: SetupFunctionName | "multicall") {
+function signatureOf(name: VaultCall["functionName"] | "multicall") {
   const item = getAbiItem({ abi: frogVaultAbi, name });
   const signature = toFunctionSignature(item);
   return { signature, selector: toFunctionSelector(signature) };
@@ -121,7 +124,22 @@ function symbolOf(ctx: PreviewContext, token: Address): string {
 
 /** Builds an exact, human-readable description of every call in the owner's setup multicall. */
 export function buildSetupPreview(input: SetupInput, ctx: PreviewContext): SetupPreview {
-  const calls = buildSetupCalls(input);
+  return buildPreview(input, ctx, buildSetupCalls(input));
+}
+
+export function replacementCalls(id: bigint, grant: GrantParamsInput): VaultCall[] {
+  return [
+    { functionName: "revoke", data: encodeRevoke([id]) },
+    { functionName: "grant", data: encodeGrant([grant]) },
+  ];
+}
+
+export function buildReplacementPreview(id: bigint, grant: GrantParamsInput, ctx: PreviewContext): SetupPreview {
+  const input: SetupInput = { adapter: grant.adapter, adapterEnabled: true, tokens: [], grants: [grant] };
+  return buildPreview(input, ctx, replacementCalls(id, grant), id);
+}
+
+function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[], revokedId?: bigint): SetupPreview {
   const outer = signatureOf("multicall");
   const warnings: string[] = [];
 
@@ -131,6 +149,10 @@ export function buildSetupPreview(input: SetupInput, ctx: PreviewContext): Setup
   const previewCalls: PreviewCall[] = calls.map((call, index) => {
     const { signature, selector } = signatureOf(call.functionName);
     const base = { index, functionName: call.functionName, signature, selector, data: call.data };
+
+    if (call.functionName === "revoke") {
+      return { ...base, items: [{ title: "arguments", fields: [{ label: "grantIds[0]", value: String(revokedId) }] }] };
+    }
 
     if (call.functionName === "setAdapter") {
       const label = ctx.adapterLabel(input.adapter);
@@ -268,7 +290,7 @@ export function buildSetupPreview(input: SetupInput, ctx: PreviewContext): Setup
           warning: eligibility.eligible ? undefined : eligibility.reasons.join(" "),
         });
 
-        const overlaps = overlappingActiveGrants(g, ctx.existingGrants ?? [], ctx.nowSeconds);
+        const overlaps = overlappingActiveGrants(g, ctx.existingGrants ?? [], ctx.nowSeconds).filter((grant) => grant.id !== revokedId);
         if (overlaps.length > 0) {
           const ids = overlaps.map((e) => `#${e.id.toString()}`).join(", ");
           fields.push({
