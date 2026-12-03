@@ -105,8 +105,14 @@ func (h *harness) withSnapshotLimit(rl vault.RateLimit) {
 
 func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, error)) *harness {
 	t.Helper()
-	dir := t.TempDir()
 	k, _ := crypto.GenerateKey()
+	return newHarnessWithKey(t, prov, simulate, k)
+}
+
+// newHarnessWithKey builds a harness whose operator signs with k, so two harnesses can produce identical ticks.
+func newHarnessWithKey(t *testing.T, prov provider.Provider, simulate func() ([]byte, error), k *ecdsa.PrivateKey) *harness {
+	t.Helper()
+	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "operator.key")
 	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(crypto.FromECDSA(k))), 0o600); err != nil {
 		t.Fatal(err)

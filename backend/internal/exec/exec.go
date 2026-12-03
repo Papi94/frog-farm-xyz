@@ -5,11 +5,9 @@ package exec
 import (
 	"context"
 	"crypto/ecdsa"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -48,20 +46,9 @@ type KeySigner struct {
 
 // LoadKeySigner reads a hex private key from a 0600 file. The key is never logged or returned.
 func LoadKeySigner(path string, chainID *big.Int) (*KeySigner, error) {
-	raw, err := config.ReadSecretFile(path)
+	key, err := config.ReadKeyFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("operator key file: %w", err)
-	}
-	defer clear(raw)
-	hexKey := strings.TrimPrefix(string(raw), "0x")
-	b, err := hex.DecodeString(hexKey)
-	if err != nil || len(b) != 32 {
-		return nil, errors.New("operator key file must contain a 32-byte hex private key")
-	}
-	defer clear(b)
-	key, err := crypto.ToECDSA(b)
-	if err != nil {
-		return nil, errors.New("operator key file does not contain a valid secp256k1 key")
 	}
 	return &KeySigner{key: key, addr: crypto.PubkeyToAddress(key.PublicKey), signer: types.LatestSignerForChainID(chainID)}, nil
 }
