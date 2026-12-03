@@ -1,17 +1,34 @@
 # Frog Farm web app
 
-Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v2, viem and TanStack Query with injected wallets only (browser extensions and EIP-6963 providers), so no WalletConnect project id is needed. The look, layout and screens follow the staged Frog Farm UI (v0.2): the farm map, vault fields, Farmhand passports, field permits and transaction receipts, wired to the real vault reads and writes.
+Next.js (App Router, TypeScript) app for vault owners. It uses wagmi v3, viem and TanStack Query with injected wallets only (browser extensions and EIP-6963 providers), so no WalletConnect project id is needed. wagmi 3 makes the WalletConnect, Coinbase, MetaMask and Safe SDKs optional peers; they are not installed, and adding another connector means adding its SDK on purpose. The look, layout and screens follow the staged Frog Farm UI (v0.2): the farm map, vault fields, Farmhand passports, field permits and transaction receipts, wired to the real vault reads and writes.
 
 ## Requirements
 
-- Node.js 20.9 or later (tested with 20.13.1)
-- pnpm 10
+- Node.js 24 LTS: 24.23.0 is pinned in [`.nvmrc`](.nvmrc) and is the tested version; `engines` allows 22.12 or later. Node 20 is end of life. With nvm: `nvm install && nvm use` in `apps/web`.
+- pnpm 10.34.9, pinned with its sha512 in `package.json` `packageManager`
+
+### Getting pnpm
+
+Older pnpm releases have known advisories, including bypasses of install-script blocking, and ignore the settings in [`pnpm-workspace.yaml`](pnpm-workspace.yaml). pnpm 10 also switches to the `packageManager` version on its own. Use one of:
+
+```sh
+corepack enable pnpm         # Node's corepack downloads 10.34.9 and checks its sha512 against packageManager
+npx -y pnpm@10.34.9 install --frozen-lockfile   # or run that exact version without installing it
+```
+
+`pnpm --version` inside `apps/web` should print 10.34.9.
+
+### Dependency policy
+
+[`pnpm-workspace.yaml`](pnpm-workspace.yaml) holds the install policy: no dependency runs install scripts (`allowBuilds` lists each one as not allowed, and `strictDepBuilds` fails on a new one until it is reviewed), new versions resolve only after 7 days (`minimumReleaseAge`), a version with weaker publish evidence than earlier ones is refused (`trustPolicy: no-downgrade`), and transitive git or tarball dependencies are blocked (`blockExoticSubdeps`). Install with `--frozen-lockfile` unless you are changing dependencies, and review lockfile diffs.
+
+Exceptions are narrow and commented in that file: one `trustPolicyExclude` for a hand-published dev-only release, and a `ws` override that lifts viem's pinned ws 8.21.0 past GHSA-37g9-w4hg-h9qr (remove it once viem pins 8.23.0 or later). When pnpm re-resolves part of the tree, it also re-checks the locked versions there, so a lockfile update can fail with `ERR_PNPM_NO_MATURE_MATCHING_VERSION` on a locked version under 7 days old. Wait until it is old enough, or exempt that exact version (`name@version`) in `minimumReleaseAgeExclude` for the update only, after reviewing it.
 
 ## Commands
 
 ```sh
 cd apps/web
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env.local   # fill in deployed addresses
 pnpm dev                     # http://localhost:3000
 pnpm lint                    # ESLint, zero warnings allowed

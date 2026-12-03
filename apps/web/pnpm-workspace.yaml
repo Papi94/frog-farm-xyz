@@ -1,0 +1,31 @@
+# pnpm settings for the web app (pnpm 10.34, pinned in package.json `packageManager`).
+# apps/web is a single project; this file only carries settings. pnpm 10 reads minimumReleaseAge,
+# trustPolicy, blockExoticSubdeps and strictDepBuilds from here, not from package.json `pnpm`.
+
+# No dependency runs install scripts. Every package that ships one is listed here as not allowed,
+# and strictDepBuilds fails the install when a new package with a build script appears, so it
+# has to be reviewed and listed here first.
+allowBuilds:
+  # Vite's optional macOS file watcher (dev only). The tarball ships a prebuilt fsevents.node, so its
+  # `node-gyp rebuild` install script is not needed.
+  fsevents: false
+strictDepBuilds: true
+
+# Resolve only versions published at least 7 days ago (in minutes). Frozen installs use the lockfile as is.
+minimumReleaseAge: 10080
+
+# Fail when a version has weaker publish evidence (provenance, trusted publisher) than an earlier version.
+trustPolicy: no-downgrade
+trustPolicyExclude:
+  # Dev only, via eslint-config-next. A v3 maintenance release (dist-tag release-v3) published by hand
+  # by the same maintainer on 2025-04-21, between provenance-attested 4.x releases.
+  - eslint-import-resolver-typescript@3.10.1
+
+# Transitive dependencies must come from the registry, not git or tarball URLs.
+blockExoticSubdeps: true
+
+overrides:
+  # viem 2.58.8 pins ws 8.21.0, which has GHSA-37g9-w4hg-h9qr (fixed in 8.23.0). The range starts at 8.23.0 so a
+  # fresh resolution can satisfy the 7-day minimumReleaseAge; the current lockfile carries the audited 8.23.1, which
+  # was already locked on main before this policy existed. Remove once viem pins >=8.23.0.
+  ws@>=8.0.0 <8.23.0: ^8.23.0
