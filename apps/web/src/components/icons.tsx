@@ -28,6 +28,7 @@ const CORE: Record<string, string> = {
   wallet: "M20 8V5H5a3 3 0 0 0 0 6h15v9H5a3 3 0 0 1-3-3V8M20 11h-5v5h5M16 13.5h.01",
   activity: "M3 12h4l3-7 4 14 3-7h4",
   plus: "M12 5v14M5 12h14",
+  clover: "M12 12C3 12 4 4 9 5c2 0 3 3 3 4 0-1 1-4 3-4 5-1 6 7-3 7 6 0 7 5 3 6-2 0-3-2-3-4 0 2-1 4-3 4-4-1-3-6 3-6Zm0 2c0 4-1 6-3 7",
   arrow: "M4 12h16m-6-6 6 6-6 6",
   close: "m6 6 12 12M6 18 18 6",
   check: "m5 12 4 4L19 6",

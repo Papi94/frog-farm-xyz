@@ -1,171 +1,175 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { Address } from "viem";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
-import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, PageHeading, Status, TokenPair } from "@/components/ui";
+import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
 import { Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
-import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
+import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { symbolOf, tokenMeta } from "@/lib/tokens";
 import { describeActivity } from "@/lib/activityText";
 
-const MAP_SLOTS = 4;
-
 export function FarmMapScreen() {
   const { config, account, demo } = useFarm();
   const { list, owned } = useFarmVaults();
-  const states = useVaultStates(config, list.map((v) => v.vault));
+  const states = useVaultStates(config, list.map((entry) => entry.vault));
   const [view, setView] = useState<"map" | "list">("map");
   const [selectedVault, setSelectedVault] = useState<Address>();
-  const selectedIndex = Math.max(0, list.findIndex((entry) => entry.vault === selectedVault));
-  const selected = list[selectedIndex];
+  const listButton = useRef<HTMLButtonElement>(null);
+  const plotIndices = mapPlotIndices(states.map((result) => result.data));
+  const selectedIndex = plotIndices.find((index) => list[index]?.vault === selectedVault) ?? plotIndices[0];
+  const selected = selectedIndex === undefined ? undefined : list[selectedIndex];
 
-  const loaded = states.map((s) => s.data).filter((s): s is VaultState => Boolean(s));
+  const loaded = states.flatMap(({ data }) => data ? [data] : []);
   const values = loaded.map(totalUsd);
-  const total = values.reduce((sum, v) => sum + (v.value ?? 0), 0);
-  const priced = values.some((v) => v.value !== undefined);
-  const permitted = loaded.filter((s) => fieldStatus(s) === "active").length;
-  // The map art has four field slots: beyond four, or without a connected wallet, use the list.
-  const forceList = list.length > MAP_SLOTS || !account;
-  const mode = forceList ? "list" : view;
+  const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
+  const priced = values.some((value) => value.value !== undefined);
+  const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
 
-  return (
-    <>
-      <PageHeading
-        eyebrow="The homestead"
-        title="Good morning, farmer."
-        description="Your fields. Your Farmhands. Your rules."
-        actions={
-          <Link className="btn btn-primary" href="/deploy">
-            Create a vault
-          </Link>
-        }
-      />
-      {!account ? (
+  const openList = () => {
+    setView("list");
+    listButton.current?.focus();
+  };
+
+  if (!account) {
+    return (
+      <>
+        <h1>Farm map</h1>
         <EmptyState
           eyebrow="Your farm"
           title="Connect to see your fields."
           description={`Fields come from the factory's VaultCreated events for the connected owner on ${config.name}.`}
-          actions={
-            <Link className="btn btn-primary" href="/connect">
-              Connect wallet
-            </Link>
-          }
+          actions={<Link className="btn btn-primary" href="/connect">Connect wallet</Link>}
         />
-      ) : (
-        <div className="ws-dashboard">
-          <div className="ws-stats">
-            <div className="ws-stat">
-              <span>Total vault value</span>
-              <strong>{priced ? formatUsd(total) : "—"}</strong>
-              <small>{demo ? "Demo balances" : "Chainlink USD estimate"} · {config.name}</small>
-            </div>
-            <div className="ws-stat">
-              <span>Your fields</span>
-              <strong>
-                {list.length}
-                <small> vaults</small>
-              </strong>
-              <small>Owned by {shortAddress(account)}</small>
-            </div>
-            <div className="ws-stat">
-              <span>Permission health</span>
-              <strong>
-                {permitted}
-                <small> permitted</small>
-              </strong>
-              <small>Fields with an active grant and enabled adapter</small>
-            </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="farm-overview">
+        <dl className="farm-overview-metrics">
+          <div>
+            <dt>Total vault value</dt>
+            <dd>{priced ? formatUsd(total) : "—"}</dd>
           </div>
-          <section className="ws-map-section" aria-label="Your vault fields">
-            <div className="ws-section-line">
-              <div>
-                <h2>Around the farm</h2>
-                <p className="muted small">
-                  {owned.data
-                    ? `VaultCreated events, blocks ${owned.data.fromBlock}–${owned.data.toBlock}.`
-                    : owned.isFetching
-                      ? "Scanning the factory's VaultCreated events…"
-                      : "Select a field to inspect its vault."}
-                </p>
-              </div>
-              <div className="ws-segment" role="group" aria-label="Farm view">
-                {(["map", "list"] as const).map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`ws-segment-btn ${mode === v ? "is-active" : ""}`}
-                    aria-pressed={mode === v}
-                    disabled={forceList && v === "map"}
-                    title={forceList && v === "map" ? "The map has four field slots" : undefined}
-                    onClick={() => setView(v)}
-                  >
-                    {v === "map" ? "Map" : "List"}
-                  </button>
-                ))}
-              </div>
+          <div>
+            <dt>Vaults</dt>
+            <dd>{list.length}</dd>
+          </div>
+          <div>
+            <dt title="Fields with an active grant and enabled adapter">Permitted fields</dt>
+            <dd>{permitted}</dd>
+          </div>
+        </dl>
+        <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>
+      </div>
+      {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
+      {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
+
+      <div className="farm-workspace" data-view={view}>
+        <section className="farm-map-pane" aria-labelledby="farm-map-title">
+          <header className="farm-workspace-rail">
+            <h1 id="farm-map-title">Farm map</h1>
+            <div className="ws-segment" role="group" aria-label="Farm view">
+              {(["map", "list"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  ref={mode === "list" ? listButton : undefined}
+                  type="button"
+                  className={`ws-segment-btn ${view === mode ? "is-active" : ""}`}
+                  aria-pressed={view === mode}
+                  onClick={() => setView(mode)}
+                >
+                  {mode === "map" ? "Map" : "List"}
+                </button>
+              ))}
             </div>
-            {owned.error && <Notice kind="warning">Vault scan failed: {errorMessage(owned.error)}</Notice>}
-            {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
-            {list.length === 0 ? owned.isFetching ? (
-              <Skeleton label="Scanning the farm for vaults" />
-            ) : (
-              <EmptyState
-                eyebrow="A field of your own"
-                title="Your first field starts here."
-                description="A vault holds your funds. You choose which Farmhand can request which actions."
-                actions={
-                  <Link className="btn btn-primary" href="/deploy">
-                    Create a vault
-                  </Link>
-                }
-              />
-            ) : mode === "list" ? (
-              <div className="ws-board-list">
-                {list.map((v, i) => (
-                  <FieldCard key={v.vault} entry={v} state={states[i]?.data} error={states[i]?.error} compact />
-                ))}
-              </div>
-            ) : selected && (
-              <>
-                <div className="farm-scene" role="group" aria-label="Farm map">
-                  <SpotArt asset={art.farmMap} className="farm-scene-land" />
-                  <div className="farm-plots">
-                    {list.map((entry, i) => (
+          </header>
+          {list.length === 0 ? owned.isFetching ? (
+            <Skeleton label="Scanning the farm for vaults" />
+          ) : (
+            <EmptyState
+              title="Your first field starts here."
+              description="A vault holds your funds. You choose which Farmhand can request which actions."
+              actions={<Link className="btn btn-primary" href="/deploy">Create a vault</Link>}
+            />
+          ) : view === "list" ? (
+            <div className="ws-board-list">
+              {list.map((entry, index) => (
+                <FieldCard key={entry.vault} entry={entry} state={states[index]?.data} error={states[index]?.error} compact />
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="farm-scene" role="group" aria-label="Farm map">
+                <SpotArt asset={art.farmMap} className="farm-scene-land" />
+                <div className="farm-plots" onKeyDown={focusAdjacentPlot}>
+                  {plotIndices.map((index) => {
+                    const entry = list[index];
+                    return (
                       <FieldPlot
                         key={entry.vault}
                         entry={entry}
-                        state={states[i]?.data}
-                        error={states[i]?.error}
-                        selected={i === selectedIndex}
+                        state={states[index]?.data}
+                        error={states[index]?.error}
+                        selected={index === selectedIndex}
                         onSelect={() => setSelectedVault(entry.vault)}
                       />
-                    ))}
-                  </div>
+                    );
+                  })}
                 </div>
-                <div id="selected-field" className="farm-selected" role="region" aria-label="Selected field">
-                  <FieldCard key={selected.vault} entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
+              </div>
+              {list.length > plotIndices.length && (
+                <div className="farm-map-more">
+                  <button type="button" className="farm-more-fields" onClick={openList}>
+                    +{list.length - plotIndices.length} more fields
+                  </button>
                 </div>
-              </>
-            )}
+              )}
+            </>
+          )}
+        </section>
+        {view === "map" && selected && selectedIndex !== undefined && (
+          <section id="selected-field" className="farm-selected" aria-label="Selected field">
+            <header className="farm-workspace-rail farm-inspector-rail">
+              <Icon name="clover" />
+              <span>Selected field</span>
+            </header>
+            <FieldCard key={selected.vault} entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} />
           </section>
-          <aside className="ws-dashboard-aside">
-            <Noticeboard entries={list} states={loaded} />
-            <Journal vault={list[0]?.vault} />
-            <OwnerNote />
-          </aside>
-        </div>
+        )}
+      </div>
+      {list.length > 0 && (
+        <aside className="farm-overview-notes" aria-label="Notices and activity">
+          <Noticeboard entries={list} states={loaded} />
+          <Journal vault={selected?.vault} />
+          <OwnerNote />
+        </aside>
       )}
     </>
   );
+}
+
+function focusAdjacentPlot(event: KeyboardEvent<HTMLDivElement>) {
+  if (!(event.target instanceof HTMLButtonElement)) return;
+  const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[event.key];
+  if (offset === undefined) return;
+  const plots = Array.from(event.currentTarget.querySelectorAll("button"));
+  const index = plots.indexOf(event.target);
+  const next = plots[index + offset];
+  if (next && (Math.abs(offset) === 2 || Math.floor(index / 2) === Math.floor((index + offset) / 2))) {
+    event.preventDefault();
+    next.focus();
+  }
 }
 
 function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error: unknown) {
@@ -215,7 +219,7 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
       {scene === "active" && <Icon name="sprout" className="farm-plot-sprout" />}
       {scene === "rate-limited" && <Icon name="clock" className="farm-plot-clock" />}
       <span className="farm-plot-sign">
-        <strong>{name}</strong>
+        <strong>{selected && <Icon name="clover" />} {name}</strong>
         <span className="farm-plot-status">{info.label}</span>
         {unprotected && <span className="field-plot-unprotected">Unprotected</span>}
       </span>

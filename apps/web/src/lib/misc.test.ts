@@ -254,6 +254,15 @@ describe("display amounts", () => {
 });
 
 describe("field status and the demo farm", () => {
+  it("keeps small farms in place and prioritizes active fields only when plots overflow", async () => {
+    const { DEMO_FIELDS, demoVaultState } = await import("../demo/fixture");
+    const { mapPlotIndices } = await import("./fieldStatus");
+    const [clover, oat, reed, south] = DEMO_FIELDS.map(({ address }) => demoVaultState(address));
+    expect(mapPlotIndices([])).toEqual([]);
+    expect(mapPlotIndices([reed, clover, south, oat])).toEqual([0, 1, 2, 3]);
+    expect(mapPlotIndices([reed, south, undefined, undefined, clover, oat])).toEqual([4, 5, 0, 1]);
+  });
+
   it("shows the rate-limit scene only when every enabled active grant has exhausted a current window", async () => {
     const { DEMO_FIELDS, demoVaultState } = await import("../demo/fixture");
     const { fieldSceneStatus } = await import("./fieldStatus");

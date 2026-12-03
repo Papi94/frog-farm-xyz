@@ -40,6 +40,17 @@ export function fieldSceneStatus(state: Pick<VaultState, "grants" | "adapters" |
   return enabledGrants.every((g) => g.remaining === 0n && g.windowResetsAt > state.nowSeconds) ? "rate-limited" : "active";
 }
 
+/** Small farms keep their plot positions. Larger farms show the active fields first, with stable ties. */
+export function mapPlotIndices(states: readonly (Pick<VaultState, "grants" | "adapters" | "nowSeconds"> | undefined)[]): number[] {
+  const indices = states.map((_, index) => index);
+  if (indices.length <= 4) return indices;
+  const active = (index: number) => {
+    const state = states[index];
+    return state !== undefined && fieldStatus(state) === "active";
+  };
+  return indices.sort((a, b) => Number(active(b)) - Number(active(a))).slice(0, 4);
+}
+
 /** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
 export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
   let value: number | undefined;
