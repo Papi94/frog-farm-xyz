@@ -16,6 +16,7 @@ import {
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { useTx } from "@/lib/hooks";
+import { wasSubmitted } from "@/lib/tx";
 import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { V3_FEE_TIERS } from "@/lib/route";
@@ -85,6 +86,8 @@ export function SetupWizard({
     if (!client) return;
     setReviewing(true);
     setReviewError(undefined);
+    // A rebuilt preview can differ (expiry, grant ids, floors), so it needs a fresh acknowledgement.
+    setAcknowledged(false);
     try {
       const [block, nextGrantId] = await Promise.all([
         client.getBlock(),
@@ -146,6 +149,7 @@ export function SetupWizard({
           state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase())?.config,
         floors,
         firstGrantId: nextGrantId,
+        existingGrants: state.grants,
       });
       setReview({ formKey, build, calls, preview, simulation });
     } catch (e) {
@@ -158,7 +162,7 @@ export function SetupWizard({
   const sign = async () => {
     if (!current?.calls || !current.simulation?.ok) return;
     const data = current.calls.map((c) => c.data);
-    const receipt = await tx.run(config.id, () =>
+    const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, {
         chainId: config.id,
         address: state.address,
@@ -167,8 +171,9 @@ export function SetupWizard({
         args: [data],
       }),
     );
-    if (receipt) {
-      // A signed batch is spent: re-signing it would create duplicate grants. Require a fresh preview.
+    if (wasSubmitted(outcome)) {
+      // A submitted batch is spent, even when its receipt was not seen: re-signing it could create duplicate grants
+      // with a second, independent budget. Require a fresh preview against the new chain state.
       setReview(null);
       setAcknowledged(false);
     }

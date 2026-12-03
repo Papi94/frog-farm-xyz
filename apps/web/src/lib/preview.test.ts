@@ -2,7 +2,14 @@ import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { buildStockTraderGrants } from "@/farmhands/stockTrader";
 import { formatBps, formatDuration, formatRawAmount, formatTimestamp, parseAmount } from "./format";
-import { buildSetupPreview, previewToText, type PreviewContext } from "./preview";
+import { defaultFarmhandEligibility, grantStatus } from "./policy";
+import {
+  buildSetupPreview,
+  overlappingActiveGrants,
+  previewToText,
+  type ExistingGrant,
+  type PreviewContext,
+} from "./preview";
 import type { SetupInput } from "./vaultCalls";
 
 const VAULT: Address = "0x4444444444444444444444444444444444444444";
@@ -184,5 +191,70 @@ describe("setup preview", () => {
     expect(text).toContain("! Feed is not in this chain's configuration. Verify it quotes this token in USD.");
     expect(text).toContain("(route bytes not known to this UI)");
     expect(text).toContain("oracle floor (one max trade, now): not simulated");
+  });
+});
+
+describe("duplicate grants", () => {
+  const existing = (id: bigint, patch: Partial<ExistingGrant> = {}): ExistingGrant => ({
+    id,
+    operator: OPERATOR,
+    adapter: ADAPTER,
+    tokenIn: USDC,
+    tokenOut: NVDAC,
+    expiry: ctx.nowSeconds + 3600n,
+    revoked: false,
+    ...patch,
+  });
+
+  it("flags a new grant that repeats an active grant for the same operator and pair", () => {
+    const preview = buildSetupPreview(setup, { ...ctx, existingGrants: [existing(7n)] });
+    const text = previewToText(preview);
+    expect(preview.warnings).toEqual([
+      "params[0] duplicates active grant #7: the operator's total budget for USDC -> NVDAc would add up.",
+    ]);
+    expect(text).toContain(
+      "    existing active grants: #7 (same operator, adapter, tokenIn and tokenOut)\n      ! This adds a second, independent per-trade cap and budget for the same operator and pair.",
+    );
+  });
+
+  it("ignores revoked, expired, and different grants", () => {
+    const others = [
+      existing(2n, { revoked: true }),
+      existing(3n, { expiry: ctx.nowSeconds - 1n }),
+      existing(4n, { operator: "0x3333333333333333333333333333333333333333" }),
+      existing(5n, { tokenIn: NVDAC, tokenOut: USDC, adapter: "0x5555555555555555555555555555555555555555" }),
+    ];
+    const preview = buildSetupPreview(setup, { ...ctx, existingGrants: others });
+    expect(preview.warnings).toEqual([]);
+    expect(previewToText(preview)).not.toContain("existing active grants");
+    // A grant at exactly its expiry can still execute, so it still counts as active.
+    expect(overlappingActiveGrants(setup.grants[0], [existing(6n, { expiry: ctx.nowSeconds })], ctx.nowSeconds)).toHaveLength(1);
+  });
+});
+
+describe("grant status and default Farmhand eligibility", () => {
+  const now = 1_000n;
+  it("reports active, expired, and revoked grants like FrogVault.execute", () => {
+    expect(grantStatus({ revoked: false, expiry: now }, now)).toBe("active");
+    expect(grantStatus({ revoked: false, expiry: now - 1n }, now)).toBe("expired");
+    expect(grantStatus({ revoked: true, expiry: now + 100n }, now)).toBe("revoked");
+  });
+
+  it("accepts only whitelisted, oracle-checked tokens at or below the default spread", () => {
+    const ok = { allowed: true, oracleCheckDisabled: false, maxSpreadBps: 100 };
+    expect(defaultFarmhandEligibility([{ label: "USDC", config: ok }, { label: "NVDAc", config: ok }])).toEqual({
+      eligible: true,
+      reasons: [],
+    });
+    expect(
+      defaultFarmhandEligibility([
+        { label: "USDC", config: undefined },
+        { label: "NVDAc", config: { ...ok, allowed: false } },
+      ]).reasons,
+    ).toEqual(["USDC is not whitelisted.", "NVDAc is not whitelisted."]);
+    expect(defaultFarmhandEligibility([{ label: "NVDAc", config: { ...ok, maxSpreadBps: 101 } }]).eligible).toBe(false);
+    expect(defaultFarmhandEligibility([{ label: "NVDAc", config: { ...ok, oracleCheckDisabled: true } }]).eligible).toBe(
+      false,
+    );
   });
 });

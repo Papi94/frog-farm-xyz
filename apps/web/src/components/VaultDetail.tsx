@@ -5,17 +5,11 @@ import { useConfig } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
-import type { GrantView, TokenView, VaultState } from "@/lib/chainReads";
+import type { TokenView, VaultState } from "@/lib/chainReads";
 import { formatBps, formatDuration, formatRelative, formatTokenAmount, formatUtc, shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useTx } from "@/lib/hooks";
-import { defaultFarmhandEligibility } from "@/lib/policy";
+import { defaultFarmhandEligibility, grantStatus } from "@/lib/policy";
 import { AddressText, Callout, Section, TxStatus, explorerUrl } from "./ui";
-
-export function grantStatus(g: GrantView, nowSeconds: bigint): "active" | "revoked" | "expired" {
-  if (g.revoked) return "revoked";
-  if (g.expiry < nowSeconds) return "expired";
-  return "active";
-}
 
 export function VaultDetail({ config, state, isOwner }: { config: ChainConfig; state: VaultState; isOwner: boolean }) {
   const wagmiConfig = useConfig();
@@ -115,7 +109,10 @@ export function VaultDetail({ config, state, isOwner }: { config: ChainConfig; s
       >
         {state.grants.length === 0 && <p className="muted">No grants yet. Use the setup wizard to add a Farmhand.</p>}
         {state.omittedGrants > 0n && (
-          <p className="muted small">Showing the newest grants; {state.omittedGrants.toString()} older grant(s) not loaded.</p>
+          <Callout tone="warn">
+            Showing the newest grants; {state.omittedGrants.toString()} older grant(s) are not loaded and are not
+            included in &quot;Revoke all active&quot;. To stop every Farmhand at once, disable the adapter above.
+          </Callout>
         )}
         <div className="grant-list">
           {state.grants.map((g) => {

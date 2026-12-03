@@ -405,7 +405,8 @@ pre.raw {
   font-size: 0.9rem;
 }
 
-.tx-failed {
+.tx-failed,
+.tx-unconfirmed {
   color: var(--danger);
 }
 

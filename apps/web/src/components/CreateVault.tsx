@@ -26,7 +26,7 @@ export function CreateVault({
   const create = async () => {
     if (!config.factory) return;
     const factory = config.factory;
-    const receipt = await tx.run(config.id, () =>
+    const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, {
         chainId: config.id,
         address: factory,
@@ -35,8 +35,12 @@ export function CreateVault({
         args: [owner],
       }),
     );
-    if (!receipt) return;
-    const [created] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: receipt.logs }).filter(
+    if (outcome.kind !== "confirmed") return;
+    const [created] = parseEventLogs({
+      abi: frogVaultFactoryAbi,
+      eventName: "VaultCreated",
+      logs: outcome.receipt.logs,
+    }).filter(
       (l) => l.address.toLowerCase() === factory.toLowerCase(),
     );
     if (created) {

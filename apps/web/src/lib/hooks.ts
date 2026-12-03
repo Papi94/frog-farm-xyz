@@ -2,13 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
-import { getAddress, isAddress, type Address, type Hex, type TransactionReceipt } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import type { ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { errorMessage } from "./errors";
 import { fetchActivity, fetchOwnedVaults, fetchVaultState } from "./chainReads";
+import { executeTx, wasSubmitted, type TxOutcome, type TxState } from "./tx";
 
 export function useOwnedVaults(config: ChainConfig, owner: Address | undefined) {
   const client = usePublicClient({ chainId: config.id });
@@ -104,12 +105,7 @@ export function useWatchedVaults(chainId: number, owner: Address | undefined) {
 
 export { errorMessage };
 
-export type TxState =
-  | { status: "idle" }
-  | { status: "signing" }
-  | { status: "pending"; hash: Hex }
-  | { status: "confirmed"; hash: Hex }
-  | { status: "failed"; hash?: Hex; error: string };
+export type { TxOutcome, TxState };
 
 /** Runs one wallet transaction: sign, wait for the receipt, then refresh all chain reads. */
 export function useTx() {
@@ -120,29 +116,17 @@ export function useTx() {
   const inFlight = useRef(false);
 
   const run = useCallback(
-    async (chainId: number, send: () => Promise<Hex>): Promise<TransactionReceipt | undefined> => {
-      if (inFlight.current) return undefined;
-      inFlight.current = true;
-      setState({ status: "signing" });
-      let hash: Hex | undefined;
-      try {
-        hash = await send();
-        setState({ status: "pending", hash });
-        const receipt = await waitForTransactionReceipt(config, { hash, chainId: chainId as SupportedChainId });
-        if (receipt.status !== "success") {
-          setState({ status: "failed", hash, error: "Transaction reverted." });
-          return undefined;
-        }
-        setState({ status: "confirmed", hash });
-        // Refresh reads in the background; slow log scans must not hold up the caller.
-        void queryClient.invalidateQueries();
-        return receipt;
-      } catch (error) {
-        setState({ status: "failed", hash, error: errorMessage(error) });
-        return undefined;
-      } finally {
-        inFlight.current = false;
-      }
+    async (chainId: number, send: () => Promise<Hex>): Promise<TxOutcome> => {
+      const outcome = await executeTx({
+        guard: inFlight,
+        send,
+        wait: (hash) => waitForTransactionReceipt(config, { hash, chainId: chainId as SupportedChainId }),
+        setState,
+      });
+      // Refresh reads in the background whenever something may have changed; slow log scans must not hold up the
+      // caller.
+      if (wasSubmitted(outcome)) void queryClient.invalidateQueries();
+      return outcome;
     },
     [config, queryClient],
   );

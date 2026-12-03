@@ -17,6 +17,7 @@ import {
   type OwnerCallRow,
 } from "@/lib/ownerCall";
 import { describeRevert } from "@/lib/revert";
+import { wasSubmitted } from "@/lib/tx";
 import { AgentProposals } from "./AgentProposals";
 import { Callout, Section, TxStatus } from "./ui";
 
@@ -162,6 +163,7 @@ function OwnerCallPanel({ config, state, account, isOwner }: Props) {
   const simulate = async () => {
     if (!calldata || !client) return;
     setSimulating(true);
+    setAcknowledged(false);
     try {
       const result = await client.call({ account, to: state.address, data: calldata, value });
       const results = result.data
@@ -178,7 +180,7 @@ function OwnerCallPanel({ config, state, account, isOwner }: Props) {
   const sign = async () => {
     if (!sim?.ok || !calldata) return;
     const calls = parsed.calls;
-    const receipt = await tx.run(config.id, () =>
+    const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, {
         chainId: config.id,
         address: state.address,
@@ -188,8 +190,9 @@ function OwnerCallPanel({ config, state, account, isOwner }: Props) {
         value,
       }),
     );
-    if (receipt) {
-      // Executed calls need a fresh simulation and acknowledgement before they can be signed again.
+    if (wasSubmitted(outcome)) {
+      // Submitted calls, even unconfirmed ones, need a fresh simulation and acknowledgement before they can be signed
+      // again, so one click cannot repeat a transfer.
       setSimulation(undefined);
       setAcknowledged(false);
     }

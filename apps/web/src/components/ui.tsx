@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { ChainConfig } from "@/config/chains";
-import type { TxState } from "@/lib/hooks";
+import type { TxState } from "@/lib/tx";
 import { shortAddress } from "@/lib/format";
 
 export function explorerUrl(config: ChainConfig, kind: "tx" | "address", value: string): string | undefined {
@@ -33,6 +33,9 @@ export function TxStatus({ config, state }: { config: ChainConfig; state: TxStat
     pending: "Submitted, waiting for confirmation…",
     confirmed: "Confirmed.",
     failed: `Failed: ${state.status === "failed" ? state.error : ""}`,
+    unconfirmed: `Submitted, but the confirmation could not be read (${
+      state.status === "unconfirmed" ? state.error : ""
+    }). Check the transaction in the explorer before doing anything again; it may still be mined.`,
   }[state.status];
   return (
     <p className={`tx tx-${state.status}`} role="status">

@@ -34,6 +34,37 @@ export interface PreviewContext {
   floors?: readonly (FloorResult | { error: string })[];
   /** Id the first new grant will get (vault.nextGrantId). */
   firstGrantId?: bigint;
+  /** Grants already on the vault, to flag new grants that duplicate an active one. */
+  existingGrants?: readonly ExistingGrant[];
+}
+
+export interface ExistingGrant {
+  id: bigint;
+  operator: Address;
+  adapter: Address;
+  tokenIn: Address;
+  tokenOut: Address;
+  expiry: bigint;
+  revoked: boolean;
+}
+
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Active grants (not revoked, not expired) with the same operator, adapter, and token pair as `g`. */
+export function overlappingActiveGrants(
+  g: Pick<ExistingGrant, "operator" | "adapter" | "tokenIn" | "tokenOut">,
+  existing: readonly ExistingGrant[],
+  nowSeconds: bigint,
+): ExistingGrant[] {
+  return existing.filter(
+    (e) =>
+      !e.revoked &&
+      e.expiry >= nowSeconds &&
+      sameAddress(e.operator, g.operator) &&
+      sameAddress(e.adapter, g.adapter) &&
+      sameAddress(e.tokenIn, g.tokenIn) &&
+      sameAddress(e.tokenOut, g.tokenOut),
+  );
 }
 
 export interface PreviewField {
@@ -218,6 +249,20 @@ export function buildSetupPreview(input: SetupInput, ctx: PreviewContext): Setup
           value: eligibility.eligible ? "eligible" : "will refuse this grant",
           warning: eligibility.eligible ? undefined : eligibility.reasons.join(" "),
         });
+
+        const overlaps = overlappingActiveGrants(g, ctx.existingGrants ?? [], ctx.nowSeconds);
+        if (overlaps.length > 0) {
+          const ids = overlaps.map((e) => `#${e.id.toString()}`).join(", ");
+          fields.push({
+            label: "existing active grants",
+            value: `${ids} (same operator, adapter, tokenIn and tokenOut)`,
+            warning:
+              "This adds a second, independent per-trade cap and budget for the same operator and pair. Revoke the existing grant first unless you intend to raise the operator's total allowance.",
+          });
+          warnings.push(
+            `params[${i}] duplicates active grant ${ids}: the operator's total budget for ${symbolOf(ctx, g.tokenIn)} -> ${symbolOf(ctx, g.tokenOut)} would add up.`,
+          );
+        }
 
         const id = ctx.firstGrantId === undefined ? "" : ` (grant #${(ctx.firstGrantId + BigInt(i)).toString()})`;
         return { title: `params[${i}]${id}`, fields };

@@ -26,3 +26,13 @@ export function defaultFarmhandEligibility(
   }
   return { eligible: reasons.length === 0, reasons };
 }
+
+/**
+ * Display status of a grant, matching FrogVault.execute: revoked grants never execute, and a grant expires once the
+ * block time is past its expiry (execution at exactly `expiry` is still allowed).
+ */
+export function grantStatus(g: { revoked: boolean; expiry: bigint }, nowSeconds: bigint): "active" | "revoked" | "expired" {
+  if (g.revoked) return "revoked";
+  if (nowSeconds > g.expiry) return "expired";
+  return "active";
+}
