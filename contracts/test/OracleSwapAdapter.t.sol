@@ -13,7 +13,6 @@ import {MockAggregator} from "./mocks/MockAggregator.sol";
 contract OracleSwapAdapterTest is Test {
     address internal owner = makeAddr("owner");
     address internal trader = makeAddr("trader");
-    address internal recipient = makeAddr("recipient");
     address internal attacker = makeAddr("attacker");
 
     OracleSwapAdapter internal adapter;
@@ -101,20 +100,19 @@ contract OracleSwapAdapterTest is Test {
     // Swaps
     // ------------------------------------------------------------------
 
-    function test_swap_pullsExactInputAndPaysOnlyRecipient() public {
+    function test_swap_pullsExactInputAndPaysOnlyCaller() public {
         uint256 adapterUsdcBefore = usdc.balanceOf(address(adapter));
         uint256 adapterWbtcBefore = wbtc.balanceOf(address(adapter));
 
         vm.startPrank(trader);
         usdc.approve(address(adapter), 50e6);
         vm.expectEmit(address(adapter));
-        emit OracleSwapAdapter.Swapped(trader, recipient, address(usdc), address(wbtc), 50e6, 49_750);
-        uint256 out = adapter.swap(address(usdc), address(wbtc), 50e6, 49_750, recipient, buyRoute);
+        emit OracleSwapAdapter.Swapped(trader, trader, address(usdc), address(wbtc), 50e6, 49_750);
+        uint256 out = adapter.swap(address(usdc), address(wbtc), 50e6, 49_750, trader, buyRoute);
         vm.stopPrank();
 
         assertEq(out, 49_750);
-        assertEq(wbtc.balanceOf(recipient), 49_750);
-        assertEq(wbtc.balanceOf(trader), 1e8, "caller receives nothing");
+        assertEq(wbtc.balanceOf(trader), 1e8 + 49_750);
         assertEq(usdc.balanceOf(trader), 10_000e6 - 50e6);
         assertEq(usdc.balanceOf(address(adapter)), adapterUsdcBefore + 50e6);
         assertEq(wbtc.balanceOf(address(adapter)), adapterWbtcBefore - 49_750);
@@ -124,21 +122,21 @@ contract OracleSwapAdapterTest is Test {
     function test_swap_sellDirection() public {
         vm.startPrank(trader);
         wbtc.approve(address(adapter), 50_000);
-        uint256 out = adapter.swap(address(wbtc), address(usdc), 50_000, 1, recipient, sellRoute);
+        uint256 out = adapter.swap(address(wbtc), address(usdc), 50_000, 1, trader, sellRoute);
         vm.stopPrank();
         assertEq(out, 49.75e6);
-        assertEq(usdc.balanceOf(recipient), 49.75e6);
+        assertEq(usdc.balanceOf(trader), 10_000e6 + 49.75e6);
     }
 
     function test_swap_rejectsRouteThatDoesNotMatchPair() public {
         vm.startPrank(trader);
         usdc.approve(address(adapter), 50e6);
         vm.expectRevert(OracleSwapAdapter.InvalidRoute.selector);
-        adapter.swap(address(usdc), address(wbtc), 50e6, 0, recipient, sellRoute);
+        adapter.swap(address(usdc), address(wbtc), 50e6, 0, trader, sellRoute);
         vm.expectRevert(OracleSwapAdapter.InvalidRoute.selector);
-        adapter.swap(address(usdc), address(wbtc), 50e6, 0, recipient, abi.encodePacked(buyRoute, uint8(0)));
+        adapter.swap(address(usdc), address(wbtc), 50e6, 0, trader, abi.encodePacked(buyRoute, uint8(0)));
         vm.expectRevert(OracleSwapAdapter.InvalidRoute.selector);
-        adapter.swap(address(usdc), address(wbtc), 50e6, 0, recipient, "");
+        adapter.swap(address(usdc), address(wbtc), 50e6, 0, trader, "");
         vm.stopPrank();
     }
 
@@ -146,10 +144,10 @@ contract OracleSwapAdapterTest is Test {
         vm.startPrank(trader);
         usdc.approve(address(adapter), 50e6);
         vm.expectRevert(abi.encodeWithSelector(OracleSwapAdapter.InsufficientOutput.selector, 49_750, 49_751));
-        adapter.swap(address(usdc), address(wbtc), 50e6, 49_751, recipient, buyRoute);
+        adapter.swap(address(usdc), address(wbtc), 50e6, 49_751, trader, buyRoute);
         // Dust that rounds to zero output is rejected even with a zero minimum.
         vm.expectRevert(abi.encodeWithSelector(OracleSwapAdapter.InsufficientOutput.selector, 0, 0));
-        adapter.swap(address(usdc), address(wbtc), 1, 0, recipient, buyRoute);
+        adapter.swap(address(usdc), address(wbtc), 1, 0, trader, buyRoute);
         vm.stopPrank();
     }
 
@@ -160,18 +158,28 @@ contract OracleSwapAdapterTest is Test {
         usdc.approve(address(adapter), 200_000e6);
         // 200,000 USDC buys ~1.99 BTC but the adapter holds 1 BTC.
         vm.expectRevert(abi.encodeWithSelector(OracleSwapAdapter.InsufficientInventory.selector, 1e8, 1.99e8));
-        adapter.swap(address(usdc), address(wbtc), 200_000e6, 0, recipient, buyRoute);
+        adapter.swap(address(usdc), address(wbtc), 200_000e6, 0, trader, buyRoute);
         vm.stopPrank();
     }
 
-    function test_swap_rejectsZeroAmountAndZeroRecipient() public {
+    function test_swap_rejectsZeroAmount() public {
         vm.startPrank(trader);
         usdc.approve(address(adapter), 50e6);
         vm.expectRevert(OracleSwapAdapter.ZeroAmount.selector);
-        adapter.swap(address(usdc), address(wbtc), 0, 0, recipient, buyRoute);
-        vm.expectRevert(OracleSwapAdapter.ZeroAddress.selector);
+        adapter.swap(address(usdc), address(wbtc), 0, 0, trader, buyRoute);
+        vm.stopPrank();
+    }
+
+    function test_swap_rejectsRecipientOtherThanCaller() public {
+        vm.startPrank(trader);
+        usdc.approve(address(adapter), 50e6);
+        vm.expectRevert(OracleSwapAdapter.RecipientNotCaller.selector);
+        adapter.swap(address(usdc), address(wbtc), 50e6, 0, attacker, buyRoute);
+        vm.expectRevert(OracleSwapAdapter.RecipientNotCaller.selector);
         adapter.swap(address(usdc), address(wbtc), 50e6, 0, address(0), buyRoute);
         vm.stopPrank();
+        assertEq(usdc.balanceOf(trader), 10_000e6);
+        assertEq(wbtc.balanceOf(attacker), 0);
     }
 
     function test_swap_requiresCallerApproval() public {

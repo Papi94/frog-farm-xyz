@@ -16,8 +16,8 @@ import {PriceFloor} from "../libraries/PriceFloor.sol";
 /// revocation flow can still execute real swaps there. It is not a market and must not be enabled in a production
 /// vault.
 /// @dev `route` must be exactly `abi.encodePacked(tokenIn, tokenOut)`, so a vault grant pins the pair through its route
-/// hash. The adapter pulls exactly `amountIn` from the caller, sends output only to `recipient`, and keeps no
-/// approvals. Anyone may trade against the inventory at oracle price less the spread; the owner funds the inventory and
+/// hash. The adapter pulls exactly `amountIn` from the caller, sends output only back to the caller (`recipient` must
+/// equal `msg.sender`, as for UniswapV3Adapter), and keeps no approvals. Anyone may trade against the inventory at oracle price less the spread; the owner funds the inventory and
 /// can withdraw it. The spread must stay below the vault's oracle spread (sum of both tokens' settings) or the vault
 /// will reject fills.
 contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
@@ -57,6 +57,7 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
     error InvalidMaxStaleness();
     error FeedNotSet(address token);
     error InvalidRoute();
+    error RecipientNotCaller();
     error InsufficientOutput(uint256 amountOut, uint256 minAmountOut);
     error InsufficientInventory(uint256 available, uint256 amountOut);
 
@@ -121,7 +122,7 @@ contract OracleSwapAdapter is ISwapAdapter, Ownable, ReentrancyGuard {
         address recipient,
         bytes calldata route
     ) external nonReentrant returns (uint256 amountOut) {
-        if (recipient == address(0)) revert ZeroAddress();
+        if (recipient != msg.sender) revert RecipientNotCaller();
         if (amountIn == 0) revert ZeroAmount();
         if (keccak256(route) != keccak256(abi.encodePacked(tokenIn, tokenOut))) revert InvalidRoute();
 

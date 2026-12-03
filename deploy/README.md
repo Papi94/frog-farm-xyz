@@ -68,7 +68,7 @@ A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [
 Hedera testnet has no BTC/ETH liquidity we control, so the demo uses test assets and a demo-only adapter:
 
 - `DemoToken` (`contracts/src/demo/`): owner-mintable plain ERC20 tokens, tWBTC (8 decimals) and tUSDC (6 decimals). Plain ERC20 contracts on the Hedera EVM need no HTS association.
-- `OracleSwapAdapter`: fills swaps from its own inventory at the Chainlink price less a configurable spread (50 bps in the demo), pays only the given recipient, and accepts only the route `abi.encodePacked(tokenIn, tokenOut)`. It is not a market. Never enable it in a production vault.
+- `OracleSwapAdapter`: fills swaps from its own inventory at the Chainlink price less a configurable spread (50 bps in the demo), pays output only back to the calling vault (the recipient must be the caller), and accepts only the route `abi.encodePacked(tokenIn, tokenOut)`. It is not a market. Never enable it in a production vault.
 - Chainlink testnet feeds from `chains.json`: BTC/USD for tWBTC and USDC/USD for tUSDC, at the default 100 bps spread and a 25 h maximum age.
 
 `HederaDemo.s.sol` runs these steps:
