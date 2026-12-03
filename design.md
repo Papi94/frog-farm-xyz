@@ -4,14 +4,36 @@ Frog Farm is a DeFi smart vault that lets users delegate specific on-chain actio
 
 ## Vault and permissions
 
-- The vault owner controls withdrawals, enabled adapters, grants, and revocation. The operator can request only the actions granted for that vault. It has no generic execution capability or access to owner functions.
-- The owner can grant multiple permissions in one transaction. Each grant binds an operator to an approved adapter, action, token pair, spend limits, and expiry. The UI previews the exact grants before signing. Revoking a grant takes effect for subsequent execution even when an action was proposed earlier.
+- The vault owner controls withdrawals, enabled adapters, the token whitelist, grants, and revocation. The operator can request only the actions granted for that vault. It has no generic execution capability or access to owner functions.
+- The owner can grant multiple permissions in one transaction. Each grant binds an operator to an approved adapter, action, token pair, allowed routes, spend limits, and expiry. Each trade's requested input must fit the per-trade cap and the remaining total budget. After the swap, only the input actually consumed, measured from the vault's balance change, is charged to the budget. The UI previews the exact grants before signing. Revoking a grant takes effect for subsequent execution even when an action was proposed earlier. The owner can batch adapter, token, and grant setup into one transaction.
 - Use typed adapters with explicitly approved deployments and actions. The vault enforces authorization at execution time, even if the orchestrator or its signer is compromised. Adapter changes require owner approval.
-- Emit events for grants, revocations, and executed actions so owners can inspect activity and compare it with submitted decisions.
+- Emit events for token settings, grants, revocations, executed actions, and owner calls so owners can inspect activity and compare it with submitted decisions.
+
+### Token whitelist and price bound
+
+- Grants can only use tokens the owner whitelists. When the owner whitelists a token, they set its Chainlink USD feed, a maximum feed age, and a maximum spread. The spread is how far below the Chainlink value a fill may land for that token.
+- At execution, the vault computes the expected output from both tokens' feeds and subtracts the sum of both tokens' spreads. The result is the oracle floor. The vault enforces the larger of the floor and the operator's minimum, never less than one raw unit, and checks the actual balance change against it. On L2s the vault also requires the sequencer uptime feed to be up and past its grace period.
+- The recommended default spread is 100 bps per token. The default maximum feed age is the feed's heartbeat plus one hour. The contract caps one token's spread at 2,500 bps. Feeds that stop updating outside market hours make trades revert until a fresh update arrives.
+- An owner can explicitly disable the oracle check for a token so the vault can hold and trade tokens without a Chainlink feed. Swaps involving that token then have no oracle floor and require a non-zero minimum output from the operator. This is an advanced, unsafe option. The UI hides it by default and requires the owner to tick an explicit confirmation before signing. Re-enabling the check applies to every later execution.
+- For launch we recommend only oracle-checked tokens. Default Farmhands act only on grants whose tokens have the oracle check enabled and a spread at or below the recommended default. Other configurations remain possible on-chain so integrations can extend the vault later.
+
+### Owner execution
+
+- The owner can execute arbitrary calls from the vault, with native value, in one atomic batch. This keeps funds recoverable whatever adapters, grants, or tokens the vault holds. Calls with data require contract code at the target. Plain native transfers can go to any address.
+- Only the owner can reach owner execution. Operators, adapters, and agents cannot call it, including by reentering during a swap. Each call emits its target, value, and selector.
+
+### Agent-proposed transactions (feature-flagged)
+
+A later feature lets an agent propose a transaction for the owner to review and sign through owner execution. Build it behind a backend and UI feature flag that is off by default. It needs these guardrails before release:
+
+- The backend renders proposals from typed, versioned proposal schemas. It decodes calldata only against verified ABIs for allowlisted targets and selectors, and always shows the raw target, value, and calldata alongside the decoded view.
+- Every proposal is simulated against current state before display. The UI shows the expected balance and approval changes and flags transfers or approvals to any address other than the vault, unlimited approvals, unknown selectors, and failed simulations.
+- Proposals expire, bind the chain, vault, and nonce, and are recorded in the audit log with the strategy, provider, and model versions. The owner's wallet signs. Agents never hold owner keys.
+- Alerts notify the owner when a proposal is created, when owner execution or token settings change, when an oracle check is disabled, and when an operator execution fails. Configure alert channels before enabling the flag.
 
 ## Base and Uniswap
 
-The first trading integration is a Uniswap adapter on Base. The adapter uses a configured router, fixes the swap recipient to the originating vault, and enforces allowed routes, token pairs, spend limits, and a deadline. Enforce a minimum received amount from a policy bound that is independent of the model's proposal. Scope token approvals to each trade and verify the vault receives the expected output.
+The first trading integration is a Uniswap adapter on Base. The adapter uses a configured router, fixes the swap recipient to the originating vault, and enforces allowed routes, token pairs, spend limits, and a deadline. Enforce a minimum received amount from the owner's per-token oracle bound, which is independent of the model's proposal. Scope token approvals to each trade and verify the vault receives the expected output.
 
 The Stock Trader Farmhand is the first strategy template. Choose demo assets and liquidity during integration. The demo needs a route whose output can be verified from the vault's token balance.
 
@@ -56,4 +78,4 @@ Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vault
 - Verify rejection of a changed recipient, an amount above the grant, an invalid minimum-output policy, and an otherwise valid swap after revocation.
 - Deploy on Hedera testnet and verify the permission and revocation flow with test assets.
 
-Open decisions include the demo token pair and market-data source, how to measure spend across multiple trades, the independent price-bound mechanism, and whether to support additional adapters during the hackathon.
+Open decisions include the demo token pair and market-data source and whether to support additional adapters during the hackathon.
