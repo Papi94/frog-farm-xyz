@@ -78,14 +78,10 @@ func runSchema(t *testing.T, schema, dir string, kinds []string, goCheck func([]
 func TestReportPayloadSchemaFixtures(t *testing.T) {
 	for _, kind := range []string{"decision", "hold", "execution-context"} {
 		t.Run(kind, func(t *testing.T) {
+			// report.ValidatePayload, which the reporter runs before signing, must agree with the schema on every
+			// fixture. It includes the byte-level payload rules.
 			runSchema(t, "reports/payloads/"+kind+".v1.schema.json", "reports/"+kind+".v1",
-				[]string{"valid", "invalid"}, nil)
-			// Every valid fixture also passes the byte-level payload rules.
-			for name, b := range fixtures(t, "reports/"+kind+".v1/valid") {
-				if err := report.CheckPayload(b); err != nil {
-					t.Errorf("%s: %v", name, err)
-				}
-			}
+				[]string{"valid", "invalid"}, func(b []byte) error { return report.ValidatePayload(kind, b) })
 		})
 	}
 }
@@ -155,6 +151,9 @@ func TestReportVectorsMatchSchemas(t *testing.T) {
 		s := compile(t, "reports/payloads/"+req.Report.Kind+".v1.schema.json")
 		if err := schemaValid(s, payload); err != nil {
 			t.Errorf("%s payload: %v", r.Name, err)
+		}
+		if err := report.ValidatePayload(req.Report.Kind, payload); err != nil {
+			t.Errorf("%s payload: Go check: %v", r.Name, err)
 		}
 	}
 	for _, n := range v.Negative {
