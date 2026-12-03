@@ -56,6 +56,35 @@ The provider receives only the input required for its decision. It has no filesy
 
 A later release can ask independent providers to approve the same canonical action by quorum. Bind approvals to the chain, vault, action, limits, expiry, and nonce. Keep on-chain authorization and risk checks in place for quorum-approved actions.
 
+## Indexer and backend reporting
+
+The web UI reads from an indexer, never from the backend. The backend never accepts inbound connections.
+
+### Components
+
+- **Backend orchestrator (private).** It runs on a host with no inbound ports. It makes only outbound connections: to its RPC, its decision provider, and the indexer ingest endpoint.
+- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, balances and grant state. It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI.
+- **On-chain facts always come from the chain.** A report can point to a transaction hash, but the indexer and the UI show executions, balances, and grant state only from chain data.
+
+### Keeping the backend's address private
+
+- The backend pushes reports to the indexer over the private Tailscale network. The ingest endpoint listens only on the indexer's tailnet interface. The public interface serves the read API only, so the ingest endpoint is not reachable or discoverable from the internet.
+- The indexer never stores, logs to the public API, or returns the network address of a report sender. Reports contain no hostnames, RPC URLs, keys, or provider credentials; the audit redaction rules apply.
+- Without a tailnet, the fallback is a public HTTPS ingest endpoint behind the indexer's reverse proxy. The backend's address is then visible only to the indexer host, and the signature rules below still apply.
+
+### Report authenticity
+
+- Each report is EIP-712 typed data signed by the grant's operator key. Domain: `name` "Frog Farm Report", `version` "1", `chainId`, and `verifyingContract` set to the vault. Message: `vault`, `grantId`, `operator`, `sequence` (strictly increasing per operator and vault), `issuedAt` (unix seconds), `kind` (for example `decision`, `hold`, or `execution`), and `payloadHash`, the keccak256 of the canonical JSON payload. EIP-712 signatures cannot be replayed as transactions, and the operator key stays bounded on-chain by its grants.
+- The indexer stores a report only if all of these hold:
+  - the signature recovers to `operator`;
+  - `getGrant(grantId).operator` equals `operator` on-chain;
+  - `issuedAt` is within five minutes of the indexer's clock;
+  - `sequence` is greater than the last stored sequence for that operator and vault;
+  - the payload matches `payloadHash`, fits its versioned schema, and stays under the size limit.
+
+  It rate-limits ingest per operator.
+- The indexer serves reports together with their signatures. The UI re-verifies every signature in the browser and checks the operator on-chain before marking a report verified. A compromised indexer can withhold reports but cannot forge or alter them. Reports that fail verification are hidden or flagged.
+
 ## Farmhands and interface
 
 A Farmhand is a predefined strategy template with versioned JSON parameter definitions. The GUI renders inputs for tokens, sizing, limits, and other strategy-specific parameters. Keep the operating parameters distinct from the permissions the owner signs and the vault enforces.
@@ -67,7 +96,8 @@ Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vault
 | Path | Responsibility |
 | --- | --- |
 | `contracts/` | Vault, permissions, typed on-chain adapters, and contract tests |
-| `backend/` | Go orchestrator, provider integration, simulations, and execution audit |
+| `backend/` | Go orchestrator, provider integration, simulations, execution audit, and signed reports |
+| `indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI |
 | `apps/web/` | Vault setup, Farmhand assignment, permissions, and activity |
 | `schemas/` | Versioned Farmhand parameter and provider decision schemas |
 | `deploy/` | Chain configuration, deployment tooling, and deployment records |
