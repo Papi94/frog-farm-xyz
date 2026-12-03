@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "frogfarm:farmhand:stock-trader:v1",
+  "title": "Stock Trader v1",
+  "description": "Operating parameters for the Stock Trader Farmhand. These are off-chain strategy settings. The vault grants the owner signs set the hard limits; these parameters can only make the Farmhand more conservative.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stableToken",
+    "stockToken",
+    "riskProfile",
+    "targetStockAllocationPct",
+    "rebalanceThresholdPct",
+    "maxTradeFractionPct",
+    "minMinutesBetweenTrades",
+    "operatorSlippageBps",
+    "marketHoursOnly"
+  ],
+  "properties": {
+    "stableToken": {
+      "type": "string",
+      "title": "Stable token",
+      "description": "Quote token the Farmhand buys with and sells into. Must be whitelisted with the oracle check enabled.",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "stockToken": {
+      "type": "string",
+      "title": "Stock token",
+      "description": "Stock token the Farmhand trades. Must be whitelisted with the oracle check enabled.",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "riskProfile": {
+      "type": "string",
+      "title": "Risk profile",
+      "enum": ["conservative", "balanced", "aggressive"],
+      "default": "balanced"
+    },
+    "targetStockAllocationPct": {
+      "type": "integer",
+      "title": "Target stock allocation (%)",
+      "description": "Share of vault value the Farmhand aims to hold in the stock token.",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 50
+    },
+    "rebalanceThresholdPct": {
+      "type": "integer",
+      "title": "Rebalance threshold (%)",
+      "description": "Drift from the target allocation before the Farmhand considers a trade.",
+      "minimum": 1,
+      "maximum": 50,
+      "default": 5
+    },
+    "maxTradeFractionPct": {
+      "type": "integer",
+      "title": "Max trade size (% of grant cap)",
+      "description": "Largest single trade as a percentage of the grant's per-trade cap.",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 50
+    },
+    "minMinutesBetweenTrades": {
+      "type": "integer",
+      "title": "Minimum minutes between trades",
+      "minimum": 5,
+      "maximum": 10080,
+      "default": 60
+    },
+    "operatorSlippageBps": {
+      "type": "integer",
+      "title": "Operator slippage tolerance (bps)",
+      "description": "Tolerance for the operator's own minimum output versus its quote. The vault's oracle floor still applies.",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 50
+    },
+    "marketHoursOnly": {
+      "type": "boolean",
+      "title": "Trade only during market hours",
+      "description": "Skip decisions while the stock feed is outside its update window.",
+      "default": true
+    }
+  }
+}

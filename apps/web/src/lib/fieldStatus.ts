@@ -1,0 +1,48 @@
+import type { Address } from "viem";
+import type { GrantView, VaultState } from "./chainReads";
+import { grantStatus } from "./policy";
+
+export type FieldStatus = "active" | "unassigned" | "revoked" | "expired" | "paused";
+
+export const FIELD_STATUS: Record<FieldStatus, { label: string; kind: "success" | "neutral" | "danger" | "warning" }> = {
+  active: { label: "Active", kind: "success" },
+  unassigned: { label: "No Farmhand", kind: "neutral" },
+  revoked: { label: "Revoked", kind: "danger" },
+  expired: { label: "Expired grant", kind: "warning" },
+  paused: { label: "Adapter off", kind: "warning" },
+};
+
+/**
+ * One label per field, matching FrogVault.execute: active when some grant is unrevoked and unexpired and its adapter is
+ * enabled; "paused" when active grants exist but every one of their adapters is disabled; otherwise the reason no grant
+ * can execute.
+ */
+export function fieldStatus(state: Pick<VaultState, "grants" | "adapters" | "nowSeconds">): FieldStatus {
+  if (state.grants.length === 0) return "unassigned";
+  const active = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+  if (active.length > 0) {
+    const enabled = (a: Address) => state.adapters.some((x) => x.enabled && x.address.toLowerCase() === a.toLowerCase());
+    return active.some((g) => enabled(g.adapter)) ? "active" : "paused";
+  }
+  return state.grants.some((g) => !g.revoked) ? "expired" : "revoked";
+}
+
+export function activeGrants(state: Pick<VaultState, "grants" | "nowSeconds">): GrantView[] {
+  return state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+}
+
+/** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
+export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
+  let value: number | undefined;
+  let partial = false;
+  for (const t of state.tokens) {
+    if (t.balance === undefined || t.balance === 0n) continue;
+    if (t.usdValue === undefined) partial = true;
+    else value = (value ?? 0) + t.usdValue;
+  }
+  return { value, partial };
+}
+
+export function formatUsd(value: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
+}

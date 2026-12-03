@@ -1,0 +1,91 @@
+"use client";
+
+import { useState } from "react";
+import type { Address } from "viem";
+import { useConfig } from "wagmi";
+import { writeContract } from "wagmi/actions";
+import { frogVaultAbi } from "@/abi";
+import { adapterLabel } from "@/lib/adapters";
+import type { GrantView, VaultState } from "@/lib/chainReads";
+import { shortAddress } from "@/lib/format";
+import { symbolOf } from "@/lib/tokens";
+import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
+import { OwnerTxDialog } from "./OwnerTxDialog";
+import { Notice } from "./ui";
+import type { VaultScope } from "./VaultGate";
+
+/** setAdapter(adapter, enabled) through the owner review dialog. */
+export function useAdapterToggle(scope: VaultScope) {
+  const wagmiConfig = useConfig();
+  const [pending, setPending] = useState<{ adapter: Address; enabled: boolean } | null>(null);
+  const dialog = pending && scope.vault && (
+    <OwnerTxDialog
+      title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
+      receiptTitle={`setAdapter(${shortAddress(pending.adapter)}, ${pending.enabled})`}
+      rows={[
+        ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
+        ["Function", "setAdapter(address,bool)"],
+        ["Adapter", <span key="a" className="mono break">{pending.adapter}</span>],
+        ["Change", pending.enabled ? "Disabled → enabled" : "Enabled → disabled"],
+        ["Effect", pending.enabled ? "Grants for this adapter can execute again" : "Every grant using this adapter stops executing"],
+        ["Grants changed", "None"],
+      ]}
+      config={scope.config}
+      account={scope.account}
+      to={scope.vault}
+      data={encodeSetAdapter(pending.adapter, pending.enabled)}
+      canSign={scope.ownerActions}
+      send={() =>
+        writeContract(wagmiConfig, {
+          chainId: scope.config.id,
+          address: scope.vault!,
+          abi: frogVaultAbi,
+          functionName: "setAdapter",
+          args: [pending.adapter, pending.enabled],
+        })
+      }
+      onClose={() => setPending(null)}
+    />
+  );
+  return { dialog, open: (adapter: Address, enabled: boolean) => setPending({ adapter, enabled }) };
+}
+
+
+/** revoke(grantIds) through the owner review dialog. */
+export function useRevoke(scope: VaultScope, state: VaultState | undefined) {
+  const wagmiConfig = useConfig();
+  const [grants, setGrants] = useState<GrantView[] | null>(null);
+  const ids = grants?.map((g) => g.id) ?? [];
+  const dialog = grants && scope.vault && (
+    <OwnerTxDialog
+      title="Call the Farmhand in"
+      receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
+      rows={[
+        ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
+        ["Function", "revoke(uint256[])"],
+        ["Grant ids", ids.map((i) => `#${i}`).join(", ")],
+        [
+          "Grants covered",
+          grants
+            .map((g) => `#${g.id} ${symbolOf(state, g.tokenIn, scope.config)} → ${symbolOf(state, g.tokenOut, scope.config)}, operator ${shortAddress(g.operator)}`)
+            .join("; "),
+        ],
+        ["Effect", "Every later execution with these grants reverts with GrantRevokedError"],
+        ["Funds transferred", "None"],
+      ]}
+      config={scope.config}
+      account={scope.account}
+      to={scope.vault}
+      data={encodeRevoke(ids)}
+      canSign={scope.ownerActions}
+      send={() =>
+        writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
+      }
+      onClose={() => setGrants(null)}
+    >
+      <Notice kind="warning">Revocation does not undo swaps that already executed. Proposed but unexecuted actions are blocked once it confirms.</Notice>
+    </OwnerTxDialog>
+  );
+  return { dialog, open: setGrants };
+}
+

@@ -1,0 +1,187 @@
+/* App-specific additions on top of the ported prototype styles. Tokens come from base.css and components.css. */
+
+/* TeX Gyre Bonum (GUST Font License, see /fonts/GUST-FONT-LICENSE.txt): the metric-compatible Bookman derivative. */
+@font-face {
+  font-family: "TeX Gyre Bonum";
+  src: url("/fonts/texgyrebonum-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "TeX Gyre Bonum";
+  src: url("/fonts/texgyrebonum-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.break { overflow-wrap: anywhere; word-break: break-word; }
+.brand { font-weight: 700; }
+.app-main > .notice { margin-bottom: 18px; }
+.app-main > .notice + .notice { margin-top: -8px; }
+
+/* Addresses: shortened text, full value in the title, and a copy button. */
+.ff-address { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; vertical-align: middle; }
+.ff-address .mono { overflow-wrap: anywhere; }
+.ff-copy { display: inline-grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); }
+.ff-copy:hover { background: #e8eddd; border-color: var(--line); }
+.ff-copy .icon { width: 15px; height: 15px; }
+
+/* Header chain pill doubles as a native network picker. */
+.ff-chain-picker { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.ff-chain-picker select { min-height: 38px; width: auto; padding: 6px 30px 6px 8px; border: 1px solid transparent; background-color: transparent; font-weight: 700; font-size: .87rem; background-position: right 6px center; }
+.ff-chain-picker select:hover:not(:disabled) { border-color: var(--line); background-color: var(--surface); }
+.ff-chain-picker select:disabled { background-color: transparent; color: var(--ink); opacity: 1; background-image: none; padding-right: 8px; }
+.ff-demo-tag { background: #f4e9c9; border-color: #a88439; color: #6b4c14; font-weight: 700; }
+
+/* Raw calldata and JSON. */
+.ff-raw { max-height: 260px; overflow: auto; margin: 0; font-family: var(--mono); font-size: .75rem; line-height: 1.55; word-break: break-all; white-space: pre-wrap; }
+
+/* Exact setup preview. */
+.ff-preview { display: grid; gap: 16px; margin-top: 18px; min-width: 0; }
+.ff-preview-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; }
+.ff-preview-head > div { min-width: 0; flex: 1; }
+.ff-preview-head .eyebrow { margin-bottom: 6px; color: var(--green); }
+.ff-preview-call { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; }
+.ff-preview-call h3 { font-size: 1.02rem; line-height: 1.35; margin-bottom: 12px; overflow-wrap: anywhere; }
+.ff-preview-item + .ff-preview-item { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 6px; }
+.ff-preview-item h4 { margin: 8px 0 4px; font-size: .8rem; color: var(--green); }
+.ff-preview .kv > div { grid-template-columns: minmax(120px, .7fr) minmax(0, 1.3fr); gap: 14px; padding: 9px 0; }
+.ff-preview .kv dd { text-align: left; font-size: .78rem; }
+.ff-preview .kv dt { font-size: .76rem; }
+.ff-warn dd { color: #6b4c14; }
+.ff-field-warning { display: block; margin-top: 6px; padding: 6px 9px; border-left: 3px solid var(--danger); background: #f9e9e2; color: #8c3931; font-family: var(--body); font-size: .8rem; }
+
+/* Token chips for assets other than USDC. */
+.ff-token-asset { background: #e9eedf; color: var(--ink); border: 1px solid #b9c3ae; font-weight: 700; }
+
+/* Rate-limit meter and field-card executions. */
+.ff-exec { margin-top: 14px; }
+.ff-exec .pf-budget-track span { background: var(--green); }
+.ff-field-exec { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid #d6d8c7; display: grid; gap: 6px; }
+.ff-field-exec li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; margin: 0; font-size: .8rem; }
+.ff-field-exec li .mono { font-size: .74rem; color: #45513e; overflow-wrap: anywhere; }
+.ff-field-exec li strong { font-size: .82rem; text-align: right; }
+.ff-field-exec li > span:last-child { grid-column: 1 / -1; color: #63705c; font-size: .74rem; }
+.ws-board-list .ff-field-exec { grid-column: 1 / -1; }
+
+/* Vault details. */
+.ff-adapter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid #e2e5d8; }
+.ff-adapter-row > span:first-child { flex: 1; min-width: 200px; }
+.ff-rename { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+.ff-rename .field { flex: 1; min-width: 200px; }
+
+/* Forms. */
+.ff-inline-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.ff-inline-form .field { flex: 1; min-width: 200px; }
+.ff-token-row { margin-top: 16px; }
+.ff-token-row legend .flow-check span { overflow-wrap: anywhere; }
+.ff-excluded { opacity: .75; }
+.ff-advanced { padding: 14px 16px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.ff-rate { border: 1px dashed var(--line); border-radius: 6px; padding: 12px 14px; margin: 14px 0 0; min-width: 0; }
+.ff-rate legend { font-family: var(--mono); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; padding: 0 6px; }
+.ff-rate .form-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.ff-window { display: flex; flex-wrap: wrap; width: 100%; }
+.ff-window .ws-segment-btn { flex: 1; min-height: 38px; }
+.flow-permit-body .flow-check { margin-bottom: 12px; }
+.flow-permit-body .flow-permit-pair { margin-bottom: 14px; }
+.ff-review { margin-top: 24px; }
+.ff-review .pf-receipt dd { overflow-wrap: anywhere; }
+.ff-lookup { display: grid; gap: 10px; margin-top: 12px; }
+.ff-pools { margin-top: 16px; display: grid; gap: 12px; }
+.ff-pools h3 { font-size: 1.05rem; margin: 0; }
+.ff-pools .flow-param-group { padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; }
+.ff-advanced-card summary { display: flex; align-items: center; gap: 14px; cursor: pointer; list-style: none; }
+.ff-advanced-card summary::-webkit-details-marker { display: none; }
+.ff-advanced-card summary .flow-form-kicker { margin: 0; }
+.ff-advanced-card details[open] summary { margin-bottom: 18px; }
+.ff-advanced-card, .ff-unverified { margin-top: 24px; }
+.ff-owner-call textarea { font-family: var(--mono); font-size: .8rem; }
+.ff-disabled { opacity: .45; pointer-events: none; }
+.ff-tx { margin-top: 12px; }
+.flow-authority-card > .btn { margin-top: 4px; }
+
+/* Long values never push cards wider than the viewport. */
+.kv dd, .pf-receipt dd { min-width: 0; overflow-wrap: anywhere; }
+.card, .flow-permit, .pf-receipt, .pf-budget { min-width: 0; }
+.table-wrap table { min-width: 560px; }
+
+@media (max-width: 620px) {
+  .ff-preview .kv > div { grid-template-columns: 1fr; gap: 4px; }
+  .ff-preview-call { padding: 14px 12px; }
+  .ff-chain-picker select { font-size: .74rem; padding-left: 4px; }
+  .ff-field-exec li { grid-template-columns: 1fr; }
+  .ff-field-exec li strong { text-align: left; }
+}
+
+/* Owner layout feedback (2026-12-04): landing page and shell, checked at 1440×900 and 1512×982. */
+
+/* Logo avatar: show Blue Chip's whole hat instead of zooming into his face. */
+.brand-mark { display: grid; place-items: center; padding: 2px; }
+.brand-mark img { object-position: 50% 0; transform: none; border-radius: 50%; }
+
+/* Header navigation: pill buttons with a clear hover state and a 44px hit area. */
+.public-nav { gap: 12px; font-size: 1rem; }
+.public-nav > a:not(.btn) {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 9px 18px;
+  border: 1.5px solid var(--line); border-radius: 999px; background: var(--surface);
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.public-nav > a:not(.btn):hover { background: #e9eedf; border-color: var(--ink); color: var(--ink); transform: translateY(-1px); }
+.public-nav > .btn { min-height: 48px; padding: 11px 22px; border-radius: 999px; font-size: 1rem; border-color: var(--ink); }
+.public-nav > .ff-demo-tag { margin: 0 4px; }
+
+/* Hero: the illustration at its full 3:2 frame spans the hero; the copy column is sized to its text. */
+.landing-hero { grid-template-columns: minmax(400px, .72fr) 1.28fr; gap: 40px; padding: 28px 48px 32px; }
+.hero-copy h1 { margin-bottom: 22px; }
+.hero-copy .eyebrow { margin-bottom: 16px; }
+.hero-copy .actions { margin-top: 22px; }
+.hero-footnote { margin-top: 18px; }
+/* height: auto lets aspect-ratio win over the width/height attributes, which otherwise stretch the art to 1024px. */
+.hero-art > img { height: auto; aspect-ratio: 1.5; object-position: 50% 50%; border-radius: 60px 7px 7px 7px; }
+
+/* Below the fold: tighter sections so the crew, how-it-works and chain strip are reached without heavy scrolling. */
+.ownership-strip { padding: 20px 48px; }
+.landing-section { padding: 40px 48px; }
+.section-heading { margin-bottom: 22px; }
+.section-heading h2 { font-size: 2.2rem; }
+.crew-art { height: 190px; }
+.crew-copy { padding: 18px 22px; }
+.how-grid { margin-top: 24px; }
+.landing-cta { padding: 48px 48px 52px; }
+
+/* Overall scale: one step up from the prototype on desktop widths. */
+@media (min-width: 1200px) {
+  body { font-size: 17px; }
+  .public-header .brand { font-size: 2.1rem; }
+  .public-header .brand-mark { width: 60px; height: 60px; }
+  .app-topbar .brand { font-size: 1.8rem; }
+  .app-topbar .brand-mark { width: 52px; height: 52px; }
+  .hero-copy h1 { font-size: clamp(4.2rem, 6vw, 5.9rem); }
+  .hero-subhead { font-size: 1.16rem; max-width: 380px; }
+  .hero-copy > p:not(.eyebrow):not(.hero-subhead) { font-size: 1.02rem; max-width: 380px; }
+  .hero-copy .btn { font-size: 1.06rem; min-height: 56px; }
+  .btn { font-size: 1rem; }
+  .sidebar-link { font-size: .95rem; }
+}
+
+@media (max-width: 1100px) {
+  .landing-hero { grid-template-columns: minmax(330px, .8fr) 1.2fr; gap: 26px; padding: 24px 32px 28px; }
+  .ownership-strip { padding: 20px 32px; }
+  .landing-section { padding: 36px 32px; }
+}
+
+@media (max-width: 900px) {
+  .landing-hero { grid-template-columns: 1fr; }
+  .public-nav > a:not(.btn) { display: none; }
+  .public-nav > .btn { min-height: 42px; padding: 9px 16px; font-size: .86rem; }
+}
+
+@media (max-width: 620px) {
+  .landing-hero { padding: 26px 20px 28px; gap: 24px; }
+  .hero-art > img { aspect-ratio: 1.5; border-radius: 36px 6px 6px 6px; }
+  .landing-section { padding: 32px 20px; }
+  .ownership-strip { padding: 20px 24px; }
+  .public-nav > .btn { font-size: .78rem; padding: 8px 12px; min-height: 40px; }
+}
