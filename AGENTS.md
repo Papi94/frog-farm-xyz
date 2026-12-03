@@ -2,7 +2,7 @@
 
 ## Contributions
 
-- Start each scoped change on a branch from the current `main`. Keep the branch focused and use a pull request for review before merging.
+- Start each scoped change on a branch from the current `main`. Keep the branch focused and open a pull request. Have a separate agent review the exact PR head using [REVIEW.md](REVIEW.md) before merging.
 - Commit coherent changes as they pass the relevant checks. Use short, technical subjects such as `Validate Farmhand trade limits`. Explain design rationale or verification in the body when helpful. Base commit messages and pull requests on the code and verifiable behavior.
 - Install repository hooks with `./scripts/setup-hooks`. Review the staged diff before committing and review every outgoing commit before pushing. Fix secret findings before retrying. Keep real secrets outside the checkout and use placeholders in tracked configuration examples.
 - Verify the normal entry point for every change. For security-sensitive contract changes, cover a valid action, a rejected action, and authorization revocation.
