@@ -22,6 +22,7 @@ export const oracleSwapAdapterErrorsAbi = parseAbi([
   "error RecipientNotCaller()",
   "error InsufficientOutput(uint256 amountOut, uint256 minAmountOut)",
   "error InsufficientInventory(uint256 available, uint256 amountOut)",
+  "error InputShortfall(uint256 received, uint256 amountIn)",
 ]);
 
 /** Chainlink AggregatorV3 reads used for USD estimates of vault balances (display only). */

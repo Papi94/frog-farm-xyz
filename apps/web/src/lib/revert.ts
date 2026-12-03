@@ -97,6 +97,7 @@ const HINTS: Record<string, (args: readonly unknown[]) => string> = {
   SequencerDown: () => "the L2 sequencer is down",
   SequencerGracePeriod: () => "the L2 sequencer recently restarted and is in its grace period",
   InsufficientInventory: () => "the demo adapter has too little inventory of the output token",
+  InputShortfall: () => "the demo adapter received less input than requested (fee-on-transfer token?)",
   OwnableUnauthorizedAccount: () => "only the vault owner can do this",
 };
 

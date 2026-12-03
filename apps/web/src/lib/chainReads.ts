@@ -54,7 +54,7 @@ export async function fetchOwnedVaults(
 ): Promise<ScanResult<{ vault: Address; blockNumber: bigint | null }>> {
   if (!config.factory) throw new Error(`No factory configured for ${config.name}.`);
   const factory = config.factory;
-  const latest = await client.getBlockNumber();
+  const latest = await client.getBlockNumber({ cacheTime: 0 });
   const ranges = scanRanges(latest, {
     startBlock: config.factoryDeployBlock,
     maxScanBlocks: config.maxScanBlocks,
@@ -90,7 +90,9 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
   const code = await client.getCode({ address: vault });
   if (!code || code === "0x") return { status: "unverified", reason: "There is no contract at this address." };
 
-  const latest = await client.getBlockNumber();
+  // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
+  // outside the scan and mark it unverified.
+  const latest = await client.getBlockNumber({ cacheTime: 0 });
   // Scan from the factory's deploy block when it is configured; otherwise only the usual bounded window.
   const span = config.factoryDeployBlock !== undefined ? latest - config.factoryDeployBlock + 1n : config.maxScanBlocks;
   const maxScanBlocks = span > 0n ? span : 1n;
@@ -158,7 +160,7 @@ export function sortActivity(items: ActivityItem[]): ActivityItem[] {
 
 /** Recent vault events (swaps, grants, rate limits, revocations, token and adapter settings, owner calls), newest first. */
 export async function fetchActivity(client: PublicClient, config: ChainConfig, vault: Address): Promise<ScanResult<ActivityItem>> {
-  const latest = await client.getBlockNumber();
+  const latest = await client.getBlockNumber({ cacheTime: 0 });
   const ranges = scanRanges(latest, {
     startBlock: config.factoryDeployBlock,
     maxScanBlocks: config.maxScanBlocks,

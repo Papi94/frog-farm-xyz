@@ -118,3 +118,11 @@ The Stock Trader v1 parameter schema is a minimal local copy at [`src/farmhands/
 - wizard rules: the required confirmation for a disabled oracle check, rate-limit defaults, window presets and custom windows, v4 pool routes
 - transaction submission guards, duplicate active grants, grant status and default Farmhand eligibility, field status
 - vault origin checks (factory event found, look-alikes, other emitters, no code, no factory), revert decoding for FrogVault and adapter errors including `RateLimited`, the hand-listed OracleSwapAdapter selectors, log-scan chunking, owner-call parsing, grant ids for revocation, and the parameter schema validator
+
+An opt-in integration test runs the same chain code against real contracts on a local anvil node. It deploys the factory, mock tokens, Chainlink mocks and the mock swap adapter from `contracts/out` with anvil's unlocked dev accounts, then checks factory-origin verification against a look-alike vault, the setup multicall with its oracle-floor simulation, `executionsRemaining`, and `RateLimited` and `OwnableUnauthorizedAccount` decoding from real reverts:
+
+```sh
+(cd contracts && forge build)
+anvil --port 8546 &
+FROGFARM_ANVIL_RPC_URL=http://127.0.0.1:8546 pnpm test anvil
+```

@@ -170,6 +170,7 @@ describe("describeRevert", () => {
       "0xff884eb1", // RecipientNotCaller()
       "0x2c19b8b8", // InsufficientOutput(uint256,uint256)
       "0x5d9cb4d0", // InsufficientInventory(uint256,uint256)
+      "0x0f8f5f4c", // InputShortfall(uint256,uint256)
     ]);
   });
 });
@@ -182,9 +183,13 @@ describe("vault origin", () => {
     const { baseConfig } = await import("@/config/chains");
     const { verifyVaultOrigin } = await import("./chainReads");
     const requests: { fromBlock: bigint; toBlock: bigint; vault?: string }[] = [];
+    const blockNumberArgs: unknown[] = [];
     const client = {
       getCode: async () => opts.code ?? "0x6080",
-      getBlockNumber: async () => 25_000n,
+      getBlockNumber: async (args?: unknown) => {
+        blockNumberArgs.push(args);
+        return 25_000n;
+      },
       getLogs: async (args: { fromBlock: bigint; toBlock: bigint; args: { vault: string } }) => {
         requests.push({ fromBlock: args.fromBlock, toBlock: args.toBlock, vault: args.args.vault });
         if (args.fromBlock !== 10_000n) return [];
@@ -198,11 +203,13 @@ describe("vault origin", () => {
     };
     const config = { ...baseConfig, factory: opts.factory, factoryDeployBlock: 10_000n, logChunkBlocks: 10_000n };
     const origin = await verifyVaultOrigin(client as never, config, VAULT);
-    return { origin, requests };
+    return { origin, requests, blockNumberArgs };
   }
 
   it("verifies a vault named by the configured factory's VaultCreated event, scanning from the deploy block", async () => {
-    const { origin, requests } = await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: VAULT }] });
+    const { origin, requests, blockNumberArgs } = await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: VAULT }] });
+    // A cached block number could end the scan before a vault created seconds ago.
+    expect(blockNumberArgs).toEqual([{ cacheTime: 0 }]);
     expect(origin).toEqual({ status: "verified", factory: FACTORY, createdFor: OTHER, blockNumber: 10_005n, transactionHash: "0xabc" });
     expect(requests).toEqual([
       { fromBlock: 10_000n, toBlock: 19_999n, vault: VAULT },
