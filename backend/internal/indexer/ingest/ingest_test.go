@@ -243,6 +243,34 @@ func TestEmbeddedPayloadSchemasMatchSpec(t *testing.T) {
 	}
 }
 
+// TestPayloadValidatorMatchesExamples runs the embedded payload schemas over every payload fixture in
+// schemas/examples/reports, so the indexer accepts and rejects exactly what the specification does.
+func TestPayloadValidatorMatchesExamples(t *testing.T) {
+	pv, err := ingest.NewPayloadValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{"decision.v1": report.KindDecision, "hold.v1": report.KindHold, "execution-context.v1": report.KindExecutionContext}
+	for dir, kind := range kinds {
+		for _, want := range []string{"valid", "invalid"} {
+			files, err := filepath.Glob(filepath.Join(indexertest.SchemasDir, "examples", "reports", dir, want, "*.json"))
+			if err != nil || len(files) == 0 {
+				t.Fatalf("%s/%s: no fixtures (%v)", dir, want, err)
+			}
+			for _, f := range files {
+				b, err := os.ReadFile(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = pv.Validate(kind, b)
+				if (err == nil) != (want == "valid") {
+					t.Errorf("%s/%s/%s: validator error %v", dir, want, filepath.Base(f), err)
+				}
+			}
+		}
+	}
+}
+
 // TestHappyPathVectors submits the vector authorization and every report vector, in order, and checks that each
 // resubmission is an idempotent duplicate, also after a restart.
 func TestHappyPathVectors(t *testing.T) {
@@ -380,6 +408,21 @@ func TestAuthorizationRejections(t *testing.T) {
 		}
 		if strings.Contains(e.logs.String(), "secret-key-value") {
 			t.Fatal("RPC error text reached the log")
+		}
+	})
+	t.Run("oversize", func(t *testing.T) {
+		// An authorization body over 16 KiB is rejected before decoding with a schema-valid payload-too-large, with and
+		// without a Content-Length.
+		e := newEnv(t, indexertest.VectorChainID)
+		big := append([]byte(`{"pad":"`), bytes.Repeat([]byte("a"), report.MaxRequestBytes)...)
+		big = append(big, `"}`...)
+		r := e.expect(ingest.PathAuthorizations, big, report.CodePayloadTooLarge)
+		if r.http != http.StatusRequestEntityTooLarge || r.Status != "rejected" {
+			t.Fatalf("%+v", r)
+		}
+		r = e.do(ingest.PathAuthorizations, big, func(r *http.Request) { r.ContentLength = -1 })
+		if r.Code != report.CodePayloadTooLarge || r.http != http.StatusRequestEntityTooLarge {
+			t.Fatalf("chunked oversize body: %+v", r)
 		}
 	})
 	t.Run("superseded nonce", func(t *testing.T) {
