@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/modelid"
 )
 
 // Answer is a provider's validated answer.
@@ -47,14 +47,12 @@ type Provider interface {
 	Decide(ctx context.Context, in Input) (Answer, error)
 }
 
-var modelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
-
 // Validate checks an answer's choice, confidence, and probabilities.
 func (a Answer) Validate() error {
 	if a.Provider != "jev" && a.Provider != "mock" {
 		return fmt.Errorf("unknown provider %q", a.Provider)
 	}
-	if !modelPattern.MatchString(a.Model) {
+	if !modelid.Valid(a.Model) {
 		return errors.New("invalid model name")
 	}
 	if !a.Choice.Valid() {

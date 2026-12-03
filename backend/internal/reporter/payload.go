@@ -98,8 +98,9 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 	for _, c := range rec.Policy.Checks {
 		t.checks = append(t.checks, checkJSON{Name: c.Name, OK: c.OK})
 	}
-	// An answer that failed validation is not reported; the hold's reason code says so. A model name the provider
-	// accepts but the report schema does not is handled when the payload is built (see builder.model).
+	// An answer that failed validation is not reported; the hold's reason code says so. The provider validates the
+	// model with the same rule as the report schema (modelid.Valid); the payload builder checks it again after
+	// redaction (see builder.model).
 	if a := rec.Answer; a != nil && a.Validate() == nil {
 		t.answer = &providerJSON{Name: a.Provider, Model: a.Model, Answer: answerJSON{Choice: string(a.Choice), Confidence: a.Confidence}}
 	}
@@ -297,9 +298,11 @@ func (b builder) checks(t tick) []checkJSON {
 	return out
 }
 
-// UnreportableModel replaces, in a decision report, a provider model name that the provider accepted but the report
-// schema's model pattern (report.IsModel) rejects, such as a dotted hostname. The decision schema requires the
-// provider block, so the decision and its execution-context are still reported instead of failing the schema check.
+// UnreportableModel replaces, in a decision report, a provider model name that does not fit the report schema's model
+// pattern (report.IsModel) after redaction. The provider and decision validators enforce the same rule
+// (modelid.Valid), so a validated model fails it only when the redactor changed it, because it holds a registered
+// secret; the check stays as defence in depth should the rules ever diverge. The decision schema requires the provider
+// block, so the decision and its execution-context are still reported instead of failing the schema check.
 const UnreportableModel = "unreportable-model"
 
 // model returns the redacted model name and whether it fits the report schema.
