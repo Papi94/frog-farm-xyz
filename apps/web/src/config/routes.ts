@@ -18,7 +18,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/vault", title: "Vault detail", description: "Balances, grants with spend and rate limits, Farmhand and activity.", icon: "layers" },
   { path: "/farmhands", title: "Meet the Farmhands", description: "Blue Chip on Base and Hopper on the Hedera testnet demo.", icon: "seed" },
   { path: "/configure", title: "Working instructions", description: "Schema-driven parameters, kept separate from permissions.", icon: "tools" },
-  { path: "/permissions", title: "Set the fences", description: "Adapter, token whitelist, grants with rate limits, exact preview and signing.", icon: "shield" },
+  { path: "/permissions", title: "Permissions", description: "Work permits, token whitelist, rate limits and exact transaction review.", icon: "shield" },
   { path: "/revoke", title: "Revoke permissions", description: "Revoke selected grants, including older grants by id.", icon: "lock" },
   { path: "/adapters", title: "The tool shed", description: "Typed adapters: v3 paths, exact v4 PoolKeys, and pending reviews.", icon: "tools" },
   { path: "/activity", title: "The farm journal", description: "On-chain swaps, grants, rate limits, revocations and owner calls.", icon: "book" },
@@ -31,6 +31,14 @@ export const SCREENS: readonly ScreenRoute[] = [
 ];
 
 export const visibleScreens = SCREENS.filter((s) => !s.design || features.showDesignRoutes);
+
+export function findScreens(query: string, screens: readonly ScreenRoute[] = visibleScreens): ScreenRoute[] {
+  const term = query.trim().toLowerCase();
+  if (!term) return [...screens];
+  return screens
+    .filter((screen) => `${screen.title} ${screen.description} ${screen.path}`.toLowerCase().includes(term))
+    .sort((a, b) => Number(b.title.toLowerCase() === term) - Number(a.title.toLowerCase() === term));
+}
 
 export const NAV_GROUPS: { title: string; items: { path: string; label: string; icon: string; also?: string[] }[] }[] = [
   {

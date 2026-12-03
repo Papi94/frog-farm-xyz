@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 import { chainConfigs } from "@/config/chains";
 import { configWarnings } from "@/config/env";
-import { NAV_GROUPS, visibleScreens } from "@/config/routes";
+import { findScreens, NAV_GROUPS } from "@/config/routes";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
 import { Brand } from "./Brand";
@@ -39,6 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [compact, reduceMotion]);
 
   const closeNav = useCallback(() => setNavOpen(false), []);
+  const closeSearch = useCallback(() => setSearch(false), []);
   const isActive = (path: string, also: string[] = []) => pathname === path || also.includes(pathname);
 
   return (
@@ -129,7 +130,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </footer>
         </main>
       </div>
-      {search && <ScreenSearch onClose={() => setSearch(false)} />}
+      {search && <ScreenSearch onClose={closeSearch} />}
       {boundary && (
         <Modal
           title="The fence is on-chain"
@@ -249,20 +250,21 @@ function WalletButton() {
 function ScreenSearch({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const results = visibleScreens.filter((s) => `${s.title} ${s.description}`.toLowerCase().includes(query.toLowerCase()));
+  const input = useRef<HTMLInputElement>(null);
+  const results = findScreens(query);
   return (
-    <Modal title="Find your way around the farm" onClose={onClose} footer={<span className="small muted">Use Tab to move through results. Escape closes this window.</span>}>
+    <Modal title="Find a screen" onClose={onClose} initialFocus={input} footer={<span className="small muted">Use Tab to move through results. Escape closes this window.</span>}>
       <div className="pf-command-search">
         <Icon name="search" />
         <label className="sr-only" htmlFor="ff-command-input">
           Find a screen
         </label>
         <input
+          ref={input}
           type="search"
           id="ff-command-input"
           placeholder="Find a screen…"
           autoComplete="off"
-          autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -274,7 +276,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
         />
       </div>
       <nav className="pf-command-results" aria-label="Matching screens">
-        {results.length === 0 && <p className="pf-command-empty">No matching field. Try “permissions” or “Farmhands”.</p>}
+        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “permissions” or “Farmhands”.</p>}
         {results.map((s) => (
           <Link key={s.path} className="pf-command-result" href={s.path} onClick={onClose}>
             <Icon name={s.icon} />

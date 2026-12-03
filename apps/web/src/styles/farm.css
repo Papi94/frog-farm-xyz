@@ -349,6 +349,8 @@
 .vault-whitelist-table td:first-child { white-space: nowrap; }
 
 @media (max-width: 640px) {
+  .app-topbar .pf-quicknav { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; }
+  .app-topbar .topbar-right { gap: 5px; }
   .farm-overview { gap: 5px 8px; }
   .farm-overview-metrics { gap: 3px 8px; }
   .farm-overview-metrics > div { padding-right: 8px; }
@@ -362,6 +364,10 @@
   .ff-preview-head .btn { flex-basis: 100%; }
   .flow-stepper .farm-step-icon { width: 27px; height: 27px; flex-basis: 27px; }
   .farm-step-icon img, .farm-step-icon .icon { width: 21px; height: 21px; }
+}
+@media (max-width: 360px) {
+  .app-topbar .brand { font-size: 1rem; gap: 4px; }
+  .app-topbar .topbar-right .btn { padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .farm-plot:is(:hover, :focus-visible) :is(.farm-plot-art, .farm-plot-sprout, .farm-plot-sign),

@@ -6,7 +6,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { formatUnits } from "viem";
 import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
@@ -566,19 +566,20 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Accessible dialog: focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. */
-export function Modal({ title, onClose, children, footer, closeDisabled = false }: {
+export function Modal({ title, onClose, children, footer, closeDisabled = false, initialFocus }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   closeDisabled?: boolean;
+  initialFocus?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    (initialFocus?.current ?? ref.current)?.focus();
     document.body.classList.add("has-modal");
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -609,7 +610,7 @@ export function Modal({ title, onClose, children, footer, closeDisabled = false 
       document.body.classList.remove("has-modal");
       opener?.focus?.();
     };
-  }, [onClose]);
+  }, [initialFocus, onClose]);
   return (
     <div className="modal-backdrop" onClick={(e) => !closeDisabled && e.target === e.currentTarget && onClose()}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
