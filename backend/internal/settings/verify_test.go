@@ -208,7 +208,7 @@ func TestLoadAndVerifyHolds(t *testing.T) {
 		}, "", ReasonHistoryTooLong, false},
 		"indexer omits the grant": {func(c *fakeChain, i *fakeIndexer) { i.grantIDs = nil }, "", CodeBuyNotGranted, false},
 		"token not whitelisted":   {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].Allowed = false }, "", CodeTokenNotAllowed, false},
-		"stable oracle disabled":  {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[0].OracleCheckDisabled = true }, "", CodeOracleCheckDisabled, false},
+		"stable checked, no feed": {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[0].Feed = common.Address{} }, "", CodeOracleCheckDisabled, false},
 		"spread above default":    {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].MaxSpreadBps = 250 }, "", CodeSpreadAboveDefault, false},
 		"staleness above default": {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].MaxStaleness = 172800 }, "", CodeStalenessAboveDefault, false},
 		"asset feed stale": {func(c *fakeChain, i *fakeIndexer) {
@@ -311,5 +311,19 @@ func TestVerifyAndGrantsCreated(t *testing.T) {
 	}
 	if g := ver.Permit.Live(vStable, vAsset, nil); g == nil || g.GrantID.Int64() != 1 {
 		t.Fatal("live grant")
+	}
+}
+
+// The vault's price check is the owner's option: settings whose tokens have it off verify, whatever their spread,
+// staleness, or feed, because the runner bounds those trades by a venue quote and the owner's slippage limit.
+func TestLoadAndVerifyAcceptsPriceCheckOff(t *testing.T) {
+	chain, idx := world(t)
+	for i := range chain.permit.Tokens {
+		tk := &chain.permit.Tokens[i]
+		tk.OracleCheckDisabled, tk.MaxSpreadBps, tk.MaxStaleness, tk.FeedAnswer = true, 2500, 0, big.NewInt(0)
+	}
+	chain.permit.Tokens[1].Feed = common.Address{}
+	if _, _, err := LoadAndVerify(t.Context(), chain, idx, vVault, FarmhandTrenchDigger); err != nil {
+		t.Fatalf("price check off: %v", err)
 	}
 }

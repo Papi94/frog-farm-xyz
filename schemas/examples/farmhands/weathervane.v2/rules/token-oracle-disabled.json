@@ -1,5 +1,5 @@
 {
-  "description": "The token rules cover the stable and then the asset; a token with the oracle check off is refused.",
+  "description": "The token rules cover the stable and then the asset; a token with the price check off is accepted.",
   "settings": {
     "schemaVersion": "2",
     "farmhand": "weathervane",
@@ -68,10 +68,5 @@
       }
     ]
   },
-  "expect": [
-    {
-      "code": "oracle-check-disabled",
-      "path": "/asset"
-    }
-  ]
+  "expect": []
 }

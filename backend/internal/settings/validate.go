@@ -47,7 +47,19 @@ type Common struct {
 	Rulebook      string `json:"rulebook"`
 	ChainID       uint64 `json:"chainId"`
 	Stable        string `json:"stable"`
+	// MaxSlippageBps is the owner's slippage limit below a fresh venue quote, 1 to 500 basis points, or nil when the
+	// document omits it, which means DefaultMaxSlippageBps. Only trench-digger and balancer documents and
+	// weathervane.v2 can carry it.
+	MaxSlippageBps *int `json:"maxSlippageBps,omitempty"`
 }
+
+// Slippage limits for maxSlippageBps (design.md, "Price check optional").
+const (
+	// DefaultMaxSlippageBps applies when the settings omit maxSlippageBps: 0.5%.
+	DefaultMaxSlippageBps = 50
+	// MaxSlippageBpsLimit is the largest maxSlippageBps the schemas accept: 5%.
+	MaxSlippageBpsLimit = 500
+)
 
 // Trigger is one Trench Digger dip trigger. Days is 0 for drop24hPct.
 type Trigger struct {
@@ -433,7 +445,13 @@ func (r *rules) tokens(stable string, assets []string, path func(int) string) {
 		case t == nil || !t.Allowed:
 			r.add(CodeTokenNotAllowed, at)
 			return
-		case t.OracleCheckDisabled || t.Feed == (common.Address{}):
+		case t.OracleCheckDisabled:
+			// The owner turned the vault's price check off for the token. That is a supported choice: the runner then
+			// bounds every trade by a fresh venue quote less the owner's slippage limit. The spread, staleness, and
+			// feed settings only configure the on-chain check, so they are not checked.
+			return
+		case t.Feed == (common.Address{}):
+			// The vault refuses an allowed, checked token without a feed, so this only comes from a malformed permit.
 			r.add(CodeOracleCheckDisabled, at)
 			return
 		}
