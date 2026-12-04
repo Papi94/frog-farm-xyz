@@ -711,6 +711,8 @@ type JournalEntry struct {
 	// HiresSkipped lists earlier settings transactions of the Farmhand whose grants were not used this tick, as
 	// "<tx>:<reason>" with a settings.Skip* reason, such as hire-tx-unavailable.
 	HiresSkipped []string `json:"hiresSkipped,omitempty"`
+	// Trigger is what started the serve: tick, or hire from the hire watcher.
+	Trigger string `json:"trigger,omitempty"`
 	// Journal is the strategy's plain-language line and Reasons its typed reasons with their numbers, such as
 	// Trench Digger's take-profit-waiting with upNowPct, targetPct, basis, and value.
 	Journal string       `json:"journal,omitempty"`
@@ -724,8 +726,6 @@ type JournalEntry struct {
 	State       string       `json:"state,omitempty"`
 	Watch       []sdk.Reason `json:"watch,omitempty"`
 	NextCheckAt int64        `json:"nextCheckAt,omitempty"`
-	// Trigger is what started the serve: tick, or hire from the hire watcher.
-	Trigger string `json:"trigger,omitempty"`
 }
 
 const maxDetail = 512

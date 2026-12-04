@@ -26,7 +26,7 @@ export class IndexerBadRequestError extends Error {
 
 type ResponseBody = { body: unknown } | { missing: Missing };
 
-async function read(base: URL, path: string, cap: number, signal: AbortSignal): Promise<ResponseBody> {
+async function read(base: URL, path: string, cap: number, signal: AbortSignal, allowMissingEndpoint = false): Promise<ResponseBody> {
   const url = new URL(base);
   const [pathname, search] = path.split("?");
   url.pathname = `${base.pathname.replace(/\/$/, "")}${pathname}`;
@@ -36,6 +36,10 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
     credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json" },
   });
+  if (allowMissingEndpoint && response.status === 404) {
+    void response.body?.cancel().catch(() => undefined);
+    return { missing: "unknown-vault" };
+  }
   const recognizedErrorStatus = response.status === 400 || response.status === 404;
   const maxBytes = recognizedErrorStatus ? Math.min(512, cap) : cap;
   if ((!response.ok && !recognizedErrorStatus) || Number(response.headers.get("content-length")) > maxBytes ||
@@ -73,8 +77,9 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
 }
 
 /** Read a bounded public JSON resource. Missing or disabled features can fall back to chain reads. */
-export async function readIndexerJson(base: URL, path: string, maxBytes: number, signal: AbortSignal): Promise<unknown> {
-  const response = await read(base, path, maxBytes, signal);
+export async function readIndexerJson(base: URL, path: string, maxBytes: number, signal: AbortSignal,
+  options?: { allowMissingEndpoint?: boolean }): Promise<unknown> {
+  const response = await read(base, path, maxBytes, signal, options?.allowMissingEndpoint);
   return "body" in response ? response.body : undefined;
 }
 
@@ -84,14 +89,19 @@ export class IndexerChainMismatchError extends Error {
   }
 }
 
-/** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */
-export async function checkIndexerChain(base: URL, expected: number, signal: AbortSignal): Promise<void> {
+export async function readIndexerChainStatus(base: URL, expected: number, signal: AbortSignal) {
   const response = await read(base, "/v1/status", maxStatusBytes, signal);
   if (!("body" in response) || !exact(response.body, ["chainId", "factory", "startBlock", "indexedBlock", "vaults"]) ||
       typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
     throw new Error("The indexer returned an invalid chain status.");
   }
   if (response.body.chainId !== expected) throw new IndexerChainMismatchError(expected, response.body.chainId);
+  return response.body;
+}
+
+/** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */
+export async function checkIndexerChain(base: URL, expected: number, signal: AbortSignal): Promise<void> {
+  await readIndexerChainStatus(base, expected, signal);
 }
 
 function integer(value: unknown): value is number {

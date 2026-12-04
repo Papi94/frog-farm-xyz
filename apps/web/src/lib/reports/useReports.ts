@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
-import type { PublicClient } from "viem";
+import type { Hex, PublicClient } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { readGrantEvidence } from "./chain";
@@ -15,11 +15,11 @@ type Results =
 
 export function reportsQueryOptions(
   config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], client: PublicClient | undefined,
-  grantId: bigint | undefined, requested?: PageRequest,
+  grantId: bigint | undefined, requested?: PageRequest, verifiedSettingsHash?: Hex | null,
 ) {
   const endpoint = config.indexerUrl;
   return {
-    queryKey: ["signed-reports", config.id, endpoint, state.address, grantId?.toString(), requested],
+    queryKey: ["signed-reports", config.id, endpoint, state.address, grantId?.toString(), requested, verifiedSettingsHash === null ? "no-settings" : verifiedSettingsHash],
     enabled: grantId !== undefined && Boolean(client && endpoint),
     retry: false,
     staleTime: 30_000,
@@ -47,7 +47,7 @@ export function reportsQueryOptions(
       const previous = prior && "page" in prior ? prior.page.items : [];
       const items = [...previous, ...found.page.items];
       const now = BigInt(Math.floor(Date.now() / 1000));
-      const rows = await verifyStream(items, current.authorization, evidence, now, pageOffset <= previous.length,
+      const rows = await verifyStream(items, current.authorization, { ...evidence, settingsHash: verifiedSettingsHash }, now, pageOffset <= previous.length,
         undefined, found.page.nextOffset === null);
       return { rows: rows.slice(previous.length), offset: pageOffset, nextOffset: found.page.nextOffset };
     },
@@ -55,10 +55,10 @@ export function reportsQueryOptions(
 }
 
 export function useReports(
-  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest,
+  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest, verifiedSettingsHash?: Hex | null,
 ) {
   const client = usePublicClient({ chainId: config.id });
-  return useQuery(reportsQueryOptions(config, state, activity, client, grantId, requested));
+  return useQuery(reportsQueryOptions(config, state, activity, client, grantId, requested, verifiedSettingsHash));
 }
 
 export { REPORTS_PAGE_SIZE } from "./indexer";

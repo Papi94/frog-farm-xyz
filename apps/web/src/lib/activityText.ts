@@ -33,7 +33,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
       const tOut = meta(arg.tokenOut as Address);
       return {
         title: `${amountText(arg.amountIn as bigint, tIn)} → ${amountText(arg.amountOut as bigint, tOut)}`,
-        summary: `Grant ${id} by operator ${shortAddress(String(arg.operator))}; enforced minimum ${amountText(arg.minAmountOut as bigint, tOut)}`,
+        summary: `Grant ${id}${typeof arg.operator === "string" ? ` by operator ${shortAddress(arg.operator)}` : ""}; enforced minimum ${amountText(arg.minAmountOut as bigint, tOut)}`,
         label: "Executed",
         kind: "success",
         icon: "check",
@@ -112,7 +112,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
     case "OwnerCallExecuted":
       return {
         title: `Owner call to ${shortAddress(String(arg.target))}`,
-        summary: `Selector ${(arg.selector as Hex) ?? "0x00000000"}, value ${String(arg.value)} wei`,
+        summary: `Selector ${(arg.selector as Hex) ?? "0x00000000"}${arg.value === undefined ? "" : `, value ${String(arg.value)} wei`}`,
         label: "Owner call",
         kind: "warning",
         icon: "alert",

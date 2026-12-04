@@ -35,7 +35,7 @@ export function signedTakeProfitValuation(rows: readonly TakeProfitReportRow[], 
   if (primaryReportGrantId !== undefined) grants.add(String(primaryReportGrantId));
   let latest: { issuedAt: bigint; checkedAt: bigint; sequence: bigint; stale: boolean; reasons: unknown[] } | undefined;
   for (const { record, result } of rows) {
-    if (!record || result.status === "failed" || record.chainId !== chainId || !same(record.report.vault, input.vault) ||
+    if (!record || (result.status !== "verified" && result.status !== "stale") || record.chainId !== chainId || !same(record.report.vault, input.vault) ||
         !grants.has(record.report.grantId) || !decimal(record.report.issuedAt, 64) || !decimal(record.report.sequence, 64) ||
         !result.payload || result.payload.kind !== record.report.kind) continue;
     const payload = result.payload.value;
