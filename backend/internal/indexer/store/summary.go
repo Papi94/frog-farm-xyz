@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
 	"slices"
 	"sort"
@@ -77,8 +78,32 @@ type Summary struct {
 
 // SummaryVerification contains chain-derived inputs, including the token selection used by the row cap.
 type SummaryVerification struct {
-	Input      money.Input      `json:"input"`
-	KeptTokens []common.Address `json:"keptTokens"`
+	Input      money.Input              `json:"input"`
+	KeptTokens []common.Address         `json:"keptTokens"`
+	Plan       *SummaryVerificationPlan `json:"plan"`
+}
+
+// SummaryVerificationPlan binds the browser replay to the current plan and its served asset rows.
+type SummaryVerificationPlan struct {
+	ID     string   `json:"id"`
+	Assets []string `json:"assets"`
+}
+
+// SummaryVersion identifies the indexed head and changes to the persisted data used by the summary.
+type SummaryVersion struct {
+	cursor     Cursor
+	size       int64
+	planCfgGen uint64
+}
+
+func (s *Store) SummaryVersion() SummaryVersion {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	version := SummaryVersion{size: s.size, planCfgGen: s.planCfgGen}
+	if s.st.cursor != nil {
+		version.cursor = *s.st.cursor
+	}
+	return version
 }
 
 func summaryVerification(in money.Input, keep []common.Address, prices *money.PriceBook) *SummaryVerification {
@@ -94,6 +119,8 @@ func summaryVerification(in money.Input, keep []common.Address, prices *money.Pr
 	in.Tokens = append([]money.Token{}, in.Tokens...)
 	in.Transfers = append([]money.Transfer{}, in.Transfers...)
 	in.Events = append([]money.Event{}, in.Events...)
+	in.Balances = maps.Clone(in.Balances)
+	in.ExtraPartialReasons = slices.Clone(in.ExtraPartialReasons)
 	return &SummaryVerification{Input: in, KeptTokens: append([]common.Address{}, keep...)}
 }
 
@@ -550,10 +577,6 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	}
 	out := Summary{ChainID: sn.chainID, Testnet: cfg.Testnet, Vault: lowerAddr(vault), Owner: lowerAddr(sn.vault.Owner),
 		AsOf: BlockTime{Block: hd.block, Time: u64s(hd.time)}, Money: m, PreviousPlans: []SummaryPrevious{}}
-	// The browser uses the served plan grants to scope its fills. An omitted grant could change a book.
-	if cfg.IncludeVerification && (plans.Current == nil || len(plans.Current.Grants) <= maxPlanGrants) {
-		out.Verification = summaryVerification(in, sn.keep, pb)
-	}
 	if cfg.ChainNote != "" {
 		note := cfg.ChainNote
 		out.ChainNote = &note
@@ -565,6 +588,17 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd}
 	if p := plans.Current; p != nil {
 		out.Plan = b.plan(p, now)
+	}
+	// The browser uses the served plan grants to scope its fills. An omitted grant could change a book.
+	if cfg.IncludeVerification && (plans.Current == nil || len(plans.Current.Grants) <= maxPlanGrants) {
+		out.Verification = summaryVerification(in, sn.keep, pb)
+		if out.Verification != nil && out.Plan != nil {
+			plan := &SummaryVerificationPlan{ID: out.Plan.PlanID, Assets: make([]string, 0, len(out.Plan.Assets))}
+			for _, row := range out.Plan.Assets {
+				plan.Assets = append(plan.Assets, row.Asset.Address)
+			}
+			out.Verification.Plan = plan
+		}
 	}
 	for i := range plans.Previous {
 		if len(out.PreviousPlans) == maxPreviousPlans {

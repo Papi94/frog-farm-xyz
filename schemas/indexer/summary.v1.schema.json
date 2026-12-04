@@ -1497,7 +1497,8 @@
       "additionalProperties": false,
       "required": [
         "input",
-        "keptTokens"
+        "keptTokens",
+        "plan"
       ],
       "properties": {
         "input": {
@@ -1810,6 +1811,35 @@
             "$ref": "#/$defs/address"
           },
           "uniqueItems": true
+        },
+        "plan": {
+          "description": "The current plan identifier and asset rows covered by this snapshot, or null for a vault without a plan.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "assets"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/bytes32"
+                },
+                "assets": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/address"
+                  }
+                }
+              }
+            }
+          ]
         }
       }
     }

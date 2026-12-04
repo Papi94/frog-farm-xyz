@@ -1,11 +1,11 @@
 import type { Hex } from "viem";
 import type { PlanAsset, PlanBook, PlanGrant, SummaryMoney, SummaryTokenBalance, VaultSummaryV1 } from "@/components/money/types";
 import { chainlinkPriceE8, computePosition, evaluatePosition, fillFingerprint, type BasisFill, type BasisPrices } from "@/farmhands/costbasis/costbasis";
-import { add, address, cashflows, decimal, invalid, list, MAX_ROUNDS, MAX_TOKENS, natural, readFacts, record, timestamp, type Fact } from "./facts";
+import { add, address, cashflows, decimal, hash, invalid, list, MAX_ROUNDS, MAX_TOKENS, natural, readFacts, record, timestamp, type Fact } from "./facts";
 
 type BookGrant = Pick<PlanGrant, "grantId" | "tokenIn" | "tokenOut">;
 export type MoneySummary = Pick<VaultSummaryV1, "vault" | "asOf" | "money"> & {
-  plan: { assets: readonly PlanAsset[]; grants: readonly BookGrant[] } | null;
+  plan: { planId: string; assets: readonly PlanAsset[]; grants: readonly BookGrant[] } | null;
   verification?: unknown;
 };
 type Status = "match" | "mismatch" | "unavailable";
@@ -209,7 +209,7 @@ function recompute(summary: MoneySummary) {
     pricing: { partial: reasons.size > 0, partialReasons: [...reasons].sort(), oldestPriceAt: oldest?.toString() ?? null },
     nativeExcluded,
   };
-  return { money, tokens, facts, price, now };
+  return { money, tokens, facts, price, now, plan: evidence.plan };
 }
 
 /** Oversells clamp the basis position but keep full proceeds and inventory deltas in the plan result. */
@@ -330,11 +330,27 @@ export function verifyMoney(summary?: MoneySummary | null): MoneyVerification {
     compare("money.nativeExcluded.symbol", expected.nativeExcluded.symbol, actual.nativeExcluded.symbol);
     compare("money.nativeExcluded.balanceRaw", expected.nativeExcluded.balanceRaw, actual.nativeExcluded.balanceRaw);
     let complete = !expected.pricing.partial;
-    if (summary.plan) {
-      for (const [index, row] of summary.plan.assets.entries()) {
-        if (!compareBook(compare, `plan.assets[${index}]`, row, summary.plan.grants, proof)) {
-          fields.push({ field: `plan.assets[${index}].book`, status: "unavailable" });
-          complete = false;
+    if (proof.plan === null) {
+      compare("plan.id", null, summary.plan === null ? null : summary.plan?.planId);
+    } else {
+      const plan = record(proof.plan);
+      const assets = list(plan.assets, 16).map(address);
+      compare("plan.id", hash(plan.id), summary.plan?.planId ?? null);
+      compare("plan.assets.length", assets.length, summary.plan?.assets.length);
+      if (assets.length === 0) {
+        fields.push({ field: "plan.assets", status: "unavailable" });
+        complete = false;
+      }
+      for (const [index, asset] of assets.entries()) {
+        compare(`plan.assets[${index}].asset.address`, asset, summary.plan?.assets[index]?.asset.address);
+      }
+      const reportedPlan = summary.plan;
+      if (reportedPlan) {
+        for (const [index, row] of reportedPlan.assets.entries()) {
+          if (!compareBook(compare, `plan.assets[${index}]`, row, reportedPlan.grants, proof)) {
+            fields.push({ field: `plan.assets[${index}].book`, status: "unavailable" });
+            complete = false;
+          }
         }
       }
     }

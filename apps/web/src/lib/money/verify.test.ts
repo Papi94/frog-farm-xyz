@@ -12,7 +12,7 @@ function fixture(entry: Vector): MoneySummary {
   const { input, want } = entry;
   if (!input.vault || !input.now || !input.tokens || !want.money) throw new Error("Missing money fixture");
   return { vault: input.vault, asOf: { block: 44_000_000, time: input.now }, money: want.money as SummaryMoney,
-    plan: null, verification: { input, keptTokens: input.tokens.map((token) => token.address) } };
+    plan: null, verification: { input, keptTokens: input.tokens.map((token) => token.address), plan: null } };
 }
 
 describe("Go money vectors", () => {
@@ -25,7 +25,9 @@ describe("Go money vectors", () => {
         return { side, paid: BigInt(paid), got: BigInt(got) };
       }), { assetDecimals, stableDecimals, assetE8: BigInt(assetE8), stableE8: BigInt(stableE8) });
       expect(want.result).toBeDefined();
-      expect(book).toMatchObject({ ...want.result, basisE8: null, avgCostE8: null, upBps: null });
+      expect(want.book).toBeDefined();
+      expect(book).toMatchObject(want.result!);
+      expect(book).toMatchObject(want.book!);
       return;
     }
     const summary = fixture(entry);
@@ -77,6 +79,7 @@ it("rebuilds a plan book from its grants' fills and compares its basis and finge
   const [fill] = swap.input.events!;
   const fingerprint = fillFingerprint([fill.txHash as Hex]);
   const plan: NonNullable<MoneySummary["plan"]> = {
+    planId: fill.txHash,
     grants: [{ grantId: "7", tokenIn: stable.address, tokenOut: asset.address }],
     assets: [{
       asset, stable, takeProfit: null, price: {
@@ -89,10 +92,18 @@ it("rebuilds a plan book from its grants' fills and compares its basis and finge
       },
     }],
   };
+  summary.verification = { input: swap.input, keptTokens: [stable.address, asset.address],
+    plan: { id: plan.planId, assets: [asset.address] } };
   summary.plan = plan;
   const proof = verifyMoney(summary);
   expect(proof.fields.filter((field) => field.status !== "match")).toEqual([]);
   expect(proof.status).toBe("match");
+  expect(verifyMoney({ ...summary, plan: null }).status).toBe("mismatch");
+  expect(verifyMoney({ ...summary, plan: { ...plan, assets: [] } }).status).toBe("mismatch");
+  expect(verifyMoney({
+    ...summary, plan: { ...plan, assets: [] },
+    verification: { input: swap.input, keptTokens: [stable.address, asset.address], plan: { id: plan.planId, assets: [] } },
+  }).status).toBe("unavailable");
   summary.plan = { ...plan, assets: [{ ...plan.assets[0], book: { ...plan.assets[0].book!, cost: "0" } }] };
   expect(verifyMoney(summary)).toMatchObject({ status: "mismatch", fields: expect.arrayContaining([
     { field: "plan.assets[0].book.cost", status: "mismatch", expected: "50000000", reported: "0" },

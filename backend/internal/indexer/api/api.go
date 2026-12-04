@@ -40,7 +40,8 @@ type Handler struct {
 	mux     *http.ServeMux
 	now     func() time.Time
 	// summary configures /summary and /history (SetSummaryConfig).
-	summary store.SummaryConfig
+	summary           store.SummaryConfig
+	verifiedSummaries verifiedSummaryCache
 }
 
 // New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
@@ -577,24 +578,41 @@ func (h *Handler) activity(w http.ResponseWriter, r *http.Request) {
 
 // okETag writes v with a strong ETag over its JSON body, or 304 Not Modified when If-None-Match names that ETag.
 func okETag(w http.ResponseWriter, r *http.Request, v any) {
-	body, err := json.Marshal(v)
+	body, err := encodeETag(v)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	body.write(w, r)
+}
+
+type etagBody struct {
+	data []byte
+	tag  string
+}
+
+func encodeETag(v any) (etagBody, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return etagBody{}, err
+	}
 	body = append(body, '\n')
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	return etagBody{data: body, tag: etag}, nil
+}
+
+func (body etagBody) write(w http.ResponseWriter, r *http.Request) {
 	hdr := w.Header()
 	hdr.Set("Cache-Control", "no-cache")
-	hdr.Set("ETag", etag)
-	if etagMatch(r.Header.Get("If-None-Match"), etag) {
+	hdr.Set("ETag", body.tag)
+	if etagMatch(r.Header.Get("If-None-Match"), body.tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	hdr.Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body.data)
 }
 
 // etagMatch implements If-None-Match's weak comparison against a list of entity tags or "*".
@@ -630,8 +648,12 @@ func (h *Handler) vaultSummary(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
+	if r.URL.Query().Get("verify") == "1" {
+		h.vaultVerifiedSummary(w, r, v)
+		return
+	}
 	cfg := h.summary
-	cfg.IncludeVerification = r.URL.Query().Get("verify") == "1"
+	cfg.IncludeVerification = false
 	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), cfg)
 	switch {
 	case !found:

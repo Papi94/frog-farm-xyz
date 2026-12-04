@@ -35,7 +35,7 @@ export function address(value: unknown): Hex {
   return value.toLowerCase() as Hex;
 }
 
-function hash(value: unknown): Hex {
+export function hash(value: unknown): Hex {
   if (typeof value !== "string" || !/^0x[0-9a-f]{64}(?![\s\S])/i.test(value)) invalid();
   return value.toLowerCase() as Hex;
 }
