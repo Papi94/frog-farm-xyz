@@ -1,0 +1,308 @@
+"use client";
+
+import "@/styles/plan.css";
+import Link from "next/link";
+import type { ChainConfig } from "@/config/chains";
+import { Notice, Status, type StatusKind } from "../ui";
+import {
+  catalogDisplayName,
+  formatUtcDay,
+  renderCatalogReason,
+  renderLivenessLine,
+  renderPlanCatalogLine,
+} from "./catalogAdapter";
+import { Heartbeat } from "./Heartbeat";
+import { TakeProfitBar } from "./TakeProfitBar";
+import type {
+  PlanStoryAction,
+  ReportPayloadV2,
+  ReportVerificationProof,
+  VaultPlanSummary,
+} from "./types";
+import { WatchLine } from "./WatchLine";
+
+export interface PlanStoryProps {
+  /** Active or most recent vault plan from /summary. */
+  plan: VaultPlanSummary;
+  /** Optional latest verified v2 report payload matching this plan. */
+  latestReport?: ReportPayloadV2 | null;
+  /** Browser EIP-712 verification metadata for latestReport. */
+  proof?: ReportVerificationProof | null;
+  /** Optional chain-level catalog code from /summary, e.g. "chain-no-trading". */
+  chainNote?: string | null;
+  /** Deterministic unix seconds for elapsed day count; defaults to latest report or hire time. */
+  nowSeconds?: string | number | bigint;
+  /** Optional chain config for ProofPill explorer links. */
+  config?: ChainConfig;
+  /** Optional money actions rendered as tiles beneath the plan summary. */
+  actions?: readonly PlanStoryAction[];
+  className?: string;
+}
+
+function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } {
+  if (plan.state === "starting") return { label: "Starting", kind: "info" };
+  if (plan.state === "parked") return { label: "Parked", kind: "warning" };
+  if (plan.state === "finished") return { label: "Finished", kind: "neutral" };
+  switch (plan.activity) {
+    case "buying":
+      return { label: "Buying", kind: "success" };
+    case "selling":
+      return { label: "Selling", kind: "success" };
+    case "sell-only":
+      return { label: "Sell-only", kind: "warning" };
+    case "no-cash":
+      return { label: "Needs cash", kind: "warning" };
+    case "paused":
+      return { label: "Paused", kind: "warning" };
+    case "holding":
+      return { label: "Holding", kind: "success" };
+    default:
+      return { label: "Running", kind: "success" };
+  }
+}
+
+function planKicker(plan: VaultPlanSummary): string {
+  if (plan.state === "finished") return "Finished plan";
+  if (plan.state === "parked") return "Parked plan";
+  if (plan.kind === "byo") return "Your own agent plan";
+  return "Active Farmhand plan";
+}
+
+function planHeadlineSentence(plan: VaultPlanSummary, latestReport: ReportPayloadV2 | null): string {
+  const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
+  const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
+  const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
+
+  if (plan.state === "finished" && plan.endReason) {
+    const endCode = `plan-ended-${plan.endReason}`;
+    return renderPlanCatalogLine(endCode, [{ key: "farmhand", kind: "name", value: farmhandValue }]);
+  }
+  if (plan.state === "starting") {
+    return renderPlanCatalogLine("plan-starting");
+  }
+  if (plan.state === "running" && plan.activity === "sell-only") {
+    return renderPlanCatalogLine("plan-sell-only", [
+      { key: "farmhand", kind: "name", value: farmhandValue },
+      { key: "asset", kind: "symbol", value: primaryAsset },
+    ]);
+  }
+  if (plan.state === "running" && plan.activity === "no-cash") {
+    return renderPlanCatalogLine("plan-no-cash", [{ key: "stable", kind: "symbol", value: primaryStable }]);
+  }
+  if (latestReport && latestReport.reasons.length > 0) {
+    return renderCatalogReason(latestReport.reasons[0], latestReport.strategy.name);
+  }
+  return renderLivenessLine(plan.liveness);
+}
+
+function planHowItEnds(plan: VaultPlanSummary): string {
+  if (plan.state === "finished") {
+    switch (plan.endReason) {
+      case "took-profit":
+        return "Reached take-profit goal and stopped.";
+      case "stopped":
+        return "Stopped by vault owner.";
+      case "budget-used":
+        return "Used its full permit budget.";
+      case "ended-on-date":
+        return "Reached its permit end date.";
+      default:
+        return "Plan finished.";
+    }
+  }
+  if (plan.settings?.exit?.mode === "takeProfit") {
+    const exit = plan.settings.exit;
+    const afterLabel = exit.after === "stop" ? "stops" : "repeats";
+    return `Sells ${exit.sellSharePct}% at +${exit.upPct}% and ${afterLabel}.`;
+  }
+  if (plan.settings?.onPark === "exit-to-cash") {
+    return plan.endsAt
+      ? `Moves to cash if parked, or ends ${formatUtcDay(plan.endsAt)}.`
+      : "Moves to cash if parked, or runs until you stop it.";
+  }
+  if (plan.endsAt) {
+    return `Runs until ${formatUtcDay(plan.endsAt)} unless you stop it sooner.`;
+  }
+  return "Runs until you stop it.";
+}
+
+function planNextBeat(plan: VaultPlanSummary, latestReport: ReportPayloadV2 | null): string {
+  if (latestReport && latestReport.watch.length > 0) {
+    return renderCatalogReason(latestReport.watch[0], latestReport.strategy.name);
+  }
+  if (plan.state === "finished") {
+    return "No more automated trades can run.";
+  }
+  if (plan.state === "parked") {
+    return "Waiting for your review before trading resumes.";
+  }
+  return renderPlanCatalogLine("liveness-first-check-pending");
+}
+
+function computeTermProgress(
+  hiredAtSec: string,
+  endsAtSec: string | null,
+  nowSec: number,
+): { dayNow: number; totalDays: number; pct: number; endsLabel: string } | null {
+  if (!endsAtSec) return null;
+  const start = Number(hiredAtSec);
+  const end = Number(endsAtSec);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+  const totalSec = end - start;
+  const totalDays = Math.max(1, Math.round(totalSec / 86_400));
+  const clampedNow = Math.max(start, Math.min(end, nowSec));
+  const elapsedSec = clampedNow - start;
+  const dayNow = Math.min(totalDays, Math.floor(elapsedSec / 86_400) + 1);
+  const pct = Math.max(0, Math.min(100, (elapsedSec / totalSec) * 100));
+  return { dayNow, totalDays, pct, endsLabel: formatUtcDay(end) };
+}
+
+/**
+ * Complete story for a vault's one Farmhand plan: header, term progress, three plain beats,
+ * live Heartbeat, signed WatchLine, and Trench Digger TakeProfitBar when applicable.
+ */
+export function PlanStory({
+  plan,
+  latestReport = null,
+  proof = null,
+  chainNote = null,
+  nowSeconds,
+  config,
+  actions = [],
+  className = "",
+}: PlanStoryProps) {
+  const displayName = catalogDisplayName(plan.farmhand, plan.kind);
+  const badge = planBadge(plan);
+  const headline = planHeadlineSentence(plan, latestReport);
+
+  const fallbackNow = Number(
+    nowSeconds ?? latestReport?.checkedAt ?? plan.liveness.lastCheckAt ?? plan.hiredAt.time,
+  );
+  const term = computeTermProgress(plan.hiredAt.time, plan.endsAt, fallbackNow);
+
+  // Strict one-Farmhand-per-vault guard: TakeProfitBar renders ONLY on Trench Digger plans with takeProfit set.
+  const takeProfitAssets =
+    plan.farmhand === "trench-digger"
+      ? plan.assets.filter((asset) => asset.takeProfit !== null)
+      : [];
+  const takeProfitReason =
+    latestReport?.reasons.find(
+      (r) =>
+        r.code === "take-profit-waiting" ||
+        r.code === "take-profit-sold" ||
+        r.code === "finished-took-profit",
+    ) ?? null;
+
+  return (
+    <div className={`plan-story${className ? ` ${className}` : ""}`} data-plan-state={plan.state}>
+      {chainNote && <Notice kind="warning">{renderPlanCatalogLine(chainNote)}</Notice>}
+
+      <section className="plan-story-hero" aria-label={`${displayName} plan summary`}>
+        <header className="plan-story-head">
+          <div>
+            <span className="plan-watch-kicker">{planKicker(plan)}</span>
+            <h2 className="plan-story-title">{displayName}</h2>
+            <p className="plan-story-lead">{headline}</p>
+          </div>
+          <Status label={badge.label} kind={badge.kind} />
+        </header>
+
+        {term && (
+          <div className="plan-story-term">
+            <div className="plan-story-term-row">
+              <span>
+                Day {term.dayNow} of {term.totalDays}
+              </span>
+              <span>Ends {term.endsLabel}</span>
+            </div>
+            <div
+              className="plan-tp-track"
+              role="progressbar"
+              aria-label="Plan permit term progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(term.pct)}
+              aria-valuetext={`Day ${term.dayNow} of ${term.totalDays}`}
+            >
+              <div className="plan-tp-fill" style={{ width: `${term.pct.toFixed(1)}%` }} />
+            </div>
+          </div>
+        )}
+
+        <div className="plan-story-beats">
+          <div className="plan-story-beat">
+            <small>Right now</small>
+            <strong>{renderLivenessLine(plan.liveness)}</strong>
+          </div>
+          <div className="plan-story-beat">
+            <small>What makes it act next</small>
+            <strong>{planNextBeat(plan, latestReport)}</strong>
+          </div>
+          <div className="plan-story-beat">
+            <small>How this plan ends</small>
+            <strong>{planHowItEnds(plan)}</strong>
+          </div>
+        </div>
+
+        {actions.length > 0 && (
+          <div className="plan-story-actions">
+            {actions.map((action) => {
+              const toneClass =
+                action.tone === "primary"
+                  ? " is-primary"
+                  : action.tone === "danger"
+                    ? " is-danger"
+                    : "";
+              if (action.href && !action.disabled) {
+                return (
+                  <Link key={action.id} href={action.href} className={`plan-action-tile${toneClass}`}>
+                    <strong>{action.label}</strong>
+                    <small>{action.description}</small>
+                  </Link>
+                );
+              }
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`plan-action-tile${toneClass}`}
+                  onClick={action.onClick}
+                  disabled={action.disabled}
+                >
+                  <strong>{action.label}</strong>
+                  <small>{action.description}</small>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <Heartbeat
+        liveness={plan.liveness}
+        report={latestReport}
+        proof={proof}
+        expectedSettingsHash={plan.settings?.hash ?? null}
+        farmhand={plan.farmhand}
+        kind={plan.kind}
+        planState={plan.state}
+        activity={plan.activity}
+        config={config}
+      />
+
+      {latestReport && latestReport.watch.length > 0 && (
+        <WatchLine watch={latestReport.watch} strategy={latestReport.strategy.name} />
+      )}
+
+      {takeProfitAssets.map((asset) => (
+        <TakeProfitBar
+          key={asset.asset.address}
+          asset={asset}
+          exitRule={plan.settings?.exit}
+          reportReason={takeProfitReason}
+          reportCheckedAt={latestReport?.checkedAt ?? null}
+        />
+      ))}
+    </div>
+  );
+}
