@@ -322,7 +322,10 @@ func TestFleetTakeProfitClampedExitCompletes(t *testing.T) {
 	if f, _ := r.Field("remaining"); f.Raw.Int64() != 11900 {
 		t.Fatalf("remaining = %v", f.Raw)
 	}
-	if !strings.HasPrefix(e.Journal, "Took part of the profit on tWBTC: sold 0.00008 tWBTC of 0.000199 tWBTC.") {
+	if f, _ := r.Field("sold"); f.Raw.Int64() != 8000 {
+		t.Fatalf("sold = %v", f.Raw)
+	}
+	if !strings.HasPrefix(e.Journal, "Took part of the profit on tWBTC. 0.000119 tWBTC is left to sell") {
 		t.Fatalf("journal = %q", e.Journal)
 	}
 	// Back above the line: the next two sales finish the exit.

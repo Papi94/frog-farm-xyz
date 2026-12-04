@@ -584,10 +584,14 @@ func TestFleetSignedReports(t *testing.T) {
 			t.Fatalf("authorization for %s/%s: %+v", g.v, g.id, a)
 		}
 	}
-	// Weathervane held: one hold report per grant.
+	// Weathervane held: one hold.v2 report, on the plan's primary grant, the buy grant (PLAN D8). The paired sell
+	// grant is authorized above but carries no duplicate hold.
 	held, _ := w.st.Reports(vb, "1", store.Page{Limit: 50})
 	if len(held) != 1 || held[0].Report.Kind != "hold" || held[0].Report.Sequence != "1" {
 		t.Fatalf("hold reports %+v", held)
+	}
+	if sell, _ := w.st.Reports(vb, "2", store.Page{Limit: 50}); len(sell) != 0 {
+		t.Fatalf("sell grant reports %+v", sell)
 	}
 
 	// Restart: the unit's authorization file is reused, so the nonce stays 1, and the sequence continues.
