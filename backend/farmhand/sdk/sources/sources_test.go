@@ -401,3 +401,33 @@ func TestForNeeds(t *testing.T) {
 		t.Fatal("unknown role accepted")
 	}
 }
+
+func TestRegisterRole(t *testing.T) {
+	RegisterRole("test.constant", func(market string, _ Env) (sdk.AnySource, error) {
+		return sdk.Erase[sdk.Price](fixedPrice{name: sdk.SignalKey("test.constant", market)}), nil
+	})
+	srcs, err := ForNeeds([]sdk.SignalNeed{{Role: "test.constant", PerAsset: true}}, []string{"BTC-USD"}, Env{})
+	if err != nil || len(srcs) != 1 || srcs[0].Name() != "test.constant/BTC-USD" {
+		t.Fatalf("%v %v", srcs, err)
+	}
+	for _, bad := range []string{"test.constant", "Bad Role", ""} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("RegisterRole(%q) did not panic", bad)
+				}
+			}()
+			RegisterRole(bad, func(string, Env) (sdk.AnySource, error) { return nil, nil })
+		}()
+	}
+	if !strings.Contains(strings.Join(Roles(), " "), "chainlink.round") {
+		t.Fatal(Roles())
+	}
+}
+
+type fixedPrice struct{ name string }
+
+func (f fixedPrice) Name() string { return f.name }
+func (f fixedPrice) Fetch(context.Context) (sdk.Reading[sdk.Price], error) {
+	return sdk.Reading[sdk.Price]{Source: f.name, At: recorded, MaxAge: time.Minute, Value: sdk.Price{PriceE8: 1}}, nil
+}

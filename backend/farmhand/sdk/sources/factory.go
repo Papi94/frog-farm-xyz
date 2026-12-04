@@ -2,6 +2,9 @@ package sources
 
 import (
 	"fmt"
+	"regexp"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -26,19 +29,54 @@ const (
 	DailyLookback  = 120 * 24 * time.Hour
 )
 
-// Build makes the built-in source for a role and market.
-func Build(role, market string, env Env) (sdk.AnySource, error) {
-	if env.HTTP == nil {
-		env.HTTP = NewHTTP(CoinbaseHost)
+// Builder makes the source for one market of a role.
+type Builder func(market string, env Env) (sdk.AnySource, error)
+
+var (
+	rolesMu sync.RWMutex
+	roles   = map[string]Builder{}
+)
+
+// RegisterRole adds a source role, so strategies can declare it in their SignalNeeds and the runner can build it.
+// Call it from an init function. It panics on a malformed or duplicate role. The source it builds must be named
+// sdk.SignalKey(role, market) for per-asset roles, or the role itself.
+func RegisterRole(role string, b Builder) {
+	if b == nil || (sdk.SignalNeed{Role: role}).Key("") != role || !rolePattern.MatchString(role) {
+		panic("sources.RegisterRole: invalid role " + role)
 	}
-	switch role {
-	case sdk.RoleCoinbaseTicker:
+	rolesMu.Lock()
+	defer rolesMu.Unlock()
+	if _, dup := roles[role]; dup {
+		panic("sources.RegisterRole: duplicate role " + role)
+	}
+	roles[role] = b
+}
+
+// Roles lists the registered source roles, sorted.
+func Roles() []string {
+	rolesMu.RLock()
+	defer rolesMu.RUnlock()
+	out := make([]string, 0, len(roles))
+	for r := range roles {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)*$`)
+
+func init() {
+	RegisterRole(sdk.RoleCoinbaseTicker, func(market string, env Env) (sdk.AnySource, error) {
 		return sdk.Erase[sdk.Price](CoinbaseTicker{HTTP: env.HTTP, Product: market, Now: env.Now}), nil
-	case sdk.RoleCoinbaseHourly:
+	})
+	RegisterRole(sdk.RoleCoinbaseHourly, func(market string, env Env) (sdk.AnySource, error) {
 		return sdk.Erase[sdk.Candles](CoinbaseCandles{HTTP: env.HTTP, Product: market, Interval: time.Hour, Lookback: HourlyLookback, Now: env.Now}), nil
-	case sdk.RoleCoinbaseDaily:
+	})
+	RegisterRole(sdk.RoleCoinbaseDaily, func(market string, env Env) (sdk.AnySource, error) {
 		return sdk.Erase[sdk.Candles](CoinbaseCandles{HTTP: env.HTTP, Product: market, Interval: 24 * time.Hour, Lookback: DailyLookback, Now: env.Now}), nil
-	case sdk.RoleChainlinkRound:
+	})
+	RegisterRole(sdk.RoleChainlinkRound, func(market string, env Env) (sdk.AnySource, error) {
 		feed, ok := env.Feeds[market]
 		if !ok || env.Caller == nil {
 			return nil, fmt.Errorf("no Chainlink feed configured for %s", market)
@@ -46,8 +84,21 @@ func Build(role, market string, env Env) (sdk.AnySource, error) {
 		src := NewChainlinkRound(env.Caller, feed, market, 0)
 		src.Now = env.Now
 		return sdk.Erase[sdk.Round](src), nil
+	})
+}
+
+// Build makes the registered source for a role and market.
+func Build(role, market string, env Env) (sdk.AnySource, error) {
+	if env.HTTP == nil {
+		env.HTTP = NewHTTP(CoinbaseHost)
 	}
-	return nil, fmt.Errorf("no built-in source for role %q", role)
+	rolesMu.RLock()
+	b, ok := roles[role]
+	rolesMu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("no source registered for role %q", role)
+	}
+	return b(market, env)
 }
 
 // ForNeeds builds one source per need and market. Per-asset needs get one source per market; other needs get one
