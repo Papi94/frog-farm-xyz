@@ -9,6 +9,7 @@ Each run:
 - reads `slot0` and the two tokens' Chainlink USD feeds;
 - when the pool is more than `-threshold-bps` (30) away, swaps through SwapRouter02 `exactInputSingle` with `sqrtPriceLimitX96` at the Chainlink price, or at most `-step-bps` (40) from the current price, so it stops exactly there. A larger gap closes over several one-minute runs, and the spot never jumps further than one step from its own time-weighted average;
 - caps each run at `-run-bps` (2%) and each UTC day at `-day-bps` (10%) of the pool's reserve of the input token, and spends at most `-day-gas-eth` (0.0001 ETH, about 130 swaps at 0.006 gwei) of gas per UTC day;
+- approves SwapRouter02 for exactly the swap's input, and resets every router allowance to zero after the swap, on failure too, and at the start of each run, so the keeper key never leaves a standing approval;
 - never trades while the house operator has a pending transaction, or within `-guard` (45 s) of a fleet tick the indexer heartbeat announces; it waits at most `-max-wait` (50 s), so runs never overlap;
 - logs every run as JSON and keeps the day's totals in `-state`.
 

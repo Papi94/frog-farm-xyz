@@ -12,9 +12,11 @@
 //     and the spot never jumps further from its own time-weighted average than one step;
 //  3. caps each run at -run-bps and each UTC day at -day-bps of the pool's reserve of the input token, so a broken
 //     feed cannot drain the keeper or the pool, and spends at most -day-gas-eth of gas per UTC day;
-//  4. never trades while the house operator has a pending transaction or within -guard-seconds of a fleet tick
+//  4. approves the router for exactly the swap's input, and resets every router allowance to zero after the swap,
+//     on failure too, and at the start of each run, so the keeper key never leaves a standing approval;
+//  5. never trades while the house operator has a pending transaction or within -guard-seconds of a fleet tick
 //     the indexer announces (heartbeat nextCheckAt of any vault the operator serves); it waits, up to -max-wait;
-//  5. logs every run as JSON and keeps the day's totals in -state.
+//  6. logs every run as JSON and keeps the day's totals in -state.
 //
 // Its re-centring swaps move the tick, so they also write pool observations for TWAP readers.
 //
@@ -138,10 +140,18 @@ func fail(logger *slog.Logger, err error) {
 	os.Exit(1)
 }
 
+// nonceSource reads an account's latest and pending nonces; *ethclient.Client is one.
+type nonceSource interface {
+	PendingNonceAt(ctx context.Context, account common.Address) (uint64, error)
+	NonceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (uint64, error)
+}
+
 type keeper struct {
 	o      options
 	log    *slog.Logger
 	ec     *ethclient.Client
+	nonces nonceSource
+	clock  func() time.Time
 	abi    abi.ABI
 	key    *ecdsa.PrivateKey
 	from   common.Address
@@ -169,7 +179,7 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	k := &keeper{o: o, log: logger}
+	k := &keeper{o: o, log: logger, clock: time.Now}
 	if k.abi, err = abi.JSON(strings.NewReader(abiJSON)); err != nil {
 		return err
 	}
@@ -177,6 +187,7 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 		return err
 	}
 	defer k.ec.Close()
+	k.nonces = k.ec
 	if k.chain, err = k.ec.ChainID(ctx); err != nil {
 		return err
 	}
@@ -221,8 +232,15 @@ func (k *keeper) once(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC()
+	now := k.clock().UTC()
 	st.rollover(now)
+	if !k.o.dryRun {
+		// Clear any router allowance an interrupted run left, before anything else.
+		if err := k.clearAllowances(ctx, st); err != nil {
+			_ = st.save(k.o.stateFile)
+			return err
+		}
+	}
 
 	ps, err := k.readPool(ctx)
 	if err != nil {
@@ -303,20 +321,20 @@ func (k *keeper) once(ctx context.Context) error {
 	if bal.Cmp(amountIn) < 0 {
 		return fmt.Errorf("keeper holds %s %s, needs %s; top it up", bal, k.tokens[in].Symbol, amountIn)
 	}
-	var allowance *big.Int
-	if err := k.call(ctx, tokenIn, "allowance", &allowance, k.from, k.o.router); err != nil {
+	// Exact approval for this swap only. The allowance is zero here (cleared at the start of the run), and whatever
+	// the swap leaves (a limit-price fill can use a little less) is reset to zero below, on failure too.
+	data, err := k.abi.Pack("approve", k.o.router, amountIn)
+	if err != nil {
 		return err
 	}
-	if allowance.Cmp(amountIn) < 0 {
-		data, _ := k.abi.Pack("approve", k.o.router, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
-		h, gas, err := k.send(ctx, tokenIn, data)
-		st.addGas(gas)
-		if err != nil {
-			_ = st.save(k.o.stateFile)
-			return fmt.Errorf("approve: %w", err)
-		}
-		k.log.Info("poolkeeper approved the router", "token", k.tokens[in].Symbol, "tx", h.Hex())
+	ah, agas, err := k.send(ctx, tokenIn, data)
+	st.addGas(agas)
+	if err != nil {
+		_ = k.clearAllowances(ctx, st)
+		_ = st.save(k.o.stateFile)
+		return fmt.Errorf("approve: %w", err)
 	}
+	k.log.Info("poolkeeper approved the router for exactly the swap input", "token", k.tokens[in].Symbol, "amount", amountIn.String(), "tx", ah.Hex())
 	type params struct {
 		TokenIn, TokenOut common.Address
 		Fee               *big.Int
@@ -325,16 +343,23 @@ func (k *keeper) once(ctx context.Context) error {
 		AmountOutMinimum  *big.Int
 		SqrtPriceLimitX96 *big.Int
 	}
-	data, err := k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, step})
+	data, err = k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, step})
 	if err != nil {
+		_ = k.clearAllowances(ctx, st)
+		_ = st.save(k.o.stateFile)
 		return err
 	}
 	h, gas, err := k.send(ctx, k.o.router, data)
 	st.addGas(gas)
+	clearErr := k.clearAllowances(ctx, st)
 	if err != nil {
 		st.record(now, "failed", reason, nil, false)
 		_ = st.save(k.o.stateFile)
 		return fmt.Errorf("swap: %w", err)
+	}
+	if clearErr != nil {
+		_ = st.save(k.o.stateFile)
+		return clearErr
 	}
 	after, err := k.readPool(ctx)
 	if err != nil {
@@ -347,6 +372,31 @@ func (k *keeper) once(ctx context.Context) error {
 		"deviationBpsAfter", deviationBps(after.SqrtP, target), "stepBpsMoved", deviationBps(after.SqrtP, ps.SqrtP),
 		"tickAfter", after.Tick, "cardinalityAfter", after.Cardinality, "gasWei", gas.String(), "gasSpentTodayWei", st.gas().String())...)
 	return st.save(k.o.stateFile)
+}
+
+// clearAllowances resets the keeper's allowance to the router to zero for both pool tokens, when it is not already.
+func (k *keeper) clearAllowances(ctx context.Context, st *state) error {
+	for _, t := range k.tokens {
+		var allowance *big.Int
+		if err := k.call(ctx, t.Address, "allowance", &allowance, k.from, k.o.router); err != nil {
+			return err
+		}
+		if allowance.Sign() == 0 {
+			continue
+		}
+		data, err := k.abi.Pack("approve", k.o.router, new(big.Int))
+		if err != nil {
+			return err
+		}
+		h, gas, err := k.send(ctx, t.Address, data)
+		st.addGas(gas)
+		if err != nil {
+			k.log.Error("ALERT poolkeeper could not reset its router allowance", "token", t.Symbol, "allowance", allowance.String(), "err", err.Error())
+			return fmt.Errorf("reset %s allowance: %w", t.Symbol, err)
+		}
+		k.log.Info("poolkeeper reset its router allowance to zero", "token", t.Symbol, "was", allowance.String(), "tx", h.Hex())
+	}
+	return nil
 }
 
 func minBig(first *big.Int, rest ...*big.Int) (*big.Int, bool) {
@@ -427,7 +477,7 @@ func (k *keeper) readFeeds(ctx context.Context, now time.Time) ([2]*big.Int, [2]
 // waitClear returns nil once the house operator has no pending transaction and no announced fleet tick is within
 // the guard, waiting up to maxWait.
 func (k *keeper) waitClear(ctx context.Context) error {
-	deadline := time.Now().Add(k.o.maxWait)
+	deadline := k.clock().Add(k.o.maxWait)
 	for {
 		why, until, err := k.fleetBusy(ctx)
 		if err != nil {
@@ -452,16 +502,16 @@ func (k *keeper) fleetBusy(ctx context.Context) (string, time.Time, error) {
 	if k.o.operator == (common.Address{}) {
 		return "", time.Time{}, nil
 	}
-	pending, err := k.ec.PendingNonceAt(ctx, k.o.operator)
+	pending, err := k.nonces.PendingNonceAt(ctx, k.o.operator)
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	latest, err := k.ec.NonceAt(ctx, k.o.operator, nil)
+	latest, err := k.nonces.NonceAt(ctx, k.o.operator, nil)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	if pending > latest {
-		return "operator-tx-pending", time.Now().Add(10 * time.Second), nil
+		return "operator-tx-pending", k.clock().Add(10 * time.Second), nil
 	}
 	if k.o.indexer == "" {
 		return "", time.Time{}, nil
@@ -470,13 +520,20 @@ func (k *keeper) fleetBusy(ctx context.Context) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("indexer: %w", err)
 	}
-	now := time.Now()
-	for _, t := range ticks {
-		if now.After(t.Add(-k.o.guard)) && now.Before(t.Add(k.o.guard)) {
-			return "fleet-tick-near", t.Add(k.o.guard + time.Second), nil
-		}
+	if until, near := tickNear(k.clock(), ticks, k.o.guard); near {
+		return "fleet-tick-near", until, nil
 	}
 	return "", time.Time{}, nil
+}
+
+// tickNear reports whether now is within guard of any tick, and the time to wait until.
+func tickNear(now time.Time, ticks []time.Time, guard time.Duration) (time.Time, bool) {
+	for _, t := range ticks {
+		if now.After(t.Add(-guard)) && now.Before(t.Add(guard)) {
+			return t.Add(guard + time.Second), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // fleetTicks are the nextCheckAt times the indexer's heartbeats announce for the operator's active vaults.
