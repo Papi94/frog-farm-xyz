@@ -110,3 +110,16 @@ func TestNewsGateDefaultsOn(t *testing.T) {
 		t.Fatalf("newsGate off: %+v %v", s, err)
 	}
 }
+
+func TestSettingsRefuseHugeExponents(t *testing.T) {
+	b, _ := os.ReadFile("testdata/valid/hedera-btc-defaults.json")
+	for _, n := range []string{"5e99999999", "5e-99999999", "5E31"} {
+		raw := bytes.Replace(b, []byte(`"pct": 5`), []byte(`"pct": `+n), 1)
+		if _, err := DecodeSettings(raw); err == nil {
+			t.Errorf("pct %s accepted", n)
+		}
+	}
+	if _, err := DecodeSettings(bytes.Replace(b, []byte(`"pct": 5`), []byte(`"pct": 5e0`), 1)); err != nil {
+		t.Errorf("5e0 rejected: %v", err)
+	}
+}

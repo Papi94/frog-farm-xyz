@@ -188,3 +188,37 @@ func TestDecodeStrictRequiresExactNames(t *testing.T) {
 		}
 	}
 }
+
+// Default Farmhands trade only oracle-checked tokens at or below the recommended spread.
+func TestSpreadCeilingAndOracleCheck(t *testing.T) {
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls)
+	wide := healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 101 }).Build()
+	o := run(t, spec, wide)
+	wantHold(t, o, sdk.CodeSpreadTooWide, "oracle")
+	if o.Journal != "Held. The vault lets tWBTC fill up to 1.01% below its oracle price, more than the 1% this Farmhand accepts." {
+		t.Fatalf("journal %q", o.Journal)
+	}
+	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Stable.SpreadBps = 2500 }).Build()), sdk.CodeSpreadTooWide, "oracle")
+	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true }).Build()), sdk.CodeOracleUnchecked, "oracle")
+	wantBuy(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 100 }).Build()), sdktest.USDC(10), "request")
+	if calls != 1 {
+		t.Fatalf("strategy ran %d times; it must not run on a wide spread", calls)
+	}
+
+	// A runner may allow a wider spread for an example Farmhand, but never for a default-roster one.
+	snap := healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 }).Build()
+	e, err := sdk.NewEngine(spec, []byte(`{}`), sdk.Options{MaxSpreadBps: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := e.Evaluate(context.Background(), snap); o.Action != sdk.ActionBuy {
+		t.Fatalf("example with a 200 bps ceiling: %+v", o.Hold)
+	}
+	roster := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(s *sdk.Spec, _ *sdk.Parts) { s.Roster = true })
+	e, err = sdk.NewEngine(roster, []byte(`{}`), sdk.Options{MaxSpreadBps: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHold(t, e.Evaluate(context.Background(), snap), sdk.CodeSpreadTooWide, "oracle")
+}

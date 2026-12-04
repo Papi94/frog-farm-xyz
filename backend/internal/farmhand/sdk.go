@@ -11,6 +11,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
@@ -206,7 +208,7 @@ func sdkToken(t market.Token) (sdk.Token, error) {
 	}
 	out := sdk.Token{
 		Symbol: t.Symbol, Address: t.Address.Hex(), Decimals: t.Decimals, Balance: new(big.Int).Set(t.VaultBalance),
-		SpreadBps: int64(t.Config.MaxSpreadBps),
+		SpreadBps: int64(t.Config.MaxSpreadBps), OracleCheckDisabled: t.Config.OracleCheckDisabled,
 	}
 	if p := t.Price; p != nil && p.Answer != nil {
 		e8, err := sdk.ScaleToE8(p.Answer, p.Decimals)
@@ -245,19 +247,53 @@ func copyInt(v *big.Int) *big.Int {
 	return new(big.Int).Set(v)
 }
 
-// LoadSDKBook rebuilds an SDK strategy's book from the audit log: every tick of that strategy with a sized order whose
-// transaction was signed or submitted, and every dry-run tick whose simulation passed, marked DryRun. A missing log
-// is an empty, readable book; a truncated final line, as a crash can leave, is skipped.
+// BookFilter selects the audit records that make up one Farmhand's own book: its strategy, on its chain and vault,
+// trading through its own grants. An audit log shared by several vaults or grants then never mixes their trades.
+type BookFilter struct {
+	Strategy string
+	ChainID  uint64
+	Vault    common.Address
+	Grants   []*big.Int
+
+	anyScope bool
+}
+
+func (f BookFilter) match(strategy string, chainID uint64, vault string, grant *big.Int) bool {
+	if f.anyScope {
+		return strategy == f.Strategy
+	}
+	if strategy != f.Strategy || chainID != f.ChainID || grant == nil || !common.IsHexAddress(vault) ||
+		common.HexToAddress(vault) != f.Vault {
+		return false
+	}
+	for _, g := range f.Grants {
+		if g != nil && g.Cmp(grant) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadSDKBook rebuilds a book by strategy name alone.
+//
+// Deprecated: it mixes trades from every chain, vault, and grant in the log. Use LoadSDKBookFor.
 func LoadSDKBook(path, strategy string) ([]sdk.Trade, error) {
-	f, err := os.Open(path)
+	return LoadSDKBookFor(path, BookFilter{Strategy: strategy, anyScope: true})
+}
+
+// LoadSDKBookFor rebuilds a Farmhand's book from the audit log: every tick that matches the filter and has a sized
+// order whose transaction was signed or submitted, and every dry-run tick whose simulation passed, marked DryRun. A
+// missing log is an empty, readable book; a truncated final line, as a crash can leave, is skipped.
+func LoadSDKBookFor(path string, f BookFilter) ([]sdk.Trade, error) {
+	fh, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	return sdkBookFrom(f, strategy)
+	defer fh.Close()
+	return sdkBookFrom(fh, f)
 }
 
 // SDKHistory is what the audit log restores for an SDK strategy: its book, when its current settings took effect, and
@@ -269,61 +305,82 @@ type SDKHistory struct {
 	ParkedDry *sdk.Park
 }
 
-// LoadSDKHistory reads the strategy's book from the audit log, as LoadSDKBook does, plus the time of the first tick
-// that ran the settings with settingsHash (zero when none has) and the first park recorded under those settings. A
-// park under other settings does not count: new owner settings are the resume.
-func LoadSDKHistory(path string, spec sdk.Spec, settingsHash string) (SDKHistory, error) {
-	f, err := os.Open(path)
+// LoadSDKHistory reads the Farmhand's book from the audit log, as LoadSDKBookFor does, plus the time of the first
+// tick on the filter's chain and vault that ran the settings with settingsHash (zero when none has) and the first
+// park recorded under those settings. A park under other settings does not count: new owner settings are the resume.
+// Holds carry no grant, so the reset and the park match on strategy, chain, and vault.
+func LoadSDKHistory(path string, f BookFilter, spec sdk.Spec, settingsHash string) (SDKHistory, error) {
+	fh, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return SDKHistory{}, nil
 	}
 	if err != nil {
 		return SDKHistory{}, err
 	}
-	defer f.Close()
+	defer fh.Close()
 	var h SDKHistory
-	err = scanSDK(f, spec.Name, func(at time.Time, dryRun bool, tick *audit.SDKTick, e *exec.Result) {
-		if tick.Outcome.Order != nil {
-			if t, ok := tradeFrom(at, tick.Outcome.Order, e, dryRun); ok {
+	err = scanSDK(fh, func(r sdkRecord) {
+		o := r.SDK.Outcome
+		if o.Order != nil && f.match(o.Strategy, r.ChainID, r.Vault, o.Order.GrantID) {
+			if t, ok := tradeFrom(r.Time, o.Order, r.Execution, r.DryRun); ok {
 				h.Trades = append(h.Trades, t)
 			}
 		}
-		if tick.Outcome.SettingsHash != settingsHash {
+		if o.SettingsHash != settingsHash || !f.matchScope(o.Strategy, r.ChainID, r.Vault) {
 			return
 		}
 		if h.ResetAt.IsZero() {
-			h.ResetAt = at
+			h.ResetAt = r.Time
 		}
-		code, ok := parkCode(spec, tick.Outcome)
+		code, ok := parkCode(spec, o)
 		if !ok {
 			return
 		}
-		p := &sdk.Park{At: at, Code: code, DryRun: dryRun}
+		p := &sdk.Park{At: r.Time, Code: code, DryRun: r.DryRun}
 		switch {
-		case !dryRun && h.Parked == nil:
+		case !r.DryRun && h.Parked == nil:
 			h.Parked = p
-		case dryRun && h.ParkedDry == nil:
+		case r.DryRun && h.ParkedDry == nil:
 			h.ParkedDry = p
 		}
 	})
 	return h, err
 }
 
-func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
+// matchScope is match without the grant: the strategy on the filter's chain and vault.
+func (f BookFilter) matchScope(strategy string, chainID uint64, vault string) bool {
+	if f.anyScope {
+		return strategy == f.Strategy
+	}
+	return strategy == f.Strategy && chainID == f.ChainID && common.IsHexAddress(vault) && common.HexToAddress(vault) == f.Vault
+}
+
+func sdkBookFrom(rd io.Reader, f BookFilter) ([]sdk.Trade, error) {
 	var out []sdk.Trade
-	err := scanSDK(rd, strategy, func(at time.Time, dryRun bool, tick *audit.SDKTick, e *exec.Result) {
-		if tick.Outcome.Order == nil {
+	err := scanSDK(rd, func(r sdkRecord) {
+		o := r.SDK.Outcome
+		if o.Order == nil || !f.match(o.Strategy, r.ChainID, r.Vault, o.Order.GrantID) {
 			return
 		}
-		if t, ok := tradeFrom(at, tick.Outcome.Order, e, dryRun); ok {
+		if t, ok := tradeFrom(r.Time, o.Order, r.Execution, r.DryRun); ok {
 			out = append(out, t)
 		}
 	})
 	return out, err
 }
 
-// scanSDK calls visit for every audit record of the strategy's SDK ticks, oldest first.
-func scanSDK(rd io.Reader, strategy string, visit func(at time.Time, dryRun bool, tick *audit.SDKTick, e *exec.Result)) error {
+// sdkRecord is the part of an audit record the book reads.
+type sdkRecord struct {
+	Time      time.Time      `json:"time"`
+	ChainID   uint64         `json:"chainId"`
+	Vault     string         `json:"vault"`
+	DryRun    bool           `json:"dryRun"`
+	SDK       *audit.SDKTick `json:"sdk"`
+	Execution *exec.Result   `json:"execution"`
+}
+
+// scanSDK calls visit for every audit record with an SDK tick, oldest first.
+func scanSDK(rd io.Reader, visit func(sdkRecord)) error {
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	// A line that does not parse is an error, except the last one: a crash can leave a truncated final line.
@@ -332,20 +389,15 @@ func scanSDK(rd io.Reader, strategy string, visit func(at time.Time, dryRun bool
 		if pending != nil {
 			return pending
 		}
-		var rec struct {
-			Time      time.Time      `json:"time"`
-			DryRun    bool           `json:"dryRun"`
-			SDK       *audit.SDKTick `json:"sdk"`
-			Execution *exec.Result   `json:"execution"`
-		}
+		var rec sdkRecord
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
 			pending = fmt.Errorf("audit log line: %w", err)
 			continue
 		}
-		if rec.SDK == nil || rec.SDK.Outcome.Strategy != strategy {
+		if rec.SDK == nil {
 			continue
 		}
-		visit(rec.Time, rec.DryRun, rec.SDK, rec.Execution)
+		visit(rec)
 	}
 	return sc.Err()
 }

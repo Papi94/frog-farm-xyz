@@ -256,3 +256,9 @@ func TestNewsGate(t *testing.T) {
 		"Held a buy. The defillama-hacks news check is unavailable, so buying pauses until it recovers. Sells are not affected.")
 	wantBuy(t, eval(t, settings(`,"newsGate":"off"`), down), 10, CodeDip24h, "")
 }
+
+func TestDefaultFarmhandRefusesWideSpreads(t *testing.T) {
+	dip := func() *sdktest.Builder { return dropped24h(calm(), 53_000_00000000) }
+	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 })), sdk.CodeSpreadTooWide, "")
+	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true })), sdk.CodeOracleUnchecked, "")
+}

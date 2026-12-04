@@ -625,3 +625,10 @@ func TestCardCopy(t *testing.T) {
 		t.Fatal("risk line changed")
 	}
 }
+
+// The engine's default-roster checks apply: a spread above 100 bps or an unchecked oracle holds before Weathervane
+// runs.
+func TestEngineRefusesUnsafeTokens(t *testing.T) {
+	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 })), sdk.CodeSpreadTooWide, "")
+	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true })), sdk.CodeOracleUnchecked, "")
+}

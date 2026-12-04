@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"os"
 	"strings"
 	"time"
@@ -78,9 +79,13 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if err != nil {
 		return err
 	}
-	// The audit log restores the book, when the current settings took effect, and any park under them. New owner
-	// settings, such as a raised resumeNonce, have a new hash, so they start a fresh reset and clear the park.
-	hist, err := farmhand.LoadSDKHistory(cfg.AuditLog, spec, eng.Settings().Hash)
+	// The audit log restores the book on this chain, vault, and grants, when the current settings took effect, and any
+	// park under them. New owner settings, such as a raised resumeNonce, have a new hash, so they start a fresh reset
+	// and clear the park.
+	hist, err := farmhand.LoadSDKHistory(cfg.AuditLog, farmhand.BookFilter{
+		Strategy: spec.Name, ChainID: cfg.Chain.ChainID, Vault: cfg.Params.Vault,
+		Grants: []*big.Int{cfg.Params.GrantIDs.Buy, cfg.Params.GrantIDs.Sell},
+	}, spec, eng.Settings().Hash)
 	if err != nil {
 		return fmt.Errorf("read the strategy's book from the audit log: %w", err)
 	}

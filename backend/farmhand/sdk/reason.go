@@ -30,7 +30,18 @@ const (
 	CodeInvalidIntent Code = "invalid-intent"
 	CodeStrategyError Code = "strategy-error"
 	CodeConfigError   Code = "config-error"
+	// CodeSpreadTooWide holds when a traded token's spread is above the engine's ceiling, and CodeOracleUnchecked when
+	// the vault's oracle check is off for it. Default Farmhands trade only oracle-checked tokens at or below the
+	// recommended spread.
+	CodeSpreadTooWide   Code = "spread-too-wide"
+	CodeOracleUnchecked Code = "oracle-unchecked"
 )
+
+// RecommendedMaxSpreadBps is the recommended per-token spread, and the ceiling for default-roster Farmhands.
+const RecommendedMaxSpreadBps = 100
+
+// MaxSpreadBpsLimit is the vault contract's own per-token spread limit.
+const MaxSpreadBpsLimit = 2500
 
 // FieldKind is the type of a reason field. Each kind has one value slot and one rendering, so a reason never needs
 // free text.

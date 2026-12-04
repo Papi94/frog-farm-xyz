@@ -62,7 +62,7 @@ Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink
 2. The traded size is never above the strategy's request, the grant's per-trade cap, the grant's remaining budget, the vault's balance, or any guard cap. The engine enforces this, and the policy enforces it again with fresh chain reads.
 3. Guards and sizers can only veto or lower.
 4. The minimum output is the vault's oracle floor for the exact amount, read on-chain at decision time.
-5. A required signal that is missing or stale, an unusable vault price feed, an expired, revoked, spent, or rate-limited grant, or a disabled adapter holds before the strategy runs.
+5. A token with the vault's oracle check off or a spread above 100 bps (the recommended default; never more for a default-roster strategy), a required signal that is missing or stale, an unusable vault price feed, an expired, revoked, spent, or rate-limited grant, or a disabled adapter holds before the strategy runs.
 6. A panic, a malformed reason, or an intent for another asset, a forbidden side, or a non-positive size holds with a typed code.
 7. Each strategy, guard, and sizer call gets its own deep copy of the snapshot.
 8. Signal sources bound time and size, parse strictly, retry transient failures with backoff, and never put URLs or response bodies in errors.

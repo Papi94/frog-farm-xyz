@@ -263,7 +263,7 @@ Strategies built on the [Farmhand SDK](farmhand/sdk/README.md) are selected with
   --strategy trench-digger --settings <trench-digger.json>
 ```
 
-To backtest Trench Digger on hourly closes (CSV `ts_unix,close`):
+To backtest Trench Digger on hourly closes (CSV `ts_unix,close`). The recorded output, with the data checksums, is in [farmhands/trenchdigger/backtest/RESULTS.md](farmhands/trenchdigger/backtest/RESULTS.md):
 
 ```sh
 go run ./farmhands/trenchdigger/backtest -csv btc_usd_1h.csv,eth_usd_1h.csv -market BTC-USD,ETH-USD

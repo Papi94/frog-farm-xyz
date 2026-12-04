@@ -51,7 +51,7 @@ Your strategy only expresses intent. The runner owns everything that touches fun
 - **Permit and budget.** Before your strategy runs, the grant must be live, unexpired, with budget and a trade left in its rate window. The policy reads the grant again on-chain before any order.
 - **Size.** Your request is clamped to the grant's per-trade cap, its remaining budget, and the vault's balance, and lowered by any guard. If you set `OverCap: sdk.OverCapHold`, an oversized request holds instead. The policy clamps once more with fresh chain reads.
 - **Price floor.** The minimum output is always the vault's oracle floor for the exact amount, read on-chain. You never set it.
-- **Fresh inputs.** A required signal that is missing or stale holds the tick before your strategy runs. A vault price feed that is not usable holds.
+- **Safe tokens and fresh inputs.** A token with the vault's oracle check off, or a spread above the recommended 100 bps, holds the tick before your strategy runs. So does a required signal that is missing or stale, or a vault price feed that is not usable.
 - **Misbehaviour.** A panic, a malformed reason, a trade for another asset, a sell from a buy-only Farmhand, or a non-positive size holds with a typed code.
 - **Preflights, simulation, and signing.** The order is simulated from the operator address, and only a passing simulation is signed, by the scoped operator key, outside your code. `--dry-run` never signs.
 - **Audit and reports.** Every tick is written to the audit log with your outcome, reasons, and journal line, and signed reports go to the indexer through the reporter, which uses its own key.
