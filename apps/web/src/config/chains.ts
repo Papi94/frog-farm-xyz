@@ -2,7 +2,7 @@ import { getAddress, type Address, type Chain } from "viem";
 import { base, baseSepolia, hedera, hederaTestnet } from "viem/chains";
 import type { RouteEncoding, V4PoolKey } from "@/lib/route";
 import deployments from "./deployments.json";
-import { optionalAddress, optionalBlock, rawEnv, urlOr } from "./env";
+import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } from "./env";
 
 /**
  * Chain-specific settings for the web app. Testnet defaults come from the checked-in deployment records.
@@ -82,6 +82,8 @@ export interface ChainConfig {
   name: string;
   shortName: string;
   rpcUrl: string;
+  /** Base URL for this chain’s signed-report read API. */
+  indexerUrl?: string;
   testnet: boolean;
   /** FrogVaultFactory deployment, from a public deployment record or an environment override. */
   factory?: Address;
@@ -162,6 +164,7 @@ export const baseConfig: ChainConfig = {
   name: "Base",
   shortName: "base",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_RPC_URL", rawEnv.baseRpcUrl, "https://mainnet.base.org"),
+  indexerUrl: optionalIndexerUrl(base.id),
   testnet: false,
   factory: optionalAddress("NEXT_PUBLIC_BASE_FACTORY_ADDRESS", rawEnv.baseFactory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_FACTORY_DEPLOY_BLOCK", rawEnv.baseFactoryDeployBlock),
@@ -300,6 +303,7 @@ export const baseSepoliaConfig: ChainConfig = {
   name: "Base Sepolia",
   shortName: "base-sepolia",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL", rawEnv.baseSepoliaRpcUrl, "https://base-sepolia-rpc.publicnode.com"),
+  indexerUrl: optionalIndexerUrl(baseSepolia.id),
   testnet: true,
   factory: baseSepoliaFactory ?? getAddress(baseSepoliaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK", rawEnv.baseSepoliaFactoryDeployBlock) ??
@@ -363,6 +367,7 @@ export const hederaTestnetConfig: ChainConfig = {
   name: "Hedera testnet",
   shortName: "hedera-testnet",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL", rawEnv.hederaTestnetRpcUrl, "https://testnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hederaTestnet.id),
   testnet: true,
   factory: hederaFactory ?? getAddress(hederaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK", rawEnv.hederaTestnetFactoryDeployBlock) ??
@@ -397,6 +402,7 @@ export const hederaConfig: ChainConfig = {
   name: "Hedera mainnet",
   shortName: "hedera",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_RPC_URL", rawEnv.hederaRpcUrl, "https://mainnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hedera.id),
   testnet: false,
   factory: optionalAddress("NEXT_PUBLIC_HEDERA_FACTORY_ADDRESS", rawEnv.hederaFactory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK", rawEnv.hederaFactoryDeployBlock),

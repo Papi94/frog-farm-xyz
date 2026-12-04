@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import type { Address } from "viem";
-import { indexerUrl, reportClient } from "./indexer";
+import { checkIndexerChain, IndexerChainMismatchError, reportClient } from "./indexer";
 
 const base = new URL("https://example.test/indexer");
 const client = reportClient(base, vectors.vault as Address, 1n);
@@ -12,12 +12,6 @@ const signal = () => new AbortController().signal;
 afterEach(() => vi.unstubAllGlobals());
 
 describe("public indexer reports reader", () => {
-  it("accepts an optional HTTP(S) base without credentials or a query", () => {
-    expect(indexerUrl(undefined)).toBeUndefined();
-    expect(indexerUrl("https://example.test/indexer")?.pathname).toBe("/indexer");
-    for (const value of ["data:hi", "https://someone@example.test", "https://example.test?a=2"]) expect(indexerUrl(value)).toBeUndefined();
-  });
-
   it("reads the newest bounded page and follows append-only offsets", async () => {
     const get = vi.fn()
       .mockResolvedValueOnce(json({ items: [{}], total: 41, nextOffset: 1 }))
@@ -31,9 +25,60 @@ describe("public indexer reports reader", () => {
     await expect(client.authorization(signal())).resolves.toEqual({ authorization: vectors.authorizations[0].request });
   });
 
-  it.each(["unknown-vault", "unknown-grant"])("preserves indexer 404 %s instead of showing an empty result", async (error) => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error }, 404)));
-    await expect(client.page(signal())).resolves.toEqual({ missing: error });
+  it("reads the recorded Hedera report and authorization responses for grants 1–3", async () => {
+    // The live 8787 indexer returned this empty report page and a distinct 404 for all three authorizations.
+    const vault = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25";
+    const hedera = new URL("http://127.0.0.1:8787");
+    const emptyReports = { items: [], total: 0, nextOffset: null };
+    const get = vi.fn((url: URL) =>
+      Promise.resolve(url.pathname.endsWith("/authorization") ? json({ error: "no-authorization" }, 404) : json(emptyReports)));
+    vi.stubGlobal("fetch", get);
+
+    for (const id of [1n, 2n, 3n]) {
+      const grant = reportClient(hedera, vault, id);
+      await expect(grant.latest(signal())).resolves.toEqual({ page: emptyReports, offset: 0 });
+      await expect(grant.authorization(signal())).resolves.toEqual({ missing: "no-authorization" });
+      const [report, auth] = get.mock.calls.slice(-2).map(([url]) => url);
+      expect(report.href).toBe(`${hedera.origin}/v1/vaults/${vault}/grants/${id}/reports?offset=0&limit=1`);
+      expect(auth.href).toBe(`${hedera.origin}/v1/vaults/${vault}/grants/${id}/authorization`);
+    }
+  });
+
+  it("preserves the recorded difference between an unknown vault and an unknown grant", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(json({ error: "unknown-vault" }, 404))
+      .mockResolvedValueOnce(json({ error: "unknown-grant" }, 404))
+      .mockResolvedValueOnce(json({ error: "unknown-grant" }, 404)));
+    await expect(client.page(signal())).resolves.toEqual({ missing: "unknown-vault" });
+    await expect(client.authorization(signal())).resolves.toEqual({ missing: "unknown-grant" });
+    await expect(client.page(signal())).resolves.toEqual({ missing: "unknown-grant" });
+  });
+
+  it("rejects owner-vault cursor pagination on the report endpoint", async () => {
+    // Shape recorded from the live 8787 owner-vault endpoint with limit=1.
+    const ownerPage = { items: [{
+      address: "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+      owner: "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      creator: "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      createdBlock: 43891188,
+      createdAt: 1796328118,
+      createdTx: "0xb6b71c2abb9c624ec676dfb8f4f9d1ef6e9e4a2514ef3bfaec4f3b7982c44d02",
+    }], total: 3, nextCursor: 1 };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(ownerPage)));
+    await expect(client.page(signal(), 0, 1)).rejects.toThrow("invalid report page");
+  });
+
+  it("validates the recorded status shape for both chains and rejects a swapped endpoint", async () => {
+    const hedera = { chainId: 296, factory: "0x6b78579c70ea83507a79fc7c8ca881c7ac19272f",
+      startBlock: 43891186, indexedBlock: 43911428, vaults: 3 };
+    const base = { chainId: 84532, factory: "0x725ac6355fa3d7d0a722f2b32021916a16837b16",
+      startBlock: 67025755, indexedBlock: 67238112, vaults: 2 };
+    const get = vi.fn((url: URL) => Promise.resolve(json(url.port === "8787" ? hedera : base)));
+    vi.stubGlobal("fetch", get);
+    await expect(checkIndexerChain(new URL("http://127.0.0.1:8787"), 296, signal())).resolves.toBeUndefined();
+    await expect(checkIndexerChain(new URL("http://127.0.0.1:8788"), 84532, signal())).resolves.toBeUndefined();
+    await expect(checkIndexerChain(new URL("http://127.0.0.1:8788"), 296, signal())).rejects.toBeInstanceOf(IndexerChainMismatchError);
+    expect(get.mock.calls.map(([url]) => url.pathname)).toEqual(["/v1/status", "/v1/status", "/v1/status"]);
   });
 
   it("rejects invalid sizes, duplicate JSON and inconsistent offset metadata", async () => {

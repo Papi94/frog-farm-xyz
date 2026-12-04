@@ -6,7 +6,6 @@ import { PageHeading } from "@/components/ui";
 import { ReadError, Skeleton, useVaultScope, VaultGate } from "@/components/VaultGate";
 import { ACTIVITY_FILTERS, describeActivity, type ActivityFilter } from "@/lib/activityText";
 import { errorMessage, useActivity } from "@/lib/hooks";
-import { reportsIndexer } from "@/lib/reports/indexer";
 import { tokenMeta } from "@/lib/tokens";
 
 export function ActivityScreen() {
@@ -79,7 +78,7 @@ export function ActivityScreen() {
           );
         }}
       </VaultGate>
-      {!scope.vault && !reportsIndexer && <p className="muted small">Reports not connected</p>}
+      {!scope.vault && !scope.config.indexerUrl && <p className="muted small">Reports not connected</p>}
     </>
   );
 }

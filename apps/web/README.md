@@ -105,7 +105,9 @@ Model output, API responses, and operator requests never reach this app's signin
 
 ## Signed reports
 
-Set `NEXT_PUBLIC_INDEXER_URL` to the public read API base and allow the app origin in the indexer's CORS configuration. When the URL is blank, Activity shows **Reports not connected** alongside chain events.
+Set the public read API base per chain with `NEXT_PUBLIC_INDEXER_URL_8453` (Base), `NEXT_PUBLIC_INDEXER_URL_84532` (Base Sepolia), `NEXT_PUBLIC_INDEXER_URL_295` (Hedera), or `NEXT_PUBLIC_INDEXER_URL_296` (Hedera testnet). Allow the app origin in each indexer's CORS configuration. A chain without a URL shows **Reports not connected** alongside chain events. Migrate the former `NEXT_PUBLIC_INDEXER_URL` to the variable for its chain.
+
+The browser checks the chain in `/v1/status` before asking the indexer for a vault's signed reports. Report pages use `offset` and `nextOffset`. The indexer's owner-vault pages use `cursor` and `nextCursor`. The app discovers owned vaults from chain logs.
 
 The browser checks reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. Execution notes appear beside matching on-chain events, which supply the executed amounts.
 

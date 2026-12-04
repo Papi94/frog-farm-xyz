@@ -1,23 +1,12 @@
 import type { Address } from "viem";
-import { rawEnv } from "@/config/env";
 import { isAuthorizationRequest } from "./envelopes";
 import { exact, strictJson } from "./json";
 
-export function indexerUrl(value: string | undefined): URL | undefined {
-  if (!value?.trim()) return;
-  try {
-    const url = new URL(value.trim());
-    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) return url;
-  } catch {
-    return;
-  }
-}
-
-export const reportsIndexer = indexerUrl(rawEnv.indexerUrl);
 const timeoutMs = 8000;
 export const REPORTS_PAGE_SIZE = 20;
 const maxPageBytes = 256 * 1024;
 const maxAuthorizationBytes = 2048;
+const maxStatusBytes = 2048;
 const maxOffset = 1 << 30;
 
 export type Missing = "unknown-vault" | "unknown-grant" | "no-authorization";
@@ -60,6 +49,22 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
   } finally {
     await reader.cancel();
   }
+}
+
+export class IndexerChainMismatchError extends Error {
+  constructor(expected: number, actual: number) {
+    super(`The configured indexer serves chain ${actual}. This vault is on chain ${expected}.`);
+  }
+}
+
+/** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */
+export async function checkIndexerChain(base: URL, expected: number, signal: AbortSignal): Promise<void> {
+  const response = await read(base, "/v1/status", maxStatusBytes, signal);
+  if (!("body" in response) || !exact(response.body, ["chainId", "factory", "startBlock", "indexedBlock", "vaults"]) ||
+      typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
+    throw new Error("The indexer returned an invalid chain status.");
+  }
+  if (response.body.chainId !== expected) throw new IndexerChainMismatchError(expected, response.body.chainId);
 }
 
 function integer(value: unknown): value is number {
