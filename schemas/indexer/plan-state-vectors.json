@@ -1,224 +1,3990 @@
 {
   "schemaVersion": "1",
-  "status": "case-list",
-  "filledBy": "B3 (store/plan.go); C2 and C3 consume it (lib/indexer/liveness.ts, planActions).",
-  "format": "Each case gets input {now, minTradeUsdE6, houseOperators, grants[], reports[], balances} and want {planId, kind, state, activity, endReason, liveness}. Field names and enums follow schemas/indexer/summary.v1.schema.json. input and want are null until B3 fills them.",
+  "status": "filled",
+  "filledBy": "B3 (backend/internal/indexer/store/plan.go, TestPlanStateVectors). C2 and C3 consume it (lib/indexer/liveness.ts, planActions).",
+  "format": "Each case has input and want. input: now (unix seconds); minTradeUsdE6; houseOperators; stables [{address, decimals}]; grants[] in creation order {grantId, operator, tokenIn, tokenOut, maxAmountPerTrade, totalBudget, spent, expiry, revoked, revokedBlock, revokedAt, createdTx, createdBlock, createdAt}; settings[] the vault's settings records in chain order {status (valid or invalid), error (the verifier code when invalid), txHash, block, blockTime, farmhand, schema, settingsHash, stable}, where an invalid record has only status, error, txHash, block, and blockTime set; reports[] {grantId, sequence, kind, schemaVersion, state, reasonCode, checkedAt, nextCheckAt, receivedAt}, where v1 reports have null state and times and never count; balances {token: raw}. want: the current plan {planId, kind, farmhand, settingsHash, state, activity, endReason, liveness, latest {grantId, sequence, reasonCode}, replacedPlanId} plus settingsStatus and settingsInvalidCode, and previousPlans [{planId, endReason}] newest first; every member is null and previousPlans empty when there is no plan. Rules: grants group into plans by createdTx; a plan is hosted when a grant names a house operator, else byo. A hosted plan's settingsStatus comes from the settings record of its hire tx: missing without one, invalid (settingsInvalidCode = its error) when that record is invalid, else verified. Only a verified plan has a farmhand and settingsHash, from that record, updated by later valid records for the same farmhand before the next hire; a byo plan has all four null. The stable is the settings stable, else the first configured stable a grant trades; a grant is a sell grant when its tokenOut is the stable, else a buy grant. Per asset the primary grant is the first live buy grant, else the first live sell grant, else the first buy grant. Reports are ordered by checkedAt, then receivedAt, then sequence, then grantId as a number; newest means greatest in that order, including between two reports on one grant. The asset's latest report is the newest of the v2 holds on its primary grant and the v2 decisions on any of its grants; the plan's latest is the newest of those. Liveness uses the newest v2 hold or decision on any plan grant. A hire replaces the previous plan when that plan had a grant not revoked before the hire block and not expired at the hire time. minTrade in raw units is minTradeUsdE6 x 10^decimals / 10^6, or 0 when the stable's decimals are not configured. no-cash needs a live buy grant, a byo or trench-digger plan, and a known stable balance below minTrade.",
   "cases": [
     {
       "name": "no-plan",
       "description": "No grants on the vault: planId null, reports empty, no state.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [],
+        "settings": [],
+        "reports": [],
+        "balances": {}
+      },
+      "want": {
+        "planId": null,
+        "kind": null,
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": null,
+        "settingsInvalidCode": null,
+        "state": null,
+        "activity": null,
+        "endReason": null,
+        "liveness": null,
+        "latest": null,
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "starting-no-report",
       "description": "A hosted plan's grants exist and no v2 report on a plan grant since the plan's block: starting, liveness first-check-pending.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "starting",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "first-check-pending",
+          "lastCheckAt": null,
+          "nextCheckAt": null
+        },
+        "latest": null,
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "starting-ignores-v1",
       "description": "Only v1 hold reports since the plan's block: still starting.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "1",
+            "kind": "hold",
+            "schemaVersion": "1",
+            "state": null,
+            "reasonCode": "no-dip",
+            "checkedAt": null,
+            "nextCheckAt": null,
+            "receivedAt": "1796388540"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "starting",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "first-check-pending",
+          "lastCheckAt": null,
+          "nextCheckAt": null
+        },
+        "latest": null,
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "starting-ignores-older-plan-report",
       "description": "A v2 report older than the plan's block, from the replaced plan: still starting.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "2",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905462,
+            "revokedAt": "1796357293",
+            "createdTx": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "createdBlock": 43890000,
+            "createdAt": "1796300000"
+          },
+          {
+            "grantId": "3",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905462,
+            "revokedAt": "1796357293",
+            "createdTx": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "createdBlock": 43890000,
+            "createdAt": "1796300000"
+          },
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "block": 43890000,
+            "blockTime": "1796300000",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+            "stable": "0x600d000000000000000000000000000000000001"
+          },
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "2",
+            "sequence": "40",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "in-cash",
+            "checkedAt": "1796357193",
+            "nextCheckAt": "1796357493",
+            "receivedAt": "1796357195"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "starting",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "first-check-pending",
+          "lastCheckAt": null,
+          "nextCheckAt": null
+        },
+        "latest": null,
+        "replacedPlanId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "previousPlans": [
+          {
+            "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "endReason": "replaced"
+          }
+        ]
+      }
     },
     {
       "name": "running-waiting",
       "description": "Newest v2 hold on the primary grant has state waiting: running, activity waiting.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-holding",
       "description": "state holding: running, activity holding.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "holding",
+            "reasonCode": "take-profit-waiting",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "holding",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "take-profit-waiting"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-paused",
       "description": "state paused, such as buy-pause: running, activity paused.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "paused",
+            "reasonCode": "cooldown",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "paused",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "cooldown"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-buying-decision",
       "description": "Newest v2 report is a decision with state buying: activity buying.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388200",
+            "nextCheckAt": "1796388500",
+            "receivedAt": "1796388202"
+          },
+          {
+            "grantId": "7",
+            "sequence": "6",
+            "kind": "decision",
+            "schemaVersion": "2",
+            "state": "buying",
+            "reasonCode": "dip-buy",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "buying",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "6",
+          "reasonCode": "dip-buy"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-selling-decision",
-      "description": "Decision with state selling: activity selling.",
-      "input": null,
-      "want": null
+      "description": "Decision with state selling on the sell grant: activity selling. Decisions count on any plan grant; holds only on the primary grant.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "9",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "in-cash",
+            "checkedAt": "1796388200",
+            "nextCheckAt": "1796388500",
+            "receivedAt": "1796388202"
+          },
+          {
+            "grantId": "12",
+            "sequence": "3",
+            "kind": "decision",
+            "schemaVersion": "2",
+            "state": "selling",
+            "reasonCode": "trend-off",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "selling",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "12",
+          "sequence": "3",
+          "reasonCode": "trend-off"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-sell-only",
       "description": "Every buy grant revoked, a sell grant live: activity sell-only regardless of the report state.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905562,
+            "revokedAt": "1796357493",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "12",
+            "sequence": "4",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "in-cash",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "sell-only",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "12",
+          "sequence": "4",
+          "reasonCode": "in-cash"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "running-no-cash",
       "description": "Stable balance below the grant's per-trade minimum on a BYO or Trench Digger plan: activity no-cash.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {
+          "0x600d000000000000000000000000000000000001": "4999999"
+        }
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "no-cash",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "weathervane-low-cash-not-no-cash",
       "description": "Weathervane with low stable but holding the asset: no-cash does not apply.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "holding",
+            "reasonCode": "on-target",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {
+          "0x600d000000000000000000000000000000000001": "0"
+        }
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "holding",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "11",
+          "sequence": "5",
+          "reasonCode": "on-target"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "parked-parked",
       "description": "reasonCode parked: state parked, activity null.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "parked",
+            "reasonCode": "parked",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "parked",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "11",
+          "sequence": "5",
+          "reasonCode": "parked"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "parked-holding",
       "description": "reasonCode parked-holding: parked.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "parked",
+            "reasonCode": "parked-holding",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "parked",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "11",
+          "sequence": "5",
+          "reasonCode": "parked-holding"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "parked-park-exit",
       "description": "reasonCode park-exit: parked.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "parked",
+            "reasonCode": "park-exit",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "parked",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "11",
+          "sequence": "5",
+          "reasonCode": "park-exit"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "finished-stopped",
       "description": "Every plan grant revoked: finished, endReason stopped.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905962,
+            "revokedAt": "1796358293",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905962,
+            "revokedAt": "1796358293",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796385600",
+            "nextCheckAt": "1796385900",
+            "receivedAt": "1796385602"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "stopped",
+        "liveness": {
+          "status": "quiet",
+          "lastCheckAt": "1796385600",
+          "nextCheckAt": "1796385900"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "finished-stopped-beats-expiry",
       "description": "Every plan grant revoked and expired: stopped wins by rule order.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388590",
+            "revoked": true,
+            "revokedBlock": 43905962,
+            "revokedAt": "1796358293",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388590",
+            "revoked": true,
+            "revokedBlock": 43905962,
+            "revokedAt": "1796358293",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "stopped",
+        "liveness": {
+          "status": "quiet",
+          "lastCheckAt": null,
+          "nextCheckAt": null
+        },
+        "latest": null,
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "finished-took-profit",
       "description": "Latest report reasonCode finished-took-profit for every plan asset: took-profit.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "take-profit-waiting",
+            "checkedAt": "1796388200",
+            "nextCheckAt": "1796388500",
+            "receivedAt": "1796388202"
+          },
+          {
+            "grantId": "7",
+            "sequence": "6",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "finished",
+            "reasonCode": "finished-took-profit",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "took-profit",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "6",
+          "reasonCode": "finished-took-profit"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "took-profit-one-of-two-assets",
-      "description": "finished-took-profit for one of two plan assets: still running.",
-      "input": null,
-      "want": null
+      "description": "finished-took-profit for one of two plan assets, and it is the newest report: still running, and a finished hold state maps to activity waiting.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "9",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x5f6f000000000000000000000000000000000003",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "9",
+            "sequence": "4",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388480",
+            "nextCheckAt": "1796388780",
+            "receivedAt": "1796388482"
+          },
+          {
+            "grantId": "7",
+            "sequence": "6",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "finished",
+            "reasonCode": "finished-took-profit",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "6",
+          "reasonCode": "finished-took-profit"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "finished-budget-used",
       "description": "Every buy grant spent >= totalBudget - minTrade and no sell grant live: budget-used.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "196000000",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "budget-used",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "budget-used-boundary",
-      "description": "Spent exactly totalBudget - minTrade - 1: running; exactly totalBudget - minTrade: budget-used.",
-      "input": null,
-      "want": null
+      "description": "Spent exactly totalBudget - minTrade - 1: running.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "194999999",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "budget-used-boundary-at",
+      "description": "Spent exactly totalBudget - minTrade: budget-used.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "195000000",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "budget-used",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "budget-used-with-live-sell",
       "description": "Buy budget used but a sell grant live: running, not budget-used.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "200000000",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "take-profit-waiting",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "take-profit-waiting"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "finished-ended-on-date",
       "description": "now >= max(expiry of plan grants): ended-on-date.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388590",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388200",
+            "nextCheckAt": "1796388500",
+            "receivedAt": "1796388202"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "ended-on-date",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388200",
+          "nextCheckAt": "1796388500"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "expiry-boundary",
-      "description": "now = max(expiry) - 1: running; now = max(expiry): ended-on-date.",
-      "input": null,
-      "want": null
+      "description": "now = max(expiry) - 1: running.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388601",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "expiry-boundary-at",
+      "description": "now = max(expiry): ended-on-date.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388600",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "ended-on-date",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "one-grant-expired-other-live",
       "description": "One plan grant expired, another live: running.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1796388590",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "9",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x5f6f000000000000000000000000000000000003",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "9",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "9",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "replaced-plan",
       "description": "A later hire tx on the vault: the new plan is current; the old one is in previousPlans with endReason replaced; the hire activity item has replacedPlanId.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "2",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905462,
+            "revokedAt": "1796357293",
+            "createdTx": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "createdBlock": 43890000,
+            "createdAt": "1796300000"
+          },
+          {
+            "grantId": "3",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905462,
+            "revokedAt": "1796357293",
+            "createdTx": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "createdBlock": 43890000,
+            "createdAt": "1796300000"
+          },
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "block": 43890000,
+            "blockTime": "1796300000",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+            "stable": "0x600d000000000000000000000000000000000001"
+          },
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "2",
+            "sequence": "40",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "in-cash",
+            "checkedAt": "1796357193",
+            "nextCheckAt": "1796357493",
+            "receivedAt": "1796357195"
+          },
+          {
+            "grantId": "7",
+            "sequence": "1",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "1",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "previousPlans": [
+          {
+            "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "endReason": "replaced"
+          }
+        ]
+      }
     },
     {
       "name": "byo-plan-identity",
       "description": "Grants for an operator not in houseOperators: kind byo, planId the grant tx; farmhand, settings, settingsStatus, and settingsInvalidCode null.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0xb0b0000000000000000000000000000000000b0b",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0xb0b0000000000000000000000000000000000b0b",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "3",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "byo-waiting-signal",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "byo",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": null,
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "3",
+          "reasonCode": "byo-waiting-signal"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "house-plan-identity",
       "description": "Grants for a houseOperators member in a verified settings tx: kind hosted, settingsStatus verified, farmhand and settings from the settings, planId the settings tx.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "starting",
+        "activity": null,
+        "endReason": null,
+        "liveness": {
+          "status": "first-check-pending",
+          "lastCheckAt": null,
+          "nextCheckAt": null
+        },
+        "latest": null,
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "house-plan-settings-missing",
       "description": "Grants for a houseOperators member in a tx with no settings suffix: kind hosted, settingsStatus missing, farmhand and settings null, planId the grant tx. The Farmhand holds.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "missing",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "house-plan-settings-invalid",
       "description": "Grants for a houseOperators member whose settings fail a check, such as buy-not-granted: kind hosted, settingsStatus invalid, settingsInvalidCode set, farmhand and settings null. The Farmhand holds.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "invalid",
+            "error": "buy-not-granted",
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": null,
+            "schema": null,
+            "settingsHash": null,
+            "stable": null
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "invalid",
+        "settingsInvalidCode": "buy-not-granted",
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "primary-grant-sell-only",
       "description": "The primary grant is the sell grant when no buy grant is live; its newest report drives activity.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905562,
+            "revokedAt": "1796357493",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          },
+          {
+            "grantId": "8",
+            "sequence": "2",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "take-profit-waiting",
+            "checkedAt": "1796388480",
+            "nextCheckAt": "1796388780",
+            "receivedAt": "1796388482"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "sell-only",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "8",
+          "sequence": "2",
+          "reasonCode": "take-profit-waiting"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "report-on-non-primary-grant",
-      "description": "A newer v2 report on the paired sell grant updates liveness but not reasonCode or activity.",
-      "input": null,
-      "want": null
+      "description": "A newer v2 hold on the paired sell grant updates liveness but not reasonCode or activity.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "11",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "12",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "weathervane",
+            "schema": "weathervane.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "11",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "in-cash",
+            "checkedAt": "1796388200",
+            "nextCheckAt": "1796388500",
+            "receivedAt": "1796388202"
+          },
+          {
+            "grantId": "12",
+            "sequence": "2",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "holding",
+            "reasonCode": "on-target",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "weathervane",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "11",
+          "sequence": "5",
+          "reasonCode": "in-cash"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "liveness-live-boundary",
-      "description": "now = nextCheckAt + 120: live; + 121: late.",
-      "input": null,
-      "want": null
+      "description": "now = nextCheckAt + 120: live.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388180",
+            "nextCheckAt": "1796388480",
+            "receivedAt": "1796388182"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388180",
+          "nextCheckAt": "1796388480"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "liveness-live-boundary-over",
+      "description": "now = nextCheckAt + 121: late.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388179",
+            "nextCheckAt": "1796388479",
+            "receivedAt": "1796388181"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "late",
+          "lastCheckAt": "1796388179",
+          "nextCheckAt": "1796388479"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "liveness-late-boundary",
-      "description": "now = nextCheckAt + 900: late; + 901: quiet.",
-      "input": null,
-      "want": null
+      "description": "now = nextCheckAt + 900: late.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796387400",
+            "nextCheckAt": "1796387700",
+            "receivedAt": "1796387402"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "late",
+          "lastCheckAt": "1796387400",
+          "nextCheckAt": "1796387700"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "liveness-late-boundary-over",
+      "description": "now = nextCheckAt + 901: quiet.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796387399",
+            "nextCheckAt": "1796387699",
+            "receivedAt": "1796387401"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "quiet",
+          "lastCheckAt": "1796387399",
+          "nextCheckAt": "1796387699"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "liveness-any-plan-grant",
       "description": "liveness uses nextCheckAt of the newest report on any plan grant.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796387300",
+            "nextCheckAt": "1796387600",
+            "receivedAt": "1796387302"
+          },
+          {
+            "grantId": "8",
+            "sequence": "2",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "take-profit-waiting",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "liveness-finished-plan",
       "description": "A finished plan still reports liveness from its last report.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": true,
+            "revokedBlock": 43905962,
+            "revokedAt": "1796358293",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388270",
+            "nextCheckAt": "1796388570",
+            "receivedAt": "1796388272"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "finished",
+        "activity": null,
+        "endReason": "stopped",
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388270",
+          "nextCheckAt": "1796388570"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "report-order-ties",
+      "description": "Equal checkedAt: the later receivedAt wins (hold 4 over hold 5); equal checkedAt and receivedAt: the higher sequence wins (decision 6 over hold 4).",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          },
+          {
+            "grantId": "7",
+            "sequence": "4",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "paused",
+            "reasonCode": "cooldown",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388545"
+          },
+          {
+            "grantId": "7",
+            "sequence": "6",
+            "kind": "decision",
+            "schemaVersion": "2",
+            "state": "buying",
+            "reasonCode": "dip-buy",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388545"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "buying",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "6",
+          "reasonCode": "dip-buy"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "report-order-out-of-sequence",
+      "description": "A lower sequence with a later checkedAt is newer: order is checkedAt, then receivedAt, then sequence, never sequence alone.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "valid",
+            "error": null,
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "9",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388240",
+            "nextCheckAt": "1796388540",
+            "receivedAt": "1796388242"
+          },
+          {
+            "grantId": "7",
+            "sequence": "8",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "paused",
+            "reasonCode": "cooldown",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "paused",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "8",
+          "reasonCode": "cooldown"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     }
   ]
 }

@@ -14,5 +14,8 @@
   "readApi": {
     "listen": "0.0.0.0:8080",
     "corsOrigins": ["http://localhost:3000"]
-  }
+  },
+  "houseOperators": ["0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"],
+  "stables": [{"address": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb", "decimals": 6}],
+  "minTradeUsdE6": "5000000"
 }
