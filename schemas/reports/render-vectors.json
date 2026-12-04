@@ -383,6 +383,165 @@
         ]
       },
       "want": null
+    },
+    {
+      "name": "plan-exit-take-profit",
+      "description": "How it ends: Trench Digger take profit, then stop. count fields render as whole numbers.",
+      "strategy": null,
+      "plan": "plan-exit-take-profit",
+      "reason": {
+        "code": "plan-exit-take-profit",
+        "fields": [
+          {
+            "key": "sellSharePct",
+            "kind": "count",
+            "value": "50"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "upPct",
+            "kind": "count",
+            "value": "10"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-exit-take-profit-repeat",
+      "description": "How it ends: take profit, then keep buying dips.",
+      "strategy": null,
+      "plan": "plan-exit-take-profit-repeat",
+      "reason": {
+        "code": "plan-exit-take-profit-repeat",
+        "fields": [
+          {
+            "key": "sellSharePct",
+            "kind": "count",
+            "value": "25"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "upPct",
+            "kind": "count",
+            "value": "20"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-exit-on-park-cash",
+      "description": "How it ends: Weathervane onPark exit-to-cash.",
+      "strategy": null,
+      "plan": "plan-exit-on-park-cash",
+      "reason": {
+        "code": "plan-exit-on-park-cash",
+        "fields": [
+          {
+            "key": "farmhand",
+            "kind": "name",
+            "value": "weathervane"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "stable",
+            "kind": "symbol",
+            "value": "tUSDC"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-exit-on-park-hold",
+      "description": "How it ends: Weathervane onPark hold.",
+      "strategy": null,
+      "plan": "plan-exit-on-park-hold",
+      "reason": {
+        "code": "plan-exit-on-park-hold",
+        "fields": [
+          {
+            "key": "farmhand",
+            "kind": "name",
+            "value": "weathervane"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-exit-on-date",
+      "description": "How it ends: the plan's end date, a time field.",
+      "strategy": null,
+      "plan": "plan-exit-on-date",
+      "reason": {
+        "code": "plan-exit-on-date",
+        "fields": [
+          {
+            "key": "endsAt",
+            "kind": "time",
+            "value": "1798949268"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-exit-until-stopped",
+      "description": "How it ends: no end date or take profit, a code with no fields.",
+      "strategy": null,
+      "plan": "plan-exit-until-stopped",
+      "reason": {
+        "code": "plan-exit-until-stopped",
+        "fields": []
+      },
+      "want": null
+    },
+    {
+      "name": "plan-parked",
+      "description": "Parked fallback when the plan has no report to render.",
+      "strategy": null,
+      "plan": "plan-parked",
+      "reason": {
+        "code": "plan-parked",
+        "fields": [
+          {
+            "key": "farmhand",
+            "kind": "name",
+            "value": "weathervane"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "settings-invalid-code",
+      "description": "A settings verifier code from summary plan.settingsInvalidCode, shown in the fine print.",
+      "strategy": null,
+      "plan": "buy-not-granted",
+      "reason": {
+        "code": "buy-not-granted",
+        "fields": []
+      },
+      "want": null
     }
   ]
 }

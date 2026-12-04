@@ -251,7 +251,9 @@ func TestCatalog(t *testing.T) {
 	}
 	for _, code := range []string{"plan-starting", "plan-sell-only", "plan-no-cash", "plan-ended-stopped", "plan-ended-took-profit",
 		"plan-ended-budget-used", "plan-ended-on-date", "plan-ended-replaced", "liveness-first-check-pending", "liveness-live",
-		"liveness-late", "liveness-quiet", "chain-no-trading", "settings-missing", "settings-invalid"} {
+		"liveness-late", "liveness-quiet", "chain-no-trading", "settings-missing", "settings-invalid", "plan-exit-take-profit",
+		"plan-exit-take-profit-repeat", "plan-exit-on-park-cash", "plan-exit-on-park-hold", "plan-exit-on-date",
+		"plan-exit-until-stopped", "plan-parked"} {
 		if _, ok := c.Plan[code]; !ok {
 			t.Errorf("plan code %s missing", code)
 		}
