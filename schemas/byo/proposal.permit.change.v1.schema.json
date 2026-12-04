@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:byo:proposal:permit.change:v1",
   "title": "BYO proposal payload: permit.change, version 1",
-  "description": "Signed as AgentProposal kind permit.change. The browser builds multicall(revoke(replaceGrantIds), grant(params)); the owner may tighten any limit downward before signing.",
+  "description": "Signed as AgentProposal kind permit.change. The browser validates the new grant's adapter, tokens, and route hashes against the pinned manifest exactly as for permit.grant and refuses otherwise, then builds multicall(revoke(replaceGrantIds), grant(params)); the owner may tighten any limit downward before signing.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -48,7 +48,7 @@
       "pattern": "^[1-9][0-9]{0,77}$"
     },
     "grantParams": {
-      "description": "FrogVault.GrantParams minus operator, which the signed AgentProposal or AgentPairing carries. The browser rebuilds the grant call from these fields.",
+      "description": "FrogVault.GrantParams minus operator, which the signed AgentProposal or AgentPairing carries. The agent proposes every value here, so none is trusted. Before building the grant call, the browser must check adapter, tokenIn, tokenOut, and routeHashes against the pinned manifest for the chain: both tokens are manifest tokens, the adapter is a Frog Farm reviewed adapter enabled on the vault, and every route hash equals one the browser recomputes from the token pair. It refuses to build the transaction otherwise. See schemas/byo/README.md.",
       "type": "object",
       "additionalProperties": false,
       "required": [

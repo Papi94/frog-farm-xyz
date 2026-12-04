@@ -19,7 +19,7 @@
           "event": "GrantRevoked",
           "logIndex": 1,
           "args": {
-            "grantId": "2"
+            "grantId": "3"
           }
         },
         {
@@ -27,7 +27,7 @@
           "logIndex": 5,
           "args": {
             "grantId": "7",
-            "operator": "0x8959000000000000000000000000000000d05b00",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
             "tokenIn": "0x600d000000000000000000000000000000000001",
             "tokenOut": "0x9a65000000000000000000000000000000000002",
             "routeHashes": [
@@ -36,6 +36,19 @@
             "nested": {
               "a": "b"
             }
+          }
+        },
+        {
+          "event": "GrantCreated",
+          "logIndex": 7,
+          "args": {
+            "grantId": "8",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "routeHashes": [
+              "0x3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            ]
           }
         }
       ]

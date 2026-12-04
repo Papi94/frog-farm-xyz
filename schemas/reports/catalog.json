@@ -377,6 +377,16 @@
           }
         ]
       },
+      "settings-mismatch": {
+        "group": "reason",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past buys could not be read, so the pace cannot be checked.",
+        "fields": []
+      },
       "finished-took-profit": {
         "group": "reason",
         "template": "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
@@ -594,6 +604,16 @@
             "kind": "bps"
           }
         ]
+      },
+      "settings-mismatch": {
+        "group": "reason",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past trades could not be read, so the safeguards cannot be checked.",
+        "fields": []
       },
       "model-veto": {
         "group": "reason",
