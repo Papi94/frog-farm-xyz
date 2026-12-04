@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/testutil"
@@ -86,6 +87,11 @@ func TestDryRunRecordsFeePlanWithoutSending(t *testing.T) {
 			res := e.Run(context.Background(), swap())
 			if res.Status != StatusDryRun || res.Signed || res.Submitted || len(chain.Sent) != 0 {
 				t.Fatalf("dry run: %+v", res)
+			}
+			d := swap()
+			calldata, _ := vault.PackExecute(d.GrantID, d.AmountIn, d.MinAmountOut, d.Route, big.NewInt(d.Deadline))
+			if res.Calldata != hexutil.Encode(calldata) {
+				t.Fatalf("calldata %s", res.Calldata)
 			}
 			f := res.Fee
 			if f == nil || f.Mode != mode || f.GasLimit != 360_000 || f.Error != "" || f.MaxCost == nil {

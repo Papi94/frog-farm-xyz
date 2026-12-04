@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -147,8 +148,11 @@ type Result struct {
 	Status     string      `json:"status"`
 	Simulation *Simulation `json:"simulation,omitempty"`
 	// Fee is the fee plan for a submission, or the plan a dry run would have used.
-	Fee       *FeePlan `json:"fee,omitempty"`
-	Submitted bool     `json:"submitted"`
+	Fee *FeePlan `json:"fee,omitempty"`
+	// Calldata is the exact FrogVault.execute calldata a dry run simulated, whether or not the simulation passed, as
+	// 0x hex. Live runs record TxHash.
+	Calldata  string `json:"calldata,omitempty"`
+	Submitted bool   `json:"submitted"`
 	// Signed is true once a transaction was signed. A send error does not prove the node dropped it, so a signed
 	// transaction counts toward the cooldown and daily limit even when Submitted is false.
 	Signed     bool             `json:"signed,omitempty"`
@@ -236,11 +240,15 @@ func (e *Executor) Run(ctx context.Context, d decision.Decision) Result {
 
 	sim, rateLimitedUntil := e.simulate(ctx, msg, d)
 	res := Result{Simulation: &sim, RateLimitedUntil: rateLimitedUntil}
+	dry := e.o.DryRun || e.o.Signer == nil
+	if dry {
+		res.Calldata = hexutil.Encode(data)
+	}
 	if !sim.OK {
 		res.Status = StatusSimulationFailed
 		return res
 	}
-	if e.o.DryRun || e.o.Signer == nil {
+	if dry {
 		// Read-only: estimate gas and price the transaction a live run would sign, without signing it.
 		plan, err := e.plan(ctx, msg)
 		if err != nil {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
@@ -291,6 +292,7 @@ func run(args []string) (err error) {
 		if rec.Policy != nil && rec.Policy.RateLimit != nil {
 			attrs = append(attrs, "executionsRemaining", rec.Policy.RateLimit.Remaining)
 		}
+		attrs = append(attrs, swapAttrs(rec)...)
 		if rec.Execution != nil {
 			attrs = append(attrs, "execution", rec.Execution.Status, "tx", rec.Execution.TxHash)
 			if sim := rec.Execution.Simulation; sim != nil && !sim.OK && sim.Error != "" {
@@ -298,6 +300,9 @@ func run(args []string) (err error) {
 			}
 			if rec.Execution.Error != "" {
 				attrs = append(attrs, "executionError", red.String(rec.Execution.Error))
+			}
+			if f := rec.Execution.Fee; f != nil && f.Error != "" {
+				attrs = append(attrs, "feeError", red.String(f.Error))
 			}
 		}
 		if err != nil {
@@ -369,6 +374,45 @@ func startReporter(cfg config.Config, operator common.Address, log reporter.Audi
 			"reporter", rep.Address().Hex())
 	}
 	return rep, nil
+}
+
+// swapAttrs lists what a swap decision would do: size, oracle floor, route, simulated output, fee plan, and, in a dry
+// run, the exact execute calldata. Every value is public chain data; none is secret.
+func swapAttrs(rec audit.Record) []any {
+	var a []any
+	if p := rec.Policy; p != nil {
+		if p.TargetIn != nil {
+			a = append(a, "targetIn", p.TargetIn.String())
+		}
+		if p.Floor != nil {
+			a = append(a, "oracleFloor", p.Floor.String())
+		}
+		if r := p.Route; r != nil {
+			a = append(a, "routeEncoding", string(r.Encoding), "routeHash", r.Hash.Hex())
+		}
+		if p.Kind == decision.KindSwap {
+			d := p.Decision
+			a = append(a, "grant", d.GrantID.String(), "amountIn", d.AmountIn.String(), "minAmountOut", d.MinAmountOut.String())
+		}
+	}
+	if e := rec.Execution; e != nil {
+		if s := e.Simulation; s != nil && s.AmountOut != nil {
+			a = append(a, "simulatedOut", s.AmountOut.String())
+		}
+		if f := e.Fee; f != nil {
+			a = append(a, "feeMode", f.Mode, "gasEstimate", f.GasEstimate, "gasLimit", f.GasLimit)
+			if f.GasPrice != nil {
+				a = append(a, "gasPriceWei", f.GasPrice.String())
+			}
+			if f.MaxCost != nil {
+				a = append(a, "maxCostWei", f.MaxCost.String())
+			}
+		}
+		if e.Calldata != "" {
+			a = append(a, "calldata", e.Calldata)
+		}
+	}
+	return a
 }
 
 func kindOf(r audit.Record) string {
