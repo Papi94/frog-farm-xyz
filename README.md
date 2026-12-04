@@ -2,19 +2,21 @@
 
 Frog Farm is a DeFi smart vault that lets owners delegate specific on-chain actions to automated strategies. Each strategy, called a Farmhand, operates under permissions the vault enforces.
 
-An owner deploys a personal vault, deposits tokens, and signs a permit for an agent: which tokens it may swap, through which routes, how much per trade and in total, how often, and until when. The vault checks every trade against that permit and against a Chainlink price floor. Only the owner can withdraw. Revoking a permit stops the agent's next trade. The agent can be a built-in Farmhand that Frog Farm runs, or the owner's own AI agent.
+An owner deploys a personal vault, deposits tokens, and signs a permit for an agent: which tokens it may swap, through which routes, how much per trade and in total, how often, and until when. The vault checks every agent trade against that permit and, by default, against a Chainlink price floor; owners can switch the price check off per token (see [Guardrails](#guardrails)). Only the owner can withdraw. Revoking a permit stops the agent's next trade. The agent can be a built-in Farmhand that Frog Farm runs, or the owner's own AI agent.
 
-Live on testnets at [frogfarm.xyz](https://frogfarm.xyz). No mainnet is deployed.
+Testnets only. No mainnet is deployed.
+
+> **TODO (lead/owner):** add the public web app URL. `frogfarm.xyz` did not resolve on 2026-12-05.
 
 | Network | Status | Swap venue |
 | --- | --- | --- |
 | Hedera testnet (296) | Vaults, built-in Farmhands, bring-your-own agents, signed reports, indexer | Demo `OracleSwapAdapter`, see [Hedera](#hedera) |
-| Base Sepolia (84532) | Vaults and the Uniswap v3 adapter; bring-your-own agents in a limited mode | Uniswap v3 through `UniswapV3Adapter` |
+| Base Sepolia (84532) | Vaults, the Uniswap v3 adapter, the built-in Trench Digger (in PR #71); bring-your-own agents for pairing and simulation only on `main`, because the public pools sit below the price floor | Uniswap v3 through `UniswapV3Adapter`, on our own tUSDC/tWBTC pool (in PR #71) |
 | Base, Hedera mainnet | Not deployed | |
 
 ## How the agents decide
 
-Every agent goes through the same pipeline. Whatever the decision layer proposes, the vault enforces the owner's permit and the price floor on-chain, so a wrong or hostile decision can at most make a trade the permit already allows.
+Every agent goes through the same pipeline. Whatever the decision layer proposes, the vault enforces the owner's permit and, for tokens with the price check on, the Chainlink floor on-chain, so a wrong or hostile decision can at most make a trade the permit already allows.
 
 1. **Signals.** Typed readings with a source, a timestamp and a maximum age: Chainlink rounds over RPC, Coinbase Exchange public prices and candles, and the News Gate's sources (an FOMC and CPI calendar, DefiLlama hacks, USDT candles, GDELT). Sources bound time and response size and parse strictly ([`backend/farmhand/sdk/sources`](backend/farmhand/sdk/sources)). No headline or free text reaches a decision.
 2. **Rules.** Each built-in Farmhand is a versioned rulebook in Go. It reads a snapshot and returns only an intent (hold, buy or sell the focus asset, with a size request) and typed reasons such as `below-high` with a percentage and a price. It cannot set a route, a minimum output, a recipient or a grant ([`farmhand/sdk/strategy.go`](backend/farmhand/sdk/strategy.go), [`intent.go`](backend/farmhand/sdk/intent.go), [`reason.go`](backend/farmhand/sdk/reason.go)).
@@ -33,9 +35,11 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 ### Bring your own agent
 
-An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata. The agent holds its own operator key, which can only trade inside a permit the owner signs in the web app, and a separate reporter key for signed reports. Anything else, such as a larger permit, is a request the owner reviews and signs.
+An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a skill ([`apps/web/public/agents/v1/0.1.0/SKILL.md`](apps/web/public/agents/v1/0.1.0/SKILL.md)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
 
-> **TODO (lead):** the skill (`apps/web/public/agents/v1/0.1.0/SKILL.md`, PR #45) and the trade, report and pairing tools (PR #50) are not on `main` yet, and the `frogfarm-agent` README still lists `execute_trade` as not built. Merge both, or link the branches, before submission. Confirm the public skill URL.
+On `main`, the binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and submit reports. `propose_permission` returns a pairing link for a first permit, or a link to change or revoke one, which the owner opens and signs with their own wallet. The agent holds its own operator key, which can only trade inside that permit, and a separate reporter key. Still in review: the web app's pairing and inbox screens and their browser checks (PRs #56 and #54), and indexer-backed agent proposals (PR #67). The Hedera proof below ran before PRs #45 and #50 merged: the agent's binary was built from commit `aad4074`, which is now in `main`, and the owner signed the pairing link on a preview build of the web app.
+
+> **TODO (lead):** confirm the public URL where the skill and `manifest.json` are served, and link it here.
 
 ### Proof on Hedera testnet
 
@@ -55,22 +59,24 @@ Not built: decision records on HCS, paying for data through x402, and ERC-8004 o
 
 ### Hedera
 
-On Hedera testnet, swaps go through the demo `OracleSwapAdapter` ([`contracts/src/demo`](contracts/src/demo)). Hedera testnet has no BTC liquidity we control, so the adapter fills from its own inventory of owner-minted test tokens at the Chainlink price less 0.5 percent. The vault's permit, rate limit and price floor checks are the same code as on Base. Deployments: [`deploy/records/296`](deploy/records/296). Factory `0x6b78579c70ea83507a79FC7c8ca881c7aC19272F`, `OracleSwapAdapter` `0xcfe85927E3A426608A8a69B5e907aF6349E172Ee`, tUSDC `0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb`, tWBTC `0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1`, faucet `0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf`.
+On Hedera testnet, swaps go through the demo `OracleSwapAdapter` ([`contracts/src/demo`](contracts/src/demo)). Hedera testnet has no BTC liquidity we control, so the adapter fills from its own inventory of owner-minted test tokens at the Chainlink price less 0.5 percent. The vault's permit, rate limit and price floor checks are the same code as on Base Sepolia. Deployments: [`deploy/records/296`](deploy/records/296). Factory `0x6b78579c70ea83507a79FC7c8ca881c7aC19272F`, `OracleSwapAdapter` `0xcfe85927E3A426608A8a69B5e907aF6349E172Ee`, tUSDC `0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb`, tWBTC `0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1`, faucet `0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf`.
+
+Hedera tWBTC and the Base Sepolia `UniswapV3Adapter` share the address `0x9a65…71E1`. That is not a copy error: the same deployer created both as its nonce-1 contract, and a `CREATE` address depends only on the deployer and its nonce, not on the chain ([`settings-relay-test-67256732.json`](deploy/records/84532/settings-relay-test-67256732.json) records the same note).
 
 ## Guardrails
 
-All of these are enforced by the vault contract, so they hold even if the agent, its operator key or our backend is compromised.
+All of these are enforced by the vault contract, so they hold even if the agent, its operator key or our backend is compromised. Operators can act only through `execute`, on an owner-enabled typed adapter. The owner can also make arbitrary calls from the vault (below), which no operator, adapter or agent can reach.
 
 - **Permits.** Each grant binds one operator to one adapter, token pair, set of allowed route hashes, per-trade cap, total budget, expiry, and rate limit (the default is 4 trades per 6 hours). `execute` checks all of them ([`FrogVault.sol#L234-L263`](contracts/src/FrogVault.sol#L234-L263)); grants are created in [`#L300-L346`](contracts/src/FrogVault.sol#L300-L346) and the rate window is counted in [`#L351-L360`](contracts/src/FrogVault.sol#L351-L360). Only the input the swap actually consumed is charged to the budget.
 - **Route allowlist.** The vault accepts a route only if `keccak256(route)` is in the grant ([`FrogVault.sol#L251-L252`](contracts/src/FrogVault.sol#L251-L252)).
-- **Chainlink price floor.** The minimum output is the larger of the operator's minimum and the value from both tokens' Chainlink feeds less both tokens' spreads (100 bps each by default), and never less than one raw unit. Stale or invalid rounds revert, and on L2s the sequencer must be up ([`FrogVault.sol#L388-L418`](contracts/src/FrogVault.sol#L388-L418), [`PriceFloor.sol#L27-L63`](contracts/src/libraries/PriceFloor.sol#L27-L63)). The vault checks its actual balance change against the floor ([`FrogVault.sol#L362-L383`](contracts/src/FrogVault.sol#L362-L383)). Default Farmhands refuse tokens whose oracle check is off or whose spread is above the default.
+- **Chainlink price floor, on by default.** For tokens with the price check on, the minimum output is the larger of the operator's minimum and the value from both tokens' Chainlink feeds less both tokens' spreads (100 bps each by default), and never less than one raw unit. Stale or invalid rounds revert, and on L2s the sequencer must be up ([`FrogVault.sol#L388-L418`](contracts/src/FrogVault.sol#L388-L418), [`PriceFloor.sol#L27-L63`](contracts/src/libraries/PriceFloor.sol#L27-L63)). The vault checks its actual balance change against the floor ([`FrogVault.sol#L362-L383`](contracts/src/FrogVault.sol#L362-L383)). Owners can switch the check off per token with an explicit setting; swaps involving that token then have no oracle floor, and the operator must name a non-zero minimum. On `main`, default Farmhands refuse tokens whose check is off or whose spread is above the default. In review: PR #75 lets Farmhands trade with the check off under a slippage limit, and PR #74 adds a guarded Uniswap adapter with a TWAP floor.
 - **Owner-only money.** Only the owner can withdraw ([`FrogVault.sol#L198-L202`](contracts/src/FrogVault.sol#L198-L202)) or make arbitrary calls from the vault ([`#L206-L226`](contracts/src/FrogVault.sol#L206-L226)). Adapters send output only back to the calling vault and keep no approvals.
 - **Revoke.** One owner transaction revokes grants for every later trade, including ones already proposed ([`FrogVault.sol#L186-L196`](contracts/src/FrogVault.sol#L186-L196)).
-- **Human approval.** Every permit, and every change an agent requests, is signed by the owner's own wallet after the web app shows the exact grants and simulates the transaction. Agents never hold owner keys.
+- **Human approval.** Every permit, including the ones a bring-your-own agent asks for with a pairing or change link, takes the owner's own signature. Agents never hold owner keys.
 
 ## Uniswap integration
 
-Uniswap is the swap venue on Base. Developer feedback is in [FEEDBACK.md](FEEDBACK.md).
+Uniswap is the swap venue on Base Sepolia. On Base mainnet, which is not deployed, it is covered only by fork tests against live pools. Developer feedback is in [FEEDBACK.md](FEEDBACK.md).
 
 | What | Where |
 | --- | --- |
@@ -80,8 +86,8 @@ Uniswap is the swap venue on Base. Developer feedback is in [FEEDBACK.md](FEEDBA
 | Path must start at `tokenIn` and end at `tokenOut` | [`UniswapV3Adapter.sol#L50-L52`](contracts/src/adapters/UniswapV3Adapter.sol#L50-L52) |
 | Router call with per-trade approval, reset to zero after | [`UniswapV3Adapter.sol#L54-L64`](contracts/src/adapters/UniswapV3Adapter.sol#L54-L64) |
 | Route allowlist by hash | [`FrogVault.sol#L251-L252`](contracts/src/FrogVault.sol#L251-L252), stored at [`#L330-L332`](contracts/src/FrogVault.sol#L330-L332) |
-| Chainlink floor passed as `amountOutMinimum` and checked on the balance change | [`FrogVault.sol#L362-L418`](contracts/src/FrogVault.sol#L362-L418), [`PriceFloor.sol#L27-L43`](contracts/src/libraries/PriceFloor.sol#L27-L43) |
-| v4 adapter: PoolManager `unlock`, one exact `PoolKey`, no Universal Router or Permit2 | [`UniswapV4Adapter.sol#L61-L145`](contracts/src/adapters/UniswapV4Adapter.sol#L61-L145) |
+| Chainlink floor (on by default) passed as `amountOutMinimum` and checked on the balance change | [`FrogVault.sol#L362-L418`](contracts/src/FrogVault.sol#L362-L418), [`PriceFloor.sol#L27-L43`](contracts/src/libraries/PriceFloor.sol#L27-L43) |
+| v4 adapter (not deployed; fork-tested on Base mainnet): PoolManager `unlock`, one exact `PoolKey`, no Universal Router or Permit2 | [`UniswapV4Adapter.sol#L61-L145`](contracts/src/adapters/UniswapV4Adapter.sol#L61-L145) |
 | Go route encodings and strict v3 path validation | [`encoding.go#L18-L27`](backend/internal/route/encoding.go#L18-L27), [`#L83-L110`](backend/internal/route/encoding.go#L83-L110) |
 | Go Trading API `/v1/quote` client (quote only) and quote-to-path conversion | [`route.go#L221-L287`](backend/internal/route/route.go#L221-L287), [`#L120-L160`](backend/internal/route/route.go#L120-L160) |
 | Go route choice: only routes the grant allows, minimum output from the vault floor | [`policy.go#L359-L387`](backend/internal/policy/policy.go#L359-L387) |
@@ -101,24 +107,26 @@ From [`deploy/records/84532/deploy-1796327008.json`](deploy/records/84532/deploy
 | `UniswapV3Adapter` | [`0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1`](https://sepolia.basescan.org/address/0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1) | [`0x83e8ef…6922`](https://sepolia.basescan.org/tx/0x83e8efac86649d6757e1cb4662ee2ea33f7fe545f12043fb10ebdcf0068c6922) |
 | Uniswap SwapRouter02 (the adapter's `router()`) | [`0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4`](https://sepolia.basescan.org/address/0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4) | |
 
-The public USDC/WETH v3 pools on Base Sepolia price ETH far from Chainlink, so the vault's floor blocks buys through them. The numbers are in [FEEDBACK.md](FEEDBACK.md). We therefore deployed our own pool with test tokens.
+The public USDC/WETH v3 pools on Base Sepolia price ETH far from Chainlink, so the vault's floor blocks buys through them. The numbers are in [FEEDBACK.md](FEEDBACK.md). We therefore created our own pool with test tokens. These deployments and swaps are **in PR #71**, which is not merged yet. Each was checked on Base Sepolia over RPC.
 
-> **TODO (lead):** fill in from the base-parity deployment record (`deploy/records/84532/uniswap-pool-*.json`) once it is merged:
->
-> | Item | Address or transaction |
-> | --- | --- |
-> | tUSDC (Base Sepolia) | TODO |
-> | tWBTC (Base Sepolia) | TODO |
-> | Uniswap v3 tUSDC/tWBTC pool and fee tier | TODO |
-> | Pool creation and liquidity transactions | TODO |
-> | Vault and grant used for the swap | TODO |
-> | Swap through `UniswapV3Adapter` (`Executed` event, amount in, amount out, floor) | TODO |
+| Item | Address or transaction |
+| --- | --- |
+| tUSDC (6 decimals) | [`0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4`](https://sepolia.basescan.org/address/0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4) |
+| tWBTC (8 decimals) | [`0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5`](https://sepolia.basescan.org/address/0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5) |
+| Testnet faucet | [`0xac2531C63a6745Bce6A65Ca20DFe1A64565d6EE4`](https://sepolia.basescan.org/address/0xac2531C63a6745Bce6A65Ca20DFe1A64565d6EE4) |
+| Uniswap v3 tUSDC/tWBTC pool, 0.05% fee, from the Uniswap v3 factory | [`0x4561155Fb461E7556006aA4172EC57a90CBb2321`](https://sepolia.basescan.org/address/0x4561155Fb461E7556006aA4172EC57a90CBb2321) |
+| Demo vault, whose owner is also the operator of its grants 1 and 2 | [`0xe0AfeDbA468492904e9d80EdAFAA710915d87345`](https://sepolia.basescan.org/address/0xe0AfeDbA468492904e9d80EdAFAA710915d87345) |
+| Demo buy: 50 tUSDC for 0.00100955 tWBTC, floor 0.00099116 (grant 1) | [`0x718114…9fc2`](https://sepolia.basescan.org/tx/0x7181143ad4bc65507a049cb8e86e3582d4bfd5b43756d52b58f7cf7efb319fc2) |
+| Demo sell: 0.00100955 tWBTC for 49.949609 tUSDC, floor 48.974134 (grant 2) | [`0x64f04f…9ba9`](https://sepolia.basescan.org/tx/0x64f04f4da4d292cd8eec565a08aa20dfdc74093f90e688745e6c0dfb9fb79ba9) |
+| Trench Digger buy by the house operator `0x8959…Fd05b` on vault [`0xdaef…dfac`](https://sepolia.basescan.org/address/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac) (grant 5): 10 tUSDC for 0.00020191 tWBTC, floor 0.00020016. Signed reports: `dip-24h`, a 5.53 percent 24-hour drop against a 5 percent trigger | [`0x7ba9ea…ada9`](https://sepolia.basescan.org/tx/0x7ba9ea63dd31513f0a0510f09a5c85c9824f5f8ea8663bd42b4056baf65aada9) |
+
+Each swap's receipt carries the vault's `Executed` event and the pool's `Swap` event, and every grant used names `UniswapV3Adapter` `0x9a65…71E1`. The two demo swaps were sent by the deployer as the demo vault's operator; the Trench Digger buy was decided and sent by the hosted Farmhand, and its reports come from the [Base Sepolia indexer](https://indexer-base.frogfarm.xyz/v1/vaults/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac/activity).
 
 ## Architecture and setup
 
 ```
 owner wallet ──signs permits──▶ FrogVault (one per owner) ──▶ UniswapV3Adapter / UniswapV4Adapter / OracleSwapAdapter
-                                   ▲  checks permit, route hash, Chainlink floor
+                                   ▲  checks permit, route hash, Chainlink floor (on by default)
 Farmhand runner or own agent ──execute()──┘
         │ signed EIP-712 reports
         ▼
@@ -146,7 +154,7 @@ git submodule update --init --recursive
 
 ## What's new and what's reused
 
-All code, contracts, schemas, docs and artwork in this repository were written during the event. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
+All first-party code, contracts, schemas, docs and artwork in this repository were written during the event. The third-party code below is not ours and is used as published. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
 
 > **TODO (owner):** confirm what existed before hacking began. We found only local setup notes outside the repository and a starter `.gitignore`, which went into the first commit.
 
@@ -169,20 +177,20 @@ Reused third-party code and services, none of it modified:
 | Web (dev) | TypeScript ~5.9.3, Vitest ^4.1.12, Vite ^8.4.0, ESLint ^9.39.5, `@types/node`, `@types/react`, `@types/react-dom` | see [`package.json`](apps/web/package.json) |
 | Web | TeX Gyre Bonum font | GUST Font License, shipped in `apps/web/public/fonts` |
 | Tooling | Gitleaks (secret scanning hooks), pnpm | 8.30.1, 10.34.9 |
-| Deployed contracts we call | Uniswap SwapRouter02, QuoterV2 and v4 PoolManager on Base; Chainlink price feeds on Base and Hedera | |
+| Deployed contracts we call | Uniswap SwapRouter02, QuoterV2 and the v3 factory and position manager on Base Sepolia; SwapRouter02 and v4 PoolManager on Base mainnet in fork tests only; Chainlink price feeds on Base Sepolia and Hedera testnet | |
 | Services | Coinbase Exchange public market data, DefiLlama, GDELT, Uniswap Trading API (optional), OpenRouter (optional), Hedera JSON-RPC relay and mirror node, Cloudflare | |
 
 ## AI usage
 
-This project was built by its owner directing AI coding agents. The sections below say which tools did what. All work went through pull requests, and a second agent reviewed each one against [REVIEW.md](REVIEW.md) before merge.
+This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md); 11 of the 55 merged pull requests record that review on GitHub.
 
 ### Development tools
 
-Each commit written or co-written by an AI agent names the model in a `Co-Authored-By:` trailer, as [AGENTS.md](AGENTS.md) requires. Counts from `git log` on `main` (TODO (lead): refresh before submission). There are 332 commits that are not merges:
+Each commit written or co-written by an AI agent names the model in a `Co-Authored-By:` trailer, as [AGENTS.md](AGENTS.md) requires. Counts from `git log` on `main` at `a569097` (5 December 2026), which has 346 commits that are not merges:
 
 | Model and tool | Commits | Main areas |
 | --- | --- | --- |
-| Claude Opus 5.5 (Claude Code) | 218, plus 1 shared with Gemini | Lead and main builder: the contracts and their tests, the Go orchestrator, the Farmhand SDK and Farmhands, the News Gate, signed reports, the indexer, the hosted fleet, `frogfarm-agent`, schemas and test vectors, design.md and the other docs, deployments |
+| Claude Opus 5.5 (Claude Code) | 232, plus 1 shared with Gemini | Lead and main builder: the contracts and their tests, the Go orchestrator, the Farmhand SDK and Farmhands, the News Gate, signed reports, the indexer, the hosted fleet, `frogfarm-agent`, schemas and test vectors, design.md and the other docs, deployments |
 | Gemini 4 Neon (Antigravity) | 58, plus 1 shared with Claude | Web UI: the game-style screens, the Field Guide docs and their visuals, UI copy, and most of the Farmhand artwork |
 | GPT-6.2-Sol (Codex) | 50 | Web data layer: live testnet reads, deposit and vault creation reviews, the Base Sepolia route check, settings validators, browser verification of signed reports, early UI screens and scene artwork |
 | No AI trailer | 5 | The first repository setup commits on 4 December and one work-in-progress commit |

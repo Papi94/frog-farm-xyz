@@ -1,6 +1,6 @@
 # Uniswap developer feedback
 
-Frog Farm is a vault that lets owners hire automated agents, called Farmhands, under on-chain permits. The vault swaps only through typed adapters, only on routes the owner allowlisted by hash, and never below a Chainlink price floor. Uniswap is the swap venue on Base. This file records what we hit while building that during ETHGlobal Agentic Markets, 4 to 6 December 2026.
+Frog Farm is a vault that lets owners hire automated agents, called Farmhands, under on-chain permits. An agent can swap only through owner-enabled typed adapters, only on routes the owner allowlisted by hash, and, for tokens with the price check on (the default), never below a Chainlink price floor. Uniswap is the swap venue on Base Sepolia; on Base mainnet, which is not deployed, we have only fork-tested it. This file records what we hit while building that during ETHGlobal Agentic Markets, 4 to 6 December 2026.
 
 ## What we used
 
@@ -11,7 +11,7 @@ Frog Farm is a vault that lets owners hire automated agents, called Farmhands, u
 | v3 QuoterV2 `quoteExactInput` | [`routeAvailability.ts`](apps/web/src/lib/routeAvailability.ts) | Before the owner signs a permit, the browser compares the quote with the vault's price floor at the same block. |
 | Trading API `POST /v1/quote` | [`route.go`](backend/internal/route/route.go) | Quote only, advisory. A CLASSIC, v3-only route is converted to a packed path. We never call `/swap`. |
 | Live Base pools in fork tests | [`contracts/test/fork/`](contracts/test/fork) | NVDAc/USDC on v3, and on v4 behind the DynamicFee hook and without hooks, at a pinned block. |
-| Base Sepolia v3 | [`deploy/records/84532`](deploy/records/84532) | Factory and `UniswapV3Adapter` deployed against SwapRouter02 `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4`. |
+| Base Sepolia v3 | [`deploy/records/84532`](deploy/records/84532) | Factory and `UniswapV3Adapter` deployed against SwapRouter02 `0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4`. Our own tUSDC/tWBTC pool and the swaps through it are in PR #71, which is not merged yet. |
 
 ## What worked well
 
@@ -36,11 +36,13 @@ A read-only check at block 67,451,062 (2026-12-04 19:21 UTC): Chainlink ETH/USD 
 | 3000 | $4,066 per ETH | 38% (below the floor) | $4,040 per ETH | 259% |
 | 10000 | $15,050 per ETH | 10% (below the floor) | $1,908 per ETH | 123% |
 
-Both directions price ETH far above Chainlink, so this is the pools' price, not slippage on a small order: sells receive more than the fair value. Small sells therefore pass any oracle check, which can make a broken setup look healthy. Our web app reports the result on the permit review ([`routeAvailability.ts#L35-L100`](apps/web/src/lib/routeAvailability.ts#L35-L100)), and we deployed our own test pool to show a working swap (see below).
+Buys get far less than the Chainlink value and sells get more, at every fee tier, so the pools are mispriced rather than merely shallow. Quotes this small in thin testnet pools are noisy, though, as the spread of the sell prices across tiers shows, so treat the per-tier numbers as rough. Because sells clear any oracle check, a setup that is broken for buys can look healthy. Our web app reports the result on the permit review ([`routeAvailability.ts#L35-L100`](apps/web/src/lib/routeAvailability.ts#L35-L100)), and we deployed our own test pool to show a working swap (see below).
 
 **Suggestion:** state on the deployments page that testnet pools are not kept near a reference price. Better still, keep one priced pair per testnet, such as a faucet token pair with liquidity rebalanced against Chainlink, so integrators can test price-bounded swaps.
 
-> **TODO (lead):** add what deploying our own tUSDC/tWBTC v3 pool on Base Sepolia involved: the pool and position manager calls, choosing the initial `sqrtPriceX96` from Chainlink, the tick range, and anything that went wrong.
+What creating our own pool involved (PR #71, not merged yet): two demo tokens; the v3 `NonfungiblePositionManager`'s `createAndInitializePoolIfNecessary` for a tUSDC/tWBTC 0.05% pool, initialized at a `sqrtPriceX96` computed from Chainlink BTC/USD over USDC/USD in a Foundry script; full-range liquidity (ticks ±887,270 for tick spacing 10); and a higher `observationCardinalityNext` for later TWAP reads. Buys and sells through `UniswapV3Adapter` then cleared the vault's floor.
+
+A pool like this is only correct at the moment it is created. Nothing moves it when the oracle moves, so it drifts. At block 67,465,929 our pool priced tWBTC at 49,501.37 tUSDC while Chainlink BTC/USD over USDC/USD gave 48,204.15, a gap of 269 bps. That is more than the 200 bps the vault allows for the pair, so buys would fail the floor again until someone trades the pool back. Guidance or a template for keeping a testnet pool near a reference price would help here too.
 
 ### 2. Trading API: testnets are listed, but we never ran it live
 
@@ -67,7 +69,7 @@ The same packed v3 path is `path` in the v3 router and Quoter ABIs, the result o
 - **SwapRouter02's `ExactInputParams` has no `deadline`.** The original SwapRouter's struct has one, so an ABI copied from the wrong router gives a different selector and the call reverts. We wrote the interface by hand ([`UniswapV3Adapter.sol#L8-L18`](contracts/src/adapters/UniswapV3Adapter.sol#L8-L18)) and enforce deadlines in the vault. The deployments tables could name the router at each address and link its exact ABI.
 - **QuoterV2 is not `view`.** viem's typed `readContract` rejects it, so the browser encodes the call and uses a raw `eth_call` ([`routeAvailability.ts#L48-L53`](apps/web/src/lib/routeAvailability.ts#L48-L53)). It is documented, but it surprises every new integrator.
 - **One address, different contracts.** `0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24` is UniswapV3Factory on Base Sepolia and UniswapV2Router02 on Base mainnet. We confirmed both with read-only calls. It is easy to mix up when copying between chain configs. Our configs now check the factory through `SwapRouter02.factory()`.
-- **v4 hook risk is hard to see from a `PoolKey`.** Most Coinbase stock/USDC v4 pools on Base use a DynamicFee hook whose owner can set a fee close to 100%. Nothing in the key, the Quoter or the API says how far a hook can move the price. Our v4 adapter therefore relies on the vault's oracle floor for any hooked pool ([`UniswapV4Adapter.sol#L14-L28`](contracts/src/adapters/UniswapV4Adapter.sol#L14-L28)). Hook metadata, such as fee bounds and owner powers, in the API or a registry would help automated agents avoid these pools.
+- **v4 hook risk is hard to see from a `PoolKey`.** Most Coinbase stock/USDC v4 pools on Base mainnet use a DynamicFee hook whose owner can set a fee close to 100%. Nothing in the key, the Quoter or the API says how far a hook can move the price. Our v4 adapter therefore relies on the vault's oracle floor for any hooked pool ([`UniswapV4Adapter.sol#L14-L28`](contracts/src/adapters/UniswapV4Adapter.sol#L14-L28)). Hook metadata, such as fee bounds and owner powers, in the API or a registry would help automated agents avoid these pools.
 
 ## Summary of requests
 
