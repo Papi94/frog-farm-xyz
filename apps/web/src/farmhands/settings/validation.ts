@@ -213,7 +213,7 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
     return settings.assets.map((token) => ({ token, sides: ["buy"], requiredBuyStable: amount }));
   }
   return settings.basket.map(({ asset, targetPct }) => ({
-    token: asset, weight: targetPct, sides: targetPct === 0 ? ["sell"] : ["buy", "sell"],
+    token: asset, weight: targetPct, sides: ["buy", "sell"],
     requiredBuyStable: settings.farmhand === "balancer" ? settings.stepUsd : undefined,
   }));
 }
