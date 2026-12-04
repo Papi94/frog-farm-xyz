@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/netip"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 
 	backendconfig "github.com/Papi94/frog-farm-xyz/backend/internal/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
@@ -62,6 +65,36 @@ type File struct {
 	MirrorURL string  `json:"mirrorUrl,omitempty"`
 	Ingest    Ingest  `json:"ingest"`
 	ReadAPI   ReadAPI `json:"readApi"`
+	// HouseOperators are the hosted Farmhand operators, the list the agent manifest publishes. A plan whose grants
+	// name one is hosted; any other plan is bring-your-own (PLAN 2.2).
+	HouseOperators []common.Address `json:"houseOperators,omitempty"`
+	// Stables are the cash tokens with their decimals. A BYO plan's stable is the first one its grants trade; the
+	// decimals turn minTradeUsdE6 into raw units for budget-used and no-cash.
+	Stables []Stable `json:"stables,omitempty"`
+	// MinTradeUsdE6 is the Farmhand engine's smallest trade (the SDK CodeTooSmall floor) in USD E6, a decimal
+	// string. It defaults to "5000000" ($5).
+	MinTradeUsdE6 string `json:"minTradeUsdE6,omitempty"`
+}
+
+// Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
+// the minimum trade to a few raw units.
+type Stable struct {
+	Address  common.Address `json:"address"`
+	Decimals *uint8         `json:"decimals"`
+}
+
+// PlanConfig returns the plan index configuration. Balances are wired by the caller.
+func (f File) PlanConfig() store.PlanConfig {
+	c := store.PlanConfig{HouseOperators: append([]common.Address(nil), f.HouseOperators...)}
+	for _, s := range f.Stables {
+		if s.Decimals != nil {
+			c.Stables = append(c.Stables, store.Stable{Address: s.Address, Decimals: *s.Decimals})
+		}
+	}
+	if v, ok := new(big.Int).SetString(f.MinTradeUsdE6, 10); ok {
+		c.MinTradeUsdE6 = v
+	}
+	return c
 }
 
 // Config is the loaded configuration.
@@ -144,6 +177,9 @@ func (f *File) applyDefaults() {
 	if f.PollIntervalSeconds == 0 {
 		f.PollIntervalSeconds = 5
 	}
+	if f.MinTradeUsdE6 == "" {
+		f.MinTradeUsdE6 = "5000000"
+	}
 	in := &f.Ingest
 	if in.ReporterPerMinute == 0 {
 		in.ReporterPerMinute = 60
@@ -208,6 +244,38 @@ func (f File) Validate() error {
 		if err := api.ValidateOrigin(o); err != nil {
 			return fmt.Errorf("readApi.corsOrigins: %w", err)
 		}
+	}
+	return f.validatePlan()
+}
+
+var minTradePattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,17})$`)
+
+func (f File) validatePlan() error {
+	if len(f.HouseOperators) > 32 {
+		return errors.New("houseOperators lists more than 32 operators")
+	}
+	seen := map[common.Address]bool{}
+	for _, a := range f.HouseOperators {
+		if a == (common.Address{}) || seen[a] {
+			return errors.New("houseOperators has a zero or repeated address")
+		}
+		seen[a] = true
+	}
+	if len(f.Stables) > 16 {
+		return errors.New("stables lists more than 16 tokens")
+	}
+	seen = map[common.Address]bool{}
+	for _, s := range f.Stables {
+		if s.Decimals == nil {
+			return errors.New("stables: every entry needs decimals")
+		}
+		if s.Address == (common.Address{}) || seen[s.Address] || *s.Decimals > 36 {
+			return errors.New("stables has a zero or repeated address, or decimals above 36")
+		}
+		seen[s.Address] = true
+	}
+	if !minTradePattern.MatchString(f.MinTradeUsdE6) {
+		return errors.New("minTradeUsdE6 must be a decimal string")
 	}
 	return nil
 }

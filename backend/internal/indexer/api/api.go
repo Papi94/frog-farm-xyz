@@ -6,6 +6,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -55,6 +57,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/executions", h.executions)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
+	h.registerPlanRoutes()
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -413,4 +416,101 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Plan reads (PLAN 2.7, B3): GET /v1/vaults/{vault}/heartbeat and /activity. Both send Cache-Control: no-cache and a
+// strong ETag over the exact body, and answer a matching If-None-Match with 304. B5 adds /summary and /history in
+// its own block below this one.
+// ---------------------------------------------------------------------------------------------------------------
+
+func (h *Handler) registerPlanRoutes() {
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/heartbeat", h.heartbeat)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/activity", h.activity)
+}
+
+// heartbeat serves the vault's plan liveness, the newest signed report per plan grant, and the latest execution
+// (heartbeat.v1). The browser polls it every 2 s after a hire and every 5 s while visible.
+func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	hb, found := h.st.Heartbeat(v, uint64(max(h.now().Unix(), 0)))
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	okETag(w, r, hb)
+}
+
+// activity serves one page of the vault's grouped activity, newest first (activity.v1). limit defaults to 30 and is
+// at most 100; cursor is the previous page's nextCursor.
+func (h *Handler) activity(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	q := r.URL.Query()
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return
+	}
+	limit := store.ActivityDefaultLimit
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > store.ActivityMaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return
+		}
+		limit = n
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	page, found, err := h.st.Activity(v, cursor, limit)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	okETag(w, r, page)
+}
+
+// okETag writes v with a strong ETag over its JSON body, or 304 Not Modified when If-None-Match names that ETag.
+func okETag(w http.ResponseWriter, r *http.Request, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	body = append(body, '\n')
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	hdr := w.Header()
+	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("ETag", etag)
+	if etagMatch(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	hdr.Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// etagMatch implements If-None-Match's weak comparison against a list of entity tags or "*".
+func etagMatch(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimSpace(t)
+		if t == "*" || strings.TrimPrefix(t, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
