@@ -29,6 +29,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,11 +52,18 @@ const (
 	OutcomeRebuilt       = "rebuilt-from-chain"
 	OutcomeChainFailed   = "chain-read-failed"
 	OutcomeNoStart       = "no-scan-start"
+	// OutcomePending: a sent trade\'s outcome is not known yet. No sale goes ahead while one is.
+	OutcomePending = "trade-pending"
 )
 
-// Ledgers reads the indexer's fills for a grant set on a vault.
+// Ledgers reads the indexer's fills for a grant set on a vault: the totals alone, or with every fill.
 type Ledgers interface {
-	Ledger(ctx context.Context, v common.Address, grants []*big.Int) (costbasis.Ledger, error)
+	Ledger(ctx context.Context, v common.Address, grants []*big.Int, withFills bool) (costbasis.Ledger, error)
+}
+
+// Receipts reads one transaction's receipt. *ethclient.Client satisfies it.
+type Receipts interface {
+	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
 }
 
 // Logs is the chain surface a rebuild needs. *ethclient.Client satisfies it.
@@ -73,6 +81,9 @@ type Reconciler struct {
 	BuyGrant, SellGrant *big.Int
 	Ledgers             Ledgers
 	Logs                Logs
+	// Receipts settles trades whose receipt the runner did not read in time. Nil leaves them pending, which holds
+	// every sale.
+	Receipts Receipts
 	// MaxRange is the largest eth_getLogs block range; zero means 2000.
 	MaxRange uint64
 	// StatePath is the checkpoint file. Empty keeps the checkpoint in memory only.
@@ -219,13 +230,77 @@ var hashPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{64}$`)
 
 func isHash(s string) bool { return hashPattern.MatchString(s) }
 
-// Verify reconciles book with the indexer and, on a mismatch, the chain. trigger names why it ran, such as pre-sell
-// or new-fill.
-func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger string) Result {
+// Pending reports whether the book has a live trade on the asset whose outcome is not known: sent, with no receipt
+// read yet.
+func (r *Reconciler) Pending(book []sdk.Trade) bool {
+	for _, t := range book {
+		if r.pending(t) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Reconciler) pending(t sdk.Trade) bool {
+	return t.Pending && !t.Filled && !t.DryRun && t.Asset == r.Asset
+}
+
+// Resolve reads the receipt of every pending trade in the book, one targeted eth_getTransactionReceipt each, and
+// settles the ones that have one: a confirmed receipt with an Executed event of the unit's grants becomes a fill with
+// the event's exact amounts and block, and a reverted one, or one without such an event, is no longer pending. A
+// trade without a receipt stays pending. It returns the book, whether it changed, and the counts.
+func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade, audit.PendingCheck) {
+	out := append([]sdk.Trade(nil), book...)
+	var pc audit.PendingCheck
+	for i, t := range out {
+		if !r.pending(t) {
+			continue
+		}
+		pc.Checked++
+		if r.Receipts == nil || !isHash(t.TxHash) {
+			pc.Unknown++
+			continue
+		}
+		rc, err := r.Receipts.TransactionReceipt(ctx, common.HexToHash(t.TxHash))
+		if err != nil || rc == nil {
+			pc.Unknown++
+			continue
+		}
+		t.Pending = false
+		if rc.BlockNumber != nil {
+			t.Block = rc.BlockNumber.Uint64()
+		}
+		evs, perr := vault.ParseExecuted(r.Vault, rc.Logs)
+		if rc.Status == types.ReceiptStatusSuccessful && perr == nil {
+			for _, e := range evs {
+				if r.mine(e.GrantID) && e.AmountIn != nil && e.AmountOut != nil {
+					t.Amount, t.Out, t.Filled = new(big.Int).Set(e.AmountIn), new(big.Int).Set(e.AmountOut), true
+					break
+				}
+			}
+		}
+		if t.Filled {
+			pc.Landed++
+		} else {
+			pc.Failed++
+		}
+		out[i] = t
+	}
+	return out, pc
+}
+
+// Verify reconciles book with the indexer's totals and, on a mismatch, the chain. trigger names why it ran, such as
+// pre-sell or new-fill, and head is the runner's latest block, which caps the checkpoint (0 when unknown). It never
+// passes while a trade's outcome is unknown.
+func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger string, head uint64) Result {
 	r.load()
 	res := Result{Record: audit.BasisCheck{Trigger: trigger, Grants: r.grantKey()}}
 	if cp := r.cp; cp != nil {
 		res.Record.CheckpointBlock = cp.Block
+	}
+	if r.Pending(book) {
+		res.Record.Outcome = OutcomePending
+		return res
 	}
 	local, err := r.BookFills(book)
 	if err != nil {
@@ -235,13 +310,14 @@ func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger strin
 	lt := costbasis.TotalsOf(local)
 	res.Record.Book = view(lt)
 
-	ledger, err := r.Ledgers.Ledger(ctx, r.Vault, r.grants())
+	// The totals alone: one small read, whatever the history's length.
+	ledger, err := r.Ledgers.Ledger(ctx, r.Vault, r.grants(), false)
 	if err != nil {
 		res.Record.Outcome, res.Record.Detail = OutcomeIndexerDown, "indexer: "+err.Error()
 		return res
 	}
 	it, ok := ledger.Totals()
-	if !ok || ledger.Count != len(ledger.Fills) {
+	if !ok {
 		res.Record.Outcome = OutcomeIndexerBad
 		return res
 	}
@@ -249,10 +325,15 @@ func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger strin
 	res.Record.Indexer = &iv
 	res.Record.IndexedBlock = ledger.IndexedBlock
 	if res.Record.Outcome == "" && lt.Equal(it) {
-		if err := r.save(it, ledger.IndexedBlock); err != nil {
+		// The checkpoint is the newest agreed fill's block, never past the runner's own head.
+		block := ledger.LastBlock
+		if head > 0 && block > head {
+			block = head
+		}
+		if err := r.save(it, block); err != nil {
 			res.Record.Detail = "checkpoint not saved: " + err.Error()
 		}
-		res.OK, res.Record.Outcome, res.Record.CheckpointBlock = true, OutcomeMatch, ledger.IndexedBlock
+		res.OK, res.Record.Outcome, res.Record.CheckpointBlock = true, OutcomeMatch, block
 		return res
 	}
 	if res.Record.Outcome == "" && r.behind(local, it, ledger.IndexedBlock) {
@@ -260,14 +341,22 @@ func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger strin
 		return res
 	}
 
-	// A mismatch: rebuild from the chain, from the last agreed checkpoint.
-	prefix, from, ok := r.scanStart(local, ledger)
+	// A mismatch: rebuild from the chain, from the last agreed checkpoint. The indexer's list is read only when the
+	// book no longer matches the checkpoint's prefix.
+	var idx []costbasis.GrantFill
+	if cp := r.cp; cp != nil && cp.Block > 0 && !(cp.Count <= len(local) && costbasis.TotalsOf(local[:cp.Count]).Equal(cp.totals())) {
+		if full, err := r.Ledgers.Ledger(ctx, r.Vault, r.grants(), true); err == nil {
+			idx = ledgerFills(full)
+			ledger.Fills = full.Fills
+		}
+	}
+	prefix, from, ok := r.scanStart(local, idx, ledger.FromBlock)
 	if !ok {
 		res.Record.Outcome = OutcomeNoStart
 		return res
 	}
-	logs, head, err := r.scan(ctx, from)
-	res.Record.ScanFrom, res.Record.ScanTo = from, head
+	logs, chainHead, err := r.scan(ctx, from)
+	res.Record.ScanFrom, res.Record.ScanTo = from, chainHead
 	if err != nil {
 		res.Record.Outcome, res.Record.Detail = OutcomeChainFailed, "chain: "+err.Error()
 		return res
@@ -279,7 +368,11 @@ func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger strin
 	res.Record.Outcome = OutcomeRebuilt
 	res.Rebuilt = r.rebuild(book, chain, ledger)
 	if ct.Equal(it) {
-		if err := r.save(it, min(ledger.IndexedBlock, head)); err != nil {
+		block := ledger.LastBlock
+		if head > 0 && block > head {
+			block = head
+		}
+		if err := r.save(it, block); err != nil {
 			res.Record.Detail = "checkpoint not saved: " + err.Error()
 		}
 	}
@@ -301,21 +394,20 @@ func (r *Reconciler) behind(local []costbasis.GrantFill, it costbasis.Totals, in
 }
 
 // scanStart returns the agreed fills before the scan and the first block to scan: after the checkpoint, whose fills
-// come from the book or the indexer when either still matches it, else from the grants' creation block with no
-// prefix. It never starts at genesis: with neither, it fails.
-func (r *Reconciler) scanStart(local []costbasis.GrantFill, l costbasis.Ledger) ([]costbasis.GrantFill, uint64, bool) {
-	if cp := r.cp; cp != nil {
+// come from the book or the indexer's list when either still matches it, else from the grants' creation block with
+// no prefix. It never starts at genesis: with neither, it fails.
+func (r *Reconciler) scanStart(local, idx []costbasis.GrantFill, fromBlock uint64) ([]costbasis.GrantFill, uint64, bool) {
+	if cp := r.cp; cp != nil && cp.Block > 0 {
 		want := cp.totals()
 		if cp.Count <= len(local) && costbasis.TotalsOf(local[:cp.Count]).Equal(want) {
 			return local[:cp.Count], cp.Block + 1, true
 		}
-		idx := ledgerFills(l)
 		if idx != nil && cp.Count <= len(idx) && costbasis.TotalsOf(idx[:cp.Count]).Equal(want) {
 			return idx[:cp.Count], cp.Block + 1, true
 		}
 	}
-	if l.FromBlock > 0 {
-		return nil, l.FromBlock, true
+	if fromBlock > 0 {
+		return nil, fromBlock, true
 	}
 	return nil, 0, false
 }
@@ -396,7 +488,7 @@ func (r *Reconciler) mine(id *big.Int) bool {
 }
 
 // rebuild replaces the book's live filled trades with the chain's fills. A trade keeps its time when its
-// transaction is in the book; a fill the book never saw takes its block time from the indexer, else now. Live trades
+// transaction is in the book; a fill the book never saw takes its block time from the indexer's list, when read. Live trades
 // that are not fills (pending or reverted) stay for pacing unless the chain filled them; dry-run trades stay.
 func (r *Reconciler) rebuild(book []sdk.Trade, chain []costbasis.GrantFill, l costbasis.Ledger) []sdk.Trade {
 	times := map[common.Hash]time.Time{}
@@ -423,16 +515,23 @@ func (r *Reconciler) rebuild(book []sdk.Trade, chain []costbasis.GrantFill, l co
 			out = append(out, t)
 		}
 	}
-	now := r.now()
+	// A fill the book never saw takes the time of the fill before it in chain order, so the book keeps chain order
+	// and the fingerprint over it matches the chain's.
+	var prev time.Time
 	for _, f := range chain {
 		side := sdk.ActionBuy
 		if r.SellGrant != nil && f.GrantID == r.SellGrant.String() && (r.BuyGrant == nil || f.GrantID != r.BuyGrant.String()) {
 			side = sdk.ActionSell
 		}
 		at, ok := times[f.TxHash]
-		if !ok {
-			at = now
+		switch {
+		case ok && !at.Before(prev):
+		case !prev.IsZero():
+			at = prev
+		case !ok:
+			at = r.now()
 		}
+		prev = at
 		out = append(out, sdk.Trade{Time: at, Side: side, Asset: r.Asset, Amount: new(big.Int).Set(f.AmountIn),
 			Out: new(big.Int).Set(f.AmountOut), Filled: true, TxHash: f.TxHash.Hex(), Block: f.Block})
 	}
@@ -451,21 +550,48 @@ type IndexerClient struct {
 	HTTP    *http.Client
 }
 
-// Ledger implements Ledgers.
-func (c IndexerClient) Ledger(ctx context.Context, v common.Address, grants []*big.Int) (costbasis.Ledger, error) {
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
-	}
+// Ledger implements Ledgers. Without fills it asks for the totals alone (fills=none); with fills it reads every
+// page of the list.
+func (c IndexerClient) Ledger(ctx context.Context, v common.Address, grants []*big.Int, withFills bool) (costbasis.Ledger, error) {
 	ids := make([]string, len(grants))
 	for i, g := range grants {
 		ids[i] = g.String()
+	}
+	q := url.Values{"grants": {strings.Join(ids, ",")}}
+	if !withFills {
+		q.Set("fills", "none")
+		return c.page(ctx, v, q)
+	}
+	var all []costbasis.LedgerFill
+	q.Set("limit", "200")
+	for offset := 0; ; {
+		q.Set("offset", strconv.Itoa(offset))
+		l, err := c.page(ctx, v, q)
+		if err != nil {
+			return costbasis.Ledger{}, err
+		}
+		all = append(all, l.Fills...)
+		if l.NextOffset == nil || *l.NextOffset <= offset || len(all) > l.Count {
+			l.Fills, l.NextOffset = all, nil
+			if len(all) != l.Count {
+				return costbasis.Ledger{}, errors.New("indexer fill pages do not add up")
+			}
+			return l, nil
+		}
+		offset = *l.NextOffset
+	}
+}
+
+func (c IndexerClient) page(ctx context.Context, v common.Address, q url.Values) (costbasis.Ledger, error) {
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Second}
 	}
 	u, err := url.JoinPath(strings.TrimRight(c.BaseURL, "/"), "v1", "vaults", strings.ToLower(v.Hex()), "fills")
 	if err != nil {
 		return costbasis.Ledger{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+url.Values{"grants": {strings.Join(ids, ",")}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
 	if err != nil {
 		return costbasis.Ledger{}, err
 	}
@@ -478,7 +604,7 @@ func (c IndexerClient) Ledger(ctx context.Context, v common.Address, grants []*b
 		return costbasis.Ledger{}, fmt.Errorf("indexer answered %d", resp.StatusCode)
 	}
 	var l costbasis.Ledger
-	dec := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 4<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 1<<20))
 	if err := dec.Decode(&l); err != nil {
 		return costbasis.Ledger{}, errors.New("indexer answer does not decode")
 	}

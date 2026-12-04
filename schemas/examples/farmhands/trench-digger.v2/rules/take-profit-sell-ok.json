@@ -1,5 +1,5 @@
 {
-  "description": "A take-profit with a live buy grant and a live sell grant, sized at 110% of the buy budget in asset units, passes.",
+  "description": "A take-profit with a live buy grant and a live sell grant, passes. The hire sizes the sell grant with costbasis.SellGrantLimits; the rules check only that it is live.",
   "settings": {
     "schemaVersion": "2",
     "farmhand": "trench-digger",

@@ -49,3 +49,12 @@ type PosFill struct {
 	Block  uint64 `json:"block,omitempty"`
 	Time   string `json:"time"`
 }
+
+// PendingCheck records the receipts read for trades whose outcome was not known: how many were checked, landed as
+// fills, failed (reverted or without an Executed event of the unit's grants), and are still unknown.
+type PendingCheck struct {
+	Checked int `json:"checked"`
+	Landed  int `json:"landed,omitempty"`
+	Failed  int `json:"failed,omitempty"`
+	Unknown int `json:"unknown,omitempty"`
+}

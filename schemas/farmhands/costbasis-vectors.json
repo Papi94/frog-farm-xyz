@@ -242,19 +242,43 @@
       }
     }
   ],
+  "sellGrantRule": "atHire = buyBudget * stableE8 * 10^assetDecimals / (assetE8 * 10^stableDecimals). maxAmountPerTrade = ceil(atHire * 110 / 100) and totalBudget = ceil(atHire * 200 / 100), each computed from the unrounded product: ceil(buyBudget * stableE8 * 10^assetDecimals * pct / (assetE8 * 10^stableDecimals * 100)).",
   "sellGrant": [
     {
       "name": "btc-8-decimals-exact",
       "buyBudget": "200000000",
       "prices": {"assetE8": "5000000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
-      "expect": "440000"
+      "expect": {"maxAmountPerTrade": "440000", "totalBudget": "800000"}
     },
     {
       "name": "eth-18-decimals-rounds-up",
       "buyBudget": "200000000",
       "prices": {"assetE8": "300000000000", "stableE8": "100000000", "assetDecimals": 18, "stableDecimals": 6},
-      "expect": "73333333333333334"
+      "expect": {"maxAmountPerTrade": "73333333333333334", "totalBudget": "133333333333333334"}
     }
+  ],
+  "exitRule": "A sale in progress is the run of sells at the end of the fills, with no buy after it. target = sellAmount(units just before its first sell, sellSharePct); sold = the run's sells; remaining = max(target - sold, 0), capped at the units still held. open = false with no such run. finished-took-profit (after stop) needs an open run with remaining 0; remaining above 0 is take-profit-partial.",
+  "exit": [
+    {"name": "no-sells", "sellSharePct": 50, "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}],
+      "expect": {"open": false, "target": "0", "sold": "0", "remaining": "0"}},
+    {"name": "clamped-100pct-half-sold", "sellSharePct": 100,
+      "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "buy", "paid": "10000000", "got": "25000"}, {"side": "sell", "paid": "22500", "got": "11250000"}],
+      "expect": {"open": true, "target": "45000", "sold": "22500", "remaining": "22500"}},
+    {"name": "half-target-done", "sellSharePct": 50,
+      "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "buy", "paid": "10000000", "got": "25000"}, {"side": "sell", "paid": "22500", "got": "11250000"}],
+      "expect": {"open": true, "target": "22500", "sold": "22500", "remaining": "0"}},
+    {"name": "two-sales-complete-100pct", "sellSharePct": 100,
+      "fills": [{"side": "buy", "paid": "20000000", "got": "45000"}, {"side": "sell", "paid": "22500", "got": "11250000"}, {"side": "sell", "paid": "22500", "got": "11250000"}],
+      "expect": {"open": true, "target": "45000", "sold": "45000", "remaining": "0"}},
+    {"name": "quarter-rounds-down", "sellSharePct": 25,
+      "fills": [{"side": "buy", "paid": "20000000", "got": "45001"}, {"side": "sell", "paid": "10000", "got": "5000000"}],
+      "expect": {"open": true, "target": "11250", "sold": "10000", "remaining": "1250"}},
+    {"name": "buy-after-sale-closes-run", "sellSharePct": 50,
+      "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "sell", "paid": "10000", "got": "5500000"}, {"side": "buy", "paid": "10000000", "got": "25000"}],
+      "expect": {"open": false, "target": "0", "sold": "0", "remaining": "0"}},
+    {"name": "second-run-after-repeat-buy", "sellSharePct": 50,
+      "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "sell", "paid": "10000", "got": "5500000"}, {"side": "buy", "paid": "15000000", "got": "30000"}, {"side": "sell", "paid": "5000", "got": "2750000"}],
+      "expect": {"open": true, "target": "20000", "sold": "5000", "remaining": "15000"}}
   ],
   "fingerprint": [
     {"name": "none", "txHashes": [], "expect": "0x0000000000000000000000000000000000000000000000000000000000000000"},

@@ -41,8 +41,11 @@ Each asset in a basket has its own position, sale, and finish.
 - **Up how much.** The position's value is the tokens held times the fresh Chainlink price of the asset. Its cost is
   valued with the stable's Chainlink price. The sale is due when value × 100 ≥ cost × (100 + `upPct`), compared
   exactly with whole numbers.
-- **How much is sold.** `sellSharePct` percent of the tokens held, rounded down, or all of them at 100. The sell grant
-  and the vault's balance can make it smaller.
+- **How much is sold.** `sellSharePct` percent of the tokens held, rounded down, or all of them at 100. If the sell
+  grant's per-trade limit makes one sale smaller, the rest sells on the next ticks while the price stays above the line.
+  The journal says how much is sold and how much is left. Trench Digger is not finished until all of it is sold.
+- **Never twice.** If a sale was sent and its outcome is not known yet, nothing else is sold. The runner reads that
+  sale's receipt each tick and counts it once it lands.
 
 For example, Trench Digger buys 10 USDC of BTC at $50,000 and gets 0.000199 BTC after the 0.5% test-market fee. At
 $52,000 the position is worth $10.348, up 3.48%, and the journal says "Up 3.48% on tWBTC. Selling 50% at +10%." At
@@ -65,15 +68,16 @@ indexer, and the chain all agree. If the indexer is down, sales hold and buys go
 
 ## The sell grant
 
-A take-profit hire adds one sell grant per asset. It is sized to the most of the asset the buy budget can buy at the
-price when the owner hires, plus 10%, rounded up. The same number is the grant's total and its per-trade cap, so a
-100% sale fits in one trade:
+A take-profit hire adds one sell grant per asset. First take the amount of the asset the whole buy budget buys at the
+price when the owner hires:
 
-    size = ceil(buy budget × stable price × 10^asset decimals × 110 / (asset price × 10^stable decimals × 100))
+    at hire = buy budget × stable price × 10^asset decimals / (asset price × 10^stable decimals)
 
-A 200 USDC budget at $50,000 per BTC gives 440,000 raw units, 0.0044 BTC. If dips bring the average buy price more than
-about 9% below the hire price, the position can outgrow the grant. The sale is then limited to the grant, and the owner
-can top it up.
+The grant's per-trade limit is 110% of that and its total is 200%, each rounded up. A 200 USDC budget at $50,000 per BTC
+gives a per-trade limit of 0.0044 BTC and a total of 0.008 BTC. The total covers everything the budget can buy at an
+average price down to half the hire price. A big exit can take a few sales. If the price fell even further, Trench
+Digger sells what the grant allows and then holds with `sell-permission-too-small`, so the app can ask the owner to
+raise the sell limit.
 
 ## Reason codes
 
@@ -82,8 +86,10 @@ can top it up.
 | `take-profit-waiting` | Holding a position below the line. Carries `upNowPct`, `targetPct`, `basis`, `value`, `avgCost`, `price`, `share`, `units`, `fills`. |
 | `take-profit-sold` | The sale. Carries the same numbers. |
 | `finished-took-profit` | After a sale with `stop`. No more buys of that asset. |
+| `take-profit-partial` | Part of a sale is done. Carries `target`, `sold`, and `remaining`. Not finished. |
+| `sell-permission-too-small` | The sell grant has nothing left for the rest. Carries `need` and `allowed`. |
 | `take-profit-rearm` | Past the line with `repeat`, waiting for a new buy. |
-| `take-profit-pending` | A sale was sent and is not confirmed yet, for up to an hour. |
+| `take-profit-pending` | A sale was sent and its outcome is not known yet. Nothing else is sold. |
 | `basis-invalid` | The fills do not add up to a position, so no sale is made. |
 | `basis-unverified` | The runner could not match the fills with the chain before a sale. |
 

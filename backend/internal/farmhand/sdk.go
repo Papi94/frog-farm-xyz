@@ -60,15 +60,20 @@ type SDKRunner struct {
 
 // BasisChecker reconciles a book's fills; fills.Reconciler implements it.
 type BasisChecker interface {
-	Verify(ctx context.Context, book []sdk.Trade, trigger string) fills.Result
+	// Pending reports whether the book has a sent trade whose outcome is not known, and Resolve reads those trades'
+	// receipts and settles the ones that landed or failed.
+	Pending(book []sdk.Trade) bool
+	Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade, audit.PendingCheck)
+	// Verify reconciles the book with the indexer and, on a mismatch, the chain; head is the runner's latest block.
+	Verify(ctx context.Context, book []sdk.Trade, trigger string, head uint64) fills.Result
 }
 
 // verifyBasis runs the reconciler and adopts a book it rebuilt from the chain. It reports whether the book matched.
-func (r *SDKRunner) verifyBasis(ctx context.Context, trigger string) (bool, *audit.BasisCheck) {
+func (r *SDKRunner) verifyBasis(ctx context.Context, trigger string, head uint64) (bool, *audit.BasisCheck) {
 	if r.Basis == nil {
 		return false, &audit.BasisCheck{Trigger: trigger, Outcome: "no-reconciler"}
 	}
-	res := r.Basis.Verify(ctx, r.Book, trigger)
+	res := r.Basis.Verify(ctx, r.Book, trigger, head)
 	if res.Rebuilt != nil {
 		r.Book = res.Rebuilt
 	}
@@ -112,9 +117,19 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 	// Only a strategy that may sell under its settings depends on a verified basis; a buy-only one never pays for it.
 	verify := spec.VerifyBasis && r.Engine.Sells()
 	var basis *audit.BasisCheck
+	var pending *audit.PendingCheck
+	if verify && r.Basis != nil && r.Basis.Pending(r.Book) {
+		// A sent trade whose receipt was not read in time: one targeted receipt read settles it, so the strategy never
+		// decides a sale on a book that may miss one.
+		book, pc := r.Basis.Resolve(ctx, r.Book)
+		r.Book, pending = book, &pc
+		if pc.Landed+pc.Failed > 0 {
+			r.basisDue = true
+		}
+	}
 	if verify && r.basisDue {
 		var ok bool
-		ok, basis = r.verifyBasis(ctx, "new-fill")
+		ok, basis = r.verifyBasis(ctx, "new-fill", snap.BlockNumber)
 		r.basisDue = !ok
 	}
 	signals, fetches := sdk.Gather(ctx, r.Sources, r.FetchTimeout)
@@ -130,12 +145,12 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		out = r.Engine.ReviewBuy(rctx, view, out)
 		cancel()
 	}
-	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches, Basis: basis}
+	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches, Basis: basis, Pending: pending}
 	r.latch(now, out, f.DryRun)
 
 	if out.Action == sdk.ActionSell && verify {
 		// The sale depends on the book's cost basis: the book must match the chain's fills exactly, or the sale holds.
-		ok, chk := r.verifyBasis(ctx, "pre-sell")
+		ok, chk := r.verifyBasis(ctx, "pre-sell", snap.BlockNumber)
 		rec.SDK.Basis = chk
 		if !ok {
 			r.basisDue = true

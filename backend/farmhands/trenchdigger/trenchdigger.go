@@ -65,12 +65,10 @@ const (
 	CodeFinished   sdk.Code = "finished-took-profit"
 	CodeTPPending  sdk.Code = "take-profit-pending"
 	CodeTPRearm    sdk.Code = "take-profit-rearm"
+	CodeTPPartial  sdk.Code = "take-profit-partial"
+	CodeSellTooLow sdk.Code = "sell-permission-too-small"
 	CodeBasisError sdk.Code = "basis-invalid"
 )
-
-// pendingSellWindow is how long an unconfirmed take-profit sale blocks another: long enough for the receipt to land
-// and the indexer to see it, after which the runner's reconciliation before any sale finds it if it landed.
-const pendingSellWindow = time.Hour
 
 // journal is the plain-language catalog. No parentheses and no em dashes.
 var journal = map[sdk.Code]string{
@@ -88,7 +86,9 @@ var journal = map[sdk.Code]string{
 	CodeTPWaiting:  "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
 	CodeTPSold:     "Sold {amount} to take profit on {asset}. It was up {upNowPct} on its cost of {basis}, past the +{targetPct} line.",
 	CodeFinished:   "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
-	CodeTPPending:  "Held. The take-profit sale of {asset} was sent and is not confirmed yet.",
+	CodeTPPending:  "Held. A sale of {asset} was sent and its outcome is not known yet, so no other sale is made until it is.",
+	CodeTPPartial:  "Took part of the profit on {asset}: sold {sold} of {target}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
+	CodeSellTooLow: "Held the take-profit sale. The sell permission for {asset} has {allowed} left, less than the {need} still to sell. Raise the sell limit to finish.",
 	CodeTPRearm:    "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
 	CodeBasisError: "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
 }
@@ -282,37 +282,44 @@ func (t *Strategy) dip(snap sdk.Snapshot, price int64) (sdk.Intent, []sdk.Reason
 //
 // The rule, on Trench Digger's own fills of this asset only (costbasis.BookFills, never the owner's deposits):
 //
-//   - finished: with after stop, once a take-profit sale of the asset filled under the current settings, it holds
-//     with finished-took-profit and buys no more;
-//   - an unconfirmed sale sent within the last hour holds with take-profit-pending;
+//   - any live sale whose outcome is not known yet holds with take-profit-pending: never sell twice;
 //   - the position is valued at the fresh Chainlink round of the asset and the vault's Chainlink price of the stable;
-//     the target is reached when value x 100 >= basis x (100 + upPct), exactly;
-//   - reached, and armed (no sale yet, or a buy since the last sale): sell sellSharePct percent of the position,
-//     rounded down, or all of it at 100. The engine then clamps the sale to the sell grant and the vault's balance;
-//   - reached but not armed: hold the sale with take-profit-rearm until a new dip buy;
-//   - otherwise: take-profit-waiting with the numbers.
+//     the line is reached when value x 100 >= basis x (100 + upPct), exactly;
+//   - a sale in progress (costbasis.ExitOf: the run of sells at the end of the fills, begun under the current
+//     settings) with part of its target unsold sells the rest while the line holds, and otherwise reports
+//     take-profit-partial; with after stop it never buys again;
+//   - with after stop, a sale in progress whose target is sold is finished-took-profit, and nothing more is bought;
+//   - reached, and armed (no sale yet, a buy since the last sale, or a last sale under earlier settings): sell
+//     sellSharePct percent of the position, rounded down, or all of it at 100. The engine clamps the sale to the sell
+//     grant's per-trade cap and remaining budget and to the vault's balance; what a clamp leaves is sold on later
+//     ticks;
+//   - a due sale the sell grant's remaining budget cannot start holds with sell-permission-too-small;
+//   - reached but not armed: take-profit-rearm until a new dip buy; otherwise take-profit-waiting with the numbers.
 func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []sdk.Reason, done bool) {
 	s := t.s
 	hold := func(r sdk.Reason) (sdk.Intent, []sdk.Reason, bool) { return sdk.Hold(), []sdk.Reason{r}, true }
 	asset, stable := snap.Asset.Token, snap.Stable
+	for _, tr := range snap.Book.Trades {
+		if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && tr.Pending && !tr.Filled && !tr.DryRun {
+			return hold(sdk.R(CodeTPPending))
+		}
+	}
 	fills := costbasis.BookFills(snap.Book.Trades, asset.Symbol)
 	pos, err := costbasis.Compute(fills)
 	if err != nil {
 		return hold(sdk.R(CodeBasisError))
 	}
-	if s.Exit.After == AfterStop {
-		for _, tr := range snap.Book.Trades {
-			if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && (tr.Filled || tr.DryRun) && !tr.Time.Before(snap.Book.ResetAt) {
-				return hold(sdk.R(CodeFinished, sdk.Amount("sold", pos.Sold, asset.Decimals, asset.Symbol),
-					sdk.Amount("proceeds", pos.Proceeds, stable.Decimals, stable.Symbol), sdk.Count("fills", int64(len(fills)))))
-			}
-		}
+	run, err := costbasis.ExitOf(fills, s.Exit.SellSharePct)
+	if err != nil {
+		return hold(sdk.R(CodeBasisError))
 	}
-	for _, tr := range snap.Book.Trades {
-		if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && tr.Pending && !tr.Filled && !tr.DryRun &&
-			snap.Now.Sub(tr.Time) < pendingSellWindow {
-			return hold(sdk.R(CodeTPPending))
-		}
+	// A sale before the current settings took effect belongs to earlier settings: new owner settings start fresh.
+	current := run.Open && !fills[run.Start].At.Before(snap.Book.ResetAt)
+	amt := func(key string, v *big.Int) sdk.Field { return sdk.Amount(key, v, asset.Decimals, asset.Symbol) }
+	stop := s.Exit.After == AfterStop
+	if stop && current && run.Remaining.Sign() == 0 {
+		return hold(sdk.R(CodeFinished, amt("sold", pos.Sold), sdk.Amount("proceeds", pos.Proceeds, stable.Decimals, stable.Symbol),
+			sdk.Count("fills", int64(len(fills)))))
 	}
 	if stable.Oracle == nil || !stable.Oracle.Usable {
 		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", stable.Symbol)))
@@ -327,16 +334,34 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 	}
 	nums := []sdk.Field{sdk.Bps("upNowPct", prog.UpBps), sdk.Bps("targetPct", prog.TargetBps), sdk.PriceE8("basis", prog.BasisE8),
 		sdk.PriceE8("value", prog.ValueE8), sdk.PriceE8("avgCost", prog.AvgCostE8), sdk.PriceE8("price", assetE8),
-		sdk.Bps("share", s.Exit.SellSharePct*100), sdk.Amount("units", pos.Units, asset.Decimals, asset.Symbol),
-		sdk.Count("fills", int64(len(fills)))}
-	armed := pos.Sells == 0 || pos.BuysSinceSell > 0
-	switch {
-	case prog.Reached && armed:
-		amount := costbasis.SellAmount(pos.Units, s.Exit.SellSharePct)
+		sdk.Bps("share", s.Exit.SellSharePct*100), amt("units", pos.Units), sdk.Count("fills", int64(len(fills)))}
+	with := func(fs ...sdk.Field) []sdk.Field { return append(append([]sdk.Field(nil), nums...), fs...) }
+	// sell asks for amount, or holds when the sell grant has no budget left to start it.
+	sell := func(amount, target, sold *big.Int) (sdk.Intent, []sdk.Reason, bool) {
 		if amount.Sign() <= 0 {
 			return hold(sdk.R(sdk.CodeTooSmall))
 		}
-		return sdk.Sell(asset.Symbol, amount), []sdk.Reason{sdk.R(CodeTPSold, nums...)}, true
+		if g := snap.Asset.Sell; g != nil && g.Remaining != nil && g.Remaining.Sign() <= 0 {
+			return hold(sdk.R(CodeSellTooLow, amt("need", amount), amt("allowed", g.Remaining), amt("sold", sold), amt("units", pos.Units),
+				sdk.Bps("upNowPct", prog.UpBps), sdk.Bps("targetPct", prog.TargetBps)))
+		}
+		return sdk.Sell(asset.Symbol, amount), []sdk.Reason{sdk.R(CodeTPSold, with(amt("target", target))...)}, true
+	}
+	if current && run.Remaining.Sign() > 0 {
+		if prog.Reached {
+			return sell(run.Remaining, run.Target, run.Sold)
+		}
+		r := sdk.R(CodeTPPartial, with(amt("target", run.Target), amt("sold", run.Sold), amt("remaining", run.Remaining))...)
+		if stop {
+			return sdk.Hold(), []sdk.Reason{r}, true
+		}
+		return sdk.Intent{}, []sdk.Reason{r}, false
+	}
+	armed := pos.Sells == 0 || pos.BuysSinceSell > 0 || !current
+	switch {
+	case prog.Reached && armed:
+		amount := costbasis.SellAmount(pos.Units, s.Exit.SellSharePct)
+		return sell(amount, amount, new(big.Int))
 	case prog.Reached:
 		return sdk.Intent{}, []sdk.Reason{sdk.R(CodeTPRearm, nums...)}, false
 	}

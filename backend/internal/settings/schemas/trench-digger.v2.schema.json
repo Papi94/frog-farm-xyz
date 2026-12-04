@@ -183,7 +183,7 @@
       ],
       "properties": {
         "mode": {
-          "description": "hold: today's behaviour. Buy dips until the budget is used, then hold until the owner withdraws. It needs no sell grant. takeProfit: when the Trench Digger's own position in an asset is worth at least upPct percent more than its cost basis (the weighted average cost of its own fills, fees included, from the on-chain Executed events under its own grants), sell sellSharePct percent of that position back to the stable through the normal safety path. It needs a live sell grant (asset to stable) per asset in the hire's permit, sized ceil(buy budget at the hire-time Chainlink prices in asset units x 110 / 100) and used as both the total budget and the per-trade cap.",
+          "description": "hold: today's behaviour. Buy dips until the budget is used, then hold until the owner withdraws. It needs no sell grant. takeProfit: when the Trench Digger's own position in an asset is worth at least upPct percent more than its cost basis (the weighted average cost of its own fills, fees included, from the on-chain Executed events under its own grants), sell sellSharePct percent of that position back to the stable through the normal safety path. It needs a live sell grant (asset to stable) per asset in the hire's permit, with a per-trade cap of ceil(atHire x 110 / 100) and a total budget of ceil(atHire x 200 / 100), where atHire is the buy budget in asset units at the hire-time Chainlink prices, so a large exit completes in several sales. A sale whose target is partly unsold is take-profit-partial, never finished; when the grant cannot cover the rest it holds with sell-permission-too-small.",
           "enum": [
             "hold",
             "takeProfit"
