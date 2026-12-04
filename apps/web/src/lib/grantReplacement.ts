@@ -5,7 +5,7 @@ import type { GrantView, VaultState } from "./chainReads";
 import { grantStatus } from "./policy";
 import { encodeSingleHop, encodeTokenPair, encodeV4PoolKey, routeHash, V3_FEE_TIERS } from "./route";
 import { amountText, type TokenMeta } from "./tokens";
-import type { TokenConfigInput } from "./vaultCalls";
+import { encodeRevoke, type TokenConfigInput, type VaultCall } from "./vaultCalls";
 
 export interface ReplacementSnapshot {
   grant: GrantView;
@@ -24,6 +24,15 @@ export function remainingPermitBudget(grant: Pick<GrantView, "spent" | "totalBud
 export function keepSamePermitTotal(grant: Pick<GrantView, "spent" | "totalBudget">, cap: bigint) {
   const totalBudget = remainingPermitBudget(grant);
   return { totalBudget, maxAmountPerTrade: cap < totalBudget ? cap : totalBudget };
+}
+
+export function orderedGrantIds(ids: readonly bigint[]): bigint[] {
+  return [...new Set(ids)].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+}
+
+export function replacementRevokeCall(ids: readonly bigint[]): VaultCall {
+  if (!ids.length || ids.some((id) => id <= 0n)) throw new Error("Choose at least one existing grant.");
+  return { functionName: "revoke", data: encodeRevoke(orderedGrantIds(ids)) };
 }
 
 export function replacementBudgetText(original: Pick<GrantView, "id" | "spent">, newBudget: bigint, token: TokenMeta): string {

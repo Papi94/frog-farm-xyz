@@ -1,13 +1,21 @@
 import { keccak256, toBytes, type Address, type Hex } from "viem";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
-import type { BasketAdjust, BasketPermitOptions } from "@/farmhands/settings/basket";
+import { sameToken, type HireRegistry } from "@/config/hireRegistry";
+import { buildBasketFromIntent, type BasketAdjust, type BasketPermit, type BasketPermitOptions } from "@/farmhands/settings/basket";
+import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
+import { ceilDivide } from "@/farmhands/costbasis/costbasis";
+import type { TrenchDiggerV2Settings } from "@/farmhands/settings/generated";
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
-import { hireCadenceIssue, readFarmhandSettings } from "@/farmhands/settings/validation";
+import { buildSettingsTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
+import { deeperBuySize, hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, TRENCH_DIGGER_DEFAULT_EXIT,
+  type FarmhandSettings, type SettingsPermitToken, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
+import { orderedGrantIds, replacementRevokeCall } from "./grantReplacement";
 import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
+import { encodeGrant, validateGrant, type GrantParamsInput, type GrantValidationContext } from "./vaultCalls";
 
 export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
@@ -59,7 +67,7 @@ export interface TrenchDiggerSettingsV1 {
 
 export type FarmhandSettingsPayload =
   | WeathervaneSettingsV2
-  | TrenchDiggerSettingsV1;
+  | TrenchDiggerV2Settings;
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
 
@@ -106,7 +114,7 @@ export interface HireSettingsDraft {
   resumeNonce: number;
   fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
-  // Shared News Gate (Weathervane v2 + Trench Digger v1)
+  // Shared News Gate
   newsGate: NewsGateMode;
   // Trench Digger-specific
   triggers: TrenchDiggerTrigger[];
@@ -117,6 +125,7 @@ export interface HireSettingsDraft {
   maxBuysPerDay: number;
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
+  exit?: TrenchDiggerExit;
 }
 
 export interface HireValidationFix {
@@ -144,7 +153,7 @@ export interface HireBasketTotals {
 }
 
 export interface CanonicalSettingsBundle {
-  schemaId: "weathervane.v2" | "trench-digger.v1";
+  schemaId: "weathervane.v2" | "trench-digger.v2";
   payload: FarmhandSettingsPayload;
   canonicalJson: string;
   hash: Hex;
@@ -162,6 +171,13 @@ export interface HireSettingsHookAdapter {
 }
 
 const CANONICAL_AMOUNT_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{0,17}[1-9])?$/;
+const WHOLE_AMOUNT_RE = /^[1-9][0-9]{0,11}$/;
+export const TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS = { mode: "takeProfit", upPct: 10, sellSharePct: 50, after: "stop" } as const satisfies TrenchDiggerExit;
+const WEATHERVANE_PRESETS = {
+  careful: { riskOnSharePct: 40, lossParkPct: 8 },
+  standard: { riskOnSharePct: 60, lossParkPct: 12 },
+  busy: { riskOnSharePct: 75, lossParkPct: 16 },
+} as const;
 
 export const COMFORT_DEFAULTS: Record<
   ComfortTier,
@@ -243,11 +259,14 @@ export function splitBasketByTarget(
 ): HireBasketRow[] {
   if (basket.length === 0) return [];
   const totalTarget = basket.reduce((sum, row) => sum + Math.max(1, row.targetPct), 0);
+  let assignedTarget = 0;
   return basket.map((row) => {
+    const before = assignedTarget;
+    assignedTarget += Math.max(1, row.targetPct);
     if (row.manualOverride) return row;
-    const share = Math.max(1, row.targetPct) / totalTarget;
-    const cap = Math.max(1, Math.round(totalPerTradeUsd * share));
-    const budget = Math.max(cap, Math.round(totalBudgetUsd * share));
+    const shareOf = (total: number) => Math.round(total * assignedTarget / totalTarget) - Math.round(total * before / totalTarget);
+    const cap = Math.max(1, shareOf(totalPerTradeUsd));
+    const budget = Math.max(cap, shareOf(totalBudgetUsd));
     return {
       ...row,
       buyCap: String(cap),
@@ -268,7 +287,8 @@ export function createInitialHireDraft(input: {
   const tier = COMFORT_DEFAULTS[comfort];
   const chosenAssets = input.farmhand === "weathervane" ? input.initialAssets.slice(0, 1) : input.initialAssets;
   const count = Math.max(1, chosenAssets.length);
-  const perTarget = input.farmhand === "weathervane" ? 60 : Math.max(5, Math.min(40, Math.floor(80 / count)));
+  const trend = WEATHERVANE_PRESETS[comfort];
+  const perTarget = input.farmhand === "weathervane" ? trend.riskOnSharePct : Math.max(5, Math.min(40, Math.floor(80 / count)));
   const syncSellToUsd = input.farmhand === "weathervane";
   const defaultCap = String(Math.max(1, Math.round(tier.totalPerTradeUsd / count)));
   const defaultBudget = String(Math.max(1, Math.round(tier.totalBudgetUsd / count)));
@@ -300,9 +320,9 @@ export function createInitialHireDraft(input: {
     basket,
     maDays: 50,
     hysteresisPct: 3,
-    riskOnSharePct: 60,
+    riskOnSharePct: trend.riskOnSharePct,
     rebalanceBandPct: 10,
-    lossParkPct: 12,
+    lossParkPct: trend.lossParkPct,
     onPark: "hold",
     resumeNonce: 0,
     fillCostAlertBps: undefined,
@@ -319,6 +339,17 @@ export function createInitialHireDraft(input: {
     maxBuysPerDay: 2,
     priceSource: "coinbase",
     maxSourceGapPct: 2,
+    exit: TRENCH_DIGGER_DEFAULT_EXIT,
+  };
+}
+
+export function applyHirePreset(draft: HireSettingsDraft, comfort: ComfortTier): HireSettingsDraft {
+  const preset = COMFORT_DEFAULTS[comfort];
+  const trend = draft.farmhand === "weathervane" ? WEATHERVANE_PRESETS[comfort] : undefined;
+  return { ...draft, comfort, expiryDays: preset.expiryDays, windowHours: preset.windowHours,
+    maxTradesPerWindow: preset.maxTradesPerWindow, totalPerTradeUsd: preset.totalPerTradeUsd,
+    totalBudgetUsd: preset.totalBudgetUsd, buySize: preset.buySize, ...trend,
+    basket: splitBasketByTarget(draft.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, draft.farmhand === "weathervane"),
   };
 }
 
@@ -333,7 +364,7 @@ export function canonicalJsonString(value: unknown): string {
 }
 
 function encodeBundle(
-  schemaId: "weathervane.v2" | "trench-digger.v1",
+  schemaId: CanonicalSettingsBundle["schemaId"],
   payload: FarmhandSettingsPayload,
 ): CanonicalSettingsBundle {
   try {
@@ -366,50 +397,62 @@ export function buildCanonicalSettings(
       chainId,
       stable,
       asset: draft.basket[0].address.toLowerCase(),
-      maDays: Math.round(draft.maDays),
+      maDays: draft.maDays,
       hysteresisPct: Number(draft.hysteresisPct),
-      riskOnSharePct: Math.round(draft.riskOnSharePct),
-      rebalanceBandPct: Math.round(draft.rebalanceBandPct),
-      lossParkPct: Math.round(draft.lossParkPct),
+      riskOnSharePct: draft.riskOnSharePct,
+      rebalanceBandPct: draft.rebalanceBandPct,
+      lossParkPct: draft.lossParkPct,
       onPark: draft.onPark,
-      resumeNonce: Math.round(draft.resumeNonce),
-      ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: Math.round(draft.fillCostAlertBps) } : {}),
+      resumeNonce: draft.resumeNonce,
+      ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
     };
     return encodeBundle("weathervane.v2", payload);
   }
 
-  const payload: TrenchDiggerSettingsV1 = {
-    schemaVersion: "1",
+  const payload: TrenchDiggerV2Settings = {
+    schemaVersion: "2",
     farmhand: "trench-digger",
-    rulebook: "trench-digger-1.0.0",
+    rulebook: "trench-digger-2.0.0",
     chainId,
     stable,
     assets: draft.basket.map((row) => row.address.toLowerCase()),
     triggers: draft.triggers.map((t) => ({ ...t })),
     buySize: normalizeDecimalAmount(draft.buySize),
     ...(draft.useDeeperDip ? { deeperDipMultiplier: draft.deeperDipMultiplier } : {}),
-    cooldownHours: Math.round(draft.cooldownHours),
-    maxBuysPerDay: Math.round(draft.maxBuysPerDay),
+    cooldownHours: draft.cooldownHours,
+    maxBuysPerDay: draft.maxBuysPerDay,
     priceSource: draft.priceSource,
     maxSourceGapPct: draft.maxSourceGapPct,
     newsGate: draft.newsGate,
+    exit: draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT,
   };
-  return encodeBundle("trench-digger.v1", payload);
+  return encodeBundle("trench-digger.v2", payload);
 }
 
-/** Builds BasketPermitOptions for prepareHireReview from the user's Hire draft + Advanced overrides. */
+/** Hosted advanced controls with a signed representation. The generic wizard remains the custom-agent path. */
+export type HostedHireAdvanced = {
+  spreadBps?: Readonly<Record<string, number>>;
+  v3Fee?: number;
+  confirmed?: boolean;
+};
+
 export function buildBasketPermitOptions(
   draft: HireSettingsDraft,
   advancedForm: WizardForm,
   advancedConfirmed = false,
 ): BasketPermitOptions {
+  return signedBasketOptions(draft, {
+    spreadBps: Object.fromEntries(advancedForm.tokens.map(({ address, spreadBps }) => [address.toLowerCase(), Number(spreadBps || 100)])),
+    v3Fee: advancedForm.grant.routeEncoding === "uniswap-v3-path" ? advancedForm.grant.fee : undefined,
+    confirmed: advancedConfirmed,
+  }, 6, false);
+}
+
+function signedBasketOptions(draft: HireSettingsDraft, advanced: HostedHireAdvanced = {}, stableDecimals = 6, deriveTrenchCap = true): BasketPermitOptions {
   const overrides: Record<string, BasketAdjust> = {};
-  const tokenByAddr = new Map(advancedForm.tokens.map((t) => [t.address.toLowerCase(), t]));
-  const stableToken = tokenByAddr.get(draft.stableAddress.toLowerCase());
-  const stableSpreadBps = stableToken ? Number(stableToken.spreadBps || 100) : undefined;
-  const v3Fee = advancedForm.grant.routeEncoding === "uniswap-v3-path" ? advancedForm.grant.fee : undefined;
+  const spreadBps = new Map(Object.entries(advanced.spreadBps ?? {}).map(([address, bps]) => [address.toLowerCase(), bps]));
 
   const expiryDays = Math.round(draft.expiryDays);
   if (!Number.isInteger(draft.expiryDays) || expiryDays < 1 || expiryDays > 365) {
@@ -426,21 +469,29 @@ export function buildBasketPermitOptions(
 
   for (const row of draft.basket) {
     const key = row.address.toLowerCase();
-    const advToken = tokenByAddr.get(key);
-    const maxSpreadBps = advToken ? Number(advToken.spreadBps || 100) : undefined;
     const buyCap = normalizeDecimalAmount(row.buyCap);
     const buyBudget = normalizeDecimalAmount(row.buyBudget);
-    const rawBuyCap = parseAmount(buyCap, 6);
-    const rawBuyBudget = parseAmount(buyBudget, 6);
-    if (!isValidCanonicalAmount(buyCap) || !rawBuyCap || !isValidCanonicalAmount(buyBudget) || !rawBuyBudget) {
-      throw new Error(`${row.symbol}: enter positive buy cap and total buy budget amounts with up to 6 decimals.`);
+    const derive = deriveTrenchCap && draft.farmhand === "trench-digger";
+    if ((!derive && !WHOLE_AMOUNT_RE.test(buyCap)) || !WHOLE_AMOUNT_RE.test(buyBudget)) {
+      throw new Error(`${row.symbol}: enter a positive buy cap and total buy budget in whole ${draft.stableSymbol}.`);
     }
-    if (rawBuyCap > rawBuyBudget) {
+    if (!derive && BigInt(buyCap) > BigInt(buyBudget)) {
       throw new Error(`${row.symbol}: buy cap cannot exceed total buy budget.`);
     }
 
     let sell: BasketAdjust["sell"];
-    if (draft.farmhand !== "trench-digger") {
+    let signedBuyCap = buyCap;
+    if (draft.farmhand === "trench-digger") {
+      if (derive) {
+        const rawBuySize = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
+        if (!rawBuySize) throw new Error("Choose a positive buy size in the settlement token’s precision.");
+        const largestBuy = deeperBuySize(rawBuySize, draft.useDeeperDip ? draft.deeperDipMultiplier : undefined);
+        const wholeCap = ceilDivide(largestBuy, 10n ** BigInt(stableDecimals));
+        if (wholeCap > BigInt(buyBudget)) throw new Error(`${row.symbol}: buy budget must cover the largest configured buy.`);
+        signedBuyCap = wholeCap.toString();
+      }
+      if (draft.exit?.mode === "takeProfit") sell = { executionsPerWindow };
+    } else {
       const sellCap = normalizeDecimalAmount(row.sellCap);
       const sellBudget = normalizeDecimalAmount(row.sellBudget);
       const rawSellCap = parseAmount(sellCap, 6);
@@ -455,21 +506,93 @@ export function buildBasketPermitOptions(
     }
 
     overrides[key] = {
-      buy: { capUsd: buyCap, budgetUsd: buyBudget, executionsPerWindow },
+      buy: { capTokens: signedBuyCap, budgetTokens: buyBudget, executionsPerWindow },
       ...(sell ? { sell } : {}),
-      maxSpreadBps,
-      v3Fee,
+      maxSpreadBps: spreadBps.get(key),
+      v3Fee: advanced.v3Fee,
     };
   }
 
   return {
     comfort: comfortToPreset(draft.comfort),
     overrides,
-    stableSpreadBps,
-    advancedConfirmed,
+    stableSpreadBps: spreadBps.get(draft.stableAddress.toLowerCase()),
+    advancedConfirmed: advanced.confirmed,
     expiryDays,
     windowSeconds: windowHours * 3_600,
   };
+}
+
+type HirePlanSource = { draft: HireSettingsDraft; advanced?: HostedHireAdvanced }
+  | { settings: unknown; options: BasketPermitOptions };
+type HirePlanInput = HirePlanSource & {
+  mode: "hire"; registry: HireRegistry; snapshot: HireSnapshot;
+  /** Complete, pinned list for the hosted operator. Replace must name exactly this set. */
+  liveGrantIds: readonly bigint[]; replaceGrantIds?: readonly bigint[];
+};
+type RenewPlanInput = GrantValidationContext & {
+  mode: "renew"; vault: Address; chainId: number; stableDecimals: number;
+  settings: unknown; grants: readonly GrantParamsInput[]; revokeGrantIds: readonly bigint[];
+  permitTokens: readonly SettingsPermitToken[];
+};
+export type SignedHirePlan = BasketPermit & {
+  settings: FarmhandSettings; firstGrantId: bigint; revokedGrantIds: readonly bigint[];
+};
+
+function checkedSettings(raw: unknown, chainId: number, stableDecimals: number): FarmhandSettings {
+  const validated = readFarmhandSettings(raw, { chainId, stableDecimals });
+  if (!validated.ok) throw new Error(validated.issues[0].message);
+  if (validated.settings.farmhand === "balancer") throw new Error("This Farmhand cannot be hired or renewed.");
+  return validated.settings;
+}
+
+export function validateSignedPlanGrants(settings: FarmhandSettings, grants: readonly GrantParamsInput[], now: bigint, stableDecimals: number,
+  tokens?: readonly SettingsPermitToken[]) {
+  const validated = readFarmhandSettings(settings, { chainId: settings.chainId, now: Number(now), stableDecimals, tokens,
+    grants: grants.map((grant, i) => ({ grantId: String(i + 1), in: grant.tokenIn, out: grant.tokenOut,
+      maxAmountPerTrade: grant.maxAmountPerTrade.toString(), totalBudget: grant.totalBudget.toString(), expiry: Number(grant.expiry),
+      revoked: false, maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds })) });
+  if (!validated.ok) throw new Error(validated.issues[0].message);
+}
+
+export function buildSignedHirePlan(input: HirePlanInput): SignedHirePlan;
+export function buildSignedHirePlan(input: RenewPlanInput): { transaction: SettingsTransaction; settings: FarmhandSettings };
+export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput) {
+  if (input.mode === "renew") {
+    const settings = checkedSettings(input.settings, input.chainId, input.stableDecimals);
+    if (!input.grants.length) throw new Error("Choose at least one plan grant to renew.");
+    for (const grant of input.grants) {
+      const errors = validateGrant(grant, input);
+      if (errors.length) throw new Error(errors[0]);
+    }
+    validateSignedPlanGrants(settings, input.grants, input.nowSeconds, input.stableDecimals, input.permitTokens);
+    const calls = input.revokeGrantIds.length ? [replacementRevokeCall(input.revokeGrantIds)] : [];
+    calls.push({ functionName: "grant", data: encodeGrant(input.grants) });
+    return { settings, transaction: buildSettingsTransaction(input.vault, calls, settings) };
+  }
+
+  const { registry, snapshot } = input;
+  const stable = registry.settlement;
+  if (!stable) throw new Error("A settlement token is required to hire.");
+  const live = orderedGrantIds(input.liveGrantIds);
+  const approved = orderedGrantIds(input.replaceGrantIds ?? []);
+  if (live.length !== approved.length || live.some((id, index) => id !== approved[index])) {
+    throw new Error("The active Farmhand permissions differ from this replacement. Review again or stop the active plan first.");
+  }
+  if ("draft" in input && input.draft.farmhand === "weathervane" && input.draft.basket.length !== 1) {
+    throw new Error("Choose exactly one asset for Weathervane.");
+  }
+  const raw = "draft" in input ? buildCanonicalSettings(input.draft, registry.chainId)?.payload : input.settings;
+  const settings = settingsForNewHire(checkedSettings(raw, registry.chainId, stable.decimals));
+  if (!sameToken(settings.stable, stable.address)) throw new Error("Choose the settlement token for this chain.");
+  const cadence = hireCadenceIssue(settings);
+  if (cadence) throw new Error(cadence.message);
+  const options = "draft" in input ? signedBasketOptions(input.draft, input.advanced, stable.decimals) : input.options;
+  const permit = buildBasketFromIntent(registry, snapshot, settings, settingsBasket(settings, stable.decimals), options);
+  validateSignedPlanGrants(settings, permit.grants.map(({ params }) => params), snapshot.nowSeconds, stable.decimals);
+  const transaction = live.length === 0 ? permit.transaction : buildSettingsTransaction(snapshot.vault,
+    [replacementRevokeCall(live), ...permit.transaction.calls], settings);
+  return { ...permit, transaction, settings, firstGrantId: snapshot.firstGrantId, revokedGrantIds: live };
 }
 
 /**
@@ -543,8 +666,10 @@ export function validateHireSettings(
 
     const buyCapNorm = normalizeDecimalAmount(row.buyCap);
     const buyBudgetNorm = normalizeDecimalAmount(row.buyBudget);
-    const buyCapValid = isValidCanonicalAmount(buyCapNorm) && (!buyCapNorm.includes(".") || buyCapNorm.split(".")[1].length <= 6);
-    const buyBudgetValid = isValidCanonicalAmount(buyBudgetNorm) && (!buyBudgetNorm.includes(".") || buyBudgetNorm.split(".")[1].length <= 6);
+    const hosted = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+    const validBuyLimit = (amount: string) => hosted ? WHOLE_AMOUNT_RE.test(amount) : isValidCanonicalAmount(amount) && parseAmount(amount, 6) !== undefined;
+    const buyCapValid = validBuyLimit(buyCapNorm);
+    const buyBudgetValid = validBuyLimit(buyBudgetNorm);
 
     if (!buyCapValid) {
       issues.push({
@@ -552,7 +677,7 @@ export function validateHireSettings(
         field: "buyCap",
         assetAddress: row.address,
         severity: "error",
-        message: `${row.symbol}: enter a positive per-trade buy cap in ${draft.stableSymbol} with up to 6 decimals.`,
+        message: `${row.symbol}: enter a positive per-trade buy cap in ${hosted ? "whole " : ""}${draft.stableSymbol}.`,
         fix: {
           label: `Set to ${COMFORT_DEFAULTS[draft.comfort].totalPerTradeUsd} ${draft.stableSymbol}`,
           apply: (d) => ({
@@ -570,7 +695,7 @@ export function validateHireSettings(
         field: "buyBudget",
         assetAddress: row.address,
         severity: "error",
-        message: `${row.symbol}: enter a positive total buy budget in ${draft.stableSymbol} with up to 6 decimals.`,
+        message: `${row.symbol}: enter a positive total buy budget in ${hosted ? "whole " : ""}${draft.stableSymbol}.`,
         fix: {
           label: `Set to ${COMFORT_DEFAULTS[draft.comfort].totalBudgetUsd} ${draft.stableSymbol}`,
           apply: (d) => ({

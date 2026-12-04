@@ -106,7 +106,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(validateHireSettings(fixed, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
   });
 
-  it("validates Trench Digger (trench-digger.v1) dip triggers, newsGate, buySize cap, and cross-check bounds", () => {
+  it("validates Trench Digger v2 dip triggers, newsGate, buySize cap, and cross-check bounds", () => {
     const draft = createInitialHireDraft({
       farmhand: "trench-digger",
       stable: STABLE,
@@ -115,8 +115,8 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(draft.newsGate).toBe("on");
     expect(validateHireSettings(draft, { chainId: 296, stableDecimals: 6 })).toEqual([]);
     const bundle = buildCanonicalSettings(draft, 296);
-    expect(bundle?.schemaId).toBe("trench-digger.v1");
-    expect(bundle?.payload).toMatchObject({ newsGate: "on" });
+    expect(bundle?.schemaId).toBe("trench-digger.v2");
+    expect(bundle?.payload).toMatchObject({ newsGate: "on", exit: { mode: "hold" } });
     expect(buildCanonicalSettings({ ...draft, newsGate: "off" }, 296)?.payload).toMatchObject({ newsGate: "off" });
     expect(describeTrigger({ kind: "drop24hPct", pct: 3 }, "BTC")).toBe("Buy when BTC drops 3% in a day");
 

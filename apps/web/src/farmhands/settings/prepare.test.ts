@@ -3,17 +3,21 @@ import { decodeFunctionData, encodeFunctionResult, numberToHex, parseAbi, zeroAd
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi } from "@/abi";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { hederaTestnetConfig } from "@/config/chains";
+import { createInitialHireDraft } from "@/lib/hireSettings";
 import settings from "../../../../../schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json";
 import { prepareHireReview, type HireScope } from "./prepare";
 import trenchDigger from "../../../../../schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json";
+import takeProfit from "../../../../../schemas/examples/farmhands/trench-digger.v2/valid/take-profit-stop.json";
 import disallowedToken from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/token-not-allowed.json";
 import highSpread from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/spread-above-default.json";
 import highStaleness from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/staleness-above-default.json";
 import staleFeed from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-stale.json";
 import invalidPrice from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-answer-invalid.json";
+import buyOnly from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/tokens-ok.json";
 import unprotected from "../../../../../schemas/examples/farmhands/weathervane.v2/rules/token-oracle-disabled.json";
 import * as basketBuilder from "./basket";
 import type { WeathervaneSettings } from "./generated";
+import { encodeSettingsSuffix } from "./suffix";
 import { decodeSettingsTransaction } from "./transaction";
 import { readFarmhandSettings, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
 
@@ -46,13 +50,14 @@ afterEach(() => {
 
 type ActivePermitFixture = SettingsPermitContext & { disabledAdapter?: Address; grantAdapter?: Address; unreadableFeed?: string };
 
-function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[], permit?: ActivePermitFixture) {
+function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[], permit?: ActivePermitFixture, active: readonly bigint[] = []) {
   const registry = getHireRegistry(scope.config);
   const stable = registry.settlement!;
   const [asset] = registry.assets;
   const tokens = [stable, ...registry.assets];
   const adapter = registry.adapter!.address;
   const now = BigInt(permit?.now ?? 1_798_761_600);
+  const nextGrantId = permit ? BigInt(permit.grants.length + 1) : 7n;
   const simulated: { to: Address; from?: Address; data: Hex }[] = [];
   const quotes: (readonly [Address, Address, bigint])[] = [];
 
@@ -76,7 +81,7 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
         return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "owner", result: scope.account! }));
       }
       if (decoded.functionName === "nextGrantId") {
-        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: permit ? BigInt(permit.grants.length + 1) : 7n }));
+        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: nextGrantId }));
       }
       if (permit && decoded.functionName === "getGrant") {
         const grant = permit.grants.find(({ grantId }) => BigInt(grantId) === decoded.args[0])!;
@@ -86,6 +91,15 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
           maxAmountPerTrade: BigInt(grant.maxAmountPerTrade), totalBudget: BigInt(grant.totalBudget), spent: 0n,
           expiry: BigInt(grant.expiry), revoked: grant.revoked, maxExecutionsPerWindow: grant.maxExecutionsPerWindow,
           windowSeconds: grant.windowSeconds, windowStart: 0n, executionsInWindow: 0,
+        } }));
+      }
+      if (decoded.functionName === "getGrant") {
+        expect(params[1]).toBe("0x64");
+        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "getGrant", result: {
+          operator: scope.config.farmhandOperator!, adapter, tokenIn: stable.address, tokenOut: asset.address,
+          maxAmountPerTrade: 50_000_000n, totalBudget: 100_000_000n, spent: 0n, expiry: now + 1_000n,
+          revoked: !active.includes(decoded.args[0]), maxExecutionsPerWindow: 2, windowSeconds: 21_600,
+          windowStart: 0n, executionsInWindow: 0,
         } }));
       }
       if (permit && decoded.functionName === "getToken") {
@@ -100,13 +114,13 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
         const [inner] = decoded.args;
         const last = decodeFunctionData({ abi: frogVaultAbi, data: inner.at(-1)! });
         if (last.functionName === "priceFloor") {
-          const floorCalls = inner.slice(3).map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+          const floorCalls = inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data })).filter(({ functionName }) => functionName === "priceFloor");
           expect(floorCalls.map(({ functionName, args }) => [functionName, args])).toEqual(
-            caps.map((cap, index) => ["priceFloor", [7n + BigInt(index), cap]]),
+            caps.map((cap, index) => ["priceFloor", [nextGrantId + BigInt(index), cap]]),
           );
           const floor = encodeFunctionResult({ abi: frogVaultAbi, functionName: "priceFloor", result: [true, 196_000n] });
           return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall",
-            result: ["0x", "0x", "0x", ...floorCalls.map(() => floor)] }));
+            result: [...inner.slice(0, inner.length - floorCalls.length).map((): Hex => "0x"), ...floorCalls.map(() => floor)] }));
         }
         simulated.push(call);
         expect(decodeSettingsTransaction(call.data).value).toEqual(settings);
@@ -116,15 +130,12 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
     }
 
     const to = call.to.toLowerCase();
-    if (permit) {
-      if (to === permit.unreadableFeed) return respond("0x");
-      const token = permit.tokens!.find(({ feed }) => to === feed.toLowerCase());
-      if (!token || decodeFunctionData({ abi: aggregatorV3Abi, data: call.data }).functionName !== "latestRoundData") {
-        throw new Error(`Unexpected settings-only call to ${call.to}`);
-      }
-      const updatedAt = BigInt(token.feedUpdatedAt!);
+    if (to === permit?.unreadableFeed) return respond("0x");
+    const permitFeed = permit?.tokens?.find(({ feed }) => to === feed.toLowerCase());
+    if (permitFeed && decodeFunctionData({ abi: aggregatorV3Abi, data: call.data }).functionName === "latestRoundData") {
+      const updatedAt = BigInt(permitFeed.feedUpdatedAt!);
       return respond(encodeFunctionResult({ abi: aggregatorV3Abi, functionName: "latestRoundData",
-        result: [1n, BigInt(token.feedAnswer!), updatedAt, updatedAt, 1n] }));
+        result: [1n, BigInt(permitFeed.feedAnswer!), updatedAt, updatedAt, 1n] }));
     }
     if (to === adapter.toLowerCase()) {
       const decoded = decodeFunctionData({ abi: adapterAbi, data: call.data });
@@ -157,9 +168,10 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
 
 it("prepares and simulates a complete Trench Digger hire against mocked JSON-RPC", async () => {
   const settings = { ...trenchDigger, ...TRENCH_DIGGER_DEFAULTS };
-  const { simulated, quotes } = mockHireRpc(scope, settings, [100_000_000n]);
+  const signedSettings = { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: { mode: "hold" } };
+  const { simulated, quotes } = mockHireRpc(scope, signedSettings, [100_000_000n]);
   const result = await prepareHireReview(scope, { mode: "hire", settings, options: { comfort: "Standard" } });
-  expect(result).toMatchObject({ canSign: true, simulation: "passed" });
+  expect(result).toMatchObject({ canSign: true, simulation: "passed", settings: signedSettings });
   expect(result.checks.map(({ code }) => code)).toEqual([
     "feed-fresh", "feed-fresh", "operator-funded", "route-exists", "quote-passes", "simulation-passed",
   ]);
@@ -168,6 +180,53 @@ it("prepares and simulates a complete Trench Digger hire against mocked JSON-RPC
   expect(quotes.map(([input, output, amount]) => [input.toLowerCase(), output.toLowerCase(), amount]))
     .toEqual([[settings.stable, settings.assets[0], 100_000_000n]]);
   expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: result.transaction?.data }]);
+});
+
+it("requires the exact live revoke set and simulates a signed replacement as one multicall", async () => {
+  const registry = getHireRegistry(scope.config);
+  const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: registry.settlement, initialAssets: registry.assets.slice(0, 1) });
+  const settings = {
+    ...trenchDigger, schemaVersion: "2", rulebook: "trench-digger-2.0.0", buySize: draft.buySize,
+    triggers: draft.triggers, cooldownHours: draft.cooldownHours, maxBuysPerDay: draft.maxBuysPerDay,
+    newsGate: draft.newsGate, exit: draft.exit,
+  };
+  const { simulated } = mockHireRpc(scope, settings, [50_000_000n], undefined, [2n, 5n]);
+  const stale = await prepareHireReview(scope, { mode: "hire", draft, replaceGrantIds: [2n] });
+  expect(stale).toMatchObject({ canSign: false, simulation: "not-run" });
+  expect(simulated).toEqual([]);
+
+  const review = await prepareHireReview(scope, { mode: "hire", draft, replaceGrantIds: [5n, 2n] });
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", plan: { revokedGrantIds: [2n, 5n] } });
+  expect(review.transaction?.calls.map(({ functionName }) => functionName)).toEqual(["revoke", "setAdapter", "setTokens", "grant"]);
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
+
+it("validates a take-profit replacement against the sell grant it creates for a buy-only v1 plan", async () => {
+  expect(readFarmhandSettings(buyOnly.settings, buyOnly.permit)).toMatchObject({ ok: true });
+  const permit = { ...buyOnly.permit, tokens: buyOnly.permit.tokens.map((token) => token.address === takeProfit.stable
+    ? { ...token, feedAnswer: "100000000" } : token) };
+  const { simulated } = mockHireRpc(scope, takeProfit, [100_000_000n, 440_000n], permit);
+  const update = await prepareHireReview(scope, { mode: "settings-only", settings: takeProfit });
+  expect(update).toMatchObject({ canSign: false, simulation: "not-run", checks: [{ text: "Add an active sell permit for this asset." }] });
+  const options = { comfort: "Standard" as const, overrides: { [takeProfit.assets[0]]: { buy: { budgetUsd: "200" } } } };
+  const stacked = await prepareHireReview(scope, { mode: "hire", settings: takeProfit, options });
+  expect(stacked).toMatchObject({ canSign: false, simulation: "not-run" });
+  expect(simulated).toEqual([]);
+
+  const review = await prepareHireReview(scope, { mode: "hire", settings: takeProfit, options, replaceGrantIds: [1n] });
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", settings: takeProfit, plan: { revokedGrantIds: [1n] } });
+  expect(review.permit?.grants.map(({ side }) => side)).toEqual(["buy", "sell"]);
+  const transaction = review.transaction!;
+  const decoded = decodeSettingsTransaction(transaction.data);
+  const encoded = encodeSettingsSuffix(review.settings);
+  expect(decodeFunctionData({ abi: frogVaultAbi, data: decoded.inner[0] })).toEqual({ functionName: "revoke", args: [[1n]] });
+  expect(decoded.inner).toEqual(transaction.inner);
+  expect(decoded.value).toEqual(review.settings);
+  expect(decoded.canonicalJson).toBe(encoded.canonicalJson);
+  expect(decoded.settingsHash).toBe(encoded.settingsHash);
+  expect(transaction.settingsHash).toBe(encoded.settingsHash);
+  expect(transaction.data.endsWith(encoded.dataSuffix.slice(2))).toBe(true);
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: transaction.data }]);
 });
 
 
@@ -179,6 +238,30 @@ const secondaryAsset = {
 const weathervaneScope: HireScope = {
   ...scope, config: { ...scope.config, tokens: [...scope.config.tokens, secondaryAsset] },
 };
+
+it("sizes one exact take-profit sell grant per asset from its signed buy budget", async () => {
+  const settings = { ...takeProfit, assets: [primaryAsset.address.toLowerCase(), secondaryAsset.address] };
+  const { simulated } = mockHireRpc(weathervaneScope, settings, [100_000_000n, 440_000n, 100_000_000n, 11_000_000n]);
+  const review = await prepareHireReview(weathervaneScope, { mode: "hire", settings, options: {
+    comfort: "Standard", overrides: {
+      [primaryAsset.address]: { buy: { budgetUsd: "200" } },
+      [secondaryAsset.address]: { buy: { budgetUsd: "200" } },
+    },
+  } });
+
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", settings });
+  expect(review.permit?.grants.map(({ side, params }) => [side, params.tokenIn.toLowerCase(), params.maxAmountPerTrade, params.totalBudget])).toEqual([
+    ["buy", settings.stable, 100_000_000n, 200_000_000n],
+    ["sell", settings.assets[0], 440_000n, 800_000n],
+    ["buy", settings.stable, 100_000_000n, 200_000_000n],
+    ["sell", settings.assets[1], 11_000_000n, 20_000_000n],
+  ]);
+  const [setAdapter, setTokens, grant] = review.transaction!.inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+  expect([setAdapter.functionName, setTokens.functionName, grant.functionName]).toEqual(["setAdapter", "setTokens", "grant"]);
+  expect(grant.args?.[0]).toEqual(review.permit?.grants.map(({ params }) => params));
+  expect(review.permit?.limits.maxReviewTradeUsd).toBe("220");
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
 
 function weathervaneSettings(secondaryTarget: number): WeathervaneSettings {
   return {
