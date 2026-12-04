@@ -49,6 +49,8 @@ type Options struct {
 	Keys     Keys
 	// Now is the clock for the read rate limit. Chain times always come from block headers.
 	Now func() time.Time
+	// Action options (trade.go, report.go, pair.go).
+	Actions ActionOptions
 }
 
 // Agent runs the tools for one chain and one vault.
@@ -58,6 +60,8 @@ type Agent struct {
 
 	mu    sync.Mutex
 	reads []time.Time
+
+	act actionState
 }
 
 // New returns an agent. The vault and chain are fixed for its lifetime.
@@ -70,6 +74,9 @@ func New(o Options) (*Agent, error) {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if err := o.Actions.check(o.Practice); err != nil {
+		return nil, err
 	}
 	schemas, err := compileSchemas()
 	if err != nil {

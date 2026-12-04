@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -112,7 +113,11 @@ commands:
                               simulate_trade
   activity [--grant ID] [--operator 0x..] [--limit N]
                               activity
-  call TOOL [JSON|-]          any tool with JSON arguments (- reads stdin)
+  call TOOL [JSON|-]          any tool with JSON arguments (- reads stdin), such as
+                              execute_trade, sign_report, submit_report, authorize_reporter,
+                              propose_permission
+  reset-breaker [--chain ID] [--state-dir DIR]
+                              close the execute_trade revert breaker after two reverts
   tools                       print tools/list
   manifest                    print the pinned manifest
   version                     print the version
@@ -124,6 +129,8 @@ flags for every tool command and mcp:
   --live              broadcast for real; turns --practice off
   --testnet-only      refuse non-testnet chains (default on)
   --rpc URL           one of the pinned RPC URLs (default: the first)
+  --state-dir DIR     operator lock, revert breaker, report sequences, nonces
+                      (default $FROGFARM_AGENT_STATE_DIR, else ~/.frogfarm-agent)
   --json              accepted; output is always JSON
 
 keys (environment only): OPERATOR_KEY_FILE, or OPERATOR_KEYSTORE_FILE with OPERATOR_PASSWORD_FILE;
@@ -147,6 +154,8 @@ func run(ctx context.Context, args []string, d deps) int {
 		return printJSON(d, agent.Pinned())
 	case "tools":
 		return printJSON(d, map[string]any{"tools": agent.ToolList()})
+	case "reset-breaker":
+		return resetBreaker(rest, d)
 	case "mcp", "status", "limits", "quote", "simulate", "activity", "call":
 	default:
 		fmt.Fprintf(d.stderr, "frogfarm-agent: unknown command %q\n\n%s", cmd, usage)
@@ -161,6 +170,7 @@ func run(ctx context.Context, args []string, d deps) int {
 	live := fs.Bool("live", false, "broadcast for real")
 	testnetOnly := fs.Bool("testnet-only", true, "refuse non-testnet chains")
 	rpcURL := fs.String("rpc", "", "pinned RPC URL")
+	stateDir := fs.String("state-dir", "", "state directory (default $FROGFARM_AGENT_STATE_DIR or ~/.frogfarm-agent)")
 	fs.Bool("json", true, "output is always JSON")
 	grant := fs.String("grant", "", "grant ID")
 	amountIn := fs.String("amount", "", "raw tokenIn amount")
@@ -229,6 +239,13 @@ func run(ctx context.Context, args []string, d deps) int {
 		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
 		return exitTool
 	}
+	actions := agent.ActionOptions{StateDir: stateDirFor(*stateDir, d.getenv)}
+	if *live {
+		// Only --live gets a sender. In practice mode the agent has nothing to broadcast with.
+		if s, ok := rpc.(agent.TxSender); ok {
+			actions.Sender = s
+		}
+	}
 	ag, err := agent.New(agent.Options{
 		Chain:    chain,
 		Vault:    common.HexToAddress(*vaultHex),
@@ -237,6 +254,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		Indexer:  d.indexer(chain),
 		Keys:     keys,
 		Now:      d.now,
+		Actions:  actions,
 	})
 	if err != nil {
 		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
@@ -375,5 +393,52 @@ func printJSON(d deps, v any) int {
 	if _, err := d.stdout.Write(append(b, '\n')); err != nil {
 		return exitTool
 	}
+	return exitOK
+}
+
+// EnvStateDir names the state directory when --state-dir is not given.
+const EnvStateDir = "FROGFARM_AGENT_STATE_DIR"
+
+// stateDirFor resolves the state directory: the flag, else $FROGFARM_AGENT_STATE_DIR, else ~/.frogfarm-agent. It is
+// created only when a signing tool first needs it.
+func stateDirFor(flagValue string, getenv func(string) string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if v := strings.TrimSpace(getenv(EnvStateDir)); v != "" {
+		return v
+	}
+	if home := strings.TrimSpace(getenv("HOME")); home != "" {
+		return filepath.Join(home, ".frogfarm-agent")
+	}
+	return ""
+}
+
+// resetBreaker closes the revert breaker of the configured operator key. It reads the operator address from the key
+// named by the environment and touches no network.
+func resetBreaker(args []string, d deps) int {
+	fs := flag.NewFlagSet("frogfarm-agent reset-breaker", flag.ContinueOnError)
+	fs.SetOutput(d.stderr)
+	chainID := fs.Uint64("chain", 296, "pinned chain ID")
+	stateDir := fs.String("state-dir", "", "state directory")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return exitUsage
+	}
+	keys, err := agent.LoadKeys(d.getenv)
+	if err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: keys:", err)
+		return exitUsage
+	}
+	op := keys.Operator()
+	dir := stateDirFor(*stateDir, d.getenv)
+	if op == nil || dir == "" {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: reset-breaker needs the operator key and a state directory")
+		return exitUsage
+	}
+	if err := agent.ResetBreaker(dir, *chainID, *op); err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: reset-breaker: cannot write the state directory")
+		return exitTool
+	}
+	fmt.Fprintf(d.stdout, "breaker closed for operator %s on chain %d\n", strings.ToLower(op.Hex()), *chainID)
 	return exitOK
 }
