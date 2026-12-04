@@ -26,9 +26,12 @@
 #   scripts/agent-manifest.sh                          write an UNSIGNED manifest and SHA256SUMS
 #   scripts/agent-manifest.sh --commit <sha> --build   also pin frogfarm-agent at <sha> and the sha256 of a
 #                                                      reproducible build for each platform (needs git and Go)
-#   scripts/agent-manifest.sh --commit <sha> --build --archive --sign
-#                                                      --archive also publishes git archive of backend/ at <sha>
-#                                                      under agents/v1/src/ as a fallback while the repo is private
+#   scripts/agent-manifest.sh --commit <sha> --build --sign   the release command
+#   --archive                                          also publishes the build inputs of frogfarm-agent at <sha>
+#                                                      under agents/v1/src/. While the repository is private this
+#                                                      makes source public, so add it only with the owner's approval,
+#                                                      or by default once the repository is public. A later run
+#                                                      without it never deletes a published archive.
 #   scripts/agent-manifest.sh --check                  fail if manifest.json or SHA256SUMS is out of date
 #
 # Options: --version <skill version> (0.1.0), --app-url (the origin links use; must be one of --app-urls),
@@ -134,6 +137,29 @@ done
 # SKILL.md stays under 300 lines with no allowed-tools and no scripts; SKILL.md and AGENTS.md carry the never-do list
 # of references/never-do.md, which quotes the BYO spec section 4, verbatim and the no-liability notice word for word; prose outside code has no parentheses,
 # no em or en dashes, and no "AI".
+# compare_selftest checks assets/manifest-compare.jq against the manifest it ships with: the same data in the binary's
+# other shape, with mixed-case addresses, must compare equal; a changed feed, adapter, token or origin must not; and a
+# manifest with no deployed chains must fail.
+compare_selftest() { # manifest.json
+	cmpjq=$skill/assets/manifest-compare.jq
+	jq -S -f "$cmpjq" "$1" >"$tmp/cmp-a.json" || die "manifest-compare.jq rejects the manifest"
+	alt='def mix: if type == "string" and test("^0x[0-9a-f]{40}$") then "0x" + (.[2:] | ascii_upcase) else . end;
+		walk(mix) | .chains |= [.[] | .factory |= (if type == "object" then .address else . end)
+		| .tokens |= (if type == "object" then [to_entries[] | .value + {symbol: .key}] else . end)]'
+	jq "$alt" "$1" | jq -S -f "$cmpjq" >"$tmp/cmp-b.json"
+	cmp -s "$tmp/cmp-a.json" "$tmp/cmp-b.json" || die "manifest-compare.jq: the binary shape with mixed-case addresses differs"
+	for t in '.chains["296"].tokens.tUSDC.feed = "0x0000000000000000000000000000000000000001"' \
+		'.chains["296"].adapters[0].address = "0x0000000000000000000000000000000000000002"' \
+		'.chains["296"].tokens.tWBTC.address = "0x0000000000000000000000000000000000000003"' \
+		'.chains["296"].appBaseUrls |= . + ["https://evil.example"]' \
+		'.chains["84532"].appBaseUrl = "https://evil.example"' \
+		'.chains["296"].houseOperators |= . + ["0x0000000000000000000000000000000000000004"]'; do
+		jq "$t" "$1" | jq -S -f "$cmpjq" >"$tmp/cmp-c.json"
+		! cmp -s "$tmp/cmp-a.json" "$tmp/cmp-c.json" || die "manifest-compare.jq misses a change: $t"
+	done
+	if echo '{"chains":{}}' | jq -f "$cmpjq" >/dev/null 2>&1; then die "manifest-compare.jq accepts a manifest with no chains"; fi
+}
+
 lint() {
 	n=$(wc -l <"$skill/SKILL.md")
 	[ "$n" -lt 300 ] || die "SKILL.md has $n lines; the limit is 299"
@@ -219,30 +245,78 @@ if [ "$check" = 0 ] && [ -n "$commit" ]; then
 fi
 
 # --- Source archive ------------------------------------------------------------------------------------------------
-# A fallback for agents that cannot clone the private repository: git archive of backend/ at the pinned commit,
-# deterministic for a given commit, served from the same site. The skill checks its sha256 before building.
+# A fallback for agents that cannot clone the private repository. Publishing source needs the owner's approval while
+# the repository is private, so it happens only with --archive. The archive holds the build inputs of
+# ./cmd/frogfarm-agent and nothing else: backend/go.mod, backend/go.sum, and the Go, assembly and embedded files of
+# every package in this module that `go list -deps` names for the four release platforms. It is `git archive` of those
+# paths at the pinned commit, and the manifest lists them. A run without --archive never deletes a published archive;
+# it keeps the manifest entry when the archive is for the same commit.
+
+# build_inputs <commit> writes the sorted repository paths of the build inputs to $tmp/inputs.
+build_inputs() {
+	rm -rf "$tmp/in"
+	mkdir "$tmp/in"
+	git -C "$root" archive "$1" backend | tar -x -C "$tmp/in"
+	moddir=$(cd "$tmp/in/backend" && GOTOOLCHAIN="$toolchain" go list -m -f '{{.Dir}}')
+	: >"$tmp/inputs.raw"
+	for p in $platforms; do
+		(cd "$tmp/in/backend" && GOOS=${p%/*} GOARCH=${p#*/} CGO_ENABLED=0 GOTOOLCHAIN="$toolchain" go list -deps \
+			-f '{{if and .Module .Module.Main}}{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}
+{{end}}{{range .SFiles}}{{$d}}/{{.}}
+{{end}}{{range .HFiles}}{{$d}}/{{.}}
+{{end}}{{range .EmbedFiles}}{{$d}}/{{.}}
+{{end}}{{end}}' ./cmd/frogfarm-agent) >>"$tmp/inputs.raw" || die "go list failed for $p"
+	done
+	{
+		echo backend/go.mod
+		echo backend/go.sum
+		sed -n "s|^$moddir/|backend/|p" "$tmp/inputs.raw"
+	} | LC_ALL=C sort -u >"$tmp/inputs"
+	[ "$(grep -c . "$tmp/inputs")" -gt 2 ] || die "go list found no build inputs"
+	while IFS= read -r input; do
+		git -C "$root" cat-file -e "$1:$input" 2>/dev/null || die "build input $input is not tracked at $1"
+	done <"$tmp/inputs"
+}
+
+# tree_sums <dir> prints "sha256  path" for every file under dir, sorted, so archives compare by content.
+tree_sums() { (cd "$1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r file; do sha256 "$file"; done); }
+
 archive_url=
 archive_sha=
+echo '[]' >"$tmp/archive-files.json"
+prev_commit=$(jq -r '.binary.source.commit // empty' "$out/manifest.json" 2>/dev/null || true)
+prev_url=$(jq -r '.binary.source.archive.url // empty' "$out/manifest.json" 2>/dev/null || true)
 if [ "$check" = 1 ]; then
-	archive_url=$(jq -r '.binary.source.archive.url // empty' "$out/manifest.json")
-	archive_sha=$(jq -r '.binary.source.archive.sha256 // empty' "$out/manifest.json")
+	archive_url=$prev_url
 	if [ -n "$archive_url" ]; then
-		f=$root/apps/web/public$archive_url
-		[ -f "$f" ] || die "--check: $f is missing"
-		[ "$(sha256 "$f" | cut -d' ' -f1)" = "$archive_sha" ] || die "--check: $f does not match archive.sha256"
-		git -C "$root" archive --format=tar.gz "$commit" backend | cmp -s - "$f" ||
-			die "--check: $f is not git archive of backend/ at $commit"
+		archive_sha=$(jq -r '.binary.source.archive.sha256' "$out/manifest.json")
+		jq '.binary.source.archive.files' "$out/manifest.json" >"$tmp/archive-files.json"
+		pubfile=$root/apps/web/public$archive_url
+		[ -f "$pubfile" ] || die "--check: $pubfile is missing"
+		[ "$(sha256 "$pubfile" | cut -d' ' -f1)" = "$archive_sha" ] || die "--check: $pubfile does not match archive.sha256"
+		build_inputs "$commit"
+		jq -r '.[]' "$tmp/archive-files.json" | cmp -s - "$tmp/inputs" ||
+			die "--check: archive.files differs from the build inputs at $commit"
+		mkdir "$tmp/pub" "$tmp/ref"
+		tar -xzf "$pubfile" -C "$tmp/pub"
+		git -C "$root" archive --format=tar "$commit" -- $(cat "$tmp/inputs") | tar -x -C "$tmp/ref"
+		[ "$(tree_sums "$tmp/pub")" = "$(tree_sums "$tmp/ref")" ] ||
+			die "--check: $pubfile does not hold exactly the build inputs at $commit"
 	fi
 elif [ "$archive" = 1 ]; then
 	[ -n "$commit" ] || die "--archive needs --commit"
-	rm -rf "$out/src"
+	build_inputs "$commit"
 	mkdir -p "$out/src"
 	archive_url=/agents/v1/src/frogfarm-agent-src-$commit.tar.gz
-	git -C "$root" archive --format=tar.gz "$commit" backend >"$root/apps/web/public$archive_url"
+	git -C "$root" archive --format=tar.gz "$commit" -- $(cat "$tmp/inputs") >"$root/apps/web/public$archive_url"
 	archive_sha=$(sha256 "$root/apps/web/public$archive_url" | cut -d' ' -f1)
-	echo "agent-manifest: source archive $archive_url sha256 $archive_sha" >&2
-else
-	rm -rf "$out/src"
+	jq -R . "$tmp/inputs" | jq -s . >"$tmp/archive-files.json"
+	echo "agent-manifest: source archive $archive_url, $(grep -c . "$tmp/inputs") files, sha256 $archive_sha" >&2
+elif [ -n "$commit" ] && [ "$commit" = "$prev_commit" ] && [ -n "$prev_url" ] && [ -f "$root/apps/web/public$prev_url" ]; then
+	archive_url=$prev_url
+	archive_sha=$(jq -r '.binary.source.archive.sha256' "$out/manifest.json")
+	jq '.binary.source.archive.files' "$out/manifest.json" >"$tmp/archive-files.json"
+	echo "agent-manifest: keeping the published archive for $commit" >&2
 fi
 
 # --- Deploy records ---------------------------------------------------------------------------------------------
@@ -270,7 +344,7 @@ jq -n --sort-keys \
 	--argjson apps "$(printf '%s\n' $app_urls | jq -R . | jq -s .)" \
 	--arg repository "$repository" --arg app "$app_url" --arg readApi "$read_api" --arg ingest "$ingest" \
 	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" \
-	--arg archiveUrl "$archive_url" --arg archiveSha "$archive_sha" '
+	--arg archiveUrl "$archive_url" --arg archiveSha "$archive_sha" --slurpfile archiveFiles "$tmp/archive-files.json" '
 def lc: ascii_downcase;
 def fail($m): error("agent-manifest: " + $m);
 # The creation transaction of $addr named $name in records $recs, or null.
@@ -316,7 +390,9 @@ $chains[0].chains as $c
       moduleDir: "backend",
       package: "./cmd/frogfarm-agent",
       goToolchain: $toolchain,
-      archive: (if $archiveUrl == "" then null else {url: $archiveUrl, sha256: $archiveSha, contents: "git archive --format=tar.gz of backend/ at commit"} end),
+      archive: (if $archiveUrl == "" then null else {url: $archiveUrl, sha256: $archiveSha,
+        contents: "git archive --format=tar.gz, at commit, of the build inputs of ./cmd/frogfarm-agent: backend/go.mod, backend/go.sum, and the Go, assembly and embedded files of every package in this module that go list -deps names for darwin and linux on amd64 and arm64",
+        files: $archiveFiles[0]} end),
       build: $build
     },
     sha256: $sha[0]
@@ -353,6 +429,8 @@ $chains[0].chains as $c
     "295": {chainId: 295, name: $c["295"].name, key: $c["295"].key, status: "not-deployed", testnet: false, factory: null}
   }
 }' >"$tmp/manifest.json"
+
+compare_selftest "$tmp/manifest.json"
 
 # --- Check mode -----------------------------------------------------------------------------------------------------
 if [ "$check" = 1 ]; then
