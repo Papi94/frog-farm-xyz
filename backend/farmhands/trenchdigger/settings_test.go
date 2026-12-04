@@ -99,3 +99,14 @@ func TestSettingsRounding(t *testing.T) {
 		t.Fatal("repeated member accepted")
 	}
 }
+
+func TestNewsGateDefaultsOn(t *testing.T) {
+	b, _ := os.ReadFile("testdata/valid/hedera-btc-defaults.json")
+	if s, err := DecodeSettings(b); err != nil || !s.NewsGate {
+		t.Fatalf("absent newsGate: %+v %v", s, err)
+	}
+	b, _ = os.ReadFile("testdata/valid/news-gate-off.json")
+	if s, err := DecodeSettings(b); err != nil || s.NewsGate {
+		t.Fatalf("newsGate off: %+v %v", s, err)
+	}
+}

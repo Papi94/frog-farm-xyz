@@ -162,7 +162,7 @@ func TestTrenchDiggerThroughTheRunner(t *testing.T) {
 	settings := `{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0","chainId":8453,
 "stable":"` + strings.ToLower(usdc.Hex()) + `","assets":["` + strings.ToLower(nvdac.Hex()) + `"],
 "triggers":[{"kind":"drop24hPct","pct":5}],"buySize":"10","cooldownHours":12,"maxBuysPerDay":2,
-"priceSource":"coinbase","maxSourceGapPct":2}`
+"priceSource":"coinbase","maxSourceGapPct":2,"newsGate":"off"}`
 	withSDK(t, h, trenchdigger.Spec(), settings,
 		stubSource{sdk.SignalKey(sdk.RoleCoinbaseTicker, "NVDA-USD"), func() (time.Time, any) { return clock, sdk.Price{PriceE8: price} }},
 		stubSource{sdk.SignalKey(sdk.RoleChainlinkRound, "NVDA-USD"), func() (time.Time, any) { return clock, sdk.Round{AnswerE8: price, UpdatedAt: clock} }},

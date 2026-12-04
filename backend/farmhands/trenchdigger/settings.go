@@ -51,6 +51,8 @@ type Settings struct {
 	MaxBuysPerDay   int    `json:"maxBuysPerDay"`
 	PriceSource     string `json:"priceSource"`
 	MaxSourceGapBps int64  `json:"maxSourceGapBps"`
+	// NewsGate is true unless the document sets newsGate to off.
+	NewsGate bool `json:"newsGate"`
 }
 
 type wire struct {
@@ -67,6 +69,7 @@ type wire struct {
 	MaxBuysPerDay       json.RawMessage   `json:"maxBuysPerDay"`
 	PriceSource         *string           `json:"priceSource"`
 	MaxSourceGapPct     json.RawMessage   `json:"maxSourceGapPct"`
+	NewsGate            *string           `json:"newsGate"`
 }
 
 var (
@@ -176,6 +179,16 @@ func DecodeSettings(raw []byte) (Settings, error) {
 	// A gap limit rounds down, and the Farmhand holds on a gap at or above it, so it never tolerates more than written.
 	if s.MaxSourceGapBps, err = ratio(gap, 100, false); err != nil {
 		return Settings{}, fmt.Errorf("maxSourceGapPct: %w", err)
+	}
+	s.NewsGate = true
+	if w.NewsGate != nil {
+		switch *w.NewsGate {
+		case "on":
+		case "off":
+			s.NewsGate = false
+		default:
+			return Settings{}, errors.New("newsGate must be on or off")
+		}
 	}
 	return s, nil
 }
