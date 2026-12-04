@@ -29,7 +29,6 @@ Exceptions are narrow and commented in that file: one `trustPolicyExclude` for a
 ```sh
 cd apps/web
 pnpm install --frozen-lockfile
-cp .env.example .env.local   # fill in deployed addresses
 pnpm dev                     # http://localhost:3000
 pnpm lint                    # ESLint, zero warnings allowed
 pnpm test                    # Vitest unit tests
@@ -37,7 +36,7 @@ pnpm build                   # production build
 pnpm typecheck               # tsc --noEmit
 ```
 
-To show the app without a wallet, build or run it with `NEXT_PUBLIC_DEMO_MODE=true` (see [Demo mode](#demo-mode)).
+The landing page is public. Connect an injected wallet to discover the farms it owns. Base Sepolia opens by default, with Hedera testnet available from the network picker.
 
 ## Screens
 
@@ -45,38 +44,37 @@ To show the app without a wallet, build or run it with `NEXT_PUBLIC_DEMO_MODE=tr
 | --- | --- |
 | `/` | Landing: hero, ownership strip, crew, how it works, farm preview, chains |
 | `/connect` | Owner wallet, network choice, first-field state |
-| `/deploy` | `factory.createVault(owner)`, and adding an existing vault by address after a factory check |
+| `/deploy` | Review and simulate the exact `factory.createVault(owner)` call, or add an existing vault by address after a factory check |
 | `/farm` | Farm map: field cards over the farm art (Map/List), totals, noticeboard, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
-| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip on Base, Hash on the Hedera testnet demo) and the schema-driven working instructions |
+| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip for Base mainnet, Hopper for the testnets) and the schema-driven working instructions |
 | `/permissions` | Parameters → Permissions → Review & sign: adapter, token whitelist, grants with rate limits, exact preview, one `multicall` |
 | `/revoke` | Revoke selected grants, or any older grant by id |
-| `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera demo adapter, KyberSwap pending review |
+| `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera testnet inventory adapter, KyberSwap pending review |
 | `/activity` | Vault events with filters, search and an event inspector |
 | `/withdraw` | `withdraw`, and under Advanced the `ownerExecute` panel |
-| `/settings`, `/states` | Display preferences and chain configuration; loading, empty, error, rate-limit and transaction states |
-| `/style`, `/components`, `/index` | Style tile, component workshop and screen index, only with `NEXT_PUBLIC_SHOW_DESIGN_ROUTES=true` (otherwise 404) |
+| `/settings` | Display preferences and chain configuration |
 
 The header has the screen search (Cmd/Ctrl+K), a network picker, and the wallet button. Vault screens take the vault from `?vault=` and default to the owner's first field.
 
 ## Configuration
 
-Chain settings live in one typed module, [`src/config/chains.ts`](src/config/chains.ts):
+Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testnet factories, adapters, and operator come from [`src/config/deployments.json`](src/config/deployments.json). Run `node scripts/sync-deployments.mjs` from `apps/web` to refresh the checked-in config from the published deployment records. Tests check the config against those records.
 
-| Chain | Id | Pre-configured |
+| Chain | ID | Availability |
 | --- | --- | --- |
-| Base | 8453 | USDC, NVDAc, AAPLc, TSLAc, GOOGLc (B20, 8 decimals); Chainlink USDC/USD, Coinbase NVDA and GOOGL feeds; sequencer uptime feed; Uniswap v3 SwapRouter02, QuoterV2 and the NVDAc/USDC 0.3% pool; v4 PoolManager, StateView, Quoter, and two exact PoolKeys (NVDAc/USDC behind the DynamicFee hook, hookless GOOGLc/USDC) |
-| Hedera testnet | 296 | Chainlink BTC/USD, ETH/USD and USDC/USD testnet feeds; tUSDC and tWBTC demo tokens and the OracleSwapAdapter from environment variables; no sequencer feed |
+| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter. USDC/WETH Chainlink feeds are configured. WETH buy quotes checked fell below the Standard oracle floor across the quoted fee tiers. On the default route, a small WETH sell passed but a 1 WETH sell fell below the floor. |
+| Hedera testnet | 296 | Live factory, test tUSDC and tWBTC, Chainlink USDC/USD and BTC/USD feeds, and the OracleSwapAdapter. |
+| Base mainnet | 8453 | Awaiting deployment. Tokenized stocks are listed here only. |
+| Hedera mainnet | 295 | Awaiting deployment. |
 
-AAPLc and TSLAc have no feed in config. The wizard requires the owner to enter a verified feed before whitelisting them with the oracle check on.
+The same public testnet operator is configured on both testnets. The Farmhand service is currently offline. [`.env.example`](.env.example) lists optional overrides. Supply a factory's deployment block when overriding its address. Every `NEXT_PUBLIC_*` value ships in the browser bundle.
 
-Deployment addresses come from `NEXT_PUBLIC_*` variables (see [`.env.example`](.env.example)): factories and their deploy blocks, the v3 and v4 adapters, the Hedera demo adapter and tokens, optional RPC URLs, and the default chain. Empty values mean "not deployed" and the UI says so. Malformed values are ignored and reported in a banner. Every `NEXT_PUBLIC_*` value ships in the browser bundle, so never put secrets there.
-
-Vault discovery reads `VaultCreated(owner, vault)` events from the factory in bounded `eth_getLogs` chunks (`logChunkBlocks`), starting at the deploy block but never scanning more than `maxScanBlocks` per refresh.
+Discovery scans the factory's `VaultCreated` events and checks current ownership on-chain, including transferred vaults. If factory history exceeds the configured window, the app scans the newest blocks and marks discovery as partial. Set `factoryScanLimits` in `src/config/chains.ts` per chain to tune the origin and discovery chunk counts and the separate RPC request cap. A provider range error splits the request into smaller ranges, within that cap.
 
 ### Vault origin
 
-Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning from the factory's deploy block (at most 400 log requests). An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
+Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning the newest blocks within the configured origin window. An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
 
 ## Contract ABIs
 
@@ -91,28 +89,29 @@ The generated files are committed so the app builds without a Solidity toolchain
 
 ## What the app does
 
-- **Farm map.** Each vault is a field card with its Chainlink USD estimate (or token balances), status, Farmhand, and, for every active grant, the executions remaining and the window reset time from `executionsRemaining(grantId)`. The map art has four field slots; with more fields, or without a wallet, the list view is used.
-- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. The backend decision audit comes later, behind a flag.
+- **Farm map.** Select a plot with a pointer or keyboard. The selected-field pane shows its Chainlink USD estimate (or token balances), Farmhand, spend caps, budgets, remaining executions and UTC resets. A field shows the rate-limit scene when every enabled active grant has exhausted its current window. Larger farms show the four most relevant plots with active fields first. Open **+N more fields** or **List** to see every vault.
+- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity includes inbound ERC-20 transfers for configured tokens and tokens whitelisted in the bounded history. Native currency deposits emit no log and are omitted. Vault events include `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. Signed reports appear in a separate ledger when an indexer is configured.
 - **Permissions.** One owner transaction, `vault.multicall([setAdapter, setTokens, grant])`:
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.
   2. Token whitelist: per token, Chainlink USD feed (pre-filled), max spread (default 100 bps, cap 2,500), and max feed age (default 25 h). Disabling the oracle check sits under **Advanced** and needs an explicit confirmation.
   3. Grants: a buy and a sell field permit with operator, per-trade cap, budget, expiry, route, and a rate limit: **Max executions** (default 4) per window (1 h, 6 h default, 24 h, or a custom number of hours). Limits faster than 4 per 6 hours are flagged.
-  4. Review: an exact preview of every call and field, including `maxExecutionsPerWindow`, `windowSeconds` and the `GrantRateLimitSet(grantId, max, window)` event each grant emits, raw route hashes with their decoded routes, per-call and full raw calldata, and the oracle floor for one max-size trade per grant from an `eth_call` of `multicall([...setup, priceFloor(...)])`. The preview also flags a grant that repeats an active one. Editing the form or rebuilding clears the acknowledgement, and a submitted batch needs a fresh preview.
+  4. Review: an exact preview of every call and field, including `maxExecutionsPerWindow`, `windowSeconds` and the `GrantRateLimitSet(grantId, max, window)` event each grant emits, raw route hashes with their decoded routes, per-call and full raw calldata, and the oracle floor for one max-size trade per grant from an `eth_call` of `multicall([...setup, priceFloor(...)])`. The preview also flags a grant that repeats an active one. On Base Sepolia, it compares the configured QuoterV2 result for the exact route and per-trade cap against the vault floor at the same block. If the sell cap fails the comparison, it checks a small sell separately. Editing the form or rebuilding clears the acknowledgement, and a submitted batch needs a fresh preview.
 - **Revoke.** Select loaded grants, or look up any grant by id (including grants older than the newest 50) and add it, then review `revoke(ids)` in a receipt with simulation.
+- **Deposit.** From Balances, review an ERC-20 `transfer(vault, amount)` or a native-value deposit. The app checks the vault's current owner and token whitelist, then simulates the exact wallet request. Native currency can be recovered through Advanced owner call.
 - **Withdraw and owner calls.** `withdraw` reviewed in a receipt and simulated before signing. Under **Advanced**, the `ownerExecute` panel with warnings, decoding of common ERC-20 selectors, risk flags, raw calldata and a required `eth_call` simulation.
 - **Revert decoding.** Simulation errors are decoded against FrogVault (including PriceFloor and OpenZeppelin errors) and every adapter, naming the contracts that declare the error. `RateLimited(windowResetsAt)` reads "rate limit reached; the window resets at …".
 
 Model output, API responses, and operator requests never reach this app's signing paths. Every transaction the owner signs is built locally from form input and shown in full first.
 
-## Demo mode
+## Signed reports
 
-`NEXT_PUBLIC_DEMO_MODE=true` replaces every chain read with the staged prototype's sample farm ([`src/demo/fixture.ts`](src/demo/fixture.ts)): Clover Field, Oat Meadow, Reed Patch and South Acre, with USDC and NVDAc balances, buy and sell grants in active, revoked and expired states, an open rate-limit window, and on-chain style events. All identities are fake `0xde30…` addresses. The header shows a **DEMO DATA** tag, every screen shows a demo banner, no wallet connects, and nothing is signed or simulated. Previews can still be built locally.
+Set the public read API base per chain with `NEXT_PUBLIC_INDEXER_URL_8453` (Base), `NEXT_PUBLIC_INDEXER_URL_84532` (Base Sepolia), `NEXT_PUBLIC_INDEXER_URL_295` (Hedera), or `NEXT_PUBLIC_INDEXER_URL_296` (Hedera testnet). Allow the app origin in each indexer's CORS configuration. A chain without a URL shows **Reports not connected** alongside chain events. Migrate the former `NEXT_PUBLIC_INDEXER_URL` to the variable for its chain.
 
-## Feature flags
+The browser checks the chain in `/v1/status` before asking the indexer for a vault's signed reports. Report pages use `offset` and `nextOffset`. The indexer's owner-vault pages use `cursor` and `nextCursor`. The app discovers owned vaults from chain logs.
 
-- `NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS` (default `false`) is reserved for agent-proposed owner transactions ([design.md](../../design.md#agent-proposed-transactions-feature-flagged)). The slot in [`src/components/AgentProposals.tsx`](src/components/AgentProposals.tsx) renders nothing even when the flag is on.
-- `NEXT_PUBLIC_DEMO_MODE` (default `false`), above.
-- `NEXT_PUBLIC_SHOW_DESIGN_ROUTES` (default `false`) exposes `/style`, `/components` and `/index`.
+The browser checks reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. Execution notes appear beside matching on-chain events, which supply the executed amounts.
+
+`NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS` (default `false`) is reserved for agent-proposed owner transactions. [`src/components/AgentProposals.tsx`](src/components/AgentProposals.tsx) renders nothing even when the flag is on.
 
 ## Design system, artwork and font
 
@@ -143,3 +142,31 @@ An opt-in integration test runs the same chain code against real contracts on a 
 anvil --port 8546 &
 FROGFARM_ANVIL_RPC_URL=http://127.0.0.1:8546 pnpm test anvil
 ```
+
+### Read-only browser smoke
+
+Start the app and run the standalone smoke with Python Playwright, Chromium and Foundry's `cast`. The injected wallet uses the published testnet owner address and refuses every signing or sending method. The test compares public RPC data against the browser and writes screenshots and chain evidence under `/tmp/ff-ui-refine/live-testnet`.
+
+```sh
+pnpm build
+pnpm start -H 127.0.0.1 -p 3436
+CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
+```
+
+### Signed report rendering
+
+This test needs no network. It builds a test-only page that mounts the real `ActivityList`. A local stub indexer serves records made from `schemas/reports/vectors.json`. The test covers verified, stale and failed reports, a revoked reporter, paging, the proof dialog and its JSON copy, and a Farmhand with no reporter. Screenshots go to `/tmp/ff-ui-refine/farmhand-reports`.
+
+```sh
+python3 -I accessibility/farmhand-reports.py
+```
+
+### Signed acceptance for the testnet owner
+
+Run this with your own testnet wallet on **Hedera testnet**. Existing grant #1 in the published farm has already been revoked.
+
+1. Connect the owner wallet, confirm the selected chain and open an owned farm. To test creation, create a fresh farm and check its `VaultCreated` receipt and owner in the explorer.
+2. For a fresh farm, open permissions and review a new oracle-protected permit using the testnet operator. Compare the adapter, token configs, grant limits, and exact calldata with the expected values before acknowledging and signing. Check the successful receipt and new permit. Open Balances and use **Deposit** to review and transfer a small amount of a whitelisted **test** ERC-20 token from the owner wallet. Check the receipt and resulting balance.
+3. With an active new permit, use **Change limits** and confirm the old permit was revoked and the replacement was created by one transaction. Then revoke the replacement permit and check the revocation in Activity.
+4. Review and send a small test-token withdrawal to your testnet wallet. Check the confirmed receipt and both balances. If exercising **Advanced owner call**, use a zero-value read call such as `balanceOf(vault)` on the test token. Review the exact calldata and require a successful simulation before signing.
+5. If testing a trade through the operator, use a small size and verify the current oracle floor and adapter inventory first. Compare the `Executed` event and token balances. Base Sepolia WETH buys were below the oracle floor during the route check, so use Hedera for the trade acceptance.

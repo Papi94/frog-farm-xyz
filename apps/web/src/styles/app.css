@@ -18,8 +18,8 @@
 
 .break { overflow-wrap: anywhere; word-break: break-word; }
 .brand { font-weight: 700; }
-.app-main > .notice { margin-bottom: 18px; }
-.app-main > .notice + .notice { margin-top: -8px; }
+.app-main > .notice, .farm-page > .notice { margin-bottom: 18px; }
+.app-main > .notice + .notice, .farm-page > .notice + .notice { margin-top: -8px; }
 
 /* Addresses: shortened text, full value in the title, and a copy button. */
 .ff-address { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; vertical-align: middle; }
@@ -58,13 +58,6 @@
 
 /* Rate-limit meter and field-card executions. */
 .ff-exec { margin-top: 14px; }
-.ff-exec .pf-budget-track span { background: var(--green); }
-.ff-field-exec { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid #d6d8c7; display: grid; gap: 6px; }
-.ff-field-exec li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; margin: 0; font-size: .8rem; }
-.ff-field-exec li .mono { font-size: .74rem; color: #45513e; overflow-wrap: anywhere; }
-.ff-field-exec li strong { font-size: .82rem; text-align: right; }
-.ff-field-exec li > span:last-child { grid-column: 1 / -1; color: #63705c; font-size: .74rem; }
-.ws-board-list .ff-field-exec { grid-column: 1 / -1; }
 
 /* Vault details. */
 .ff-adapter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid #e2e5d8; }
@@ -111,8 +104,6 @@
   .ff-preview .kv > div { grid-template-columns: 1fr; gap: 4px; }
   .ff-preview-call { padding: 14px 12px; }
   .ff-chain-picker select { font-size: .74rem; padding-left: 4px; }
-  .ff-field-exec li { grid-template-columns: 1fr; }
-  .ff-field-exec li strong { text-align: left; }
 }
 
 /* Owner layout feedback (2026-12-04): landing page and shell, checked at 1440×900 and 1512×982. */
@@ -132,24 +123,12 @@
 .public-nav > .btn { min-height: 48px; padding: 11px 22px; border-radius: 999px; font-size: 1rem; border-color: var(--ink); }
 .public-nav > .ff-demo-tag { margin: 0 4px; }
 
-/* Hero: the illustration at its full 3:2 frame spans the hero; the copy column is sized to its text. */
-.landing-hero { grid-template-columns: minmax(400px, .72fr) 1.28fr; gap: 40px; padding: 28px 48px 32px; }
-.hero-copy h1 { margin-bottom: 22px; }
-.hero-copy .eyebrow { margin-bottom: 16px; }
-.hero-copy .actions { margin-top: 22px; }
-.hero-footnote { margin-top: 18px; }
-/* height: auto lets aspect-ratio win over the width/height attributes, which otherwise stretch the art to 1024px. */
-.hero-art > img { height: auto; aspect-ratio: 1.5; object-position: 50% 50%; border-radius: 60px 7px 7px 7px; }
 
-/* Below the fold: tighter sections so the crew, how-it-works and chain strip are reached without heavy scrolling. */
-.ownership-strip { padding: 20px 48px; }
+/* Supporting sections below the home banner. */
 .landing-section { padding: 40px 48px; }
 .section-heading { margin-bottom: 22px; }
 .section-heading h2 { font-size: 2.2rem; }
-.crew-art { height: 190px; }
-.crew-copy { padding: 18px 22px; }
 .how-grid { margin-top: 24px; }
-.landing-cta { padding: 48px 48px 52px; }
 
 /* Overall scale: one step up from the prototype on desktop widths. */
 @media (min-width: 1200px) {
@@ -158,30 +137,20 @@
   .public-header .brand-mark { width: 60px; height: 60px; }
   .app-topbar .brand { font-size: 1.8rem; }
   .app-topbar .brand-mark { width: 52px; height: 52px; }
-  .hero-copy h1 { font-size: clamp(4.2rem, 6vw, 5.9rem); }
-  .hero-subhead { font-size: 1.16rem; max-width: 380px; }
-  .hero-copy > p:not(.eyebrow):not(.hero-subhead) { font-size: 1.02rem; max-width: 380px; }
-  .hero-copy .btn { font-size: 1.06rem; min-height: 56px; }
   .btn { font-size: 1rem; }
   .sidebar-link { font-size: .95rem; }
 }
 
 @media (max-width: 1100px) {
-  .landing-hero { grid-template-columns: minmax(330px, .8fr) 1.2fr; gap: 26px; padding: 24px 32px 28px; }
-  .ownership-strip { padding: 20px 32px; }
   .landing-section { padding: 36px 32px; }
 }
 
 @media (max-width: 900px) {
-  .landing-hero { grid-template-columns: 1fr; }
   .public-nav > a:not(.btn) { display: none; }
   .public-nav > .btn { min-height: 42px; padding: 9px 16px; font-size: .86rem; }
 }
 
 @media (max-width: 620px) {
-  .landing-hero { padding: 26px 20px 28px; gap: 24px; }
-  .hero-art > img { aspect-ratio: 1.5; border-radius: 36px 6px 6px 6px; }
   .landing-section { padding: 32px 20px; }
-  .ownership-strip { padding: 20px 24px; }
   .public-nav > .btn { font-size: .78rem; padding: 8px 12px; min-height: 40px; }
 }

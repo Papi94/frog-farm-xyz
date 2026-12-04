@@ -1,36 +1,39 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useId, useRef, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
+import { art, farmhands } from "@/art/manifest";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { PreviewView } from "@/components/PreviewView";
+import { PermitSideEditor } from "@/components/PermitSideEditor";
+import { SpotArt } from "@/components/SpotArt";
+import { PermitStamp } from "@/components/PermitStamp";
 import {
   AddressText,
-  Authority,
-  FieldPlaque,
+  FieldError,
+  fieldErrorProps,
   Notice,
-  PageHeading,
+  PoliteStatus,
   Receipt,
-  Status,
-  Stepper,
-  TokenPair,
   TxStatus,
-  durationLabel,
 } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
-import { DEMO_OPERATOR } from "@/demo/fixture";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { useTx } from "@/lib/hooks";
+import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, type PermitPreset } from "@/lib/permit";
 import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
+import { tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import { checkSetupRouteAvailability, routeAvailabilityText, type RouteAvailability } from "@/lib/routeAvailability";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { wasSubmitted } from "@/lib/tx";
 import { buildFloorSimulation, buildSetupCalls, decodeFloorSimulation, encodeMulticall, type FloorResult, type VaultCall } from "@/lib/vaultCalls";
@@ -38,11 +41,9 @@ import {
   buildWizardSetup,
   initialWizardForm,
   routesByHash,
-  WINDOW_PRESETS,
-  windowSecondsOf,
+  wizardExpiry,
   type WizardBuild,
   type WizardForm,
-  type WizardSide,
   type WizardTokenRow,
 } from "@/lib/wizard";
 
@@ -51,6 +52,7 @@ interface Review {
   build: WizardBuild;
   calls?: VaultCall[];
   preview?: SetupPreview;
+  routeChecks?: RouteAvailability[];
   simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
 }
 
@@ -62,43 +64,48 @@ const ENCODING_LABEL: Record<RouteEncoding, string> = {
 
 export function PermissionsScreen() {
   const scope = useVaultScope();
+  const customOperator = useSearchParams().get("operator") === "custom";
   return (
     <>
-      <PageHeading
-        eyebrow="Set the fences"
-        title="Every permission. In plain sight."
-        description="Enable the adapter, whitelist tokens with their oracle bounds, and grant exact limits, all in one owner transaction. Review every call before you sign."
-        actions={
-          scope.vault && (
-            <Link className="btn btn-secondary" href={vaultHref("/revoke", scope.vault)}>
-              Revoke existing grants
-            </Link>
-          )
-        }
-      />
-      <VaultGate scope={scope}>{(state) => <Wizard scope={scope} state={state} />}</VaultGate>
+      <header className="permit-page-heading">
+        <div>
+          <h1>Set Farmhand permissions</h1>
+          {scope.vault && <p>{scope.name} <span aria-hidden="true">·</span> {scope.config.name}</p>}
+        </div>
+        {scope.vault && (
+          <Link className="btn btn-secondary btn-small" href={vaultHref("/revoke", scope.vault)}>Revoke existing grants</Link>
+        )}
+      </header>
+      <VaultGate scope={scope}>
+        {(state) => <Wizard key={`${scope.config.id}:${state.address}:${customOperator}`} scope={scope} state={state} customOperator={customOperator} />}
+      </VaultGate>
     </>
   );
 }
 
-function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
+function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: VaultState; customOperator: boolean }) {
   const { config } = scope;
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
+  const farmhand = farmhands[config.farmhand];
+  const operatorAddress = config.farmhandOperator;
+  const knownOperator = operatorAddress?.toLowerCase() === scope.account?.toLowerCase() || operatorAddress?.toLowerCase() === state.address.toLowerCase()
+    ? undefined : operatorAddress;
+  const [operatorMode, setOperatorMode] = useState<"known" | "custom">(customOperator || !knownOperator ? "custom" : "known");
   const [form, setForm] = useState<WizardForm>(() => {
     const initial = initialWizardForm(config);
-    if (scope.demo) {
-      // Demo data: prefill the demo adapter and operator so the exact preview can be built without a chain.
-      const adapter = knownAdapters(config)[0];
-      if (adapter && !initial.adapter) {
-        initial.adapter = adapter.address;
-        initial.grant.routeEncoding = adapter.routeEncoding;
-      }
-      initial.grant.operator = DEMO_OPERATOR;
-    }
+    applyPermitPreset(initial, "Standard");
+    if (!customOperator && knownOperator) initial.grant.operator = knownOperator;
     return initial;
   });
+  const [preset, setPreset] = useState<PermitPreset | "Custom">("Standard");
+  const reviewPanel = useRef<HTMLElement>(null);
+  const transactionStatus = useRef<HTMLDivElement>(null);
+  const fieldId = useId();
+  const adjust = useRef<HTMLDetailsElement>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const exactReceipt = useRef<HTMLDetailsElement>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
@@ -106,10 +113,44 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
 
   const formKey = JSON.stringify(form);
   const current = review?.formKey === formKey ? review : null;
+  const errors = current?.build.errors ?? [];
+  const operatorError = errors.find((error) => error.startsWith("Grant: enter the Farmhand operator") || error.startsWith("Grant: the operator cannot"));
+  const stableError = errors.find((error) => error.startsWith("Grant: choose a stable token"));
+  const assetError = errors.find((error) => error.startsWith("Grant: choose a stock token"));
+  const expiryError = errors.find((error) => error.startsWith("Grant: expiry"));
+  const adapterError = errors.find((error) => error.startsWith("Adapter:") || error.startsWith("setAdapter:"));
   const included = form.tokens.filter((t) => t.include);
-  const symbolFor = (a: string) => included.find((t) => t.address.toLowerCase() === a.toLowerCase())?.symbol;
+  const findIncluded = (address: string) => included.find((row) => row.address.toLowerCase() === address.toLowerCase());
+  const stable = findIncluded(form.grant.stableToken);
+  const asset = findIncluded(form.grant.stockToken);
+  const activePair = [stable, stable === asset ? undefined : asset].filter((row): row is WizardTokenRow => row !== undefined);
+  const name = operatorMode === "custom" ? "Your operator" : farmhand.name;
+  const draftExpiry = wizardExpiry(form.grant.expiryDays, state.nowSeconds);
+  const reviewed = current?.preview ? current.build.input : undefined;
+  const protectionFor = (address: string) => reviewed?.tokens.find((row) => row.token.toLowerCase() === address.toLowerCase())?.config;
+  const draftProtection = (row?: WizardTokenRow) => row && ({
+    oracleCheckDisabled: row.disableOracle,
+    maxSpreadBps: row.spreadBps.trim() && isAddress(row.feed.trim(), { strict: false }) ? Number(row.spreadBps) : Number.NaN,
+  });
+  const protection = reviewed && stable && asset
+    ? permitProtection(protectionFor(stable.address), protectionFor(asset.address))
+    : permitProtection(draftProtection(stable), draftProtection(asset));
+  const summary = stable && asset && stable.address !== asset.address
+    ? (["buy", "sell"] as const).flatMap((side) => {
+        if (!form.grant[side].enabled) return [];
+        const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
+        const exact = reviewed?.grants.find((grant) => grant.tokenIn.toLowerCase() === input.address.toLowerCase());
+        const limits = exact ?? readPermitLimits(form.grant[side], input.decimals);
+        if (!limits || draftExpiry === undefined) {
+          return [{ side, text: `Enter valid ${side} limits and expiry to finish this permit.` }];
+        }
+        return [{ side, text: permitSentence({ name, limits, input, output, side, expiry: { days: form.grant.expiryDays, at: exact?.expiry ?? draftExpiry } }) }];
+      })
+    : [];
+  const otherUnprotected = included.filter((row) => row.disableOracle && (summary.length === 0 || !activePair.includes(row)));
 
-  const update = (patch: (draft: WizardForm) => void) => {
+  const update = (patch: (draft: WizardForm) => void, selectedPreset: PermitPreset | "Custom" = preset) => {
+    setPreset(selectedPreset);
     setForm((prev) => {
       const next = structuredClone(prev);
       patch(next);
@@ -118,19 +159,41 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
     setAcknowledged(false);
   };
 
+  const openLayer = (layer: HTMLDetailsElement | null) => {
+    if (!layer) return;
+    layer.open = true;
+    layer.querySelector("summary")?.focus();
+  };
+
+  const pickOperator = (mode: "known" | "custom") => {
+    if (mode === operatorMode) return;
+    setOperatorMode(mode);
+    update((draft) => { draft.grant.operator = mode === "known" ? knownOperator ?? "" : ""; });
+  };
+
+  const pickPairToken = (key: "stableToken" | "stockToken", next: string) => update((draft) => {
+    const previous = draft.grant[key];
+    draft.grant[key] = next;
+    const stillUsed = [draft.grant.stableToken, draft.grant.stockToken];
+    for (const row of draft.tokens) {
+      if (row.address === next) row.include = true;
+      if (row.address === previous && !stillUsed.includes(previous)) row.include = false;
+    }
+  });
+
   const runReview = async () => {
     setReviewing(true);
+    setReview(null);
     setReviewError(undefined);
+    requestAnimationFrame(() => reviewPanel.current?.focus());
     // A rebuilt preview can differ (expiry, grant ids, floors), so it needs a fresh acknowledgement.
     setAcknowledged(false);
     try {
-      const live = !scope.demo && client;
-      const [nowSeconds, nextGrantId] = live
-        ? await Promise.all([
-            client.getBlock().then((b) => b.timestamp),
-            client.readContract({ address: state.address, abi: frogVaultAbi, functionName: "nextGrantId" }),
-          ])
-        : [state.nowSeconds, state.nextGrantId];
+      if (!client) throw new Error("Could not connect to the chain RPC.");
+      const [nowSeconds, nextGrantId] = await Promise.all([
+        client.getBlock().then((b) => b.timestamp),
+        client.readContract({ address: state.address, abi: frogVaultAbi, functionName: "nextGrantId" }),
+      ]);
       const build = buildWizardSetup(form, {
         nowSeconds,
         config,
@@ -148,8 +211,9 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
 
       let simulation: Review["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
-      if (!live || !scope.account) {
-        simulation = { skipped: scope.demo ? "Demo data: the batch is not simulated." : "Connect the owner wallet to simulate." };
+      let routeChecks: RouteAvailability[] | undefined;
+      if (!scope.account) {
+        simulation = { skipped: "Connect the owner wallet to simulate." };
       } else {
         // 1. The exact batch, simulated from the connected account against current state.
         try {
@@ -158,6 +222,9 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
         } catch (e) {
           simulation = { ok: false, error: describeRevert(e) };
         }
+        const routeRead = simulation.ok ? checkSetupRouteAvailability({
+          config, owner: scope.account, vault: state.address, firstGrantId: nextGrantId, setupCalls: calls, grants: build.grants,
+        }) : undefined;
         // 2. For each new grant, the oracle floor for one max-size trade right after setup. Simulation only.
         floors = await Promise.all(
           input.grants.map(async (g, i): Promise<FloorResult | { error: string }> => {
@@ -171,6 +238,7 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
             }
           }),
         );
+        routeChecks = await routeRead;
       }
 
       const tokenMeta = (t: Address) => {
@@ -193,7 +261,7 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
         firstGrantId: nextGrantId,
         existingGrants: state.grants,
       });
-      setReview({ formKey, build, calls, preview, simulation });
+      setReview({ formKey, build, calls, preview, simulation, routeChecks });
     } catch (e) {
       setReviewError(errorMessage(e));
     } finally {
@@ -203,6 +271,7 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
 
   const sign = async () => {
     if (!current?.calls || !current.simulation || !("ok" in current.simulation) || !current.simulation.ok) return;
+    transactionStatus.current?.focus();
     const data = current.calls.map((c) => c.data);
     const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, { chainId: config.id, address: state.address, abi: frogVaultAbi, functionName: "multicall", args: [data] }),
@@ -216,258 +285,349 @@ function Wizard({ scope, state }: { scope: VaultScope; state: VaultState }) {
   };
 
   const simulationOk = current?.simulation !== undefined && "ok" in current.simulation && current.simulation.ok;
+  const reviewMessage = reviewing ? "Building the exact transaction preview."
+    : reviewError ? `Preview failed: ${reviewError}`
+    : current?.simulation && "skipped" in current.simulation ? current.simulation.skipped
+    : current?.simulation && "ok" in current.simulation && !current.simulation.ok ? `Simulation reverted: ${current.simulation.error}`
+    : simulationOk ? "Simulation of the exact batch succeeded." : "";
   const canSign = scope.ownerActions && !!current?.calls && simulationOk && acknowledged && !tx.busy && !reviewing;
   const adapter = adapterInfo(config, form.adapter);
   const v4Pool = config.uniswapV4?.pools[form.grant.v4Pool];
 
   return (
     <>
-      <Stepper current={current?.preview ? 2 : 1} labels={["Parameters", "Permissions", "Review & sign"]} />
-      <FieldPlaque name={scope.name} config={config} />
       <OwnerActionNote scope={scope} />
-
-      <section className="card flow-form-sheet">
-        <div className="flow-form-kicker">
-          <Icon name="tools" /> STEP 1 · ADAPTER
+      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
+      <section className="permit-slip" aria-labelledby="permit-title">
+        <div className="permit-slip-head">
+          <div>
+            <h2 id="permit-title">Work permit for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
+            <p>Choose a Farmhand and a token pair. The buy and sell limits are separate.</p>
+          </div>
+          <PermitStamp draft>{current?.preview ? "Exact preview built" : "Draft permit"}</PermitStamp>
         </div>
-        <h2>The approved tool.</h2>
-        <p className="muted">
-          <code>setAdapter(adapter, true)</code>. Grants can only use enabled adapters, and the vault checks the adapter again at execution.
-        </p>
-        <div className="form-grid">
-          <label className="field">
-            <span>Adapter address</span>
-            <input
-              value={form.adapter}
-              list={`adapters-${config.id}`}
-              placeholder="0x…"
-              onChange={(e) =>
-                update((f) => {
-                  f.adapter = e.target.value;
-                  const known = adapterInfo(config, e.target.value.trim());
-                  if (known) f.grant.routeEncoding = known.routeEncoding;
-                })
-              }
-            />
-            <datalist id={`adapters-${config.id}`}>
-              {knownAdapters(config).map((a) => (
-                <option key={a.address} value={a.address}>
-                  {a.label}
+        <div className="permit-setup-fields">
+          <fieldset className="permit-farmhand-picker">
+            <legend>Farmhand</legend>
+            <div className="permit-farmhand-choice">
+              <label>
+                <input type="radio" name="permit-farmhand" checked={operatorMode === "known"} disabled={!knownOperator} onChange={() => pickOperator("known")} />
+                <SpotArt asset={config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
+                <span><strong>{farmhand.name}</strong><small>{farmhand.template}</small></span>
+              </label>
+              <div className="permit-farmhand-operator">
+                {knownOperator
+                  ? <small>Operator <AddressText address={knownOperator} /></small>
+                  : <small>Operator not configured for {config.name}.</small>}
+              </div>
+            </div>
+            <label className="permit-custom-choice">
+              <input type="radio" name="permit-farmhand" checked={operatorMode === "custom"} onChange={() => pickOperator("custom")} />
+              Bring your own operator
+            </label>
+          </fieldset>
+          <div className="form-grid permit-pair-fields">
+            <label className="field">
+              <span>Stable token</span>
+              <select {...fieldErrorProps(`${fieldId}-stable`, stableError)} value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
+                <option value="">Choose…</option>
+                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
+                  <option key={t.address} value={t.address}>
+                    {t.symbol}
+                  </option>
+                ))}
+              </select>
+              <FieldError id={`${fieldId}-stable`} message={stableError} />
+            </label>
+            <label className="field">
+              <span>Traded asset</span>
+              <select {...fieldErrorProps(`${fieldId}-asset`, assetError)} value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
+                <option value="">Choose…</option>
+                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
+                  <option key={t.address} value={t.address}>
+                    {t.symbol}
+                  </option>
+                ))}
+              </select>
+              <FieldError id={`${fieldId}-asset`} message={assetError} />
+            </label>
+          </div>
+        </div>
+        <div className="permit-summary">
+          {summary.length ? (
+            <ul>
+              {summary.map((line) => <li key={line.side}>{line.text}</li>)}
+            </ul>
+          ) : <p>{stable && asset && stable.address !== asset.address ? "No trading permissions selected." : "Choose two different tokens."}</p>}
+          {summary.length > 0 && (
+            <p className={protection.kind === "unprotected" ? "permit-unprotected" : "muted"}>{protectionText(protection)}</p>
+          )}
+          {summary.length > 0 && !reviewed && <p className="small muted">The draft expiry uses the vault snapshot. Review fixes the date for signing.</p>}
+          {otherUnprotected.length > 0 && (
+            <p className="permit-unprotected">Unprotected tokens in this batch: {otherUnprotected.map((row) => row.symbol).join(", ")}. Default Farmhands refuse them.</p>
+          )}
+        </div>
+        <fieldset className="permit-presets">
+          <legend>Limits</legend>
+          <div className="ws-segment">
+            {(Object.keys(PERMIT_PRESETS) as PermitPreset[]).map((option) => (
+              <button key={option} type="button" className={`ws-segment-btn ${preset === option ? "is-active" : ""}`} aria-pressed={preset === option}
+                onClick={() => update((form) => applyPermitPreset(form, option), option)}>
+                {option}
+              </button>
+            ))}
+          </div>
+          {preset === "Custom" && <small className="muted">Custom settings</small>}
+        </fieldset>
+        <div className="permit-simple-controls">
+          <button type="button" className="btn btn-primary" onClick={runReview} disabled={reviewing || tx.busy}>
+            <Icon name="permit" /> {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Review & sign"}
+          </button>
+          <div className="permit-layer-links">
+            <button type="button" onClick={() => openLayer(adjust.current)}>Adjust</button>
+            <button type="button" disabled={reviewing || tx.busy} onClick={() => current?.preview ? openLayer(exactReceipt.current) : void runReview()}>
+              Show exactly what I&apos;m signing
+            </button>
+            <button type="button" onClick={() => openLayer(advanced.current)}>Advanced</button>
+          </div>
+        </div>
+      </section>
+
+      <details className="permit-layer" ref={adjust} open={customOperator || undefined}>
+        <summary>Adjust limits</summary>
+        <div className="permit-layer-body">
+          {operatorMode === "custom" && (
+            <label className="field permit-custom-operator">
+              <span>Operator address</span>
+              <input {...fieldErrorProps(`${fieldId}-operator`, operatorError)} value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
+              <FieldError id={`${fieldId}-operator`} message={operatorError} />
+              <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
+            </label>
+          )}
+          <div className="form-grid">
+            <label className="field">
+              <span>Expiry (days from now)</span>
+              <input {...fieldErrorProps(`${fieldId}-expiry`, expiryError)} inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value), "Custom")} />
+              <FieldError id={`${fieldId}-expiry`} message={expiryError} />
+              <small>After expiry, the operator can no longer trade. Standard: {PERMIT_PRESETS.Standard.expiryDays} days.</small>
+            </label>
+            {activePair.map((row) => (
+              <label key={row.address} className="field">
+                <span>{row.symbol} spread (bps)</span>
+                <input inputMode="numeric" value={row.spreadBps}
+                  onChange={(event) => update((f) => void (f.tokens.find((token) => token.address === row.address)!.spreadBps = event.target.value), "Custom")} />
+                <small>Added to the other token&apos;s spread. Standard: {DEFAULT_SPREAD_BPS} bps per token.</small>
+              </label>
+            ))}
+          </div>
+          <div className="grid-2 permit-limit-grid">
+            <PermitSideEditor sideKey="buy" validate={errors.some((error) => /^(Buy|grant\[)/.test(error))} decimals={stable?.decimals} from={stable?.symbol ?? "stable token"} side={form.grant.buy} onChange={(patch) => update((f) => patch(f.grant.buy), "Custom")} />
+            <PermitSideEditor sideKey="sell" validate={errors.some((error) => /^(Sell|grant\[)/.test(error))} decimals={asset?.decimals} from={asset?.symbol ?? "asset"} side={form.grant.sell} onChange={(patch) => update((f) => patch(f.grant.sell), "Custom")} />
+          </div>
+        </div>
+      </details>
+
+      <details className="permit-layer" ref={advanced}>
+        <summary>Advanced settings</summary>
+        <div className="permit-layer-body">
+          <section className="card flow-form-sheet">
+            <div className="flow-form-kicker">
+              <Icon name="tools" /> STEP 1 · ADAPTER
+            </div>
+            <h2>Adapter and route</h2>
+            <p className="muted">
+              <code>setAdapter(adapter, true)</code>. Grants can only use enabled adapters, and the vault checks the adapter again at execution.
+            </p>
+            <div className="form-grid">
+              <label className="field">
+                <span>Adapter address</span>
+                <input
+                  {...fieldErrorProps(`${fieldId}-adapter`, adapterError)}
+                  value={form.adapter}
+                  list={`adapters-${config.id}`}
+                  placeholder="0x…"
+                  onChange={(e) =>
+                    update((f) => {
+                      f.adapter = e.target.value;
+                      const known = adapterInfo(config, e.target.value.trim());
+                      if (known) f.grant.routeEncoding = known.routeEncoding;
+                    })
+                  }
+                />
+                <datalist id={`adapters-${config.id}`}>
+                  {knownAdapters(config).map((a) => (
+                    <option key={a.address} value={a.address}>
+                      {a.label}
+                    </option>
+                  ))}
+                </datalist>
+                <FieldError id={`${fieldId}-adapter`} message={adapterError} />
+                <small>{adapter ? `${adapter.label} · ${ENCODING_LABEL[adapter.routeEncoding]}` : form.adapter ? "Not in this chain's configuration: verify the deployment." : ""}</small>
+              </label>
+              <label className="field">
+                <span>Route format</span>
+                <select
+                  value={form.grant.routeEncoding}
+                  disabled={Boolean(adapter)}
+                  onChange={(e) => update((f) => void (f.grant.routeEncoding = e.target.value as RouteEncoding))}
+                >
+                  {(Object.keys(ENCODING_LABEL) as RouteEncoding[]).map((k) => (
+                    <option key={k} value={k}>
+                      {ENCODING_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+                <small>{adapter ? "Follows the configured adapter." : "Choose the format the adapter at this address expects."}</small>
+              </label>
+            </div>
+            {knownAdapters(config).length === 0 && <Notice kind="warning">No adapter is configured for {config.name}. Set it in the environment or paste it.</Notice>}
+            {adapter?.demoOnly && <Notice kind="warning">{adapter.label} is a testnet adapter that fills from its own inventory. Never enable it in a production vault.</Notice>}
+            <div className="form-grid">
+              {form.grant.routeEncoding === "uniswap-v3-path" && (
+                <label className="field">
+                  <span>Uniswap v3 pool fee</span>
+                  <select value={form.grant.fee} onChange={(e) => update((f) => void (f.grant.fee = Number(e.target.value)))}>
+                    {V3_FEE_TIERS.map((fee) => (
+                      <option key={fee} value={fee}>
+                        {fee} ({(fee / 10_000).toFixed(2)}%)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {form.grant.routeEncoding === "uniswap-v4-poolkey" && (
+                <label className="field">
+                  <span>Uniswap v4 pool (exact PoolKey)</span>
+                  <select value={form.grant.v4Pool} onChange={(e) => update((f) => void (f.grant.v4Pool = Number(e.target.value)))}>
+                    {(config.uniswapV4?.pools ?? []).map((p, i) => (
+                      <option key={p.label} value={i}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  {v4Pool && (
+                    <small>
+                      hooks <span className="mono break">{v4Pool.key.hooks}</span>, fee {isDynamicFee(v4Pool.key) ? "dynamic" : v4Pool.key.fee}, tickSpacing{" "}
+                      {v4Pool.key.tickSpacing}
+                    </small>
+                  )}
+                </label>
+              )}
+            </div>
+            {form.grant.routeEncoding === "uniswap-v4-poolkey" && v4Pool && (isDynamicFee(v4Pool.key) || hasHooks(v4Pool.key)) && (
+              <Notice kind="warning">
+                This pool uses hooks{isDynamicFee(v4Pool.key) ? " with a dynamic, hook-set fee" : ""}. Its hook owner can raise fees close to 100%, so only
+                the vault&apos;s oracle floor protects output. Grant it only for tokens with the oracle check enabled.
+              </Notice>
+            )}
+          </section>
+
+          <section className="card flow-form-sheet">
+            <div className="flow-form-kicker">
+              <Icon name="leaf" /> STEP 2 · TOKEN WHITELIST
+            </div>
+            <h2>Token whitelist and price feeds</h2>
+            <p className="muted">
+              <code>setTokens</code>. Per token: the Chainlink USD feed, the maximum spread below the oracle value (recommended {DEFAULT_SPREAD_BPS} bps,
+              cap {MAX_TOKEN_SPREAD_BPS}), and the maximum feed age (default {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} h: the 24 h heartbeat plus 1 h). Stock
+              feeds pause outside market hours, so trades revert until a fresh update.
+            </p>
+            <datalist id={`feeds-${config.id}`}>
+              {config.feeds.map((f) => (
+                <option key={f.address} value={f.address}>
+                  {f.description}
                 </option>
               ))}
             </datalist>
-            <small>{adapter ? `${adapter.label} · ${ENCODING_LABEL[adapter.routeEncoding]}` : form.adapter ? "Not in this chain's configuration: verify the deployment." : ""}</small>
-          </label>
-          <label className="field">
-            <span>Route format</span>
-            <select
-              value={form.grant.routeEncoding}
-              disabled={Boolean(adapter)}
-              onChange={(e) => update((f) => void (f.grant.routeEncoding = e.target.value as RouteEncoding))}
-            >
-              {(Object.keys(ENCODING_LABEL) as RouteEncoding[]).map((k) => (
-                <option key={k} value={k}>
-                  {ENCODING_LABEL[k]}
-                </option>
-              ))}
-            </select>
-            <small>{adapter ? "Follows the configured adapter." : "Choose the format the adapter at this address expects."}</small>
-          </label>
-        </div>
-        {knownAdapters(config).length === 0 && <Notice kind="warning">No adapter is configured for {config.name}. Set it in the environment or paste it.</Notice>}
-        {adapter?.demoOnly && <Notice kind="warning">{adapter.label} is a testnet demo adapter that fills from its own inventory. Never enable it in a production vault.</Notice>}
-      </section>
+            {form.tokens.map((row, i) => (
+              <TokenRowEditor key={row.address} config={config} row={row} errors={errors} onChange={(patch) => update((f) => patch(f.tokens[i]), "Custom")} />
+            ))}
+            <CustomTokenAdder config={config} existing={form.tokens.map((t) => t.address.toLowerCase())} onAdd={(row) => update((f) => void f.tokens.push(row))} />
+          </section>
 
-      <section className="card flow-form-sheet">
-        <div className="flow-form-kicker">
-          <Icon name="leaf" /> STEP 2 · TOKEN WHITELIST
         </div>
-        <h2>The rows you allow.</h2>
-        <p className="muted">
-          <code>setTokens</code>. Per token: the Chainlink USD feed, the maximum spread below the oracle value (recommended {DEFAULT_SPREAD_BPS} bps,
-          cap {MAX_TOKEN_SPREAD_BPS}), and the maximum feed age (default {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} h: the 24 h heartbeat plus 1 h). Stock
-          feeds pause outside market hours, so trades revert until a fresh update.
-        </p>
-        <datalist id={`feeds-${config.id}`}>
-          {config.feeds.map((f) => (
-            <option key={f.address} value={f.address}>
-              {f.description}
-            </option>
-          ))}
-        </datalist>
-        {form.tokens.map((row, i) => (
-          <TokenRowEditor key={row.address} config={config} row={row} onChange={(patch) => update((f) => patch(f.tokens[i]))} />
-        ))}
-        <CustomTokenAdder config={config} existing={form.tokens.map((t) => t.address.toLowerCase())} onAdd={(row) => update((f) => void f.tokens.push(row))} />
-      </section>
+      </details>
 
-      <section className="card flow-form-sheet">
-        <div className="flow-form-kicker">
-          <Icon name="permit" /> STEP 3 · GRANTS
-        </div>
-        <h2>Field permits for the operator.</h2>
-        <p className="muted">
-          <code>grant</code>. A buy grant (stable → asset) and a sell grant (asset → stable), each pinned to one route, a per-trade cap, a total budget,
-          a rate limit and an expiry. Default Farmhands act only when both tokens are oracle-checked at or below {DEFAULT_SPREAD_BPS} bps.
-        </p>
-        <div className="form-grid">
-          <label className="field">
-            <span>Farmhand operator</span>
-            <input value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
-            <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
-          </label>
-          <label className="field">
-            <span>Expiry (days from now)</span>
-            <input inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value))} />
-          </label>
-          <label className="field">
-            <span>Stable token</span>
-            <select value={form.grant.stableToken} onChange={(e) => update((f) => void (f.grant.stableToken = e.target.value))}>
-              <option value="">Choose…</option>
-              {included.map((t) => (
-                <option key={t.address} value={t.address}>
-                  {t.symbol}
-                </option>
+      <PoliteStatus>{reviewMessage}</PoliteStatus>
+      <section className="permit-review" ref={reviewPanel} tabIndex={-1} aria-label="Transaction review" hidden={!reviewing && !review && !reviewError && tx.state.status === "idle"}>
+        {reviewing && <Notice>Building the exact transaction preview…</Notice>}
+        {reviewError && <Notice kind="danger" announce={false}>Preview failed: {reviewError}</Notice>}
+        {review && !current && <Notice kind="info">The form changed since the last preview. Build it again.</Notice>}
+        {current && current.build.errors.length > 0 && (
+          <Notice kind="danger">
+            <strong>Fix these before signing:</strong>
+            <ul>
+              {current.build.errors.map((e) => (
+                <li key={e}>{e}</li>
               ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Traded asset</span>
-            <select value={form.grant.stockToken} onChange={(e) => update((f) => void (f.grant.stockToken = e.target.value))}>
-              <option value="">Choose…</option>
-              {included.map((t) => (
-                <option key={t.address} value={t.address}>
-                  {t.symbol}
-                </option>
-              ))}
-            </select>
-          </label>
-          {form.grant.routeEncoding === "uniswap-v3-path" && (
-            <label className="field">
-              <span>Uniswap v3 pool fee</span>
-              <select value={form.grant.fee} onChange={(e) => update((f) => void (f.grant.fee = Number(e.target.value)))}>
-                {V3_FEE_TIERS.map((fee) => (
-                  <option key={fee} value={fee}>
-                    {fee} ({(fee / 10_000).toFixed(2)}%)
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {form.grant.routeEncoding === "uniswap-v4-poolkey" && (
-            <label className="field">
-              <span>Uniswap v4 pool (exact PoolKey)</span>
-              <select value={form.grant.v4Pool} onChange={(e) => update((f) => void (f.grant.v4Pool = Number(e.target.value)))}>
-                {(config.uniswapV4?.pools ?? []).map((p, i) => (
-                  <option key={p.label} value={i}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              {v4Pool && (
-                <small>
-                  hooks <span className="mono break">{v4Pool.key.hooks}</span>, fee {isDynamicFee(v4Pool.key) ? "dynamic" : v4Pool.key.fee}, tickSpacing{" "}
-                  {v4Pool.key.tickSpacing}
-                </small>
-              )}
-            </label>
-          )}
-        </div>
-        {form.grant.routeEncoding === "uniswap-v4-poolkey" && v4Pool && (isDynamicFee(v4Pool.key) || hasHooks(v4Pool.key)) && (
-          <Notice kind="warning">
-            This pool uses hooks{isDynamicFee(v4Pool.key) ? " with a dynamic, hook-set fee" : ""}. Its hook owner can raise fees close to 100%, so only
-            the vault&apos;s oracle floor protects output. Grant it only for tokens with the oracle check enabled.
+            </ul>
           </Notice>
         )}
-        <div className="grid-2 flow-grants-grid">
-          <SideEditor
-            title="Buy permit"
-            from={symbolFor(form.grant.stableToken) ?? "stable"}
-            to={symbolFor(form.grant.stockToken) ?? "asset"}
-            side={form.grant.buy}
-            onChange={(patch) => update((f) => patch(f.grant.buy))}
-          />
-          <SideEditor
-            title="Sell permit"
-            from={symbolFor(form.grant.stockToken) ?? "asset"}
-            to={symbolFor(form.grant.stableToken) ?? "stable"}
-            side={form.grant.sell}
-            onChange={(patch) => update((f) => patch(f.grant.sell))}
-          />
-        </div>
-      </section>
-
-      <div className="flow-two-columns ff-review">
-        <section className="flow-batch-review">
-          <Receipt
-            eyebrow="Step 4 · review & sign"
-            title="One owner transaction."
-            rows={[
-              ["Signer", scope.account ? <AddressText key="s" address={scope.account} /> : "Not connected"],
-              ["Vault", <AddressText key="v" config={scope.demo ? undefined : config} address={state.address} />],
-              ["Chain", `${config.name} · chain ID ${config.id}`],
-              ["Batch", "multicall([setAdapter, setTokens, grant])"],
-              ["Next grant id", `#${state.nextGrantId.toString()}`],
-              ["Owner functions granted", "None"],
-            ]}
-            footer="Review builds the exact calldata, simulates it from your account, and computes the oracle floor for one max-size trade per grant."
-          />
-          {reviewError && <Notice kind="danger">Preview failed: {reviewError}</Notice>}
-          {review && !current && <Notice kind="info">The form changed since the last preview. Build it again.</Notice>}
-          {current && current.build.errors.length > 0 && (
-            <Notice kind="danger">
-              <strong>Fix these before signing:</strong>
-              <ul>
-                {current.build.errors.map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
-              </ul>
-            </Notice>
-          )}
-          {current && current.build.warnings.length > 0 && (
-            <Notice kind="warning">
-              <ul>
-                {current.build.warnings.map((w) => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
-            </Notice>
-          )}
-          {current?.simulation && "skipped" in current.simulation && <Notice kind="info">{current.simulation.skipped}</Notice>}
-          {current?.simulation && "ok" in current.simulation && !current.simulation.ok && (
-            <Notice kind="danger">Simulation reverted: {current.simulation.error}</Notice>
-          )}
-          {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
-          {current?.preview && <PreviewView preview={current.preview} />}
-        </section>
-        <aside className="stack">
-          <Authority title="You keep owner control." description="The operator can request only these granted actions. It cannot withdraw, approve adapters, create grants, or change the owner." />
-          <section className="card flow-authority-card">
-            <h3>Review, then sign.</h3>
-            <button type="button" className="btn btn-secondary" onClick={runReview} disabled={reviewing}>
-              {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Build exact preview"}
-            </button>
-            {current?.preview && (
+        {current && current.build.warnings.length > 0 && (
+          <Notice kind="warning">
+            <ul>
+              {current.build.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+        {current?.simulation && "skipped" in current.simulation && <Notice kind="info">{current.simulation.skipped}</Notice>}
+        {current?.simulation && "ok" in current.simulation && !current.simulation.ok && (
+          <Notice kind="danger" announce={false}>Simulation reverted: {current.simulation.error}</Notice>
+        )}
+        {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
+        {current?.routeChecks?.map((check) => (
+          <Notice key={check.side} kind={check.cap.kind === "passes" ? "info" : "warning"}>
+            {routeAvailabilityText(check,
+              reportTokenMeta(state, check.tokenIn, config), reportTokenMeta(state, check.tokenOut, config))}
+          </Notice>
+        ))}
+        {current?.preview?.warnings.map((warning) => <Notice key={warning} kind="danger">{warning}</Notice>)}
+        {current?.preview && (
+          <>
+            <details className="permit-layer" ref={exactReceipt} open>
+              <summary>Exact transaction receipt</summary>
+              <div className="permit-layer-body">
+                <Receipt
+                  eyebrow={`Owner transaction · ${config.name}`}
+                  title="Setup transaction"
+                  rows={[
+                    ["Signer", scope.account ? <AddressText key="s" address={scope.account} full /> : "Not connected"],
+                    ["Vault", <AddressText key="v" config={config} address={state.address} full />],
+                    ["Owner functions granted", "None"],
+                  ]}
+                  footer="Review builds the exact calldata, simulates it from your account, and computes the oracle floor for one max-size trade per grant."
+                />
+                <PreviewView preview={current.preview} showWarnings={false} />
+              </div>
+            </details>
+            <div className="permit-sign">
               <label className="flow-check">
                 <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
                 <span>I reviewed every call, token setting, grant limit, rate limit and route hash, and want to sign exactly this batch.</span>
               </label>
-            )}
-            <div className="actions flow-form-actions">
-              <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign}>
-                Sign setup transaction
-              </button>
+              <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign}>Sign setup transaction</button>
             </div>
-            <TxStatus config={config} state={tx.state} />
-            <p className="small muted">Editing any field invalidates the preview. A submitted batch needs a fresh preview before it can be signed again.</p>
-          </section>
-        </aside>
-      </div>
+          </>
+        )}
+        <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+          <TxStatus config={config} state={tx.state} seal="granted" />
+        </div>
+      </section>
     </>
   );
 }
 
-function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: WizardTokenRow; onChange: (patch: (r: WizardTokenRow) => void) => void }) {
+function TokenRowEditor({ config, row, errors, onChange }: {
+  config: ChainConfig; row: WizardTokenRow; errors: readonly string[]; onChange: (patch: (r: WizardTokenRow) => void) => void;
+}) {
+  const id = useId();
+  const rowErrors = errors.filter((error) => error.startsWith(`${row.symbol || row.address}:`));
+  const feedError = rowErrors.find((error) => /feed (?:is not an address|for this token)/.test(error));
+  const spreadError = rowErrors.find((error) => error.includes("max spread"));
+  const ageError = rowErrors.find((error) => error.includes("max feed age"));
+  const confirmationError = rowErrors.find((error) => error.includes("tick the confirmation"));
   const feed = findFeed(config, row.feed);
   return (
     <fieldset className={`flow-param-group ff-token-row ${row.include ? "" : "ff-excluded"}`}>
@@ -487,27 +647,31 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
             <label className="field">
               <span>Chainlink USD feed</span>
               <input
+                {...fieldErrorProps(`${id}-feed`, feedError)}
                 value={row.feed}
                 placeholder="0x… feed address"
                 list={`feeds-${config.id}`}
                 disabled={row.disableOracle}
                 onChange={(e) => onChange((r) => void (r.feed = e.target.value))}
               />
+              <FieldError id={`${id}-feed`} message={feedError} />
               <small>{feed ? feed.description : row.feed ? "Not in config: verify it quotes this token in USD" : ""}</small>
             </label>
             <label className="field">
               <span>Max spread</span>
               <div className="flow-input-unit">
-                <input inputMode="numeric" value={row.spreadBps} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))} />
+                <input {...fieldErrorProps(`${id}-spread`, spreadError)} inputMode="numeric" value={row.spreadBps} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))} />
                 <span>bps</span>
               </div>
+              <FieldError id={`${id}-spread`} message={spreadError} />
             </label>
             <label className="field">
               <span>Max feed age</span>
               <div className="flow-input-unit">
-                <input inputMode="decimal" value={row.maxAgeHours} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))} />
+                <input {...fieldErrorProps(`${id}-age`, ageError)} inputMode="decimal" value={row.maxAgeHours} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))} />
                 <span>hours</span>
               </div>
+              <FieldError id={`${id}-age`} message={ageError} />
               <small>{Number.isFinite(Number(row.maxAgeHours)) ? `${Math.round(Number(row.maxAgeHours) * 3600)} s` : ""}</small>
             </label>
           </div>
@@ -535,8 +699,9 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
                     grant that uses {row.symbol}.
                   </p>
                   <label className="flow-check">
-                    <input type="checkbox" checked={row.confirmDisable} onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))} />
+                    <input {...fieldErrorProps(`${id}-confirm`, confirmationError)} type="checkbox" checked={row.confirmDisable} onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))} />
                     <span>I understand that swaps with {row.symbol} will have no oracle price protection and that default Farmhands will refuse this token.</span>
+                    <FieldError id={`${id}-confirm`} message={confirmationError} />
                   </label>
                 </Notice>
               )}
@@ -548,123 +713,15 @@ function TokenRowEditor({ config, row, onChange }: { config: ChainConfig; row: W
   );
 }
 
-function SideEditor({
-  title,
-  from,
-  to,
-  side,
-  onChange,
-}: {
-  title: string;
-  from: string;
-  to: string;
-  side: WizardSide;
-  onChange: (patch: (s: WizardSide) => void) => void;
-}) {
-  const seconds = windowSecondsOf(side);
-  return (
-    <article className="flow-permit flow-grant-card">
-      <div className="flow-permit-header">
-        <span>
-          <Icon name="shield" /> FIELD PERMIT
-        </span>
-        <span className="flow-permit-stamp">{side.enabled ? "Proposed" : "Off"}</span>
-      </div>
-      <div className="flow-permit-body">
-        <label className="flow-check">
-          <input type="checkbox" checked={side.enabled} onChange={(e) => onChange((s) => void (s.enabled = e.target.checked))} />
-          <span>
-            <strong>{title}</strong>
-            <small>One specific direction. One approved route.</small>
-          </span>
-        </label>
-        <div className="flow-permit-pair">
-          <TokenPair from={from} to={to} />
-        </div>
-        {side.enabled && (
-          <>
-            <div className="form-grid">
-              <label className="field">
-                <span>Per-trade cap</span>
-                <div className="flow-input-unit">
-                  <input inputMode="decimal" value={side.perTrade} onChange={(e) => onChange((s) => void (s.perTrade = e.target.value))} />
-                  <span>{from}</span>
-                </div>
-              </label>
-              <label className="field">
-                <span>Total budget</span>
-                <div className="flow-input-unit">
-                  <input inputMode="decimal" value={side.budget} onChange={(e) => onChange((s) => void (s.budget = e.target.value))} />
-                  <span>{from}</span>
-                </div>
-              </label>
-            </div>
-            <fieldset className="ff-rate">
-              <legend>Rate limit</legend>
-              <div className="form-grid">
-                <label className="field">
-                  <span>Max executions</span>
-                  <div className="flow-input-unit">
-                    <input inputMode="numeric" value={side.maxExecutions} onChange={(e) => onChange((s) => void (s.maxExecutions = e.target.value))} />
-                    <span>per window</span>
-                  </div>
-                </label>
-                <div className="field">
-                  <span id={`${title}-window`}>Window</span>
-                  <div className="ws-segment ff-window" role="radiogroup" aria-labelledby={`${title}-window`}>
-                    {[...WINDOW_PRESETS.map((w) => ({ id: w.id, label: w.id })), { id: "custom" as const, label: "Custom" }].map((w) => (
-                      <button
-                        key={w.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={side.window === w.id}
-                        className={`ws-segment-btn ${side.window === w.id ? "is-active" : ""}`}
-                        onClick={() => onChange((s) => void (s.window = w.id))}
-                      >
-                        {w.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              {side.window === "custom" && (
-                <label className="field">
-                  <span>Custom window</span>
-                  <div className="flow-input-unit">
-                    <input inputMode="decimal" value={side.customWindowHours} onChange={(e) => onChange((s) => void (s.customWindowHours = e.target.value))} />
-                    <span>hours</span>
-                  </div>
-                </label>
-              )}
-              <p className="small muted">
-                {seconds
-                  ? `At most ${side.maxExecutions || "?"} successful executions per ${durationLabel(seconds)}. A window opens at the first execution after the last one ends; reverted executions do not count. Recommended: 4 per 6 hours.`
-                  : "Enter a valid window."}
-              </p>
-            </fieldset>
-          </>
-        )}
-      </div>
-      <footer className="flow-permit-footer">
-        <span>
-          <Icon name="clock" /> Status
-        </span>
-        <strong>
-          <Status label={side.enabled ? "In this batch" : "Not granted"} kind={side.enabled ? "info" : "neutral"} />
-        </strong>
-        <p>No owner functions. Specific actions only.</p>
-      </footer>
-    </article>
-  );
-}
-
 function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; existing: string[]; onAdd: (row: WizardTokenRow) => void }) {
+  const errorId = useId();
   const client = usePublicClient({ chainId: config.id });
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const add = async () => {
+    if (busy) return;
     setError(undefined);
     const trimmed = address.trim();
     if (!isAddress(trimmed, { strict: false })) return setError("Not an address.");
@@ -702,12 +759,16 @@ function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; ex
     <div className="ff-inline-form">
       <label className="field">
         <span>Add another ERC-20</span>
-        <input aria-label="Custom token address" placeholder="0x… token address" value={address} onChange={(e) => setAddress(e.target.value)} />
+        <input {...fieldErrorProps(errorId, error)} aria-label="Custom token address" placeholder="0x… token address" value={address} readOnly={busy} onChange={(e) => {
+          setAddress(e.target.value);
+          setError(undefined);
+        }} />
+        <FieldError id={errorId} message={error} />
       </label>
-      <button type="button" className="btn btn-secondary" onClick={add} disabled={busy}>
+      <button type="button" className="btn btn-secondary" onClick={add} aria-disabled={busy}>
         Add token
       </button>
-      {error && <p className="flow-inline-error">{error}</p>}
+      <PoliteStatus>{busy ? "Reading the token." : error ?? ""}</PoliteStatus>
     </div>
   );
 }

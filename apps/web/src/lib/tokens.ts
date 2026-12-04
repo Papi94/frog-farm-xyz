@@ -31,3 +31,13 @@ export function groupedUnits(raw: bigint, decimals: number): string {
 export function amountText(raw: bigint, meta: TokenMeta): string {
   return meta.decimals === undefined ? `${raw} (raw) ${meta.symbol}` : `${groupedUnits(raw, meta.decimals)} ${meta.symbol}`;
 }
+
+/** Display real balances when a USD total is unavailable. */
+export function vaultBalanceSummary(state: Pick<VaultState, "tokens" | "nativeBalance">, native: TokenMeta): string {
+  const amounts = state.tokens.flatMap((token) =>
+    token.balance !== undefined && token.balance > 0n ? [amountText(token.balance, token)] : []);
+  if (state.nativeBalance !== undefined && state.nativeBalance > 0n) amounts.push(amountText(state.nativeBalance, native));
+  if (amounts.length > 0) return amounts.slice(0, 2).join(" · ");
+  const missingBalance = state.nativeBalance === undefined || state.tokens.some((token) => token.balance === undefined);
+  return missingBalance ? "Balances unavailable" : "Empty";
+}

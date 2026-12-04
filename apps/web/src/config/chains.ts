@@ -1,11 +1,12 @@
-import type { Address, Chain } from "viem";
-import { base, hederaTestnet } from "viem/chains";
+import { getAddress, type Address, type Chain } from "viem";
+import { base, baseSepolia, hedera, hederaTestnet } from "viem/chains";
 import type { RouteEncoding, V4PoolKey } from "@/lib/route";
-import { optionalAddress, optionalBlock, rawEnv, urlOr } from "./env";
+import deployments from "./deployments.json";
+import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } from "./env";
 
 /**
- * Chain-specific settings for the web app. Every address the UI pre-fills comes from this module; deployment
- * addresses (factory, adapters) come from NEXT_PUBLIC_* variables so they are never hard-coded per environment.
+ * Chain-specific settings for the web app. Testnet defaults come from the checked-in deployment records.
+ * Public environment overrides can point the app at a different deployment.
  */
 
 /** Recommended default spread per token (design.md: 100 bps). Default Farmhands refuse wider spreads. */
@@ -81,15 +82,25 @@ export interface ChainConfig {
   name: string;
   shortName: string;
   rpcUrl: string;
+  /** Base URL for this chain’s signed-report read API. */
+  indexerUrl?: string;
   testnet: boolean;
-  /** FrogVaultFactory deployment, from NEXT_PUBLIC_*_FACTORY_ADDRESS. */
+  /** FrogVaultFactory deployment, from a public deployment record or an environment override. */
   factory?: Address;
   /** First block to scan for VaultCreated events. */
   factoryDeployBlock?: bigint;
   /** Largest block range per eth_getLogs request on the configured RPC. */
   logChunkBlocks: bigint;
-  /** Largest total block range scanned for vaults or activity in one refresh. */
+  /** Recent activity window, also used for factory scans without a deployment block. */
   maxScanBlocks: bigint;
+  factoryScanLimits: {
+    /** Maximum chunks in the newest window used to verify one vault's origin. */
+    originChunks: number;
+    /** Maximum chunks in the newest window used to discover owned vaults. */
+    discoveryChunks: number;
+    /** Request cap per factory scan, including rejected requests and range splits. */
+    rpcRequests: number;
+  };
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
@@ -100,13 +111,17 @@ export interface ChainConfig {
   uniswapV4?: UniswapV4Config;
   /** Default pair for the chain's Farmhand: the stable token and the traded asset (a stock token, or tWBTC). */
   stockTrader?: { stableToken: Address; stockToken: Address; v3Fee: number };
-  /** Farmhand shown for this chain: Blue Chip (Stock Trader) on Base, Hash on the Hedera testnet demo. */
+  /** Report a known issue that makes the default trading pair unusable in at least one direction. */
+  routeUnavailable?: string;
+  /** Farmhand template shown for this chain. This does not indicate a running operator. */
   farmhand: "blue-chip" | "hash";
+  farmhandOperator?: Address;
   /** Native fee token, for display. */
   nativeSymbol: string;
 }
 
 const HOUR = 60 * 60;
+const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000, rpcRequests: 2_000 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Base mainnet (8453)
@@ -149,11 +164,13 @@ export const baseConfig: ChainConfig = {
   name: "Base",
   shortName: "base",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_RPC_URL", rawEnv.baseRpcUrl, "https://mainnet.base.org"),
+  indexerUrl: optionalIndexerUrl(base.id),
   testnet: false,
   factory: optionalAddress("NEXT_PUBLIC_BASE_FACTORY_ADDRESS", rawEnv.baseFactory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_FACTORY_DEPLOY_BLOCK", rawEnv.baseFactoryDeployBlock),
   logChunkBlocks: 10_000n,
   maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
   adapters: [
     ...(baseV3Adapter
@@ -258,61 +275,91 @@ export const baseConfig: ChainConfig = {
   },
   stockTrader: { stableToken: BASE_USDC, stockToken: BASE_NVDAC, v3Fee: 3000 },
   farmhand: "blue-chip",
+  farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseFarmhandOperator),
   nativeSymbol: "ETH",
 };
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Hedera testnet (296)
-// ---------------------------------------------------------------------------------------------------------------------
-
-const hederaAdapter = optionalAddress(
-  "NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS",
-  rawEnv.hederaTestnetSwapAdapter,
-);
-
-const HEDERA_BTC_USD_FEED: PriceFeed = {
-  address: "0x058fE79CB5775d4b167920Ca6036B824805A9ABd",
-  description: "Chainlink BTC / USD (testnet)",
-  decimals: 8,
-  heartbeatSeconds: 24 * HOUR,
-};
-const HEDERA_ETH_USD_FEED: PriceFeed = {
-  address: "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
-  description: "Chainlink ETH / USD (testnet)",
-  decimals: 8,
-  heartbeatSeconds: 24 * HOUR,
-};
-const HEDERA_USDC_USD_FEED: PriceFeed = {
-  address: "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5",
+// Base Sepolia (84532)
+const baseSepoliaDeployment = deployments[baseSepolia.id];
+const SEPOLIA_USDC: Address = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const SEPOLIA_WETH: Address = "0x4200000000000000000000000000000000000006";
+const SEPOLIA_USDC_FEED: PriceFeed = {
+  address: "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
   description: "Chainlink USDC / USD (testnet)",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
+const SEPOLIA_ETH_FEED: PriceFeed = {
+  address: "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
+  description: "Chainlink ETH / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+const baseSepoliaFactory = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS", rawEnv.baseSepoliaFactory);
 
-// The Hedera testnet demo deploys its own plain ERC-20 test tokens, so their addresses come from the deployment.
-const hederaTusdc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TUSDC_ADDRESS", rawEnv.hederaTestnetTusdc);
-const hederaTwbtc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS", rawEnv.hederaTestnetTwbtc);
-const hederaTokens: TokenInfo[] = [];
-if (hederaTusdc) {
-  hederaTokens.push({
-    address: hederaTusdc,
-    symbol: "tUSDC",
-    name: "Test USD Coin (demo token)",
-    decimals: 6,
-    kind: "test",
-    feed: HEDERA_USDC_USD_FEED,
-  });
-}
-if (hederaTwbtc) {
-  hederaTokens.push({
-    address: hederaTwbtc,
-    symbol: "tWBTC",
-    name: "Test wrapped bitcoin (demo token)",
-    decimals: 8,
-    kind: "test",
-    feed: HEDERA_BTC_USD_FEED,
-  });
-}
+export const baseSepoliaConfig: ChainConfig = {
+  chain: baseSepolia,
+  id: baseSepolia.id,
+  name: "Base Sepolia",
+  shortName: "base-sepolia",
+  rpcUrl: urlOr("NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL", rawEnv.baseSepoliaRpcUrl, "https://base-sepolia-rpc.publicnode.com"),
+  indexerUrl: optionalIndexerUrl(baseSepolia.id),
+  testnet: true,
+  factory: baseSepoliaFactory ?? getAddress(baseSepoliaDeployment.factory),
+  factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK", rawEnv.baseSepoliaFactoryDeployBlock) ??
+    (baseSepoliaFactory ? undefined : BigInt(baseSepoliaDeployment.blockNumber)),
+  logChunkBlocks: 20_000n,
+  maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
+  sequencerUptimeFeed: null,
+  adapters: [{
+    address: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseSepoliaUniswapV3Adapter) ??
+      getAddress(baseSepoliaDeployment.uniswapV3Adapter),
+    label: "Uniswap v3 adapter (SwapRouter02)",
+    kind: "uniswap-v3",
+    routeEncoding: "uniswap-v3-path",
+  }],
+  tokens: [
+    { address: SEPOLIA_USDC, symbol: "USDC", name: "USD Coin (testnet)", decimals: 6, kind: "stable", feed: SEPOLIA_USDC_FEED },
+    { address: SEPOLIA_WETH, symbol: "WETH", name: "Wrapped ETH (testnet)", decimals: 18, kind: "crypto", feed: SEPOLIA_ETH_FEED },
+  ],
+  feeds: [SEPOLIA_USDC_FEED, SEPOLIA_ETH_FEED],
+  uniswapV3: {
+    swapRouter02: getAddress(baseSepoliaDeployment.swapRouter02),
+    quoterV2: "0xC5290058841028F1614F3A6F0F5816cAd0df5E27",
+    pools: [
+      { address: "0x57183717A087d2fe3Ad890873877244c3B96156c", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 100 },
+      { address: "0x94bfc0574FF48E92cE43d495376C477B1d0EEeC0", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 500 },
+      { address: "0x46880b404CD35c165EDdefF7421019F8dD25F4Ad", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 3000 },
+      { address: "0x4664755562152EDDa3a3073850FB62835451926a", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 10000 },
+    ],
+  },
+  stockTrader: { stableToken: SEPOLIA_USDC, stockToken: SEPOLIA_WETH, v3Fee: 100 },
+  routeUnavailable: "Base Sepolia liquidity is uneven. WETH buys fell below Price Guard at every fee tier with a quote. On the default route, a small WETH sell passed, but a 1 WETH sell fell below the floor. Review the live quote for the route and size you choose.",
+  farmhand: "hash",
+  farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
+    getAddress(baseSepoliaDeployment.farmhandOperator),
+  nativeSymbol: "ETH",
+};
+
+// Hedera testnet (296)
+const hederaDeployment = deployments[hederaTestnet.id];
+const hederaFactory = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_ADDRESS", rawEnv.hederaTestnetFactory);
+const hederaTusdc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TUSDC_ADDRESS", rawEnv.hederaTestnetTusdc) ?? getAddress(hederaDeployment.tUSDC);
+const hederaTwbtc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS", rawEnv.hederaTestnetTwbtc) ?? getAddress(hederaDeployment.tWBTC);
+
+const HEDERA_BTC_USD_FEED: PriceFeed = {
+  address: getAddress(hederaDeployment.btcUsdFeed),
+  description: "Chainlink BTC / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+const HEDERA_USDC_USD_FEED: PriceFeed = {
+  address: getAddress(hederaDeployment.usdcUsdFeed),
+  description: "Chainlink USDC / USD (testnet)",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
 
 export const hederaTestnetConfig: ChainConfig = {
   chain: hederaTestnet,
@@ -320,44 +367,65 @@ export const hederaTestnetConfig: ChainConfig = {
   name: "Hedera testnet",
   shortName: "hedera-testnet",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL", rawEnv.hederaTestnetRpcUrl, "https://testnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hederaTestnet.id),
   testnet: true,
-  factory: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_ADDRESS", rawEnv.hederaTestnetFactory),
-  factoryDeployBlock: optionalBlock(
-    "NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK",
-    rawEnv.hederaTestnetFactoryDeployBlock,
-  ),
-  // The Hashio relay limits eth_getLogs ranges, so scan in small chunks.
+  factory: hederaFactory ?? getAddress(hederaDeployment.factory),
+  factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK", rawEnv.hederaTestnetFactoryDeployBlock) ??
+    (hederaFactory ? undefined : BigInt(hederaDeployment.blockNumber)),
   logChunkBlocks: 1_000n,
   maxScanBlocks: 50_000n,
-  // Hedera has no sequencer uptime feed.
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
-  // OracleSwapAdapter fills from its own inventory at the Chainlink price. Testnet demo only, never production.
-  adapters: hederaAdapter
-    ? [
-        {
-          address: hederaAdapter,
-          label: "OracleSwapAdapter (testnet demo)",
-          kind: "oracle-swap",
-          routeEncoding: "token-pair",
-          demoOnly: true,
-        },
-      ]
-    : [],
-  tokens: hederaTokens,
-  stockTrader: hederaTusdc && hederaTwbtc ? { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 } : undefined,
+  adapters: [{
+    address: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS", rawEnv.hederaTestnetSwapAdapter) ??
+      getAddress(hederaDeployment.oracleSwapAdapter),
+    label: "OracleSwapAdapter (testnet)",
+    kind: "oracle-swap",
+    routeEncoding: "token-pair",
+    demoOnly: true,
+  }],
+  tokens: [
+    { address: hederaTusdc, symbol: "tUSDC", name: "Test USD Coin", decimals: 6, kind: "test", feed: HEDERA_USDC_USD_FEED },
+    { address: hederaTwbtc, symbol: "tWBTC", name: "Test wrapped bitcoin", decimals: 8, kind: "test", feed: HEDERA_BTC_USD_FEED },
+  ],
+  stockTrader: { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 },
   farmhand: "hash",
+  farmhandOperator: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS", rawEnv.hederaTestnetFarmhandOperator) ??
+    getAddress(hederaDeployment.farmhandOperator),
   nativeSymbol: "HBAR",
-  feeds: [HEDERA_BTC_USD_FEED, HEDERA_ETH_USD_FEED, HEDERA_USDC_USD_FEED],
+  feeds: [HEDERA_BTC_USD_FEED, HEDERA_USDC_USD_FEED],
 };
 
-export const chainConfigs: readonly ChainConfig[] = [baseConfig, hederaTestnetConfig];
+export const hederaConfig: ChainConfig = {
+  chain: hedera,
+  id: hedera.id,
+  name: "Hedera mainnet",
+  shortName: "hedera",
+  rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_RPC_URL", rawEnv.hederaRpcUrl, "https://mainnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hedera.id),
+  testnet: false,
+  factory: optionalAddress("NEXT_PUBLIC_HEDERA_FACTORY_ADDRESS", rawEnv.hederaFactory),
+  factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK", rawEnv.hederaFactoryDeployBlock),
+  logChunkBlocks: 1_000n,
+  maxScanBlocks: 50_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
+  sequencerUptimeFeed: null,
+  adapters: [],
+  tokens: [],
+  feeds: [],
+  farmhand: "hash",
+  nativeSymbol: "HBAR",
+};
+
+export const chainConfigs: readonly ChainConfig[] = [baseSepoliaConfig, hederaTestnetConfig, baseConfig, hederaConfig];
+export const CHAIN_PREFERENCE_KEY = "frogfarm:chain";
 
 export function getChainConfig(chainId: number | undefined): ChainConfig | undefined {
   return chainConfigs.find((c) => c.id === chainId);
 }
 
 export const defaultChainConfig: ChainConfig =
-  getChainConfig(Number(rawEnv.defaultChainId)) ?? baseConfig;
+  getChainConfig(Number(rawEnv.defaultChainId)) ?? baseSepoliaConfig;
 
 /** Looks up a configured token on a chain (case-insensitive). */
 export function findToken(config: ChainConfig, address: string | undefined): TokenInfo | undefined {
