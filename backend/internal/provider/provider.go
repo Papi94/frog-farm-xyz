@@ -9,13 +9,28 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/modelid"
 )
+
+// Provider names. Every allow-list of provider names (params, decision.v1, and this package) uses these.
+const (
+	NameJEV        = "jev"
+	NameMock       = "mock"
+	NameOpenRouter = "openrouter"
+	// NameRules marks an answer from an SDK rules strategy, which asks no model. Its model is the strategy's rulebook
+	// id, such as "trench-digger-1.0.0".
+	NameRules = "rules"
+)
+
+// KnownName reports whether name is a supported decision provider.
+func KnownName(name string) bool {
+	return name == NameJEV || name == NameMock || name == NameOpenRouter || name == NameRules
+}
 
 // Answer is a provider's validated answer.
 type Answer struct {
@@ -24,6 +39,9 @@ type Answer struct {
 	Choice        decision.Choice             `json:"choice"`
 	Confidence    float64                     `json:"confidence"`
 	Probabilities map[decision.Choice]float64 `json:"probabilities,omitempty"`
+	// Reading holds the detail behind a multi-question answer (OpenRouter). It goes to the private audit log only;
+	// signed reports carry just the provider name, model, choice, and confidence.
+	Reading *Reading `json:"reading,omitempty"`
 }
 
 // Strategy describes the template the provider decides for.
@@ -34,10 +52,15 @@ type Strategy struct {
 }
 
 // Input is everything a provider sees: the strategy, the owner's bounded notes, and the provider view of the
-// snapshot. It never contains addresses, grant IDs, credentials, or signing material.
+// snapshot. It never contains addresses, grant IDs, credentials, signing material, or news text.
 type Input struct {
 	Strategy Strategy    `json:"strategy"`
 	Market   market.View `json:"market"`
+	// Situation is the bucket-only view used by rules-led Farmhands. When set, the OpenRouter provider sends it
+	// instead of Market, so the model sees no prices. JEV never sends it.
+	Situation *Situation `json:"-"`
+	// Allowed restricts the options offered to the model. Empty means hold, buy, and sell. Hold is always offered.
+	Allowed []decision.Choice `json:"-"`
 }
 
 // Provider returns a categorical decision for one tick.
@@ -47,14 +70,12 @@ type Provider interface {
 	Decide(ctx context.Context, in Input) (Answer, error)
 }
 
-var modelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
-
 // Validate checks an answer's choice, confidence, and probabilities.
 func (a Answer) Validate() error {
-	if a.Provider != "jev" && a.Provider != "mock" {
+	if !KnownName(a.Provider) {
 		return fmt.Errorf("unknown provider %q", a.Provider)
 	}
-	if !modelPattern.MatchString(a.Model) {
+	if !modelid.Valid(a.Model) {
 		return errors.New("invalid model name")
 	}
 	if !a.Choice.Valid() {

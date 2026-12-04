@@ -58,9 +58,55 @@ type Record struct {
 	Decision      json.RawMessage  `json:"decision,omitempty"`
 	Execution     *exec.Result     `json:"execution,omitempty"`
 	Error         string           `json:"error,omitempty"`
+	// SDK is set on ticks decided by an SDK strategy: the engine's outcome and the signal fetches.
+	SDK *SDKTick `json:"sdk,omitempty"`
+
+	// Report is set only on the separate records the reporter writes for a signed-report or authorization ingest
+	// that failed, was rejected, was skipped, or needed retries. Such records carry no execution, so they never count
+	// as trades.
+	Report *ReportOutcome `json:"report,omitempty"`
 }
 
-// Log is an append-only JSONL writer.
+// ReportOutcome records one report or authorization ingest. It holds only fixed codes and categories, never the
+// indexer's address, the request, or error text.
+type ReportOutcome struct {
+	// Kind is the report kind, "authorization", "revocation", or "queue" for reports dropped because the queue was
+	// full.
+	Kind     string `json:"kind"`
+	GrantID  string `json:"grantId,omitempty"`
+	Sequence uint64 `json:"sequence,omitempty"`
+	Nonce    uint64 `json:"nonce,omitempty"`
+	// Status is accepted, rejected, failed, skipped, or dropped. A signed report is dropped when the indexer did not
+	// answer within the bounded attempts; its sequence is never reused. Ticks dropped from a full queue or at
+	// shutdown are dropped too, with Dropped counting them.
+	Status string `json:"status"`
+	// Code is the indexer's response code, or the local reason a report was skipped.
+	Code     string `json:"code,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
+	// Problem is a fixed transport category such as timeout or unreachable.
+	Problem string `json:"problem,omitempty"`
+	Dropped int64  `json:"dropped,omitempty"`
+	// Effect is a fixed code for what the outcome leaves in place at the indexer, set when the owner must act. A
+	// revocation the indexer did not store sets reporter-still-authorized: the indexer keeps its current
+	// authorization for the grant. An authorization it did not store sets grant-not-reported.
+	Effect string `json:"effect,omitempty"`
+	// Action is a fixed code for what the owner must do about Effect: sign-new-revocation-and-restart or
+	// sign-new-authorization-and-restart when the rejection is final for the signed bytes, or
+	// fix-indexer-configuration when a new signature would be refused the same way.
+	Action string `json:"action,omitempty"`
+	// Repeats counts identical earlier occurrences this record also stands for. It is set only on an authorization or
+	// revocation outcome with action fix-indexer-configuration, which the reporter meets before every report or tick
+	// while the indexer stays misconfigured. The first occurrence is written in full. Identical occurrences (the same
+	// kind, grant, nonce, status, code, problem, effect, and action) within the reporter's repeat window, 10 minutes
+	// after the last written record of that outcome, are counted instead of written. The next identical occurrence
+	// after the window is written with Repeats set to the count. When the outcome changes or the reporter stops, the
+	// last counted occurrence is written, with its own time and Repeats set to the number counted before it. So the
+	// number of occurrences is the number of records plus the sum of Repeats. Other outcomes never set it.
+	Repeats int64 `json:"repeats,omitempty"`
+}
+
+// Log is an append-only JSONL writer. It is safe for concurrent use: the farmhand's tick loop and the reporter's
+// worker share one Log, and mu makes each record one whole write, so lines never interleave.
 type Log struct {
 	mu       sync.Mutex
 	f        *os.File
@@ -98,8 +144,12 @@ func (l *Log) Append(r Record) error {
 	return l.f.Sync()
 }
 
-// Close closes the file.
-func (l *Log) Close() error { return l.f.Close() }
+// Close closes the file after any append in progress. Later appends fail.
+func (l *Log) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
+}
 
 // Trades returns the times of signed or submitted transactions recorded in the log at path, so cooldown and daily limits
 // survive restarts. A missing file means no trades.

@@ -345,19 +345,32 @@ describe("field status", () => {
     const { totalUsd } = await import("./fieldStatus");
     const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 1_000_000n, usdValue: 1,
       config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
-    expect(totalUsd({ tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: 1, partial: true });
-    expect(totalUsd({ tokens: [token, { ...token, balance: 0n, usdValue: undefined }] })).toEqual({ value: 1, partial: false });
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: 1, partial: true });
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: 0n, usdValue: undefined }] })).toEqual({ value: 1, partial: false });
   });
 
   it("totals confirmed zero balances as $0.00 without filling unknown amounts", async () => {
     const { totalUsd, formatUsd } = await import("./fieldStatus");
     const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 0n, usdValue: 0,
       config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
-    const result = totalUsd({ tokens: [token, { ...token, usdValue: undefined }] });
+    const result = totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, usdValue: undefined }] });
     expect(result).toEqual({ value: 0, partial: false });
     expect(formatUsd(result.value!)).toBe("$0.00");
-    expect(totalUsd({ tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: undefined, partial: true });
-    expect(totalUsd({ tokens: [] })).toEqual({ value: undefined, partial: false });
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: undefined, partial: true });
+    expect(totalUsd({ tokens: [] })).toEqual({ value: undefined, partial: true });
+  });
+
+  it("keeps the USD total unknown when the native read failed and token balances are zero", async () => {
+    const { totalUsd } = await import("./fieldStatus");
+    const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 0n, usdValue: 0,
+      config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
+    expect(totalUsd({ tokens: [token], nativeBalance: undefined })).toEqual({ value: undefined, partial: true });
+    expect(totalUsd({ tokens: [{ ...token, balance: 1_000_000n, usdValue: 1 }], nativeBalance: undefined }))
+      .toEqual({ value: 1, partial: true });
+    const { vaultBalanceSummary } = await import("./tokens");
+    const native = { symbol: "HBAR", decimals: 18 };
+    expect(vaultBalanceSummary({ tokens: [token], nativeBalance: undefined }, native)).toBe("Balances unavailable");
+    expect(vaultBalanceSummary({ tokens: [token], nativeBalance: 0n }, native)).toBe("Empty");
   });
 
   it("preserves spent history and removes all remaining authority when a grant is revoked", async () => {

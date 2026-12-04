@@ -89,10 +89,13 @@ function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: 
             ["Factory", addr(config.factory)],
             ["Factory deploy block", config.factoryDeployBlock?.toString() ?? "Not set"],
             ["Sequencer uptime feed", addr(config.sequencerUptimeFeed)],
-            ["Swap tools", config.adapters.length ? config.adapters.map((a) => a.label).join(", ") : "None deployed yet"],
-            ["Seed tokens", config.tokens.length ? config.tokens.map((t) => t.symbol).join(", ") : "None configured"],
-            ["Gas token", config.nativeSymbol],
-            ["Log scan", `${config.logChunkBlocks} blocks per request, at most ${config.maxScanBlocks} per refresh`],
+            ["Adapters", config.adapters.length ? config.adapters.map((a) => a.label).join(", ") : "None deployed yet"],
+            ["Tokens", config.tokens.length ? config.tokens.map((t) => t.symbol).join(", ") : "None configured"],
+            ["Native fee token", config.nativeSymbol],
+            ["Log scan", `${config.logChunkBlocks} blocks per request`],
+            ["Farm search", `Up to ${config.factoryScanLimits.discoveryChunks} log requests back from the newest block`],
+            ["Origin check", `Up to ${config.factoryScanLimits.originChunks} log requests back from the newest block`],
+            ["Scan request limit", `${config.factoryScanLimits.rpcRequests} requests per factory scan, retries included`],
           ]}
         />
         {!active && (

@@ -1,9 +1,13 @@
 package audit
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,5 +71,61 @@ func TestOpenTightensExistingLogPermissions(t *testing.T) {
 	}
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("mode %o, want 600", mode)
+	}
+}
+
+// The tick loop and the reporter worker append to one shared *Log (cmd/farmhand passes the same instance to both).
+// Appends from many goroutines must each land as one whole line.
+func TestConcurrentAppendsOnOneLogNeverTear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	red := &redact.Redactor{}
+	red.Add(strings.Repeat("k", 16))
+	l, err := Open(path, red)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const writers, each = 32, 40
+	// Records larger than a pipe buffer, so a write split by the kernel or an interleaved write would show.
+	pad := strings.Repeat("x", 9000)
+	var wg sync.WaitGroup
+	for w := range writers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range each {
+				rec := Record{Farmhand: "stock-trader", Error: fmt.Sprintf("w%03d-i%03d-%s", w, i, pad)}
+				if w%2 == 0 {
+					rec.Report = &ReportOutcome{Kind: "hold", Status: "dropped", GrantID: strconv.Itoa(w), Sequence: uint64(i + 1)}
+				}
+				if err := l.Append(rec); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != writers*each {
+		t.Fatalf("%d lines, want %d", len(lines), writers*each)
+	}
+	seen := map[string]bool{}
+	for n, line := range lines {
+		var rec Record
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d is torn: %v", n, err)
+		}
+		id, rest, ok := strings.Cut(rec.Error, "-"+pad[:1])
+		if !ok || rest != pad[1:] || seen[id] {
+			t.Fatalf("line %d holds a damaged or repeated record %q", n, id)
+		}
+		seen[id] = true
 	}
 }

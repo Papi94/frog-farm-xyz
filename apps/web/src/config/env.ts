@@ -26,7 +26,12 @@ export const rawEnv = {
   hederaTestnetTwbtc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS,
   hederaTestnetFarmhandOperator: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS,
   featureAgentProposals: process.env.NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS,
-  indexerUrl: process.env.NEXT_PUBLIC_INDEXER_URL,
+  indexerUrls: {
+    8453: process.env.NEXT_PUBLIC_INDEXER_URL_8453,
+    84532: process.env.NEXT_PUBLIC_INDEXER_URL_84532,
+    295: process.env.NEXT_PUBLIC_INDEXER_URL_295,
+    296: process.env.NEXT_PUBLIC_INDEXER_URL_296,
+  },
 } as const;
 
 /** Problems found while reading public configuration, shown in the UI instead of failing silently. */
@@ -68,6 +73,21 @@ export function urlOr(name: string, value: string | undefined, fallback: string)
     return fallback;
   }
   return trimmed;
+}
+
+/** Public read API base for one chain. Ignore empty or invalid values without exposing them in warnings. */
+export function optionalIndexerUrl(chainId: keyof typeof rawEnv.indexerUrls, value = rawEnv.indexerUrls[chainId]): string | undefined {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+      return url.href;
+    }
+  } catch {
+    // Invalid URLs are reported with the variable name only.
+  }
+  configWarnings.push(`NEXT_PUBLIC_INDEXER_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
+  return undefined;
 }
 
 /** Feature flags are off unless explicitly set to "true". */

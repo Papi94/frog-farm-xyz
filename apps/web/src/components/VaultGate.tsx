@@ -48,18 +48,20 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
         {errorMessage(scope.discovery.error)}
       </ReadError>;
     }
+    const partial = scope.discovery.data?.partial === true;
     return (
       <EmptyState
         eyebrow="A field of your own"
-        title={scope.account ? "Plant your first farm" : "Connect to see your farms"}
+        title={partial ? "No farms found in the scanned blocks" : scope.account ? "Plant your first farm" : "Connect to see your farms"}
         description={
-          scope.account
+          partial ? "Farm discovery covered recent blocks. Older farms may be missing."
+            : scope.account
             ? "Create a vault through the factory, or add a vault the factory created for you."
             : "Connect the owner wallet. Your fields come from the factory's VaultCreated events."
         }
         actions={
           <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-            {scope.account ? "Plant your first farm" : "Connect wallet"}
+            {partial ? "Create a vault" : scope.account ? "Plant your first farm" : "Connect wallet"}
           </Link>
         }
       />
@@ -72,16 +74,17 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
     </ReadError>;
   }
   if (scope.origin.data?.status === "unverified") {
+    const { partial, reason } = scope.origin.data;
     const remembered = watched.vaults.some((v) => same(v, scope.vault!));
     return (
       <section className="card ff-unverified">
-        <h2>Not a Frog Farm vault from the configured factory.</h2>
-        <Notice kind="danger">
+        <h2>{partial ? "Could not verify the vault’s factory origin" : "Not a Frog Farm vault from the configured factory."}</h2>
+        <Notice kind={partial ? "warning" : "danger"}>
           <p>
             <span className="mono break">{scope.vault}</span>
           </p>
-          <p>{scope.origin.data.reason}</p>
-          <p>Owner actions are not offered for it. A look-alike contract can copy the vault&apos;s interface; only the factory&apos;s own VaultCreated event proves the origin.</p>
+          <p>{reason}</p>
+          <p>Owner actions require a VaultCreated event from the configured factory.</p>
         </Notice>
         <div className="actions">
           {remembered && (

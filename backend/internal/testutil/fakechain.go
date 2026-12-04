@@ -39,8 +39,11 @@ type Chain struct {
 	Gas        uint64
 	Nonce      uint64
 	Tip        *big.Int
+	GasPrice   *big.Int
 	// SendErr, when set, is returned by SendTransaction after the transaction is recorded.
 	SendErr error
+	// Balances holds native balances for BalanceAt; missing accounts have zero.
+	Balances map[common.Address]*big.Int
 }
 
 // New returns an empty fake chain at block 100.
@@ -50,8 +53,10 @@ func New(blockTime uint64) *Chain {
 		methods:  map[key]abi.Method{},
 		Head:     &types.Header{Number: big.NewInt(100), Time: blockTime, BaseFee: big.NewInt(1_000_000)},
 		Receipts: map[common.Hash]*types.Receipt{},
+		Balances: map[common.Address]*big.Int{},
 		Gas:      300_000,
 		Tip:      big.NewInt(1_000),
+		GasPrice: big.NewInt(2_000_000),
 	}
 }
 
@@ -122,6 +127,17 @@ func (c *Chain) HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
 func (c *Chain) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error)   { return c.Gas, nil }
 func (c *Chain) PendingNonceAt(context.Context, common.Address) (uint64, error)  { return c.Nonce, nil }
 func (c *Chain) SuggestGasTipCap(context.Context) (*big.Int, error)              { return c.Tip, nil }
+func (c *Chain) SuggestGasPrice(context.Context) (*big.Int, error)               { return c.GasPrice, nil }
+
+// BalanceAt returns the configured native balance.
+func (c *Chain) BalanceAt(_ context.Context, a common.Address, _ *big.Int) (*big.Int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if b, ok := c.Balances[a]; ok {
+		return new(big.Int).Set(b), nil
+	}
+	return new(big.Int), nil
+}
 
 // SendTransaction records the transaction.
 func (c *Chain) SendTransaction(_ context.Context, tx *types.Transaction) error {

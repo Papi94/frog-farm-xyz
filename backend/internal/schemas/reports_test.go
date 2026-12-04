@@ -78,14 +78,10 @@ func runSchema(t *testing.T, schema, dir string, kinds []string, goCheck func([]
 func TestReportPayloadSchemaFixtures(t *testing.T) {
 	for _, kind := range []string{"decision", "hold", "execution-context"} {
 		t.Run(kind, func(t *testing.T) {
+			// report.ValidatePayload, which the reporter runs before signing, must agree with the schema on every
+			// fixture. It includes the byte-level payload rules.
 			runSchema(t, "reports/payloads/"+kind+".v1.schema.json", "reports/"+kind+".v1",
-				[]string{"valid", "invalid"}, nil)
-			// Every valid fixture also passes the byte-level payload rules.
-			for name, b := range fixtures(t, "reports/"+kind+".v1/valid") {
-				if err := report.CheckPayload(b); err != nil {
-					t.Errorf("%s: %v", name, err)
-				}
-			}
+				[]string{"valid", "invalid"}, func(b []byte) error { return report.ValidatePayload(kind, b) })
 		})
 	}
 }
@@ -155,6 +151,9 @@ func TestReportVectorsMatchSchemas(t *testing.T) {
 		s := compile(t, "reports/payloads/"+req.Report.Kind+".v1.schema.json")
 		if err := schemaValid(s, payload); err != nil {
 			t.Errorf("%s payload: %v", r.Name, err)
+		}
+		if err := report.ValidatePayload(req.Report.Kind, payload); err != nil {
+			t.Errorf("%s payload: Go check: %v", r.Name, err)
 		}
 	}
 	for _, n := range v.Negative {
@@ -325,4 +324,63 @@ func TestServedAuthorizationShapes(t *testing.T) {
 	if schemaValid(recordSchema, b) == nil {
 		t.Error("report record nesting the whole authorization request, with chainId, passed the schema")
 	}
+}
+
+// TestIsModelMatchesSchemaModelDef pins report.IsModel, which the reporter uses to decide whether a provider model
+// can be reported, to the payload schemas' $defs.model as merged: the decision and hold definitions must be
+// identical, and IsModel must agree with the compiled definition on every string of up to four characters over an
+// alphabet covering each rule (letters, digits, '.', '-', '_', '/', uppercase, ':'), on lengths around the 64 limit,
+// and on the model lists of TestReportModelPattern.
+func TestIsModelMatchesSchemaModelDef(t *testing.T) {
+	var defs [2]json.RawMessage
+	for i, kind := range []string{"decision", "hold"} {
+		b, err := os.ReadFile(filepath.Join(schemasDir, "reports/payloads", kind+".v1.schema.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Defs map[string]json.RawMessage `json:"$defs"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		defs[i] = doc.Defs["model"]
+	}
+	if len(defs[0]) == 0 || !bytes.Equal(defs[0], defs[1]) {
+		t.Fatal("decision and hold $defs.model differ or are missing")
+	}
+	s := compile(t, "reports/payloads/decision.v1.schema.json#/$defs/model")
+	var corpus []string
+	alphabet := []string{"a", "1", ".", "-", "_", "/", "A", ":"}
+	var grow func(prefix string, n int)
+	grow = func(prefix string, n int) {
+		corpus = append(corpus, prefix)
+		if n == 0 {
+			return
+		}
+		for _, c := range alphabet {
+			grow(prefix+c, n-1)
+		}
+	}
+	grow("", 4)
+	for _, n := range []int{63, 64, 65, 66} {
+		corpus = append(corpus, strings.Repeat("a", n), "jev-1."+strings.Repeat("0", n-6), "a/"+strings.Repeat("b", n-2))
+	}
+	corpus = append(corpus, "jev-1.15.0-rc1", "typesafe/jev-1.14", "01-ai/yi-1.5-34b", "jev-1.0.0-rc.1", "llama_3.1-8b",
+		"rpc.example.com", "10.0.0.1", "typesafe/10.0.0.1", "x/evil.com", "user:pass@host", "jev 1.14", "jev\t1", "1-2_3",
+		"é", "jév-1")
+	accepted := 0
+	for _, m := range corpus {
+		want := s.Validate(m) == nil
+		if got := report.IsModel(m); got != want {
+			t.Errorf("model %q: IsModel %v, schema %v", m, got, want)
+		}
+		if want {
+			accepted++
+		}
+	}
+	if accepted == 0 || accepted == len(corpus) {
+		t.Fatalf("degenerate corpus: %d of %d accepted", accepted, len(corpus))
+	}
+	t.Logf("IsModel agrees with $defs.model on %d strings, %d accepted", len(corpus), accepted)
 }

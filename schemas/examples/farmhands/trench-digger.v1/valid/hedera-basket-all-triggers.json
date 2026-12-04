@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "trench-digger",
+  "rulebook": "trench-digger-1.0.0",
+  "chainId": 296,
+  "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+  "assets": [
+    "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+    "0x00000000000000000000000000000000000e7401"
+  ],
+  "triggers": [
+    {
+      "kind": "drop24hPct",
+      "pct": 7.5
+    },
+    {
+      "kind": "belowHighPct",
+      "days": 30,
+      "pct": 20
+    },
+    {
+      "kind": "belowAvgPct",
+      "days": 7,
+      "pct": 4.25
+    }
+  ],
+  "buySize": "12.5",
+  "cooldownHours": 12,
+  "maxBuysPerDay": 2,
+  "priceSource": "chainlink",
+  "maxSourceGapPct": 1.5,
+  "deeperDipMultiplier": 1.5
+}

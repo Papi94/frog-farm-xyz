@@ -61,7 +61,7 @@ export function inspectorPermits(state: Pick<VaultState, "grants" | "nowSeconds"
 /** Sum of known balances, or undefined when every balance is unknown or unpriced. */
 export function totalUsd(state: Pick<VaultState, "tokens" | "nativeBalance">): { value?: number; partial: boolean } {
   let value: number | undefined;
-  let partial = state.nativeBalance !== undefined && state.nativeBalance > 0n;
+  let partial = state.nativeBalance === undefined || state.nativeBalance > 0n;
   let hasZeroBalance = state.nativeBalance === 0n;
   for (const t of state.tokens) {
     if (t.balance === 0n) {

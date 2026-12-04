@@ -4,10 +4,10 @@ import { useCallback, useId, useRef, useState } from "react";
 import type { ChainConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
-import type { PageRequest } from "@/lib/reports/indexer";
+import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
 import { decisionFor } from "@/lib/reports/presentation";
 import type { ReportRow } from "@/lib/reports/stream";
-import { reportsIndexer, REPORTS_PAGE_SIZE, type useReports } from "@/lib/reports/useReports";
+import type { useReports } from "@/lib/reports/useReports";
 import type { VerificationCode } from "@/lib/reports/verify";
 import { tokenMeta } from "@/lib/tokens";
 import { Icon } from "./icons";
@@ -71,7 +71,7 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
   const { record, result } = row;
   const { title, description } = summary(row, state, config);
   const decision = decisionFor(row, rows);
-  const seal = result.status === "failed" ? `Not verified (${reasons[result.code]})`
+  const seal = result.status === "failed" ? `Not verified: ${reasons[result.code]}`
     : result.status === "stale" ? "Stale" : "Verified by the Farmhand’s key";
   return (
     <div className="report-entry" id={result.status === "failed" ? undefined : reportId(row)}>
@@ -114,9 +114,9 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
   return (
     <section id="farmhand-reports" className="vault-ledger farmhand-report-slot" aria-labelledby={id}>
       <header className="vault-ledger-rail">
-        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Farmhand reports (signed)</h2>
+        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed Farmhand reports</h2>
       </header>
-      {!reportsIndexer ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
+      {!config.indexerUrl ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
         <>
           <div className="report-toolbar">
             <p>Farmhand claims. The on-chain ledger is the record of trades.</p>
@@ -131,13 +131,15 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
           </div>
           {query.isPending ? <FieldLoading label="Checking report signatures" /> : query.isError ? (
             <div className="report-controls" role="status">
-              <p>Could not check reports. Try the indexer and chain reads again.</p>
+              <p>{query.error instanceof IndexerChainMismatchError || query.error instanceof IndexerBadRequestError
+                ? query.error.message : "Could not check reports. Try the indexer and chain reads again."}</p>
               <button type="button" className="btn btn-secondary" aria-disabled={query.isFetching}
                 onClick={() => { if (!query.isFetching) void query.refetch(); }}>Retry reports</button>
             </div>
           ) : missing ? (
             <p>{missing === "unknown-vault" ? "The indexer has not listed this vault yet."
-              : missing === "unknown-grant" ? "The indexer has not listed this grant yet." : "No reporter authorization is available."}</p>
+              : missing === "unknown-grant" ? "The indexer has not listed this grant yet."
+              : "This Farmhand has not authorized a reporter yet."}</p>
           ) : (
             <>
               {sorted.length ? (

@@ -268,7 +268,7 @@ export function DeployScreen() {
               }}
             >
               <p className="small muted">
-                Already deployed a FrogVault on {config.name}? Paste its address here. We verify the factory&apos;s VaultCreated log and confirm your wallet owns it.
+                Already deployed a FrogVault on {config.name}? Paste its address here. The app looks for the factory&apos;s VaultCreated event in the origin scan window and checks that your wallet owns the vault.
               </p>
               <label className="field">
                 <span>Vault address</span>

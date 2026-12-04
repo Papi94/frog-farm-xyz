@@ -52,6 +52,19 @@ type Farmhand struct {
 
 	// Trades holds submitted trade times for cooldown and daily limits.
 	Trades []time.Time
+
+	// SDK, when set, decides each tick with an SDK strategy instead of Provider. The rest of the tick is unchanged.
+	SDK *SDKRunner
+
+	// Reports, when set, receives each tick's record after it is written to the audit log. Enqueue must not block;
+	// *reporter.Reporter queues the record and signs and sends in the background, so reporting never delays or
+	// changes a tick.
+	Reports ReportQueue
+}
+
+// ReportQueue accepts written audit records for signed reporting. *reporter.Reporter satisfies it.
+type ReportQueue interface {
+	Enqueue(r audit.Record)
 }
 
 // Tick runs one decision cycle and always tries to write an audit record. The returned record is what was written.
@@ -67,12 +80,20 @@ func (f *Farmhand) Tick(ctx context.Context) (audit.Record, error) {
 		Operator: f.Operator,
 		DryRun:   f.DryRun,
 	}
+	if f.SDK != nil {
+		rec.Farmhand, rec.Strategy, rec.Provider = f.SDK.meta()
+	}
 	err := f.tick(ctx, now, &rec)
 	if err != nil {
 		rec.Error = f.Redactor.Error(err)
 	}
 	if aerr := f.Audit.Append(rec); aerr != nil {
 		return rec, fmt.Errorf("audit append: %w", aerr)
+	}
+	// Reports run after the audit record is written and outside the trade path. The queue gets its own copy of the
+	// fields it reports, and the tick's result does not depend on it.
+	if f.Reports != nil {
+		f.Reports.Enqueue(rec)
 	}
 	return rec, err
 }
@@ -88,6 +109,9 @@ func (f *Farmhand) tick(ctx context.Context, now time.Time, rec *audit.Record) e
 	res, ok := f.Policy.Gate(now, snap, f.Trades)
 	if !ok {
 		return f.finish(ctx, now, rec, res)
+	}
+	if f.SDK != nil {
+		return f.sdkTick(ctx, now, rec, snap)
 	}
 
 	pctx, cancel := context.WithTimeout(ctx, f.ProviderTimeout)
