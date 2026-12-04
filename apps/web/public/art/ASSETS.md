@@ -22,6 +22,9 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `resting-farmhand.webp` | 384 × 410 · 35,766 B · alpha | Seated sprite for fields waiting on rate-limit windows |
 | `seed-satchel.webp` | 384 × 256 · 27,000 B · alpha | Unassigned fields, setup parameters, loading and pending transactions |
 | `custom-agent-farmhand.webp` | 384 × 370 · 41,386 B · alpha | Pepe mechanic for the home shortcut to operator permissions |
+| `farm-world-bg.webp` | 1376 × 768 · 130,076 B | Full-bleed illustrated Frog Farm homestead world backdrop with sunny sky band, barn, silo, frog pond, wooden fence, and open central meadow |
+| `farmer-welcome.webp` | 474 × 680 · 83,682 B · alpha | Classic Pepe farmer with a single woven straw hat, plaid shirt, denim overalls, garden spade and potted seedling, greeting owners on the Farm Home |
+| `price-scarecrow.webp` | 535 × 640 · 74,984 B · alpha | Friendly Price-Guard Scarecrow with stitched burlap smile, brass lantern, and perched tree frog, representing the Chainlink price-floor guardian |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -81,6 +84,14 @@ The built-in ImageGen tool mocked up the whole home screen from a browser screen
 - **`custom-agent-farmhand.webp`:** A waist-up classic Pepe farm mechanic with heavy eyelids, broad reddish-brown lips, one cream canvas cap, a rust-red bandana and faded denim overalls. He holds a small spanner and a potted sprout. Frame the silhouette on genuine alpha. Use flat ink and restrained stippling. Both assets exclude text, logos, UI and watermarks.
 - **Panorama revision:** Keep the wide background and fence intact. Match the original owner's wider head, relaxed eyes, curved lips, single straw hat and folded-arm pose. Save the full-size revision as `home-panorama-v2.png`.
 - **Field edge:** A low panoramic fringe of grass, clover and seedlings in muted olive ink with a shared root edge. Use sparse tufts and genuine alpha. Keep it text-free. The WebP crops the transparent margins of `crew-field-edge.png`.
+
+### Game world hero assets (Game UI pass)
+
+Three new illustrations extend the same dark forest-ink, flat matte storybook, vintage print-stippled world for the full-screen Game Shell and Farm Home:
+
+- **`farm-world-bg.webp`:** Full-bleed 16:9 countryside meadow beneath an uncluttered dusty-blue sky and cream clouds (leaving room for the floating Top HUD), with rolling sage hills, a terracotta-red Vault Barn and ribbed silo on the upper right, a slate-teal frog pond with lily pads in the lower left, leafy framing trees, a honey-wood perimeter fence, and an open sunny meadow with curving sandy path for live HTML farm plots. No characters, text, or UI.
+- **`farmer-welcome.webp`:** Full-body classic Pepe farmer with one clean single woven straw hat (replacing the double-hat hero), red plaid flannel shirt, denim overalls, leather boots, wooden planting spade, and a potted green seedling sprout. Isolated on genuine alpha transparency with crisp ink contours and zero halo.
+- **`price-scarecrow.webp`:** Friendly stitched-burlap Price-Guard Scarecrow in a single straw hat and patched sage-and-denim coat on a honey-wood stake, holding a warm brass lantern with a smiling green tree frog perched on his arm. Represents the protective Chainlink price floor without text or crypto logos. Isolated on genuine alpha transparency.
 
 ## Replacing or extending artwork
 

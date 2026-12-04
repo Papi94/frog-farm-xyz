@@ -30,6 +30,24 @@ export const art = {
   hashAtWork: { src: "/art/hash-at-work.webp", width: 384, height: 421, alt: "" },
   restingFarmhand: { src: "/art/resting-farmhand.webp", width: 384, height: 410, alt: "" },
   seedSatchel: { src: "/art/seed-satchel.webp", width: 384, height: 256, alt: "" },
+  farmWorldBg: {
+    src: "/art/farm-world-bg.webp",
+    width: 1376,
+    height: 768,
+    alt: "Sunny hand-illustrated Frog Farm countryside meadow with a red vault barn, silo, wooden fence, curving footpath, and frog pond.",
+  },
+  farmerWelcome: {
+    src: "/art/farmer-welcome.webp",
+    width: 474,
+    height: 680,
+    alt: "Pepe frog farmer in a single straw hat, red plaid shirt, and blue denim overalls holding a garden spade and a potted seedling.",
+  },
+  priceScarecrow: {
+    src: "/art/price-scarecrow.webp",
+    width: 535,
+    height: 640,
+    alt: "Friendly smiling farm scarecrow wearing a straw hat, carrying a brass lantern with a tiny green frog perched on its wooden arm.",
+  },
 } as const satisfies Record<string, ArtAsset>;
 
 export type FarmhandId = "blue-chip" | "hash";
