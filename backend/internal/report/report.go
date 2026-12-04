@@ -5,8 +5,9 @@
 // SignReport and VerifyReport check payload bytes only with CheckPayload, not against the kind's JSON Schema. Callers
 // must run the kind-schema check themselves before signing or accepting a payload: the backend reporter runs
 // ValidatePayload on every payload it builds, before reserving a sequence and calling SignReport
-// (internal/reporter builder.finish), and the indexer runs its embedded JSON Schemas after verifying the signatures
-// and before storing (internal/indexer/ingest PayloadValidator.Validate, called from Handler.report).
+// (internal/reporter builder.finish), and the indexer runs its embedded JSON Schema for the kind and the payload's
+// schemaVersion, then CheckPayloadRules, after verifying the signatures and before storing
+// (internal/indexer/ingest PayloadValidator.Validate, called from Handler.report).
 //
 // Hashing is written out by hand for the two fixed types instead of going through a generic typed-data encoder.
 // schemas/reports/vectors.json, produced independently with go-ethereum's apitypes and cross-checked with cast, pins
