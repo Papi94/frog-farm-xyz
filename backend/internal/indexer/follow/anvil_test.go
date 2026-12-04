@@ -15,20 +15,24 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/follow"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/indexertest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/ingest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -132,6 +136,60 @@ func TestFollowerAgainstAnvil(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Settings transactions on the real chain. A: a settings-only update (multicall setAdapter) whose asset has no
+	// live buy grant, because the demo revoked grant 1. B: a hire multicall creating a new buy grant, valid. C: an
+	// ownerExecute carrying a suffix, which emits no GrantCreated or AdapterSet and so is not a settings transaction.
+	tUSDC, tWBTC, adapter := find("tUSDC"), find("tWBTC"), find("OracleSwapAdapter")
+	doc := func(buySize string) []byte {
+		c, err := settings.Canonical([]byte(`{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0",` +
+			`"chainId":31337,"stable":"` + strings.ToLower(tUSDC.Hex()) + `","assets":["` + strings.ToLower(tWBTC.Hex()) +
+			`"],"triggers":[{"kind":"drop24hPct","pct":5}],"buySize":"` + buySize + `","cooldownHours":6,` +
+			`"maxBuysPerDay":4,"priceSource":"coinbase","maxSourceGapPct":2}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	send := func(call, canonical []byte) common.Hash {
+		t.Helper()
+		input, err := settings.AppendSuffix(call, canonical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h common.Hash
+		if err := rc.CallContext(ctx, &h, "eth_sendTransaction", map[string]any{
+			"from": anvilOwner, "to": vaultAddr, "data": hexutil.Bytes(input),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	setAdapter, _ := vault.ABI.Pack("setAdapter", adapter, true)
+	updateCall, _ := vault.ABI.Pack("multicall", [][]byte{setAdapter})
+	txA := send(updateCall, doc("5"))
+	type grantParams struct {
+		Operator               common.Address
+		Adapter                common.Address
+		TokenIn                common.Address
+		TokenOut               common.Address
+		MaxAmountPerTrade      *big.Int
+		TotalBudget            *big.Int
+		Expiry                 uint64
+		MaxExecutionsPerWindow uint32
+		WindowSeconds          uint32
+		RouteHashes            [][32]byte
+	}
+	route := crypto.Keccak256Hash(append(tUSDC.Bytes(), tWBTC.Bytes()...))
+	grantInner, err := vault.ABI.Pack("grant", []grantParams{{anvilOperator, adapter, tUSDC, tWBTC, big.NewInt(100e6),
+		big.NewInt(300e6), uint64(time.Now().Add(48 * time.Hour).Unix()), 4, 6 * 3600, [][32]byte{route}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hireCall, _ := vault.ABI.Pack("multicall", [][]byte{grantInner})
+	hireDoc := doc("10")
+	txB := send(hireCall, hireDoc)
+	executeCall, _ := vault.ABI.Pack("ownerExecute", []call{{Target: anvilOther, Value: new(big.Int), Data: []byte{}}})
+	send(executeCall, doc("7"))
 	if err := rc.CallContext(ctx, nil, "anvil_mine", hexutil.Uint64(3)); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +235,38 @@ func TestFollowerAgainstAnvil(t *testing.T) {
 		t.Fatalf("executions: %+v", ex)
 	}
 	calls, _, _ := st.OwnerCalls(vaultAddr, store.Page{Limit: 10})
-	if len(calls) != 1 || calls[0].Target != anvilOther || calls[0].Selector != "0x00000000" || calls[0].TxHash != txHash {
+	if len(calls) != 2 || calls[0].Target != anvilOther || calls[0].Selector != "0x00000000" || calls[0].TxHash != txHash {
 		t.Fatalf("owner calls: %+v", calls)
+	}
+
+	// The real eth_getLogs topic filter returned the AdapterSet and GrantCreated transactions; the demo's own setup
+	// multicall carries no suffix and the ownerExecute is not a settings transaction, so neither is recorded.
+	sv, _ := st.Settings(vaultAddr, store.Page{Limit: 10})
+	if len(sv.History) != 2 || sv.History[0].TxHash != txA || sv.History[0].Error != settings.CodeBuyNotGranted ||
+		sv.History[1].TxHash != txB || sv.History[1].Status != settings.StatusValid {
+		t.Fatalf("settings history: %+v", sv.History)
+	}
+	if cur := sv.Current[settings.FarmhandTrenchDigger]; cur.TxHash != txB || *cur.SettingsHash != settings.Hash(hireDoc) {
+		t.Fatalf("current settings: %+v", cur)
+	}
+	// The runner's check against the same chain and the read API: getToken, the feeds, and the operator's grants.
+	readAPI, err := api.New(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(readAPI)
+	defer srv.Close()
+	idx := settings.IndexerClient{BaseURL: srv.URL}
+	got, h, err := settings.LoadAndVerify(ctx, settings.EthChain{RPC: rc, Operator: anvilOperator}, idx, vaultAddr,
+		settings.FarmhandTrenchDigger)
+	if err != nil || h != settings.Hash(hireDoc) || got.TrenchDigger.BuySize != "10" {
+		t.Fatalf("LoadAndVerify: %v %s", err, h)
+	}
+	_, _, err = settings.LoadAndVerify(ctx, settings.EthChain{RPC: rc, Operator: anvilOther}, idx, vaultAddr,
+		settings.FarmhandTrenchDigger)
+	var ue *settings.UnverifiedError
+	if !errors.As(err, &ue) || ue.Reason != settings.CodeBuyNotGranted {
+		t.Fatalf("another operator: %v", err)
 	}
 
 	// Ingest against the same chain: getGrant on-chain, and the revocation time from the follower.

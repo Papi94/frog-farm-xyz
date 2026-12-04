@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "trench-digger",
+  "rulebook": "trench-digger-1.0.0",
+  "chainId": 296,
+  "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+  "assets": [
+    "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1"
+  ],
+  "triggers": [
+    {
+      "kind": "drop24hPct",
+      "pct": 5
+    }
+  ],
+  "buySize": "10",
+  "cooldownHours": 6,
+  "maxBuysPerDay": 4,
+  "priceSource": "coinbase",
+  "maxSourceGapPct": 2
+}

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "weathervane",
+  "rulebook": "weathervane-btc-1.1.0",
+  "chainId": 8453,
+  "stable": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  "basket": [
+    {
+      "asset": "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",
+      "targetPct": 30,
+      "trimAbovePct": 45
+    },
+    {
+      "asset": "0x4200000000000000000000000000000000000006",
+      "targetPct": 20,
+      "trimAbovePct": 30
+    },
+    {
+      "asset": "0xb20000000000000000000078ee7ce2fe4908108c",
+      "targetPct": 10,
+      "trimAbovePct": 15
+    },
+    {
+      "asset": "0xb20000000000000000000000000000000000a4a1",
+      "targetPct": 10,
+      "trimAbovePct": 15
+    }
+  ],
+  "comfort": "busy",
+  "decisionModel": "on",
+  "newsCaution": "standard",
+  "execution": "swap"
+}
