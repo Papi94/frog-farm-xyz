@@ -5,6 +5,7 @@ import { sameToken, type HireRegistry, type HireToken } from "@/config/hireRegis
 import { decodeV3Path } from "@/lib/route";
 import { quoteV3Path, withRouteDeadline } from "@/lib/routeAvailability";
 import { MAX_GRANTS_SHOWN } from "@/lib/chainReads";
+import { isLivePermit } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 import { buildFloorSimulation, decodeFloorSimulation, type FloorResult, type VaultCall } from "@/lib/vaultCalls";
 import type { BuiltGrant } from "../stockTrader";
@@ -49,6 +50,33 @@ export type HireSnapshotResult = { snapshot: HireSnapshot; checks: HireCheck[] }
 
 export function hireReadClient(config: ChainConfig) {
   return createPublicClient({ transport: http(config.rpcUrl, { timeout: 2_000, retryCount: 0 }), cacheTime: 0 });
+}
+
+/** Never use a partial grant window to authorize an atomic replacement. */
+export async function readLiveHireGrantIds(client: PublicClient, input: {
+  vault: Address; operator: Address; snapshot?: Pick<HireSnapshot, "blockNumber" | "nowSeconds" | "firstGrantId">;
+}): Promise<bigint[] | undefined> {
+  const deadline = AbortSignal.timeout(HIRE_READ_TIMEOUT_MS);
+  const read = async () => {
+    const head = input.snapshot ?? await client.getBlock({ blockTag: "latest", includeTransactions: false })
+      .then(({ number, timestamp }) => ({ blockNumber: number, nowSeconds: timestamp, firstGrantId: undefined }));
+    if (!head || head.blockNumber === null) return undefined;
+    const contract = { address: input.vault, abi: frogVaultAbi, blockNumber: head.blockNumber } as const;
+    const nextId = head.firstGrantId ?? await client.readContract({ ...contract, functionName: "nextGrantId" });
+    if (nextId < 1n) return undefined;
+    const live: bigint[] = [];
+    for (let first = 1n; first < nextId; first += 12n) {
+      deadline.throwIfAborted();
+      const count = Number(nextId - first < 12n ? nextId - first : 12n);
+      const ids = Array.from({ length: count }, (_, i) => first + BigInt(i));
+      const grants = await Promise.all(ids.map((id) => client.readContract({ ...contract, functionName: "getGrant", args: [id] })));
+      grants.forEach((grant, i) => {
+        if (sameToken(grant.operator, input.operator) && isLivePermit(grant, head.nowSeconds)) live.push(ids[i]);
+      });
+    }
+    return live;
+  };
+  return withRouteDeadline(read().catch(() => undefined), () => undefined, HIRE_READ_TIMEOUT_MS);
 }
 
 function freshFeedCheck(checks: HireCheck[], token: HireToken, code: "feed-fresh" | "feed-stale" | "feed-unavailable") {
