@@ -182,9 +182,12 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       initialAssets: [hedera.tokens[1]],
     });
     expect(deriveBasketAssetChecks({ config: hedera, basket: draft.basket })[0].status).toBe("ready");
-    expect(deriveBasketAssetChecks({ config: baseSepolia, basket: [
-      { ...draft.basket[0], address: baseSepolia.tokens[1].address, symbol: baseSepolia.tokens[1].symbol },
-    ] })[0].status).toBe("blocked-price");
+    const baseBasket = [{ ...draft.basket[0], address: baseSepolia.tokens[1].address, symbol: baseSepolia.tokens[1].symbol }];
+    expect(deriveBasketAssetChecks({ config: baseSepolia, basket: baseBasket })[0].status).toBe("ready");
+    expect(deriveBasketAssetChecks({
+      config: { ...baseSepolia, routeUnavailable: "Test pool prices sit below the oracle floor." },
+      basket: baseBasket,
+    })[0].status).toBe("blocked-price");
 
     const headline = buildHireContractHeadline(draft);
     expect(headline).toContain("60%");

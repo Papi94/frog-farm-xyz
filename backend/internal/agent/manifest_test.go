@@ -62,6 +62,13 @@ func TestPinnedMatchesDeployRecords(t *testing.T) {
 		ChainID          uint64 `json:"chainId"`
 	}
 	readJSON(t, "deploy/records/84532/deploy-1796327008.json", &baseSepolia)
+	var baseSepoliaPool struct {
+		UniswapV3Adapter string `json:"uniswapV3Adapter"`
+		TUSDC            string `json:"tUSDC"`
+		TWBTC            string `json:"tWBTC"`
+		ChainID          uint64 `json:"chainId"`
+	}
+	readJSON(t, "deploy/records/84532/uniswap-pool-1796412046.json", &baseSepoliaPool)
 	type runtime struct {
 		ChainID uint64 `json:"chainId"`
 		RPCURL  string `json:"rpcUrl"`
@@ -149,16 +156,34 @@ func TestPinnedMatchesDeployRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if baseSepolia.ChainID != 84532 || baseSepoliaPool.ChainID != 84532 {
+		t.Fatal("base sepolia record chain")
+	}
 	eqAddr(t, "84532 factory", b.Factory, baseSepolia.FrogVaultFactory)
 	eqAddr(t, "84532 adapter", b.Adapters[0].Address, baseSepolia.UniswapV3Adapter)
 	eqAddr(t, "84532 QuoterV2", b.QuoterV2, baseCfg.Uniswap.QuoterV2)
 	if b.Adapters[0].Quote != QuoteUniswapV3 || h.QuoterV2 != (common.Address{}) {
 		t.Error("84532 must quote through QuoterV2, and 296 has none")
 	}
+	eqAddr(t, "84532 adapter (pool record)", b.Adapters[0].Address, baseSepoliaPool.UniswapV3Adapter)
+	var baseDemoAdapter string
+	_ = json.Unmarshal(chains.Chains["84532"].Demo["uniswapV3Adapter"], &baseDemoAdapter)
+	eqAddr(t, "84532 adapter (chains.json)", b.Adapters[0].Address, baseDemoAdapter)
+	if len(b.HouseOperators) != 1 || b.HouseOperators[0] != h.HouseOperators[0] {
+		t.Error("84532 house operator differs from 296")
+	}
+	if b.Adapters[0].Encoding != route.EncodingV3Path || b.Adapters[0].DemoOnly {
+		t.Error("84532 adapter encoding")
+	}
+	if len(b.Tokens) != 2 {
+		t.Fatalf("84532 pins %d tokens, want the pool's tUSDC and tWBTC", len(b.Tokens))
+	}
+	eqAddr(t, "84532 tUSDC (pool record)", b.Tokens[0].Address, baseSepoliaPool.TUSDC)
+	eqAddr(t, "84532 tWBTC (pool record)", b.Tokens[1].Address, baseSepoliaPool.TWBTC)
 	for _, tok := range b.Tokens {
-		d, ok := chains.Chains["84532"].Tokens[tok.Symbol]
-		if !ok {
-			t.Fatalf("84532 %s missing", tok.Symbol)
+		var d deployToken
+		if err := json.Unmarshal(chains.Chains["84532"].Demo[tok.Symbol], &d); err != nil {
+			t.Fatalf("84532 %s missing from chains.json demo", tok.Symbol)
 		}
 		eqAddr(t, "84532 "+tok.Symbol, tok.Address, d.Address)
 		eqAddr(t, "84532 "+tok.Symbol+" feed", tok.Feed, d.ChainlinkUSDFeed)
@@ -229,6 +254,9 @@ func TestAdapterRoute(t *testing.T) {
 	b, _ := Pinned().Select(84532, true)
 	if _, ok := b.Adapters[0].Route(usdc, btc); ok {
 		t.Fatal("unpinned v3 route built")
+	}
+	if bp, ok := b.Adapters[0].Route(b.Tokens[0].Address, b.Tokens[1].Address); !ok || len(bp) != 43 {
+		t.Fatal("84532 pinned v3 route")
 	}
 }
 
