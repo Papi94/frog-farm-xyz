@@ -11,6 +11,7 @@ import {
   DripCardView,
   FaucetCardView,
   cooldownRefetchIntervalMs,
+  dripStatusPollIntervalMs,
   explorerLabel,
   formatCooldownTime,
   formatFaucetOffer,
@@ -639,6 +640,110 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
     expect(revertedText).not.toContain("already received test funds");
     expect(revertedHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
     expect(revertedHtml).toContain("disabled");
+
+    const unknownPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-unknown",
+      message: "Your test funds may have arrived. Check the links below. This address is in cooldown until Jan 16, 2027 · 08:00 UTC.",
+      nextEligibleAt: 1_800_086_400n,
+      drip: {
+        id: "drip_unk",
+        status: "unknown",
+        transfers: [
+          {
+            asset: "HBAR",
+            amount: "20",
+            status: "unknown",
+            txHash: TX_HBAR,
+            hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+          },
+        ],
+      },
+    };
+    const unknownHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        postResult: unknownPost,
+        onRequestDrip: noop,
+      }),
+    );
+    const unknownText = stripTags(unknownHtml);
+    expect(unknownHtml).toContain('data-faucet-state="unknown"');
+    expect(unknownText).toContain("Checking status");
+    expect(unknownText).toContain("Your test funds may have arrived. Check the links below.");
+    expect(unknownText).toContain("in cooldown until Jan 16, 2027 · 08:00 UTC.");
+    expect(unknownText).toContain("20 HBAR still confirming, check the explorer");
+    expect(unknownText).toContain("Checking status automatically for updates…");
+    expect(unknownHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+    expect(unknownHtml).toContain("disabled");
+
+    // Once polled status.lastDrip reconciles to confirmed, the view upgrades cleanly to Sent
+    const reconciledHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus({ eligible: false, eligibleReason: "address-cooldown", nextEligibleAt: 1_800_086_400n }),
+        postResult: unknownPost,
+        activeDrip: {
+          id: "drip_unk",
+          status: "confirmed",
+          transfers: [
+            {
+              asset: "HBAR",
+              amount: "20",
+              status: "confirmed",
+              txHash: TX_HBAR,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+            },
+          ],
+        },
+        walletBalanceSummary: "20 HBAR",
+        onRequestDrip: noop,
+      }),
+    );
+    expect(reconciledHtml).toContain('data-faucet-state="confirmed"');
+    expect(stripTags(reconciledHtml)).toContain("Test funds sent.");
+
+    // Poll interval: 15 s after 502 drip-unknown or unknown lastDrip, 5 s while pending, stops once reconciled
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: unknownPost,
+      }),
+    ).toBe(15_000);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        statusData: sampleDripStatus({ lastDrip: unknownPost.drip }),
+      }),
+    ).toBe(15_000);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        statusData: sampleDripStatus({
+          lastDrip: {
+            id: "drip_unk",
+            status: "partial",
+            transfers: [{ asset: "HBAR", amount: "20", status: "unknown", txHash: TX_HBAR }],
+          },
+        }),
+      }),
+    ).toBe(15_000);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: unknownPost,
+        statusData: sampleDripStatus({
+          eligible: true,
+          lastDrip: { id: "drip_unk", status: "confirmed", transfers: [] },
+        }),
+      }),
+    ).toBe(false);
   });
 });
 

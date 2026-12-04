@@ -278,6 +278,7 @@ describe("PR #70 drip API client and error catalog", () => {
       "ip-cooldown",
       "cap-reached",
       "drip-failed",
+      "drip-unknown",
       "drip-reverted",
       "disabled",
       "paused",
@@ -298,6 +299,7 @@ describe("PR #70 drip API client and error catalog", () => {
     }
 
     expect(isRetryableDripError("drip-failed")).toBe(true);
+    expect(isRetryableDripError("drip-unknown")).toBe(false);
     expect(isRetryableDripError("drip-reverted")).toBe(false);
     expect(isRetryableDripError("busy")).toBe(true);
     expect(isRetryableDripError("turnstile-failed")).toBe(false);
@@ -324,6 +326,37 @@ describe("PR #70 drip API client and error catalog", () => {
     if (!err502.ok) {
       expect(err502.error).toBe("drip-failed");
       expect(err502.message).toBe("The transfers could not be sent and nothing was paid. You can try again.");
+    }
+
+    const err502Unknown = parseDripPostResponse(
+      {
+        error: "drip-unknown",
+        message: "unknown",
+        nextEligibleAt: "2027-01-16T08:00:00Z",
+        drip: {
+          id: "drip_unk_all",
+          status: "unknown",
+          transfers: [
+            {
+              asset: "HBAR",
+              amount: "20",
+              status: "unknown",
+              txHash: TX_HBAR,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+            },
+          ],
+        },
+      },
+      502,
+    );
+    expect(err502Unknown.ok).toBe(false);
+    if (!err502Unknown.ok) {
+      expect(err502Unknown.error).toBe("drip-unknown");
+      expect(err502Unknown.message).toBe(
+        "Your test funds may have arrived. Check the links below. This address is in cooldown until Jan 16, 2027 · 08:00 UTC.",
+      );
+      expect(err502Unknown.drip?.status).toBe("unknown");
+      expect(err502Unknown.drip?.transfers[0].status).toBe("unknown");
     }
 
     const err502Reverted = parseDripPostResponse(

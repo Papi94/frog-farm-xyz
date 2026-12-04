@@ -52,6 +52,7 @@ import type { TxOutcome, TxState } from "@/lib/tx";
 
 const BASE_SEPOLIA_CHAIN_ID = 84532;
 const PENDING_POLL_INTERVAL_MS = 5_000;
+const UNKNOWN_POLL_INTERVAL_MS = 15_000;
 const UNCONFIRMED_POLL_INTERVAL_MS = 10_000;
 const MAX_COOLDOWN_POLL_MS = 60_000;
 const MIN_COOLDOWN_POLL_MS = 1_000;
@@ -91,6 +92,48 @@ function isWalletRejection(error: unknown): boolean {
     message.includes("cancelled") ||
     message.includes("canceled")
   );
+}
+
+/**
+ * Computes the next poll interval for `GET /v1/drip/status?address=`:
+ * - 5 s while a drip is `pending` (202 response or `lastDrip.status === "pending"`),
+ * - 15 s while a drip or transfer is `unknown` (matching backend reconciliation, which may upgrade `lastDrip` to `partial` or `confirmed`),
+ * - bounded cooldown-expiry interval when on cooldown,
+ * - `false` once settled.
+ */
+export function dripStatusPollIntervalMs(opts: {
+  recipientAddress?: Address;
+  statusData?: DripStatus;
+  sessionPost?: DripPostResult;
+  nowMs?: number;
+}): number | false {
+  const { recipientAddress, statusData, sessionPost, nowMs } = opts;
+  if (!recipientAddress) return false;
+  const last = statusData?.lastDrip;
+
+  const sessionPending = Boolean(sessionPost?.ok && sessionPost.drip.status === "pending");
+  const sessionPendingId = sessionPost?.ok && sessionPost.drip.status === "pending" ? sessionPost.drip.id : undefined;
+  if (last?.status === "pending") return PENDING_POLL_INTERVAL_MS;
+  if (sessionPending) {
+    if (!last) return PENDING_POLL_INTERVAL_MS;
+    if (sessionPendingId && last.id && last.id !== sessionPendingId) return PENDING_POLL_INTERVAL_MS;
+  }
+
+  const sessionUnknown = Boolean(sessionPost && !sessionPost.ok && sessionPost.error === "drip-unknown");
+  const sessionUnknownId = sessionUnknown && !sessionPost?.ok ? sessionPost?.drip?.id : undefined;
+  if (last?.status === "unknown") return UNKNOWN_POLL_INTERVAL_MS;
+  if (last?.status === "partial" && last.transfers.some((t) => t.status === "unknown")) {
+    return UNKNOWN_POLL_INTERVAL_MS;
+  }
+  if (sessionUnknown) {
+    if (!last) return UNKNOWN_POLL_INTERVAL_MS;
+    if (sessionUnknownId && last.id && last.id !== sessionUnknownId) return UNKNOWN_POLL_INTERVAL_MS;
+  }
+
+  if (statusData?.eligible === false && isCooldownReason(statusData.eligibleReason)) {
+    return cooldownRefetchIntervalMs(statusData.nextEligibleAt, nowMs);
+  }
+  return false;
 }
 
 /** Human-readable explorer name for tx links (HashScan on Hedera, BaseScan on Base). */
@@ -310,7 +353,10 @@ export function DripCardView({
   const isPendingDrip = dripRecord?.status === "pending";
   const isConfirmedDrip = dripRecord?.status === "confirmed";
   const isPartialDrip = dripRecord?.status === "partial";
-  const isRevertedDrip = dripRecord?.status === "reverted" || postError?.error === "drip-reverted";
+  const isUnknownDrip =
+    dripRecord?.status === "unknown" || (!dripRecord && postError?.error === "drip-unknown");
+  const isRevertedDrip =
+    dripRecord?.status === "reverted" || (!dripRecord && postError?.error === "drip-reverted");
   const isSettledDrip = isConfirmedDrip || isPartialDrip;
 
   const ineligibilityCode =
@@ -323,11 +369,19 @@ export function DripCardView({
         ? postError.error
         : undefined;
 
-  const isOnCooldown = Boolean(!serviceOffCode && !isPendingDrip && !isSettledDrip && !isRevertedDrip && isCooldownReason(ineligibilityCode));
+  const isOnCooldown = Boolean(
+    !serviceOffCode &&
+      !isPendingDrip &&
+      !isSettledDrip &&
+      !isUnknownDrip &&
+      !isRevertedDrip &&
+      isCooldownReason(ineligibilityCode),
+  );
   const isAddressRefused = Boolean(
     !serviceOffCode &&
       !isPendingDrip &&
       !isSettledDrip &&
+      !isUnknownDrip &&
       !isRevertedDrip &&
       (ineligibilityCode === "refused-address" || ineligibilityCode === "contract-address"),
   );
@@ -349,9 +403,11 @@ export function DripCardView({
         ? { label: "Sent", kind: "success" }
         : isPartialDrip
           ? { label: "Partially sent", kind: "warning" }
-          : isRevertedDrip
-            ? { label: "In cooldown", kind: "warning" }
-            : serviceOffCode
+          : isUnknownDrip
+            ? { label: "Checking status", kind: "warning" }
+            : isRevertedDrip
+              ? { label: "In cooldown", kind: "warning" }
+              : serviceOffCode
             ? serviceOffCode === "paused" || serviceOffCode === "disabled"
               ? { label: "Paused", kind: "neutral" }
               : { label: "Unavailable", kind: "warning" }
@@ -385,6 +441,7 @@ export function DripCardView({
       !serviceOffCode &&
       !isOnCooldown &&
       !isAddressRefused &&
+      !isUnknownDrip &&
       !isRevertedDrip &&
       !submitting &&
       !isPendingDrip &&
@@ -400,7 +457,7 @@ export function DripCardView({
         ? "Test funds sent"
         : isPartialDrip
           ? "Partially sent"
-          : isRevertedDrip
+          : isUnknownDrip || isRevertedDrip
             ? "In cooldown"
             : serviceOffCode
             ? serviceOffCode === "paused" || serviceOffCode === "disabled"
@@ -413,7 +470,7 @@ export function DripCardView({
   const addressError = !parsed.valid && !parsed.empty ? parsed.error : undefined;
 
   const disabledReason =
-    serviceOffCode || isOnCooldown || isRevertedDrip || isPendingDrip || isSettledDrip
+    serviceOffCode || isOnCooldown || isUnknownDrip || isRevertedDrip || isPendingDrip || isSettledDrip
       ? undefined
       : isAddressRefused
         ? "Enter a different personal wallet address."
@@ -441,9 +498,11 @@ export function DripCardView({
         ? "confirmed"
         : isPartialDrip
           ? "partial"
-          : isRevertedDrip
-            ? "reverted"
-            : serviceOffCode
+          : isUnknownDrip
+            ? "unknown"
+            : isRevertedDrip
+              ? "reverted"
+              : serviceOffCode
             ? "paused"
             : isOnCooldown
               ? "cooldown"
@@ -468,11 +527,16 @@ export function DripCardView({
       ? postError?.error === "drip-reverted"
         ? postError.message
         : dripErrorMessage("drip-reverted", { nextEligibleAt, retryAfterSeconds: postError?.retryAfterSeconds })
-      : postError && !serviceOffCode && !isOnCooldown && !isAddressRefused
+      : postError && !serviceOffCode && !isOnCooldown && !isAddressRefused && !isUnknownDrip
         ? postError.message
         : dripRecord?.status === "failed"
           ? dripErrorMessage("drip-failed")
           : undefined);
+  const unknownMessage = isUnknownDrip
+    ? postError?.error === "drip-unknown"
+      ? postError.message
+      : dripErrorMessage("drip-unknown", { nextEligibleAt, retryAfterSeconds: postError?.retryAfterSeconds })
+    : undefined;
   const failedTransfers = isRevertedDrip && dripRecord ? dripRecord.transfers : [];
   const hasUnknownOnlyIssue =
     isPartialDrip &&
@@ -569,19 +633,21 @@ export function DripCardView({
 
       {turnstileSlot}
 
-      {dripRecord && (isPendingDrip || isConfirmedDrip || isPartialDrip) && (
-        <Notice kind={isConfirmedDrip ? "success" : isPartialDrip ? "warning" : "info"}>
+      {(isPendingDrip || isConfirmedDrip || isPartialDrip || isUnknownDrip) && (
+        <Notice kind={isConfirmedDrip ? "success" : isPartialDrip || isUnknownDrip ? "warning" : "info"}>
           <div className="faucet-result-body">
             <strong>
               {isConfirmedDrip
                 ? "Test funds sent."
-                : isPartialDrip
-                  ? hasUnknownOnlyIssue
-                    ? "Some transfers are still confirming. Check the explorer links below."
-                    : "Some test funds arrived, and one or more transfers did not finish."
-                  : `Transfers are settling on ${config.name}. Checking status…`}
+                : isUnknownDrip
+                  ? unknownMessage
+                  : isPartialDrip
+                    ? hasUnknownOnlyIssue
+                      ? "Some transfers are still confirming. Check the explorer links below."
+                      : "Some test funds arrived, and one or more transfers did not finish."
+                    : `Transfers are settling on ${config.name}. Checking status…`}
             </strong>
-            {dripRecord.transfers.length > 0 && (
+            {dripRecord && dripRecord.transfers.length > 0 && (
               <ul className="faucet-transfer-list">
                 {dripRecord.transfers.map((transfer, index) => {
                   const txUrl = transferLinkUrl(config, transfer);
@@ -605,7 +671,10 @@ export function DripCardView({
                 })}
               </ul>
             )}
-            {walletBalanceSummary && !isPendingDrip && (
+            {isUnknownDrip && (
+              <p className="small muted faucet-balance-line">Checking status automatically for updates…</p>
+            )}
+            {walletBalanceSummary && !isPendingDrip && !isUnknownDrip && (
               <p className="small muted faucet-balance-line">Wallet balance now: {walletBalanceSummary}</p>
             )}
           </div>
@@ -679,31 +748,18 @@ function DripCardSession({
       ? postState.result
       : undefined;
 
-  const sessionPendingId =
-    sessionPost?.ok && sessionPost.drip.status === "pending" ? sessionPost.drip.id : undefined;
-  const sessionHasPending = Boolean(sessionPost?.ok && sessionPost.drip.status === "pending");
-
   const statusQuery = useQuery<DripStatus>({
     queryKey: ["dripStatus", config.id, drip.url, recipientAddress?.toLowerCase() ?? "anonymous"],
     queryFn: ({ signal }) => fetchDripStatus(config, recipientAddress, { signal }),
-    refetchInterval: (query) => {
-      if (!recipientAddress) return false;
-      const data = query.state.data;
-      const last = data?.lastDrip;
-      if (last?.status === "pending") return PENDING_POLL_INTERVAL_MS;
-      if (sessionHasPending) {
-        // Keep polling after HTTP 202 until status.lastDrip reflects the settled drip.
-        if (!last) return PENDING_POLL_INTERVAL_MS;
-        if (sessionPendingId && last.id && last.id !== sessionPendingId) return PENDING_POLL_INTERVAL_MS;
-      }
-      if (data?.eligible === false && isCooldownReason(data.eligibleReason)) {
-        return cooldownRefetchIntervalMs(data.nextEligibleAt);
-      }
-      return false;
-    },
+    refetchInterval: (query) =>
+      dripStatusPollIntervalMs({
+        recipientAddress,
+        statusData: query.state.data,
+        sessionPost,
+      }),
   });
 
-  // Resolve the active drip record: prefer polled status.lastDrip once it catches up to a 202 pending drip.
+  // Resolve the active drip record: prefer polled status.lastDrip once it catches up to a 202 pending or 502 drip-unknown drip.
   const activeDrip: DripRecord | undefined = useMemo(() => {
     const polledLast = statusQuery.data?.lastDrip;
     if (sessionPost?.ok) {
@@ -713,7 +769,13 @@ function DripCardSession({
       }
       return sessionPost.drip;
     }
-    if (recipientAddress && polledLast?.status === "pending") {
+    if (sessionPost && !sessionPost.ok && sessionPost.error === "drip-unknown") {
+      if (polledLast && (!sessionPost.drip?.id || !polledLast.id || polledLast.id === sessionPost.drip.id)) {
+        return polledLast;
+      }
+      return sessionPost.drip;
+    }
+    if (recipientAddress && (polledLast?.status === "pending" || polledLast?.status === "unknown")) {
       return polledLast;
     }
     return undefined;
@@ -772,6 +834,7 @@ function DripCardSession({
       !serviceOff &&
       !ineligible &&
       activeDrip?.status !== "pending" &&
+      activeDrip?.status !== "unknown" &&
       !settledDrip,
   );
 
@@ -825,7 +888,12 @@ function DripCardSession({
         if (!isRetryableDripError(outcome.error)) {
           retryKeyRef.current = null;
         }
-        if (isCooldownReason(outcome.error) || isDripServiceOff(outcome.error) || outcome.error === "drip-reverted") {
+        if (
+          isCooldownReason(outcome.error) ||
+          isDripServiceOff(outcome.error) ||
+          outcome.error === "drip-reverted" ||
+          outcome.error === "drip-unknown"
+        ) {
           await statusQuery.refetch();
         }
       }

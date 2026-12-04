@@ -51,7 +51,7 @@ export interface DripTransfer {
   error?: string;
 }
 
-export type DripRecordStatus = "pending" | "confirmed" | "partial" | "reverted" | "failed";
+export type DripRecordStatus = "pending" | "confirmed" | "partial" | "unknown" | "reverted" | "failed";
 
 export interface DripRecord {
   id?: string;
@@ -228,6 +228,12 @@ export function dripErrorMessage(
           : "The test funds drip reached its hourly or daily limit. Try again later.";
     case "drip-failed":
       return "The transfers could not be sent and nothing was paid. You can try again.";
+    case "drip-unknown":
+      return nextTime
+        ? `Your test funds may have arrived. Check the links below. This address is in cooldown until ${nextTime}.`
+        : retryDuration
+          ? `Your test funds may have arrived. Check the links below. Try again in ${retryDuration}.`
+          : "Your test funds may have arrived. Check the links below. This address is now in cooldown.";
     case "drip-reverted":
       return nextTime
         ? `The transfers reverted on-chain and nothing was paid. Come back after ${nextTime}.`
@@ -448,6 +454,7 @@ export function parseDripRecord(raw: unknown): DripRecord | undefined {
   if (statusRaw === "pending") status = "pending";
   else if (statusRaw === "confirmed") status = "confirmed";
   else if (statusRaw === "partial") status = "partial";
+  else if (statusRaw === "unknown") status = "unknown";
   else if (statusRaw === "reverted") status = "reverted";
   else if (statusRaw === "failed") status = "failed";
   if (!status) return undefined;
