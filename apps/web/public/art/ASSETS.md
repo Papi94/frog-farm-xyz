@@ -6,14 +6,22 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 
 | File | Dimensions | Use |
 | --- | --- | --- |
-| `hero-farm.webp` | 1536 × 1024 | Landing-page farm illustration |
-| `farm-map.webp` | 1536 × 1024 | Farm-map background with four field slots for the HTML field cards |
+| `hero-farm.webp` | 1152 × 768 · 188,966 B | Landing-page farm illustration, with the center Farmhand's hat corrected |
+| `home-panorama.webp` | 1800 × 667 · 196,436 B | Desktop home banner with the original owner's proportions and a full-width fence |
+| `crew-field-edge.webp` | 1200 × 73 · 37,638 B · alpha | Low planted border joining the crew to the lower landing sections |
+| `farm-map.webp` | 1200 × 800 · 183,300 B | Below-the-fold landing map illustration |
+| `farm-atlas.webp` | 1536 × 1024 · 160,382 B | Farm workspace background. HTML plot positions align with its four beds |
 | `farmhand-bluechip.webp` | 640 × 640 | Blue Chip (Stock Trader on Base): passport and catalogue portrait |
 | `farmhand-bluechip-128.webp` | 128 × 128 | Blue Chip avatar on field cards, the header logo and small frames |
-| `farmhand-hash.webp` | 640 × 640 | Hash (Hedera testnet demo Farmhand): passport and catalogue portrait |
-| `farmhand-hash-128.webp` | 128 × 128 | Hash avatar |
+| `farmhand-hash.webp` | 640 × 640 | Hopper (Hedera testnet demo Farmhand): passport and catalogue portrait |
+| `farmhand-hash-128.webp` | 128 × 128 | Hopper avatar |
 | `field-rest.webp` | 640 × 640, transparent | Empty and waiting states |
 | `permission-gate.webp` | 640 × 640, transparent | Permission and owner-boundary components |
+| `blue-chip-at-work.webp` | 384 × 389 · 23,600 B · alpha | Blue Chip sprite for active Base fields |
+| `hash-at-work.webp` | 384 × 421 · 24,406 B · alpha | Hopper sprite for active Hedera fields |
+| `resting-farmhand.webp` | 384 × 410 · 35,766 B · alpha | Seated sprite for fields waiting on rate-limit windows |
+| `seed-satchel.webp` | 384 × 256 · 27,000 B · alpha | Unassigned fields, setup parameters, loading and pending transactions |
+| `custom-agent-farmhand.webp` | 384 × 370 · 41,386 B · alpha | Pepe mechanic for the home shortcut to operator permissions |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -39,7 +47,7 @@ Landscape 3:2 illustration of a countryside farm beneath dusty blue sky, cream c
 
 Square waist-up three-quarter portrait of classic Pepe in a straw hat, cream work shirt and blue overalls. One arm holds a crop ledger against his chest; the other naturally holds a pencil. Heavy eyelids and broad reddish-brown lips. Simple muted sky and pale green hills. Whole hat visible, clear silhouette, no frame. Ledger contains only a few marks, not text.
 
-### Hash
+### Hopper
 
 Square waist-up portrait of a distinct classic Pepe Farmhand wearing a charcoal work cap without a symbol, slate blue work shirt and olive overalls. He naturally holds a cream seed sack with a small green sprout illustration. Heavy eyelids, broad reddish-brown lips, calm expression. Cream and pale green background shapes. Whole cap visible, no UI or border.
 
@@ -47,13 +55,36 @@ Square waist-up portrait of a distinct classic Pepe Farmhand wearing a charcoal 
 
 Wide 3:2 overhead farm illustration with four large rectangular fields in a 2×2 layout, separated by a wide cross-shaped earth path. Quiet flat areas within the plots allow HTML cards to remain readable. Mix green crop rows, ploughed soil and seedlings. Small red barn and silo at the upper-right perimeter, pond at the lower-left, sparse trees and a coherent outer fence. No people, signs, labels, tokens or lettering.
 
+**Workspace atlas revision.** The built-in ImageGen tool produced a text-free orthographic field-guide print. Four geometric beds sit against a cream crossroads, with fine furrows, sparse sprouts, muted sage, clay and wheat. A dark woodland perimeter, slate-teal pond and rust outbuilding roof anchor the image. Separately rendered characters and HTML controls supply field state, names and selection. The full-size source is `generated/farm-atlas.png` in the staging folder.
+
 ### Spot illustrations (v0.2)
 
 `field-rest`: a resting, empty field patch with a few seedlings, for empty and waiting states. `permission-gate`: a closed wooden farm gate, for owner-set permission boundaries. Both are text-free, on a transparent background, in the same ink, cream and green palette.
 
+### Farm scene and feedback (UI refinement)
+
+The built-in ImageGen tool produced the corrected hero and four new transparent assets. Full-size sources are in the staging folder's `generated/` directory. Prompt briefs used for this pass:
+
+- **Hero edit:** Edit the original 3:2 scene and preserve the crop, ink texture, palette, composition and poses. Remove the duplicate straw lobe below the center crate worker's brim, above his eye. Draw one crown and one continuous brim with one tip on each side. Keep the foreground owner's folded arms and visible torso above the two fence rails. Keep each other character's original single hat.
+- **Blue Chip at work:** Full-body classic Pepe with heavy eyelids, reddish-brown lips, a straw hat, cream work shirt, denim overalls and dark boots. Walk gently right with a blue crate of leafy greens. Show the full silhouette from slightly above in three-quarter view for the farm map. Use flat dark ink, muted greens, wheat, cream and denim with light stippling. Genuine alpha with no landscape, ground or shadow.
+- **Hopper at work:** Full-body classic Pepe in a charcoal cap, slate blue shirt and olive overalls. Heavy eyelids and reddish-brown lips. Walk right carrying a cream seed sack. Use a slightly elevated three-quarter view and a compact silhouette, with flat ink, muted greens, wheat, cream, denim and stippling. Genuine alpha with no landscape or shadow.
+- **Resting Farmhand:** Full-body, sleepy classic Pepe sitting on a small wood crate with boots planted and one straw hat tipped back. Cream shirt and dusty denim overalls, dark contours and light print stippling. Slightly elevated three-quarter view. Keep the hat, boots and crate inside the frame. Genuine alpha with no landscape, ground or shadow.
+- **Seed satchel:** A tied cream cloth seed sack, dark wooden hand trowel and three young green seedlings in a compact soil patch. Single clustered silhouette in dark flat ink, moss green, wheat, cream and dusty denim with light stippling. Genuine alpha with no distant scene or floor.
+
+The prompts exclude text, labels, numbers, logos, UI and watermarks.
+
+### Home banner
+
+The built-in ImageGen tool mocked up the whole home screen from a browser screenshot. The approved concept joins the hero, ownership strip and crew on a single surface. The app implements that layout with HTML and CSS. The full-size reference and exports are in the staging folder’s `generated/` directory.
+
+- **`home-panorama.webp`:** Recompose the original farm in a wide panorama. Preserve the foreground owner's folded arms above two coherent fence rails, the two Farmhands and their single hats, crop rows, barn and silo. Run the fence across the whole lower edge. Fade the landscape into cream paper across the left third for HTML copy. Keep flat dark ink and retro stippling.
+- **`custom-agent-farmhand.webp`:** A waist-up classic Pepe farm mechanic with heavy eyelids, broad reddish-brown lips, one cream canvas cap, a rust-red bandana and faded denim overalls. He holds a small spanner and a potted sprout. Frame the silhouette on genuine alpha. Use flat ink and restrained stippling. Both assets exclude text, logos, UI and watermarks.
+- **Panorama revision:** Keep the wide background and fence intact. Match the original owner's wider head, relaxed eyes, curved lips, single straw hat and folded-arm pose. Save the full-size revision as `home-panorama-v2.png`.
+- **Field edge:** A low panoramic fringe of grass, clover and seedlings in muted olive ink with a shared root edge. Use sparse tufts and genuine alpha. Keep it text-free. The WebP crops the transparent margins of `crew-field-edge.png`.
+
 ## Replacing or extending artwork
 
-- Replace an image with a new file of the same name and aspect ratio to keep existing references working. The app references these files from `src/art/manifest.ts` and the farm-map background in `src/styles/workspace.css`.
+- Replace an image with a new file of the same name and aspect ratio to keep existing references working. The app references images from `src/art/manifest.ts`. Keep the four growing beds in the same positions to align with the controls in `src/styles/farm.css`.
 - Portraits work as square sources at large and small sizes. Keep hats, faces and distinguishing accessories inside safe margins so they survive avatar cropping.
 - A custom portrait is cosmetic. Chain, template, version, status and permission information stay in HTML, so a visual change can never imply a change of authority.
 - Keep text and field labels out of image assets so copy, responsive layouts and accessible alternatives stay in HTML.

@@ -29,7 +29,11 @@ import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { chainConfigs, type ChainConfig } from "@/config/chains";
 import { buildStockTraderGrants } from "@/farmhands/stockTrader";
 import { fetchGrant, fetchOwnedVaults, fetchVaultState, verifyVaultOrigin } from "./chainReads";
+import { keepSamePermitTotal } from "./grantReplacement";
+import { replacementGrant } from "./permit";
+import { buildReplacementPreview } from "./preview";
 import { describeRevert } from "./revert";
+import { routeHash } from "./route";
 import { buildFloorSimulation, buildSetupCalls, decodeFloorSimulation, encodeMulticall, encodeRevoke } from "./vaultCalls";
 
 const rpcUrl = process.env.FROGFARM_ANVIL_RPC_URL;
@@ -156,5 +160,32 @@ describe.skipIf(!rpcUrl)("web chain code against anvil", () => {
     const notOwner = await publicClient.call({ account: stranger, to: vault, data: encodeRevoke([1n]) }).catch((e: unknown) => e);
     expect(describeRevert(notOwner)).toMatch(/^OwnableUnauthorizedAccount\(0x[0-9a-fA-F]{40}\) \[FrogVault\]/);
     expect(await fetchGrant(publicClient, vault, 9n)).toBeUndefined();
+
+    // A reviewed replacement preserves the remaining budget of a grant that already traded.
+    expect(grant?.spent).toBe(2_000_000n);
+    const replacement = replacementGrant(grant!, {
+      ...keepSamePermitTotal(grant!, 1_000_000n),
+      maxExecutionsPerWindow: grant!.maxExecutionsPerWindow,
+      windowSeconds: grant!.windowSeconds,
+    }, grant!.expiry, [routeHash(buyRoute)]);
+    const route = new Map([[routeHash(buyRoute).toLowerCase(), buyRoute]]);
+    const preview = buildReplacementPreview(1n, replacement, {
+      chainId: config.id,
+      chainName: config.name,
+      vault,
+      nowSeconds: (await publicClient.getBlock()).timestamp,
+      firstGrantId: 2n,
+      tokenMeta: () => undefined,
+      feedLabel: () => undefined,
+      adapterLabel: () => undefined,
+      routesByHash: route,
+    });
+    await publicClient.call({ account: owner, to: vault, data: preview.data });
+    const receipt = await send(owner, vault, preview.data);
+    expect((await publicClient.getTransaction({ hash: receipt.transactionHash })).input).toBe(preview.data);
+    expect(await fetchGrant(publicClient, vault, 1n)).toMatchObject({ revoked: true, spent: 2_000_000n });
+    expect(await fetchGrant(publicClient, vault, 2n)).toMatchObject({
+      totalBudget: 98_000_000n, maxAmountPerTrade: 1_000_000n, spent: 0n, remaining: 2n, windowResetsAt: 0n,
+    });
   });
 });

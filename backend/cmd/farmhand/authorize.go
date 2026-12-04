@@ -126,13 +126,17 @@ func authorizeReporter(args []string, getenv config.Getenv, stdout, stderr io.Wr
 	}
 
 	// Operator key.
-	opFile := strings.TrimSpace(getenv(config.EnvOperatorKeyFile))
-	if opFile == "" {
-		return fmt.Errorf("set %s to the operator key that signs the authorization", config.EnvOperatorKeyFile)
-	}
-	opKey, err := config.ReadKeyFile(opFile)
+	opSrc, err := config.OperatorKeyFromEnv(config.Getenv(getenv))
 	if err != nil {
-		return fmt.Errorf("%s: %w", config.EnvOperatorKeyFile, err)
+		return err
+	}
+	if !opSrc.IsSet() {
+		return fmt.Errorf("set %s, or %s with %s, to the operator key that signs the authorization",
+			config.EnvOperatorKeyFile, config.EnvOperatorKeystoreFile, config.EnvOperatorPasswordFile)
+	}
+	opKey, err := opSrc.Load()
+	if err != nil {
+		return err
 	}
 	operator := crypto.PubkeyToAddress(opKey.PublicKey)
 

@@ -31,16 +31,47 @@ export function activeGrants(state: Pick<VaultState, "grants" | "nowSeconds">): 
   return state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
 }
 
-/** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
-export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
+export function fieldSceneStatus(state: Pick<VaultState, "grants" | "adapters" | "nowSeconds">): FieldStatus | "rate-limited" {
+  const status = fieldStatus(state);
+  if (status !== "active") return status;
+  const enabledGrants = activeGrants(state).filter((g) =>
+    state.adapters.some((a) => a.enabled && a.address.toLowerCase() === g.adapter.toLowerCase()),
+  );
+  return enabledGrants.every((g) => g.remaining === 0n && g.windowResetsAt > state.nowSeconds) ? "rate-limited" : "active";
+}
+
+/** Small farms keep their plot positions. Larger farms show the active fields first, with stable ties. */
+export function mapPlotIndices(states: readonly (Pick<VaultState, "grants" | "adapters" | "nowSeconds"> | undefined)[]): number[] {
+  const indices = states.map((_, index) => index);
+  if (indices.length <= 4) return indices;
+  const active = (index: number) => {
+    const state = states[index];
+    return state !== undefined && fieldStatus(state) === "active";
+  };
+  return indices.sort((a, b) => Number(active(b)) - Number(active(a))).slice(0, 4);
+}
+
+/** Lead with the grant whose usage matters now. Keep every loaded grant accessible. */
+export function inspectorPermits(state: Pick<VaultState, "grants" | "nowSeconds">): GrantView[] {
+  const rank = (grant: GrantView) => grantStatus(grant, state.nowSeconds) !== "active"
+    ? 2 : grant.windowResetsAt > state.nowSeconds ? 0 : 1;
+  return [...state.grants].sort((a, b) => rank(a) - rank(b));
+}
+
+/** Sum of known balances, or undefined when every balance is unknown or unpriced. */
+export function totalUsd(state: Pick<VaultState, "tokens" | "nativeBalance">): { value?: number; partial: boolean } {
   let value: number | undefined;
-  let partial = false;
+  let partial = state.nativeBalance === undefined || state.nativeBalance > 0n;
+  let hasZeroBalance = state.nativeBalance === 0n;
   for (const t of state.tokens) {
-    if (t.balance === undefined || t.balance === 0n) continue;
-    if (t.usdValue === undefined) partial = true;
+    if (t.balance === 0n) {
+      hasZeroBalance = true;
+      continue;
+    }
+    if (t.balance === undefined || t.usdValue === undefined) partial = true;
     else value = (value ?? 0) + t.usdValue;
   }
-  return { value, partial };
+  return { value: value ?? (hasZeroBalance && !partial ? 0 : undefined), partial };
 }
 
 export function formatUsd(value: number): string {

@@ -54,7 +54,7 @@ export function exceedsDefaultRate(maxExecutionsPerWindow: number, windowSeconds
 export type SetupFunctionName = "setAdapter" | "setTokens" | "grant";
 
 export interface VaultCall {
-  functionName: SetupFunctionName;
+  functionName: SetupFunctionName | "revoke";
   data: Hex;
 }
 

@@ -36,7 +36,7 @@ At startup the indexer checks that the RPC reports the configured chain ID. It t
 
 ## Configuration
 
-[config/indexer.example.json](../../config/indexer.example.json) is a minimal example for a local anvil chain. Unknown fields are rejected.
+[config/indexer.example.json](../../config/indexer.example.json) is a minimal example for a local anvil chain. Unknown fields are rejected. [config/indexer.hedera-testnet.json](../../config/indexer.hedera-testnet.json) and [config/indexer.base-sepolia.json](../../config/indexer.base-sepolia.json) follow the live testnet deployments, and `config/hosted/` holds their container variants.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -56,6 +56,8 @@ At startup the indexer checks that the RPC reports the configured chain ID. It t
 | `readApi.corsOrigins` | `[]` | Exact browser origins, such as `https://app.example`. Wildcards and paths are rejected, and plain `http` is allowed only for `localhost`. |
 
 ## Deployment
+
+[DEPLOY.md](DEPLOY.md) covers the container image, storage, ports, and the health check.
 
 - **Run ingest on the tailnet only.** Set `ingest.listen` to the indexer host's Tailscale address, such as `100.101.102.103:8081`. The indexer refuses to start when `ingest.listen` is `0.0.0.0`, `[::]`, has an empty host, is a hostname, or is a public IP. Loopback, private (RFC 1918 and IPv6 ULA, which includes Tailscale's `fd7a:115c:a1e0::/48`), and `100.64.0.0/10` addresses are accepted. Restrict the ingest port to the backend host with Tailscale ACLs.
 - **Public fallback.** Without a tailnet, put ingest behind an HTTPS reverse proxy and start the indexer with `--allow-public-ingest`. The backend's address is then visible to the proxy host. Turn off access logging for the ingest routes on the proxy, because the indexer itself never logs or stores remote addresses.

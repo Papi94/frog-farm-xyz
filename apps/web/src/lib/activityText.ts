@@ -3,10 +3,11 @@ import type { ActivityItem } from "./chainReads";
 import { formatBps, formatDuration, formatUtc, shortAddress } from "./format";
 import { amountText, type TokenMeta } from "./tokens";
 
-export type ActivityFilter = "all" | "swaps" | "grants" | "revocations" | "settings" | "owner";
+export type ActivityFilter = "all" | "swaps" | "grants" | "revocations" | "settings" | "owner" | "transfers";
 
 export const ACTIVITY_FILTERS: { id: ActivityFilter; label: string; kinds: ActivityItem["kind"][] }[] = [
   { id: "all", label: "All activity", kinds: [] },
+  { id: "transfers", label: "Inbound token transfers", kinds: ["TokenReceived"] },
   { id: "swaps", label: "Executed swaps", kinds: ["Executed"] },
   { id: "grants", label: "Grants and rate limits", kinds: ["GrantCreated", "GrantRateLimitSet"] },
   { id: "revocations", label: "Revocations", kinds: ["GrantRevoked"] },
@@ -19,7 +20,7 @@ export interface ActivityText {
   summary: string;
   label: string;
   kind: "success" | "info" | "warning" | "danger" | "neutral";
-  icon: "check" | "shield" | "lock" | "tools" | "wallet" | "alert" | "clock";
+  icon: "check" | "permit" | "leaf" | "lock" | "tools" | "wallet" | "alert" | "clock";
 }
 
 /** Plain-language description of one vault event. Raw arguments stay available in the inspector. */
@@ -46,7 +47,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         summary: `${amountText(arg.maxAmountPerTrade as bigint, tIn)} per trade, ${amountText(arg.totalBudget as bigint, tIn)} budget, expires ${formatUtc(arg.expiry as bigint)}; operator ${shortAddress(String(arg.operator))}`,
         label: "Granted",
         kind: "info",
-        icon: "shield",
+        icon: "permit",
       };
     }
     case "GrantRateLimitSet":
@@ -77,7 +78,7 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
             : `Oracle checked by ${shortAddress(String(arg.feed))}, spread ${formatBps(Number(arg.maxSpreadBps))}, max feed age ${formatDuration(Number(arg.maxStaleness))}`,
         label: disabled ? "Oracle off" : "Token set",
         kind: disabled ? "warning" : "neutral",
-        icon: disabled ? "alert" : "tools",
+        icon: disabled ? "alert" : "leaf",
       };
     }
     case "AdapterSet":
@@ -88,6 +89,16 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         kind: arg.enabled ? "neutral" : "warning",
         icon: "tools",
       };
+    case "TokenReceived": {
+      const token = meta(arg.token as Address);
+      return {
+        title: `Received ${amountText(arg.value as bigint, token)}`,
+        summary: `From ${shortAddress(String(arg.from))}`,
+        label: "Token received",
+        kind: "success",
+        icon: "wallet",
+      };
+    }
     case "Withdrawn": {
       const t = meta(arg.token as Address);
       return {

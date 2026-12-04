@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useConnection, useSwitchChain } from "wagmi";
+import { farmhands } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { Notice, PageHeading, Passport } from "@/components/ui";
-import { baseConfig, hederaTestnetConfig } from "@/config/chains";
+import { chainConfigs } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
 
 const MAX_PORTRAIT_BYTES = 2 * 1024 * 1024;
 
@@ -34,76 +37,58 @@ export function usePortrait() {
 }
 
 export function FarmhandsScreen() {
-  const { config, pickChain, demo } = useFarm();
+  const { config, pickChain } = useFarm();
   const { vault } = useSelectedVault();
   const portrait = usePortrait();
+  const [openedOn] = useState(config.id);
+  const { isConnected } = useConnection();
+  const { mutate: switchChain, isPending, error } = useSwitchChain();
+  const configureHref = vaultHref("/configure", openedOn === config.id ? vault : undefined);
+  const chooseChain = (chainId: SupportedChainId) => {
+    pickChain(chainId);
+    if (isConnected && chainConfigs.find((chain) => chain.id === chainId)?.factory) switchChain({ chainId });
+  };
   return (
     <>
       <PageHeading
-        eyebrow="Meet your crew"
-        title="A few good Farmhands."
-        description="Predefined strategies with a familiar face. You choose the parameters; your vault enforces the permissions."
+        eyebrow="Strategy templates"
+        title="Farmhands"
+        description="Choose a strategy, then set its parameters and vault permissions."
         actions={
-          <Link className="btn btn-primary" href={vaultHref("/configure", vault)}>
-            Configure {config.farmhand === "hash" ? "Hash" : "Stock Trader"}
-          </Link>
+          isPending ? <span className="muted" role="status">Switching network…</span> : config.factory ? (
+            <Link className="btn btn-primary" href={configureHref}>Configure {farmhands[config.farmhand].name}</Link>
+          ) : <span className="muted">Not deployed on {config.name} yet</span>
         }
       />
       <div className="flow-template-layout">
         <fieldset className="flow-template-picker">
           <legend>Select a versioned template</legend>
           <div className="flow-template-options">
-            <div className={`flow-template-option ${config.id === baseConfig.id ? "is-selected" : ""}`}>
-              <label className="flow-template-selector">
-                <input type="radio" name="farmhand-template" checked={config.id === baseConfig.id} disabled={demo} onChange={() => pickChain(baseConfig.id)} />
-                <span>Stock Trader on Base</span>
-                <span className="flow-choice-check" aria-hidden="true">
-                  <Icon name="check" />
-                </span>
-              </label>
-              <Passport
-                farmhand="blue-chip"
-                status={{ label: "Available", kind: "success" }}
-                portraitSrc={portrait.src}
-                actions={
-                  <Link className="btn btn-primary btn-block" href={vaultHref("/configure", vault)} onClick={() => !demo && pickChain(baseConfig.id)}>
-                    Choose Blue Chip
-                  </Link>
-                }
-              />
-              <p className="flow-template-description">
-                Tends the market, one approved swap at a time: USDC against Coinbase stock tokens such as NVDAc, through Uniswap v3 or an exact v4 pool.
-              </p>
-            </div>
-            <div className={`flow-template-option ${config.id === hederaTestnetConfig.id ? "is-selected" : ""}`}>
-              <label className="flow-template-selector">
-                <input
-                  type="radio"
-                  name="farmhand-template"
-                  checked={config.id === hederaTestnetConfig.id}
-                  disabled={demo}
-                  onChange={() => pickChain(hederaTestnetConfig.id)}
-                />
-                <span>Testnet demo on Hedera</span>
-                <span className="flow-choice-check" aria-hidden="true">
-                  <Icon name="check" />
-                </span>
-              </label>
-              <Passport
-                farmhand="hash"
-                status={{ label: "Testnet demo", kind: "info" }}
-                actions={
-                  <button type="button" className="btn btn-secondary btn-block" disabled={demo} onClick={() => pickChain(hederaTestnetConfig.id)}>
-                    {demo ? "Live testnet only" : "Switch to Hedera testnet"}
-                  </button>
-                }
-              />
-              <p className="flow-template-description">
-                Swaps tWBTC and tUSDC on the Hedera testnet through the demo OracleSwapAdapter, with the same grants, rate limits and revocation.
-                Test assets only.
-              </p>
-            </div>
+            {chainConfigs.filter((chain) => chain.testnet || chain.id === 8453).map((chain) => {
+              const hand = farmhands[chain.farmhand];
+              const selected = config.id === chain.id;
+              return (
+                <div key={chain.id} className={`flow-template-option ${selected ? "is-selected" : ""}`}>
+                  <label className="flow-template-selector">
+                    <input className="sr-only" type="radio" name="farmhand-template" checked={selected} disabled={isPending}
+                      onChange={() => chooseChain(chain.id as SupportedChainId)} />
+                    <span>{hand.name} · {chain.name}</span>
+                    {selected && <span className="flow-choice-check" aria-hidden="true"><Icon name="check" /></span>}
+                  </label>
+                  <Passport farmhand={chain.farmhand} chain={chain}
+                    status={{ label: "Not working yet", kind: "neutral" }}
+                    portraitSrc={chain.farmhand === "blue-chip" ? portrait.src : undefined} />
+                  <p className="flow-template-description">
+                    {chain.routeUnavailable ?? (chain.id === 296
+                      ? "Uses tWBTC and tUSDC, two test tokens, through the Hedera testnet adapter."
+                      : chain.testnet ? "For test-token routes on Base Sepolia."
+                      : "Tokenized stocks are planned for Base mainnet.")}
+                  </p>
+                </div>
+              );
+            })}
           </div>
+          {error && <Notice kind="warning">Could not switch networks: {error.message}</Notice>}
         </fieldset>
         <article className="card flow-custom-card">
           <span className="flow-form-kicker">
@@ -144,8 +129,7 @@ export function FarmhandsScreen() {
       </div>
       <section className="card flow-boundary-banner">
         <div>
-          <span className="eyebrow">The operator / model boundary</span>
-          <h2>Good fences. Clear permissions.</h2>
+          <h2>What a Farmhand can do</h2>
           <p>
             Model output is untrusted. It is validated, policy-checked and simulated before submission. The operator can only call execute for its own
             grants and has no access to owner functions.
@@ -155,9 +139,6 @@ export function FarmhandsScreen() {
           Explore permissions
         </Link>
       </section>
-      {config.id === hederaTestnetConfig.id && config.tokens.length < 2 && (
-        <Notice kind="warning">The Hedera testnet demo tokens are not configured. Set the tUSDC and tWBTC addresses in the environment.</Notice>
-      )}
     </>
   );
 }

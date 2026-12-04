@@ -32,6 +32,12 @@ func TestBaseChainConfig(t *testing.T) {
 	if c.Execution.MaxFeePerGas() != 2_000_000_000 {
 		t.Fatal("max fee")
 	}
+	if c.Execution.FeeMode != FeeModeEIP1559 {
+		t.Fatalf("default fee mode %q", c.Execution.FeeMode)
+	}
+	if c.Preflight.OperatorGasTrades != DefaultOperatorGasTrades || len(c.Preflight.InventoryAdapters) != 0 {
+		t.Fatalf("default preflight %+v", c.Preflight)
+	}
 }
 
 func TestParseChainRejects(t *testing.T) {
@@ -45,15 +51,43 @@ func TestParseChainRejects(t *testing.T) {
 		"bad route": func(m map[string]any) {
 			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["path"] = "0xabc"
 		},
-		"bad timezone":    func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
-		"bad weekday":     func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
-		"ttl too long":    func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
-		"deadline < ttl":  func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
-		"token w/o feed":  func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
-		"short address":   func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
-		"duplicate token": func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
-		"no fee cap":      func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
-		"zero fee cap":    func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
+		"route without encoding": func(m map[string]any) {
+			delete(m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any), "encoding")
+		},
+		"unknown route encoding": func(m map[string]any) {
+			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["encoding"] = "v2-path"
+		},
+		"route in the wrong encoding": func(m map[string]any) {
+			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["encoding"] = "token-pair"
+		},
+		"route reversed": func(m map[string]any) {
+			r := m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)
+			r["from"], r["to"] = r["to"], r["from"]
+		},
+		"route token not configured": func(m map[string]any) {
+			r := m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)
+			r["encoding"], r["to"] = "token-pair", "0x0000000000000000000000000000000000000bb8"
+			r["path"] = "0x833589fcd6edb6e08f4c7c32d4f71b54bda029130000000000000000000000000000000000000bb8"
+		},
+		"bad timezone":         func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
+		"bad weekday":          func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
+		"ttl too long":         func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
+		"deadline < ttl":       func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
+		"token w/o feed":       func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
+		"short address":        func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
+		"duplicate token":      func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
+		"no fee cap":           func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
+		"zero fee cap":         func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
+		"unknown fee mode":     func(m map[string]any) { m["execution"].(map[string]any)["feeMode"] = "legacy" },
+		"gas trades above 100": func(m map[string]any) { m["preflight"] = map[string]any{"operatorGasTrades": 101} },
+		"zero inventory adapter": func(m map[string]any) {
+			m["preflight"] = map[string]any{"inventoryAdapters": []string{"0x0000000000000000000000000000000000000000"}}
+		},
+		"duplicate inventory adapter": func(m map[string]any) {
+			a := "0xcfe85927E3A426608A8a69B5e907aF6349E172Ee"
+			m["preflight"] = map[string]any{"inventoryAdapters": []string{a, a}}
+		},
+		"unknown preflight field": func(m map[string]any) { m["preflight"] = map[string]any{"minGasWei": "1"} },
 	}
 	for name, f := range mutations {
 		var c map[string]any
@@ -87,6 +121,17 @@ func TestLoad(t *testing.T) {
 	}
 	if b, _ := json.Marshal(cfg); strings.Contains(string(b), testAPIKey) {
 		t.Fatal("JSON config leaks a secret")
+	}
+	if cfg.LockDir != "." {
+		t.Fatalf("lock dir %q, want the audit log's directory", cfg.LockDir)
+	}
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath, AuditLog: "/srv/fh/audit.jsonl"}, env(map[string]string{EnvTypesafeAPIKey: testAPIKey}))
+	if err != nil || cfg.LockDir != "/srv/fh" {
+		t.Fatalf("lock dir %q %v", cfg.LockDir, err)
+	}
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{EnvTypesafeAPIKey: testAPIKey, EnvLockDir: "/run/farmhand"}))
+	if err != nil || cfg.LockDir != "/run/farmhand" {
+		t.Fatalf("lock dir from env %q %v", cfg.LockDir, err)
 	}
 
 	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{
@@ -154,6 +199,53 @@ func TestMarketHours(t *testing.T) {
 	for ts, want := range cases {
 		if got := c.MarketHours.IsOpen(ts.UTC()); got != want {
 			t.Errorf("%s: got %v", ts, got)
+		}
+	}
+}
+
+func TestMarketHoursAlwaysOpen(t *testing.T) {
+	base, _ := os.ReadFile(chainPath)
+	withHours := func(h any) []byte {
+		var m map[string]any
+		_ = json.Unmarshal(base, &m)
+		if h == nil {
+			delete(m, "marketHours")
+		} else {
+			m["marketHours"] = h
+		}
+		b, _ := json.Marshal(m)
+		return b
+	}
+	c, err := ParseChain(withHours(map[string]any{"alwaysOpen": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ny, _ := time.LoadLocation("America/New_York")
+	for _, ts := range []time.Time{
+		time.Date(2026, 12, 5, 3, 0, 0, 0, ny),   // Saturday night
+		time.Date(2026, 12, 6, 23, 59, 0, 0, ny), // Sunday
+		time.Date(2026, 12, 3, 9, 29, 0, 0, ny),  // weekday pre-market
+	} {
+		if !c.MarketHours.IsOpen(ts) {
+			t.Errorf("always-open market closed at %s", ts)
+		}
+	}
+	if c.MarketHours.Timezone != "" {
+		t.Fatal("defaults applied to an always-open market")
+	}
+	// Omitting marketHours keeps the US regular session.
+	if c, err := ParseChain(withHours(nil)); err != nil || c.MarketHours.Timezone != "America/New_York" ||
+		c.MarketHours.IsOpen(time.Date(2026, 12, 5, 11, 0, 0, 0, ny)) {
+		t.Fatalf("default session %+v %v", c.MarketHours, err)
+	}
+	for name, h := range map[string]any{
+		"alwaysOpen with timezone": map[string]any{"alwaysOpen": true, "timezone": "UTC"},
+		"alwaysOpen with weekdays": map[string]any{"alwaysOpen": true, "weekdays": []string{"Mon"}},
+		"alwaysOpen with hours":    map[string]any{"alwaysOpen": true, "open": "00:00", "close": "23:59"},
+		"alwaysOpen as a string":   map[string]any{"alwaysOpen": "true"},
+	} {
+		if _, err := ParseChain(withHours(h)); err == nil {
+			t.Errorf("%s accepted", name)
 		}
 	}
 }

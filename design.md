@@ -73,6 +73,15 @@ A strategy returns only hold, buy, or sell with a confidence, and every hold car
 
 A later release can ask independent providers to approve the same canonical action by quorum. Bind approvals to the chain, vault, action, limits, expiry, and nonce. Keep on-chain authorization and risk checks in place for quorum-approved actions.
 
+### Execution safeguards
+
+- **Routes are typed.** Each configured route states how its adapter reads it: a packed Uniswap v3 path, a 40-byte token pair for the demo oracle adapter, or a 160-byte Uniswap v4 pool key. The orchestrator validates the bytes strictly for the swap's tokens and offers only routes whose keccak256 hash the grant allows, so it never guesses an encoding or sends a route the vault would reject.
+- **Fees match the chain.** Chains with a working fee market use EIP-1559 pricing. Relays without one, such as Hedera's, use a legacy gas price taken from the relay. In both modes a configured fee cap and a per-chain gas cap bound what one transaction can cost. When the chain needs more than either cap allows, the signer refuses instead of sending an underpriced or oversized transaction.
+- **Preflights hold before simulation.** The orchestrator holds, with the failing check as the reason, when it cannot price gas within the cap, when the operator's balance would not cover several trades at the gas cap, or when an adapter that pays from its own inventory holds less than the trade's expected output. These are operational holds: they keep a Farmhand from wasting gas on a trade that cannot land, and the vault's on-chain checks still apply.
+- **One signer per operator.** A signing process takes an exclusive per-operator lock and refuses to start when another process holds it, so two instances never race on nonces or share a rate-limit window. Dry runs never sign and take no lock.
+- **Keys stay encrypted at rest.** The operator key can be an encrypted keystore with its password in a separate owner-only file, which fits a service manager's credential store. It is decrypted only in the orchestrator's memory, and neither the key nor the password reaches logs, audit records, reports, or the provider.
+- **Market hours follow the asset.** Stock pairs keep the exchange session. Crypto pairs are configured as always open, so they are never held for being outside stock hours.
+
 ### Farmhand SDK
 
 New Farmhands are written against a public SDK, `backend/farmhand/sdk`, and registered at compile time. The SDK splits a Farmhand into the part that decides and the part that acts, and gives strategy authors only the first.
@@ -164,6 +173,13 @@ The shared specification is in [schemas/reports](schemas/reports/README.md): the
 A Farmhand is a predefined strategy template with versioned JSON parameter definitions. The GUI renders inputs for tokens, sizing, limits, and other strategy-specific parameters. Keep the operating parameters distinct from the permissions the owner signs and the vault enforces.
 
 Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vaults as fields and assigned Farmhands as characters in a farm-map overview. Use a detail panel for balances, permissions, assignment, activity, and revocation. Start with mockups, then create website artwork with ImageGen.
+
+### Approvals experience
+
+- Start with one work permit covering the selected directions. Careful, Standard and Busy fill safe editable defaults. Adjust exposes the per-direction budget, per-trade cap and rate window, plus expiry and per-token spread. The draft reuses the same amount and rate parsers as the transaction builder. After review, the permit uses the exact grants and UTC expiry in the batch.
+- Review builds and simulates the exact owner transaction. The receipt exposes the calls, raw values, routes, available oracle-floor readings and copyable calldata. Signing still requires a successful simulation and explicit acknowledgement. Editing a value invalidates the review.
+- Advanced holds adapter setup, routes, token whitelisting, feed overrides and the explicit oracle opt-out. An unprotected permit stays marked after signing. Default Farmhands refuse tokens without price protection or above the recommended spread.
+- Existing permits show usage and reset times. The work-permit editor, selected field and vault share the same stamp, with separate labels for drafts and on-chain grant IDs. Pause revokes a grant for every later trade. Changing limits replaces one grant in an atomic revoke-and-grant batch, preserving its operator, adapter, pair and routes. The review shows the old and new limits and explains that the replacement starts a new budget and rate window.
 
 ## Repository map
 

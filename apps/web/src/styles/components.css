@@ -53,14 +53,6 @@ body{font-variant-numeric:tabular-nums}
 .pf-quicknav kbd{font:11px var(--mono);border:1px solid #ced4c2;border-radius:3px;box-shadow:0 1px 0 #c4cdb7;padding:1px 4px;margin-left:12px}
 .pf-quicknav:hover{background:#fffdf5;border-color:#99ad85}
 .demo-tag{border-style:solid;background:#eaeede;border-color:#c7d1b8;font-size:.68rem}
-.hero-art>img{border-radius:64px 8px 8px 8px;box-shadow:6px 6px 0 #dce5c9}
-.hero-copy h1{letter-spacing:-.063em}
-.hero-copy .hero-subhead{font-size:1.125rem}
-.hero-footnote{font-size:.75rem}
-.hero-art .art-caption{border:1px solid #60764b;box-shadow:2px 3px 0 #173b2820;border-radius:4px;letter-spacing:.025em}
-.ownership-strip{background:#1e432e}
-.ownership-strip strong{font-size:1rem}
-.ownership-strip small{font-size:.875rem;line-height:1.5}
 .section-heading .eyebrow{color:#67834d}
 .landing-section .section-heading p{font-size:1rem}
 .how-step{border-top:1px solid #82956d;padding-top:25px}
@@ -68,8 +60,6 @@ body{font-variant-numeric:tabular-nums}
 .how-step p{font-size:1rem;line-height:1.7}
 .chain-strip{border-color:#bfcbb1}
 .chain-strip>div{padding:28px 30px}
-.landing-cta{position:relative}
-.landing-cta>.eyebrow{color:#6c8257}
 .public-footer{border-color:#a3b58f}
 .public-footer a:hover{color:#5d7c42}
 /* Status: shape, label and color, without a forest of decorative dots. */
@@ -295,11 +285,6 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:0;border
 .page-heading h1{font-size:2rem}
 .app-topbar .pf-quicknav{display:none}
 .public-header .btn{font-size:.75rem;min-height:38px;padding:9px 12px}
-.hero-copy .hero-subhead{font-size:1rem}
-.hero-art>img{border-radius:38px 7px 7px 7px}
-.ownership-strip strong{font-size:.9375rem}
-.ownership-strip small{font-size:.8125rem}
-.ownership-strip{gap:20px}
 .how-step p{font-size:.9375rem}
 .pf-passport-top{padding:12px 15px;flex-wrap:wrap;gap:10px}
 .pf-passport-top>span{font-size:.62rem}
@@ -375,7 +360,6 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:0;border
 /* Transaction and identity details retain readable type at every breakpoint. */
 .sidebar{overflow-y:auto;scrollbar-width:thin}
 .crew-token-direction{margin:0 0 15px}
-.crew-name{flex-wrap:wrap}
 .pf-passport-top,.pf-passport-name{flex-wrap:wrap}
 .pf-chain,.pf-chain small,.badge.pf-status,.pf-token-sm{font-size:.875rem}
 .pf-chain small{color:var(--pf-muted)}

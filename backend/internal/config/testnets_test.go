@@ -1,0 +1,94 @@
+package config
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
+)
+
+// The testnet chain configs must route exactly the bytes the deployed vaults' grants allow. The hashes are the
+// routeHashes in each grant's GrantCreated event, read with cast on 2026-12-04:
+//   - chain 296, vault 0xc9Ba16C1BE988E2D541948dcc09f68B096872E25: grants 1 and 3 (tUSDC to tWBTC) and grant 2 (tWBTC
+//     to tUSDC) through the OracleSwapAdapter;
+//   - chain 84532, vault 0xdaEF0Be67d14959824D99ED4Dc8B51fABd58DfaC: grant 1 (USDC to WETH) and grant 2 (WETH to
+//     USDC) through UniswapV3Adapter and the 0.01% pool.
+func TestTestnetChainConfigs(t *testing.T) {
+	cases := []struct {
+		file, params string
+		chainID      uint64
+		feeMode      string
+		encoding     route.Encoding
+		routeHashes  map[string]string // "from>to" symbol pair to route hash
+		inventory    []common.Address
+	}{
+		{
+			file: "../../config/hedera-testnet.json", params: "../../../schemas/examples/farmhands/stock-trader.v1/valid/hedera-testnet-twbtc.json",
+			chainID: 296, feeMode: FeeModeLegacyGasPrice, encoding: route.EncodingTokenPair,
+			routeHashes: map[string]string{
+				"tUSDC>tWBTC": "0xc2c225540bedd21069b704edef7247759da198ab012fcb8b0d147835f74a4190",
+				"tWBTC>tUSDC": "0xcf0b3b5b9efb0e541091c4485548947ea46962e6b1640dce49d37716126ddb5f",
+			},
+			inventory: []common.Address{common.HexToAddress("0xcfe85927E3A426608A8a69B5e907aF6349E172Ee")},
+		},
+		{
+			file: "../../config/base-sepolia.json", params: "../../../schemas/examples/farmhands/stock-trader.v1/valid/base-sepolia-weth.json",
+			chainID: 84532, feeMode: FeeModeEIP1559, encoding: route.EncodingV3Path,
+			routeHashes: map[string]string{
+				"USDC>WETH": "0xd98ff48e0171c600d3285e4d4a56354b6173b757b4aca29936e4c5e555c86887",
+				"WETH>USDC": "0x595cbb79d596217263b021b057827b37d111eb88d0182f714372669169fcd312",
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.file, func(t *testing.T) {
+			ch, err := LoadChain(c.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ch.ChainID != c.chainID || ch.Execution.FeeMode != c.feeMode || ch.SequencerUptimeFeed != (common.Address{}) {
+				t.Fatalf("chain %d fee mode %s sequencer %s", ch.ChainID, ch.Execution.FeeMode, ch.SequencerUptimeFeed)
+			}
+			// Crypto pairs trade around the clock.
+			if !ch.MarketHours.AlwaysOpen || !ch.MarketHours.IsOpen(time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC)) {
+				t.Fatal("testnet crypto market must be always open")
+			}
+			if ch.Preflight.OperatorGasTrades != 5 || len(ch.Preflight.InventoryAdapters) != len(c.inventory) {
+				t.Fatalf("preflight %+v", ch.Preflight)
+			}
+			for i, a := range c.inventory {
+				if ch.Preflight.InventoryAdapters[i] != a {
+					t.Fatalf("inventory adapter %s", ch.Preflight.InventoryAdapters[i])
+				}
+			}
+			if len(ch.Uniswap.StaticRoutes) != len(c.routeHashes) {
+				t.Fatalf("%d static routes", len(ch.Uniswap.StaticRoutes))
+			}
+			for _, sr := range ch.Uniswap.StaticRoutes {
+				r, err := sr.Route()
+				if err != nil {
+					t.Fatal(err)
+				}
+				in, _ := ch.Token(r.TokenIn)
+				out, _ := ch.Token(r.TokenOut)
+				want, ok := c.routeHashes[in.Symbol+">"+out.Symbol]
+				if !ok || r.Encoding != c.encoding || route.Hash(r.Path).Hex() != want {
+					t.Fatalf("%s>%s: encoding %s hash %s, want %s", in.Symbol, out.Symbol, r.Encoding, route.Hash(r.Path).Hex(), want)
+				}
+			}
+			p, err := params.Load(c.params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := CrossCheck(ch, p); err != nil {
+				t.Fatal(err)
+			}
+			if p.MarketHoursOnly || p.Provider.Name != "mock" {
+				t.Fatal("testnet example params must not wait for stock hours and must use the mock provider")
+			}
+		})
+	}
+}
