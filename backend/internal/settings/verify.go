@@ -258,8 +258,15 @@ type TxSource interface {
 // is created in exactly one transaction, which carries one Farmhand's settings, so no two Farmhands ever share one.
 //
 // A runner must trade a Farmhand only on these grants: never on a grant another Farmhand's hire, or settings that are
-// unverified or unsupported, created. A read failure is a transient *UnverifiedError.
-func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer, v, operator common.Address, ver Verified) ([]*big.Int, error) {
+// unverified or unsupported, created.
+//
+// An earlier transaction that cannot be used is skipped and listed with a typed reason (the Skip* codes): one the RPC
+// cannot serve now, one in another block, one whose Hedera sender cannot be resolved now, one that does not bind to
+// the current owner, or one without a suffix for this Farmhand. Skipping can only remove grants, so a history the
+// chain cannot fully serve never holds the Farmhand; it trades on the rest, and the skipped grants return once the
+// transaction can be read. Only the indexer history itself is required: failing to read it is a transient
+// *UnverifiedError, as for the current settings transaction in Verify.
+func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer, v, operator common.Address, ver Verified) ([]*big.Int, []HireSkip, error) {
 	farmhand := ver.Settings.Farmhand
 	var resolver AccountResolver
 	if r, ok := chain.(AccountResolver); ok {
@@ -276,15 +283,17 @@ func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer,
 		}
 	}
 	add(ver.Tx)
+	var skips []HireSkip
+	skip := func(h common.Hash, reason string) { skips = append(skips, HireSkip{TxHash: h, Reason: reason}) }
 	off := 0
 	for range MaxHistoryPages {
 		page, err := indexer.VaultSettings(ctx, v, off, MaxHistoryPage)
 		if err != nil {
-			return nil, transient(ReasonIndexerUnreachable, err)
+			return nil, nil, transient(ReasonIndexerUnreachable, err)
 		}
 		for i, r := range page.History {
 			if r.Index != off+i {
-				return nil, unverified(ReasonIndexerMismatch, errors.New("history page out of order"))
+				return nil, nil, unverified(ReasonIndexerMismatch, errors.New("history page out of order"))
 			}
 			if r.Farmhand != farmhand || r.TxHash == ver.Record.TxHash {
 				continue
@@ -295,36 +304,62 @@ func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer,
 			}
 			tx, err := txs.Transaction(ctx, r.TxHash)
 			if err != nil {
-				return nil, transient(ReasonChainUnreadable, err)
+				skip(r.TxHash, SkipTxUnavailable)
+				continue
 			}
 			if tx.Block != r.Block {
+				skip(r.TxHash, SkipTxBlockMismatch)
 				continue
 			}
 			if err := ResolveSender(ctx, ver.ChainID, &tx, ver.Owner, resolver); err != nil {
-				return nil, &UnverifiedError{Reason: CodeNotOwner, Transient: true, Err: err}
+				skip(r.TxHash, SkipSenderUnresolved)
+				continue
 			}
 			if Bind(tx, v, ver.Owner) != nil {
+				skip(r.TxHash, SkipNotOwner)
 				continue
 			}
 			canonical, err := FromCalldata(tx.Input)
 			if err != nil {
+				skip(r.TxHash, SkipNotSettings)
 				continue
 			}
 			if head, _, err := Check(canonical, nil); err != nil || head.Farmhand != farmhand {
+				skip(r.TxHash, SkipNotSettings)
 				continue
 			}
 			add(tx)
 		}
 		if page.NextOffset == nil {
-			return out, nil
+			return out, skips, nil
 		}
 		if *page.NextOffset <= off {
-			return nil, unverified(ReasonIndexerMismatch, errors.New("history paging does not advance"))
+			return nil, nil, unverified(ReasonIndexerMismatch, errors.New("history paging does not advance"))
 		}
 		off = *page.NextOffset
 	}
-	return nil, unverified(ReasonHistoryTooLong, nil)
+	return nil, nil, unverified(ReasonHistoryTooLong, nil)
 }
+
+// HireSkip is an earlier settings transaction HireGrants did not take grants from, and why.
+type HireSkip struct {
+	TxHash common.Hash
+	Reason string
+}
+
+// HireGrants skip reasons.
+const (
+	// SkipTxUnavailable: the RPC could not serve the transaction or its receipt now.
+	SkipTxUnavailable = "hire-tx-unavailable"
+	// SkipTxBlockMismatch: the chain has the transaction in another block than the indexer.
+	SkipTxBlockMismatch = "hire-tx-block-mismatch"
+	// SkipSenderUnresolved: a Hedera long-zero sender could not be resolved now (mirror node unreachable).
+	SkipSenderUnresolved = "hire-sender-unresolved"
+	// SkipNotOwner: the transaction does not bind to the vault's current owner.
+	SkipNotOwner = "hire-not-owner"
+	// SkipNotSettings: the calldata carries no settings suffix for this Farmhand.
+	SkipNotSettings = "hire-not-settings"
+)
 
 // GrantsCreated returns the IDs of the grants to operator that v created in tx, from its GrantCreated events, in log
 // order. A hire's settings name no grant IDs: these events are where a runner takes them from.

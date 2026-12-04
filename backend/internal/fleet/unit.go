@@ -62,12 +62,6 @@ const unitDrain = 5 * time.Second
 // reportRetry is how often a unit whose reporter could not start tries again.
 const reportRetry = 10 * time.Minute
 
-func (u *unit) close() {
-	ctx, cancel := context.WithTimeout(context.Background(), unitDrain)
-	defer cancel()
-	u.closeWithin(ctx)
-}
-
 // closeWithin drains the unit's reports until ctx ends, then closes its audit log.
 func (u *unit) closeWithin(ctx context.Context) {
 	if u.rep != nil {
@@ -103,7 +97,7 @@ func (f *Fleet) unitFor(ctx context.Context, k unitKey, ver settings.Verified, s
 			f.attachReporter(ctx, k, u)
 			return u, nil
 		}
-		u.close()
+		closeUnits(ctx, []*unit{u})
 		delete(f.units, k)
 	}
 	u, err := f.buildUnit(k, ver, spec, stable, buy, sell)

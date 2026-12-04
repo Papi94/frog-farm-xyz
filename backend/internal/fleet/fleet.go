@@ -323,7 +323,7 @@ func (f *Fleet) Tick(ctx context.Context) TickReport {
 	if len(rep.Skipped) > 0 {
 		f.logSkipped(rep.Skipped)
 	}
-	f.retire(vaults)
+	f.retire(ctx, vaults)
 	log.Info("fleet tick", "operator", f.cfg.Operator.Hex(), "discovered", rep.Discovered, "served", len(rep.Vaults),
 		"skipped", len(rep.Skipped), "buysHeld", rep.GasHold != nil, "took", f.cfg.Now().Sub(start).Round(time.Millisecond))
 	return rep
@@ -448,13 +448,15 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 	// or a Farmhand that is no longer verified, are retired: their reporter drains and their audit log closes. Their
 	// state stays on disk and is restored if they come back.
 	touched := map[unitKey]bool{}
-	defer f.retireVaultUnits(v, touched)
+	defer f.retireVaultUnits(ctx, v, touched)
 
 	type hired struct {
 		name   string
 		ver    settings.Verified
 		spec   sdk.Spec
 		grants []*big.Int
+		// skipped lists the earlier hires HireGrants skipped, as "<tx>:<reason>".
+		skipped []string
 	}
 	var ok []hired
 	for _, name := range names {
@@ -470,13 +472,19 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 			continue
 		}
 		// Only grants this Farmhand's own hires created, across its settings history; never another Farmhand's.
-		grants, err := settings.HireGrants(ctx, f.verifier, f.txs, f.indexer, v, f.cfg.Operator, ver)
+		grants, skips, err := settings.HireGrants(ctx, f.verifier, f.txs, f.indexer, v, f.cfg.Operator, ver)
 		if err != nil {
 			record(JournalEntry{Farmhand: name, Status: StatusHeld, Reason: unverifiedReason(err), Detail: err.Error(),
 				SettingsHash: ver.Settings.Hash.Hex()})
 			continue
 		}
-		ok = append(ok, hired{name: name, ver: ver, spec: spec, grants: grants})
+		var skipped []string
+		for _, sk := range skips {
+			skipped = append(skipped, sk.TxHash.Hex()+":"+sk.Reason)
+			f.cfg.Logger.Warn("fleet: earlier settings transaction skipped; its grants are not used", "vault", v.Hex(),
+				"farmhand", name, "tx", sk.TxHash.Hex(), "reason", sk.Reason)
+		}
+		ok = append(ok, hired{name: name, ver: ver, spec: spec, grants: grants, skipped: skipped})
 	}
 
 	for _, h := range ok {
@@ -484,7 +492,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 		for _, asset := range assets {
 			k := unitKey{vault: v, farmhand: h.name, asset: asset}
 			e := JournalEntry{Farmhand: h.name, Asset: strings.ToLower(asset.Hex()), SettingsHash: h.ver.Settings.Hash.Hex(),
-				SettingsTx: h.ver.Record.TxHash.Hex()}
+				SettingsTx: h.ver.Record.TxHash.Hex(), HiresSkipped: h.skipped}
 			// The reserve is checked before every unit, so a basket never starts a unit that cannot finish in the window.
 			if f.cfg.Now().Add(f.cfg.VaultReserve).After(deadline) {
 				touched[k] = true
@@ -551,15 +559,37 @@ func pickGrant(p *settings.Permit, in, out common.Address, own []*big.Int) *big.
 	return new(big.Int).Set(g.GrantID)
 }
 
-// retireVaultUnits closes v's cached units that this pass did not touch.
-func (f *Fleet) retireVaultUnits(v common.Address, touched map[unitKey]bool) {
+// retireVaultUnits closes v's cached units that this pass did not touch, within ctx (see closeUnits).
+func (f *Fleet) retireVaultUnits(ctx context.Context, v common.Address, touched map[unitKey]bool) {
+	var gone []*unit
 	for k, u := range f.units {
 		if k.vault == v && !touched[k] {
-			u.close()
+			gone = append(gone, u)
 			delete(f.units, k)
 			f.cfg.Logger.Info("fleet: unit retired", "vault", v.Hex(), "farmhand", k.farmhand, "asset", k.asset.Hex())
 		}
 	}
+	closeUnits(ctx, gone)
+}
+
+// closeUnits drains the units' reporters together, each for at most unitDrain and never past ctx, which is the tick's
+// context, so retiring units can never overrun the tick window. Reports still queued when the bound ends are dropped
+// and audited, as at shutdown. Then each audit log closes.
+func closeUnits(ctx context.Context, us []*unit) {
+	if len(us) == 0 {
+		return
+	}
+	dctx, cancel := context.WithTimeout(ctx, unitDrain)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, u := range us {
+		wg.Add(1)
+		go func(u *unit) {
+			defer wg.Done()
+			u.closeWithin(dctx)
+		}(u)
+	}
+	wg.Wait()
 }
 
 func idString(id *big.Int) string {
@@ -569,18 +599,20 @@ func idString(id *big.Int) string {
 	return id.String()
 }
 
-// retire closes the units of vaults the indexer no longer lists for the operator.
-func (f *Fleet) retire(discovered []common.Address) {
+// retire closes the units of vaults the indexer no longer lists for the operator, within ctx.
+func (f *Fleet) retire(ctx context.Context, discovered []common.Address) {
 	keep := map[common.Address]bool{}
 	for _, v := range discovered {
 		keep[v] = true
 	}
+	var gone []*unit
 	for k, u := range f.units {
 		if !keep[k.vault] {
-			u.close()
+			gone = append(gone, u)
 			delete(f.units, k)
 		}
 	}
+	closeUnits(ctx, gone)
 }
 
 // reportDrain bounds how long Close waits for every unit's queued reports.
@@ -636,6 +668,9 @@ type JournalEntry struct {
 	SellGrant    string `json:"sellGrant,omitempty"`
 	TxHash       string `json:"txHash,omitempty"`
 	DryRun       bool   `json:"dryRun,omitempty"`
+	// HiresSkipped lists earlier settings transactions of the Farmhand whose grants were not used this tick, as
+	// "<tx>:<reason>" with a settings.Skip* reason, such as hire-tx-unavailable.
+	HiresSkipped []string `json:"hiresSkipped,omitempty"`
 }
 
 const maxDetail = 512

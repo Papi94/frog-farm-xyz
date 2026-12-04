@@ -163,7 +163,7 @@ func newWorld(t *testing.T) *world {
 	w.st, w.srv = st, httptest.NewServer(read)
 	t.Cleanup(w.srv.Close)
 	w.idx = settings.IndexerClient{BaseURL: w.srv.URL}
-	w.vchn = &verifyChain{w: w, txs: map[common.Hash]settings.Tx{}, owners: map[common.Address]common.Address{}}
+	w.vchn = &verifyChain{w: w, txs: map[common.Hash]settings.Tx{}, owners: map[common.Address]common.Address{}, missing: map[common.Hash]bool{}}
 	return w
 }
 
@@ -461,6 +461,8 @@ type verifyChain struct {
 	mu     sync.Mutex
 	txs    map[common.Hash]settings.Tx
 	owners map[common.Address]common.Address
+	// missing are transactions the RPC cannot serve.
+	missing map[common.Hash]bool
 }
 
 func (c *verifyChain) addTx(tx settings.Tx) {
@@ -480,7 +482,7 @@ func (c *verifyChain) Transaction(_ context.Context, h common.Hash) (settings.Tx
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	tx, ok := c.txs[h]
-	if !ok {
+	if !ok || c.missing[h] {
 		return settings.Tx{}, ethereum.NotFound
 	}
 	return tx, nil
