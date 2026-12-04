@@ -16,7 +16,7 @@ export function DocsHome() {
           </p>
           <h1>How Frog Farm works</h1>
           <p className="docs-cover-lead">
-            Plain guides to your vault, trading agents, signed permissions, and the price check. Every rule is written
+            Plain guides to your vault, Farmhands, signed permissions, and the price check. Every rule is written
             in plain words and paired with interactive diagrams.
           </p>
           <p className="docs-cover-risk">
@@ -27,7 +27,7 @@ export function DocsHome() {
               What Frog Farm is <Icon name="arrow" />
             </Link>
             <Link href="/docs/hiring-an-agent" className="game-btn game-btn-wood">
-              Hiring an agent
+              Hiring a Farmhand
             </Link>
           </div>
         </div>

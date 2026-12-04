@@ -37,7 +37,7 @@ export function ActivityScreen() {
             <>
               <div className="ws-filterbar">
                 <label className="field">
-                  <span>Event type</span>
+                  <span>Activity type</span>
                   <select value={filter} onChange={(e) => setFilter(e.target.value as ActivityFilter)}>
                     {ACTIVITY_FILTERS.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -54,8 +54,8 @@ export function ActivityScreen() {
                   }}
                 >
                   <label className="field">
-                    <span>Find an event</span>
-                    <input type="search" value={search} placeholder="Grant id, token, address or tx hash" onChange={(e) => setSearch(e.target.value)} />
+                    <span>Search activity</span>
+                    <input type="search" value={search} placeholder="Token, action, or transaction hash" onChange={(e) => setSearch(e.target.value)} />
                   </label>
                   <button className="btn btn-secondary" type="submit">
                     Search
@@ -65,12 +65,19 @@ export function ActivityScreen() {
               </div>
               {activity.error && <ReadError title="Activity scan failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
               {!activity.data ? (
-                !activity.error && <Skeleton label="Reading vault events" />
+                !activity.error && (
+                  <div className="stack" role="status" aria-busy="true">
+                    <Skeleton label="Reading recent vault activity" />
+                    <p className="small muted">
+                      Checking recent blocks on {scope.config.name}. Larger ranges can take a few seconds.
+                    </p>
+                  </div>
+                )
               ) : (
                 <>
                   <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
-                    Blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()} on {scope.config.name}.
+                    Blocks {activity.data.fromBlock.toString()} to {activity.data.toBlock.toString()} on {scope.config.name}.
                   </p>
                 </>
               )}
