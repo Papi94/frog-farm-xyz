@@ -120,11 +120,12 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(buildCanonicalSettings({ ...draft, newsGate: "off" }, 296)?.payload).toMatchObject({ newsGate: "off" });
     expect(describeTrigger({ kind: "drop24hPct", pct: 3 }, "BTC")).toBe("Buy when BTC drops 3% in a day");
 
-    // Buy size above per-trade cap gets a one-click fix
+    // Every asset budget must cover the derived buy cap.
     const tooLarge = { ...draft, buySize: "999" };
-    const capIssue = validateHireSettings(tooLarge, { chainId: 296, stableDecimals: 6 }).find((i) => i.id === "td-buy-size-cap");
-    expect(capIssue?.fix).toBeDefined();
-    expect(validateHireSettings(capIssue!.fix!.apply(tooLarge), { chainId: 296, stableDecimals: 6 })).toEqual([]);
+    const capIssues = validateHireSettings(tooLarge, { chainId: 296, stableDecimals: 6 }).filter((i) => i.id.startsWith("td-budget-below-buy-cap"));
+    expect(capIssues).toHaveLength(2);
+    const fixed = capIssues.reduce((draft, issue) => issue.fix!.apply(draft), tooLarge);
+    expect(validateHireSettings(fixed, { chainId: 296, stableDecimals: 6 })).toEqual([]);
 
     // Cooldown must align with whole 6-hour permit windows (hireCadenceIssue)
     const badCooldown = { ...draft, cooldownHours: 5 };
@@ -135,6 +136,14 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     // Precision beyond settlement decimals caught by readFarmhandSettings
     const badPrecision = { ...draft, buySize: "25.1234567" };
     expect(validateHireSettings(badPrecision, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buySize")).toBe(true);
+  });
+
+  it.each(["1.5", "abc", "", "0"])("reports an invalid Trench Digger budget %j without comparing it to the cap", (buyBudget) => {
+    const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: STABLE, initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 1) });
+    draft.basket[0].buyBudget = buyBudget;
+    const issues = validateHireSettings(draft, { chainId: 296, stableDecimals: 6 });
+    expect(issues).toMatchObject([{ id: `row-buy-budget-${draft.basket[0].address.toLowerCase()}`,
+      field: "buyBudget", severity: "error", message: expect.stringContaining("positive total buy budget in whole USDC") }]);
   });
 
   it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {
@@ -158,7 +167,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     const totals = summarizeHireTotals(draft);
     expect(totals.permitCount).toBe(2);
     expect(totals.maxTradesPerWindow).toBe(8);
-    expect(totals.sentence).toBe("At most 8 trades every 6 hours across 2 assets, at most $100 per trade.");
+    expect(totals.sentence).toBe("At most 8 trades every 6 hours across 2 assets, with a 50 USDC cap per buy.");
 
     const manual = splitBasketByTarget(
       [

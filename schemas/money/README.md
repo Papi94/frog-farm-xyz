@@ -20,3 +20,11 @@ The rules, all on integers and rounded toward zero:
 - **Prices.** The price at time t is the newest round with a positive answer and `updatedAt ≤ t`. It is fresh when `t − updatedAt ≤ maxStaleness`. USD E6 is `raw × priceE8 / 10^(decimals + 2)`, per token and per flow.
 - **Totals.** `gainLossBps = gainLoss × 10000 / netDeposited`, and it is null unless `netDeposited > 0`. `holdDepositsNow` is the pro-rata shadow portfolio (GROWTH section 2). It and the two comparison fields are null when pricing is partial, or when the shadow needs a price that is not fresh, which adds `hold-unpriced`. They are also null when the shadow is negative: the owner took out more than the held deposits were worth. That is the only case where they are null while pricing is not partial.
 - **Partial reasons.** The money package adds `price-missing`, `price-stale`, `flow-unpriced`, `balance-replay-mismatch`, `balance-unread` and `hold-unpriced`. A value series is partial at every point when the input carries the store's reasons; a negative replayed balance makes a point partial with a null value. The indexer store adds `history-incomplete` and `token-meta-missing`.
+
+
+[summary-replay.json](summary-replay.json) records the seeded Go indexer responses from `/summary?verify=1` for a hosted plan, an oversold BYO plan, and an overlap. Go checks that the API still emits these responses, and Vitest replays the same bodies through the browser verifier. Regenerate the file after an intentional response change:
+
+```sh
+cd backend
+go test ./internal/indexer/api -run '^TestSummaryReplayFixture$' -update-summary-replay
+```
