@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"math/big"
@@ -223,10 +224,10 @@ func TestFleetRetiresRemovedAssets(t *testing.T) {
 	}
 }
 
-// Two units of one vault report through one shared report-sequences.json (run under -race by the check set). Holds are
-// reported per grant with their own sequence. The live Trench Digger buy's decision is skipped before it takes a
-// sequence, because the v1 report schemas do not list the rules provider, so no execution-context report follows
-// it either (the reporter sends execution-context only after a signed decision report); the skip is audited.
+// Two units of one vault report through one shared report-sequences.json (run under -race by the check set). Each live
+// Trench Digger buy gets its execution-context report: the decision payload does not fit the v1 schema (provider
+// "rules"), so the decision takes sequence 1 unsent (audited), and the execution-context at sequence 2 names it. The
+// next tick's hold is sequence 3.
 func TestFleetReportingSharesSequencesAcrossUnits(t *testing.T) {
 	w := newWorld(t)
 	v := vaultAddr(1)
@@ -258,10 +259,19 @@ func TestFleetReportingSharesSequencesAcrossUnits(t *testing.T) {
 	want(t, got, key(v, "trench-digger", tWBTC), StatusHeld, "cooldown")
 	f.Close()
 
-	for _, id := range []string{"1", "2"} {
+	for i, id := range []string{"1", "2"} {
 		rs, _ := w.st.Reports(v, id, store.Page{Limit: 50})
-		if len(rs) != 1 || rs[0].Report.Kind != "hold" || rs[0].Report.Sequence != "1" {
+		if len(rs) != 2 || rs[0].Report.Kind != "execution-context" || rs[0].Report.Sequence != "2" ||
+			rs[1].Report.Kind != "hold" || rs[1].Report.Sequence != "3" {
 			t.Fatalf("grant %s reports %+v", id, rs)
+		}
+		var ec struct {
+			TxHash           string `json:"txHash"`
+			DecisionSequence string `json:"decisionSequence"`
+		}
+		payload, _ := base64.StdEncoding.DecodeString(rs[0].PayloadBase64)
+		if json.Unmarshal(payload, &ec) != nil || ec.DecisionSequence != "1" || ec.TxHash != strings.ToLower(w.c.Sent[i].Hash().Hex()) {
+			t.Fatalf("grant %s execution-context %s", id, payload)
 		}
 	}
 	var seqFile struct {
@@ -274,11 +284,11 @@ func TestFleetReportingSharesSequencesAcrossUnits(t *testing.T) {
 	if err != nil || json.Unmarshal(b, &seqFile) != nil || len(seqFile.Counters) != 2 {
 		t.Fatalf("shared sequence file %s %v", b, err)
 	}
-	// The buy's decision report was skipped as payload-invalid, before any sequence, and audited in its unit's log.
+	// The buy's decision report was skipped as payload-invalid with its reserved sequence, audited in its unit's log.
 	recs := auditRecords(t, filepath.Join(UnitDir(cfg.StateDir, 296, v, "trench-digger", tWBTC), "audit.jsonl"))
 	skipped := false
 	for _, r := range recs {
-		if r.Report != nil && r.Report.Kind == "decision" && r.Report.Code == reporter.SkipPayloadInvalid {
+		if r.Report != nil && r.Report.Kind == "decision" && r.Report.Code == reporter.SkipPayloadInvalid && r.Report.Sequence == 1 {
 			skipped = true
 		}
 	}
