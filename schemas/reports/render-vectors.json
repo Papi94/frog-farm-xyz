@@ -404,6 +404,43 @@
         ]
       },
       "want": "Buying is stopped. Weathervane can still move your tWBTC to cash."
+    },
+    {
+      "name": "price-check-off",
+      "description": "The engine's note for a token whose vault price check is off, with the owner's slippage limit in bps.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "price-check-off",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "limit",
+            "kind": "bps",
+            "value": "50"
+          }
+        ]
+      },
+      "want": "Price check off for tWBTC; using your slippage limit of 0.5%."
+    },
+    {
+      "name": "cross-check-skipped",
+      "description": "A strategy skipped its Chainlink cross-check for a token with no feed and the price check off.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "cross-check-skipped",
+        "fields": [
+          {
+            "key": "token",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": "Did not cross-check the tWBTC price with Chainlink. It has no feed and its price check is off."
     }
   ]
 }

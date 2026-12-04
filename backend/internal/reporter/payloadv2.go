@@ -199,6 +199,11 @@ func summarizeSDK(t *tick, rec audit.Record, pairing Pairing, interval int64) bo
 	if s.state == "" {
 		s.state = string(sdk.StateWaiting)
 	}
+	// The oracle stage's notes follow: price-check-off says the trade's minimum came from a venue quote and the owner's
+	// slippage limit, and not-priced that a token has no feed. They never lead.
+	if len(reasons) > 0 {
+		reasons = append(append([]sdk.Reason(nil), reasons...), out.Notes...)
+	}
 	for i, r := range reasons {
 		if len(s.reasons) >= report.MaxReasons {
 			break
