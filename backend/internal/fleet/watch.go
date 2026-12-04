@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +40,12 @@ import (
 // runs again. The indexer may not have the settings transaction yet at the chain head; Verify needs its record (it
 // checks the chain against the record, the history after it, and the indexer's grant IDs), so the hire stays pending
 // and is retried on every poll for up to Wait, after which the regular tick serves the vault. A transient Verify
-// failure also retries. Unverified settings never trade: serveVault verifies again and holds.
+// failure also retries. Unverified settings never trade: serveVault serves the whole vault, and it runs
+// settings.Verify again for every Farmhand with current settings, the hired one and any other, holding each one that
+// does not verify.
+//
+// The state file keeps the last block read and the pending hires, so a hire seen before a restart is still served on
+// the fast path after it, within the same Wait.
 
 // Journal triggers.
 const (
@@ -116,6 +123,8 @@ type hireWatcher struct {
 	path string
 	wake chan struct{}
 
+	// saveMu orders state writes, so an older snapshot never replaces a newer one.
+	saveMu   sync.Mutex
 	mu       sync.Mutex
 	last     uint64
 	haveLast bool
@@ -141,10 +150,19 @@ type pendingHire struct {
 	first time.Time
 }
 
+// hireState is the watcher's state file: the last block read and the hires still waiting for verifiable settings,
+// so a restart neither re-reads old blocks nor loses a hire it saw but could not serve yet.
 type hireState struct {
-	ChainID  uint64 `json:"chainId"`
-	Operator string `json:"operator"`
-	Block    uint64 `json:"block"`
+	ChainID  uint64      `json:"chainId"`
+	Operator string      `json:"operator"`
+	Block    uint64      `json:"block"`
+	Pending  []savedHire `json:"pending,omitempty"`
+}
+
+type savedHire struct {
+	Vault common.Address `json:"vault"`
+	Txs   []common.Hash  `json:"txs,omitempty"`
+	First time.Time      `json:"first"`
 }
 
 func (w *hireWatcher) load() error {
@@ -159,15 +177,41 @@ func (w *hireWatcher) load() error {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return fmt.Errorf("hire watch state %s: %w", w.path, err)
 	}
-	if s.ChainID == w.f.cfg.Chain.ChainID && strings.EqualFold(s.Operator, w.f.cfg.Operator.Hex()) {
-		w.last, w.haveLast = s.Block, true
+	if s.ChainID != w.f.cfg.Chain.ChainID || !strings.EqualFold(s.Operator, w.f.cfg.Operator.Hex()) {
+		return nil
+	}
+	w.last, w.haveLast = s.Block, true
+	for _, h := range s.Pending {
+		if len(w.pending) >= maxPendingHires || h.Vault == (common.Address{}) || w.pending[h.Vault] != nil {
+			continue
+		}
+		p := &pendingHire{vault: h.Vault, txs: map[common.Hash]bool{}, first: h.First}
+		for _, tx := range h.Txs {
+			p.txs[tx] = true
+		}
+		w.pending[h.Vault] = p
 	}
 	return nil
 }
 
-// save writes the last seen block atomically. A failure is logged; the watcher keeps its block in memory.
-func (w *hireWatcher) save(block uint64) {
-	b, _ := json.Marshal(hireState{ChainID: w.f.cfg.Chain.ChainID, Operator: strings.ToLower(w.f.cfg.Operator.Hex()), Block: block})
+// persist writes the last seen block and the pending hires atomically. A failure is logged; the watcher keeps its
+// state in memory. The caller must not hold w.mu.
+func (w *hireWatcher) persist() {
+	w.saveMu.Lock()
+	defer w.saveMu.Unlock()
+	w.mu.Lock()
+	st := hireState{ChainID: w.f.cfg.Chain.ChainID, Operator: strings.ToLower(w.f.cfg.Operator.Hex()), Block: w.last}
+	for _, p := range w.pending {
+		h := savedHire{Vault: p.vault, First: p.first.UTC()}
+		for tx := range p.txs {
+			h.Txs = append(h.Txs, tx)
+		}
+		sort.Slice(h.Txs, func(i, j int) bool { return bytes.Compare(h.Txs[i][:], h.Txs[j][:]) < 0 })
+		st.Pending = append(st.Pending, h)
+	}
+	w.mu.Unlock()
+	sort.Slice(st.Pending, func(i, j int) bool { return bytes.Compare(st.Pending[i].Vault[:], st.Pending[j].Vault[:]) < 0 })
+	b, _ := json.Marshal(st)
 	err := os.MkdirAll(filepath.Dir(w.path), 0o700)
 	if err == nil {
 		tmp := w.path + ".tmp"
@@ -319,7 +363,7 @@ func (w *hireWatcher) advance(head uint64) {
 	}
 	w.mu.Unlock()
 	if changed {
-		w.save(head)
+		w.persist()
 	}
 }
 
@@ -332,11 +376,11 @@ func (w *hireWatcher) pollIndexer(ctx context.Context) {
 	}
 	now := w.cfg.Now()
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	added := false
 	if w.known != nil {
 		for _, v := range list {
 			if !w.known[v] {
-				w.addLocked(v, common.Hash{}, now)
+				added = w.addLocked(v, common.Hash{}, now) || added
 			}
 		}
 	}
@@ -344,15 +388,20 @@ func (w *hireWatcher) pollIndexer(ctx context.Context) {
 	for _, v := range list {
 		w.known[v] = true
 	}
+	w.mu.Unlock()
+	if added {
+		w.persist()
+	}
 }
 
-// addLocked queues a hire of v by tx (zero for one from the indexer diff). w.mu is held.
-func (w *hireWatcher) addLocked(v common.Address, tx common.Hash, now time.Time) {
+// addLocked queues a hire of v by tx (zero for one from the indexer diff) and reports whether it was queued. w.mu is
+// held.
+func (w *hireWatcher) addLocked(v common.Address, tx common.Hash, now time.Time) bool {
 	p := w.pending[v]
 	if p == nil {
 		if len(w.pending) >= maxPendingHires {
 			w.f.cfg.Logger.Warn("hire watch: too many pending hires; this one waits for the tick", "vault", v.Hex())
-			return
+			return false
 		}
 		p = &pendingHire{vault: v, txs: map[common.Hash]bool{}, first: now}
 		w.pending[v] = p
@@ -361,6 +410,7 @@ func (w *hireWatcher) addLocked(v common.Address, tx common.Hash, now time.Time)
 	if tx != (common.Hash{}) {
 		p.txs[tx] = true
 	}
+	return true
 }
 
 // ticked takes a tick's report: the vault list seeds the indexer diff, and hires the tick already served on their
@@ -373,7 +423,7 @@ func (f *Fleet) ticked(rep TickReport) {
 		return
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	n := len(w.pending)
 	w.known = map[common.Address]bool{}
 	for _, v := range rep.Vaults {
 		w.known[v.Vault] = true
@@ -393,6 +443,11 @@ func (f *Fleet) ticked(rep TickReport) {
 			}
 		}
 	}
+	changed := len(w.pending) != n
+	w.mu.Unlock()
+	if changed {
+		w.persist()
+	}
 }
 
 // serveHires serves every pending hire whose settings are ready, one vault at a time under the fleet lock and within
@@ -404,10 +459,15 @@ func (f *Fleet) serveHires(ctx context.Context) []VaultReport {
 	if w == nil {
 		return nil
 	}
+	// Copies: the poller keeps adding transactions to the pending hires while these are checked and served.
 	w.mu.Lock()
-	var hires []*pendingHire
+	var hires []pendingHire
 	for _, p := range w.pending {
-		hires = append(hires, p)
+		c := pendingHire{vault: p.vault, first: p.first, txs: make(map[common.Hash]bool, len(p.txs))}
+		for tx := range p.txs {
+			c.txs[tx] = true
+		}
+		hires = append(hires, c)
 	}
 	w.mu.Unlock()
 	if len(hires) == 0 {
@@ -433,10 +493,10 @@ func (f *Fleet) serveHires(ctx context.Context) []VaultReport {
 			continue
 		}
 		cctx, ccancel := context.WithTimeout(ctx, f.cfg.DiscoveryTimeout)
-		ready, why := f.hireReady(cctx, p)
+		ready, why := f.hireReady(cctx, &p)
 		ccancel()
 		if !ready {
-			f.cfg.Logger.Info("hire watch: settings not verifiable yet; retrying", "vault", p.vault.Hex(), "why", why)
+			f.cfg.Logger.Info("hire watch: settings not verifiable yet; retrying", "vault", p.vault.Hex(), "why", f.cfg.Redactor.String(why))
 			continue
 		}
 		if !gasChecked {
@@ -449,7 +509,7 @@ func (f *Fleet) serveHires(ctx context.Context) []VaultReport {
 				f.journalFleet(JournalEntry{Status: StatusHeld, Reason: "buys:" + f.gasHold.Name, Detail: f.gasHold.Detail})
 			}
 		}
-		w.drop(p.vault)
+		w.served(p)
 		vctx, vcancel := context.WithTimeout(ctx, deadline.Sub(f.cfg.Now()))
 		out = append(out, f.serveVault(vctx, p.vault, deadline))
 		vcancel()
@@ -457,10 +517,33 @@ func (f *Fleet) serveHires(ctx context.Context) []VaultReport {
 	return out
 }
 
+// served removes the hire transactions p covered. A transaction the poller added since stays pending, so a newer hire
+// of the same vault is checked on its own.
+func (w *hireWatcher) served(p pendingHire) {
+	w.mu.Lock()
+	cur, had := w.pending[p.vault]
+	if had {
+		for tx := range p.txs {
+			delete(cur.txs, tx)
+		}
+		if len(cur.txs) == 0 {
+			delete(w.pending, p.vault)
+		}
+	}
+	w.mu.Unlock()
+	if had {
+		w.persist()
+	}
+}
+
 func (w *hireWatcher) drop(v common.Address) {
 	w.mu.Lock()
+	_, had := w.pending[v]
 	delete(w.pending, v)
 	w.mu.Unlock()
+	if had {
+		w.persist()
+	}
 }
 
 // hireReady reports whether p's settings reached a verdict: the indexer's current record for some Farmhand is the

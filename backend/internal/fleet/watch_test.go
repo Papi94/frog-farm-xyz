@@ -305,14 +305,19 @@ func TestHireWatchNeverServesAVaultTwiceAtOnce(t *testing.T) {
 	tx := r.w.hire(va, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
 	r.start(t, 40*time.Millisecond, HireWatch{Interval: 2 * time.Millisecond})
 	r.polled(t)
-	for i := range 6 {
+	// Re-hire until both a hire serve and at least 6 hires have happened; a tick that serves a hire's settings first
+	// makes the hire serve unnecessary, so under load it can take a few rounds.
+	deadline := time.Now().Add(20 * time.Second)
+	for i := 0; i < 6 || len(r.hireEntries(va)) == 0; i++ {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for a hire serve")
+		}
 		if i > 0 {
 			tx = r.w.hire(va, tdDoc(tWBTC, "10"), buyGrant(int64(i+1), tWBTC))
 		}
 		r.logs.mine(va, tx, r.w.op, int64(i+1))
 		time.Sleep(30 * time.Millisecond)
 	}
-	waitFor(t, "a hire serve", func() bool { return len(r.hireEntries(va)) > 0 })
 	ticks := 0
 	for _, e := range r.journalOf(va) {
 		if e.Trigger == TriggerTick {
@@ -400,8 +405,11 @@ func TestHireWatchResumesFromSavedBlock(t *testing.T) {
 	// can serve the hire.
 	r.idx.hide(va, true)
 	before := r.logs.calls()
+	r.out = &syncBuffer{}
+	r.cfg.Logger = slog.New(slog.NewTextHandler(r.out, nil))
 	r.start(t, time.Hour, HireWatch{})
 	waitFor(t, "the resumed getLogs", func() bool { return r.logs.calls() > before })
+	waitFor(t, "the restart's first tick", func() bool { return strings.Contains(r.out.String(), "fleet tick") })
 	r.logs.mu.Lock()
 	q := r.logs.queries[before]
 	r.logs.mu.Unlock()
@@ -438,4 +446,110 @@ func TestHireWatchIgnoresOtherOperators(t *testing.T) {
 	if strings.Contains(r.out.String(), vb.Hex()) {
 		t.Fatal("another operator's vault queued")
 	}
+}
+
+// A hire serves the whole vault, and serveVault verifies every Farmhand on it: the hired Farmhand trades, while another
+// Farmhand whose owner sent a newer invalid settings transaction holds settings-unverified and never trades.
+func TestHireWatchHoldsOtherUnverifiedFarmhand(t *testing.T) {
+	r := newWatchRig(t)
+	r.start(t, time.Hour, HireWatch{})
+	r.polled(t)
+
+	va := vaultAddr(1)
+	r.w.hire(va, wvDoc(tWETH, "off"), buyGrant(2, tWETH), sellGrant(3, tWETH))
+	// A later Weathervane update the indexer records as invalid: the owner meant to change the routine.
+	r.w.hire(va, strings.Replace(wvDoc(tWETH, "off"), `"maDays":50`, `"maDays":-1`, 1))
+	vs, err := r.w.idx.VaultSettings(context.Background(), va, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := vs.History[len(vs.History)-1]; last.Status != settings.StatusInvalid || last.Farmhand != "weathervane" {
+		t.Fatalf("newest record %+v, want an invalid weathervane update", last)
+	}
+	hireTx := r.w.hire(va, tdDoc(tWBTC, "10"), buyGrant(4, tWBTC))
+	r.logs.mine(va, hireTx, r.w.op, 4)
+
+	waitFor(t, "both Farmhands to be served", func() bool {
+		got := map[string]bool{}
+		for _, e := range r.hireEntries(va) {
+			got[e.Farmhand] = true
+		}
+		return got["trench-digger"] && got["weathervane"]
+	})
+	for _, e := range r.hireEntries(va) {
+		switch e.Farmhand {
+		case "trench-digger":
+			if e.Status != StatusTraded || e.SettingsTx != hireTx.Hex() {
+				t.Fatalf("hired Farmhand %+v, want traded on the hire's settings", e)
+			}
+		case "weathervane":
+			if e.Status != StatusHeld || e.Reason != settings.HoldCode+":"+settings.ReasonNewerInvalid || e.TxHash != "" {
+				t.Fatalf("other Farmhand %+v, want held %s:%s", e, settings.HoldCode, settings.ReasonNewerInvalid)
+			}
+		default:
+			t.Fatalf("unexpected entry %+v", e)
+		}
+	}
+}
+
+// A watcher further behind than MaxRange reads only the last MaxRange blocks.
+func TestHireWatchClampsToMaxRange(t *testing.T) {
+	r := newWatchRig(t)
+	path := filepath.Join(r.cfg.StateDir, "296", hireWatchFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(hireState{ChainID: 296, Operator: lower(r.w.op), Block: 100})
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.logs.head = 2000
+	r.start(t, time.Hour, HireWatch{MaxRange: 50})
+	waitFor(t, "the first getLogs", func() bool { return r.logs.calls() > 0 })
+	r.logs.mu.Lock()
+	q := r.logs.queries[0]
+	r.logs.mu.Unlock()
+	from, to := q.FromBlock.Uint64(), q.ToBlock.Uint64()
+	if from != 2000-50+1 || to != 2000 || to-from+1 > 50 {
+		t.Fatalf("getLogs %d..%d, want 1951..2000 (at most 50 blocks)", from, to)
+	}
+	waitFor(t, "the skip warning", func() bool { return strings.Contains(r.out.String(), "behind the head by more than the log range") })
+}
+
+// A hire seen but not yet verifiable before a restart is kept in the state file and served on the fast path after it.
+func TestHireWatchKeepsPendingHiresAcrossRestart(t *testing.T) {
+	r := newWatchRig(t)
+	r.start(t, time.Hour, HireWatch{})
+	r.polled(t)
+	va := vaultAddr(1)
+	r.idx.hide(va, true)
+	hireTx := r.w.hire(va, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
+	r.logs.mine(va, hireTx, r.w.op, 1)
+	waitFor(t, "a retry", func() bool { return r.idx.readsOf(va) >= 1 })
+	r.stops[0]()
+
+	path := filepath.Join(r.cfg.StateDir, "296", hireWatchFile)
+	var st hireState
+	if err := json.Unmarshal([]byte(readFile(t, path)), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Block != 101 || len(st.Pending) != 1 || st.Pending[0].Vault != va || len(st.Pending[0].Txs) != 1 || st.Pending[0].Txs[0] != hireTx {
+		t.Fatalf("saved state %+v, want block 101 and the pending hire", st)
+	}
+
+	// The head has not moved, so only the saved pending hire can bring the vault back on the fast path. The settings
+	// stay hidden through the restart's first tick, which holds the vault.
+	r.out = &syncBuffer{}
+	r.cfg.Logger = slog.New(slog.NewTextHandler(r.out, nil))
+	r.start(t, time.Hour, HireWatch{})
+	waitFor(t, "the restart's first tick", func() bool { return strings.Contains(r.out.String(), "fleet tick") })
+	r.idx.hide(va, false)
+	waitFor(t, "the saved hire to be served", func() bool { return len(r.hireEntries(va)) > 0 })
+	if e := r.hireEntries(va)[0]; e.SettingsTx != hireTx.Hex() || e.Status != StatusTraded {
+		t.Fatalf("hire entry %+v", e)
+	}
+	waitFor(t, "the served hire to leave the state file", func() bool {
+		var s hireState
+		return json.Unmarshal([]byte(readFile(t, path)), &s) == nil && len(s.Pending) == 0
+	})
 }
