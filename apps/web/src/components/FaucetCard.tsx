@@ -213,6 +213,8 @@ function transferStatusText(transfer: DripTransfer): string {
       return "queued";
     case "reverted":
       return "reverted";
+    case "unknown":
+      return "still confirming, check the explorer";
     case "failed":
       return "did not arrive";
   }
@@ -296,7 +298,7 @@ export function DripCardView({
   const explorerName = explorerLabel(config);
 
   const postError = postResult && !postResult.ok ? postResult : undefined;
-  const dripRecord = activeDrip ?? (postResult?.ok ? postResult.drip : undefined);
+  const dripRecord = activeDrip ?? (postResult?.ok ? postResult.drip : postError?.drip);
 
   const serviceOffCode =
     status && !status.enabled
@@ -304,6 +306,12 @@ export function DripCardView({
       : postError && isDripServiceOff(postError.error)
         ? postError.error
         : undefined;
+
+  const isPendingDrip = dripRecord?.status === "pending";
+  const isConfirmedDrip = dripRecord?.status === "confirmed";
+  const isPartialDrip = dripRecord?.status === "partial";
+  const isRevertedDrip = dripRecord?.status === "reverted" || postError?.error === "drip-reverted";
+  const isSettledDrip = isConfirmedDrip || isPartialDrip;
 
   const ineligibilityCode =
     parsed.valid && status?.eligible === false
@@ -315,15 +323,12 @@ export function DripCardView({
         ? postError.error
         : undefined;
 
-  const isPendingDrip = dripRecord?.status === "pending";
-  const isConfirmedDrip = dripRecord?.status === "confirmed";
-  const isPartialDrip = dripRecord?.status === "partial";
-  const isSettledDrip = isConfirmedDrip || isPartialDrip;
-  const isOnCooldown = Boolean(!serviceOffCode && !isPendingDrip && !isSettledDrip && isCooldownReason(ineligibilityCode));
+  const isOnCooldown = Boolean(!serviceOffCode && !isPendingDrip && !isSettledDrip && !isRevertedDrip && isCooldownReason(ineligibilityCode));
   const isAddressRefused = Boolean(
     !serviceOffCode &&
       !isPendingDrip &&
       !isSettledDrip &&
+      !isRevertedDrip &&
       (ineligibilityCode === "refused-address" || ineligibilityCode === "contract-address"),
   );
 
@@ -344,7 +349,9 @@ export function DripCardView({
         ? { label: "Sent", kind: "success" }
         : isPartialDrip
           ? { label: "Partially sent", kind: "warning" }
-          : serviceOffCode
+          : isRevertedDrip
+            ? { label: "In cooldown", kind: "warning" }
+            : serviceOffCode
             ? serviceOffCode === "paused" || serviceOffCode === "disabled"
               ? { label: "Paused", kind: "neutral" }
               : { label: "Unavailable", kind: "warning" }
@@ -378,6 +385,7 @@ export function DripCardView({
       !serviceOffCode &&
       !isOnCooldown &&
       !isAddressRefused &&
+      !isRevertedDrip &&
       !submitting &&
       !isPendingDrip &&
       !isSettledDrip &&
@@ -392,7 +400,9 @@ export function DripCardView({
         ? "Test funds sent"
         : isPartialDrip
           ? "Partially sent"
-          : serviceOffCode
+          : isRevertedDrip
+            ? "In cooldown"
+            : serviceOffCode
             ? serviceOffCode === "paused" || serviceOffCode === "disabled"
               ? "Drip paused"
               : "Unavailable"
@@ -403,7 +413,7 @@ export function DripCardView({
   const addressError = !parsed.valid && !parsed.empty ? parsed.error : undefined;
 
   const disabledReason =
-    serviceOffCode || isOnCooldown || isPendingDrip || isSettledDrip
+    serviceOffCode || isOnCooldown || isRevertedDrip || isPendingDrip || isSettledDrip
       ? undefined
       : isAddressRefused
         ? "Enter a different personal wallet address."
@@ -431,7 +441,9 @@ export function DripCardView({
         ? "confirmed"
         : isPartialDrip
           ? "partial"
-          : serviceOffCode
+          : isRevertedDrip
+            ? "reverted"
+            : serviceOffCode
             ? "paused"
             : isOnCooldown
               ? "cooldown"
@@ -452,11 +464,20 @@ export function DripCardView({
   // Show error notice for failures not already displayed as the primary status card state
   const failureMessage =
     submitError ??
-    (postError && !serviceOffCode && !isOnCooldown && !isAddressRefused
-      ? postError.message
-      : dripRecord?.status === "failed"
-        ? dripErrorMessage("drip-failed")
-        : undefined);
+    (isRevertedDrip
+      ? postError?.error === "drip-reverted"
+        ? postError.message
+        : dripErrorMessage("drip-reverted", { nextEligibleAt, retryAfterSeconds: postError?.retryAfterSeconds })
+      : postError && !serviceOffCode && !isOnCooldown && !isAddressRefused
+        ? postError.message
+        : dripRecord?.status === "failed"
+          ? dripErrorMessage("drip-failed")
+          : undefined);
+  const failedTransfers = isRevertedDrip && dripRecord ? dripRecord.transfers : [];
+  const hasUnknownOnlyIssue =
+    isPartialDrip &&
+    Boolean(dripRecord?.transfers.some((t) => t.status === "unknown")) &&
+    !dripRecord?.transfers.some((t) => t.status === "failed" || t.status === "reverted");
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -555,7 +576,9 @@ export function DripCardView({
               {isConfirmedDrip
                 ? "Test funds sent."
                 : isPartialDrip
-                  ? "Some test funds arrived, and one or more transfers did not finish."
+                  ? hasUnknownOnlyIssue
+                    ? "Some transfers are still confirming. Check the explorer links below."
+                    : "Some test funds arrived, and one or more transfers did not finish."
                   : `Transfers are settling on ${config.name}. Checking status…`}
             </strong>
             {dripRecord.transfers.length > 0 && (
@@ -589,7 +612,34 @@ export function DripCardView({
         </Notice>
       )}
 
-      {failureMessage && <Notice kind="danger">{failureMessage}</Notice>}
+      {failureMessage && (
+        <Notice kind="danger">
+          <div className="faucet-result-body">
+            <span>{failureMessage}</span>
+            {failedTransfers.length > 0 && (
+              <ul className="faucet-transfer-list">
+                {failedTransfers.map((transfer, index) => {
+                  const txUrl = transferLinkUrl(config, transfer);
+                  return (
+                    <li key={`${transfer.asset}-${index}`} className="faucet-transfer-item">
+                      <span>
+                        <strong>{formatDripAmountLabel(transfer)}</strong> {transferStatusText(transfer)}
+                      </span>
+                      {txUrl ? (
+                        <a className="text-link" href={txUrl} target="_blank" rel="noopener noreferrer">
+                          View on {explorerName} <Icon name="external" />
+                        </a>
+                      ) : transfer.txHash ? (
+                        <span className="mono">{shortAddress(transfer.txHash)}</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Notice>
+      )}
     </section>
   );
 }
@@ -775,7 +825,7 @@ function DripCardSession({
         if (!isRetryableDripError(outcome.error)) {
           retryKeyRef.current = null;
         }
-        if (isCooldownReason(outcome.error) || isDripServiceOff(outcome.error)) {
+        if (isCooldownReason(outcome.error) || isDripServiceOff(outcome.error) || outcome.error === "drip-reverted") {
           await statusQuery.refetch();
         }
       }

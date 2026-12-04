@@ -515,6 +515,14 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
           hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
         },
         { asset: "tUSDC", contract: tUSDC.address, amount: "1000", status: "reverted", txHash: TX_USDC },
+        {
+          asset: "tWBTC",
+          contract: tWBTC.address,
+          amount: "0.01",
+          status: "unknown",
+          txHash: TX_WBTC,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_WBTC}`,
+        },
       ],
     };
     const partialHtml = renderToStaticMarkup(
@@ -530,6 +538,8 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
     expect(partialHtml).toContain('data-faucet-state="partial"');
     expect(stripTags(partialHtml)).toContain("Partially sent");
     expect(stripTags(partialHtml)).toContain("1,000 tUSDC reverted");
+    expect(stripTags(partialHtml)).toContain("0.01 tWBTC still confirming, check the explorer");
+    expect(partialHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_WBTC}`);
   });
 
   it("renders cooldown, refused address, 502 drip-failed, and 503 paused/low-balance states honestly", () => {
@@ -591,6 +601,44 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
       }),
     );
     expect(stripTags(failedHtml)).toContain("The transfers could not be sent and nothing was paid. You can try again.");
+
+    const revertedPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-reverted",
+      message: "The transfers reverted on-chain and nothing was paid. Come back after Jan 16, 2027 · 08:00 UTC.",
+      nextEligibleAt: 1_800_086_400n,
+      drip: {
+        id: "drip_rev",
+        status: "reverted",
+        transfers: [
+          {
+            asset: "HBAR",
+            amount: "20",
+            status: "reverted",
+            txHash: TX_HBAR,
+            hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+          },
+        ],
+      },
+    };
+    const revertedHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        postResult: revertedPost,
+        onRequestDrip: noop,
+      }),
+    );
+    const revertedText = stripTags(revertedHtml);
+    expect(revertedHtml).toContain('data-faucet-state="reverted"');
+    expect(revertedText).toContain("In cooldown");
+    expect(revertedText).toContain("The transfers reverted on-chain and nothing was paid. Come back after Jan 16, 2027 · 08:00 UTC.");
+    expect(revertedText).not.toContain("already received test funds");
+    expect(revertedHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+    expect(revertedHtml).toContain("disabled");
   });
 });
 

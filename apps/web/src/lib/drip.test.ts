@@ -278,6 +278,7 @@ describe("PR #70 drip API client and error catalog", () => {
       "ip-cooldown",
       "cap-reached",
       "drip-failed",
+      "drip-reverted",
       "disabled",
       "paused",
       "low-balance",
@@ -297,6 +298,7 @@ describe("PR #70 drip API client and error catalog", () => {
     }
 
     expect(isRetryableDripError("drip-failed")).toBe(true);
+    expect(isRetryableDripError("drip-reverted")).toBe(false);
     expect(isRetryableDripError("busy")).toBe(true);
     expect(isRetryableDripError("turnstile-failed")).toBe(false);
     expect(isRetryableDripError("address-cooldown")).toBe(false);
@@ -322,6 +324,60 @@ describe("PR #70 drip API client and error catalog", () => {
     if (!err502.ok) {
       expect(err502.error).toBe("drip-failed");
       expect(err502.message).toBe("The transfers could not be sent and nothing was paid. You can try again.");
+    }
+
+    const err502Reverted = parseDripPostResponse(
+      {
+        error: "drip-reverted",
+        message: "reverted",
+        nextEligibleAt: "2027-01-16T08:00:00Z",
+        drip: {
+          id: "drip_rev",
+          status: "reverted",
+          transfers: [
+            {
+              asset: "HBAR",
+              amount: "20",
+              status: "reverted",
+              txHash: TX_HBAR,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+            },
+          ],
+        },
+      },
+      502,
+    );
+    expect(err502Reverted.ok).toBe(false);
+    if (!err502Reverted.ok) {
+      expect(err502Reverted.error).toBe("drip-reverted");
+      expect(err502Reverted.message).toBe(
+        "The transfers reverted on-chain and nothing was paid. Come back after Jan 16, 2027 · 08:00 UTC.",
+      );
+      expect(err502Reverted.drip?.status).toBe("reverted");
+    }
+
+    const partialUnknown = parseDripPostResponse(
+      {
+        id: "drip_unk",
+        status: "partial",
+        transfers: [
+          { asset: "HBAR", amount: "20", status: "confirmed", txHash: TX_HBAR },
+          {
+            asset: "tUSDC",
+            contract: TUSDC_CONTRACT,
+            amount: "1000",
+            status: "unknown",
+            txHash: TX_USDC,
+            hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_USDC}`,
+          },
+        ],
+      },
+      200,
+    );
+    expect(partialUnknown.ok).toBe(true);
+    if (partialUnknown.ok) {
+      expect(partialUnknown.drip.transfers[1].status).toBe("unknown");
+      expect(partialUnknown.drip.transfers[1].hashscanUrl).toBe(`https://hashscan.io/testnet/transaction/${TX_USDC}`);
     }
 
     const waf429 = parseDripPostResponse(undefined, 429, { retryAfterHeader: "30" });

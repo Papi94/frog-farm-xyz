@@ -36,7 +36,7 @@ export interface DripAmount {
   contract?: Address;
 }
 
-export type DripTransferStatus = "planned" | "sent" | "confirmed" | "reverted" | "failed";
+export type DripTransferStatus = "planned" | "sent" | "confirmed" | "reverted" | "failed" | "unknown";
 
 export interface DripTransfer {
   asset: string;
@@ -51,7 +51,7 @@ export interface DripTransfer {
   error?: string;
 }
 
-export type DripRecordStatus = "pending" | "confirmed" | "partial" | "failed";
+export type DripRecordStatus = "pending" | "confirmed" | "partial" | "reverted" | "failed";
 
 export interface DripRecord {
   id?: string;
@@ -228,6 +228,12 @@ export function dripErrorMessage(
           : "The test funds drip reached its hourly or daily limit. Try again later.";
     case "drip-failed":
       return "The transfers could not be sent and nothing was paid. You can try again.";
+    case "drip-reverted":
+      return nextTime
+        ? `The transfers reverted on-chain and nothing was paid. Come back after ${nextTime}.`
+        : retryDuration
+          ? `The transfers reverted on-chain and nothing was paid. Try again in ${retryDuration}.`
+          : "The transfers reverted on-chain and nothing was paid. This address is now in cooldown.";
     case "disabled":
       return "The test funds drip is turned off right now.";
     case "paused":
@@ -407,11 +413,13 @@ function parseTransferItem(raw: unknown): DripTransfer | undefined {
           ? "planned"
           : statusRaw === "reverted"
             ? "reverted"
-            : statusRaw === "failed" || statusRaw === "error"
-              ? "failed"
-              : txHash
-                ? "sent"
-                : "planned";
+            : statusRaw === "unknown"
+              ? "unknown"
+              : statusRaw === "failed" || statusRaw === "error"
+                ? "failed"
+                : txHash
+                  ? "sent"
+                  : "planned";
   return {
     asset,
     amount,
@@ -440,6 +448,7 @@ export function parseDripRecord(raw: unknown): DripRecord | undefined {
   if (statusRaw === "pending") status = "pending";
   else if (statusRaw === "confirmed") status = "confirmed";
   else if (statusRaw === "partial") status = "partial";
+  else if (statusRaw === "reverted") status = "reverted";
   else if (statusRaw === "failed") status = "failed";
   if (!status) return undefined;
 
