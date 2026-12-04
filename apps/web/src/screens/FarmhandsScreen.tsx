@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { art } from "@/art/manifest";
+import { VaultCurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
@@ -280,7 +281,16 @@ export function FarmhandsScreen() {
             {panel.message}
           </ReadError>
         ) : (
-          <div className="fh-glance-card fh-vault-glance">
+          <>
+            {vault && panel.hasPermits && (
+              <VaultCurrentSettingsNotice
+                config={config}
+                vault={vault}
+                activity={activityQuery.data?.items}
+                context="status"
+              />
+            )}
+            <div className="fh-glance-card fh-vault-glance">
             <div className="fh-glance-character">
               <SpotArt
                 asset={panel.liveStatus.pose === "active" ? art.weathervane : art.weathervaneResting}
@@ -357,6 +367,7 @@ export function FarmhandsScreen() {
               </article>
             </div>
           </div>
+          </>
         )}
       </section>
 

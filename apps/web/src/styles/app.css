@@ -154,3 +154,10 @@
   .landing-section { padding: 32px 20px; }
   .public-nav > .btn { font-size: .78rem; padding: 8px 12px; min-height: 40px; }
 }
+
+.current-settings-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}

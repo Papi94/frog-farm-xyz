@@ -20,6 +20,7 @@ import type { HireReview } from "@/farmhands/settings/prepare";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
+import { describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import {
@@ -657,7 +658,9 @@ function HireController({
       }}
       draft={draft}
       onDraftChange={updateDraft}
-      currentSettings={currentSettingsQuery.data?.settings}
+      currentSettingsState={describeCurrentSettingsState(config, currentSettingsQuery)}
+      retryingCurrentSettings={currentSettingsQuery.isFetching}
+      onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
       review={currentReview}
       reviewing={reviewing}
       reviewError={reviewError}

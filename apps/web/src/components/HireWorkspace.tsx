@@ -7,8 +7,8 @@ import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS,
 import { getHireRegistry } from "@/config/hireRegistry";
 import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
-import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
+import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
 import {
   farmhandAvailabilityStatus,
   HOSTED_FARMHAND_AVAILABILITY,
@@ -35,6 +35,7 @@ import {
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import { CurrentSettingsNotice } from "./CurrentSettingsNotice";
 import { Icon } from "./icons";
 import { PermitStamp } from "./PermitStamp";
 import { PreviewView } from "./PreviewView";
@@ -97,8 +98,10 @@ export interface HireWorkspaceProps {
   /** Controlled draft synchronized with the parent transaction builder. */
   draft: HireSettingsDraft;
   onDraftChange: (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => void;
-  /** Currently stored on-chain Farmhand settings read from vault activity / receipt. */
-  currentSettings?: FarmhandSettings;
+  /** Current on-chain Farmhand settings status (verified, retry, unavailable, or none). */
+  currentSettingsState: CurrentSettingsViewState;
+  retryingCurrentSettings?: boolean;
+  onRetryCurrentSettings?: () => void;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
   reviewing: boolean;
@@ -149,7 +152,9 @@ export function HireWorkspace({
   onCustomOperatorChange,
   draft,
   onDraftChange,
-  currentSettings,
+  currentSettingsState,
+  retryingCurrentSettings,
+  onRetryCurrentSettings,
   review,
   reviewing,
   reviewError,
@@ -473,13 +478,12 @@ export function HireWorkspace({
     <div className="hire-workspace">
       {ownerNote}
 
-      {currentSettings && (
-        <Notice kind="info">
-          <strong>Current on-chain strategy settings:</strong>{" "}
-          {currentSettings.farmhand === "trench-digger" ? "Trench Digger" : currentSettings.farmhand === "weathervane" ? "Weathervane" : currentSettings.farmhand}{" "}
-          · <span className="mono">{currentSettings.rulebook}</span>. Signing a new hire records updated settings on-chain.
-        </Notice>
-      )}
+      <CurrentSettingsNotice
+        state={currentSettingsState}
+        retrying={retryingCurrentSettings}
+        onRetry={onRetryCurrentSettings}
+        context="hire"
+      />
 
       {config.routeUnavailable && (
         <aside className="price-guard-caveat" aria-label="Price check heads-up">
@@ -1320,6 +1324,12 @@ export function HireWorkspace({
       <details className="permit-layer" ref={finePrintRef}>
         <summary>Read the fine print · settings JSON, hash, and calldata</summary>
         <div className="permit-layer-body stack">
+          <CurrentSettingsNotice
+            state={currentSettingsState}
+            retrying={retryingCurrentSettings}
+            onRetry={onRetryCurrentSettings}
+            context="fine-print"
+          />
           {(review?.transaction || settingsBundle) && (
             <section className="card">
               <div className="card-head">

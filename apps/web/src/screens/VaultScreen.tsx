@@ -7,6 +7,7 @@ import type { Address } from "viem";
 import { useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
+import { VaultCurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { DepositForm } from "@/components/DepositForm";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
@@ -660,6 +661,12 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
 
   return (
     <div className="stack">
+      <VaultCurrentSettingsNotice
+        config={scope.config}
+        vault={state.address}
+        activity={activityQuery.data?.items}
+        context="status"
+      />
       <section className="fh-glance-card" aria-label="Farmhand status">
         <div className="fh-glance-character">
           <SpotArt asset={characterArt} className="fh-glance-art" />
