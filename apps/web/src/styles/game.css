@@ -100,8 +100,26 @@ body {
   );
 }
 
+.game-shell[data-stage="folio"] .game-world-backdrop {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #7db0c4 0%, #588246 28%, #2e593a 58%, #1e402a 100%);
+}
+
+.game-shell[data-stage="folio"] .game-world-backdrop img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: min(100%, 1080px);
+  object-fit: cover;
+  object-position: center 42%;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+}
+
 .game-shell[data-stage="folio"] .game-world-wash {
-  background: rgba(24, 48, 32, 0.36);
+  background: linear-gradient(180deg, rgba(24, 48, 32, 0.34) 0%, rgba(24, 48, 32, 0.42) 55%, rgba(20, 42, 28, 0.28) 100%);
   backdrop-filter: blur(2.5px);
 }
 
@@ -4784,6 +4802,38 @@ body {
   display: grid;
   gap: 12px;
   min-width: 0;
+}
+
+.hire-news-gate-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(22, 46, 32, 0.18);
+  background: rgba(251, 245, 230, 0.72);
+  cursor: pointer;
+}
+
+.hire-news-gate-toggle input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.hire-news-gate-toggle span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.hire-news-gate-toggle strong {
+  font-size: 0.94rem;
+  color: var(--ff-ink);
+}
+
+.hire-news-gate-toggle small {
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .hire-step-legend {

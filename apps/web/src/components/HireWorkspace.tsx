@@ -847,6 +847,27 @@ export function HireWorkspace({
           <small className="muted">{COMFORT_DEFAULTS[draft.comfort].summary}</small>
         </fieldset>
 
+        {draft.farmhand === "trench-digger" && (
+          <div className="hire-step-block">
+            <label className="flow-check hire-news-gate-toggle">
+              <input
+                type="checkbox"
+                checked={draft.newsGate === "on"}
+                onChange={(e) =>
+                  onDraftChange((prev) => ({ ...prev, newsGate: e.target.checked ? "on" : "off" }))
+                }
+              />
+              <span>
+                <strong>Pause new buys around major news</strong>
+                <small className="muted">
+                  {" "}
+                  Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.
+                </small>
+              </span>
+            </label>
+          </div>
+        )}
+
         {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
         {validationIssues.filter((i) => !i.assetAddress).length > 0 && (
           <div className="hire-guidance-box" role="status" aria-live="polite">
@@ -1044,14 +1065,14 @@ export function HireWorkspace({
                   <FieldError id={`${fieldId}-source-gap`} message={issueByField("maxSourceGapPct")} />
                 </label>
                 <label className="field">
-                  <span>News Gate</span>
+                  <span>Pause new buys around major news</span>
                   <select
                     value={draft.newsGate}
                     onChange={(e) =>
                       onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
                     }
                   >
-                    <option value="on">On · pause new buys on Fed, CPI, USDC depegs, or shocks</option>
+                    <option value="on">On · pause new buys around Fed, CPI, USDC depegs, or shocks</option>
                     <option value="off">Off · no news pause</option>
                   </select>
                 </label>
@@ -1152,14 +1173,14 @@ export function HireWorkspace({
                   </select>
                 </label>
                 <label className="field">
-                  <span>News Gate</span>
+                  <span>Pause new buys around major news</span>
                   <select
                     value={draft.newsGate}
                     onChange={(e) =>
                       onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
                     }
                   >
-                    <option value="on">On · pause new buys on Fed, CPI, USDC depegs, or shocks</option>
+                    <option value="on">On · pause new buys around Fed, CPI, USDC depegs, or shocks</option>
                     <option value="off">Off · no news pause</option>
                   </select>
                 </label>
