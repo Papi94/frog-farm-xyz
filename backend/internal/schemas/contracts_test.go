@@ -121,7 +121,7 @@ func TestReportV2SharedDefs(t *testing.T) {
 }
 
 func TestIndexerSchemaFixtures(t *testing.T) {
-	for _, name := range []string{"heartbeat", "activity", "summary", "history"} {
+	for _, name := range []string{"heartbeat", "activity", "summary", "history", "proposals"} {
 		runFixtures(t, compileID(t, "indexer/"+name+".v1.schema.json", ""), "indexer/"+name+".v1")
 	}
 }

@@ -8,6 +8,7 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 | [activity.v1.schema.json](activity.v1.schema.json) | `/v1/vaults/{v}/activity?limit=&cursor=`: items of kind `checks`, `trade`, `hire`, `deposit`, `withdraw`, `stop`, `settings-update`, or `owner-call` | B3 (B4 adds deposit and withdraw) |
 | [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 |
 | [history.v1.schema.json](history.v1.schema.json) | `/v1/vaults/{v}/history?range=24h\|7d\|30d\|all`: up to 240 points and the markers | B5 |
+| [proposals.v1.schema.json](proposals.v1.schema.json) | `/v1/vaults/{v}/proposals?status=pending\|all&limit=&cursor=`: BYO agent proposals, newest first, each with its status and the signed `proposal-request.v1` as received | D4 |
 | [plan-state-vectors.json](plan-state-vectors.json) | Case list for the plan state machine and liveness. B3 fills `input` and `want`. | S0 lists, B3 fills |
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
@@ -59,6 +60,17 @@ The valid fixtures tell one story. Vault 1 (`0xc27e…1272`) runs a hosted Trenc
   - Grant spend, bought units, the hire, and the latest execution match.
 
 Plan states follow PLAN 2.2: `starting`, `running` (with `activity`), `parked`, and `finished` (with `endReason`). `activity` is set only while `running`, and `endReason` only when `finished`. `replaced` appears only in `previousPlans[]`. `liveness.status` is one of `first-check-pending`, `live` (now ≤ nextCheckAt + 120), `late` (≤ + 900), or `quiet`.
+
+## Proposals
+
+`proposals.v1` serves what `POST /v1/byo/proposals` stored. The status is derived from the store and the indexer clock, so it is advisory: the browser verifies each embedded request and rebuilds the transaction itself.
+
+- `executed`: an indexed on-chain change after the proposal's `basedOnBlock`, and no later than its `expiresAt`, satisfies it. A `permit.revoke` needs a `GrantRevoked` for every grant in `grantIds`. A `permit.grant` needs a `GrantCreated` for the proposal's operator with the proposed adapter, tokens, and route-hash set, and limits equal or tighter: `maxAmountPerTrade`, `totalBudget`, `expiry`, and `maxExecutionsPerWindow` no higher, `windowSeconds` no lower. A `permit.change` needs both, for `replaceGrantIds` and a new grant. One new grant executes one proposal, with changes matched before grants. `executed.txHash` is the transaction that completed the match.
+- `superseded`: a higher nonce of the same kind from the same operator on the same vault arrived while it was open. `supersededBy` is that proposal's `id`.
+- `expired`: the indexer clock is past `expiresAt`.
+- `pending`: none of these. `status=pending`, the default, lists only these.
+
+The valid fixtures are generated from the read API handler by `TestProposalsRoute` (regenerate with `FF_UPDATE_FIXTURES=1 go test ./internal/indexer/api -run TestProposalsRoute`). `TestIndexerProposalFixtures` verifies every embedded request and checks each item's summary fields against it.
 
 Fixtures are in [../examples/indexer](../examples/indexer). Run the checks with:
 

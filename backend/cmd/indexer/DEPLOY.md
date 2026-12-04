@@ -131,10 +131,11 @@ Runners on the same VPS post signed reports and authorizations to `http://127.0.
 
 ## BYO ingest (public, signature-gated)
 
-Bring-your-own agents (`frogfarm-agent`) run on their owners' machines, so they cannot reach the house ingest. They post to a third listener, `byoIngest`, which only the tunnel publishes, on its own hostname. It serves exactly two routes, with the same request bodies and `*-response.v1` answers as the house ingest:
+Bring-your-own agents (`frogfarm-agent`) run on their owners' machines, so they cannot reach the house ingest. They post to a third listener, `byoIngest`, which only the tunnel publishes, on its own hostname. It serves exactly three routes. The first two take the same request bodies and `*-response.v1` answers as the house ingest:
 
 - `POST /v1/byo/authorizations`: an operator-signed `authorization-request.v1`;
-- `POST /v1/byo/reports`: a reporter-signed `report-request.v1`.
+- `POST /v1/byo/reports`: a reporter-signed `report-request.v1`;
+- `POST /v1/byo/proposals`: an operator- or reporter-signed `proposal-request.v1` (`schemas/byo`), answered with `proposal-response.v1`. See [Proposals](#proposals).
 
 The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house ingest stays on loopback, never in the tunnel. The listener is off unless the config has a `byoIngest` section. Add it to `/etc/frogfarm/indexer-296.json`:
 
@@ -149,8 +150,12 @@ The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house inge
 | --- | --- | --- |
 | `listen` | required | A loopback IP and port, different from `ingest.listen` and `readApi.listen`. |
 | `houseOperators` | required | 1 to 64 addresses: every hosted Farmhand operator, the same list the agent manifest publishes. Requests that name one as operator or reporter are refused. |
-| `signerPerMinute`, `signerBurst` | 12, 6 | Token bucket per verified signer: the operator for authorizations, the reporter for reports. |
+| `signerPerMinute`, `signerBurst` | 12, 6 | Token bucket per verified signer: the operator for authorizations, the reporter for reports, the proposer for proposals. |
 | `globalPerMinute`, `globalBurst` | 300, 60 | Token bucket for every BYO request, taken before decoding. |
+| `proposalOpenPerAgent` | 5 | Pending proposals per vault and operator (1 to 100). A reporter's proposals count for its operator. |
+| `proposalOpenPerVault` | 20 | Pending proposals per vault, over every operator (at least `proposalOpenPerAgent`, at most 1000). |
+| `proposalDailyPerAgent` | 30 | Proposals stored per operator in any 24 h, on every vault, superseded ones included (1 to 10000). |
+| `proposalGrantGraceDays` | 7 | Days after its last grant expired that an operator can still propose, for example a renewal (1 to 30). A revoked grant gives no standing. |
 | `maxSigners` | computed | Signers the per-signer limiter tracks at once. Only signers that passed the store check (step 5) reach it, so strangers never take a slot. As a second safeguard it must be at least `globalBurst + globalPerMinute × (floor(signerBurst / signerPerMinute) + 1)`, 360 with the defaults: more than the signers the global limit can admit while their buckets refill, so the table is never full when a new signer arrives. |
 
 While `byoIngest` is on, the config is refused unless `ingest.listen` is a loopback IP, and the indexer refuses `--allow-public-ingest`. The Docker image cannot serve it (Option A).
@@ -167,6 +172,22 @@ Each request goes through these checks in order. The cheapest check that can ref
 8. One on-chain `getGrant`: its operator must match, and a grant revoked on-chain is refused (`operator-mismatch` for an authorization, `grant-revoked` for a report) even before the follower indexes the revocation. Then the fsync append, as on the house ingest.
 
 A stranger therefore gets 403 without costing an RPC call or a rate-limiter slot. Accepted requests are logged at Info; refusals and rate limits only at Debug, so public clients cannot flood the journal. A brand-new grant is refused with `operator-mismatch` until the follower has indexed it, about `confirmations` blocks after the owner's transaction; the agent retries.
+
+### Proposals
+
+`POST /v1/byo/proposals` stores an agent's signed request for the owner's inbox. The owner reads it back from the read API (`GET /v1/vaults/{v}/proposals`, `schemas/indexer/proposals.v1`), and the browser verifies the signature and rebuilds the transaction itself. It makes no RPC call at all. Its checks, in order:
+
+1. Body size, content type, and the global bucket, as above.
+2. Strict decoding and `chainId` (400 `malformed`, `unsupported-chain`).
+3. `backend/internal/byo` verification: kind, zero `playbookHash`, nonce at least 1, a lifetime of at most 72 h (400 `bad-expiry`), `payloadHash` and the kind's payload schema (400 `payload-hash-mismatch`, `payload-invalid`), the proposer's signature (403 `bad-signature`, `signer-mismatch`), and for a reporter proposer the embedded operator-signed authorization naming it (403 `reporter-not-authorized`).
+4. A house operator as operator or proposer is refused (403 `operator-mismatch`). `issuedAt` at most 5 minutes ahead (400 `clock-skew`), and not past `expiresAt` (400 `expired`).
+5. The follower store. The vault is indexed (404 `unknown-vault`). The operator is neither the owner nor the vault, and holds an indexed grant on the vault that is not revoked and expired at most `proposalGrantGraceDays` ago (403 `operator-mismatch`). A reporter proposer must hold the current stored authorization of the live grant it names (403 `reporter-not-authorized`). Every grant the proposal revokes or replaces must be the operator's (403 `operator-mismatch`) and not revoked (403 `grant-revoked`).
+6. The per-signer bucket, keyed by the proposer (429 `rate-limited`).
+7. The fsync append, under the store lock. An identical resubmission answers 200 `duplicate`. A lower or equal nonce for the vault and operator answers 409 `stale-nonce`. A quota answers 429 `quota-exceeded`, which the agent should not retry until a pending proposal is executed, superseded, or expires.
+
+A newer nonce of the same kind from the same operator supersedes the open older one. Statuses (`pending`, `executed`, `superseded`, `expired`) are derived on replay, never stored; `schemas/indexer/README.md` gives the executed-matching rules.
+
+Once a proposal is stored, the log has a `proposal` record, and an indexer binary from before D4 refuses that data directory. Roll back by restoring the data directory backup taken before the upgrade, or by keeping the new binary.
 
 ### Publishing it
 
@@ -202,7 +223,7 @@ Then run `cloudflared tunnel route dns <tunnel-name> indexer-hedera.<domain>`, a
 
 The read API only answers `GET`, `HEAD`, and CORS preflights. It never reads client addresses or forwarding headers. Its responses send `Cache-Control: no-cache`, so Cloudflare does not cache them by default.
 
-The BYO ingest answers only `POST` on its two routes. It never reads client addresses or forwarding headers either, and its responses send `Cache-Control: no-store`. Signed reports from processes that cannot reach the VPS loopback go through the BYO ingest; the house ingest and `--allow-public-ingest` are not for that.
+The BYO ingest answers only `POST` on its three routes. It never reads client addresses or forwarding headers either, and its responses send `Cache-Control: no-store`. Signed reports from processes that cannot reach the VPS loopback go through the BYO ingest; the house ingest and `--allow-public-ingest` are not for that.
 
 ## Health check
 

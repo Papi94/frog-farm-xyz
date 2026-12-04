@@ -212,6 +212,8 @@ type state struct {
 	// plan is the plan, heartbeat, and activity index (plan.go, activity.go).
 	plan  planIndex
 	money moneyState
+	// proposals is the BYO proposal index (proposals.go).
+	proposals proposalIndex
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -282,6 +284,15 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 	}
 	flush()
 	st.cover(b.From, b.To, b.CoversTokens, b.CoversWithdrawn)
+	// Match proposals once the whole batch is applied, so a grant's GrantRateLimitSet, which follows its
+	// GrantCreated in the same transaction, is in place.
+	matched := map[common.Address]bool{}
+	for _, l := range b.Logs {
+		if !matched[l.Address] && len(st.proposals.byVault[l.Address]) > 0 {
+			matched[l.Address] = true
+			st.matchProposals(l.Address)
+		}
+	}
 	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
 }
 

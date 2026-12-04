@@ -1,0 +1,332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:proposals:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/proposals, version 1",
+  "description": "The vault's BYO agent proposals received on POST /v1/byo/proposals, newest first. status=pending (the default) lists only pending proposals; status=all lists every stored one. Polled every 15 s with ETag and 304. Each item carries the signed proposal-request.v1 exactly as received, so the browser verifies the signature and rebuilds the transaction itself; the indexer's status is advisory. Codes and numbers only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "chainId",
+    "vault",
+    "status",
+    "items",
+    "nextCursor"
+  ],
+  "properties": {
+    "chainId": {
+      "$ref": "#/$defs/chainId"
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "status": {
+      "description": "The status filter of the request.",
+      "enum": [
+        "pending",
+        "all"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "#/$defs/proposal"
+      }
+    },
+    "nextCursor": {
+      "description": "Pass as cursor for the next, older page. null on the last page.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,9})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "pending"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "status": {
+                  "const": "pending"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "uint64": {
+      "description": "uint64 as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    },
+    "execution": {
+      "description": "The indexed transaction that satisfied the proposal: for permit.grant and permit.change the one that created the matching grant, for permit.revoke the last revocation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "txHash",
+        "block",
+        "time"
+      ],
+      "properties": {
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "kind",
+        "operator",
+        "proposer",
+        "proposerRole",
+        "nonce",
+        "issuedAt",
+        "expiresAt",
+        "receivedAt",
+        "grantIds",
+        "supersededBy",
+        "executed",
+        "request"
+      ],
+      "properties": {
+        "id": {
+          "description": "The AgentProposal EIP-712 digest, which the proposer signed.",
+          "$ref": "#/$defs/bytes32"
+        },
+        "status": {
+          "description": "executed: an indexed on-chain change after basedOnBlock and no later than expiresAt satisfies it. superseded: a newer nonce of the same kind from the same operator arrived while it was open. expired: the indexer clock is past expiresAt. pending: none of these. Precedence is that order.",
+          "enum": [
+            "pending",
+            "executed",
+            "superseded",
+            "expired"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "permit.grant",
+            "permit.change",
+            "permit.revoke"
+          ]
+        },
+        "operator": {
+          "$ref": "#/$defs/address"
+        },
+        "proposer": {
+          "$ref": "#/$defs/address"
+        },
+        "proposerRole": {
+          "description": "operator when proposer equals operator, reporter otherwise.",
+          "enum": [
+            "operator",
+            "reporter"
+          ]
+        },
+        "nonce": {
+          "$ref": "#/$defs/uint64"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "receivedAt": {
+          "description": "The indexer clock when the proposal was stored.",
+          "$ref": "#/$defs/unixTime"
+        },
+        "grantIds": {
+          "description": "The existing grants the proposal ends: replaceGrantIds for permit.change, grantIds for permit.revoke, none for permit.grant.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/grantId"
+          }
+        },
+        "supersededBy": {
+          "description": "The id of the proposal that superseded this one; set exactly when status is superseded.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executed": {
+          "description": "Set exactly when status is executed.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/execution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request": {
+          "description": "The signed request exactly as received.",
+          "$ref": "urn:frog-farm:schemas:byo:proposal-request:v1"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "executed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "executed": {
+                "$ref": "#/$defs/execution"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "executed": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "superseded"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "supersededBy": {
+                "$ref": "#/$defs/bytes32"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "supersededBy": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "permit.grant"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "grantIds": {
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "grantIds": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "proposerRole": {
+                "const": "operator"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "request": {
+                "not": {
+                  "required": [
+                    "authorization"
+                  ]
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "request": {
+                "required": [
+                  "authorization"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
