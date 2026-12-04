@@ -3,11 +3,11 @@
     {
       "id": "tx:0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
       "kind": "cashflow",
-      "time": "1796393000",
-      "block": 43922700,
+      "time": "1796250000",
+      "block": 43870000,
       "txHash": "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
       "target": "0x600d000000000000000000000000000000000001",
-      "selector": "0xa9059cbb"
+      "selector": "0x095ea7b3"
     }
   ],
   "nextCursor": null
