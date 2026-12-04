@@ -1,0 +1,56 @@
+# Chains
+
+The signed `manifest.json` is the source of truth; this page explains it. If anything here differs from the
+verified manifest, the manifest wins and you tell the user. Every contract the manifest pins on Hedera testnet has
+a successful creation transaction in Frog Farm's deploy records, listed beside it as `deployTx` and `record`.
+
+| Chain | ID | Status | Use it for |
+|---|---|---|---|
+| Hedera testnet | 296 | live | Pairing, practice, live trades, check-ins |
+| Base Sepolia | 84532 | live, limited | Pairing and simulation. Test pool prices sit below the Chainlink floor, so trades usually hold |
+| Base | 8453 | not deployed | Nothing. `frogfarm-agent` refuses it |
+| Hedera | 295 | not deployed | Nothing. `frogfarm-agent` refuses it |
+
+## Hedera testnet, 296
+
+| Item | Value |
+|---|---|
+| RPC | `https://testnet.hashio.io/api` |
+| Mirror node | `https://testnet.mirrornode.hedera.com` |
+| Read API | `https://indexer-hedera.frogfarm.xyz` |
+| Check-in and request intake | `https://ingest-hedera.frogfarm.xyz` |
+| Explorer | `https://hashscan.io/testnet` |
+| Vault factory | `0x6b78579c70ea83507a79fc7c8ca881c7ac19272f` |
+| Adapter, Tier 0, demo only | OracleSwapAdapter `0xcfe85927e3a426608a8a69b5e907af6349e172ee` |
+| House operator | `0x8959ece1cc5b6b330598141d82258e96c45fd05b`, run by Frog Farm; never pair as this address |
+| Fees | Legacy gas price; execute gas limit 320,000 |
+
+Tokens, all plain ERC20 demo tokens with Chainlink USD feeds, 100 bps maximum spread and 90,000 s maximum feed age:
+
+| Token | Address | Decimals | Feed |
+|---|---|---|---|
+| tUSDC | `0x600d1f5c7116e9b9001fd8d633446f902c8be5fb` | 6 | `0xb632a7e7e02d76c0ce99d9c62c7a2d1b5f92b6b5` |
+| tWBTC | `0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1` | 8 | `0x058fe79cb5775d4b167920ca6036b824805a9abd` |
+| tWETH | `0x5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7` | 18 | `0xb9d461e0b962af219866adfa7dd19c52bb9871b9` |
+| tHBAR | `0x4ff2cdd39ce318daa5e7f9e22df098210840f441` | 8 | `0x59bc155eb6c6c415fe43255af66ecf0523c92b4a` |
+| tLINK | `0xcb5634fd1f46848175541ee292d23f7dc9731d59` | 18 | `0xf111b70231e89d69ebc9f6c9208e9890383ef432` |
+
+OracleSwapAdapter fills at the Chainlink price less a 50 bps spread, from its own test inventory. Its route is the
+40 bytes `tokenIn ‖ tokenOut`, and a permission's route hash is keccak256 of those bytes.
+
+**Hedera rules.**
+
+- Accounts must be ECDSA secp256k1.
+- Use the legacy gas price.
+- Hedera bills at least 80 percent of the gas limit even when a transaction fails, so keep the limit tight and
+  always simulate first.
+- There is no trace or `eth_simulateV1` RPC, so only plain `eth_call` simulation is available.
+- The first transfer to a new EVM address creates its Hedera account. It costs the sender about 1.09 HBAR in gas
+  on top of the amount sent; the owner's first "Send gas to your agent" pays this.
+
+## Base Sepolia, 84532
+
+Vault factory `0x725ac6355fa3d7d0a722f2b32021916a16837b16`, UniswapV3Adapter
+`0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1` with `tokenIn ‖ fee ‖ tokenOut` routes, EIP-1559 fees, execute gas
+limit 600,000. The public test pools are mispriced against Chainlink, so the vault's price floor blocks most buys.
+That is the price check working. Do not try to get around it.

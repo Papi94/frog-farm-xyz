@@ -1,0 +1,222 @@
+{
+  "binary": {
+    "distribution": "source",
+    "name": "frogfarm-agent",
+    "sha256": {},
+    "source": {
+      "archive": null,
+      "build": "GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
+      "commit": null,
+      "goToolchain": "go1.27.4",
+      "moduleDir": "backend",
+      "package": "./cmd/frogfarm-agent",
+      "repository": "https://github.com/Papi94/frog-farm-xyz"
+    },
+    "version": "0.1.0"
+  },
+  "chains": {
+    "295": {
+      "chainId": 295,
+      "factory": null,
+      "key": "hedera-mainnet",
+      "name": "Hedera Mainnet",
+      "status": "not-deployed",
+      "testnet": false
+    },
+    "296": {
+      "adapters": [
+        {
+          "address": "0xcfe85927e3a426608a8a69b5e907af6349e172ee",
+          "demoOnly": true,
+          "deployTx": "0xcb384fd06bd52da3514f07dce260248e0e22509931c4e82625e888c9b3c85d91",
+          "name": "OracleSwapAdapter",
+          "record": "deploy/records/296/hedera-demo-1796328065.json",
+          "routeEncoding": "token-pair",
+          "spreadBps": 50,
+          "tier": 0
+        }
+      ],
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
+      "byoIngestUrl": "https://ingest-hedera.frogfarm.xyz",
+      "chainId": 296,
+      "executeGasLimit": 320000,
+      "explorer": {
+        "addressUrl": "https://hashscan.io/testnet/address/{address}",
+        "name": "HashScan",
+        "txUrl": "https://hashscan.io/testnet/transaction/{hash}",
+        "url": "https://hashscan.io/testnet"
+      },
+      "factory": {
+        "address": "0x6b78579c70ea83507a79fc7c8ca881c7ac19272f",
+        "deployTx": "0x9e8b934768757733ef238ace7493aa4cac0cfca53c1d6302a62d7f2877458377",
+        "record": "deploy/records/296/hedera-demo-1796328065.json"
+      },
+      "feeMode": "legacy-gasprice",
+      "houseOperators": [
+        "0x8959ece1cc5b6b330598141d82258e96c45fd05b"
+      ],
+      "key": "hedera-testnet",
+      "mirrorUrl": "https://testnet.mirrornode.hedera.com",
+      "name": "Hedera Testnet",
+      "readApiUrl": "https://indexer-hedera.frogfarm.xyz",
+      "rpcUrls": [
+        "https://testnet.hashio.io/api"
+      ],
+      "status": "live",
+      "testnet": true,
+      "tokens": {
+        "tHBAR": {
+          "address": "0x4ff2cdd39ce318daa5e7f9e22df098210840f441",
+          "decimals": 8,
+          "deployTx": "0xb9a08eb918416738fd67f16a60ffc8590a5d69a9acee6953a87ebd25f48c0876",
+          "feed": "0x59bc155eb6c6c415fe43255af66ecf0523c92b4a",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/296/hedera-basket-tokens-1796373774.json"
+        },
+        "tLINK": {
+          "address": "0xcb5634fd1f46848175541ee292d23f7dc9731d59",
+          "decimals": 18,
+          "deployTx": "0x7904ce8ab575c943b0069d7e1bee5ea36177dce32ba8edbe24dc50f10d9d1be8",
+          "feed": "0xf111b70231e89d69ebc9f6c9208e9890383ef432",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/296/hedera-basket-tokens-1796373774.json"
+        },
+        "tUSDC": {
+          "address": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+          "decimals": 6,
+          "deployTx": "0xa15c091de7b0d662822fedaea5ef74179f2204a5684e30c2f7600d6f54c82f25",
+          "feed": "0xb632a7e7e02d76c0ce99d9c62c7a2d1b5f92b6b5",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/296/hedera-demo-1796328065.json"
+        },
+        "tWBTC": {
+          "address": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+          "decimals": 8,
+          "deployTx": "0xb8ec816538d0bb781eb13fbc890704b26d9dc7051db9dc164173d232698ff354",
+          "feed": "0x058fe79cb5775d4b167920ca6036b824805a9abd",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/296/hedera-demo-1796328065.json"
+        },
+        "tWETH": {
+          "address": "0x5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7",
+          "decimals": 18,
+          "deployTx": "0x86a37ccaba3a30a3640a401ada1cf23f12a3a34b97e59565ec46cb7ef6745c49",
+          "feed": "0xb9d461e0b962af219866adfa7dd19c52bb9871b9",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/296/hedera-basket-tokens-1796373774.json"
+        }
+      }
+    },
+    "8453": {
+      "chainId": 8453,
+      "factory": null,
+      "key": "base",
+      "name": "Base",
+      "status": "not-deployed",
+      "testnet": false
+    },
+    "84532": {
+      "adapters": [
+        {
+          "address": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+          "demoOnly": false,
+          "deployTx": "0x83e8efac86649d6757e1cb4662ee2ea33f7fe545f12043fb10ebdcf0068c6922",
+          "name": "UniswapV3Adapter",
+          "record": "deploy/records/84532/deploy-1796327008.json",
+          "routeEncoding": "uniswap-v3-path",
+          "tier": 0
+        }
+      ],
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
+      "chainId": 84532,
+      "executeGasLimit": 600000,
+      "explorer": {
+        "addressUrl": "https://sepolia.basescan.org/address/{address}",
+        "name": "Basescan Sepolia",
+        "txUrl": "https://sepolia.basescan.org/tx/{hash}",
+        "url": "https://sepolia.basescan.org"
+      },
+      "factory": {
+        "address": "0x725ac6355fa3d7d0a722f2b32021916a16837b16",
+        "deployTx": "0xcd08fdddffbf8fbbf7cbff916f41e3b82a035d734610652c9493fca7a8aec8c8",
+        "record": "deploy/records/84532/deploy-1796327008.json"
+      },
+      "feeMode": "eip1559",
+      "houseOperators": [],
+      "key": "base-sepolia",
+      "name": "Base Sepolia",
+      "note": "pool-price-below-floor",
+      "readApiUrl": "https://indexer-base-sepolia.frogfarm.xyz",
+      "rpcUrls": [
+        "https://sepolia.base.org"
+      ],
+      "status": "live-limited",
+      "testnet": true,
+      "tokens": {
+        "USDC": {
+          "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+          "decimals": 6,
+          "feed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "source": "deploy/chains.json"
+        },
+        "WETH": {
+          "address": "0x4200000000000000000000000000000000000006",
+          "decimals": 18,
+          "feed": "0x4adc67696ba383f43dd60a9e78f2c97fbbfc7cb1",
+          "maxSpreadBps": null,
+          "maxStaleness": null,
+          "source": "deploy/chains.json"
+        }
+      }
+    }
+  },
+  "generatedFrom": {
+    "chains": "deploy/chains.json",
+    "records": [
+      "deploy/records/296/hedera-basket-tokens-1796373774.json",
+      "deploy/records/296/hedera-demo-1796328065.json",
+      "deploy/records/296/settings-relay-test-43913248.json",
+      "deploy/records/84532/deploy-1796327008.json",
+      "deploy/records/84532/settings-relay-test-67256732.json"
+    ]
+  },
+  "kind": "frogfarm-agent-manifest",
+  "releaseKey": null,
+  "releaseVersion": "0.1.0",
+  "schemaVersion": "1",
+  "signatureStatus": "UNSIGNED",
+  "skill": {
+    "basePath": "/agents/v1/0.1.0",
+    "files": {
+      "AGENTS.md": "e882c80c5bd583ab4359a096c9ef93e1e9c60320773626a941a2f8fa8f64678b",
+      "SKILL.md": "f601ade9ec82e0b3d85394ec2fba9e7d64d53c802448e9c702f8db713e7c6e96",
+      "assets/FrogVault.abi.json": "b26d8269ffe01a6b872a6acea0394cdb952863aecc73b9b39e965d7b37f01802",
+      "assets/eip712-all.json": "275e98fb3fe8308250c9bc12519acb7c5ae965c2313070a95907d37eb1cc1548",
+      "assets/manifest-compare.jq": "b34c4d6a1211398784e783e38cbf7ecab9da6b0531a405570fbd252b9aff98c1",
+      "assets/report-payloads.v2.schema.json": "d506f68bbdfeffaccb2d3990e31fb2cf326cf414e3f9be5e5b07b1487d5348af",
+      "references/chains.md": "60b25e8fdd4573100af201e1db0c71d47e0b8e54b7a735caecacd576b1435fe0",
+      "references/install.md": "7cf8c1e4adb37696d209323cdb3ec9e0d0cbf00a55abc8071b733a5ebdf9451c",
+      "references/never-do.md": "9950ed6dd20cb0fb3af5d203da876c7b1e28be89827a609024452e880e3d5a67",
+      "references/proposals.md": "a77e2fc5c76af9565560b034fa36529eba5e826a8571840b65d6a025461aa9d4",
+      "references/reporting.md": "d0da419abb9c1124ea19221ce9953e27cf8f45ad1c7db97600fa71bcea62da19",
+      "references/trading-rules.md": "750e0a96bf4fe174fb0a02a880afe29dbf9e9414ba26231d84d943df70efbb2a",
+      "references/wallet-safety.md": "4fb15c65be55f0dee807e1f85640095f5d40115ece1521ff2653abbfba3be841"
+    }
+  },
+  "testnetOnly": true
+}
