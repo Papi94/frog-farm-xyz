@@ -140,6 +140,10 @@ type Spec struct {
 	// Parks lists the codes that park the Farmhand: once an outcome's hold code or first reason is one of them, the
 	// runner sets Book.Parked until the owner sends new settings. Each must be in Codes.
 	Parks []Code
+	// States maps hold codes to the state a report shows, such as cooldown to paused or a park code to parked. A
+	// hold whose deciding code is not listed is waiting; a trade is buying or selling. Each code must be declared or
+	// built in, and each state a hold state (see State).
+	States map[Code]State
 	// Build makes the strategy and its guards and sizer from the decoded settings value.
 	Build func(settings any) (Parts, error)
 	// Reviewer optionally makes the buy reviewer (see ReviewBuy) from the decoded settings and the runner's decision
@@ -221,7 +225,7 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("%s: journal template for undeclared code %s", s.Name, c)
 		}
 	}
-	return nil
+	return s.checkStates()
 }
 
 // checkNeeds checks signal roles: each valid and listed once.

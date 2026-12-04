@@ -317,13 +317,17 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	return &unit{fh: fh, log: log}, nil
 }
 
-// fromRecord fills a journal entry from the unit's audit record.
-func fromRecord(e JournalEntry, rec audit.Record) JournalEntry {
+// fromRecord fills a journal entry from the unit's audit record, with the next check interval after the tick.
+func fromRecord(e JournalEntry, rec audit.Record, interval time.Duration) JournalEntry {
+	if !rec.Time.IsZero() {
+		e.NextCheckAt = rec.Time.Add(interval).Unix()
+	}
 	if t := rec.SDK; t != nil {
 		e.Journal, e.Reasons, e.Position, e.Basis = t.Outcome.Journal, t.Outcome.Reasons, t.Position, t.Basis
 		if len(e.Reasons) == 0 && t.Outcome.Hold != nil {
 			e.Reasons = []sdk.Reason{*t.Outcome.Hold}
 		}
+		e.State, e.Watch = string(t.Outcome.State), t.Outcome.Watch
 	}
 	switch {
 	case rec.Execution != nil && (rec.Execution.Submitted || rec.Execution.Signed):

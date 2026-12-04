@@ -637,7 +637,7 @@ func TestSwapReportedWithTheProviderModel(t *testing.T) {
 // swap still gets its decision report. Neither payload carries the hostname.
 func TestUnreportableModelFallback(t *testing.T) {
 	b := builder{red: &redact.Redactor{}}
-	swap, ok := summarize(swapRecord(t), pairing)
+	swap, ok := summarize(swapRecord(t), pairing, 300)
 	if !ok {
 		t.Fatal("summarize")
 	}
@@ -651,7 +651,7 @@ func TestUnreportableModelFallback(t *testing.T) {
 		t.Fatalf("decision payload %s", out)
 	}
 
-	hold, ok := summarize(holdRecord(t), pairing)
+	hold, ok := summarize(holdRecord(t), pairing, 300)
 	if !ok {
 		t.Fatal("summarize")
 	}

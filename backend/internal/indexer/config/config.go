@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +79,23 @@ type File struct {
 	MinTradeUsdE6 string `json:"minTradeUsdE6,omitempty"`
 	// Money enables the vault money facts (transfers, Withdrawn, token metadata, Chainlink rounds). Optional.
 	Money *Money `json:"money,omitempty"`
+	// Testnet is served as summary.testnet.
+	Testnet bool `json:"testnet,omitempty"`
+	// ChainNote is a chain-level catalog code served as summary.chainNote, such as chain-no-trading, or empty for
+	// none. It must be one of ChainNotes: the UI renders it from catalog.json, never as prose.
+	ChainNote string `json:"chainNote,omitempty"`
+}
+
+// ChainNotes are the chain-level codes of schemas/reports/catalog.json (plan entries in group chain).
+var ChainNotes = []string{"chain-no-trading"}
+
+// SummaryConfig returns the summary and history configuration. The head reads are wired by the caller.
+func (f File) SummaryConfig() store.SummaryConfig {
+	c := store.SummaryConfig{Testnet: f.Testnet, ChainNote: f.ChainNote}
+	if f.Money != nil {
+		c.NativeSymbol = f.Money.NativeSymbol
+	}
+	return c
 }
 
 // Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
@@ -313,6 +331,9 @@ func (f File) validatePlan() error {
 	}
 	if !minTradePattern.MatchString(f.MinTradeUsdE6) {
 		return errors.New("minTradeUsdE6 must be a decimal string")
+	}
+	if f.ChainNote != "" && !slices.Contains(ChainNotes, f.ChainNote) {
+		return fmt.Errorf("chainNote must be empty or one of %v", ChainNotes)
 	}
 	return nil
 }

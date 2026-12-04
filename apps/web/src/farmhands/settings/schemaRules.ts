@@ -10,6 +10,9 @@ type Node = boolean | {
   required?: readonly string[];
   additionalProperties?: Node;
   oneOf?: readonly Node[];
+  if?: Node;
+  then?: Node;
+  else?: Node;
   not?: Node;
   items?: Node;
   minItems?: number;
@@ -86,6 +89,10 @@ export function schemaIssues(root: Node, value: unknown): SettingsIssue[] {
     if (node.enum && !node.enum.some((option) => jsonEqual(input, option))) issue("Choose an allowed value.");
     if (node.oneOf && node.oneOf.filter(passes).length !== 1) issue("Choose exactly one allowed form.");
     if (node.not !== undefined && passes(node.not)) issue("This value is not allowed.");
+    if (node.if !== undefined) {
+      const conditional = passes(node.if) ? node.then : node.else;
+      if (conditional !== undefined) visit(conditional, input, path, out);
+    }
 
     if (object(input)) {
       for (const key of node.required ?? []) if (!Object.hasOwn(input, key)) out.push({ path: `${path}.${key}`, message: "This field is required." });

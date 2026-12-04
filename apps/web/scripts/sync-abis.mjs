@@ -33,6 +33,8 @@ const CONTRACTS = [
     exportName: "uniswapV4AdapterAbi",
     file: "UniswapV4Adapter.ts",
   },
+  // Testnet-only token faucet (contracts/src/TestnetFaucet.sol).
+  { source: "TestnetFaucet.sol/TestnetFaucet.json", exportName: "testnetFaucetAbi", file: "TestnetFaucet.ts" },
 ];
 
 const check = process.argv.includes("--check");

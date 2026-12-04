@@ -1,7 +1,7 @@
 ---
 slug: the-agents
 title: The Farmhands
-eyebrow: Guide 3 of 8
+eyebrow: Guide 4 of 8
 summary: How Weathervane, Trench Digger, Blue Chip, the News Gate, and Bring your own agent work.
 readTime: 3 min read
 art: pageAgents

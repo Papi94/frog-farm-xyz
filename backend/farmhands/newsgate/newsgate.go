@@ -122,6 +122,34 @@ func (Guard) Post(_ context.Context, s sdk.Snapshot, o sdk.Order) sdk.Check {
 	return sdk.Pass()
 }
 
+// WatchAhead is how far ahead the gate names the next scheduled release as a watch line.
+const WatchAhead = 7 * 24 * time.Hour
+
+// Event names of the watch line, as catalog names.
+const (
+	EventCPI  = "us-cpi"
+	EventFOMC = "fomc"
+)
+
+// Watch names the next scheduled release whose buy pause starts within WatchAhead, as watch-news with the event and
+// the time buying pauses: 4 hours before the release. A release whose window is already open is the hold's own
+// reason, so it is not repeated here.
+func (Guard) Watch(_ context.Context, s sdk.Snapshot) []sdk.Reason {
+	c, ok := sdk.FreshSignal[Calendar](s, RoleCalendar)
+	if !ok {
+		return nil
+	}
+	ev, ok := c.Value.Next(s.Now.Add(Blackout), WatchAhead)
+	if !ok {
+		return nil
+	}
+	name := EventCPI
+	if ev.Kind == KindFOMC {
+		name = EventFOMC
+	}
+	return []sdk.Reason{sdk.R(sdk.CodeWatchNews, sdk.Name("event", name), sdk.At("at", ev.At.Add(-Blackout)))}
+}
+
 // Check returns the reason the gate holds a buy at the snapshot's time, if any. Rules that read healthy sources are
 // checked first, so a real block shows even when another source is down; then any required source that is missing
 // or stale holds with news-unavailable.
