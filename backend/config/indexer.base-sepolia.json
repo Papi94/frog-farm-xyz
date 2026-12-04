@@ -1,0 +1,18 @@
+{
+  "chainId": 84532,
+  "rpcUrl": "https://sepolia.base.org",
+  "factory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
+  "startBlock": 67025755,
+  "confirmations": 10,
+  "maxBlockRange": 200,
+  "addressesPerQuery": 200,
+  "pollIntervalSeconds": 5,
+  "dataDir": "/tmp/ff-indexer-84532",
+  "ingest": {
+    "listen": "127.0.0.1:8782"
+  },
+  "readApi": {
+    "listen": "127.0.0.1:8788",
+    "corsOrigins": ["http://localhost:3000", "http://127.0.0.1:3000"]
+  }
+}
