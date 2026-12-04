@@ -5,11 +5,10 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { isAddress, zeroAddress, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
+import { buildAllowTokenCall, decodeAllowTokenCall, type AllowTokenPlan } from "@/lib/allowToken";
 import type { DepositPreview } from "@/lib/deposit";
 import {
   decodeDepositCall,
-  maxDepositInput,
-  presetExceedsWalletBalance,
   sendReviewedDeposit,
   submitDepositReview,
   validateDepositForm,
@@ -19,13 +18,93 @@ import {
   type DepositSimulateFn,
 } from "@/lib/depositForm";
 import { errorMessage } from "@/lib/errors";
+import { formatBps, formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
 import { amountText } from "@/lib/tokens";
+import type { TokenSettingInput } from "@/lib/vaultCalls";
 import { vaultHref } from "./FarmContext";
 import { Icon } from "./icons";
 import { OwnerTxDialog } from "./OwnerTxDialog";
 import { FlowDoneScene } from "./SignedFlowState";
 import { AddressText, FieldError, fieldErrorProps, Notice, TokenChip } from "./ui";
+
+export interface DepositPercentPreset {
+  id: "25" | "50" | "100";
+  label: "25%" | "50%" | "Max";
+  rawAmount?: bigint;
+  inputValue?: string;
+}
+
+/**
+ * Computes balance-based quick deposit presets (25%, 50%, Max) in exact bigint token units
+ * so small testnet balances like 0.001 WETH always get working presets.
+ */
+export function buildDepositPercentPresets(
+  token?: Pick<DepositAssetOption, "decimals" | "walletBalance">,
+): DepositPercentPreset[] {
+  const balance = token?.walletBalance;
+  const decimals = token?.decimals;
+  const share = (pct: bigint): { rawAmount?: bigint; inputValue?: string } => {
+    if (balance === undefined || decimals === undefined || balance <= 0n) return {};
+    const raw = pct === 100n ? balance : (balance * pct) / 100n;
+    if (raw <= 0n) return {};
+    return { rawAmount: raw, inputValue: formatTokenAmount(raw, decimals) };
+  };
+  return [
+    { id: "25", label: "25%", ...share(25n) },
+    { id: "50", label: "50%", ...share(50n) },
+    { id: "100", label: "Max", ...share(100n) },
+  ];
+}
+
+export interface WatchAssetRequest {
+  method: "wallet_watchAsset";
+  params: {
+    type: "ERC20";
+    options: {
+      address: Address;
+      symbol: string;
+      decimals: number;
+    };
+  };
+}
+
+export interface Eip1193Requester {
+  request: (args: WatchAssetRequest) => Promise<unknown>;
+}
+
+/** Builds an EIP-747 wallet_watchAsset payload so MetaMask shows the token symbol instead of Unknown. */
+export function buildWatchAssetParams(
+  token: Pick<DepositAssetOption, "address" | "symbol" | "decimals">,
+): WatchAssetRequest {
+  return {
+    method: "wallet_watchAsset",
+    params: {
+      type: "ERC20",
+      options: {
+        address: token.address,
+        symbol: token.symbol.trim().slice(0, 11) || "TOKEN",
+        decimals: token.decimals,
+      },
+    },
+  };
+}
+
+/** Invokes wallet_watchAsset on an EIP-1193 provider and classifies the outcome cleanly. */
+export async function requestWatchAsset(
+  provider: Eip1193Requester | undefined,
+  token: Pick<DepositAssetOption, "address" | "symbol" | "decimals">,
+): Promise<"added" | "dismissed" | "unavailable"> {
+  if (!provider) return "unavailable";
+  try {
+    const added = await provider.request(buildWatchAssetParams(token));
+    return added ? "added" : "dismissed";
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined;
+    if (code === 4001) return "dismissed";
+    return "unavailable";
+  }
+}
 
 export type DepositFormProps = {
   config: ChainConfig;
@@ -47,6 +126,8 @@ export type DepositFormProps = {
   prepare: DepositPrepareFn;
   simulate: DepositSimulateFn;
   send: (preview: DepositPreview) => Promise<Hex>;
+  onAllowToken?: (setting: TokenSettingInput) => Promise<Hex>;
+  onWatchAsset?: (token: Pick<DepositAssetOption, "address" | "symbol" | "decimals">) => Promise<boolean>;
   onConfirmed?: () => void;
   onRefresh?: () => void;
   onSwitchChain?: () => void;
@@ -80,6 +161,8 @@ export function DepositForm({
   prepare,
   simulate,
   send,
+  onAllowToken,
+  onWatchAsset,
   onConfirmed,
   onRefresh,
   onSwitchChain,
@@ -97,7 +180,10 @@ export function DepositForm({
   const [amount, setAmount] = useState(initialAmount);
   const [preparing, setPreparing] = useState(false);
   const [prepError, setPrepError] = useState<string>();
+  const [watchingAsset, setWatchingAsset] = useState(false);
+  const [watchNotice, setWatchNotice] = useState<{ token: string; text: string }>();
   const [review, setReview] = useState<DepositReviewSubmission>();
+  const [allowDialog, setAllowDialog] = useState<AllowTokenPlan>();
   const [deposited, setDeposited] = useState<{
     hash: Hex;
     amountLabel: string;
@@ -120,11 +206,19 @@ export function DepositForm({
     : tokens.find((t) => t.address.toLowerCase() === selection.toLowerCase()) ?? tokens[0];
 
   const symbolLabel = selectedToken?.symbol ?? "tokens";
-  const maxValue = maxDepositInput(selectedToken);
-  const quickPresets = symbolLabel.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
+  const percentPresets = buildDepositPercentPresets(selectedToken);
+  const showWatchAsset = Boolean(selectedToken && (selectedToken.vaultBalance ?? 0n) === 0n);
+  const activeWatchNotice =
+    selectedToken && watchNotice?.token.toLowerCase() === selectedToken.address.toLowerCase()
+      ? watchNotice.text
+      : undefined;
   const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand });
   const ownerActions = Boolean(account && onChain && verified && isOwner);
   const tokenDepositable = Boolean(selectedToken?.allowed);
+  const allowPlan =
+    selectedToken && !selectedToken.allowed && onAllowToken
+      ? buildAllowTokenCall(config, selectedToken.address)
+      : undefined;
 
   const validation = validateDepositForm({
     account,
@@ -161,6 +255,38 @@ export function DepositForm({
     // After the review dialog closes on a confirmed deposit, move focus to the done scene that replaced the form.
     if (showDone) doneRef.current?.focus();
   }, [showDone]);
+
+  const handleWatchAsset = async () => {
+    if (!selectedToken || !account || !onChain || watchingAsset) return;
+    setWatchingAsset(true);
+    try {
+      let outcome: "added" | "dismissed" | "unavailable";
+      if (onWatchAsset) {
+        try {
+          outcome = (await onWatchAsset(selectedToken)) ? "added" : "dismissed";
+        } catch {
+          outcome = "unavailable";
+        }
+      } else {
+        const ethereum =
+          typeof window !== "undefined"
+            ? (window as { ethereum?: Eip1193Requester }).ethereum
+            : undefined;
+        outcome = await requestWatchAsset(ethereum, selectedToken);
+      }
+      setWatchNotice({
+        token: selectedToken.address,
+        text:
+          outcome === "added"
+            ? `Added ${selectedToken.symbol} to MetaMask.`
+            : outcome === "dismissed"
+              ? `Skipped adding ${selectedToken.symbol}. You can still deposit.`
+              : "Your wallet did not accept the token request. You can still deposit.",
+      });
+    } finally {
+      setWatchingAsset(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -235,7 +361,7 @@ export function DepositForm({
           </span>
           <h2>Deposit tokens into your vault</h2>
           <p className="muted small">
-            Deposits are a plain ERC-20 <code>transfer</code> straight into your own vault contract on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
+            Send tokens straight from your wallet into your own vault on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
           </p>
         </div>
         <div className="barn-deposit-address">
@@ -303,13 +429,39 @@ export function DepositForm({
         </div>
 
         {selectedToken && !selectedToken.allowed && (
-          <p className="small muted barn-whitelist-note">
-            {selectedToken.symbol} is not on this vault&apos;s whitelist yet.{" "}
-            <Link className="text-link" href={vaultHref("/permissions", vault)}>
-              Set permissions to whitelist it
-            </Link>{" "}
-            before depositing.
-          </p>
+          allowPlan ? (
+            <div className="barn-allow-step" role="region" aria-label={`Allow ${selectedToken.symbol} in your vault`}>
+              <div>
+                <strong>Step 1 of 2: Allow {selectedToken.symbol} in your vault</strong>
+                <p className="small muted">
+                  New vaults only accept tokens you allow. Allow {selectedToken.symbol} with {config.name}&apos;s default Chainlink price check at {formatBps(allowPlan.setting.config.maxSpreadBps)} max spread, then deposit.
+                </p>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold game-btn-sm"
+                  disabled={!ownerActions}
+                  onClick={() => setAllowDialog(allowPlan)}
+                >
+                  <Icon name="shield" /> Allow {selectedToken.symbol} in your vault
+                </button>
+                {!onChain && account && onSwitchChain && (
+                  <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onSwitchChain}>
+                    Switch wallet to {config.name}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="small muted barn-whitelist-note">
+              {selectedToken.symbol} is not on this vault&apos;s whitelist yet.{" "}
+              <Link className="text-link" href={vaultHref("/permissions", vault)}>
+                Set permissions to whitelist it
+              </Link>{" "}
+              before depositing.
+            </p>
+          )
         )}
 
         {isCustom && onCustomAddressChange && (
@@ -336,6 +488,26 @@ export function DepositForm({
           </div>
         )}
 
+        {showWatchAsset && selectedToken && (
+          <div className="barn-allow-step" role="region" aria-label={`Add ${selectedToken.symbol} to MetaMask`}>
+            <div>
+              <strong>Optional before your first deposit</strong>
+              <p className="small muted">
+                Add {selectedToken.symbol} to MetaMask so your wallet shows the token name and amount instead of Unknown when you confirm.
+              </p>
+              {activeWatchNotice && <p className="small">{activeWatchNotice}</p>}
+            </div>
+            <button
+              type="button"
+              className="game-btn game-btn-wood game-btn-sm"
+              disabled={!account || !onChain || watchingAsset}
+              onClick={() => void handleWatchAsset()}
+            >
+              <Icon name="wallet" /> {watchingAsset ? "Opening MetaMask…" : `Add ${selectedToken.symbol} to MetaMask`}
+            </button>
+          </div>
+        )}
+
         <div className="barn-stock-amount-row">
           <div className="field flow-amount-field">
             <label htmlFor={amountId}>Amount in {symbolLabel}</label>
@@ -354,19 +526,6 @@ export function DepositForm({
                   setPrepError(undefined);
                 }}
               />
-              <button
-                type="button"
-                aria-label={maxValue ? `Use your full wallet balance, ${maxValue} ${symbolLabel}` : "Use your full wallet balance"}
-                disabled={preparing || !maxValue || !tokenDepositable}
-                onClick={() => {
-                  if (maxValue) {
-                    setAmount(maxValue);
-                    setPrepError(undefined);
-                  }
-                }}
-              >
-                Max
-              </button>
             </div>
             <FieldError id={`${amountId}-error`} message={amountInlineError} />
             <small id={amountHintId} className="muted">
@@ -384,35 +543,35 @@ export function DepositForm({
 
           {selectedToken && tokenDepositable && (
             <div className="barn-stock-presets" aria-label="Quick deposit amounts">
-              {quickPresets.map((preset) => {
-                const overBalance = presetExceedsWalletBalance(preset, selectedToken);
-                const disabledReason =
-                  overBalance && selectedToken.walletBalance !== undefined
-                    ? `${preset} ${symbolLabel} exceeds your wallet balance of ${amountText(selectedToken.walletBalance, selectedToken)}.`
-                    : undefined;
+              {percentPresets.map((preset) => {
+                const disabled = preparing || !preset.inputValue;
+                const ariaLabel =
+                  preset.id === "100"
+                    ? preset.inputValue
+                      ? `Use your full wallet balance, ${preset.inputValue} ${symbolLabel}`
+                      : "Use your full wallet balance"
+                    : preset.inputValue
+                      ? `Fill ${preset.label} of your wallet balance, ${preset.inputValue} ${symbolLabel}`
+                      : `${preset.label} unavailable: no wallet balance`;
                 return (
                   <button
-                    key={preset}
+                    key={preset.id}
                     type="button"
                     className="game-btn game-btn-wood game-btn-sm"
-                    disabled={preparing || overBalance}
-                    title={disabledReason}
-                    aria-label={disabledReason ? `${preset} ${symbolLabel}, disabled: ${disabledReason}` : `Fill ${preset} ${symbolLabel}`}
+                    disabled={disabled}
+                    title={preset.inputValue ? `${preset.inputValue} ${symbolLabel}` : `No ${symbolLabel} balance available`}
+                    aria-label={ariaLabel}
                     onClick={() => {
-                      setAmount(preset);
-                      setPrepError(undefined);
+                      if (preset.inputValue) {
+                        setAmount(preset.inputValue);
+                        setPrepError(undefined);
+                      }
                     }}
                   >
-                    {preset} {symbolLabel}
+                    {preset.label}
                   </button>
                 );
               })}
-              {quickPresets.some((preset) => presetExceedsWalletBalance(preset, selectedToken)) &&
-                selectedToken.walletBalance !== undefined && (
-                  <small className="muted barn-presets-hint">
-                    Amounts above your {amountText(selectedToken.walletBalance, selectedToken)} wallet balance are disabled.
-                  </small>
-                )}
             </div>
           )}
         </div>
@@ -430,7 +589,7 @@ export function DepositForm({
             >
               <Icon name={validation.canSubmit ? "eye" : "alert"} />{" "}
               {validation.canSubmit
-                ? "Next: review the exact transfer calldata and eth_call simulation before signing."
+                ? "Next: review the exact transfer details and simulation before signing."
                 : validation.reason}
             </p>
             {validation.code === "wrong-chain" && onSwitchChain && (
@@ -535,6 +694,88 @@ export function DepositForm({
         />
         );
       })()}
+
+      {allowDialog && onAllowToken && (() => {
+        const decodedAllow = decodeAllowTokenCall(allowDialog.data, allowDialog.setting);
+        const allowMatches = Boolean(decodedAllow?.matchesReview);
+        return (
+          <OwnerTxDialog
+            title={`Allow ${allowDialog.token.symbol} in your vault`}
+            receiptTitle={`Allow ${allowDialog.token.symbol}`}
+            artwork={art.priceGuardScale}
+            reviewSummary={
+              <p>
+                Allow <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} using the default Chainlink price check, so you can deposit and trade it.
+              </p>
+            }
+            rows={[
+              ["Vault", <span key="v" className="mono break">{vault}</span>],
+              ["Action", "Allow token"],
+              [
+                "Token",
+                decodedAllow ? (
+                  <span key="t" className="mono break">{`${allowDialog.token.symbol} · ${decodedAllow.token}`}</span>
+                ) : (
+                  "Could not decode calldata."
+                ),
+              ],
+              ["Allowed", decodedAllow ? (decodedAllow.config.allowed ? "Yes" : "No") : "-"],
+              [
+                "Price check",
+                decodedAllow ? (
+                  <span key="f" className="mono break">
+                    {decodedAllow.config.oracleCheckDisabled
+                      ? "Disabled"
+                      : `Enabled · ${allowDialog.token.feed.description} · ${decodedAllow.config.feed}`}
+                  </span>
+                ) : (
+                  "-"
+                ),
+              ],
+              ["Max spread", decodedAllow ? formatBps(decodedAllow.config.maxSpreadBps) : "-"],
+              ["Max feed age", decodedAllow ? formatDuration(decodedAllow.config.maxStaleness) : "-"],
+              [
+                "Calldata check",
+                allowMatches
+                  ? `Allows exactly ${allowDialog.token.symbol} with the Chainlink price check above.`
+                  : "Mismatch: do not sign. Close and review again.",
+              ],
+              ["Funds transferred", "None"],
+            ]}
+            config={config}
+            account={account}
+            to={vault}
+            data={allowDialog.data}
+            canSign={ownerActions}
+            signReady={allowMatches}
+            send={() => onAllowToken(allowDialog.setting)}
+            onClose={() => setAllowDialog(undefined)}
+            onCheckAgain={() => onRefresh?.()}
+            unconfirmedFallback={{ label: "Back to your vault", href: `${vaultHref("/vault", vault)}#deposit-funds` }}
+            onSubmitted={(outcome) => {
+              if (outcome.kind === "confirmed") onRefresh?.();
+            }}
+            renderConfirmed={(outcome) => (
+              <FlowDoneScene
+                config={config}
+                hash={outcome.hash}
+                eyebrow="Token allowed on-chain"
+                title={`${allowDialog.token.symbol} is ready to deposit!`}
+                artwork={art.vaultBarnChest}
+                summary={
+                  <p>
+                    Allowed <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> with Chainlink price check enabled. Close this card to enter your deposit amount.
+                  </p>
+                }
+                primary={{ label: `Deposit ${allowDialog.token.symbol}`, href: `${vaultHref("/vault", vault)}#deposit-funds` }}
+                secondary={{ label: "Hire a Farmhand", href: vaultHref("/permissions", vault) }}
+                onNavigate={() => setAllowDialog(undefined)}
+              />
+            )}
+            keepOpenWhileBusy
+          />
+        );
+      })()}
     </section>
   );
 }
@@ -557,10 +798,14 @@ function depositReviewRows(review: DepositReviewSubmission, vault: Address): [st
     ["Amount", amountText(preview.amount, preview.asset)],
     ["Raw amount", <span key="raw" className="mono break">{preview.amount.toString()}</span>],
     [
+      "What MetaMask shows",
+      `Transaction request to ${shortAddress(preview.to)} sending ${amountText(preview.amount, preview.asset)} to vault ${shortAddress(preview.vault)}`,
+    ],
+    [
       "Calldata",
       decoded ? (
         <span key="call" className="mono break">
-          transfer({decoded.recipient}, {decoded.rawAmount.toString()})
+          transfer · to {decoded.recipient} · raw {decoded.rawAmount.toString()}
         </span>
       ) : (
         "Could not decode the calldata."

@@ -14,7 +14,7 @@ import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
-import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, FieldPlaque, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
+import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { TokenView, VaultState } from "@/lib/chainReads";
 import { formatTokenAmount, parseAmount, shortAddress } from "@/lib/format";
@@ -46,8 +46,28 @@ export function WithdrawScreen() {
       <VaultGate scope={scope}>
         {(state) => (
           <>
-            <FieldPlaque name={scope.name} config={scope.config} />
+            <div className="flow-context flow-field-plaque">
+              <span className="flow-field-icon">
+                <Icon name="barn" />
+              </span>
+              <div>
+                <span className="flow-context-label">YOUR VAULT</span>
+                <strong>{scope.name}</strong>
+              </div>
+              <div className="flow-context-meta">
+                <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
+                <span>
+                  <Icon name="lock" /> Owner only
+                </span>
+              </div>
+            </div>
             <OwnerActionNote scope={scope} />
+            <Notice kind="warning">
+              <strong>Withdrawing does not revoke permissions.</strong> Stop your Farmhand first if you want it to stop trading.{" "}
+              <Link className="text-link" href={vaultHref("/revoke", scope.vault)}>
+                Stop Farmhand
+              </Link>
+            </Notice>
             <div className="flow-two-columns">
               <Withdraw scope={scope} state={state} />
               <aside className="stack">
@@ -56,17 +76,16 @@ export function WithdrawScreen() {
                   <header className="vault-ledger-rail"><h2><Icon name="tools" /> More owner controls</h2></header>
                   <div className="flow-owner-links ledger-form-body">
                     <Link className="btn btn-secondary" href={vaultHref("/adapters", scope.vault)}>
-                      <Icon name="tools" /> Manage enabled adapters
+                      <Icon name="tools" /> Manage swap adapters
                     </Link>
                     <Link className="btn btn-secondary" href={vaultHref("/revoke", scope.vault)}>
-                      <Icon name="lock" /> Revoke operator permissions
+                      <Icon name="lock" /> Stop Farmhand permissions
                     </Link>
                     <Link className="btn btn-secondary" href={vaultHref("/permissions", scope.vault)}>
-                      <Icon name="shield" /> Review grants
+                      <Icon name="shield" /> View permissions
                     </Link>
                   </div>
                 </section>
-                <Notice>Withdrawing does not revoke permissions. A Farmhand can only act within its remaining grants and the vault&apos;s balance.</Notice>
               </aside>
             </div>
             <section className="vault-ledger ff-advanced-card">
@@ -226,7 +245,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           artwork={art.vaultBarnChest}
           rows={[
             ["From vault", <span key="v" className="mono break">{currentReview.vault}</span>],
-            ["Function", "withdraw(address,address,uint256)"],
+            ["Action", "Withdraw tokens"],
             ["Token", <span key="t" className="mono break">{`${currentReview.token.symbol} · ${currentReview.token.address}`}</span>],
             ["Amount", `${currentReview.amount} raw = ${amountText(currentReview.amount, currentReview.token)}`],
             ["Destination", <span key="d" className="mono break">{currentReview.recipient}</span>],
