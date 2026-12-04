@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "1",
+  "status": "todo",
+  "todo": "D3 fills words with exactly 256 distinct lowercase ASCII words of 3 to 8 letters, none a prefix of another, no homophones, and no Farmhand or brand names. Byte i of the fingerprint picks words[i] for i in 0..3.",
+  "words": []
+}

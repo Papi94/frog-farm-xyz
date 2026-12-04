@@ -1,0 +1,212 @@
+{
+  "schemaVersion": "1",
+  "status": "case-list",
+  "filledBy": "B3 (store/plan.go); C2 and C3 consume it (lib/indexer/liveness.ts, planActions).",
+  "format": "Each case gets input {now, minTradeUsdE6, houseOperators, grants[], reports[], balances} and want {planId, kind, state, activity, endReason, liveness}. Field names and enums follow schemas/indexer/summary.v1.schema.json. input and want are null until B3 fills them.",
+  "cases": [
+    {
+      "name": "no-plan",
+      "description": "No grants on the vault: planId null, reports empty, no state.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "starting-no-report",
+      "description": "A hosted plan's grants exist and no v2 report on a plan grant since the plan's block: starting, liveness first-check-pending.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "starting-ignores-v1",
+      "description": "Only v1 hold reports since the plan's block: still starting.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "starting-ignores-older-plan-report",
+      "description": "A v2 report older than the plan's block, from the replaced plan: still starting.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-waiting",
+      "description": "Newest v2 hold on the primary grant has state waiting: running, activity waiting.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-holding",
+      "description": "state holding: running, activity holding.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-paused",
+      "description": "state paused, such as buy-pause: running, activity paused.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-buying-decision",
+      "description": "Newest v2 report is a decision with state buying: activity buying.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-selling-decision",
+      "description": "Decision with state selling: activity selling.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-sell-only",
+      "description": "Every buy grant revoked, a sell grant live: activity sell-only regardless of the report state.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "running-no-cash",
+      "description": "Stable balance below the grant's per-trade minimum on a BYO or Trench Digger plan: activity no-cash.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "weathervane-low-cash-not-no-cash",
+      "description": "Weathervane with low stable but holding the asset: no-cash does not apply.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "parked-parked",
+      "description": "reasonCode parked: state parked, activity null.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "parked-holding",
+      "description": "reasonCode parked-holding: parked.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "parked-park-exit",
+      "description": "reasonCode park-exit: parked.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "finished-stopped",
+      "description": "Every plan grant revoked: finished, endReason stopped.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "finished-stopped-beats-expiry",
+      "description": "Every plan grant revoked and expired: stopped wins by rule order.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "finished-took-profit",
+      "description": "Latest report reasonCode finished-took-profit for every plan asset: took-profit.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "took-profit-one-of-two-assets",
+      "description": "finished-took-profit for one of two plan assets: still running.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "finished-budget-used",
+      "description": "Every buy grant spent >= totalBudget - minTrade and no sell grant live: budget-used.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "budget-used-boundary",
+      "description": "Spent exactly totalBudget - minTrade - 1: running; exactly totalBudget - minTrade: budget-used.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "budget-used-with-live-sell",
+      "description": "Buy budget used but a sell grant live: running, not budget-used.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "finished-ended-on-date",
+      "description": "now >= max(expiry of plan grants): ended-on-date.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "expiry-boundary",
+      "description": "now = max(expiry) - 1: running; now = max(expiry): ended-on-date.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "one-grant-expired-other-live",
+      "description": "One plan grant expired, another live: running.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "replaced-plan",
+      "description": "A later hire tx on the vault: the new plan is current; the old one is in previousPlans with endReason replaced; the hire activity item has replacedPlanId.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "byo-plan-identity",
+      "description": "Grants for a non-house operator with no settings suffix: kind byo, planId the grant tx, farmhand null.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "house-plan-identity",
+      "description": "Grants for a houseOperators member in a verified settings tx: kind hosted, planId the settings tx.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "primary-grant-sell-only",
+      "description": "The primary grant is the sell grant when no buy grant is live; its newest report drives activity.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "report-on-non-primary-grant",
+      "description": "A newer v2 report on the paired sell grant updates liveness but not reasonCode or activity.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "liveness-live-boundary",
+      "description": "now = nextCheckAt + 120: live; + 121: late.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "liveness-late-boundary",
+      "description": "now = nextCheckAt + 900: late; + 901: quiet.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "liveness-any-plan-grant",
+      "description": "liveness uses nextCheckAt of the newest report on any plan grant.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "liveness-finished-plan",
+      "description": "A finished plan still reports liveness from its last report.",
+      "input": null,
+      "want": null
+    }
+  ]
+}
