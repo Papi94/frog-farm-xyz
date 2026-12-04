@@ -15,6 +15,7 @@ permission, and send a request that the owner reviews and signs in the web app.
 Everything here comes from files next to this one. Read them when a step points to them:
 
 - `references/install.md`: verify, build and register `frogfarm-agent`, for Claude Code, Codex and Cursor.
+- `references/never-do.md`: the never-do list below, as quoted from the spec.
 - `references/wallet-safety.md`: the agent's two wallets, signer policy, host deny rules.
 - `references/chains.md`: what is live on each chain and the Hedera rules.
 - `references/trading-rules.md`: checks before every trade, sizing, practice mode, untrusted data.

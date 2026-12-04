@@ -5,8 +5,8 @@ These files cover pairing an outside agent with a vault and the agent's permissi
 | File | Contents | Status |
 | --- | --- | --- |
 | [eip712-byo.json](eip712-byo.json) | Domains "Frog Farm Agent Pairing" and "Frog Farm Proposal", the `AgentPairing` and `AgentProposal` types, type strings, field rules, kinds, and the fingerprint rule. | Frozen in S0 |
-| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0; D3 added `routeHashes` `minItems: 1`, which `FrogVault` requires |
-| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Same |
+| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0 |
+| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Frozen in S0 |
 | [proposal.permit.revoke.v1.schema.json](proposal.permit.revoke.v1.schema.json) | `grantIds` to revoke. | Frozen in S0 |
 | [pairing-bundle.v1.schema.json](pairing-bundle.v1.schema.json) | The JSON a pairing link carries. | D3 |
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
