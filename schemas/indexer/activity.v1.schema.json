@@ -252,6 +252,28 @@
             "$ref": "#/$defs/rawEvent"
           }
         }
+      },
+      "description": "A hosted hire has a farmhand and a verified settingsHash. A BYO hire, grants for a non-house operator with no settings suffix, has both null.",
+      "if": {
+        "properties": {
+          "farmhand": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "settingsHash": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "settingsHash": {
+            "$ref": "#/$defs/bytes32"
+          }
+        }
       }
     },
     "item-owner-call": {
@@ -516,8 +538,7 @@
           "additionalProperties": {
             "oneOf": [
               {
-                "type": "string",
-                "maxLength": 200
+                "$ref": "#/$defs/rawValue"
               },
               {
                 "type": "boolean"
@@ -526,14 +547,19 @@
                 "type": "array",
                 "maxItems": 64,
                 "items": {
-                  "type": "string",
-                  "maxLength": 200
+                  "$ref": "#/$defs/rawValue"
                 }
               }
             ]
           }
         }
       }
+    },
+    "rawValue": {
+      "description": "A decoded event argument as data, never text: a decimal integer, lowercase 0x hex of whole bytes (an address, hash, selector, or bytes value), or a lowercase kebab-case code.",
+      "type": "string",
+      "maxLength": 2050,
+      "pattern": "^(0|[1-9][0-9]{0,77}|0x([0-9a-f]{2})+|[a-z][a-z0-9]{0,47}(-[a-z0-9]+)*)$"
     },
     "record": {
       "description": "A report-record.v1 object exactly as /v1/grants/{id}/reports serves it.",
