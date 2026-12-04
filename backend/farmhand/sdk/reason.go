@@ -31,14 +31,32 @@ const (
 	CodeInvalidIntent Code = "invalid-intent"
 	CodeStrategyError Code = "strategy-error"
 	CodeConfigError   Code = "config-error"
-	// CodeSpreadTooWide holds when a traded token's spread is above the engine's ceiling, and CodeOracleUnchecked when
-	// the vault's oracle check is off for it. Default Farmhands trade only oracle-checked tokens at or below the
-	// recommended spread.
-	CodeSpreadTooWide   Code = "spread-too-wide"
+	// CodeSpreadTooWide holds when a traded token with the vault's price check on has a spread above the engine's
+	// ceiling. A token with the check off has no on-chain spread, so it never holds on it.
+	CodeSpreadTooWide Code = "spread-too-wide"
+	// CodeOracleUnchecked was the hold for a token whose vault price check is off. The engine no longer emits it: such
+	// a token trades with its minimum output bounded by a fresh venue quote and the owner's slippage limit. The code
+	// keeps its template so older audit records still render.
 	CodeOracleUnchecked Code = "oracle-unchecked"
+	// CodePriceCheckOff notes, on every outcome, a traded token whose vault price check is off: the runner bounds the
+	// trade by a fresh venue quote less the owner's slippage limit. Fields: token, limit (bps).
+	CodePriceCheckOff Code = "price-check-off"
+	// CodeNotPriced notes a token with the price check off and no usable feed: its value is not priced, never zero.
+	// Field: token.
+	CodeNotPriced Code = "not-priced"
+	// CodeCrossCheckSkipped is a strategy reason for a Chainlink cross-check it skipped because the token has no feed
+	// and its price check is off. Field: token.
+	CodeCrossCheckSkipped Code = "cross-check-skipped"
 	// CodeBasisUnverified is the runner's hold for a sell by a VerifyBasis strategy whose book of fills does not match
 	// the on-chain Executed events exactly, or could not be checked.
 	CodeBasisUnverified Code = "basis-unverified"
+)
+
+// Slippage limits for the owner's maxSlippageBps setting: the most a trade's minimum output may sit below a fresh
+// venue quote. They match the settings schemas.
+const (
+	DefaultMaxSlippageBps = 50
+	MaxSlippageBpsLimit   = 500
 )
 
 // RecommendedMaxSpreadBps is the recommended per-token spread, and the ceiling for default-roster Farmhands.
