@@ -9,6 +9,13 @@ bytes on any machine, so you can compare your build with `binary.sha256` in the 
 ```sh
 mkdir frogfarm-release && cd frogfarm-release
 curl -fsSO https://<site>/agents/v1/manifest.json
+jq -r .signatureStatus manifest.json
+```
+
+A manifest whose `signatureStatus` is `UNSIGNED` has no signature files on the site; skip to the next section after
+the user agrees to use an unsigned testnet preview. When it is `signed`:
+
+```sh
 curl -fsSO https://<site>/agents/v1/manifest.json.sig
 curl -fsSO https://<site>/agents/v1/allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I frogfarm-agent-release-testnet \
@@ -19,8 +26,7 @@ jq -r .releaseKey.fingerprint manifest.json
 `ssh-keygen` prints `Good "frogfarm-agent-manifest" signature for frogfarm-agent-release-testnet`. The owner
 compares the fingerprint with the one Frog Farm shows. The release key is a testnet-only key.
 
-A manifest whose `signatureStatus` is `UNSIGNED` has no `.sig`. It is a testnet preview. Use it only if the user
-agrees, and only on testnet.
+Stop if verification fails or the fingerprint differs.
 
 ## 2. Verify the skill files
 

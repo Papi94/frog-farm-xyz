@@ -4,7 +4,7 @@
     "name": "frogfarm-agent",
     "sha256": {},
     "source": {
-      "build": "CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
+      "build": "GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
       "commit": null,
       "goToolchain": "go1.27.4",
       "moduleDir": "backend",
@@ -194,14 +194,14 @@
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
-      "AGENTS.md": "2daa03dcab6b4a85303b841b458f588fe131b52c6e722495e6ea5b4325da579f",
-      "SKILL.md": "cdcd70b4e603837b85a86b93c2a5ddae1950a514dca6dd9ee68933b5ca7b3459",
+      "AGENTS.md": "c00aaa76ec1c19353f1fec09840022cf8eda34c22c710c87cd13fb2f72df1c70",
+      "SKILL.md": "eb7275dc43a90d96a49c268754462927645c3b602f622e09ebcb2fd0106da456",
       "assets/FrogVault.abi.json": "b26d8269ffe01a6b872a6acea0394cdb952863aecc73b9b39e965d7b37f01802",
       "assets/eip712-all.json": "275e98fb3fe8308250c9bc12519acb7c5ae965c2313070a95907d37eb1cc1548",
       "references/chains.md": "65c64e65d2c8539a7500b3658dd8e9210783ea7c18cb1f357b61d50e2aab745a",
-      "references/install.md": "672b9300228897d8adf367ffc8a9689e15c895bb88e3c5c50ee68b276ad5c600",
-      "references/proposals.md": "58b3c3e8eadc678b4c37de328c12d46588308a2befee70267c3f5c75f5c1c676",
-      "references/reporting.md": "a34ab124621b37c547301ac8cd1046c7ba5f2e53854517b9daa187a098a60466",
+      "references/install.md": "39629e01e84975528e9eb6f72b0ab374878ecc58ff94a4f349982ab86382b051",
+      "references/proposals.md": "a77e2fc5c76af9565560b034fa36529eba5e826a8571840b65d6a025461aa9d4",
+      "references/reporting.md": "332ce4a6690fde5fcaef9a2b9967cd0e270c05d705ed8190966ea03ec43e140d",
       "references/trading-rules.md": "750e0a96bf4fe174fb0a02a880afe29dbf9e9414ba26231d84d943df70efbb2a",
       "references/wallet-safety.md": "7e28b8588a0c3eebbff3e7bcb0fcdf9765ecfab8eba5854754a363f285d93837"
     }

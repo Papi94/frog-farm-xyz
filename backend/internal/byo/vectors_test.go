@@ -298,7 +298,7 @@ func checkPairing(t *testing.T, doc vectorsDoc, v *vectorDoc, keys map[common.Ad
 	if v.Payload != "" {
 		initial = []byte(v.Payload)
 	}
-	pb, err := SignPairing(doc.ChainID, p, keys[p.Operator], keys[p.Reporter], initial, got.AgentName, got.PlanNote)
+	pb, err := SignPairing(doc.ChainID, p, keys[p.Operator], keys[p.Reporter], initial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestEmbeddedSchemasMatchSpec(t *testing.T) {
 }
 
 // TestWordlistRules checks the rules in wordlist.json: 256 distinct sorted lowercase words of 3 to 8 letters, none a
-// prefix of another, and no Farmhand or brand name.
+// prefix of another, and no Farmhand or brand name or part of one, such as Hopper or Stock Trader.
 func TestWordlistRules(t *testing.T) {
 	w := Words()
 	for i, a := range w {
@@ -455,7 +455,8 @@ func TestWordlistRules(t *testing.T) {
 				t.Errorf("%q is a prefix of %q", a, b)
 			}
 		}
-		for _, n := range append([]string{"frog", "farm", "chip", "trench", "digger", "mechanic", "hedera", "base"}, reservedNames...) {
+		for _, n := range []string{"frog", "farm", "farmhand", "chip", "trench", "digger", "weathervane", "newsgate",
+			"balancer", "hopper", "stock", "trader", "mechanic", "hedera", "base"} {
 			if a == n {
 				t.Errorf("word %q is a Farmhand or brand name", a)
 			}
@@ -471,29 +472,6 @@ func TestCheckTime(t *testing.T) {
 	}{{699, CodeClockSkew}, {700, ""}, {1500, ""}, {2000, ""}, {2001, CodeExpired}} {
 		if got := CodeOf(v.CheckTime(c.now)); got != c.want {
 			t.Errorf("now %d: got %q, want %q", c.now, got, c.want)
-		}
-	}
-}
-
-func TestAgentText(t *testing.T) {
-	for _, ok := range []string{"Field Scout", "o'neil.bot-2", "A"} {
-		if err := CheckAgentName(ok); err != nil {
-			t.Errorf("%q rejected: %v", ok, err)
-		}
-	}
-	for _, bad := range []string{"", " lead", "Weathervane", "my trench-digger", "Blue Chip 2", "Frog Farm", "x<y",
-		"abcdefghijklmnopqrstuvwxyz", "naïve"} {
-		if CodeOf(CheckAgentName(bad)) != CodeTextInvalid {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-	if err := CheckPlanNote("Buys tWBTC on a 3 percent dip, twice per 6 hours."); err != nil {
-		t.Error(err)
-	}
-	for _, bad := range []string{"", "see https://x.example", "go to www.x.example", "line\nbreak", "<b>bold</b>",
-		strings.Repeat("a", 281)} {
-		if CodeOf(CheckPlanNote(bad)) != CodeTextInvalid {
-			t.Errorf("%q accepted", bad)
 		}
 	}
 }
@@ -529,14 +507,14 @@ func TestSignRefusesWrongKeys(t *testing.T) {
 	p := Pairing{Vault: common.HexToAddress("0xc27ee903d5dba3bb844a3aa15f303231ed9a1272"),
 		Operator: crypto.PubkeyToAddress(op.PublicKey), Reporter: crypto.PubkeyToAddress(rep.PublicKey),
 		IssuedAt: 1000, ExpiresAt: 2000}
-	if _, err := SignPairing(296, p, other, rep, nil, "", ""); err == nil {
+	if _, err := SignPairing(296, p, other, rep, nil); err == nil {
 		t.Error("SignPairing accepted a wrong operator key")
 	}
-	if _, err := SignPairing(296, p, op, other, nil, "", ""); err == nil {
+	if _, err := SignPairing(296, p, op, other, nil); err == nil {
 		t.Error("SignPairing accepted a wrong reporter key")
 	}
 	p.ExpiresAt = 1000 + MaxPairingLifetime + 1
-	if _, err := SignPairing(296, p, op, rep, nil, "", ""); CodeOf(err) != CodeBadExpiry {
+	if _, err := SignPairing(296, p, op, rep, nil); CodeOf(err) != CodeBadExpiry {
 		t.Errorf("SignPairing signed a 24 h + 1 s pairing: %v", err)
 	}
 	q := Proposal{Vault: p.Vault, Operator: p.Operator, Proposer: p.Operator, Nonce: 1, IssuedAt: 1000, ExpiresAt: 2000,
@@ -559,5 +537,20 @@ func TestSignRefusesWrongKeys(t *testing.T) {
 	_, err = SignProposal(296, q, []byte(`{"schemaVersion":"1","kind":"permit.revoke","grantIds":["1"]}`), rep, &auth)
 	if CodeOf(err) != CodeReporterNotAuthorized {
 		t.Errorf("got %v, want reporter-not-authorized", err)
+	}
+	// A reporter authorized on grant 1 may revoke grant 1, but not grant 2 or grants 1 and 2 together.
+	auth, err = report.SignAuthorization(296, report.Authorization{Vault: p.Vault, GrantID: big.NewInt(1),
+		Operator: p.Operator, Reporter: p.Reporter, Nonce: 2, ExpiresAt: 5000}, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for payload, want := range map[string]string{
+		`{"schemaVersion":"1","kind":"permit.revoke","grantIds":["1"]}`:     "",
+		`{"schemaVersion":"1","kind":"permit.revoke","grantIds":["2"]}`:     CodeReporterNotAuthorized,
+		`{"schemaVersion":"1","kind":"permit.revoke","grantIds":["1","2"]}`: CodeReporterNotAuthorized,
+	} {
+		if _, err := SignProposal(296, q, []byte(payload), rep, &auth); CodeOf(err) != want {
+			t.Errorf("%s: got %v, want %q", payload, err, want)
+		}
 	}
 }

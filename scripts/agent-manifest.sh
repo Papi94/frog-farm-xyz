@@ -169,9 +169,9 @@ jq -Rn '[inputs | capture("^(?<h>[0-9a-f]{64})  (?<f>.+)$") | {key: .f, value: .
 	<"$tmp/SHA256SUMS" >"$tmp/files.json"
 
 # --- The frogfarm-agent pin ---------------------------------------------------------------------------------------
-toolchain=$(sed -n 's/^toolchain //p' "$root/backend/go.mod")
-[ -n "$toolchain" ] || toolchain=go$(sed -n 's/^go //p' "$root/backend/go.mod")
-build_cmd="CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent"
+# The Go toolchain is the one the pinned commit's go.mod names, exactly: the manifest's build command and --build
+# both set GOTOOLCHAIN to it, so a user following the skill gets the same bytes.
+gomod() { if [ -n "$commit" ]; then git -C "$root" show "$commit:backend/go.mod"; else cat "$root/backend/go.mod"; fi; }
 platforms="darwin/arm64 darwin/amd64 linux/amd64 linux/arm64"
 echo '{}' >"$tmp/sha.json"
 if [ "$check" = 1 ]; then
@@ -182,13 +182,21 @@ elif [ -n "$commit" ]; then
 	commit=$(git -C "$root" rev-parse --verify "$commit^{commit}") || die "unknown commit"
 	git -C "$root" cat-file -e "$commit:backend/cmd/frogfarm-agent" 2>/dev/null ||
 		die "backend/cmd/frogfarm-agent does not exist at $commit"
+elif [ "$build" = 1 ]; then
+	die "--build needs --commit"
+fi
+toolchain=$(gomod | sed -n 's/^toolchain //p')
+[ -n "$toolchain" ] || toolchain=go$(gomod | sed -n 's/^go //p')
+case $toolchain in go[0-9]*.[0-9]*) ;; *) die "cannot read the Go toolchain from backend/go.mod" ;; esac
+build_cmd="GOTOOLCHAIN=$toolchain CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent"
+if [ "$check" = 0 ] && [ -n "$commit" ]; then
 	if [ "$build" = 1 ]; then
 		mkdir "$tmp/src"
 		git -C "$root" archive "$commit" backend | tar -x -C "$tmp/src"
 		for p in $platforms; do
 			os=${p%/*}
 			arch=${p#*/}
-			(cd "$tmp/src/backend" && env -u GOFLAGS CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOTOOLCHAIN=auto \
+			(cd "$tmp/src/backend" && env -u GOFLAGS CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOTOOLCHAIN="$toolchain" \
 				go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o "$tmp/bin-$os-$arch" ./cmd/frogfarm-agent) ||
 				die "build failed for $p"
 			h=$(sha256 "$tmp/bin-$os-$arch" | cut -d' ' -f1)
@@ -197,8 +205,6 @@ elif [ -n "$commit" ]; then
 			echo "agent-manifest: frogfarm-agent $os-$arch sha256 $h" >&2
 		done
 	fi
-elif [ "$build" = 1 ]; then
-	die "--build needs --commit"
 fi
 
 # --- Deploy records ---------------------------------------------------------------------------------------------
@@ -353,7 +359,8 @@ if [ "$sign" = 1 ]; then
 	cp "$tmp/allowed_signers" "$out/allowed_signers"
 	echo "agent-manifest: signed with $key_service ($fp)" >&2
 else
-	rm -f "$out/manifest.json.sig"
+	# An unsigned release has no signing artefacts at all, so nothing on the site vouches for it.
+	rm -f "$out/manifest.json.sig" "$out/allowed_signers" "$out/release-key-testnet.pub"
 	echo "agent-manifest: UNSIGNED manifest; run with --sign once the Keychain key exists" >&2
 fi
 

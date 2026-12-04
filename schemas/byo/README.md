@@ -67,8 +67,7 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 5. `playbookHash` is zero → `nonzero-playbook`.
 6. `issuedAt < expiresAt <= issuedAt + 24 h` → `bad-expiry`.
 7. `initialProposalBase64` is present exactly when `initialProposalHash` is non-zero, and hashes to it → `payload-hash-mismatch`; the payload passes the permit.grant rules → `payload-invalid` or `payload-too-large`.
-8. `agentName` and `planNote` rules → `text-invalid`.
-9. The operator signature, then the reporter signature: low-s with `v` 27 or 28 (`bad-signature`), recovering to the named address (`signer-mismatch`).
+8. The operator signature, then the reporter signature: low-s with `v` 27 or 28 (`bad-signature`), recovering to the named address (`signer-mismatch`).
 
 **Proposal request:**
 
@@ -81,9 +80,9 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 7. `issuedAt < expiresAt <= issuedAt + 72 h` → `bad-expiry`.
 8. Payload size (`payload-too-large`), hash (`payload-hash-mismatch`), then the kind's rules (`payload-invalid`).
 9. The signature recovers to `proposer` → `bad-signature`, `signer-mismatch`.
-10. If `proposer == operator`, `authorization` must be absent (`malformed`). Otherwise it must be present and verify, for the same chain, vault, and operator, naming `proposer` as reporter, with the proposal's `issuedAt` not after its `expiresAt` → `reporter-not-authorized`.
+10. If `proposer == operator`, `authorization` must be absent (`malformed`). Otherwise it must be present and verify, for the same chain, vault, and operator, naming `proposer` as reporter, with the proposal's `issuedAt` not after its `expiresAt`; and every grant the payload names, `replaceGrantIds` or `grantIds`, must be the authorization's `grantId`. A reporter speaks only for its own grant. It may propose a `permit.grant`, which names no existing grant → `reporter-not-authorized`.
 
-**Then, outside the bundle:** time against the verifier's clock (`issuedAt` at most 5 minutes ahead → `clock-skew`, now after `expiresAt` → `expired`); and chain state. The pairing page checks that the operator is not the owner, the vault, a house operator, or an address with code. The inbox checks that the authorization's grant is live and belongs to the operator, and recomputes `stateHash`.
+**Then, outside the bundle:** time against the verifier's clock (`issuedAt` at most 5 minutes ahead → `clock-skew`, now after `expiresAt` → `expired`); and chain state. The pairing page checks that the operator is not the owner, the vault, a house operator, or an address with code. The inbox checks on chain that the authorization's grant is live and belongs to the operator, that no higher-nonce authorization replaced it, and recomputes `stateHash`.
 
 ## Fingerprint
 
