@@ -16,7 +16,7 @@ import {
 import { useActivity, useVaultState } from "@/lib/hooks";
 
 /**
- * Simplified Farmhands hub centered on one strategy family (Weathervane + Steady Buyer + Balancer + Bring your own).
+ * Simplified Farmhands hub centered on one strategy family (Weathervane + Trench Digger + Balancer + Bring your own).
  * Answers the four live questions at a glance for the selected vault: status, journal, result vs holding, and actions.
  */
 export function FarmhandsScreen() {
@@ -120,7 +120,7 @@ export function FarmhandsScreen() {
           <div>
             <h2>Strategy family</h2>
             <p className="muted">
-              Weathervane is the main trading Farmhand. Steady Buyer and Balancer are simpler companions in the same system, and you can also bring your own agent.
+              Weathervane is the main trading Farmhand. Trench Digger and Balancer cover dip buying and steady mixes, and you can also bring your own agent.
             </p>
           </div>
           <Link className="text-link" href={vaultHref("/configure", vault)}>
@@ -130,9 +130,6 @@ export function FarmhandsScreen() {
 
         <div className="fh-roster-grid">
           {STRATEGY_ROSTER.map((strategy) => {
-            const actionHref = strategy.isOutsideAgent
-              ? `${hireHref}${vault ? "&operator=custom" : "?operator=custom"}`
-              : hireHref;
             return (
               <article key={strategy.id} className="fh-roster-card">
                 <div className="fh-roster-top">
@@ -148,10 +145,17 @@ export function FarmhandsScreen() {
                   <strong>Markets:</strong> {strategy.markets}
                 </p>
                 <p className="muted small">{strategy.availability}</p>
-                {config.factory && (strategy.id === "weathervane" || strategy.isOutsideAgent) && (
+                {config.factory && (
                   <div className="fh-roster-footer">
-                    <Link className="game-btn game-btn-wood game-btn-sm" href={actionHref}>
-                      <Icon name="permit" /> {strategy.isOutsideAgent ? "Grant outside agent" : "Hire Weathervane"}
+                    <Link
+                      className="game-btn game-btn-wood game-btn-sm"
+                      href={
+                        strategy.isOutsideAgent
+                          ? `${hireHref}${vault ? "&operator=custom" : "?operator=custom"}`
+                          : `${hireHref}${vault ? `&farmhand=${strategy.id}` : `?farmhand=${strategy.id}`}`
+                      }
+                    >
+                      <Icon name="permit" /> {strategy.isOutsideAgent ? "Grant outside agent" : `Hire ${strategy.name}`}
                     </Link>
                   </div>
                 )}

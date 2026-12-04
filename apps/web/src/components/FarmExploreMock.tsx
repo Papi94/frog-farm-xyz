@@ -76,8 +76,8 @@ const WORLD_CALLOUTS = [
     id: "crew",
     label: "Field-edge crew",
     kicker: "RULES OR YOUR OWN AGENT",
-    summary: "Add Steady Buyer, Balancer, or grant permissions to your own outside operator address.",
-    art: art.steadyBuyer,
+    summary: "Add Trench Digger, Balancer, or grant permissions to your own outside operator address.",
+    art: art.trenchDigger,
     positionClass: "explore-pin-crew",
   },
 ] as const;
@@ -101,8 +101,8 @@ function strategyArt(id: StrategyId, activePose: boolean): ArtAsset {
   switch (id) {
     case "weathervane":
       return activePose ? art.weathervane : art.weathervaneResting;
-    case "steady-buyer":
-      return art.steadyBuyer;
+    case "trench-digger":
+      return art.trenchDigger;
     case "balancer":
       return art.balancer;
     case "custom":

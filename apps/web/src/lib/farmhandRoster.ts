@@ -9,10 +9,11 @@ import { formatDuration, formatRelative } from "./format";
 import { grantStatus } from "./policy";
 import { amountText, tokenMeta } from "./tokens";
 
-export type StrategyId = "weathervane" | "steady-buyer" | "balancer" | "custom";
+export type StrategyId = "weathervane" | "trench-digger" | "balancer" | "custom";
 
 export interface StrategyProfile {
   id: StrategyId;
+  schemaId?: string;
   name: string;
   badge: string;
   tagline: string;
@@ -50,6 +51,7 @@ export const WEATHERVANE_STEPS = [
 export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "weathervane",
+    schemaId: "weathervane.v1",
     name: "Weathervane",
     badge: "Main strategy",
     tagline: "Reads market signals, builds on pullbacks, and trims when heavy.",
@@ -60,24 +62,26 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     restingArt: art.weathervaneResting,
   },
   {
-    id: "steady-buyer",
-    name: "Steady Buyer",
-    badge: "Gentle starter",
-    tagline: "Buys a small fixed amount on a steady schedule.",
-    howItDecides: "Rules only. No decision model, no discretion. Stops at your per-trade cap and total budget.",
+    id: "trench-digger",
+    schemaId: "trench-digger.v1",
+    name: "Trench Digger",
+    badge: "Dip buyer",
+    tagline: "Buys when the market drops past your trigger and never sells.",
+    howItDecides: "Watches 24-hour drops, pullback from recent high, and dip below recent average using Coinbase data cross-checked against Chainlink. Holds if the two disagree by more than 2%.",
     markets: "Works on any whitelisted pair your vault permits.",
-    availability: "Coming to the hosted runner. Uses the same on-chain permit format.",
-    activeArt: art.steadyBuyer,
-    restingArt: art.steadyBuyer,
+    availability: "Configurable on the hire page using schema trench-digger.v1.",
+    activeArt: art.trenchDigger,
+    restingArt: art.trenchDigger,
   },
   {
     id: "balancer",
+    schemaId: "balancer.v1",
     name: "Balancer",
     badge: "50/50 mix",
-    tagline: "Keeps a steady 50/50 split between two assets and rarely trades.",
-    howItDecides: "Rules only. Trims only when holdings drift past your threshold, subject to your Chainlink floor.",
-    markets: "Two-asset pairs on Hedera and Base.",
-    availability: "Planned in the same strategy family.",
+    tagline: "Keeps a steady target mix across your basket and rarely trades.",
+    howItDecides: "Rules only. Trims or adds only when holdings drift past your band, subject to your Chainlink floor.",
+    markets: "Multi-asset baskets on Hedera and Base.",
+    availability: "Configurable on the hire page using schema balancer.v1.",
     activeArt: art.balancer,
     restingArt: art.balancer,
   },
