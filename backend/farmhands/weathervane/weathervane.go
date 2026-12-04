@@ -315,7 +315,7 @@ func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	// PR #75 supplies internal/minout and feeds the signed limit into the policy for buys and sells.
 	// Keep explicit limits fail-closed until that policy is wired in. The legacy oracle floor alone
 	// cannot enforce a bound relative to a venue quote.
-	if s.explicitSlippage {
+	if s.MaxSlippageBps != nil {
 		return hold(sdk.R(CodeSlippageUnavailable))
 	}
 	if !snap.Book.Readable {
@@ -526,7 +526,7 @@ func (w *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
 	s := w.s
 	a := snap.Asset
 	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) ||
-		s.explicitSlippage || !snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+		s.MaxSlippageBps != nil || !snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
 		return nil
 	}
 	st, dailyCloses := w.measure(snap, a.Token.Oracle.PriceE8)
@@ -609,6 +609,9 @@ func (w *Strategy) expiryExitActive(snap sdk.Snapshot) bool {
 		return false
 	}
 	g := snap.Asset.Sell
+	if g == nil {
+		return true
+	}
 	switch g.Problem(snap.Now) {
 	case sdk.CodeNoPermit, sdk.CodePermitExpired:
 		return true

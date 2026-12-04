@@ -264,11 +264,12 @@ func TestRefusesUnsafeTokenSettings(t *testing.T) {
 
 func TestGrantChecks(t *testing.T) {
 	cases := map[string]func(g *vault.Grant){
-		"grant-operator":    func(g *vault.Grant) { g.Operator = common.HexToAddress("0x9") },
-		"grant-not-revoked": func(g *vault.Grant) { g.Revoked = true },
-		"grant-not-expired": func(g *vault.Grant) { g.Expiry = uint64(now.Add(time.Minute).Unix()) },
-		"grant-tokens":      func(g *vault.Grant) { g.TokenOut = usdcFeed },
-		"grant-exists":      func(g *vault.Grant) { *g = vault.Grant{} },
+		"grant-operator":          func(g *vault.Grant) { g.Operator = common.HexToAddress("0x9") },
+		"grant-not-revoked":       func(g *vault.Grant) { g.Revoked = true },
+		"grant-not-expired":       func(g *vault.Grant) { g.Expiry = uint64(now.Unix()) },
+		"deadline-exceeds-permit": func(g *vault.Grant) { g.Expiry = uint64(now.Add(time.Minute).Unix()) },
+		"grant-tokens":            func(g *vault.Grant) { g.TokenOut = usdcFeed },
+		"grant-exists":            func(g *vault.Grant) { *g = vault.Grant{} },
 	}
 	for want, mut := range cases {
 		p, r, snap := setup(t)

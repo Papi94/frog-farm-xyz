@@ -167,6 +167,11 @@
       "template": "Held. The settings or inputs are not set up correctly.",
       "fields": []
     },
+    "deadline-exceeds-permit": {
+      "group": "reason",
+      "template": "Held. The swap deadline is later than the permit expiry.",
+      "fields": []
+    },
     "feed-decimals-unsupported": {
       "group": "reason",
       "template": "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports.",

@@ -93,7 +93,7 @@ func TestFleetWeathervaneExpiryPendingSell(t *testing.T) {
 				advance(expiry.Add(-3*time.Minute - time.Second))
 				e := tick()
 				if outcome == "long deadline" {
-					if e.Reason != "grant-not-expired" || len(w.c.Sent) != 0 {
+					if e.Reason != "deadline-exceeds-permit" || len(w.c.Sent) != 0 {
 						t.Fatalf("the policy allowed a deadline past the permit: %+v, %d sends", e, len(w.c.Sent))
 					}
 					return

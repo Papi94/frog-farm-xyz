@@ -84,8 +84,9 @@ var (
 
 // runnerEntries are the shared lines of holds the runner decides on its own checks.
 var runnerEntries = map[string]Entry{
-	CodeRunnerCheck:    entry(GroupReason, "Held. A check before trading did not pass: {check}.", "check", "name"),
-	CodeOperatorGasLow: entry(GroupReason, "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue."),
+	"deadline-exceeds-permit": entry(GroupReason, "Held. The swap deadline is later than the permit expiry."),
+	CodeRunnerCheck:           entry(GroupReason, "Held. A check before trading did not pass: {check}.", "check", "name"),
+	CodeOperatorGasLow:        entry(GroupReason, "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue."),
 }
 
 // simulationEntries are the shared lines of the simulation error codes a decision may carry in simulation.errorCode

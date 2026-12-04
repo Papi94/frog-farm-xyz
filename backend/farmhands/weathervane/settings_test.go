@@ -140,7 +140,7 @@ func TestExplicitSlippageRequiresQuoteBoundRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoded, err := DecodeSettings(b)
-	if err != nil || decoded.MaxSlippageBps != 45 {
+	if err != nil || decoded.MaxSlippageBps == nil || *decoded.MaxSlippageBps != 45 {
 		t.Fatalf("v3 slippage: %+v %v", decoded, err)
 	}
 	if _, err := sdk.NewEngine(Spec(), b, sdk.Options{}); err != nil {
@@ -148,4 +148,15 @@ func TestExplicitSlippageRequiresQuoteBoundRunner(t *testing.T) {
 	}
 	set := settings(map[string]string{"schemaVersion": `"3"`, "maxSlippageBps": "45"})
 	wantHold(t, eval(t, set, mkt(now, stayOn)), CodeSlippageUnavailable, "")
+}
+
+func TestDefaultSettingsOmitQuoteSlippage(t *testing.T) {
+	opts := Defaults(296, stable, asset)
+	raw, err := json.Marshal(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"maxSlippageBps"`)) {
+		t.Fatalf("default quote slippage appeared in encoded settings: %s", raw)
+	}
 }
