@@ -33,8 +33,7 @@ const (
 	// GateReports withholds report payloads (the decision detail and journal) on every route that embeds report
 	// records.
 	GateReports = "reports"
-	// GateProposals restricts the BYO proposals inbox (PR #67's GET /v1/vaults/{vault}/proposals) to the owner. The
-	// pattern is inert until that route is registered.
+	// GateProposals restricts the BYO proposals inbox (GET /v1/vaults/{vault}/proposals) to the owner.
 	GateProposals = "proposals"
 	// GateAgentConfig is reserved for off-chain agent configuration. There is none on main today: Farmhand settings
 	// are owner transactions (public on-chain), and the reporter authorization is needed by runners and verifiers

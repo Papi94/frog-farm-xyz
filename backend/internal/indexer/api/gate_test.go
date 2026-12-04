@@ -53,11 +53,6 @@ func newGateRig(t *testing.T, gates ...string) *gateRig {
 	t.Helper()
 	f := newFixture(t)
 	h := f.read.(*api.Handler)
-	// PR #67's proposals list, stood in for until it lands.
-	h.HandleForTest("GET /v1/vaults/{vault}/proposals", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"items":[{"headline":"private"}],"nextCursor":null}` + "\n"))
-	})
 	g := &gateRig{fixture: f, h: h, owners: &fakeOwners{}, now: time.Unix(1798761900, 0)}
 	svc, err := auth.New(auth.Config{
 		ChainID: indexertest.VectorChainID, Origins: []string{origin}, Now: func() time.Time { return g.now },
@@ -273,7 +268,7 @@ func TestProposalsGateDenies(t *testing.T) {
 		json.Unmarshal(rec.Body.Bytes(), &e)
 		return e["error"]
 	}
-	if rec := g.get(t, path, "Origin", origin); rec.Code != http.StatusUnauthorized || code(rec) != "sign-in-required" || strings.Contains(rec.Body.String(), "private") {
+	if rec := g.get(t, path, "Origin", origin); rec.Code != http.StatusUnauthorized || code(rec) != "sign-in-required" || strings.Contains(rec.Body.String(), "items") {
 		t.Fatalf("anonymous: %d %s", rec.Code, rec.Body)
 	}
 	stranger := g.signIn(t, strangerKey)
@@ -281,7 +276,7 @@ func TestProposalsGateDenies(t *testing.T) {
 		t.Fatalf("stranger: %d %s", rec.Code, rec.Body)
 	}
 	owner := g.signIn(t, ownerKey)
-	if rec := g.get(t, path, "Origin", origin, "Cookie", owner); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "private") ||
+	if rec := g.get(t, path, "Origin", origin, "Cookie", owner); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items"`) ||
 		rec.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("owner: %d %s %v", rec.Code, rec.Body, rec.Header())
 	}
@@ -296,7 +291,7 @@ func TestProposalsGateDenies(t *testing.T) {
 }
 
 // TestGateTables pins what each gate covers: every pattern is a vault route, none is a route runners and agents read
-// without a session, and every pattern except PR #67's proposals list is registered on main.
+// without a session, and every pattern is registered.
 func TestGateTables(t *testing.T) {
 	f := newFixture(t)
 	h := f.read.(*api.Handler)
@@ -313,7 +308,7 @@ func TestGateTables(t *testing.T) {
 			}
 			concrete := strings.NewReplacer("{vault}", indexertest.VectorVault.Hex(), "{grantId}", "1").Replace(strings.TrimPrefix(p, "GET "))
 			got := h.PatternFor(httptest.NewRequest(http.MethodGet, concrete, nil))
-			if got != p && p != "GET /v1/vaults/{vault}/proposals" {
+			if got != p {
 				t.Errorf("%s: %s resolves to %q", g, p, got)
 			}
 		}

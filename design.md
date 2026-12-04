@@ -288,7 +288,7 @@ The gate list is in the config and is **empty by default, so deploying this chan
 | Gate | Routes | Without an owner session |
 | --- | --- | --- |
 | `reports` | `/v1/vaults/{v}/grants/{id}/reports`, `/heartbeat`, `/activity` | Same answer, but every `payloadBase64` is `""` (withheld), with `X-Frogfarm-View: public`. The signed report message (vault, grant, operator, reporter, sequence, issuedAt, kind, payloadHash), its signature, and the covering authorization stay public, so anyone can still check that a signed check happened and when. Only the content is private. Redaction matches the member name anywhere in the JSON, so a record embedded in a new projection is withheld too. |
-| `proposals` | `/v1/vaults/{v}/proposals` (PR #67) | `401 sign-in-required`, or `403 not-vault-owner` when signed in as someone else. The pattern is inert until #67 registers the route, and no code change is needed in #67. |
+| `proposals` | `/v1/vaults/{v}/proposals` (the BYO inbox) | `401 sign-in-required`, or `403 not-vault-owner` when signed in as someone else. |
 | `agent-config` | none yet | Reserved. On main there is no off-chain agent configuration: Farmhand settings are owner transactions (calldata, public on-chain), and reporter authorizations must stay readable (below). Adding a future route is one table entry in `api/gate.go`. |
 
 **Honest boundaries.** These stay public whatever the gates say:
@@ -321,7 +321,7 @@ Agents authenticate every write with EIP-712 signatures that the indexer verifie
 1. **Owner grant, on-chain.** The owner's transaction creates a grant naming an operator. The grant has a budget, routes, tokens, a rate limit, and an expiry, and the vault enforces all of them.
 2. **Operator.** The grant's operator key submits trades within the grant. The indexer and the browser both read `getGrant(id).operator` from the chain.
 3. **Signed reporter authorization.** The operator signs a `ReporterAuthorization` (EIP-712, bound to chain and vault) naming a separate reporter key, with a nonce and an expiry. The indexer accepts it only if `getGrant` names that operator on-chain and the nonce increases. A higher-nonce authorization with a zero reporter revokes.
-4. **Signed reports and proposals.** The reporter signs each `FarmhandReport` (sequence, issuedAt, kind, payloadHash). Proposals (PR #67) are signed by the operator, or by the reporter that the current stored authorization names. The indexer checks the signature, the current authorization, the live grant, the clock, sequence monotonicity, and the payload schema before storing anything (see [Report authenticity](#report-authenticity)).
+4. **Signed reports and proposals.** The reporter signs each `FarmhandReport` (sequence, issuedAt, kind, payloadHash). BYO proposals are signed by the operator, or by the reporter that the current stored authorization names. The indexer checks the signature, the current authorization, the live grant, the clock, sequence monotonicity, and the payload schema before storing anything (see [Report authenticity](#report-authenticity)).
 
 The browser re-verifies the same chain from the served signatures and the chain. SIWE sessions and agent keys are independent: revoking either never affects the other.
 

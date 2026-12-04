@@ -231,7 +231,7 @@ The BYO ingest answers only `POST` on its three routes. It never reads client ad
 Sign-in ([design.md](../../../design.md#sign-in-with-your-wallet)) is off in every committed config. Turning it on, per chain:
 
 1. Add an `auth` section to the hosted config: `origins` with the app's exact production origin, which must also be in `readApi.corsOrigins`; `clientIpHeader: "CF-Connecting-IP"`, because behind the tunnel every connection comes from `cloudflared`; and `gate: []` at first. Leave `cookieDomain` empty for a host-only cookie on `indexer-<chain>.frogfarm.xyz`.
-2. Deploy and check sign-in from `https://frogfarm.xyz` while nothing is gated. Then set `gate` to `["reports"]`, and later `["reports", "proposals"]` once PR #67 and the UI states ship.
+2. Deploy and check sign-in from `https://frogfarm.xyz` while nothing is gated. Then set `gate` to `["reports"]`, and later `["reports", "proposals"]` once the inbox UI handles the sign-in states.
 3. The `ui-game-preview.frogfarm.pages.dev` preview is cross-site to the indexers, so browsers drop the cookie there. Serve the preview at a frogfarm.xyz subdomain, such as `preview.frogfarm.xyz` as a Pages custom domain, and add that origin to `origins` and `corsOrigins`. The DNS record is the lead's call. Until then the preview shows owner-only details as unavailable and everything public still works.
 4. Local development: run the app on `http://localhost:3000` and point it at `http://localhost:8787`, not `127.0.0.1`, because `localhost` and `127.0.0.1` are different sites and the cookie would not flow.
 
