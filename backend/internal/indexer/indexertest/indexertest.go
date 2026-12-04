@@ -163,9 +163,15 @@ func TokenSet(t testing.TB, v, token, feed common.Address, at At) store.RawLog {
 		pack(t, "TokenSet", true, false, feed, uint16(100), uint32(90000)))
 }
 
-// Executed builds an Executed log.
+// Executed builds an Executed log with amountOut 7.
 func Executed(t testing.TB, v common.Address, id int64, operator, tokenIn, tokenOut common.Address, amountIn int64, at At) store.RawLog {
-	data := pack(t, "Executed", tokenIn, tokenOut, big.NewInt(amountIn), big.NewInt(7), big.NewInt(5),
+	return ExecutedFill(t, v, id, operator, tokenIn, tokenOut, big.NewInt(amountIn), big.NewInt(7), at)
+}
+
+// ExecutedFill builds an Executed log with explicit amountIn and amountOut, and minAmountOut 5. The transaction hash
+// is at.Tx.
+func ExecutedFill(t testing.TB, v common.Address, id int64, operator, tokenIn, tokenOut common.Address, amountIn, amountOut *big.Int, at At) store.RawLog {
+	data := pack(t, "Executed", tokenIn, tokenOut, amountIn, amountOut, big.NewInt(5),
 		[32]byte(crypto.Keccak256Hash([]byte("route"))))
 	return raw(v, at, []common.Hash{topic0("Executed"), idTopic(id), addrTopic(operator)}, data)
 }
