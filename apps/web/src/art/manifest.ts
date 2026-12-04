@@ -60,12 +60,42 @@ export const art = {
     height: 560,
     alt: "Rolled parchment work permit scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
   },
+  weathervane: {
+    src: "/art/farmhand-weathervane.webp",
+    width: 326,
+    height: 560,
+    alt: "Weathervane, a Pepe farmer in a single sun hat and field vest holding an oak-and-brass weathervane staff and field notebook.",
+  },
+  weathervaneResting: {
+    src: "/art/farmhand-weathervane-resting.webp",
+    width: 426,
+    height: 540,
+    alt: "Weathervane resting calmly on a wooden farm crate with closed eyes and his brass weathervane staff leaning beside him.",
+  },
+  steadyBuyer: {
+    src: "/art/farmhand-steady-buyer.webp",
+    width: 317,
+    height: 540,
+    alt: "Steady Buyer, a Pepe gardener in a single charcoal cap holding a wicker seedling basket and checking a brass pocket watch.",
+  },
+  balancer: {
+    src: "/art/farmhand-balancer.webp",
+    width: 437,
+    height: 540,
+    alt: "Balancer, a Pepe farmer in a wide-brim hat carrying a level wooden yoke with two equal burlap seed pouches.",
+  },
+  priceGuardScale: {
+    src: "/art/price-guard-scale.webp",
+    width: 520,
+    height: 484,
+    alt: "Timber barn bracket holding a level antique brass balance scale with an emerald-green gauge needle pointing straight up.",
+  },
 } as const satisfies Record<string, ArtAsset>;
 
 export type FarmhandId = "blue-chip" | "hash";
 
-/** Farmhand identities. Artwork is cosmetic; template, version and chain stay in text. */
+/** Farmhand identities. Artwork is cosmetic; strategy family and on-chain limits stay in text. */
 export const farmhands: Record<FarmhandId, { name: string; template: string; version: string; chain: string; portrait: ArtAsset; avatar: ArtAsset }> = {
-  "blue-chip": { name: "Blue Chip", template: "Stock Trader", version: "1.0.0", chain: "Base", portrait: art.blueChip, avatar: art.blueChipAvatar },
-  hash: { name: "Hopper", template: "Crypto Trader", version: "1.0.0", chain: "Hedera testnet", portrait: art.hash, avatar: art.hashAvatar },
+  "blue-chip": { name: "Weathervane", template: "BTC, ETH & Tokenized Stocks", version: "1.0.0", chain: "Base", portrait: art.weathervane, avatar: art.blueChipAvatar },
+  hash: { name: "Weathervane", template: "BTC & ETH", version: "1.0.0", chain: "Hedera testnet", portrait: art.weathervane, avatar: art.hashAvatar },
 };
