@@ -1,13 +1,14 @@
 import Link from "next/link";
-import { art, farmhands } from "@/art/manifest";
+import { art } from "@/art/manifest";
 import { Brand } from "@/components/Brand";
 import { HomeNetworkSwitch } from "@/components/HomeNetworkSwitch";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
+import { TrustStrip } from "@/components/TrustStrip";
 import { Status } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
 
-/** Public landing page: the illustrated hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
+/** Public landing page aligned with Frog Farm's bring-your-own-agent positioning. */
 export function Landing() {
   return (
     <>
@@ -18,8 +19,9 @@ export function Landing() {
         <Brand />
         <HomeNetworkSwitch />
         <nav className="public-nav" aria-label="Main navigation">
-          <a href="#how-it-works">How it works</a>
-          <Link href="/farmhands">Farmhands</Link>
+          <Link href="/agents">Agents</Link>
+          <Link href="/agents/templates">Templates</Link>
+          <Link href="/farmhands">Ready-made agents</Link>
           <Link className="btn btn-secondary" href="/connect">Connect wallet</Link>
         </nav>
       </header>
@@ -28,16 +30,18 @@ export function Landing() {
           <div className="landing-hero">
             <div className="hero-copy">
               <h1 id="home-title">
-                <span>Your farm.</span>
-                <span>Your rules.</span>
+                <span>Bring your own agent.</span>
+                <span>Keep your vault.</span>
               </h1>
-              <p className="hero-subhead">Set up a vault for your Farmhand.</p>
-              <p>You choose which trades it can make and how much it can spend.</p>
+              <p className="hero-subhead">Your money stays in your vault. Your agent gets limited, revocable permissions enforced on-chain.</p>
+              <p>Connect OpenCode, Claude Code, or your own custom runner, or start with a ready-made agent you can hire or copy.</p>
               <div className="actions">
-                <Link className="btn btn-primary" href="/connect">
-                  Enter the farm <Icon name="arrow" />
+                <Link className="btn btn-primary" href="/agents/pair">
+                  Connect your agent <Icon name="arrow" />
                 </Link>
-                <a className="text-link home-crew-jump" href="#crew">Meet the Farmhands <Icon name="arrow" /></a>
+                <Link className="text-link home-crew-jump" href="/farmhands">
+                  Try a ready-made agent <Icon name="arrow" />
+                </Link>
               </div>
             </div>
             <picture className="hero-art">
@@ -46,50 +50,28 @@ export function Landing() {
             </picture>
           </div>
           <div className="home-panel">
-            <section className="ownership-strip" aria-label="The ownership boundary">
-              <div>
-                <Icon name="wallet" />
-                <span>
-                  <strong>You own the vault</strong>
-                  <small>Only you can withdraw funds.</small>
-                </span>
-              </div>
-              <div>
-                <Icon name="seed" />
-                <span>
-                  <strong>You set the permissions</strong>
-                  <small>Choose the trades, budgets and expiry.</small>
-                </span>
-              </div>
-              <div>
-                <Icon name="shield" />
-                <span>
-                  <strong>Limits are enforced on-chain</strong>
-                  <small>The vault checks every trade.</small>
-                </span>
-              </div>
-            </section>
+            <TrustStrip compact />
             <section className="home-crew" id="crew" aria-labelledby="crew-title">
-              <h2 id="crew-title">A few good Farmhands.</h2>
+              <h2 id="crew-title">Your own agent, or ready-made examples.</h2>
               <ul className="home-crew-list">
                 <li>
-                  <Link className="home-crew-link" href="/farmhands">
-                    <SpotArt asset={art.blueChipAtWork} className="home-crew-portrait" />
-                    <span><strong>{farmhands["blue-chip"].name}</strong><small>Stock Trader · Base mainnet pending</small></span>
-                    <Icon name="arrow" className="home-crew-arrow" />
-                  </Link>
-                </li>
-                <li>
-                  <Link className="home-crew-link" href="/farmhands">
-                    <SpotArt asset={art.hashAtWork} className="home-crew-portrait" />
-                    <span><strong>{farmhands.hash.name}</strong><small>Testnets · Not working yet</small></span>
-                    <Icon name="arrow" className="home-crew-arrow" />
-                  </Link>
-                </li>
-                <li>
-                  <Link className="home-crew-link" href="/permissions?operator=custom">
+                  <Link className="home-crew-link" href="/agents/templates">
                     <SpotArt asset={art.customAgentFarmhand} className="home-crew-portrait" />
-                    <span><strong>Bring your own agent</strong><small>Set operator permissions</small></span>
+                    <span><strong>Bring your own agent</strong><small>OpenCode & Claude Code templates</small></span>
+                    <Icon name="arrow" className="home-crew-arrow" />
+                  </Link>
+                </li>
+                <li>
+                  <Link className="home-crew-link" href="/farmhands?farmhand=weathervane">
+                    <SpotArt asset={art.weathervane} className="home-crew-portrait" />
+                    <span><strong>Weathervane</strong><small>Ready-made agent · 50-day trend</small></span>
+                    <Icon name="arrow" className="home-crew-arrow" />
+                  </Link>
+                </li>
+                <li>
+                  <Link className="home-crew-link" href="/farmhands?farmhand=trench-digger">
+                    <SpotArt asset={art.trenchDigger} className="home-crew-portrait" />
+                    <span><strong>Trench Digger</strong><small>Ready-made agent · Dip buyer</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />
                   </Link>
                 </li>
@@ -101,39 +83,25 @@ export function Landing() {
           <h2>How it works</h2>
           <div className="how-grid">
             <article className="how-step">
-              <span className="home-step-icon"><Icon name="wallet" /></span>
-              <h3>Create a vault</h3>
-              <p>You control withdrawals, adapters, the token whitelist and permissions.</p>
-            </article>
-            <article className="how-step">
-              <span className="home-step-icon"><Icon name="seed" /></span>
-              <h3>Choose a Farmhand</h3>
-              <p>Pick a strategy and tell it how to trade. Permissions are set separately.</p>
+              <span className="home-step-icon"><Icon name="permit" /></span>
+              <h3>Pair your agent</h3>
+              <p>Link OpenCode, Claude Code, or any custom runner with a signed pairing link and 4-word check.</p>
             </article>
             <article className="how-step">
               <span className="home-step-icon"><Icon name="shield" /></span>
-              <h3>Grant permissions</h3>
-              <p>Whitelist tokens with Chainlink bounds, then grant an exact route, spend caps, a rate limit and an expiry.</p>
+              <h3>Set its limits</h3>
+              <p>Sign per-trade caps, total budget, rate windows, expiry, and Chainlink price checks on-chain.</p>
             </article>
             <article className="how-step">
               <span className="home-step-icon"><Icon name="book" /></span>
-              <h3>Review activity</h3>
-              <p>See swaps, grants, rate-limit changes, revocations and owner calls on-chain.</p>
+              <h3>Watch it trade with signed reports</h3>
+              <p>Every check-in report is signed and verified in your browser alongside on-chain swaps.</p>
             </article>
-          </div>
-        </section>
-        <section className="home-preview" aria-labelledby="home-map-title">
-          <div className="home-preview-copy">
-            <h2 id="home-map-title">Farm map</h2>
-            <p>See balances, assigned Farmhands and the trades left in each grant’s current window.</p>
-            <Link className="text-link" href="/activity">View activity <Icon name="arrow" /></Link>
-          </div>
-          <div className="home-preview-art">
-            {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised farm map artwork */}
-            <img src={art.farmMap.src} alt={art.farmMap.alt} width={art.farmMap.width} height={art.farmMap.height} loading="lazy" decoding="async" />
-            <Link className="btn btn-wheat home-map-link" href="/farm">
-              Open your farm map <Icon name="arrow" />
-            </Link>
+            <article className="how-step">
+              <span className="home-step-icon"><Icon name="lock" /></span>
+              <h3>Revoke anytime</h3>
+              <p>Only your owner wallet can withdraw funds or stop an agent permanently on-chain.</p>
+            </article>
           </div>
         </section>
         <section className="chain-strip" aria-label="Chain availability">
@@ -156,10 +124,11 @@ export function Landing() {
       <footer className="public-footer">
         <div>
           <Brand />
-          <small>YOUR KEYS. YOUR FUNDS.</small>
+          <small>YOUR KEYS. YOUR VAULT.</small>
         </div>
         <nav aria-label="Footer navigation">
-          <Link href="/farm">Farm map</Link>
+          <Link href="/agents">Agents</Link>
+          <Link href="/agents/templates">Templates</Link>
           <Link href="/settings">Settings</Link>
         </nav>
         <small>FROG FARM</small>

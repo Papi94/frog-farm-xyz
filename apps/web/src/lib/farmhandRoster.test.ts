@@ -241,10 +241,10 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
     const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet");
-    expect(byoStatus.stageLabel).toBe("Coming soon");
-    expect(byoStatus.shortLabel).toBe("Coming soon");
-    expect(byoStatus.ctaLabel).toBe("Coming soon");
-    expect(byoStatus.badgeLabel).toBe("Coming soon");
+    expect(byoStatus.stageLabel).toBe("Pair on Hedera testnet");
+    expect(byoStatus.shortLabel).toBe("Ready on Hedera testnet");
+    expect(byoStatus.ctaLabel).toBe("Pair your agent");
+    expect(byoStatus.badgeLabel).toBe("Your own agent");
     expect(byoStatus.hireable).toBe(false);
 
     const blueChipStatus = farmhandAvailabilityStatus(byId.get("blue-chip")!, "unavailable", "Hedera testnet");

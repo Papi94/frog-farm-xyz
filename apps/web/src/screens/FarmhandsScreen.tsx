@@ -5,11 +5,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { ByoPanel } from "@/components/byo/ByoPanel";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { useFarm, useFarmVaults, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
+import { TrustStrip } from "@/components/TrustStrip";
 import { FieldLoading, ReadError } from "@/components/VaultGate";
 import { Notice, PageHeading, PoliteStatus, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
@@ -59,6 +61,19 @@ const HOW_IT_ENDS_COPY: Record<StrategyId, { short: string; detail: string }> = 
       "Runs only inside the per-trade caps, total budget, and end date you sign. You can stop permissions anytime with one click.",
   },
 };
+
+function howItWorksHref(id: StrategyId, vault?: Address): string {
+  if (id === "weathervane") return vaultHref("/configure", vault);
+  if (id === "custom") return vaultHref("/agents/templates", vault);
+  return "/docs/the-agents";
+}
+
+function templateCopyHref(id: StrategyId, vault?: Address): string | undefined {
+  const base = vaultHref("/agents/templates", vault);
+  if (id === "weathervane") return `${base}#trend-follower`;
+  if (id === "trench-digger") return `${base}#news-dip-buyer`;
+  return undefined;
+}
 
 function hireActionLabel(
   entry: StrategyProfile,
@@ -223,7 +238,7 @@ function VaultAwareFarmhandsBody(props: {
   );
 }
 
-function FarmhandsBody({
+export function FarmhandsBody({
   config,
   list,
   vault,
@@ -263,25 +278,39 @@ function FarmhandsBody({
   const hireHrefFor = (profile: StrategyProfile) => farmhandHireHref(profile, vault);
   const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
+  const templatesHref = vaultHref("/agents/templates", vault);
+  const selectedTemplateHref = templateCopyHref(selected.id, vault);
   const firstLiveProfile =
     STRATEGY_ROSTER.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name).hireable) ??
     STRATEGY_ROSTER[0];
 
   return (
     <div className="fh-page-stack">
+      <AgentsSubnav active="ready-made" vault={vault} />
+
       <PageHeading
-        eyebrow="Trading plans"
-        title="Farmhands"
-        description="Automated trading agents that trade from your vault within the permissions you sign. Every plan shows what happens to your money and how it ends before you sign."
+        eyebrow="Ready-made agents"
+        title="Ready-made agents"
+        description="Built-in Farmhands you can hire directly on your vault, or copy as starting templates for your own agent. Every plan shows what happens to your money and how it ends before you sign."
+        actions={
+          <div className="actions">
+            <Link className="game-btn game-btn-gold game-btn-sm" href={pairHref}>
+              <Icon name="permit" /> Connect your own agent
+            </Link>
+            <Link className="game-btn game-btn-parchment game-btn-sm" href={templatesHref}>
+              <Icon name="book" /> Starter templates
+            </Link>
+          </div>
+        }
       />
 
-      {/* 1. CHOOSE A FARMHAND — SELECTOR RAIL + FEATURED SHOWCASE */}
+      {/* 1. CHOOSE A READY-MADE AGENT — SELECTOR RAIL + FEATURED SHOWCASE */}
       <section className="fh-directory-section" aria-labelledby="fh-choose-heading">
         <div className="fh-section-head">
           <div>
-            <h2 id="fh-choose-heading">Choose a Farmhand</h2>
+            <h2 id="fh-choose-heading">Choose a ready-made agent</h2>
             <p className="muted">
-              Pick a plan to see what happens to your money, how it ends, what can go wrong, and where it is available.
+              Pick a ready-made agent to inspect its rules, what happens to your money, how it ends, and its honest risk before you sign.
             </p>
           </div>
           {list.length > 1 && vault && (
@@ -393,9 +422,12 @@ function FarmhandsBody({
                 ) : (
                   <Status label={selectedStatus.ctaLabel} kind="info" />
                 )}
-                {selected.id === "weathervane" && (
-                  <Link className="text-link" href={vaultHref("/configure", vault)}>
-                    How Weathervane decides <Icon name="arrow" />
+                <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
+                  How it works <Icon name="arrow" />
+                </Link>
+                {selectedTemplateHref && (
+                  <Link className="text-link small" href={selectedTemplateHref}>
+                    Copy as template <Icon name="arrow" />
                   </Link>
                 )}
               </div>
@@ -404,12 +436,12 @@ function FarmhandsBody({
         )}
       </section>
 
-      {/* 2. ALL FARMHANDS SIDE-BY-SIDE (SPACIOUS 2x2 COMPARISON) */}
+      {/* 2. ALL AGENTS SIDE-BY-SIDE (SPACIOUS 2x2 COMPARISON) */}
       <section className="fh-compare-section" aria-labelledby="fh-compare-heading">
         <div className="fh-section-head">
           <div>
-            <h2 id="fh-compare-heading">Compare all Farmhands</h2>
-            <p className="muted">Every plan side by side, including how it ends and its honest risk before you sign.</p>
+            <h2 id="fh-compare-heading">Compare ready-made agents</h2>
+            <p className="muted">Every ready-made agent side by side, with links to how each one works, how it ends, and its honest risk.</p>
           </div>
         </div>
 
@@ -444,13 +476,18 @@ function FarmhandsBody({
                 </p>
 
                 <div className="fh-compare-footer">
-                  <button
-                    type="button"
-                    className="text-link small"
-                    onClick={() => onSelect(entry.id)}
-                  >
-                    Inspect details
-                  </button>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="text-link small"
+                      onClick={() => onSelect(entry.id)}
+                    >
+                      Inspect details
+                    </button>
+                    <Link className="text-link small" href={howItWorksHref(entry.id, vault)}>
+                      How it works
+                    </Link>
+                  </div>
                   {entryStatus.hireable ? (
                     <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
                       <Icon name="permit" /> {hireActionLabel(entry, activeHosted)}
@@ -561,6 +598,8 @@ function FarmhandsBody({
           ))}
         </ol>
       </section>
+
+      <TrustStrip vault={vault} />
     </div>
   );
 }

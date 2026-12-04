@@ -7,6 +7,7 @@ import { isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_NO_LIABILITY_NOTICE,
   BYO_WORST_CASE_LINE,
@@ -1267,8 +1268,16 @@ export function PairAgentScreen() {
     }
   }, [review, account, canSign, gasAmount, config.chain.nativeCurrency.decimals, config.id, wagmi, gasTx]);
 
+  const queryVaultRaw = params.get("vault");
+  const navVault =
+    (queryVaultRaw && isAddress(queryVaultRaw) ? (queryVaultRaw as Address) : undefined) ??
+    targetVault ??
+    list[0]?.vault;
+
   return (
-    <PairAgentView
+    <div className="ff-agents-page">
+      <AgentsSubnav active="pair" vault={navVault} />
+      <PairAgentView
       config={config}
       account={account}
       canSign={canSign}
@@ -1296,6 +1305,7 @@ export function PairAgentScreen() {
       onSendGas={() => void handleSendGas()}
       onRetry={() => setReloadNonce((n) => n + 1)}
       onSwitchNetwork={handleSwitchNetwork}
-    />
+      />
+    </div>
   );
 }

@@ -42,7 +42,7 @@ export const WEATHERVANE_STEPS = [
   {
     step: "3",
     title: "Decision model double-check",
-    body: "An AI decision model can confirm or veto a proposed trade. It never starts a trade on its own.",
+    body: "A decision model can confirm or veto a proposed trade. It never starts a trade on its own.",
   },
   {
     step: "4",
@@ -54,7 +54,7 @@ export const WEATHERVANE_STEPS = [
 export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet. Permissions and hosted Farmhands run on-chain.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
-export const BYO_AVAILABILITY = "Coming soon";
+export const BYO_AVAILABILITY = "Live on Hedera testnet. Pair via MCP or CLI.";
 
 /** Concise plain-language warning kept visible wherever a chain's test pool cannot clear the price check (e.g. Base Sepolia). */
 export function routeUnavailableNotice(
@@ -105,12 +105,22 @@ export function farmhandAvailabilityStatus(
     };
   }
   if (profile.id === "custom") {
+    if (registryAvailability === "not-deployed") {
+      return {
+        stageLabel: `Not deployed on ${chainName}`,
+        shortLabel: `Not deployed on ${chainName}`,
+        ctaLabel: `Not deployed on ${chainName}`,
+        badgeLabel: "Not deployed",
+        kind: "info",
+        hireable: false,
+      };
+    }
     return {
-      stageLabel: BYO_AVAILABILITY,
-      shortLabel: BYO_AVAILABILITY,
-      ctaLabel: BYO_AVAILABILITY,
-      badgeLabel: BYO_AVAILABILITY,
-      kind: "info",
+      stageLabel: `Pair on ${chainName}`,
+      shortLabel: `Ready on ${chainName}`,
+      ctaLabel: "Pair your agent",
+      badgeLabel: "Your own agent",
+      kind: "success",
       hireable: false,
     };
   }
@@ -187,16 +197,15 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "custom",
     name: "Bring your own agent",
-    badge: "Custom operator",
-    tagline: "Give your own bot or trading agent permission to trade.",
-    howItDecides: "Enter the operator wallet address your bot uses to submit swaps. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
+    badge: "Your own agent",
+    tagline: "Pair OpenCode, Claude Code, or your own custom runner with on-chain limits.",
+    howItDecides: "Connect your own agent through the hosted skill and local MCP server, or enter its operator wallet address directly. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
     riskLine: "Not operated or audited by Frog Farm. Bugs in your own bot can spend up to the full permission budget you sign.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
     availability: BYO_AVAILABILITY,
     activeArt: art.customAgentFarmhand,
     restingArt: art.customAgentFarmhand,
     isOutsideAgent: true,
-    comingLater: true,
   },
 ];
 

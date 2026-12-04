@@ -7,6 +7,7 @@ import { isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import {
   BYO_WORST_CASE_LINE,
   ByoBadge,
@@ -972,8 +973,15 @@ export function InboxScreen() {
     }
   }, [review, client, account, canSign, fragmentInput, config.id, reviewKey, wagmi, tx]);
 
+  const queryVaultRaw = params.get("vault");
+  const navVault =
+    (queryVaultRaw && isAddress(queryVaultRaw) ? (queryVaultRaw as Address) : undefined) ??
+    list[0]?.vault;
+
   return (
-    <InboxView
+    <div className="ff-agents-page">
+      <AgentsSubnav active="inbox" vault={navVault} />
+      <InboxView
       config={config}
       account={account}
       canSign={canSign}
@@ -997,6 +1005,7 @@ export function InboxScreen() {
       }}
       onRetry={() => setReloadNonce((n) => n + 1)}
       onSwitchNetwork={handleSwitchNetwork}
-    />
+      />
+    </div>
   );
 }
