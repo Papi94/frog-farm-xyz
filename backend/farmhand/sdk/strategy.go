@@ -126,6 +126,9 @@ type Spec struct {
 	// template for each (see Render). The engine's own codes have built-in templates.
 	Codes   []Code
 	Journal map[Code]string
+	// Parks lists the codes that park the Farmhand: once an outcome's hold code or first reason is one of them, the
+	// runner sets Book.Parked until the owner sends new settings. Each must be in Codes.
+	Parks []Code
 	// Build makes the strategy and its guards and sizer from the decoded settings value.
 	Build func(settings any) (Parts, error)
 }
@@ -185,6 +188,11 @@ func (s Spec) Validate() error {
 		}
 		if err := CheckTemplate(t); err != nil {
 			return fmt.Errorf("%s: template for %s: %w", s.Name, c, err)
+		}
+	}
+	for _, c := range s.Parks {
+		if !s.declares(c) {
+			return fmt.Errorf("%s: park code %s is not declared", s.Name, c)
 		}
 	}
 	for c := range s.Journal {

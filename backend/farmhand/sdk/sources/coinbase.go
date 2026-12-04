@@ -108,10 +108,19 @@ type CoinbaseCandles struct {
 	// MaxAge defaults to two intervals.
 	MaxAge time.Duration
 	Now    func() time.Time
+	// Role overrides the signal role, for a registered role that reads the same candles over a longer look-back.
+	// Empty uses CandleRole(Interval).
+	Role string
 }
 
 // Name is the signal key, such as "coinbase.candles.1h/BTC-USD".
-func (s CoinbaseCandles) Name() string { return sdk.SignalKey(CandleRole(s.Interval), s.Product) }
+func (s CoinbaseCandles) Name() string {
+	role := s.Role
+	if role == "" {
+		role = CandleRole(s.Interval)
+	}
+	return sdk.SignalKey(role, s.Product)
+}
 
 // CandleRole is the signal role for a candle interval.
 func CandleRole(interval time.Duration) string {

@@ -3,6 +3,7 @@ package farmhand
 import (
 	"context"
 	"math/big"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -208,3 +209,89 @@ func TestSDKBookFromAuditLog(t *testing.T) {
 		t.Fatal("a corrupt line before the end must fail")
 	}
 }
+
+// parker parks on every tick and records the book it saw.
+type parker struct{ seen *[]sdk.Book }
+
+func (parker) Name() string    { return "parker-test" }
+func (parker) Version() string { return "1.0.0" }
+func (p parker) Decide(_ context.Context, s sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	*p.seen = append(*p.seen, s.Book)
+	return sdk.Hold(), []sdk.Reason{sdk.R("parked")}
+}
+
+func parkerSpec(seen *[]sdk.Book) sdk.Spec {
+	return sdk.Spec{
+		Name: "parker-test", Title: "Parker", Version: "1.0.0", Rulebook: "parker-test-1.0.0",
+		Settings: sdk.CodecFunc("parker-test.v1", func(raw []byte) (map[string]int, error) {
+			var v map[string]int
+			return v, sdk.DecodeStrict(raw, &v)
+		}),
+		Codes: []sdk.Code{"parked"}, Journal: map[sdk.Code]string{"parked": "Parked."}, Parks: []sdk.Code{"parked"},
+		Build: func(any) (sdk.Parts, error) { return sdk.Parts{Strategy: parker{seen: seen}}, nil },
+	}
+}
+
+// A park code latches on the tick it first appears and is shown to the strategy on later ticks, with the reset time.
+func TestSDKParkLatches(t *testing.T) {
+	var seen []sdk.Book
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceBuy, 1), okSim)
+	withSDK(t, h, parkerSpec(&seen), `{}`)
+	for range 2 {
+		if _, err := h.fh.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 2 || seen[0].Parked != nil || seen[1].Parked == nil || seen[1].Parked.Code != "parked" {
+		t.Fatalf("books %+v", seen)
+	}
+	if seen[1].ResetAt.IsZero() {
+		t.Fatal("no reset time")
+	}
+}
+
+// The audit log restores the park only under the same settings: new owner settings are the resume.
+func TestSDKHistoryFromAuditLog(t *testing.T) {
+	var seen []sdk.Book
+	spec := parkerSpec(&seen)
+	rec := func(at, hash, hold string, dry bool) string {
+		d := "false"
+		if dry {
+			d = "true"
+		}
+		return `{"time":"` + at + `","dryRun":` + d + `,"sdk":{"outcome":{"strategy":"parker-test","settingsHash":"` + hash +
+			`","action":"hold","hold":{"code":"` + hold + `"}}}}` + "\n"
+	}
+	log := rec("2026-12-01T00:00:00Z", "0xold", "parked", false) +
+		rec("2026-12-02T00:00:00Z", "0xnew", "not-yet", false) +
+		rec("2026-12-02T06:00:00Z", "0xnew", "parked", true) +
+		rec("2026-12-03T00:00:00Z", "0xnew", "parked", false)
+	path := t.TempDir() + "/audit.jsonl"
+	if err := writeFile(path, log); err != nil {
+		t.Fatal(err)
+	}
+	hist, err := LoadSDKHistory(path, spec, "0xnew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hist.ResetAt.Equal(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)) || hist.Parked == nil ||
+		!hist.Parked.At.Equal(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)) || hist.ParkedDry == nil {
+		t.Fatalf("history %+v", hist)
+	}
+	r := SDKRunner{Parked: hist.Parked, ParkedDry: hist.ParkedDry, ResetAt: hist.ResetAt}
+	if b := r.bookFor(false); b.Parked == nil || b.Parked.DryRun {
+		t.Fatalf("live book %+v", b)
+	}
+	// Settings sent after the park: no park, and the reset is unknown until the first tick runs them.
+	hist, _ = LoadSDKHistory(path, spec, "0xnewer")
+	if hist.Parked != nil || !hist.ResetAt.IsZero() {
+		t.Fatalf("resumed history %+v", hist)
+	}
+	// A dry-run park is shown to dry runs only.
+	r = SDKRunner{ParkedDry: &sdk.Park{Code: "parked", DryRun: true}}
+	if r.bookFor(false).Parked != nil || r.bookFor(true).Parked == nil {
+		t.Fatal("dry-run park leaked into a live book")
+	}
+}
+
+func writeFile(path, s string) error { return os.WriteFile(path, []byte(s), 0o600) }

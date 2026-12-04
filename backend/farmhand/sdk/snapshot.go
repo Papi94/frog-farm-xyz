@@ -120,6 +120,23 @@ type Book struct {
 	// Readable is false when the history could not be read; strategies that depend on it should hold.
 	Readable bool    `json:"readable"`
 	Trades   []Trade `json:"trades,omitempty"`
+	// ResetAt is when the owner last approved the Farmhand's current settings: the time the current settings document
+	// took effect. Safeguards that measure "since approval" start here. A new owner-signed settings document, such as
+	// one that only raises a resume nonce, moves it. Zero means unknown, which strategies treat as "since the first
+	// trade".
+	ResetAt time.Time `json:"resetAt,omitzero"`
+	// Parked is the first park since ResetAt: an outcome that carried one of the spec's Parks codes. It latches until
+	// the owner sends new settings, which moves ResetAt. Nil when the Farmhand is not parked.
+	Parked *Park `json:"parked,omitempty"`
+}
+
+// Park is a latched stop. The runner sets it from the first outcome since ResetAt whose hold code or first reason is
+// one of the spec's Parks codes, and keeps it across restarts by reading the audit log.
+type Park struct {
+	At   time.Time `json:"at"`
+	Code Code      `json:"code"`
+	// DryRun marks a park recorded by a dry run. The runner shows it only to dry runs.
+	DryRun bool `json:"dryRun,omitempty"`
 }
 
 // Trade is one execution, oldest first in Book.Trades.
@@ -132,6 +149,9 @@ type Trade struct {
 	// DryRun marks a simulated trade from a dry run. The runner includes them only in dry runs, so a practice loop
 	// paces itself like a live one.
 	DryRun bool `json:"dryRun,omitempty"`
+	// OracleE8 is the vault's oracle price of the asset when the order was decided, in USD with 8 decimals, or zero
+	// when unknown. With Amount and Out it gives the realized fill cost against the oracle.
+	OracleE8 int64 `json:"oracleE8,omitempty"`
 }
 
 // Last returns the newest trade on asset and side.
@@ -227,6 +247,10 @@ func (s Snapshot) Clone() Snapshot {
 			t.Amount, t.Out = cloneInt(t.Amount), cloneInt(t.Out)
 			out.Book.Trades[i] = t
 		}
+	}
+	if s.Book.Parked != nil {
+		p := *s.Book.Parked
+		out.Book.Parked = &p
 	}
 	return out
 }

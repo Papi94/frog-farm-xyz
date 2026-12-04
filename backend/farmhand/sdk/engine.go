@@ -157,6 +157,8 @@ type Order struct {
 	AmountIn  *big.Int `json:"amountIn"`
 	// LimitedBy names what set AmountIn: request, sizer, per-trade-cap, budget, balance, or guard:<name>.
 	LimitedBy string `json:"limitedBy"`
+	// OracleE8 is the vault's oracle price of the asset on the tick, kept so the book can measure the fill against it.
+	OracleE8 int64 `json:"oracleE8,omitempty"`
 }
 
 // SignalState records one needed signal's state on the tick.
@@ -375,6 +377,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Side: in.Action, Asset: snap.Asset.Token.Symbol, GrantID: cloneInt(g.ID),
 		TokenIn: tokenIn.Address, TokenOut: tokenOut.Address,
 		Requested: cloneInt(in.AmountIn), AmountIn: amount, LimitedBy: limitedBy,
+		OracleE8: snap.Asset.Token.Oracle.PriceE8,
 	}
 
 	// 10. minimum
