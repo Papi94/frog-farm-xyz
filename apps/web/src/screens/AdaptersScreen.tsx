@@ -26,9 +26,9 @@ export function AdaptersScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="The Tool Shed"
-        title="Swap tools & adapters"
-        description="Typed swap tools for your vault. Only the owner can turn a tool on or off, and every permit pins its exact route."
+        eyebrow="Settings & tools · Tool Shed"
+        title="Swap adapters"
+        description="Typed DEX swap adapters for your vault. Only the owner can turn an adapter on or off, and every permission pins its exact route."
       />
       {vault && <FieldPlaque name={scope.name} config={config} />}
       {vault && <OwnerActionNote scope={scope} />}

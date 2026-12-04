@@ -68,18 +68,18 @@ export function PermissionsScreen() {
         <div className="permit-hero-lead">
           <SpotArt asset={art.contractScrollSeal} className="permit-hero-scroll" />
           <div>
-            <p className="eyebrow">CONTRACT DESK</p>
-            <h1>Hire a Farmhand</h1>
+            <p className="eyebrow">PERMISSIONS · CONTRACT DESK</p>
+            <h1>Set trading permissions</h1>
             {scope.vault && (
               <p>
-                Seal a bounded work permit for <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}
+                Hire a Farmhand with strict on-chain limits for vault <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}
               </p>
             )}
           </div>
         </div>
         {scope.vault && (
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/revoke", scope.vault)}>
-            <Icon name="gate" /> Stop-work gate
+            <Icon name="gate" /> Revoke permissions
           </Link>
         )}
       </header>
@@ -305,7 +305,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           <div>
             <strong>Price Guard heads-up on {config.name}</strong>
             <p>
-              &ldquo;This test pool&apos;s price is far from the real Chainlink price, so I&apos;d block buy trades here to keep your barn safe. You can still build, simulate, and sign permits normally.&rdquo;
+              &ldquo;This test pool&apos;s price is far from the real Chainlink price, so I&apos;d block buy trades here to keep your vault safe. You can still build, simulate, and sign permissions normally.&rdquo;
             </p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>

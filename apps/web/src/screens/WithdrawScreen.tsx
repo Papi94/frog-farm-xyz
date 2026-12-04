@@ -36,7 +36,11 @@ export function WithdrawScreen() {
   }, [readyVault, showOwnerCall]);
   return (
     <>
-      <PageHeading eyebrow="The Barn · Harvest" title="Harvest to wallet" description="Bring tokens back from your barn to your wallet. Only the owner can reach withdraw." />
+      <PageHeading
+        eyebrow="Vault · Harvest to wallet"
+        title="Withdraw funds"
+        description="Move tokens out of your vault back to your wallet. Only the vault owner can withdraw."
+      />
       <VaultGate scope={scope}>
         {(state) => (
           <>
@@ -115,12 +119,12 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   return (
     <section className="card flow-form-sheet flow-withdraw-sheet ledger-sheet">
       <div className="flow-form-kicker">
-        <Icon name="crate" /> OWNER HARVEST
+        <Icon name="crate" /> OWNER WITHDRAWAL
       </div>
       <div className="card-head">
         <div className="game-inline-hero-title">
           <SpotArt asset={art.vaultBarnChest} className="game-inline-chest" />
-          <h2>Bring in your harvest.</h2>
+          <h2>Withdraw to your wallet</h2>
         </div>
         <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
       </div>

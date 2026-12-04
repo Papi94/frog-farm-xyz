@@ -170,3 +170,29 @@ All artwork uses one unified style: **hand-inked `#162e20` contours, flat warm m
 - **`farmhand-fired-wave.webp`** — Friendly waving/packing-up Pepe sprite for revoked permits (`/revoke`).
 - **`seed-packets-set`** — Matching illustrated paper seed-packet badges for USDC, ETH, stock tokens, and test tokens.
 - **`plot-states`** — Dedicated empty staked soil patch, sprouting young plot, and lush active crop bed overlays.
+
+---
+
+## 9. Plain-language glossary (clarity rule)
+
+**Rule:** Plain word leads; farm word is flavour. Someone who has never used DeFi or played Frog Farm must understand what every button, tab, and place does from its label alone—without decoding a metaphor. Keep the charm in the artwork, tactile wooden framing, gentle motion, and friendly tone.
+
+| Plain meaning (leads labels & CTAs) | In-world flavour (art & subtle subtitle) | One-line explanation shown in UI |
+| --- | --- | --- |
+| **Farms** *(Your vaults)* | Meadow / Homestead | Your farm is your own vault (a smart contract only you control). |
+| **Vault** *(Your funds)* | The Barn (chest & barn art) | Your vault holds the tokens your Farmhands may trade. Only you can withdraw. |
+| **Create vault** | Plant a farm | Creates your own personal FrogVault smart contract on-chain. |
+| **Deposit** *(Deposit funds)* | Stock the barn | Transfer tokens into your vault contract; only your wallet can withdraw. |
+| **Withdraw** *(Withdraw funds)* | Harvest to wallet | Move tokens out of your vault back to your wallet. Owner-only. |
+| **Farmhands** *(Trading agents)* | The Crew (Hopper, Blue Chip, custom) | Automated trading agents that trade inside your vault’s on-chain limits. |
+| **Permissions** *(Trading limits)* | Work permits / Contract desk | Per-trade caps, total budgets, rate limits (4 trades / 6 h), and expiry enforced on-chain. |
+| **Revoke** *(Revoke permissions)* | Stop-Work Gate / Fire Farmhand | Permanently revokes a permission on-chain; stops future trades immediately. Cannot be undone; you can hire again later. |
+| **Activity** *(Trade history)* | Farm Ledger | Verified on-chain trades, deposits, withdrawals, permission changes, and owner calls. |
+| **Settings & tools** | Tool Shed | Swap adapters, network status, display preferences, withdraw, and revoke tools. |
+| **Price Guard** *(Chainlink price floor)* | Price-Guard Scarecrow | Checks Chainlink USD feeds on-chain and blocks fills below your allowed spread. |
+
+**Journey strip (plain verbs first):**
+1. **Connect wallet**
+2. **Create vault** *(plant your farm)*
+3. **Deposit funds**
+4. **Hire a Farmhand**

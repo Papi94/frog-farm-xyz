@@ -56,19 +56,19 @@ export function FarmhandsScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="The Crew Barracks"
-        title="Meet the Farmhands"
-        description="Farmhands are automated trading agents that work your farm within your permit limits. Some use AI models, some follow simple rules, or you can bring your own."
+        eyebrow="Trading agents · The Crew"
+        title="Farmhands"
+        description="Automated trading agents that trade inside your vault’s on-chain limits. Some use AI models, some follow simple rules, or you can bring your own."
         actions={
           isPending ? (
-            <span className="muted" role="status">Switching world…</span>
+            <span className="muted" role="status">Switching network…</span>
           ) : config.factory ? (
             <div className="actions">
               <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
-                <Icon name="permit" /> Draft a permit
+                <Icon name="permit" /> Set permissions
               </Link>
               <Link className="game-btn game-btn-wood game-btn-sm" href={configureHref}>
-                Working instructions
+                Trading instructions
               </Link>
             </div>
           ) : (
@@ -81,9 +81,9 @@ export function FarmhandsScreen() {
         <SpotArt asset={art.restingFarmhand} className="game-resting-art" />
         <div>
           <Status label="Not working yet" kind="neutral" />
-          <h3>The crew is resting while testnets finish warming up</h3>
+          <h3>Hosted Farmhands are resting while testnets warm up</h3>
           <p className="muted">
-            No hosted Farmhand runner is active yet. You can still configure working instructions, seal real on-chain permits, or assign your own operator address.
+            No hosted Farmhand runner is active yet. You can still configure trading instructions, sign real on-chain permissions, or assign your own operator address.
           </p>
         </div>
       </div>

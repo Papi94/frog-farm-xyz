@@ -182,11 +182,11 @@ export function PlantProgressStepper({ status, planted }: { status: TxState["sta
     { n: 1, label: "Review" },
     { n: 2, label: "Sign" },
     { n: 3, label: "Confirming" },
-    { n: 4, label: "Planted" },
+    { n: 4, label: "Created" },
   ] as const;
 
   return (
-    <ol className="plant-stepper" aria-label="Planting progress">
+    <ol className="plant-stepper" aria-label="Vault creation progress">
       {steps.map((step) => {
         const done = planted ? true : step.n < activeStep;
         const current = !planted && step.n === activeStep;
@@ -285,20 +285,20 @@ export function PlantFarmModal({
 
   return (
     <Modal
-      title={createdHere ? "Your new farm is planted" : "Plant your first farm"}
+      title={createdHere ? "Your vault is created" : "Create your first vault"}
       onClose={onClose}
       closeDisabled={tx.busy}
       footer={
         createdHere ? (
           <>
             <Link className="game-btn game-btn-wood" href={`/?vault=${createdHere}`} onClick={onClose}>
-              See farm in meadow
+              View in your farms
             </Link>
-            <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#stock-barn`} onClick={onClose}>
-              Stock the barn
+            <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#deposit-funds`} onClick={onClose}>
+              Deposit funds
             </Link>
             <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", createdHere)} onClick={onClose}>
-              Hire a Farmhand <Icon name="arrow" />
+              Set permissions <Icon name="arrow" />
             </Link>
           </>
         ) : (
@@ -350,7 +350,7 @@ export function PlantFarmModal({
                   ? "Confirm in wallet…"
                   : tx.state.status === "pending"
                     ? "Confirming on-chain…"
-                    : `Plant farm on ${config.name}`}
+                    : `Create vault on ${config.name}`}
               </button>
             )}
           </>
@@ -363,8 +363,8 @@ export function PlantFarmModal({
         <div>
           <p className="game-modal-lead">
             {createdHere
-              ? `Your personal vault contract is live on ${config.name}. Next, drop tokens into your barn and seal a Farmhand's work permit.`
-              : `This creates your own FrogVault smart contract on ${config.name}. It starts completely empty, with no Farmhands hired and only your wallet in charge.`}
+              ? `Your personal FrogVault is live on ${config.name}. Next, deposit tokens into your vault and set a Farmhand's trading permissions.`
+              : `Your farm is your own FrogVault smart contract on ${config.name}—only you control it. It starts empty, with no Farmhands hired.`}
           </p>
         </div>
       </div>

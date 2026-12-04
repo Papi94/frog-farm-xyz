@@ -19,9 +19,9 @@ export function ActivityScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="The Farm Ledger"
-        title="Farm Ledger"
-        description={`Verified on-chain trades, permits, revocations, and owner calls for ${scope.vault ? scope.name : "your farm"}.`}
+        eyebrow="On-chain activity · Farm Ledger"
+        title="Activity"
+        description={`Verified on-chain trades, deposits, withdrawals, permission changes, and owner calls for ${scope.vault ? scope.name : "your vault"}.`}
       />
       <VaultGate scope={scope}>
         {(state) => {

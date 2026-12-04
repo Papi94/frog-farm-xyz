@@ -87,15 +87,15 @@ export function DeployScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Plant a farm"
-        title="Plant your first farm"
-        description="Creates your own personal smart vault on-chain. Only your wallet can withdraw tokens or sign a Farmhand’s permit."
+        eyebrow="Create vault · Plant a farm"
+        title="Create a vault"
+        description="Your farm is your own personal smart-contract vault on-chain. Only your wallet can deposit, withdraw, or grant trading permissions."
       />
       <div className="flow-two-columns">
         <section className="vault-ledger ledger-form">
           <header className="vault-ledger-rail">
             <h2>
-              <Icon name="sprout" /> New farm deed
+              <Icon name="sprout" /> New vault deed
             </h2>
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
@@ -105,8 +105,8 @@ export function DeployScreen() {
               <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
               <p className="game-modal-lead">
                 {createdHere
-                  ? `Your new FrogVault is live on ${config.name}. Next, visit it in the meadow, stock your barn with tokens, or hire a Farmhand.`
-                  : "Your farm starts empty, with no swap tools enabled and no Farmhands hired. Every farm is identified cleanly by its vault address and chain."}
+                  ? `Your new FrogVault is live on ${config.name}. Next, view it in your farms, deposit tokens into your vault, or set Farmhand permissions.`
+                  : "Your vault starts empty, with no swap adapters enabled and no Farmhands hired. Every vault is identified cleanly by its address and network."}
               </p>
             </div>
 
@@ -176,12 +176,12 @@ export function DeployScreen() {
                 >
                   <Icon name="sprout" />{" "}
                   {createdHere
-                    ? "Farm planted"
+                    ? "Vault created"
                     : tx.state.status === "signing"
                       ? "Confirm in wallet…"
                       : tx.state.status === "pending"
                         ? "Confirming on-chain…"
-                        : `Plant farm on ${config.name}`}
+                        : `Create vault on ${config.name}`}
                 </button>
               )}
             </div>
@@ -192,7 +192,7 @@ export function DeployScreen() {
                 <div className="game-key-badge">
                   <Icon name="check" />
                   <div>
-                    <small>Your new farm is planted on {config.name}</small>
+                    <small>Your new vault is live on {config.name}</small>
                     <strong>
                       <AddressText config={config} address={createdHere} />
                     </strong>
@@ -200,13 +200,13 @@ export function DeployScreen() {
                 </div>
                 <div className="actions">
                   <Link className="game-btn game-btn-gold" href={`/?vault=${createdHere}`}>
-                    See your farm in the meadow <Icon name="arrow" />
+                    View in your farms <Icon name="arrow" />
                   </Link>
-                  <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#stock-barn`}>
-                    Stock the barn
+                  <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#deposit-funds`}>
+                    Deposit funds
                   </Link>
                   <Link className="game-btn game-btn-wood" href={vaultHref("/permissions", createdHere)}>
-                    Hire your first Farmhand
+                    Set permissions
                   </Link>
                 </div>
               </div>

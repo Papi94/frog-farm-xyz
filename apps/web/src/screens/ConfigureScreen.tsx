@@ -66,9 +66,9 @@ export function ConfigureScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Give your Farmhand a job"
-        title="Set the working instructions."
-        description="Save operating parameters for your Farmhand. The service is not running yet."
+        eyebrow="Farmhands · Trading instructions"
+        title="Trading instructions"
+        description="Save off-chain strategy parameters for your Farmhand. These stay separate from your vault’s on-chain permissions."
       />
       <Stepper current={0} labels={["Parameters", "Permissions", "Review & sign"]} />
       {vault && <FieldPlaque name={name} config={config} />}
@@ -77,7 +77,7 @@ export function ConfigureScreen() {
           <SpotArt asset={art.priceScarecrow} className="scarecrow-caveat-art" />
           <div>
             <strong>Price Guard heads-up on {config.name}</strong>
-            <p>&ldquo;This test pool&apos;s price is far from Chainlink&apos;s real price, so I&apos;d block buy trades here to keep your barn safe.&rdquo;</p>
+            <p>&ldquo;This test pool&apos;s price is far from Chainlink&apos;s real price, so I&apos;d block buy trades here to keep your vault safe.&rdquo;</p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>
         </aside>

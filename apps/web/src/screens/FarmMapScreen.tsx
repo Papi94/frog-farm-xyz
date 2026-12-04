@@ -125,18 +125,21 @@ export function FarmMapScreen() {
           }}
         />
       ) : (
-        <section className="meadow-planted" aria-label="Your planted farms">
+        <section className="meadow-planted" aria-label="Your farms (vaults)">
           <header className="meadow-bar">
             <div className="meadow-bar-summary">
-              <h1 className="meadow-bar-title">Your Homestead</h1>
-              <div className="meadow-bar-stats" aria-label="Homestead totals">
-                <span className="meadow-stat-chip">
+              <div>
+                <h1 className="meadow-bar-title">Your Farms <span className="meadow-bar-flavour">· your vaults</span></h1>
+                <p className="meadow-bar-sub">Each farm is your own smart-contract vault. Select one to deposit, withdraw, or set Farmhand permissions.</p>
+              </div>
+              <div className="meadow-bar-stats" aria-label="Vault totals">
+                <span className="meadow-stat-chip" title="Total Chainlink USD estimate across your vaults">
                   <Icon name="barn" />
                   <strong>
-                    {priced ? formatUsd(total) : `${list.length} ${list.length === 1 ? "farm" : "farms"}`}
+                    {priced ? formatUsd(total) : `${list.length} ${list.length === 1 ? "vault" : "vaults"}`}
                   </strong>
                 </span>
-                <span className="meadow-stat-chip">
+                <span className="meadow-stat-chip" title="Vaults with active Farmhand permissions">
                   <Icon name="sprout" />
                   <strong>{complete ? `${permitted} active` : "Reading…"}</strong>
                 </span>
@@ -158,8 +161,13 @@ export function FarmMapScreen() {
                   </button>
                 ))}
               </div>
-              <button type="button" className="game-btn game-btn-gold game-btn-sm" onClick={() => setPlantOpen(true)}>
-                <Icon name="plus" /> Plant a farm
+              <button
+                type="button"
+                className="game-btn game-btn-gold game-btn-sm"
+                title="Plant a new farm — deploys your own smart-contract vault"
+                onClick={() => setPlantOpen(true)}
+              >
+                <Icon name="plus" /> Create vault
               </button>
             </div>
           </header>
@@ -196,11 +204,16 @@ export function FarmMapScreen() {
                   })}
 
                   {plotIndices.length < 4 && (
-                    <button type="button" className="meadow-plot meadow-plot-empty" onClick={() => setPlantOpen(true)}>
+                    <button
+                      type="button"
+                      className="meadow-plot meadow-plot-empty"
+                      title="Deploy a new FrogVault smart contract on-chain"
+                      onClick={() => setPlantOpen(true)}
+                    >
                       <SpotArt asset={art.seedSatchel} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
                       <span className="meadow-plot-plaque">
-                        <strong>+ Plant another farm</strong>
-                        <span>Open soil plot on {config.name}</span>
+                        <strong>+ Create another vault</strong>
+                        <span>Plant a new farm on {config.name}</span>
                       </span>
                     </button>
                   )}
@@ -262,20 +275,21 @@ export function FarmMapScreen() {
 
 function FarmJourney({ steps }: { steps: { connect: boolean; plant: boolean; stock: boolean; hire: boolean } }) {
   const items = [
-    { key: "connect", num: 1, label: "Connect", done: steps.connect },
-    { key: "plant", num: 2, label: "Plant farm", done: steps.plant },
-    { key: "stock", num: 3, label: "Stock barn", done: steps.stock },
-    { key: "hire", num: 4, label: "Hire Farmhand", done: steps.hire },
+    { key: "connect", num: 1, label: "Connect wallet", title: "Connect your browser wallet (your keys own the vault)", done: steps.connect },
+    { key: "plant", num: 2, label: "Create vault", title: "Plant your farm — deploys your personal smart-contract vault", done: steps.plant },
+    { key: "stock", num: 3, label: "Deposit funds", title: "Stock the barn — transfer tokens into your vault", done: steps.stock },
+    { key: "hire", num: 4, label: "Hire a Farmhand", title: "Set trading permissions with strict on-chain limits", done: steps.hire },
   ];
   const currentIndex = items.findIndex((i) => !i.done);
 
   return (
-    <ol className="quest-trail" aria-label="Farm journey">
+    <ol className="quest-trail" aria-label="Getting started steps">
       {items.map((item, idx) => {
         const isCurrent = idx === currentIndex;
         return (
           <li
             key={item.key}
+            title={item.title}
             className={`quest-step ${item.done ? "is-done" : ""} ${isCurrent ? "is-current" : ""}`}
             aria-current={isCurrent ? "step" : undefined}
           >
@@ -313,13 +327,13 @@ function EmptyMeadowStage({
     ? `Not deployed on ${config.name} yet`
     : !account
       ? "Start your frog farm."
-      : "Plant your first farm";
+      : "Create your first vault";
 
   const body = !hasFactory
-    ? `Frog Farm isn't live on ${config.name} yet. Switch to a live testnet below to plant a real vault and try on-chain permits.`
+    ? `Frog Farm isn't live on ${config.name} yet. Switch to a live testnet below to create a real vault and try on-chain permissions.`
     : !account
-      ? "Your wallet owns the vault on-chain. Stock the barn, then hire Farmhands—automated trading agents (some AI-driven, some rule-based, or your own)—within limits your vault enforces."
-      : `Planting creates your personal smart vault on ${config.name}. It starts empty—only your keys can withdraw tokens or sign a Farmhand’s permit.`;
+      ? "Your farm is your own vault (a smart contract only you control). Deposit funds, then hire Farmhands—automated trading agents (some AI-driven, some rule-based, or your own)—within limits your vault enforces."
+      : `Your farm is your own vault (a smart contract only you control). Creating your first vault on ${config.name} starts empty—deposit funds when ready, and only your keys can withdraw or grant permissions.`;
 
   return (
     <section className="meadow-clearing" aria-labelledby="farm-home-title">
@@ -368,7 +382,7 @@ function EmptyMeadowStage({
             </button>
           ) : (
             <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onPlant}>
-              <Icon name="sprout" /> Plant your first farm
+              <Icon name="sprout" /> Create your first vault
             </button>
           )}
         </div>
@@ -516,28 +530,28 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const primaryAction = !verified
     ? { href: vault, label: "Open vault" }
     : !hasFunds
-      ? { href: `${vault}#stock-barn`, label: "Stock the barn" }
+      ? { href: `${vault}#deposit-funds`, label: "Deposit funds" }
       : permitCount === 0n
         ? { href: vaultHref("/permissions", entry.vault), label: "Hire a Farmhand" }
-        : { href: vault, label: "Open the barn" };
+        : { href: vault, label: "Open vault" };
 
   return (
     <>
       <header className="meadow-inspector-head">
         <div className="meadow-inspector-title" aria-live="polite" aria-atomic="true">
-          <small>{config.name}</small>
+          <small>{config.name} · Your vault</small>
           <h2>{name}</h2>
         </div>
         <Status {...info} />
       </header>
       <div className="meadow-inspector-body">
         <div className="meadow-inspector-balance">
-          <small>In the barn</small>
+          <small>Vault balance (the barn)</small>
           <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
           {usd?.empty ? (
-            <small>Empty barn · Chainlink USD estimate</small>
+            <small>Empty vault · Deposit tokens to start trading</small>
           ) : (
-            usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>
+            usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate · Only you can withdraw"}</small>
           )}
         </div>
 
@@ -574,29 +588,29 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
               </Link>
               {primaryAction.href !== vault && (
                 <Link className="text-link" href={vault}>
-                  Open the barn
+                  Open vault
                 </Link>
               )}
               {permitCount > 1n && (
                 <Link className="text-link" href={`${vault}&tab=permissions`}>
-                  All permits
+                  All permissions
                 </Link>
               )}
             </div>
 
             {featured && (
-              <section key={entry.vault} className="farm-inspector-permits" aria-label="Work permits">
+              <section key={entry.vault} className="farm-inspector-permits" aria-label="Trading permissions">
                 <InspectorPermit grant={featured} state={state} config={config} />
                 {otherPermits.length > 0 && (
                   <details className="farm-other-permits">
-                    <summary>Other permits ({otherPermits.length})</summary>
+                    <summary>Other permissions ({otherPermits.length})</summary>
                     {otherPermits.map((grant) => (
                       <InspectorPermit key={grant.id.toString()} grant={grant} state={state} config={config} />
                     ))}
                   </details>
                 )}
                 {state.omittedGrants > 0n && (
-                  <p className="small muted">{state.omittedGrants.toString()} older permits can be looked up by ID from the barn.</p>
+                  <p className="small muted">{state.omittedGrants.toString()} older permissions can be looked up by ID from your vault.</p>
                 )}
               </section>
             )}
@@ -640,7 +654,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
       </div>
       <GrantPermit grant={grant} state={state} config={config} compact />
       <details className="farm-permit-menu">
-        <summary>Permit actions</summary>
+        <summary>Permission actions</summary>
         <div className="read-permit-actions">
           {!retired && (
             <>
@@ -648,12 +662,12 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
                 Change limits
               </Link>
               <Link className="btn btn-danger btn-small" href={permitHref(state.address, grant.id, "pause")}>
-                Fire
+                Revoke
               </Link>
             </>
           )}
           <Link className="text-link" href={permitHref(state.address, grant.id, "activity")}>
-            See ledger
+            See activity
           </Link>
         </div>
       </details>
@@ -730,11 +744,11 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
       )}
       <div className="ws-field-links">
         <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/vault", entry.vault)}>
-          Open barn
+          Open vault
         </Link>
         {verified && (
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", entry.vault)}>
-            {status === "unassigned" ? "Hire a Farmhand" : "New permit"}
+            {status === "unassigned" ? "Hire a Farmhand" : "Set permissions"}
           </Link>
         )}
       </div>
@@ -744,7 +758,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
 
 function tokenSummary(state: VaultState): string {
   const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
-  if (held.length === 0) return "Empty barn";
+  if (held.length === 0) return "Empty vault";
   return held
     .slice(0, 2)
     .map((token) => amountText(token.balance ?? 0n, token))
@@ -757,13 +771,13 @@ function RecentJournal({ vault }: { vault: Address }) {
   const latest: ActivityItem[] = activity.data?.items.slice(0, 2) ?? [];
 
   return (
-    <section className="meadow-journal-strip ws-journal" aria-label="Latest ledger entries">
+    <section className="meadow-journal-strip ws-journal" aria-label="Latest vault activity">
       <div className="meadow-journal-head">
         <strong>
-          <Icon name="journal" /> Latest from the Farm Ledger
+          <Icon name="journal" /> Latest activity <span className="meadow-bar-flavour">· farm ledger</span>
         </strong>
         <Link className="text-link" href={vaultHref("/activity", vault)}>
-          Open full ledger <Icon name="arrow" />
+          Open full activity <Icon name="arrow" />
         </Link>
       </div>
       {activity.error ? (

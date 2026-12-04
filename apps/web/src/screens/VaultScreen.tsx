@@ -64,9 +64,9 @@ export function VaultScreen() {
   return (
     <>
       <Link className="ws-back text-link" href="/farm">
-        ← Back to the meadow
+        ← Back to your farms
       </Link>
-      {!scope.vault && <h1>The Barn</h1>}
+      {!scope.vault && <h1>Your vault</h1>}
       <VaultGate scope={scope}>
         {(state) => (
           <VaultBody
@@ -168,9 +168,10 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
         <div className="barn-hero-rail">
           <div className="barn-hero-id">
             <span className="barn-kicker">
-              <Icon name="barn" /> THE BARN
+              <Icon name="barn" /> YOUR VAULT · THE BARN
             </span>
             <h1>{scope.name}</h1>
+            <p className="barn-hero-caption">Your vault holds the tokens your Farmhands may trade. Only you can withdraw.</p>
           </div>
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
@@ -183,11 +184,11 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="barn-hero-chest">
             <SpotArt asset={art.vaultBarnChest} className="barn-chest-art" />
             <div>
-              <small className="barn-balance-label">In your vault chest</small>
+              <small className="barn-balance-label">Vault balance</small>
               <strong className="barn-hero-value">{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
               <small className="muted">
                 {usd.empty
-                  ? "Empty barn · Chainlink USD estimate"
+                  ? "Empty vault · Chainlink USD estimate"
                   : usd.value !== undefined
                     ? usd.partial
                       ? "Partial Chainlink USD estimate"
@@ -205,17 +206,34 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
               <Icon name="lock" /> Owner keys only
             </span>
             <div className="actions">
-              <button type="button" className="game-btn game-btn-gold game-btn-sm" onClick={onStock}>
-                <Icon name="sprout" /> Stock the barn
+              <button
+                type="button"
+                className="game-btn game-btn-gold game-btn-sm"
+                title="Deposit tokens into your vault (stock the barn)"
+                onClick={onStock}
+              >
+                <Icon name="sprout" /> Deposit
               </button>
-              <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/withdraw", state.address)}>
-                <Icon name="crate" /> Harvest to wallet
+              <Link
+                className="game-btn game-btn-wood game-btn-sm"
+                title="Withdraw tokens back to your wallet (harvest)"
+                href={vaultHref("/withdraw", state.address)}
+              >
+                <Icon name="crate" /> Withdraw
               </Link>
-              <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", state.address)}>
-                <Icon name="permit" /> Hire / New permit
+              <Link
+                className="game-btn game-btn-wood game-btn-sm"
+                title="Hire a Farmhand or set new trading permissions"
+                href={vaultHref("/permissions", state.address)}
+              >
+                <Icon name="permit" /> Set permissions
               </Link>
-              <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", state.address)}>
-                <Icon name="gate" /> Fire / Revoke
+              <Link
+                className="btn btn-danger btn-small"
+                title="Permanently revoke Farmhand trading access"
+                href={vaultHref("/revoke", state.address)}
+              >
+                <Icon name="gate" /> Revoke access
               </Link>
             </div>
             <Link className="text-link small" href={`${vaultHref("/withdraw", state.address)}&ownerCall=1#owner-call`}>
@@ -226,15 +244,15 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
       </header>
 
       {status === "paused" && (
-        <Notice kind="warning">The swap tool for these active permits is switched off. Enable it in the Shed before trades can run.</Notice>
+        <Notice kind="warning">The swap adapter for these active permissions is switched off. Enable it under Swap adapters before trades can run.</Notice>
       )}
       {status === "revoked" && (
         <Notice kind="danger">
-          Farmhand access is revoked. Every later trade under those permits is blocked on-chain. Your tokens stay safe in the barn and only you can withdraw.
+          Farmhand permissions are revoked. Every later trade under them is blocked on-chain. Your tokens stay safe in your vault and only you can withdraw.
         </Notice>
       )}
       {status === "expired" && (
-        <Notice kind="warning">These permits have ended. Sign a fresh work permit if you want a Farmhand to trade again.</Notice>
+        <Notice kind="warning">These permissions have expired. Sign new permissions if you want a Farmhand to trade again.</Notice>
       )}
     </>
   );
@@ -258,26 +276,26 @@ function StockBarnCard({
   const quickPresets = token?.symbol.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
 
   return (
-    <section id="stock-barn" ref={sectionRef} className="barn-stock-card" aria-label="Stock the barn">
+    <section id="deposit-funds" ref={sectionRef} className="barn-stock-card" aria-label="Deposit funds">
       <div className="barn-stock-head">
         <div>
           <span className="barn-kicker">
-            <Icon name="sprout" /> STOCK THE BARN (DEPOSIT)
+            <Icon name="sprout" /> DEPOSIT FUNDS · STOCK THE BARN
           </span>
-          <h2>Put seed tokens into your vault</h2>
+          <h2>Deposit tokens into your vault</h2>
           <p className="muted small">
-            Deposits are a plain ERC-20 <code>transfer</code> straight to your own vault contract on <strong>{scope.config.name}</strong>. Only your owner wallet can withdraw.
+            Deposits are a plain ERC-20 <code>transfer</code> straight into your own vault contract on <strong>{scope.config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
           </p>
         </div>
         <div className="barn-deposit-address">
-          <small>Your barn vault address</small>
+          <small>Your vault address</small>
           <AddressText config={scope.config} address={state.address} />
         </div>
       </div>
 
       {token && (
         <div className="barn-stock-form">
-          <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose token to stock">
+          <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose token to deposit">
             {depositable.map((t) => {
               const active = t.address === token.address;
               return (
@@ -293,7 +311,7 @@ function StockBarnCard({
                   }}
                 >
                   <TokenChip symbol={t.symbol} size="sm" />
-                  <small>In barn: {t.balance !== undefined ? amountText(t.balance, t) : "?"}</small>
+                  <small>In vault: {t.balance !== undefined ? amountText(t.balance, t) : "?"}</small>
                 </button>
               );
             })}
@@ -326,8 +344,8 @@ function StockBarnCard({
           <div className="barn-stock-preview">
             <p>
               {validAmount
-                ? <>Transfer <strong>{amountText(raw!, token)}</strong> from your wallet into barn <strong>{scope.name}</strong>.</>
-                : <>Pick a seed packet and enter an amount to preview the exact ERC-20 transfer to <strong>{scope.name}</strong>.</>}
+                ? <>Transfer <strong>{amountText(raw!, token)}</strong> from your wallet into vault <strong>{scope.name}</strong>.</>
+                : <>Pick a token and enter an amount to preview the exact ERC-20 transfer to vault <strong>{scope.name}</strong>.</>}
             </p>
             <details className="game-fine-print">
               <summary>
@@ -338,7 +356,7 @@ function StockBarnCard({
                   rows={[
                     ["Call", "transfer(address to, uint256 value)"],
                     ["Token contract", <AddressText key="tok" config={scope.config} address={token.address} />],
-                    ["To (your barn)", <AddressText key="to" config={scope.config} address={state.address} />],
+                    ["To (your vault)", <AddressText key="to" config={scope.config} address={state.address} />],
                     ["Amount", validAmount ? `${raw!.toString()} raw = ${amountText(raw!, token)}` : "Enter an amount above"],
                     ["Custody", "Vault contract owned solely by your wallet; no approvals needed"],
                   ]}
@@ -346,7 +364,7 @@ function StockBarnCard({
               </div>
             </details>
             <p className="small muted">
-              One-click deposit signing &amp; simulation plugs into this desk next—until then, send {token.symbol} on {scope.config.name} directly to your barn address above from your wallet.
+              One-click deposit signing &amp; simulation plugs into this form next—until then, send {token.symbol} on {scope.config.name} directly to your vault address above from your wallet.
             </p>
           </div>
         </div>
@@ -378,14 +396,14 @@ function Balances({
       <section className="vault-ledger" role="region" aria-label="Balances">
         <header className="vault-ledger-rail">
           <h2>
-            <Icon name="crate" /> Seed packets in the barn
+            <Icon name="crate" /> Tokens in your vault
           </h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
         </header>
         <table className="vault-balance-table">
           <thead>
             <tr>
-              <th scope="col">Seed packet (Asset)</th>
+              <th scope="col">Token</th>
               <th scope="col">Balance</th>
               <th scope="col">USD estimate</th>
             </tr>
@@ -413,7 +431,7 @@ function Balances({
         <div className="card-head">
           <div>
             <span className="eyebrow">PRICE GUARD RULES</span>
-            <h2>Allowed seed tokens</h2>
+            <h2>Allowed tokens</h2>
           </div>
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
             Adjust rules
@@ -461,8 +479,8 @@ function Balances({
       <section className="card ws-vault-details">
         <div className="card-head">
           <div>
-            <span className="eyebrow">LAND DEED</span>
-            <h2>Vault record &amp; swap tools</h2>
+            <span className="eyebrow">VAULT RECORD · LAND DEED</span>
+            <h2>Vault details &amp; swap adapters</h2>
           </div>
           <span className="ws-record-seal">
             <Icon name="shield" />
@@ -574,18 +592,18 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
               <button
                 type="button"
                 className="btn btn-danger btn-small"
-                title="Permanently revoke this permit on-chain"
+                title="Permanently revoke this permission on-chain (send Farmhand home)"
                 onClick={(event) => {
                   pauseTrigger.current = event.currentTarget;
                   revoke.open([g]);
                 }}
               >
-                Fire
+                Revoke
               </button>
             </>
           )}
           <Link className="text-link" href={permitHref(state.address, g.id, "activity")}>
-            See ledger
+            See activity
           </Link>
         </div>
       }
@@ -596,15 +614,15 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
     <>
       <div className="ws-grants-intro">
         <div>
-          <h2>Signed work permits</h2>
-          <p className="muted">Active permits show exact on-chain spend and energy remaining. Change limits or fire a Farmhand for good anytime.</p>
+          <h2>Trading permissions</h2>
+          <p className="muted">Active permissions show exact on-chain spend and trade limits remaining. Change limits or revoke a Farmhand permanently anytime.</p>
         </div>
         <div className="actions">
           <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
-            <Icon name="permit" /> New permit
+            <Icon name="permit" /> New permission
           </Link>
           <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", scope.vault)}>
-            <Icon name="gate" /> Fire / Revoke
+            <Icon name="gate" /> Revoke access
           </Link>
         </div>
       </div>

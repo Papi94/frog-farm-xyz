@@ -21,7 +21,11 @@ export function SettingsScreen() {
   const [motion, setMotion] = useLocalStorage("frogfarm:pref:motion");
   return (
     <>
-      <PageHeading eyebrow="The Tool Shed · Settings" title="Farm settings & worlds" description="Display preferences for this browser and live contract records across all supported networks." />
+      <PageHeading
+        eyebrow="Settings & tools · Tool Shed"
+        title="Settings & networks"
+        description="Display preferences for this browser and live contract records across all supported networks."
+      />
       <div className="grid-2">
         <section className="vault-ledger ledger-form">
           <header className="vault-ledger-rail"><h2><Icon name="settings" /> Display preferences</h2></header>
@@ -45,7 +49,7 @@ export function SettingsScreen() {
               ]}
             />
             <Link className="game-btn game-btn-wood game-btn-sm" href="/connect">
-              Open wallet gate
+              Wallet &amp; network settings
             </Link>
           </div>
         </section>

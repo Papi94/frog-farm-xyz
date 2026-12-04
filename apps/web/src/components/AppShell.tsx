@@ -79,11 +79,46 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   const dockItems = [
-    { href: "/", label: "Farm", icon: "field", active: pathname === "/" || pathname === "/farm", always: true },
-    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault" || pathname === "/withdraw", always: false },
-    { href: "/farmhands", label: "Crew", icon: "farmer", active: pathname === "/farmhands" || pathname === "/configure", always: true },
-    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions" || pathname === "/revoke", always: false },
-    { href: vaultHref("/activity", activeVault), label: "Ledger", icon: "journal", active: pathname === "/activity", always: false },
+    {
+      href: "/",
+      label: "Farms",
+      title: "Your farms — each farm is your own smart-contract vault",
+      icon: "field",
+      active: pathname === "/" || pathname === "/farm",
+      always: true,
+    },
+    {
+      href: vaultHref("/vault", activeVault),
+      label: "Vault",
+      title: "Your vault (the barn): the tokens your Farmhands may trade. Only you can withdraw.",
+      icon: "barn",
+      active: pathname === "/vault" || pathname === "/withdraw",
+      always: false,
+    },
+    {
+      href: "/farmhands",
+      label: "Farmhands",
+      title: "Farmhands (the crew): automated trading agents that trade within your vault’s limits",
+      icon: "farmer",
+      active: pathname === "/farmhands" || pathname === "/configure",
+      always: true,
+    },
+    {
+      href: vaultHref("/permissions", activeVault),
+      label: "Permissions",
+      title: "Permissions (work permits): set per-trade caps, budgets, rate limits, and expiry",
+      icon: "permit",
+      active: pathname === "/permissions" || pathname === "/revoke",
+      always: false,
+    },
+    {
+      href: vaultHref("/activity", activeVault),
+      label: "Activity",
+      title: "Activity (farm ledger): verified on-chain trades, deposits, withdrawals, and permissions",
+      icon: "journal",
+      active: pathname === "/activity",
+      always: false,
+    },
   ].filter((item) => Boolean(config.factory) || item.always);
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(pathname);
@@ -127,7 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   ? `${config.name} · Not deployed yet`
                   : !farmsReady
                     ? `Checking ${config.name}…`
-                    : `${list.length} ${list.length === 1 ? "farm" : "farms"} · ${config.name}`}
+                    : `${list.length} ${list.length === 1 ? "vault" : "vaults"} · ${config.name}`}
             </span>
           </button>
         </div>
@@ -202,13 +237,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Bottom carved-timber Farm Dock */}
-      <nav className="game-dock-wrap" aria-label="Farm navigation">
+      <nav className="game-dock-wrap" aria-label="Primary navigation">
         <div className="game-dock">
           {dockItems.map((item) => (
             <Link
               key={item.label}
               href={item.href}
               onClick={closeShed}
+              title={item.title}
               className={`game-dock-item ${item.active ? "is-active" : ""}`}
               aria-current={item.active ? "page" : undefined}
             >
@@ -225,45 +261,49 @@ export function AppShell({ children }: { children: ReactNode }) {
               className={`game-dock-item ${shedOpen || shedActive ? "is-active" : ""}`}
               aria-expanded={shedOpen}
               aria-haspopup="menu"
+              aria-label="Settings and tools"
+              title="Settings & tools (the Tool Shed): create vault, withdraw, revoke, swap adapters, and networks"
               onClick={() => setShedOpen((v) => !v)}
             >
               <span className="game-dock-icon" aria-hidden="true">
                 <Icon name="tools" />
               </span>
-              <span className="game-dock-label">Shed</span>
+              <span className="game-dock-label">Settings</span>
             </button>
 
             {shedOpen && (
-              <div className="game-shed-menu" role="menu" aria-label="Tool shed">
-                <p className="game-shed-heading">The Tool Shed</p>
+              <div className="game-shed-menu" role="menu" aria-label="Settings and tools">
+                <p className="game-shed-heading">
+                  Settings &amp; tools <span className="game-shed-sub">Tool Shed</span>
+                </p>
                 {config.factory && (
                   <>
                     <Link role="menuitem" href="/deploy" onClick={closeShed} className="game-shed-link">
                       <Icon name="sprout" />
                       <span>
-                        <strong>Plant a farm</strong>
-                        <small>Deploy or adopt a vault</small>
+                        <strong>Create vault</strong>
+                        <small>Plant a new farm or add an existing vault</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="crate" />
                       <span>
-                        <strong>Harvest &amp; withdraw</strong>
-                        <small>Bring tokens back to your wallet</small>
+                        <strong>Withdraw funds</strong>
+                        <small>Move tokens from your vault to your wallet</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="gate" />
                       <span>
-                        <strong>Stop-work gate</strong>
-                        <small>Revoke permits or look up by ID</small>
+                        <strong>Revoke permissions</strong>
+                        <small>Stop a Farmhand permanently on-chain</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="tools" />
                       <span>
-                        <strong>Swap tools</strong>
-                        <small>Uniswap &amp; testnet adapters</small>
+                        <strong>Swap adapters</strong>
+                        <small>DEX routers &amp; route safety rules</small>
                       </span>
                     </Link>
                   </>
@@ -279,15 +319,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   <Icon name="shield" />
                   <span>
-                    <strong>Fence &amp; price guard</strong>
-                    <small>How your vault enforces limits</small>
+                    <strong>Safety rules &amp; Price Guard</strong>
+                    <small>How your vault enforces on-chain limits</small>
                   </span>
                 </button>
                 <Link role="menuitem" href="/settings" onClick={closeShed} className="game-shed-link">
                   <Icon name="settings" />
                   <span>
-                    <strong>Settings</strong>
-                    <small>Display, motion &amp; network status</small>
+                    <strong>Settings &amp; networks</strong>
+                    <small>Display preferences &amp; chain deployments</small>
                   </span>
                 </Link>
               </div>
@@ -413,10 +453,10 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
   const results = findScreens(query);
   return (
     <Modal
-      title="Farm compass"
+      title="Jump to a screen"
       onClose={onClose}
       initialFocus={input}
-      footer={<span className="small muted">Use Tab to move through places. Escape closes the compass.</span>}
+      footer={<span className="small muted">Use Tab to move through screens. Escape closes this menu.</span>}
     >
       <div className="pf-command-search">
         <Icon name="search" />
@@ -427,7 +467,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
           ref={input}
           type="search"
           id="ff-command-input"
-          placeholder="Jump to barn, Farmhands, permits, ledger…"
+          placeholder="Search vault, deposit, withdraw, Farmhands, permissions, activity…"
           autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -440,7 +480,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
         />
       </div>
       <nav className="pf-command-results" aria-label="Matching screens">
-        {results.length === 0 && <p className="pf-command-empty">No matching places. Try “permissions”, “Farmhands”, or “withdraw”.</p>}
+        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “vault”, “permissions”, “Farmhands”, or “withdraw”.</p>}
         {results.map((s) => (
           <Link key={s.path} className="pf-command-result" href={s.path} onClick={onClose}>
             <Icon name={s.icon} />
