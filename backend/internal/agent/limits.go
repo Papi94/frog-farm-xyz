@@ -1,0 +1,242 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
+)
+
+// Blocker codes, in the order they are listed.
+const (
+	BlockGrantRevoked     = "grant-revoked"
+	BlockGrantExpired     = "grant-expired"
+	BlockAdapterDisabled  = "adapter-disabled"
+	BlockAdapterNotPinned = "adapter-not-pinned"
+	BlockTokenNotPinned   = "token-not-pinned"
+	BlockOracleUnchecked  = "oracle-unchecked"
+	BlockBudgetUsed       = "budget-used"
+	BlockWindowFull       = "window-full"
+	BlockNoVaultBalance   = "no-vault-balance"
+	BlockAboveCap         = "amount-above-cap"
+	BlockAboveBudget      = "amount-above-budget"
+	BlockAboveBalance     = "amount-above-balance"
+	BlockRouteNotPinned   = "route-not-pinned"
+	BlockRouteNotAllowed  = "route-not-allowed"
+	BlockPriceUnavailable = "price-unavailable"
+	BlockQuoteUnavailable = "quote-unavailable"
+	BlockBelowFloor       = "quote-below-floor"
+	BlockInventoryShort   = "adapter-inventory-short"
+)
+
+// Operator kinds.
+const (
+	OperatorSelf  = "self"
+	OperatorHouse = "house"
+	OperatorOther = "other"
+)
+
+// TokenRef names a token by its pinned symbol. Symbol and Decimals are null for a token the manifest does not pin.
+type TokenRef struct {
+	Token    string  `json:"token"`
+	Symbol   *string `json:"symbol"`
+	Decimals *uint8  `json:"decimals"`
+}
+
+// GrantLimits is the grant_limits result. Raw amounts are tokenIn base units as decimal strings; times are unix
+// seconds as decimal strings.
+type GrantLimits struct {
+	GrantID                string   `json:"grantId"`
+	Block                  uint64   `json:"block"`
+	BlockTime              string   `json:"blockTime"`
+	Operator               string   `json:"operator"`
+	OperatorKind           string   `json:"operatorKind"`
+	Adapter                string   `json:"adapter"`
+	AdapterEnabled         bool     `json:"adapterEnabled"`
+	AdapterPinned          bool     `json:"adapterPinned"`
+	AdapterTier            *int     `json:"adapterTier"`
+	TokenIn                TokenRef `json:"tokenIn"`
+	TokenOut               TokenRef `json:"tokenOut"`
+	OracleChecked          bool     `json:"oracleChecked"`
+	MaxAmountPerTradeRaw   string   `json:"maxAmountPerTradeRaw"`
+	TotalBudgetRaw         string   `json:"totalBudgetRaw"`
+	SpentRaw               string   `json:"spentRaw"`
+	RemainingBudgetRaw     string   `json:"remainingBudgetRaw"`
+	VaultTokenInBalanceRaw string   `json:"vaultTokenInBalanceRaw"`
+	MaxExecutableNowRaw    string   `json:"maxExecutableNowRaw"`
+	Expiry                 string   `json:"expiry"`
+	SecondsUntilExpiry     string   `json:"secondsUntilExpiry"`
+	Revoked                bool     `json:"revoked"`
+	Expired                bool     `json:"expired"`
+	MaxExecutionsPerWindow uint32   `json:"maxExecutionsPerWindow"`
+	WindowSeconds          uint32   `json:"windowSeconds"`
+	ExecutionsRemaining    string   `json:"executionsRemaining"`
+	WindowResetsAt         string   `json:"windowResetsAt"`
+	// RouteHashes come from the indexer (the vault has no getter for them); null when the indexer cannot be read.
+	RouteHashes []string `json:"routeHashes"`
+	Live        bool     `json:"live"`
+	Blockers    []string `json:"blockers"`
+}
+
+// limitsState is grant_limits plus the values quote and simulate reuse.
+type limitsState struct {
+	out     GrantLimits
+	id      *big.Int
+	grant   vault.Grant
+	head    *types.Header
+	balance *big.Int
+	adapter *Adapter
+}
+
+type grantArgs struct {
+	Vault   string `json:"vault"`
+	GrantID string `json:"grantId"`
+}
+
+func (a *Agent) grantLimits(ctx context.Context, args json.RawMessage) (any, *ToolError) {
+	var in grantArgs
+	if terr := decodeArgs(args, &in); terr != nil {
+		return nil, terr
+	}
+	id, terr := grantID(in.GrantID)
+	if terr != nil {
+		return nil, terr
+	}
+	st, terr := a.readLimits(ctx, id)
+	if terr != nil {
+		return nil, terr
+	}
+	return st.out, nil
+}
+
+func grantID(s string) (*big.Int, *ToolError) {
+	n := parseUint(s)
+	if n == nil || n.Sign() == 0 || n.BitLen() > 256 {
+		return nil, &ToolError{Code: CodeInvalidArguments, Field: "/grantId"}
+	}
+	return n, nil
+}
+
+func (a *Agent) operatorKind(op common.Address) string {
+	switch {
+	case a.o.Keys.Operator() != nil && *a.o.Keys.Operator() == op:
+		return OperatorSelf
+	case a.o.Chain.IsHouseOperator(op):
+		return OperatorHouse
+	}
+	return OperatorOther
+}
+
+func (a *Agent) tokenRef(addr common.Address) TokenRef {
+	r := TokenRef{Token: hexAddr(addr)}
+	if t, ok := a.o.Chain.Token(addr); ok {
+		sym, d := t.Symbol, t.Decimals
+		r.Symbol, r.Decimals = &sym, &d
+	}
+	return r
+}
+
+func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *ToolError) {
+	head, terr := a.head(ctx)
+	if terr != nil {
+		return nil, terr
+	}
+	vc := a.vault()
+	g, err := vc.GetGrant(ctx, id)
+	if err != nil {
+		return nil, fail(CodeRPCUnavailable)
+	}
+	if !g.Exists() {
+		return nil, &ToolError{Code: CodeUnknownGrant, Field: "/grantId"}
+	}
+	rl, err := vc.ExecutionsRemaining(ctx, id)
+	if err != nil {
+		return nil, fail(CodeRPCUnavailable)
+	}
+	enabled, err := vc.IsAdapterEnabled(ctx, g.Adapter)
+	if err != nil {
+		return nil, fail(CodeRPCUnavailable)
+	}
+	balance, err := a.balanceOf(ctx, g.TokenIn, a.o.Vault)
+	if err != nil {
+		return nil, fail(CodeRPCUnavailable)
+	}
+	oracleChecked := true
+	for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
+		cfg, err := vc.GetToken(ctx, t)
+		if err != nil {
+			return nil, fail(CodeRPCUnavailable)
+		}
+		if !cfg.Allowed || cfg.OracleCheckDisabled {
+			oracleChecked = false
+		}
+	}
+	now := head.Time
+	st := &limitsState{id: id, grant: g, head: head, balance: balance}
+	o := GrantLimits{
+		GrantID:                id.String(),
+		Block:                  head.Number.Uint64(),
+		BlockTime:              u64(now),
+		Operator:               hexAddr(g.Operator),
+		OperatorKind:           a.operatorKind(g.Operator),
+		Adapter:                hexAddr(g.Adapter),
+		AdapterEnabled:         enabled,
+		TokenIn:                a.tokenRef(g.TokenIn),
+		TokenOut:               a.tokenRef(g.TokenOut),
+		OracleChecked:          oracleChecked,
+		MaxAmountPerTradeRaw:   dec(g.MaxAmountPerTrade),
+		TotalBudgetRaw:         dec(g.TotalBudget),
+		SpentRaw:               dec(g.Spent),
+		RemainingBudgetRaw:     dec(g.Remaining()),
+		VaultTokenInBalanceRaw: dec(balance),
+		Expiry:                 u64(g.Expiry),
+		SecondsUntilExpiry:     "0",
+		Revoked:                g.Revoked,
+		Expired:                now > g.Expiry,
+		MaxExecutionsPerWindow: g.MaxExecutionsPerWindow,
+		WindowSeconds:          g.WindowSeconds,
+		ExecutionsRemaining:    u64(rl.Remaining),
+		WindowResetsAt:         big.NewInt(rl.WindowResetsAt).String(),
+		Blockers:               []string{},
+	}
+	if g.Expiry > now {
+		o.SecondsUntilExpiry = u64(g.Expiry - now)
+	}
+	if ad, ok := a.o.Chain.Adapter(g.Adapter); ok {
+		tier := ad.Tier
+		o.AdapterPinned, o.AdapterTier, st.adapter = true, &tier, &ad
+	}
+	var view struct {
+		RouteHashes []string `json:"routeHashes"`
+	}
+	if err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault)+"/grants/"+id.String(), &view); err == nil && view.RouteHashes != nil {
+		o.RouteHashes = view.RouteHashes
+	}
+	add := func(cond bool, code string) {
+		if cond {
+			o.Blockers = append(o.Blockers, code)
+		}
+	}
+	_, inPinned := a.o.Chain.Token(g.TokenIn)
+	_, outPinned := a.o.Chain.Token(g.TokenOut)
+	add(g.Revoked, BlockGrantRevoked)
+	add(o.Expired, BlockGrantExpired)
+	add(!enabled, BlockAdapterDisabled)
+	add(!o.AdapterPinned, BlockAdapterNotPinned)
+	add(!inPinned || !outPinned, BlockTokenNotPinned)
+	add(!oracleChecked, BlockOracleUnchecked)
+	add(g.Remaining().Sign() == 0, BlockBudgetUsed)
+	add(rl.Remaining == 0, BlockWindowFull)
+	add(balance.Sign() == 0, BlockNoVaultBalance)
+	o.Live = !g.Revoked && !o.Expired && enabled
+	o.MaxExecutableNowRaw = "0"
+	if len(o.Blockers) == 0 {
+		o.MaxExecutableNowRaw = minBig(g.MaxAmountPerTrade, g.Remaining(), balance).String()
+	}
+	st.out = o
+	return st, nil
+}
