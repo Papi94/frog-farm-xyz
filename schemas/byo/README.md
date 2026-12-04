@@ -1,18 +1,19 @@
 # Bring your own agent
 
-These files cover pairing an outside agent with a vault and the agent's permission requests (PLAN 2.7, D10, D2). The owner never signs any of them. The agent's operator and reporter keys sign pairings, and the operator or an authorized reporter signs proposals. The owner's only signature is the on-chain transaction the browser rebuilds from typed fields. Tonight, proposals travel as fragment deep links (`/agents/pair/#…`, `/inbox/#…`). The indexer-backed `POST /v1/byo/proposals` comes in wave 3 and takes the same `proposal-request.v1` body.
+These files cover pairing an outside agent with a vault and the agent's permission requests (PLAN 2.7, D10, D2). The owner never signs any of them. The agent's operator and reporter keys sign pairings, and the operator or an authorized reporter signs proposals. The owner's only signature is the on-chain transaction the browser rebuilds from typed fields. Tonight, proposals travel as fragment deep links (`/agents/pair/#…`, `/inbox/#…`). The indexer-backed `POST /v1/byo/proposals` (D4) takes the same `proposal-request.v1` body and answers with `proposal-response.v1`; the owner's inbox reads them back from `GET /v1/vaults/{v}/proposals` ([../indexer/proposals.v1.schema.json](../indexer/proposals.v1.schema.json)).
 
 | File | Contents | Status |
 | --- | --- | --- |
 | [eip712-byo.json](eip712-byo.json) | Domains "Frog Farm Agent Pairing" and "Frog Farm Proposal", the `AgentPairing` and `AgentProposal` types, type strings, field rules, kinds, and the fingerprint rule. | Frozen in S0 |
-| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0 |
-| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Frozen in S0 |
+| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0. D3 added `minItems: 1` to `routeHashes`. |
+| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Frozen in S0. D3 added `minItems: 1` to `routeHashes`. |
 | [proposal.permit.revoke.v1.schema.json](proposal.permit.revoke.v1.schema.json) | `grantIds` to revoke. | Frozen in S0 |
 | [pairing-bundle.v1.schema.json](pairing-bundle.v1.schema.json) | The JSON a pairing link carries. | D3 |
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
+| [tighten-vectors.json](tighten-vectors.json) | The "Tighten and sign" rule as vectors: which built grants match a proposed one. `byo.Tightens` (the indexer's executed matching) and the browser's `tighten` both run them. | D4 |
+| [proposal-response.v1.schema.json](proposal-response.v1.schema.json) | The answer of `POST /v1/byo/proposals`: a status and a code, never an echo of the request. | D4 |
 | [wordlist.json](wordlist.json) | The 256 fingerprint words. Never reorder or edit them. | D3 |
 | [vectors.json](vectors.json) | Shared vectors: EIP-712 hashes and signatures, bundles, links, rejection codes, fingerprints, `stateHash`. | D3 |
-| [tighten-vectors.json](tighten-vectors.json) | Shared permit-tightening cases for the web and Go indexer. | Copied byte for byte from PR #67 at `4e3f3cc9474581693a9368e9f4f1664066331800`. Update this fixture in both branches until D4 merges. |
 | [gen/main.go](gen/main.go) | Writes `vectors.json` with go-ethereum's `apitypes` and ABI packer, independently of `backend/internal/byo`. | D3 |
 | [cast-check.sh](cast-check.sh) | Cross-checks `vectors.json` with Foundry's `cast`. | D3 |
 
@@ -29,8 +30,8 @@ schemas/byo/cast-check.sh                                    # cast: hashes, sig
 The agent proposes every value of `grant`, including `adapter`, `tokenIn`, `tokenOut`, and `routeHashes`, so none of it is trusted. Before it builds any transaction from a `permit.grant`, a `permit.change`, or a pairing's embedded initial grant, the browser must check all of the following against the **pinned manifest** for the connected chain. It must refuse to build if any check fails: the request is classified Blocked, no builder is returned, and no signing button is shown.
 
 1. `tokenIn` and `tokenOut` are both manifest tokens for the chain. One is the manifest stable and the other a manifest asset; they differ, each has a manifest price feed, and the vault's oracle check is on for each (`oracleCheckDisabled == false`).
-2. `adapter` is a Frog Farm reviewed adapter listed in the manifest for the chain. Tonight that is Tier 0 only. When the vault does not have it enabled, the browser adds `setAdapter(adapter, true)` from the manifest entry, never from the proposal.
-3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list is non-empty, which the schema enforces with `minItems: 1`, and has no extra hashes.
+2. `adapter` is a Frog Farm reviewed adapter listed in the manifest for the chain. Tonight that is Tier 0 only. For a new grant or a pairing's initial grant, the browser can enable that adapter from the manifest entry. A `permit.change` requires the adapter to be enabled already.
+3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list must be non-empty and have no extra hashes.
 4. Any `setTokens` the browser adds uses the manifest's token configuration (feed, spread, oracle check on), never values from the proposal.
 
 The screen shows the manifest names for the tokens and the adapter next to their addresses. A mismatch is shown as "Frog Farm will not build this." and is never silently corrected.
