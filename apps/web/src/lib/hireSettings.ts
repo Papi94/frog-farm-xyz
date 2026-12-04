@@ -686,6 +686,7 @@ export function validateHireSettings(
     const validBuyLimit = (amount: string) => hosted ? WHOLE_AMOUNT_RE.test(amount) : isValidCanonicalAmount(amount) && parseAmount(amount, 6) !== undefined;
     const buyCapValid = buyCapNorm !== undefined && validBuyLimit(buyCapNorm);
     const buyBudgetValid = validBuyLimit(buyBudgetNorm);
+    const trenchBudget = isTrenchDigger && buyBudgetValid ? BigInt(buyBudgetNorm) : undefined;
 
     if (!isTrenchDigger && !buyCapValid) {
       issues.push({
@@ -722,7 +723,7 @@ export function validateHireSettings(
           }),
         },
       });
-    } else if (derivedBuyCap !== undefined && BigInt(buyBudgetNorm) < derivedBuyCap) {
+    } else if (derivedBuyCap !== undefined && trenchBudget !== undefined && trenchBudget < derivedBuyCap) {
       issues.push({
         id: `td-budget-below-buy-cap-${key}`,
         field: "buyBudget",

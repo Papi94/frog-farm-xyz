@@ -138,6 +138,14 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(validateHireSettings(badPrecision, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buySize")).toBe(true);
   });
 
+  it.each(["1.5", "abc", "", "0"])("reports an invalid Trench Digger budget %j without comparing it to the cap", (buyBudget) => {
+    const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: STABLE, initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 1) });
+    draft.basket[0].buyBudget = buyBudget;
+    const issues = validateHireSettings(draft, { chainId: 296, stableDecimals: 6 });
+    expect(issues).toMatchObject([{ id: `row-buy-budget-${draft.basket[0].address.toLowerCase()}`,
+      field: "buyBudget", severity: "error", message: expect.stringContaining("positive total buy budget in whole USDC") }]);
+  });
+
   it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {
     const draft = createInitialHireDraft({
       farmhand: "blue-chip",
