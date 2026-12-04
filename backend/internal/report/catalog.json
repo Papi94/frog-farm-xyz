@@ -711,6 +711,99 @@
         }
       ]
     },
+    "plan-exit-take-profit": {
+      "group": "plan",
+      "template": "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then stops buying {asset}.",
+      "fields": [
+        {
+          "key": "sellSharePct",
+          "kind": "count"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "upPct",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-exit-take-profit-repeat": {
+      "group": "plan",
+      "template": "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then keeps buying dips with the budget left.",
+      "fields": [
+        {
+          "key": "sellSharePct",
+          "kind": "count"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "upPct",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-exit-on-park-cash": {
+      "group": "plan",
+      "template": "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "stable",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-exit-on-park-hold": {
+      "group": "plan",
+      "template": "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-exit-on-date": {
+      "group": "plan",
+      "template": "The plan ends on {endsAt}. Your tokens stay in your vault until you withdraw.",
+      "fields": [
+        {
+          "key": "endsAt",
+          "kind": "time"
+        }
+      ]
+    },
+    "plan-exit-until-stopped": {
+      "group": "plan",
+      "template": "The plan runs until you stop it. Your tokens stay in your vault until you withdraw.",
+      "fields": []
+    },
+    "plan-parked": {
+      "group": "plan",
+      "template": "{farmhand} is parked. It makes no trades until you review it and let it trade again.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        }
+      ]
+    },
     "settings-missing": {
       "group": "plan",
       "template": "This plan's settings aren't on-chain yet, so its Farmhand holds.",
