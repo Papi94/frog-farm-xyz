@@ -41,7 +41,7 @@ export function AdaptersScreen() {
           <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
             <strong>Price check heads-up on {config.name}</strong>
-            <p>This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe.</p>
+            <p>This test pool&apos;s price is far from the Chainlink price. The price check blocks buys on-chain.</p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>
         </aside>

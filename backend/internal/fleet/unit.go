@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
@@ -203,10 +205,20 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	if v := exe.MaxFeePerGas(); v > 0 {
 		maxFee = new(big.Int).SetUint64(v)
 	}
+	dir := UnitDir(cfg.StateDir, chain.ChainID, k.vault, k.farmhand, k.asset)
+	// Every transaction is recorded, synced, in the unit's send log before it is broadcast, so a crash before the
+	// tick's audit record can never hide a sent trade from the book (farmhand.MergeSends).
+	sends := &farmhand.SendLog{Path: filepath.Join(dir, "sends.jsonl")}
+	var beforeSend func(*types.Transaction, uint64) error
+	if !cfg.DryRun {
+		beforeSend = sends.Hook(farmhand.SendMeta{Strategy: spec.Name, ChainID: chain.ChainID, Vault: k.vault.Hex(),
+			SettingsHash: eng.Settings().Hash, Asset: assetTok.Symbol, Buy: buy, Sell: sell, Now: cfg.Now})
+	}
 	executor, err := exec.New(f.backend, exec.Options{
 		ChainID: new(big.Int).SetUint64(chain.ChainID), Vault: k.vault, From: cfg.Operator, Signer: cfg.Signer,
 		DryRun: cfg.DryRun, MaxGas: exe.MaxGas, MaxFeePerGas: maxFee, FeeMode: exe.FeeMode,
 		ReceiptTimeout: time.Duration(exe.ReceiptTimeoutSeconds) * time.Second, PollInterval: cfg.PollInterval, Now: cfg.Now,
+		BeforeSend: beforeSend,
 	})
 	if err != nil {
 		return nil, err
@@ -228,7 +240,6 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		return nil, err
 	}
 
-	dir := UnitDir(cfg.StateDir, chain.ChainID, k.vault, k.farmhand, k.asset)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -251,9 +262,28 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	if err != nil {
 		return nil, fmt.Errorf("read the strategy's book from the audit log: %w", err)
 	}
+	sent, err := farmhand.LoadSends(sends.Path)
+	if err != nil {
+		return nil, fmt.Errorf("read the send log: %w", err)
+	}
+	hist.Trades, hist.ResetAt = farmhand.MergeSends(hist.Trades, hist.ResetAt, sent, farmhand.BookFilter{
+		Strategy: spec.Name, ChainID: chain.ChainID, Vault: k.vault, Grants: grants,
+	}, eng.Settings().Hash)
 	log, err := audit.Open(auditPath, cfg.Redactor)
 	if err != nil {
 		return nil, err
+	}
+	// A strategy that sells on its cost basis reconciles its book of fills before every sale; its checkpoint lives in
+	// the unit's state directory, so a restart rescans the chain, if ever, only from the last agreed block.
+	var basis farmhand.BasisChecker
+	if spec.VerifyBasis && eng.Sells() && cfg.Fills != nil {
+		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
+			Logs: cfg.Logs, Receipts: f.backend, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
+	}
+	if rc, ok := basis.(*fills.Reconciler); ok {
+		if n, ok := cfg.Logs.(fills.Nonces); ok {
+			rc.Nonces = n
+		}
 	}
 	fh := &farmhand.Farmhand{
 		Params: prm,
@@ -276,7 +306,7 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		Now:             cfg.Now,
 		Trades:          trades,
 		SDK: &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: hist.Trades,
-			BookReadable: true, ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry},
+			BookReadable: true, ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry, Basis: basis},
 		ParamsHash: ver.Settings.Hash.Hex(),
 		SettingsTx: ver.Record.TxHash.Hex(),
 		BuyGate:    f.buyGate,
@@ -289,6 +319,12 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 
 // fromRecord fills a journal entry from the unit's audit record.
 func fromRecord(e JournalEntry, rec audit.Record) JournalEntry {
+	if t := rec.SDK; t != nil {
+		e.Journal, e.Reasons, e.Position, e.Basis = t.Outcome.Journal, t.Outcome.Reasons, t.Position, t.Basis
+		if len(e.Reasons) == 0 && t.Outcome.Hold != nil {
+			e.Reasons = []sdk.Reason{*t.Outcome.Hold}
+		}
+	}
 	switch {
 	case rec.Execution != nil && (rec.Execution.Submitted || rec.Execution.Signed):
 		e.Status, e.TxHash = StatusTraded, rec.Execution.TxHash

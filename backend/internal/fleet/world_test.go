@@ -116,6 +116,46 @@ type world struct {
 	dir     string
 	logs    *strings.Builder
 	sources map[string]map[string]sdk.Signal
+	// indexFills mines each execute in its own block, commits its Executed event to the indexer, and moves the
+	// vault's token balances, as the chain and the indexer would.
+	indexFills bool
+	// pendNext makes the next execute's receipt unavailable, as if it had not landed within the receipt timeout; land
+	// then makes it available on the chain, and indexStashed commits it to the indexer.
+	pendNext bool
+	stashed  *stash
+}
+
+type stash struct {
+	hash    common.Hash
+	receipt *types.Receipt
+	raw     store.RawLog
+	v       common.Address
+	in, out common.Address
+	amtIn   *big.Int
+	amtOut  *big.Int
+}
+
+// land puts the stashed receipt on the chain and moves the balances; the indexer does not see it yet.
+func (w *world) land() common.Hash {
+	st := w.stashed
+	w.c.Receipts[st.hash] = st.receipt
+	w.mu.Lock()
+	bal := w.balances[st.v]
+	for _, t := range []common.Address{st.in, st.out} {
+		if bal[t] == nil {
+			bal[t] = new(big.Int)
+		}
+	}
+	bal[st.in] = new(big.Int).Sub(bal[st.in], st.amtIn)
+	bal[st.out] = new(big.Int).Add(bal[st.out], st.amtOut)
+	w.mu.Unlock()
+	return st.hash
+}
+
+// indexStashed commits the stashed fill to the indexer.
+func (w *world) indexStashed() {
+	w.commit(nil, []store.RawLog{w.stashed.raw})
+	w.stashed = nil
 }
 
 func newWorld(t *testing.T) *world {
@@ -271,9 +311,50 @@ func (w *world) receipt(tx *types.Transaction) *types.Receipt {
 	out := new(big.Int).Div(new(big.Int).Mul(w.quote(v, id, in), big.NewInt(995)), big.NewInt(1000))
 	ev := vault.ABI.Events["Executed"]
 	data, _ := ev.Inputs.NonIndexed().Pack(g.TokenIn, g.TokenOut, in, out, args[2].(*big.Int), vault.RouteHash(args[3].([]byte)))
-	return &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(101), GasUsed: 239_765, Logs: []*types.Log{{
-		Address: v, Data: data, Topics: []common.Hash{ev.ID, common.BigToHash(id), common.BytesToHash(w.op.Bytes())},
+	topics := []common.Hash{ev.ID, common.BigToHash(id), common.BytesToHash(w.op.Bytes())}
+	block := big.NewInt(101)
+	if w.pendNext {
+		w.pendNext = false
+		w.txi++
+		b := w.block + 1
+		w.stashed = &stash{hash: tx.Hash(), v: v, in: g.TokenIn, out: g.TokenOut, amtIn: in, amtOut: out,
+			raw: store.RawLog{Address: v, Topics: topics, Data: data, Block: b, BlockHash: indexertest.BlockHash(b),
+				BlockTime: uint64(now.Unix()), TxHash: tx.Hash(), TxIndex: w.txi},
+			receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: new(big.Int).SetUint64(b), GasUsed: 239_765,
+				Logs: []*types.Log{{Address: v, Data: data, Topics: topics, TxHash: tx.Hash(), BlockNumber: b}}}}
+		return nil
+	}
+	if w.indexFills {
+		w.block++
+		w.txi++
+		block = new(big.Int).SetUint64(w.block)
+		w.commit(nil, []store.RawLog{{Address: v, Topics: topics, Data: data, Block: w.block, BlockHash: indexertest.BlockHash(w.block),
+			BlockTime: uint64(now.Unix()), TxHash: tx.Hash(), TxIndex: w.txi}})
+		w.mu.Lock()
+		bal := w.balances[v]
+		for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
+			if bal[t] == nil {
+				bal[t] = new(big.Int)
+			}
+		}
+		bal[g.TokenIn] = new(big.Int).Sub(bal[g.TokenIn], in)
+		bal[g.TokenOut] = new(big.Int).Add(bal[g.TokenOut], out)
+		g.Spent = new(big.Int).Add(g.Spent, in)
+		w.mu.Unlock()
+	}
+	return &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: block, GasUsed: 239_765, Logs: []*types.Log{{
+		Address: v, Data: data, Topics: topics, TxHash: tx.Hash(), BlockNumber: block.Uint64(),
 	}}}
+}
+
+// setPrice moves a token's Chainlink feed to priceE8. The round keeps the world's update time, an hour before now,
+// because the fake chain's block time stays at now and a round newer than the block is not usable.
+func (w *world) setPrice(token common.Address, priceE8 int64) {
+	info := w.tokens[token]
+	info.priceE8 = priceE8
+	w.tokens[token] = info
+	updated := big.NewInt(now.Add(-time.Hour).Unix())
+	w.c.Return(info.feed, market.Aggregator, "latestRoundData", big.NewInt(7), big.NewInt(priceE8), updated, updated, big.NewInt(7))
 }
 
 // grant is one grant a hire creates.
@@ -395,23 +476,37 @@ func (w *world) signalsAt(at time.Time, market string, priceE8 int64, dropPct in
 		s.Source = k
 		out[k] = s
 	}
+	w.mu.Lock()
 	w.sources[market] = out
+	w.mu.Unlock()
 }
 
 // sourceFactory serves the prepared signals for each market the engine needs; a market without them serves nothing,
 // so its required signals are stale.
 func (w *world) sourceFactory(eng *sdk.Engine, market string, _ common.Address) ([]sdk.AnySource, error) {
 	var out []sdk.AnySource
-	for _, s := range w.sources[market] {
-		out = append(out, staticSource{s})
+	for k := range w.sources[market] {
+		out = append(out, liveSource{w: w, market: market, key: k})
 	}
 	return out, nil
 }
 
-type staticSource struct{ s sdk.Signal }
+// liveSource serves the world's current signal for its key, so a test can move the market between ticks.
+type liveSource struct {
+	w           *world
+	market, key string
+}
 
-func (s staticSource) Name() string                                    { return s.s.Source }
-func (s staticSource) FetchSignal(context.Context) (sdk.Signal, error) { return s.s, nil }
+func (s liveSource) Name() string { return s.key }
+func (s liveSource) FetchSignal(context.Context) (sdk.Signal, error) {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	sig, ok := s.w.sources[s.market][s.key]
+	if !ok {
+		return sdk.Signal{}, errors.New("no signal")
+	}
+	return sig, nil
+}
 
 // fleetConfig is a live fleet on the world's operator key.
 func (w *world) fleetConfig() Config {

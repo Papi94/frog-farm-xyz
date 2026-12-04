@@ -50,12 +50,12 @@ Everything above the runner box is code a strategy author can read and test. The
 | `SignalSource[T]` | `Name()` and `Fetch(ctx) (Reading[T], error)`. `Erase` turns one into an `AnySource`; `Gather` fetches many with a timeout each; `SignalAs` and `FreshSignal` read them back typed. |
 | `Reading[T]` | `Source`, `At` (the time the data describes), `FetchedAt`, `MaxAge`, `Value`, and `Fresh(now)`. |
 | `Snapshot` | Time, chain and block, the stable, the focus asset and every asset in scope, balances, vault oracle prices and spreads (`FloorBps`), grants with caps, budgets, expiry, and rate window, signals, settings, and the book with `Last`, `CountSince`, and `PnL`. |
-| `SettingsCodec` | `Schema()` and `Decode(raw)`; `CodecFunc` adapts a typed decoder and `DecodeStrict` refuses unknown or repeated members, a byte order mark, and trailing data. |
-| `Spec`, `Register`, `Lookup`, `Names`, `Roster` | Compile-time registration with validation: names and versions, a template for every code, no parentheses or em dashes in templates. |
+| `SettingsCodec` | `Schema()` and `Decode(raw)`; `CodecFunc` adapts a typed decoder and `DecodeStrict` refuses unknown or repeated members, a byte order mark, and trailing data. A `VersionedCodec` also reads earlier schema versions (`Schemas()`, `SchemaOf(raw)`), so settings signed before a new version keep running; `CodecReads` checks one. |
+| `Spec`, `Register`, `Lookup`, `Names`, `Roster` | Compile-time registration with validation: names and versions, a template for every code, no parentheses or em dashes in templates. `Sells` with `SellsWhen` lets the settings decide whether the strategy may sell at all (Trench Digger sells only with its take-profit exit); `VerifyBasis` makes the runner reconcile the book's fills with on-chain `Executed` events before every sell and hold with `basis-unverified` when they differ. |
 | `Engine`, `Outcome`, `Order` | `NewEngine(spec, settings, opts)` and `Evaluate(ctx, Snapshot)`. |
 | `Reviewer`, `Review`, `DecisionModel` | The buy review: `Spec.Reviewer` builds one from the settings and the runner's decision model; `Engine.ReviewBuy` runs it after `Evaluate`. See [Buy review](#buy-review). |
 
-Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink rounds over any RPC, and `RegisterRole` for new source roles), `sdk/guards` (cooldown, daily limit, readable book), and `sdk/sdktest` (a snapshot builder and an `Evaluate` helper for tests).
+Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink rounds over any RPC, and `RegisterRole` for new source roles), `sdk/guards` (cooldown, daily limit, readable book; the pacing guards can check only orders of one side with `OrdersOnly`), and `sdk/sdktest` (a snapshot builder and an `Evaluate` helper for tests). `farmhand/costbasis` is the deterministic weighted-average cost basis of a Farmhand's own fills, shared with the indexer and the web app. A book `Trade` is `Filled` only when its amounts are a confirmed receipt's `Executed` event, and carries its `TxHash` and `Block`.
 
 ## Safety invariants
 
