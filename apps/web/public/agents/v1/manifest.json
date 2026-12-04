@@ -4,6 +4,7 @@
     "name": "frogfarm-agent",
     "sha256": {},
     "source": {
+      "archive": null,
       "build": "GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
       "commit": null,
       "goToolchain": "go1.27.4",
@@ -35,7 +36,11 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://frogfarm.xyz",
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
       "byoIngestUrl": "https://ingest-hedera.frogfarm.xyz",
       "chainId": 296,
       "executeGasLimit": 320000,
@@ -131,7 +136,11 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://frogfarm.xyz",
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
       "chainId": 84532,
       "executeGasLimit": 600000,
       "explorer": {
@@ -194,17 +203,19 @@
   "skill": {
     "basePath": "/agents/v1/0.1.0",
     "files": {
-      "AGENTS.md": "ee8dcaa77de3988ed50d9004ed0743aac04f9b5763175b4505880d6a7efa434d",
-      "SKILL.md": "d0d1f86bde30cbbf6264c960c3800939e598668081b16fdc5f78fb5466a69478",
+      "AGENTS.md": "907c0615e93bbb8bab739430f0f3ee3317cede0bb97b8415e2b866dbebdeb46b",
+      "SKILL.md": "8989730005e08c08b85931895d07e6ac59161e558d15c4dca0f02f49e7fe3b79",
       "assets/FrogVault.abi.json": "b26d8269ffe01a6b872a6acea0394cdb952863aecc73b9b39e965d7b37f01802",
       "assets/eip712-all.json": "275e98fb3fe8308250c9bc12519acb7c5ae965c2313070a95907d37eb1cc1548",
-      "references/chains.md": "65c64e65d2c8539a7500b3658dd8e9210783ea7c18cb1f357b61d50e2aab745a",
-      "references/install.md": "39629e01e84975528e9eb6f72b0ab374878ecc58ff94a4f349982ab86382b051",
+      "assets/manifest-compare.jq": "1b2057d436ad4ec6f1d1a71c2ac4ffd0802bcd1b7f603e7890e146e8cbe10ff8",
+      "assets/report-payloads.v2.schema.json": "d506f68bbdfeffaccb2d3990e31fb2cf326cf414e3f9be5e5b07b1487d5348af",
+      "references/chains.md": "60b25e8fdd4573100af201e1db0c71d47e0b8e54b7a735caecacd576b1435fe0",
+      "references/install.md": "d3987cb4dc66379ce470e5ab8af0f05a33c06c1ba74d64ddc74d894ba3d2ada2",
       "references/never-do.md": "9950ed6dd20cb0fb3af5d203da876c7b1e28be89827a609024452e880e3d5a67",
       "references/proposals.md": "a77e2fc5c76af9565560b034fa36529eba5e826a8571840b65d6a025461aa9d4",
-      "references/reporting.md": "332ce4a6690fde5fcaef9a2b9967cd0e270c05d705ed8190966ea03ec43e140d",
+      "references/reporting.md": "d0da419abb9c1124ea19221ce9953e27cf8f45ad1c7db97600fa71bcea62da19",
       "references/trading-rules.md": "750e0a96bf4fe174fb0a02a880afe29dbf9e9414ba26231d84d943df70efbb2a",
-      "references/wallet-safety.md": "bc322cfb58b55e48a7f1e3f0c29649feb6f781dd96c873f6fcb08569d7ef24d3"
+      "references/wallet-safety.md": "4fb15c65be55f0dee807e1f85640095f5d40115ece1521ff2653abbfba3be841"
     }
   },
   "testnetOnly": true

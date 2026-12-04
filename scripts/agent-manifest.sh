@@ -26,10 +26,13 @@
 #   scripts/agent-manifest.sh                          write an UNSIGNED manifest and SHA256SUMS
 #   scripts/agent-manifest.sh --commit <sha> --build   also pin frogfarm-agent at <sha> and the sha256 of a
 #                                                      reproducible build for each platform (needs git and Go)
-#   scripts/agent-manifest.sh --commit <sha> --build --sign
+#   scripts/agent-manifest.sh --commit <sha> --build --archive --sign
+#                                                      --archive also publishes git archive of backend/ at <sha>
+#                                                      under agents/v1/src/ as a fallback while the repo is private
 #   scripts/agent-manifest.sh --check                  fail if manifest.json or SHA256SUMS is out of date
 #
-# Options: --version <skill version> (0.1.0), --app-url, --read-api-url, --ingest-url, --mirror-url,
+# Options: --version <skill version> (0.1.0), --app-url (the origin links use; must be one of --app-urls),
+#          --app-urls '<origin> <origin>' (every origin the binary pins), --read-api-url, --ingest-url, --mirror-url,
 #          --house-operator <address> (repeatable; default: the operator of the 296 demo record).
 set -eu
 
@@ -37,9 +40,12 @@ root=$(git rev-parse --show-toplevel)
 version=0.1.0
 commit=
 build=0
+archive=0
 sign=0
 check=0
-app_url=https://frogfarm.xyz
+# Links use the preview origin until frogfarm.xyz resolves; both are pinned in frogfarm-agent's manifest.go.
+app_url=https://ui-game-preview.frogfarm.pages.dev
+app_urls='https://ui-game-preview.frogfarm.pages.dev https://frogfarm.xyz'
 read_api=https://indexer-hedera.frogfarm.xyz
 ingest=https://ingest-hedera.frogfarm.xyz
 mirror=https://testnet.mirrornode.hedera.com
@@ -60,8 +66,10 @@ while [ $# -gt 0 ]; do
 	--commit) commit=$2; shift 2 ;;
 	--build) build=1; shift ;;
 	--sign) sign=1; shift ;;
+	--archive) archive=1; shift ;;
 	--check) check=1; shift ;;
 	--app-url) app_url=$2; shift 2 ;;
+	--app-urls) app_urls=$2; shift 2 ;;
 	--read-api-url) read_api=$2; shift 2 ;;
 	--ingest-url) ingest=$2; shift 2 ;;
 	--mirror-url) mirror=$2; shift 2 ;;
@@ -72,6 +80,7 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || die "jq is required"
+case " $app_urls " in *" $app_url "*) ;; *) die "--app-url $app_url is not one of --app-urls" ;; esac
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256() { sha256sum "$@"; }
 else
@@ -103,7 +112,16 @@ jq --indent 2 '[.[] | select((.type == "function" and (.name as $n | ["execute",
   or .type == "error"
   or (.type == "event" and (.name as $n | ["Executed", "GrantCreated", "GrantRevoked", "GrantRateLimitSet"] | index($n))))]' \
 	"$root/backend/internal/vault/abi/FrogVault.abi.json" >"$tmp/assets/FrogVault.abi.json"
-for a in eip712-all.json FrogVault.abi.json; do
+jq -n --indent 2 --slurpfile h "$root/schemas/reports/payloads/hold.v2.schema.json" \
+	--slurpfile d "$root/schemas/reports/payloads/decision.v2.schema.json" \
+	--slurpfile e "$root/schemas/reports/payloads/execution-context.v2.schema.json" '{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:frog-farm:skill:report-payloads:v2",
+ title: "Frog Farm report payloads, version 2",
+ description: "The three report v2 payload schemas, unchanged from schemas/reports/payloads at the pinned commit. Validate a hold payload against $defs[\"hold.v2\"], a decision against $defs[\"decision.v2\"], and an execution context against $defs[\"execution-context.v2\"]. Each keeps its own $id.",
+ "$defs": {"hold.v2": $h[0], "decision.v2": $d[0], "execution-context.v2": $e[0]}
+}' >"$tmp/assets/report-payloads.v2.schema.json"
+for a in eip712-all.json FrogVault.abi.json report-payloads.v2.schema.json; do
 	if ! cmp -s "$tmp/assets/$a" "$skill/assets/$a"; then
 		[ "$check" = 1 ] && die "$skill/assets/$a is out of date; run scripts/agent-manifest.sh"
 		mkdir -p "$skill/assets"
@@ -200,6 +218,33 @@ if [ "$check" = 0 ] && [ -n "$commit" ]; then
 	fi
 fi
 
+# --- Source archive ------------------------------------------------------------------------------------------------
+# A fallback for agents that cannot clone the private repository: git archive of backend/ at the pinned commit,
+# deterministic for a given commit, served from the same site. The skill checks its sha256 before building.
+archive_url=
+archive_sha=
+if [ "$check" = 1 ]; then
+	archive_url=$(jq -r '.binary.source.archive.url // empty' "$out/manifest.json")
+	archive_sha=$(jq -r '.binary.source.archive.sha256 // empty' "$out/manifest.json")
+	if [ -n "$archive_url" ]; then
+		f=$root/apps/web/public$archive_url
+		[ -f "$f" ] || die "--check: $f is missing"
+		[ "$(sha256 "$f" | cut -d' ' -f1)" = "$archive_sha" ] || die "--check: $f does not match archive.sha256"
+		git -C "$root" archive --format=tar.gz "$commit" backend | cmp -s - "$f" ||
+			die "--check: $f is not git archive of backend/ at $commit"
+	fi
+elif [ "$archive" = 1 ]; then
+	[ -n "$commit" ] || die "--archive needs --commit"
+	rm -rf "$out/src"
+	mkdir -p "$out/src"
+	archive_url=/agents/v1/src/frogfarm-agent-src-$commit.tar.gz
+	git -C "$root" archive --format=tar.gz "$commit" backend >"$root/apps/web/public$archive_url"
+	archive_sha=$(sha256 "$root/apps/web/public$archive_url" | cut -d' ' -f1)
+	echo "agent-manifest: source archive $archive_url sha256 $archive_sha" >&2
+else
+	rm -rf "$out/src"
+fi
+
 # --- Deploy records ---------------------------------------------------------------------------------------------
 for chain in 296 84532; do
 	for f in "$root"/deploy/records/$chain/*.json; do
@@ -222,8 +267,10 @@ jq -n --sort-keys \
 	--slurpfile sha "$tmp/sha.json" \
 	--slurpfile house "$tmp/house.json" \
 	--arg version "$version" --arg commit "$commit" --arg toolchain "$toolchain" --arg build "$build_cmd" \
+	--argjson apps "$(printf '%s\n' $app_urls | jq -R . | jq -s .)" \
 	--arg repository "$repository" --arg app "$app_url" --arg readApi "$read_api" --arg ingest "$ingest" \
-	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" '
+	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" \
+	--arg archiveUrl "$archive_url" --arg archiveSha "$archive_sha" '
 def lc: ascii_downcase;
 def fail($m): error("agent-manifest: " + $m);
 # The creation transaction of $addr named $name in records $recs, or null.
@@ -269,6 +316,7 @@ $chains[0].chains as $c
       moduleDir: "backend",
       package: "./cmd/frogfarm-agent",
       goToolchain: $toolchain,
+      archive: (if $archiveUrl == "" then null else {url: $archiveUrl, sha256: $archiveSha, contents: "git archive --format=tar.gz of backend/ at commit"} end),
       build: $build
     },
     sha256: $sha[0]
@@ -276,7 +324,7 @@ $chains[0].chains as $c
   chains: {
     "296": {
       chainId: 296, name: $h.name, key: $h.key, status: "live", testnet: true,
-      rpcUrls: $h.rpcUrls, mirrorUrl: $mirror, readApiUrl: $readApi, byoIngestUrl: $ingest, appBaseUrl: $app,
+      rpcUrls: $h.rpcUrls, mirrorUrl: $mirror, readApiUrl: $readApi, byoIngestUrl: $ingest, appBaseUrl: $app, appBaseUrls: $apps,
       explorer: $h.explorer, feeMode: "legacy-gasprice", executeGasLimit: 320000,
       houseOperators: $houseOps,
       factory: confirmed($rh; "FrogVaultFactory"; $factories[0]),
@@ -293,7 +341,7 @@ $chains[0].chains as $c
     "84532": ($c["84532"] as $b | ([ $rb[].data.frogVaultFactory // empty ] | first) as $bf | {
       chainId: 84532, name: $b.name, key: $b.key, status: "live-limited", testnet: true,
       note: "pool-price-below-floor",
-      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, explorer: $b.explorer,
+      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, appBaseUrls: $apps, explorer: $b.explorer,
       feeMode: "eip1559", executeGasLimit: 600000, houseOperators: [],
       factory: confirmed($rb; "FrogVaultFactory"; $bf),
       adapters: [ confirmed($rb; "UniswapV3Adapter"; ([ $rb[].data.uniswapV3Adapter // empty ] | first))

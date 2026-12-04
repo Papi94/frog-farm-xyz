@@ -59,3 +59,10 @@
 /llms.txt
   Cache-Control: public, max-age=300
   Content-Type: text/plain; charset=utf-8
+
+# Source archive of backend/ at the pinned commit, a fallback while the repository is private.
+/agents/v1/src/*
+  Cache-Control: public, max-age=60, must-revalidate
+  Access-Control-Allow-Origin: *
+  Content-Type: application/gzip
+  X-Content-Type-Options: nosniff
