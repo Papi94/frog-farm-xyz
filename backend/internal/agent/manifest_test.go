@@ -227,15 +227,18 @@ func TestAdapterRoute(t *testing.T) {
 	}
 }
 
-// ChainNotes are exactly the catalog's chain-level codes.
+// ChainNotes are exactly the catalog's chain-level codes: the plan entries in group chain. (settingsStatus has a
+// chain-mismatch code in group plan, which is not a chain note.)
 func TestChainNotesMatchCatalog(t *testing.T) {
 	var cat struct {
-		Plan map[string]json.RawMessage `json:"plan"`
+		Plan map[string]struct {
+			Group string `json:"group"`
+		} `json:"plan"`
 	}
 	readJSON(t, "schemas/reports/catalog.json", &cat)
 	var want []string
-	for code := range cat.Plan {
-		if strings.HasPrefix(code, "chain-") {
+	for code, e := range cat.Plan {
+		if e.Group == "chain" {
 			want = append(want, code)
 		}
 	}
