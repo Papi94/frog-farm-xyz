@@ -8,9 +8,11 @@ import {
   buildFloorSimulation,
   buildSetupCalls,
   decodeFloorSimulation,
+  decodeRevokeCall,
   encodeGrant,
   encodeMulticall,
   encodePriceFloor,
+  encodeRevoke,
   encodeSetTokens,
   exceedsDefaultRate,
   validateGrant,
@@ -231,5 +233,28 @@ describe("rate limits", () => {
       "routeHashes",
     ]);
     expect([params[0].maxExecutionsPerWindow, params[0].windowSeconds]).toEqual([2, 86_400]);
+  });
+});
+
+describe("decodeRevokeCall exact-decode gate", () => {
+  it("matches exact single- and multi-grant revoke calldata", () => {
+    const single = encodeRevoke([7n]);
+    expect(decodeRevokeCall(single, [7n])).toEqual({ grantIds: [7n], matchesReview: true });
+
+    const multi = encodeRevoke([12n, 10n, 4n]);
+    expect(decodeRevokeCall(multi, [12n, 10n, 4n])).toEqual({
+      grantIds: [12n, 10n, 4n],
+      matchesReview: true,
+    });
+  });
+
+  it("rejects mismatched, reordered, missing, extra, empty, or non-revoke calldata", () => {
+    const multi = encodeRevoke([12n, 10n]);
+    expect(decodeRevokeCall(multi, [10n, 12n])).toEqual({ grantIds: [12n, 10n], matchesReview: false });
+    expect(decodeRevokeCall(multi, [12n])).toEqual({ grantIds: [12n, 10n], matchesReview: false });
+    expect(decodeRevokeCall(multi, [12n, 10n, 9n])).toEqual({ grantIds: [12n, 10n], matchesReview: false });
+    expect(decodeRevokeCall(encodeRevoke([]), [])).toEqual({ grantIds: [], matchesReview: false });
+    expect(decodeRevokeCall(encodeSetTokens(tokens), [1n])).toBeUndefined();
+    expect(decodeRevokeCall("0x1234", [1n])).toBeUndefined();
   });
 });

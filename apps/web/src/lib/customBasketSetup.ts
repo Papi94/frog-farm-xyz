@@ -1,4 +1,4 @@
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem";
 import {
   DEFAULT_MAX_FEED_AGE_SECONDS,
   DEFAULT_SPREAD_BPS,
@@ -6,6 +6,7 @@ import {
   type ChainConfig,
 } from "@/config/chains";
 import type { VaultState } from "./chainReads";
+import { HOSTED_OPERATOR_CUSTOM_ERROR } from "./currentSettingsState";
 import { parseAmount } from "./format";
 import type { HireSettingsDraft } from "./hireSettings";
 import { encodeSingleHop, encodeTokenPair, encodeV4PoolKey, routeHash } from "./route";
@@ -30,6 +31,41 @@ export interface CustomBasketSetupResult {
   routeMap: Map<string, Hex>;
 }
 
+export type CustomOperatorValidation =
+  | { valid: true; address: Address }
+  | { valid: false; error: string; isHostedOperator?: boolean };
+
+/**
+ * Validates an outside/custom operator address. Rejects invalid, zero, owner, vault, and
+ * Frog Farm's own configured hosted operator address so the custom path cannot bypass the
+ * one-hosted-Farmhand guard.
+ */
+export function validateCustomOperatorAddress(input: {
+  rawAddress: string;
+  vault: Address;
+  account?: Address;
+  hostedOperator?: Address;
+}): CustomOperatorValidation {
+  const trimmed = input.rawAddress.trim();
+  if (!trimmed || !isAddress(trimmed, { strict: false })) {
+    return { valid: false, error: "Enter a valid operator address different from your wallet and vault." };
+  }
+  const address = getAddress(trimmed);
+  if (address.toLowerCase() === zeroAddress) {
+    return { valid: false, error: "Enter a valid operator address different from your wallet and vault." };
+  }
+  if (input.hostedOperator && address.toLowerCase() === input.hostedOperator.toLowerCase()) {
+    return { valid: false, isHostedOperator: true, error: HOSTED_OPERATOR_CUSTOM_ERROR };
+  }
+  if (
+    address.toLowerCase() === input.vault.toLowerCase() ||
+    (input.account && address.toLowerCase() === input.account.toLowerCase())
+  ) {
+    return { valid: false, error: "Enter a valid operator address different from your wallet and vault." };
+  }
+  return { valid: true, address };
+}
+
 /**
  * Builds the custom / Bring-your-own-agent setup multicall from the Hire draft + Advanced token settings.
  * Enforces explicit confirmations for both spreads above 100 bps (`advancedConfirmed`) and disabled
@@ -47,6 +83,9 @@ export function buildCustomBasketSetup({
 }: CustomBasketSetupInput): CustomBasketSetupResult {
   if (!operator) {
     return { errors: ["Enter a valid operator address."], warnings: [], routeMap: new Map() };
+  }
+  if (config.farmhandOperator && operator.toLowerCase() === config.farmhandOperator.toLowerCase()) {
+    return { errors: [HOSTED_OPERATOR_CUSTOM_ERROR], warnings: [], routeMap: new Map() };
   }
 
   const usedAddrs = new Set([

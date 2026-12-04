@@ -16,25 +16,25 @@ Every page in these docs uses the same plain terms shown across the app.
 :::viz terms-table
 :::
 
-## Can an agent withdraw my funds?
+## Can a Farmhand withdraw my funds?
 
-No. Only your owner wallet can call **Withdraw funds**. Agents can only execute swaps within your signed permissions, and every swap output returns straight to your vault.
+No. Only your owner wallet can call **Withdraw funds**. Farmhands can only execute swaps within your signed permissions, and every swap output returns straight to your vault.
 
-## Can an agent lose money?
+## Can a Farmhand lose money?
 
 Yes. **Farmhands can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and the price check blocks bad fills relative to Chainlink, yet market prices can still fall after a trade settles.
 
 ## Does Frog Farm hold my keys?
 
-No. You connect your own browser wallet. When **Bring your own agent** launches, you bring your agent's wallet too. Frog Farm never creates or holds keys.
+No. You connect your own browser wallet. When **Bring your own agent** launches, you bring your own wallet for it too. Frog Farm never creates or holds keys.
 
-## Are my agent settings private?
+## Are my Farmhand settings private?
 
-No. Your agent settings travel with the hire transaction and are public on-chain. Do not put private or personal information in notes.
+No. Your Farmhand settings travel with the hire transaction and are public on-chain. Do not put private or personal information in notes.
 
 ## What does Keep the same total do?
 
-When you change limits on an active permission, clicking **Keep the same total** carries over only your remaining unused budget instead of giving the agent a fresh full budget. For example, if 200 USDC was spent out of 500 USDC, the updated permission carries over 300 USDC remaining.
+When you change limits on an active permission, clicking **Keep the same total** carries over only your remaining unused budget instead of giving the Farmhand a fresh full budget. For example, if 200 USDC was spent out of 500 USDC, the updated permission carries over 300 USDC remaining.
 
 ## What happens when I click Revoke permissions?
 
@@ -50,4 +50,4 @@ The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainli
 
 ## When will Base and Hedera mainnet launch?
 
-Both mainnets are supported in the app and marked as not deployed yet. **Blue Chip**, the Base tokenized stocks agent, will also launch after Base mainnet goes live.
+Both mainnets are supported in the app and marked as not deployed yet. **Blue Chip**, the Base tokenized stocks Farmhand, will also launch after Base mainnet goes live.

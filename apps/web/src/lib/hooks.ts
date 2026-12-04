@@ -9,7 +9,17 @@ import { erc20Abi, frogVaultAbi } from "@/abi";
 import { findToken, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { errorMessage } from "./errors";
-import { fetchActivity, fetchGrant, fetchOwnedVaults, fetchVaultState, verifyVaultOrigin, type VaultOrigin } from "./chainReads";
+import {
+  fetchActivity,
+  fetchAllOperatorGrants,
+  fetchGrant,
+  fetchOwnedVaults,
+  fetchVaultState,
+  verifyVaultOrigin,
+  type GrantView,
+  type VaultOrigin,
+  type VaultState,
+} from "./chainReads";
 import type { DepositAssetOption } from "./depositForm";
 import { shortAddress } from "./format";
 import { executeTx, wasSubmitted, type TxOutcome, type TxState } from "./tx";
@@ -84,6 +94,83 @@ export function useGrantLookup(config: ChainConfig, vault: Address | undefined, 
     enabled: Boolean(vault && client) && id !== undefined,
     queryFn: async () => (await fetchGrant(client!, vault!, id!)) ?? null,
   });
+}
+
+/**
+ * Ensures the one-hosted-Farmhand guard and Stop flow always see the COMPLETE set of hosted-operator grants
+ * on a vault. When `state.omittedGrants === 0n`, reuses `state.grants` with zero extra RPC calls; when older
+ * grants were omitted from the 50-grant display window, pages through every grant id on-chain.
+ */
+export function useCompleteHostedGrants(
+  config: ChainConfig,
+  state: Pick<VaultState, "address" | "grants" | "nextGrantId" | "omittedGrants" | "nowSeconds"> | undefined,
+): {
+  complete: boolean;
+  grants: GrantView[];
+  nowSeconds: bigint;
+  loading: boolean;
+  error?: string;
+  fetching: boolean;
+  refetch: () => Promise<unknown>;
+} {
+  const client = usePublicClient({ chainId: config.id });
+  const hosted = config.farmhandOperator;
+  const needsFullScan = Boolean(state && hosted && state.omittedGrants > 0n);
+
+  const query = useQuery({
+    queryKey: [
+      "completeHostedGrants",
+      config.id,
+      state?.address.toLowerCase(),
+      hosted?.toLowerCase(),
+      state?.nextGrantId.toString(),
+    ],
+    enabled: Boolean(needsFullScan && client && state && hosted),
+    queryFn: () => fetchAllOperatorGrants(client!, state!.address, hosted!),
+  });
+
+  if (!state) {
+    return {
+      complete: false,
+      grants: [],
+      nowSeconds: 0n,
+      loading: true,
+      fetching: false,
+      refetch: async () => undefined,
+    };
+  }
+
+  if (!needsFullScan) {
+    return {
+      complete: true,
+      grants: state.grants,
+      nowSeconds: state.nowSeconds,
+      loading: false,
+      fetching: false,
+      refetch: async () => undefined,
+    };
+  }
+
+  if (query.data) {
+    return {
+      complete: true,
+      grants: query.data.grants,
+      nowSeconds: query.data.nowSeconds,
+      loading: false,
+      fetching: query.isFetching,
+      refetch: () => query.refetch(),
+    };
+  }
+
+  return {
+    complete: false,
+    grants: state.grants,
+    nowSeconds: state.nowSeconds,
+    loading: query.isPending,
+    error: query.isError ? errorMessage(query.error) : undefined,
+    fetching: query.isFetching,
+    refetch: () => query.refetch(),
+  };
 }
 
 /** Reads the connected wallet's live ERC-20 balance for each token address on the active chain. */

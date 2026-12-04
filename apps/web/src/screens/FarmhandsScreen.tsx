@@ -1,31 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
-import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
+import { useFarm, useFarmVaults, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { FieldLoading, ReadError } from "@/components/VaultGate";
-import { PageHeading, PoliteStatus, Status } from "@/components/ui";
+import { Notice, PageHeading, PoliteStatus, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
-import { describeCurrentSettingsState, resolveHostedFarmhand } from "@/lib/currentSettingsState";
+import { classifyEndedGrants, describeCurrentSettingsState, deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
 import {
   describeLiveVaultPanel,
   farmhandAvailabilityStatus,
+  routeUnavailableNotice,
   STRATEGY_ROSTER,
   WEATHERVANE_STEPS,
   type LiveVaultPanelState,
   type StrategyId,
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
-import { errorMessage, useActivity, useFieldName, useVaultState } from "@/lib/hooks";
+import { shortAddress } from "@/lib/format";
+import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
+import { farmhandHireHref } from "@/lib/selectedVault";
 
 /**
  * Polished Farmhands directory:
@@ -34,9 +37,12 @@ import { errorMessage, useActivity, useFieldName, useVaultState } from "@/lib/ho
  * 3. Separate live "Your vault" status strip so browsing Farmhands never implies an unhired agent is assigned.
  */
 export function FarmhandsScreen() {
-  const { config } = useFarm();
+  const { config, selectVault } = useFarm();
+  const { list } = useFarmVaults();
   const { vault } = useSelectedVault();
-  const requested = useSearchParams().get("farmhand");
+  const router = useRouter();
+  const params = useSearchParams();
+  const requested = params.get("farmhand");
   const [choice, setChoice] = useState<{ requested: string | null; id: StrategyId }>();
   const selectedId = choice?.requested === requested ? choice.id : requested;
   const selected = STRATEGY_ROSTER.find((entry) => entry.id === selectedId) ?? STRATEGY_ROSTER[0];
@@ -44,6 +50,13 @@ export function FarmhandsScreen() {
   const [vaultName] = useFieldName(config.id, vault);
   const stateQuery = useVaultState(config, vault);
   const activityQuery = useActivity(config, vault);
+
+  const handleVaultChange = (nextVault: Address) => {
+    selectVault(nextVault);
+    const nextParams = new URLSearchParams(params.toString());
+    nextParams.set("vault", nextVault);
+    router.replace(`/farmhands?${nextParams.toString()}`);
+  };
 
   const panel = describeLiveVaultPanel({
     config,
@@ -63,9 +76,7 @@ export function FarmhandsScreen() {
   };
 
   const hireBase = vaultHref("/permissions", vault);
-  const join = vault ? "&" : "?";
-  const hireHrefFor = (profile: StrategyProfile) =>
-    profile.isOutsideAgent ? `${hireBase}${join}operator=custom` : `${hireBase}${join}farmhand=${profile.id}`;
+  const hireHrefFor = (profile: StrategyProfile) => farmhandHireHref(profile, vault);
 
   const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
 
@@ -84,6 +95,22 @@ export function FarmhandsScreen() {
             <h2 id="fh-choose-heading">Choose a Farmhand</h2>
             <p className="muted">Pick a strategy to inspect how it trades, what can go wrong, and where it is available.</p>
           </div>
+          {list.length > 1 && vault && (
+            <label className="fh-vault-picker">
+              <span className="small muted">Hiring for vault</span>
+              <select
+                aria-label="Target vault for hiring"
+                value={vault}
+                onChange={(e) => handleVaultChange(e.target.value as Address)}
+              >
+                {list.map((entry, idx) => (
+                  <option key={entry.vault} value={entry.vault}>
+                    {`Vault #${idx + 1} · ${shortAddress(entry.vault)}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
 
         <div className="fh-selector-rail" role="group" aria-label="Farmhand roster">
@@ -342,26 +369,42 @@ function LiveVaultGlance({
   onRetryActivity: () => void;
   hireBase: string;
 }) {
+  const completeHosted = useCompleteHostedGrants(config, state);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
-  const operators = [...new Set(state.grants.map((g) => g.operator))];
-  const hasHosted = Boolean(
-    config.farmhandOperator &&
-      operators.some((op) => op.toLowerCase() === config.farmhandOperator!.toLowerCase()),
-  );
-  const hostedIdentity = resolveHostedFarmhand(currentSettingsState, panel.liveStatus.pose);
+  const hostedFarmhand = deriveVaultHostedFarmhand({
+    config,
+    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
+    settingsState: currentSettingsState,
+    pose: panel.liveStatus.pose,
+  });
+  const hasActiveHosted = hostedFarmhand.status === "active";
+  const endedAll = classifyEndedGrants(state.grants, state.nowSeconds);
+  const noLive = !hasActiveHosted && panel.activeGrantCount === 0 && state.grants.length > 0;
+  const isExpired = noLive && (hostedFarmhand.status === "expired" || endedAll.kind === "expired");
+  const isStopped = noLive && !isExpired;
   const characterArt =
-    operators.length === 0
+    state.grants.length === 0
       ? art.restingFarmhand
-      : hasHosted
-        ? hostedIdentity.art
-        : art.customAgentFarmhand;
+      : isExpired
+        ? art.fieldRest
+        : isStopped
+          ? art.permissionGate
+          : hasActiveHosted
+            ? hostedFarmhand.identity.art
+            : art.customAgentFarmhand;
   const characterName =
-    operators.length === 0 ? undefined : hasHosted ? hostedIdentity.name : "Outside agent";
+    state.grants.length === 0 || noLive
+      ? undefined
+      : hasActiveHosted
+        ? hostedFarmhand.identity.name
+        : "Outside agent";
+  const unavailableNotice = routeUnavailableNotice(config);
 
   return (
     <>
-      {panel.hasPermits && (
+      {unavailableNotice && <Notice kind="warning">{unavailableNotice}</Notice>}
+      {hasActiveHosted && (
         <CurrentSettingsNotice
           state={currentSettingsState}
           retrying={currentSettingsQuery.isFetching}

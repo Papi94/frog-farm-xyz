@@ -87,8 +87,8 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
     sells: "Yes",
     availability: BLUE_CHIP_AVAILABILITY,
     shortLine:
-      "is a stocks agent for 10 tokenized stocks on Base. It holds the 4 strongest each month with a volatility limit. Base mainnet only, coming later.",
-    lead: "Blue Chip is a monthly momentum agent built for 10 tokenized stocks on Base.",
+      "is a stocks Farmhand for 10 tokenized stocks on Base. It holds the 4 strongest each month with a volatility limit. Base mainnet only, coming later.",
+    lead: "Blue Chip is a monthly momentum Farmhand built for 10 tokenized stocks on Base.",
     bullets: [
       {
         lead: "Monthly top 4 selection.",
@@ -108,7 +108,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
 
 export function formatRosterNames(entries: readonly DocsRosterEntry[] = DOCS_ROSTER): string {
   const names = entries.map((entry) => entry.name);
-  if (names.length === 0) return "agents";
+  if (names.length === 0) return "Farmhands";
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;

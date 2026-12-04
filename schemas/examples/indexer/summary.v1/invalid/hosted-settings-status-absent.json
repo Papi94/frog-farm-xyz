@@ -173,7 +173,9 @@
   "previousPlans": [
     {
       "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "hosted",
       "farmhand": "weathervane",
+      "settingsStatus": "verified",
       "hiredAt": {
         "block": 43800000,
         "time": "1796000000"
@@ -183,7 +185,7 @@
         "time": "1796357293"
       },
       "endReason": "replaced",
-      "resultSinceHireUsdE6": "-1450000"
+      "resultSinceHireUsdE6": "0"
     }
   ],
   "overlap": null

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, useConnect, useConnection, useConnectors, usePublicClient, useSwitchChain, type Connector } from "wagmi";
 import { writeContract } from "wagmi/actions";
@@ -22,17 +22,79 @@ import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard 
 import { SpotArt } from "./SpotArt";
 import { AddressText, ChainLabel, Kv, Modal, Notice, Status } from "./ui";
 
-/** In-world wallet keyring modal for connecting an injected browser wallet and choosing a network. */
+export interface WalletConnectorLike {
+  uid: string;
+  id: string;
+  name: string;
+  type?: string;
+}
+
+/** Single canonical getting-started step list shared across connect surfaces. */
+export const CONNECT_STEPS = [
+  "Connect wallet",
+  "Create vault",
+  "Deposit funds",
+  "Hire a Farmhand",
+] as const;
+
+const subscribeNoop = () => () => {};
+
+/** True when a legacy window.ethereum provider exists without EIP-6963 discovery. */
+export function useHasLegacyEthereum(): boolean {
+  return useSyncExternalStore(
+    subscribeNoop,
+    () => typeof window !== "undefined" && Boolean((window as { ethereum?: unknown }).ethereum),
+    () => false,
+  );
+}
+
+/**
+ * Keeps EIP-6963 named browser wallets, drops the duplicate generic "Injected" connector,
+ * and deduplicates wallets by normalized name. Falls back to one "Browser wallet" button
+ * only when no EIP-6963 wallet announced itself and a legacy window.ethereum provider exists.
+ */
+export function selectWalletConnectors<T extends WalletConnectorLike>(
+  connectors: readonly T[],
+  options: { hasLegacyInjected?: boolean } = {},
+): Array<{ connector: T; displayName: string }> {
+  const isGenericInjected = (c: WalletConnectorLike) =>
+    c.id === "injected" || c.name.trim().toLowerCase() === "injected";
+
+  const named = connectors.filter((c) => !isGenericInjected(c));
+  const seen = new Set<string>();
+  const deduped: Array<{ connector: T; displayName: string }> = [];
+
+  for (const connector of named) {
+    const label = connector.name.trim();
+    const key = label.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ connector, displayName: label });
+  }
+
+  if (deduped.length > 0) return deduped;
+
+  if (options.hasLegacyInjected) {
+    const fallback = connectors.find(isGenericInjected);
+    if (fallback) return [{ connector: fallback, displayName: "Browser wallet" }];
+  }
+
+  return [];
+}
+
+/** Wallet connection modal showing EIP-6963 wallet names, one step list, and network picker. */
 export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
   const { config, account, pickChain } = useFarm();
   const { isConnected } = useConnection();
   const { mutate: connect, isPending, error } = useConnect();
-  const connectors: readonly Connector[] = useConnectors();
+  const rawConnectors: readonly Connector[] = useConnectors();
+  const hasLegacyInjected = useHasLegacyEthereum();
+  const connectors = selectWalletConnectors(rawConnectors, { hasLegacyInjected });
   const { mutate: switchChain } = useSwitchChain();
 
   return (
     <Modal
-      title={account ? "Your keys are in hand" : "Pick up your keys"}
+      title={account ? "Your wallet" : "Connect your wallet"}
       onClose={onClose}
       footer={
         <button type="button" className="game-btn game-btn-wood" onClick={onClose}>
@@ -44,11 +106,34 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         <SpotArt asset={art.farmerWelcome} className="game-modal-character" />
         <div>
           <p className="game-modal-lead">
-            Your browser wallet owns your vaults. Only your keys can create a vault, withdraw funds, or change a Farmhand&apos;s permissions.
+            Your browser wallet owns your vaults. Only your wallet can create a vault, withdraw funds, or change a Farmhand&apos;s permissions.
           </p>
-          <p className="small muted">Injected browser wallets only. Frog Farm never holds keys or custody.</p>
+          <p className="small muted">Browser wallets only. Frog Farm never holds your keys or funds.</p>
         </div>
       </div>
+
+      <ol
+        aria-label="Getting started steps"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "6px 14px",
+          listStyle: "none",
+          margin: 0,
+          padding: "8px 12px",
+          borderRadius: "10px",
+          border: "1px solid var(--line)",
+          background: "var(--ff-linen)",
+          fontSize: "0.82rem",
+          fontWeight: 700,
+        }}
+      >
+        {CONNECT_STEPS.map((label, index) => (
+          <li key={label}>
+            {index + 1}. {label}
+          </li>
+        ))}
+      </ol>
 
       {account ? (
         <div className="game-key-badge">
@@ -68,21 +153,21 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
               No browser wallet extension was found yet. Install MetaMask, Rabby, or Coinbase Wallet and reload this page to connect.
             </Notice>
           ) : (
-            connectors.map((c) => (
+            connectors.map(({ connector, displayName }) => (
               <button
-                key={c.uid}
+                key={connector.uid}
                 type="button"
                 className="game-btn game-btn-gold game-btn-block"
                 disabled={isPending}
                 onClick={() =>
                   connect(
-                    { connector: c, chainId: config.factory ? (config.id as SupportedChainId) : undefined },
+                    { connector, chainId: config.factory ? (config.id as SupportedChainId) : undefined },
                     { onSuccess: () => onClose() },
                   )
                 }
               >
                 <Icon name="wallet" />
-                {isPending ? `Connecting ${c.name}…` : `Connect ${c.name}`}
+                {isPending ? `Connecting ${displayName}…` : `Connect ${displayName}`}
               </button>
             ))
           )}
@@ -91,7 +176,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
       )}
 
       <fieldset className="game-network-picker">
-        <legend>Choose your world</legend>
+        <legend>Network</legend>
         <div className="game-network-grid">
           {chainConfigs.map((c) => {
             const selected = c.id === config.id;
@@ -111,7 +196,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
                 />
                 <span className="game-network-main">
                   <ChainLabel name={c.name} testnet={c.testnet} future={!live} />
-                  <small>{live ? "Live factory ready" : "Not deployed yet"}</small>
+                  <small>{live ? "Vaults available" : "Not deployed yet"}</small>
                 </span>
                 <span className={`game-network-dot ${live ? "is-live" : "is-pending"}`} aria-hidden="true" />
               </label>
@@ -325,7 +410,7 @@ export function PlantFarmModal({
                     if (isConnected) switchChain({ chainId: liveChains[0].id as SupportedChainId });
                   }}
                 >
-                  Switch to {liveChains[0].name}
+                  Use {liveChains[0].name}
                 </button>
               ) : null
             ) : !account ? (
@@ -437,7 +522,7 @@ export function PlantFarmModal({
                           if (isConnected) switchChain({ chainId: c.id as SupportedChainId });
                         }}
                       >
-                        Switch to {c.name}
+                        Use {c.name}
                       </button>
                     ))}
                   </div>
@@ -454,7 +539,7 @@ export function PlantFarmModal({
                   rows={[
                     ["Network", `${config.name} · chain ${config.id}`],
                     ["Factory contract", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
-                    ["Call", "createVault(owner)"],
+                    ["Call", "createVault"],
                     ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],
                     ...(exactCall ? [["Calldata", <span key="cd" className="mono small break">{exactCall.data}</span>] as [string, React.ReactNode]] : []),
                     ["Price check sequencer feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],

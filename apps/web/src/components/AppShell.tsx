@@ -20,6 +20,18 @@ import { AddressText, Kv, Modal, Notice } from "./ui";
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
 
+/**
+ * Shell clearance contract (P1): keeps the top bar in normal flow so pills never overlap scrolled text,
+ * reserves bottom space inside main, and docks the navigation bar sticky below main so bottom cards,
+ * warnings, and error messages stay reachable without being covered.
+ */
+export const SHELL_CLEARANCE = {
+  scrollPaddingBottom: "112px",
+  hud: { position: "relative" as const },
+  main: { paddingBottom: "40px" },
+  dock: { position: "sticky" as const, bottom: 0, marginTop: "auto" },
+};
+
 /** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
 export function normalizeRoutePath(pathname: string | null | undefined): string {
   if (!pathname || pathname === "/") return "/";
@@ -35,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
-  const { config, walletChainId, account, pickChain } = useFarm();
+  const { config, walletChainId, account, pickChain, selectedVault } = useFarm();
   const { isConnected } = useConnection();
   const { list, owned, checkingRemembered } = useFarmVaults();
   const { mutate: switchChain } = useSwitchChain();
@@ -45,7 +57,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isDocsRoute = route === "/docs" || route.startsWith("/docs/");
   const worldBackdrop = isWorldStage ? art.farmWorldBgHome : art.farmWorldBg;
   const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route) || isDocsRoute;
-  const activeVault = list[0]?.vault;
+  const activeVault =
+    (selectedVault && list.some((entry) => entry.vault.toLowerCase() === selectedVault.toLowerCase())
+      ? selectedVault
+      : undefined) ??
+    list[0]?.vault ??
+    selectedVault;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
   useEffect(() => {
@@ -77,6 +94,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.body.classList.toggle("reduce-motion", reduceMotion === "true");
   }, [compact, reduceMotion]);
 
+  useEffect(() => {
+    const prev = document.documentElement.style.scrollPaddingBottom;
+    document.documentElement.style.scrollPaddingBottom = SHELL_CLEARANCE.scrollPaddingBottom;
+    return () => {
+      document.documentElement.style.scrollPaddingBottom = prev;
+    };
+  }, []);
+
   const closeSearch = useCallback(() => setSearch(false), [setSearch]);
   const closeShed = useCallback(() => setShedOpen(false), [setShedOpen]);
 
@@ -105,9 +130,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       always: false,
     },
     {
-      href: "/farmhands",
+      href: vaultHref("/farmhands", activeVault),
       label: "Farmhands",
-      title: "Automated trading agents that trade inside your vault permissions.",
+      title: "Automated trading Farmhands that trade inside your vault permissions.",
       icon: "farmer",
       active: route === "/farmhands" || route === "/configure",
       always: true,
@@ -120,9 +145,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       active: route === "/permissions" || route === "/revoke",
       always: false,
     },
+    {
+      href: "/docs",
+      label: "Docs",
+      title: "Help and plain-English guides to vaults, Farmhands, permissions, and the price check.",
+      icon: "book",
+      active: isDocsRoute,
+      always: true,
+    },
   ].filter((item) => Boolean(config.factory) || item.always);
 
-  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route) || isDocsRoute;
+  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (
@@ -138,8 +171,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="game-world-wash" />
       </div>
 
-      {/* Top carved-wood HUD floating in the sky band */}
-      <header className="game-hud" aria-label="Frog Farm controls">
+      {/* Top carved-wood HUD in normal flow so pills never overlap scrolled content */}
+      <header className="game-hud" aria-label="Frog Farm controls" style={SHELL_CLEARANCE.hud}>
         <div className="game-hud-left">
           <Link href="/" className="game-crest" aria-label="Frog Farm home">
             <span className="game-crest-medallion">
@@ -153,7 +186,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             className="game-status-pill"
             onClick={() => setBoundary(true)}
-            title="View the on-chain safety boundary"
+            title="View the on-chain vault rules"
           >
             <Icon name="shield" />
             <span>
@@ -185,7 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
-      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1}>
+      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1} style={SHELL_CLEARANCE.main}>
         {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
           <div className="game-alerts">
             {configWarnings.length > 0 && (
@@ -202,7 +235,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="game-btn game-btn-wood game-btn-sm"
                     onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
                   >
-                    Switch to {config.name}
+                    Switch wallet to {config.name}
                   </button>
                 </div>
               </Notice>
@@ -228,7 +261,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="game-btn game-btn-gold"
                     onClick={() => switchToChain(c.id)}
                   >
-                    Switch to {c.name}
+                    Use {c.name}
                   </button>
                 ))}
               </div>
@@ -237,8 +270,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      {/* Bottom carved-timber Farm Dock */}
-      <nav className="game-dock-wrap" aria-label="Primary navigation">
+      {/* Bottom carved-timber Farm Dock pinned sticky below main so it clears bottom content */}
+      <nav className="game-dock-wrap" aria-label="Primary navigation" style={SHELL_CLEARANCE.dock}>
         <div className="game-dock">
           {dockItems.map((item) => (
             <Link
@@ -310,7 +343,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <Icon name="tools" />
                       <span>
                         <strong>Swap adapters</strong>
-                        <small>DEX routers &amp; route safety rules</small>
+                        <small>DEX routers and route rules</small>
                       </span>
                     </Link>
                   </>
@@ -325,7 +358,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   <Icon name="shield" />
                   <span>
-                    <strong>Safety rules &amp; Price check</strong>
+                    <strong>Vault rules &amp; Price check</strong>
                     <small>How your vault enforces on-chain limits</small>
                   </span>
                 </button>
@@ -333,7 +366,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Icon name="journal" />
                   <span>
                     <strong>Docs</strong>
-                    <small>How vaults, agents, and permissions work</small>
+                    <small>How vaults, Farmhands, and permissions work</small>
                   </span>
                 </Link>
                 <Link href="/settings" onClick={closeShed} className="game-shed-link">
@@ -412,7 +445,7 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
       </button>
       {open && (
         <Modal
-          title="Your owner keys"
+          title="Your wallet"
           onClose={() => setOpen(false)}
           footer={
             <>
@@ -435,10 +468,10 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
           <Kv
             rows={[
               ["Owner wallet", <AddressText key="a" config={config} address={account} />],
-              ["Viewing world", `${config.name} · chain ${config.id}`],
+              ["Viewing network", `${config.name} · chain ${config.id}`],
               ["Wallet network", walletConfig ? `${walletConfig.name} · chain ${walletConfig.id}` : chainId ? `Chain ${chainId}` : "Unknown"],
               ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
-              ["Connection", "Injected browser wallet"],
+              ["Connection", "Browser wallet"],
             ]}
           />
           {config.factory && chainId !== config.id && (
@@ -451,7 +484,7 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
             </button>
           )}
           <Notice>
-            Only your wallet can withdraw tokens, enable swap tools, whitelist seed tokens, sign permits, or revoke a Farmhand.
+            Only your wallet can withdraw tokens, allow tokens, set permissions, or stop a Farmhand.
           </Notice>
         </Modal>
       )}

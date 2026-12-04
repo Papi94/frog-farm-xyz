@@ -22,22 +22,27 @@ import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { describeActivity } from "@/lib/activityText";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import {
+  classifyEndedGrants,
   describeCurrentSettingsState,
+  formatPlanEnded,
   resolveHostedFarmhand,
   type CurrentSettingsViewState,
+  type EndedGrantState,
 } from "@/lib/currentSettingsState";
+import { routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { deriveJourney, type JourneySummary } from "@/lib/journey";
+import { isLivePermit } from "@/lib/policy";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
-const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" }> = {
-  active: { label: "Permissions active", kind: "success" },
+const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" | "info" }> = {
+  active: { label: "Active", kind: "success" },
   "rate-limited": { label: "Trade limit reached", kind: "warning" },
-  unassigned: { label: "No trading permissions", kind: "neutral" },
+  unassigned: { label: "No Farmhand", kind: "neutral" },
   paused: { label: "Adapter off", kind: "warning" },
-  revoked: { label: "Permissions revoked", kind: "danger" },
+  revoked: { label: "Stopped", kind: "danger" },
   expired: { label: "Permissions ended", kind: "warning" },
   unverified: { label: "Unverified", kind: "danger" },
   unreadable: { label: "Unreadable", kind: "danger" },
@@ -60,7 +65,7 @@ export function vaultHasFunds(state?: VaultState): boolean {
 }
 
 export function FarmMapScreen() {
-  const { config, account, pickChain } = useFarm();
+  const { config, account, pickChain, selectedVault: rememberedVault, selectVault } = useFarm();
   const search = useSearchParams();
   const { isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
@@ -75,10 +80,12 @@ export function FarmMapScreen() {
   const listButton = useRef<HTMLButtonElement>(null);
 
   const requestedVault = search.get("vault")?.toLowerCase();
+  const rememberedLower = rememberedVault?.toLowerCase();
   const plotIndices = mapPlotIndices(states.map((result) => result.data));
   const selectedIndex =
     plotIndices.find((index) => list[index]?.vault === selectedVault) ??
     (requestedVault ? plotIndices.find((index) => list[index]?.vault.toLowerCase() === requestedVault) : undefined) ??
+    (rememberedLower ? plotIndices.find((index) => list[index]?.vault.toLowerCase() === rememberedLower) : undefined) ??
     plotIndices[0];
   const selected = selectedIndex === undefined ? undefined : list[selectedIndex];
 
@@ -112,6 +119,7 @@ export function FarmMapScreen() {
     <div className="farm-home">
       {Boolean(config.factory) && (
         <FarmJourney
+          config={config}
           journey={journey}
           onConnect={() => setConnectOpen(true)}
           onCreate={() => setPlantOpen(true)}
@@ -238,7 +246,10 @@ export function FarmMapScreen() {
                         state={states[index]?.data}
                         error={states[index]?.error}
                         selected={index === selectedIndex}
-                        onSelect={() => setSelectedVault(entry.vault)}
+                        onSelect={() => {
+                          setSelectedVault(entry.vault);
+                          selectVault(entry.vault);
+                        }}
                       />
                     );
                   })}
@@ -305,7 +316,10 @@ export function FarmMapScreen() {
         <PlantFarmModal
           onClose={() => setPlantOpen(false)}
           onConnect={() => setConnectOpen(true)}
-          onPlanted={(vault) => setSelectedVault(vault)}
+          onPlanted={(vault) => {
+            setSelectedVault(vault);
+            selectVault(vault);
+          }}
         />
       )}
       {fenceOpen && <FenceRulesModal onClose={() => setFenceOpen(false)} />}
@@ -314,10 +328,12 @@ export function FarmMapScreen() {
 }
 
 function FarmJourney({
+  config,
   journey,
   onConnect,
   onCreate,
 }: {
+  config: ChainConfig;
   journey: JourneySummary;
   onConnect: () => void;
   onCreate: () => void;
@@ -325,6 +341,11 @@ function FarmJourney({
   const [expanded, setExpanded] = useState(false);
 
   if (journey.complete && !expanded) {
+    const completeDetail = config.routeUnavailable
+      ? `Test prices on ${config.name} are off · Trades blocked`
+      : config.testnet
+        ? "Vault funded · Waiting for runner to start"
+        : "Vault funded & Farmhand active";
     return (
       <div className="quest-complete-bar">
         <button
@@ -337,7 +358,7 @@ function FarmJourney({
             <Icon name="check" />
           </span>
           <strong>Your vault is set up</strong>
-          <small>Vault funded &amp; Farmhand permitted</small>
+          <small>{completeDetail}</small>
         </button>
       </div>
     );
@@ -495,7 +516,7 @@ function EmptyMeadowStage({
                 className={`game-btn ${idx === 0 ? "game-btn-gold game-btn-hero" : "game-btn-wood"}`}
                 onClick={() => onSwitchLive(chain)}
               >
-                <Icon name="sprout" /> Switch to {chain.name}
+                <Icon name="sprout" /> Use {chain.name}
               </button>
             ))
           ) : !account ? (
@@ -542,7 +563,20 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
   const unverified = origin.data?.status === "unverified";
   const status = state ? fieldSceneStatus(state) : undefined;
   const scene = unverified ? "unverified" : status ?? (error ? "unreadable" : "loading");
-  const info = FRIENDLY_SCENE_LABEL[scene] ?? { label: "Checking…", kind: "neutral" as const };
+  const hasActiveHosted = Boolean(
+    state &&
+      config.farmhandOperator &&
+      state.grants.some((g) => isLivePermit(g, state.nowSeconds) && g.operator.toLowerCase() === config.farmhandOperator!.toLowerCase()),
+  );
+  const ended = state ? classifyEndedGrants(state.grants, state.nowSeconds) : { kind: "none" as const };
+  const info =
+    scene === "active" && config.routeUnavailable
+      ? ({ label: "Can't trade here", kind: "warning" as const })
+      : scene === "active" && config.testnet && hasActiveHosted
+        ? ({ label: "Waiting to start", kind: "info" as const })
+        : ended.kind === "expired"
+          ? ({ label: formatPlanEnded(ended.endedAt), kind: "warning" as const })
+          : (FRIENDLY_SCENE_LABEL[scene] ?? { label: "Checking…", kind: "neutral" as const });
   return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info };
 }
 
@@ -562,8 +596,13 @@ function FieldPlot({
   const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault);
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
-  const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
-  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState, config.testnet ? "resting" : "active");
+  const operatorSummary = describeVaultOperators(
+    config,
+    state ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((grant) => grant.operator))] : [],
+    currentSettingsState,
+    config.testnet ? "resting" : "active",
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
+  );
   const worker = operatorSummary.art ?? art.customAgentFarmhand;
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
@@ -621,8 +660,25 @@ export function describeVaultOperators(
   operators: readonly Address[],
   settingsState: CurrentSettingsViewState = { kind: "none" },
   pose: "active" | "resting" = "resting",
+  endedGrants?: EndedGrantState,
 ): { label: string; detail?: string; isHosted: boolean; avatarSrc?: string; art?: ArtAsset } {
   if (operators.length === 0) {
+    if (endedGrants?.kind === "stopped") {
+      return {
+        label: "Stopped",
+        detail: "Permissions revoked · No Farmhand active",
+        isHosted: false,
+        art: art.permissionGate,
+      };
+    }
+    if (endedGrants?.kind === "expired") {
+      return {
+        label: formatPlanEnded(endedGrants.endedAt),
+        detail: "No Farmhand active",
+        isHosted: false,
+        art: art.fieldRest,
+      };
+    }
     return { label: "No Farmhand hired yet", isHosted: false };
   }
   const hosted = config.farmhandOperator?.toLowerCase();
@@ -631,9 +687,14 @@ export function describeVaultOperators(
   if (allHosted || anyHosted) {
     const identity = resolveHostedFarmhand(settingsState, pose);
     if (allHosted) {
+      const statusPrefix = config.routeUnavailable
+        ? `Can't trade on ${config.name} · `
+        : config.testnet
+          ? "Waiting for runner · "
+          : "";
       return {
         label: identity.name,
-        detail: `${config.testnet ? "Not working yet · " : ""}Operator ${shortAddress(operators[0])}`,
+        detail: `${statusPrefix}Operator ${shortAddress(operators[0])}`,
         isHosted: true,
         avatarSrc: identity.avatarSrc,
         art: identity.art,
@@ -663,8 +724,17 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const permits = verified && state ? inspectorPermits(state) : [];
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
-  const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
-  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState);
+  const activeOps = state
+    ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((grant) => grant.operator))]
+    : [];
+  const operatorSummary = describeVaultOperators(
+    config,
+    activeOps,
+    currentSettingsState,
+    "resting",
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
+  );
+  const unavailableNotice = routeUnavailableNotice(config);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
   const hasFunds = vaultHasFunds(state);
   const vault = vaultHref("/vault", entry.vault);
@@ -725,6 +795,8 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
               </div>
               {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
             </div>
+
+            {unavailableNotice && <Notice kind="warning">{unavailableNotice}</Notice>}
 
             {operatorSummary.isHosted && currentSettingsState.kind === "retry" && (
               <CurrentSettingsNotice
@@ -797,10 +869,10 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
   const status = grantStatusInfo(grant, state.nowSeconds);
   const retired = status.label !== "Active";
   return (
-    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Grant #${grant.id}`}>
+    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Permission ${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
-          <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+          <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
         {retired && <Status {...status} />}
@@ -835,8 +907,16 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
-  const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
-  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState);
+  const operators = state
+    ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.operator))]
+    : [];
+  const operatorSummary = describeVaultOperators(
+    config,
+    operators,
+    currentSettingsState,
+    "resting",
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
+  );
   const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
 
   return (
@@ -896,7 +976,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
               <li key={grant.id.toString()}>
                 <div className="field-permit-heading">
                   <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
-                    <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+                    <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
                   </Link>
                   <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
                 </div>
