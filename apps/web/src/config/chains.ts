@@ -117,6 +117,11 @@ export interface ChainConfig {
   farmhand: "blue-chip" | "hash";
   farmhandOperator?: Address;
   /**
+   * True when Frog Farm's hosted Farmhand fleet runs for this chain's hosted operator (frogfarm-fleet@<chainId>), so a
+   * hire is served within minutes. Hedera testnet is left unset until its copy is reviewed.
+   */
+  hostedRunnerLive?: boolean;
+  /**
    * TestnetFaucet (contracts/src/TestnetFaucet.sol) that hands out the chain's demo tokens. Testnets only: from a
    * public deployment record in deployments.json or an environment override. Mainnet configs never set it.
    */
@@ -353,6 +358,8 @@ export const baseSepoliaConfig: ChainConfig = {
   },
   stockTrader: { stableToken: baseSepoliaTusdc, stockToken: baseSepoliaTwbtc, v3Fee: baseSepoliaDeployment.uniswapV3PoolFee },
   farmhand: "hash",
+  // frogfarm-fleet@84532 serves the hosted operator; it traded on 2026-12-04 (deploy/records/84532, PR #71).
+  hostedRunnerLive: true,
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
     getAddress(baseSepoliaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS", rawEnv.baseSepoliaFaucet) ??

@@ -66,15 +66,21 @@ export function routeUnavailableNotice(
 
 /** Chain-aware availability sentence for the Hire screen so Base Sepolia never shows Hedera testnet copy. */
 export function hostedAvailabilityForChain(
-  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable">,
+  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable" | "hostedRunnerLive">,
 ): string {
   const blocked = routeUnavailableNotice(config);
   if (blocked) return blocked;
+  if (config.hostedRunnerLive) return hostedRunnerLiveSentence(config.name);
   if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
   if (config.testnet) {
     return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
   }
   return "";
+}
+
+/** Availability copy for a chain whose hosted Farmhand fleet is running. */
+export function hostedRunnerLiveSentence(chainName: string): string {
+  return `Permissions are live on ${chainName}. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.`;
 }
 
 export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
@@ -303,7 +309,7 @@ export function deriveFarmhandStatus(input: {
   );
   const swaps = activity.filter((item) => item.kind === "Executed");
 
-  if (config.testnet && usesHostedOperator) {
+  if (config.testnet && usesHostedOperator && !config.hostedRunnerLive) {
     return {
       code: "not-running",
       label: "Waiting to start",
