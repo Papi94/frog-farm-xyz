@@ -152,7 +152,13 @@ it("signs only hosted Advanced controls and rejects a fee that cannot affect the
   for (const token of [draft.stableAddress, draft.basket[0].address]) {
     expect(build(draft, { spreadBps: { [token]: 90 } }, base).transaction.data).not.toBe(start.transaction.data);
   }
-  expect(build(draft, { v3Fee: 500 }, base).transaction.data).not.toBe(start.transaction.data);
+  // Use a second configured tier in the fixture, independent of the live pool's default.
+  const [defaultPool] = base.v3Pools;
+  const v3Fee = defaultPool.fee === 3_000 ? 500 : 3_000;
+  const twoTierMarket = { ...base, v3Pools: [defaultPool, { ...defaultPool, fee: v3Fee,
+    address: "0x5555555555555555555555555555555555555555" as const }] };
+  const defaultRoute = build(draft, undefined, twoTierMarket);
+  expect(build(draft, { v3Fee }, twoTierMarket).transaction.data).not.toBe(defaultRoute.transaction.data);
   expect(() => build(draft, { spreadBps: { [draft.stableAddress]: 120 } }, base)).toThrow("Confirm Advanced");
   expect(build(draft, { spreadBps: { [draft.stableAddress]: 120 }, confirmed: true }, base).transaction.data).not.toBe(start.transaction.data);
   expect(() => build(makeDraft("weathervane"), { v3Fee: 500 })).toThrow("cannot be signed");
