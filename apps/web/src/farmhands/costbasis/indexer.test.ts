@@ -1,6 +1,6 @@
 import { numberToHex, type Address, type Hex } from "viem";
 import { afterEach, expect, it, vi } from "vitest";
-import { fillFingerprint } from "./costbasis";
+import { EMPTY_FINGERPRINT, fillFingerprint } from "./costbasis";
 import { readFillsLedger } from "./indexer";
 import { basisVerification, positionProgress } from "./progress";
 
@@ -55,6 +55,7 @@ it("fetches the chain-scoped Go ledger, exposes its exact position and compares 
   expect(positionProgress(ledger!, { ...request, resetAt: 1007n }, prices).exit).toEqual(progress.exit);
   expect(positionProgress(ledger!, { ...request, resetAt: 1008n }, prices).exit).toMatchObject({ open: false });
   expect(progress).toMatchObject({ basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, targetPct: 1000n, reached: true });
+  expect(progress.currentValuation).toMatchObject({ source: "current-chainlink", label: "At current Chainlink price", upNowPct: 1000n });
   expect(progress.fills.map(({ side, txHash }) => [side, txHash])).toEqual([["buy", hashes[0]], ["buy", hashes[1]], ["sell", hashes[2]]]);
   expect(positionProgress(ledger!, request)).toMatchObject({ basisE8: undefined, valueE8: undefined, reached: undefined });
 
@@ -76,6 +77,17 @@ it("preserves raw amounts above the safe integer range", async () => {
   const ledger = await readFillsLedger(config, vault, [2n, 10n], signal);
   expect(ledger?.fills[0].amountIn).toBe(amount);
   expect(ledger?.byGrant[0].amountIn).toBe(amount + 20_000_000n);
+});
+
+it.each([0, 2])("accepts the Go empty ledger shape with fromBlock %i and lastBlock 0", async (fromBlock) => {
+  const wire = { ...wireLedger(), fromBlock, lastBlock: 0, count: 0, fills: [], fingerprint: EMPTY_FINGERPRINT,
+    byGrant: wireLedger().byGrant.map(({ grantId }) => ({ grantId, count: 0, amountIn: "0", amountOut: "0" })) };
+  endpoint(wire);
+  const ledger = await readFillsLedger(config, vault, [2n, 10n], signal);
+  expect(ledger).toMatchObject({ fromBlock: BigInt(fromBlock), lastBlock: 0n, count: 0, fingerprint: EMPTY_FINGERPRINT, fills: [] });
+  expect(positionProgress(ledger!, request).position).toMatchObject({ units: 0n, cost: 0n });
+  endpoint({ ...wire, lastBlock: 2 });
+  await expect(readFillsLedger(config, vault, [2n, 10n], signal)).rejects.toThrow("inconsistent fills ledger");
 });
 
 it.each([false, true])("checks the complete ledger across two Go pages (changed totals: %j)", async (changed) => {
