@@ -93,8 +93,8 @@ var journal = map[sdk.Code]string{
 	CodeTPSold:             "Sold {amount} to take profit on {asset}. It was up {upNowPct} on its cost of {basis}, past the +{targetPct} line.",
 	CodeFinished:           "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
 	CodeTPPending:          "Held. A sale of {asset} was sent and its outcome is not known yet, so no other sale is made until it is.",
-	CodeSalePendingUnknown: "Held. A sale of {asset} sent {age} ago is waiting to confirm, so no other sale is made until it does. Transaction 0x{tx}.",
-	CodeTPPartial:          "Took part of the profit on {asset}: sold {sold} of {target}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
+	CodeSalePendingUnknown: "Held. A sale of {asset} sent {age} ago is waiting to confirm, so no other sale is made until it does.",
+	CodeTPPartial:          "Took part of the profit on {asset}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
 	CodeSellTooLow:         "Held the take-profit sale. The sell permission for {asset} has {allowed} left, less than the {need} still to sell. Raise the sell limit to finish.",
 	CodeTPRearm:            "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
 	CodeBasisError:         "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
@@ -131,6 +131,7 @@ func Spec() sdk.Spec {
 		OverCap:     sdk.OverCapClamp,
 		Codes:       codes,
 		Journal:     journal,
+		States:      states(),
 		Build: func(v any) (sdk.Parts, error) {
 			s, ok := v.(Settings)
 			if !ok {
@@ -158,6 +159,28 @@ func Spec() sdk.Spec {
 }
 
 func init() { sdk.Register(Spec()) }
+
+// states maps hold codes to report states: a finished exit is finished, and the buy pacing and the News Gate pause.
+// Every other hold is waiting.
+func states() map[sdk.Code]sdk.State {
+	m := map[sdk.Code]sdk.State{CodeFinished: sdk.StateFinished, CodeCooldown: sdk.StatePaused, CodeMaxBuys: sdk.StatePaused}
+	for _, c := range newsgate.Codes() {
+		m[c] = sdk.StatePaused
+	}
+	return m
+}
+
+// TriggerName is a trigger kind's name in reasons and reports, as a catalog name: drop-24h, below-high, or below-avg.
+func TriggerName(kind string) string {
+	switch kind {
+	case TriggerDrop24h:
+		return "drop-24h"
+	case TriggerBelowHigh:
+		return "below-high"
+	default:
+		return "below-avg"
+	}
+}
 
 // Strategy is Trench Digger's decision rule.
 type Strategy struct{ s Settings }
@@ -255,13 +278,13 @@ func (t *Strategy) dip(snap sdk.Snapshot, price int64) (sdk.Intent, []sdk.Reason
 	}
 	if best == nil {
 		if missing != nil {
-			return hold(sdk.R(CodeNoHistory, sdk.Name("trigger", missing.Kind)))
+			return hold(sdk.R(CodeNoHistory, sdk.Name("trigger", TriggerName(missing.Kind))))
 		}
 		depth := closest.DepthBps
 		if depth < 0 {
 			depth = 0
 		}
-		return hold(sdk.R(CodeNoDip, sdk.Name("trigger", closest.Trigger.Kind), sdk.Bps("need", closest.Trigger.Bps),
+		return hold(sdk.R(CodeNoDip, sdk.Name("trigger", TriggerName(closest.Trigger.Kind)), sdk.Bps("need", closest.Trigger.Bps),
 			sdk.Bps("depth", depth), sdk.PriceE8("price", price)))
 	}
 
@@ -384,6 +407,115 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 	return sdk.Intent{}, []sdk.Reason{sdk.R(CodeTPWaiting, nums...)}, false
 }
 
+// Watch says what would make Trench Digger act next, from the same inputs Decide reads:
+//
+//   - watch-dip: the closest trigger that has not fired, with the highest price at which it fires, exactly
+//     floor(ref × (10000 − need) / 10000) for its reference price, and the buy size;
+//   - watch-take-profit, with the takeProfit exit: the position value at which the sale is due, the basis ×
+//     (100 + upPct) / 100 line from costbasis.Evaluate, while Trench Digger holds a position below it.
+//
+// It returns nothing when the settings do not match the snapshot or a price source is stale.
+func (t *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
+	s := t.s
+	asset := snap.Asset
+	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !t.listed(asset.Token.Address) {
+		return nil
+	}
+	market := asset.Market
+	tick, okT := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, market))
+	rnd, okR := sdk.FreshSignal[sdk.Round](snap, sdk.SignalKey(sdk.RoleChainlinkRound, market))
+	if !okT || !okR {
+		return nil
+	}
+	price := tick.Value.PriceE8
+	if s.PriceSource == SourceChainlink {
+		price = rnd.Value.AnswerE8
+	}
+	var out []sdk.Reason
+	if r, ok := t.watchDip(snap, price); ok {
+		out = append(out, r)
+	}
+	if s.Exit.TakeProfit() {
+		if r, ok := t.watchTakeProfit(snap, rnd.Value.AnswerE8); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// watchDip is the closest unfired trigger's buy line, when no trigger fires and every trigger can be judged.
+func (t *Strategy) watchDip(snap sdk.Snapshot, price int64) (sdk.Reason, bool) {
+	s := t.s
+	market := snap.Asset.Market
+	var hs, ds sdk.Candles
+	if h, ok := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(sdk.RoleCoinbaseHourly, market)); ok {
+		hs = h.Value
+	}
+	if d, ok := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(sdk.RoleCoinbaseDaily, market)); ok {
+		ds = d.Value
+	}
+	var closest *Eval
+	for _, tr := range s.Triggers {
+		ev, ok := Evaluate(tr, snap.Now, price, hs, ds)
+		if !ok || ev.Fired() {
+			return sdk.Reason{}, false
+		}
+		if closest == nil || ev.Ratio().Cmp(closest.Ratio()) > 0 {
+			e := ev
+			closest = &e
+		}
+	}
+	if closest == nil {
+		return sdk.Reason{}, false
+	}
+	size, err := sdk.ParseUnits(s.BuySize, snap.Stable.Decimals)
+	if err != nil {
+		return sdk.Reason{}, false
+	}
+	return sdk.R(sdk.CodeWatchDip, sdk.Name("trigger", TriggerName(closest.Trigger.Kind)), sdk.PriceE8("price", closest.LineE8()),
+		sdk.Amount("amount", size, snap.Stable.Decimals, snap.Stable.Symbol)), true
+}
+
+// watchTakeProfit is the take-profit line while a position is below it and no sale is pending or finished.
+func (t *Strategy) watchTakeProfit(snap sdk.Snapshot, assetE8 int64) (sdk.Reason, bool) {
+	s := t.s
+	asset, stable := snap.Asset.Token, snap.Stable
+	for _, tr := range snap.Book.Trades {
+		if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && tr.Pending && !tr.Filled && !tr.DryRun {
+			return sdk.Reason{}, false
+		}
+	}
+	if stable.Oracle == nil || !stable.Oracle.Usable {
+		return sdk.Reason{}, false
+	}
+	fills := costbasis.BookFills(snap.Book.Trades, asset.Symbol)
+	pos, err := costbasis.Compute(fills)
+	if err != nil {
+		return sdk.Reason{}, false
+	}
+	run, err := costbasis.ExitOf(fills, s.Exit.SellSharePct, snap.Book.ResetAt)
+	if err != nil || (run.Open && s.Exit.After == AfterStop && run.Remaining.Sign() == 0) {
+		return sdk.Reason{}, false
+	}
+	prog, err := costbasis.Evaluate(pos, costbasis.Prices{AssetE8: assetE8, StableE8: stable.Oracle.PriceE8,
+		AssetDecimals: asset.Decimals, StableDecimals: stable.Decimals}, s.Exit.UpPct)
+	if err != nil || !prog.HasPosition || prog.Reached {
+		return sdk.Reason{}, false
+	}
+	return sdk.R(sdk.CodeWatchTakeProfit, sdk.PriceE8("value", TakeProfitLineE8(prog.BasisE8, s.Exit.UpPct))), true
+}
+
+// TakeProfitLineE8 is the position value at which the take-profit sale is due: basis × (100 + upPct) / 100, rounded
+// down.
+func TakeProfitLineE8(basisE8, upPct int64) int64 {
+	v := new(big.Int).Mul(big.NewInt(basisE8), big.NewInt(100+upPct))
+	v.Quo(v, big.NewInt(100))
+	if !v.IsInt64() {
+		return 0
+	}
+	return v.Int64()
+}
+
 func (t *Strategy) listed(addr string) bool {
 	for _, a := range t.s.Assets {
 		if strings.EqualFold(a, addr) {
@@ -400,6 +532,13 @@ type Eval struct {
 	RefE8 int64
 	// DepthBps is how far the price is below the reference.
 	DepthBps int64
+}
+
+// LineE8 is the highest price at which the trigger fires against its reference: floor(ref × (10000 − need) / 10000).
+// DropBps(p, ref) ≥ need holds exactly for p at or below it.
+func (e Eval) LineE8() int64 {
+	v := new(big.Int).Mul(big.NewInt(e.RefE8), big.NewInt(10_000-e.Trigger.Bps))
+	return v.Quo(v, big.NewInt(10_000)).Int64()
 }
 
 // Fired reports whether the dip reaches the trigger.

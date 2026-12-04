@@ -14,5 +14,42 @@
   "readApi": {
     "listen": "0.0.0.0:8080",
     "corsOrigins": ["http://localhost:3000"]
+  },
+  "houseOperators": ["0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"],
+  "stables": [{"address": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb", "decimals": 6}],
+  "minTradeUsdE6": "5000000",
+  "money": {
+    "tokens": [
+      {
+        "address": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "feed": "0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5",
+        "maxStalenessSeconds": 90000
+      },
+      {
+        "address": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+        "feed": "0x058fE79CB5775d4b167920Ca6036B824805A9ABd",
+        "maxStalenessSeconds": 90000
+      },
+      {
+        "address": "0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7",
+        "feed": "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
+        "maxStalenessSeconds": 90000
+      },
+      {
+        "address": "0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441",
+        "feed": "0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a",
+        "maxStalenessSeconds": 90000
+      },
+      {
+        "address": "0xCb5634fd1f46848175541Ee292D23f7dC9731D59",
+        "feed": "0xF111b70231E89D69eBC9f6C9208e9890383Ef432",
+        "maxStalenessSeconds": 90000
+      }
+    ],
+    "nativeSymbol": "HBAR",
+    "roundWalk": {
+      "maxCalls": 5000,
+      "pollSeconds": 300
+    }
   }
 }

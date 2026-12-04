@@ -160,6 +160,21 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 - The backend pushes reports and reporter authorizations to the indexer over the private Tailscale network. The ingest endpoints, `POST /v1/ingest/reports` and `POST /v1/ingest/authorizations`, listen only on the indexer's tailnet interface. The public interface serves the read API only, so the ingest endpoints are not reachable or discoverable from the internet. By default the indexer binds the ingest listener only to its configured tailnet address, separate from the public read listener, and refuses to start ingest on a wildcard or public address unless the public fallback below is explicitly enabled. It reads at most 16 KiB of an ingest request body and rejects anything larger before decoding, with code `payload-too-large` on both ingest endpoints.
 - The indexer never stores, logs to the public API, or returns the network address of a report sender. Reports contain no hostnames, RPC URLs, keys, or provider credentials; the audit redaction rules apply.
 - Without a tailnet, the fallback is public HTTPS ingest endpoints behind the indexer's reverse proxy. The backend's address is then visible only to the indexer host, and the signature rules below still apply.
+- **Public BYO ingest.** Bring-your-own agents run on their owners' machines, so they cannot reach the house ingest. They post to a separate listener, configured by `byoIngest` and off unless configured. It binds a loopback address only and is published through the Cloudflare Tunnel on its own hostname, behind Cloudflare WAF per-IP rate limits. Its guardrails:
+  - **What is public.** Only `POST /v1/byo/authorizations` and `POST /v1/byo/reports`, with the same request bodies, `*-response.v1` answers, and signature rules as the house ingest. The house paths answer 404 there. Proposals (`POST /v1/byo/proposals`) are not served yet.
+  - **The house ingest stays private.** While `byoIngest` is on, the indexer refuses a house ingest listener that is not a loopback IP and refuses the public ingest fallback flag. A config test checks every committed indexer config.
+  - **House operators are refused.** A request naming a configured house operator, as operator or reporter, is rejected; hosted Farmhands report only on the private ingest. Holds and decisions must be payload v2 with `provider` `external`, the only provider allowed `x-` codes. Execution-context reports must be payload v2.
+  - **Check order.** The cheapest check that can refuse a request does, and nothing before the last check costs an RPC call:
+    1. body size (16 KiB) and content type;
+    2. a global token bucket;
+    3. strict decoding and the chain ID;
+    4. signature recovery, the house-operator refusal, the clock skew of a report, and the expiry of an authorization;
+    5. the follower's indexed state, with no RPC call. The vault is indexed; the grant is indexed, unrevoked, and unexpired; it names the signed operator; that operator is neither the vault's owner nor the vault; and a report's reporter holds the grant's current authorization;
+    6. a per-signer token bucket;
+    7. the payload schema and provider rules;
+    8. one on-chain `getGrant`, which must name the operator and must not be revoked, even before the follower indexes the revocation; then the durable append.
+  - **Quotas.** A request from a key that holds no live grant is refused at step 5, before the per-signer limiter, so strangers cost no RPC call and take no limiter slot. The per-signer table is also sized above what the global bucket can fill while buckets refill, so it is never full when a real signer arrives. Defaults: 300 requests a minute with a burst of 60 globally, 12 a minute with a burst of 6 per signer.
+  - **Logs.** The listener never reads client addresses or forwarding headers. Accepted requests are logged at Info; refusals and rate limits only at Debug, so public clients cannot flood the log.
 
 ### Report authenticity
 

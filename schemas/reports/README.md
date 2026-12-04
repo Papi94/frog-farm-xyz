@@ -9,8 +9,8 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [payloads/hold.v1.schema.json](payloads/hold.v1.schema.json) | Payload for kind `hold`: a reason code, an optional restricted summary, and the policy checks. |
 | [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the advisory `decisionSequence`, and advisory amounts. |
 | [payloads/hold.v2.schema.json](payloads/hold.v2.schema.json), [payloads/decision.v2.schema.json](payloads/decision.v2.schema.json), [payloads/execution-context.v2.schema.json](payloads/execution-context.v2.schema.json) | Payload v2 for the same three kinds, chosen by `schemaVersion` "2". No free text: typed reasons, `watch[]`, `state`, `coalesce`, the provider enum. See "Payload v2" below. |
-| [catalog.json](catalog.json), [catalog.v1.schema.json](catalog.v1.schema.json) | The one copy catalog: reason code to template plus the typed fields the template needs. S0 ships a seed; B1b generates it from the Go journal templates with a `-check` in CI. |
-| [render-vectors.json](render-vectors.json) | Case list: reason to exact sentence. B1b and C2 fill `want`. |
+| [catalog.json](catalog.json), [catalog.v1.schema.json](catalog.v1.schema.json) | The one copy catalog: reason code to template plus the typed fields the template needs, generated from the Go journal templates by `backend/cmd/catalog` (package `backend/internal/catalog`), with a `-check` mode. |
+| [render-vectors.json](render-vectors.json) | Reason to exact sentence. `cmd/catalog` fills `want` from the Go renderer; the TypeScript renderer must match each byte for byte. |
 | [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
 | [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
 | [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization as this whole object, with `schemaVersion`, `chainId`, `authorization`, and `signature` as accepted, and it can be a revocation. |
@@ -37,9 +37,13 @@ The EIP-712 envelope, domains, and `kind` strings do not change. Ingest and the 
 
 JSON Schema cannot express these rules, so the Go and TS checkers enforce them: unique field keys within a reason, `reasons[0].code == reasonCode`, catalog membership, and the 8192-byte payload cap.
 
+In Go, `report.ValidatePayload` reads `schemaVersion` first and checks the payload against that version's checker, then runs `report.CheckPayloadRules` for the rules above. The indexer runs the embedded JSON Schema for `(kind, schemaVersion)` and then the same `CheckPayloadRules`. Catalog membership uses the lookup below: `strategies[strategy.name][code]`, then `shared[code]`. A standard code from another strategy, or a `plan` line, is therefore rejected. `backend/internal/report/catalog.json` is an embedded copy of `catalog.json`. Both are generated from the Go journal templates by `go run ./cmd/catalog` from `backend/`, which also fills every `want` in `render-vectors.json`; `go run ./cmd/catalog -check` fails when any of the three is out of date.
+
+The schemas alone allow a payload of about 21 KB (every array full and every field at its widest), so the 8192-byte cap is what bounds a report. `TestLargestHostedPayloadFits` in `backend/internal/report` builds the largest hold.v2 and decision.v2 that a hosted Farmhand can sign, using the catalog itself. It takes 8 reasons and 3 watch entries of the largest catalog entry for the strategy, every value at its widest, every other string at its schema maximum, and 24 checks of maximum length. The test signs each payload and asserts that the payload is at most 8192 bytes and the ingest request at most 16384 bytes. With the seed catalog, the largest payload is 7567 bytes (a Trench Digger decision). Custom `x-` codes from external agents are bounded only by the cap, which the signer and ingest both enforce.
+
 ### Catalog lookup
 
-To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style. Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
+To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style, which the plain-text renderer writes in backticks (see the `byo-custom-code` render vector). Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
 
 ## Encoding summary
 
@@ -86,7 +90,9 @@ These keys are public and protect nothing. Never fund them on a live network.
 The file holds the type hashes and domain separators, then:
 
 - `authorizations`: an authorization (nonce 1) and a revocation (nonce 2, zero-address reporter);
-- `reports`: one report for each kind, with sequences 1 to 3;
+- `reports`: one payload v1 report for each kind, with sequences 1 to 3;
+- `reportsV2`: payload v2 reports with sequences 4 to 7: a Trench Digger `decision.v2` and its `execution-context.v2`, a `hold.v2` with three watch lines, and a bring-your-own `hold.v2` with provider `external`, no `settingsHash`, and `x-` codes. They are a separate list so that a v1-only verifier still passes on `reports`;
+- `negativeV2`: correctly signed `hold.v2` reports, covered by the nonce-1 authorization, whose payload breaks one v2 rule and must be rejected with `payload-invalid`. The broken rules are an `x-` code from provider `rules`, a code missing from the catalog, another strategy's code, a standard code from an external agent that is not in the catalog, `reasonCode` differing from `reasons[0].code`, a repeated field key, and a missing `settingsHash`;
 - `negative`: requests that must be rejected with `expectedError`. They cover a wrong chain, grant, kind, or vault, an altered payload, a report signed by the operator, an authorization signed by the reporter, high-s and `v` 0 signatures, a report issued after the authorization expired, and a report checked against a revocation. All negative requests are schema-valid, so a schema check alone never catches them.
 
 Each vector includes the typed data in `eth_signTypedData_v4` form, the struct hash, the digest, the signature (`r`, `s`, `v`, and hex), and the full ingest request. Report vectors also hold the payload text, its base64 form, and `payloadHash`. Negative vectors that fail at signature recovery list the digest a verifier rebuilds and the address that plain `ecrecover` returns.
@@ -106,7 +112,7 @@ go vet ../schemas/reports/gen/main.go
 
 ### Cross-check with cast
 
-`cast-check.sh` recomputes the vectors with Foundry's `cast` and `jq`, independently of Go. It checks the type hashes, domain separators, struct hashes, and digests with `cast keccak` and `cast abi-encode`. It recomputes each payload hash from the base64-decoded bytes. It re-signs every typed-data vector with `cast wallet sign --data` and anvil's test mnemonic, and checks each negative digest and its recovered address with `cast wallet verify --no-hash`.
+`cast-check.sh` recomputes the vectors with Foundry's `cast` and `jq`, independently of Go. It checks the type hashes, domain separators, struct hashes, and digests with `cast keccak` and `cast abi-encode`. It recomputes each payload hash from the base64-decoded bytes. It re-signs every typed-data vector with `cast wallet sign --data` and anvil's test mnemonic, and checks each negative digest and its recovered address. Recovery uses `cast wallet verify --no-hash` where the installed cast has that flag, and otherwise the ecrecover precompile through `chisel eval`, which runs locally. The `reportsV2` and `negativeV2` vectors get the same payload-hash, struct-hash, digest, and signature checks as `reports`.
 
 ```sh
 CAST=/path/to/foundry/cast schemas/reports/cast-check.sh   # from the repository root; prints "all cast checks passed"

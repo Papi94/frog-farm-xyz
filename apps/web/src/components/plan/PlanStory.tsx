@@ -171,37 +171,78 @@ function planStartedValue(plan: VaultPlanSummary): string {
 
 /**
  * Resolves the "How it ends" beat strictly from schemas/reports/catalog.json:
- * - Finished plans render `plan-ended-*`.
+ * - Finished plans render `plan-ended-*` without attaching the permit end date.
  * - Active plans render `plan-exit-take-profit`, `plan-exit-take-profit-repeat`,
  *   `plan-exit-on-park-cash`, `plan-exit-on-park-hold`, `plan-exit-on-date`, or `plan-exit-until-stopped`.
  */
 function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
   const unverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
   const hasRuleAboveDate =
-    (plan.state === "finished" && Boolean(plan.endReason)) ||
-    (!unverified && (plan.settings?.exit?.mode === "takeProfit" || Boolean(plan.settings?.onPark)));
+    plan.state !== "finished" &&
+    !unverified &&
+    (plan.settings?.exit?.mode === "takeProfit" || Boolean(plan.settings?.onPark));
   return {
     value: renderPlanHowItEndsLine(plan),
-    detail: hasRuleAboveDate && plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
+    detail: hasRuleAboveDate && plan.endsAt ? `Permit ends ${formatUtcDay(plan.endsAt)}` : undefined,
   };
 }
 
 /**
- * Resolves the "Right now" beat using strictly catalog watch[] lines plus the plain state label.
- * Never duplicates Heartbeat's liveness line or constructs prose outside schemas/reports/catalog.json.
+ * Resolves the "Right now" beat directly from plan state and budget progress without repeating
+ * the header status badge, Heartbeat's liveness line, or WatchLine's watch[] triggers.
  */
-function planRightNowBeat(
-  plan: VaultPlanSummary,
-  latestReport: ReportPayloadV2 | null,
-): { value: string; detail?: string } {
-  const badge = planBadge(plan);
-  if (latestReport && latestReport.watch.length > 0) {
-    return {
-      value: badge.label,
-      detail: renderCatalogReason(latestReport.watch[0], latestReport.strategy.name),
-    };
+function planRightNowBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
+  if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
+    return { value: "Waiting for on-chain settings" };
   }
-  return { value: badge.label };
+  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") {
+    return { value: "Holding while settings fail checks" };
+  }
+  if (plan.state === "finished") {
+    return { value: "Trading ended" };
+  }
+  if (plan.state === "parked") {
+    return { value: "Paused at your loss stop" };
+  }
+  if (plan.state === "starting") {
+    return { value: "Awaiting first check" };
+  }
+
+  const primaryAsset = plan.assets[0];
+  const buyGrant = plan.grants.find((g) => g.role === "buy");
+  const spendSummary =
+    buyGrant && primaryAsset
+      ? `${formatTokenAmount(BigInt(buyGrant.spentRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} of ${formatTokenAmount(BigInt(buyGrant.totalBudgetRaw), primaryAsset.stable.decimals, primaryAsset.stable.symbol)} budget used`
+      : undefined;
+
+  switch (plan.activity) {
+    case "buying":
+      return { value: "Executing a buy order", detail: spendSummary };
+    case "selling":
+      return { value: "Executing a sell order", detail: spendSummary };
+    case "sell-only":
+      return { value: "Buying off, sell monitor active", detail: spendSummary };
+    case "no-cash":
+      return {
+        value: `Needs ${primaryAsset?.stable.symbol ?? "cash"} for next buy`,
+        detail: spendSummary,
+      };
+    case "paused":
+      return { value: "Trading paused", detail: spendSummary };
+    case "holding":
+      return {
+        value: primaryAsset ? `Holding ${primaryAsset.asset.symbol}` : "Holding current balance",
+        detail: spendSummary,
+      };
+    default:
+      return {
+        value: spendSummary ?? "Monitoring market rules",
+        detail:
+          spendSummary && primaryAsset?.book
+            ? `${primaryAsset.book.fills} on-chain ${primaryAsset.book.fills === 1 ? "fill" : "fills"}`
+            : undefined,
+      };
+  }
 }
 
 function computeTermProgress(
@@ -294,7 +335,7 @@ export function PlanStory({
             value: planStartedValue(plan),
             detail: term ? `Day ${term.dayNow} of ${term.totalDays}` : undefined,
           }}
-          rightNow={planRightNowBeat(plan, latestReport)}
+          rightNow={planRightNowBeat(plan)}
           howItEnds={planHowItEndsBeat(plan)}
           activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
         />

@@ -139,6 +139,27 @@ describe("MoneyTiles", () => {
     expect(text).toContain("Farmhands can't trade on this network yet. Your vault still holds your tokens.");
     expect(html).toContain("ff-metric-grid--3");
   });
+
+  it("gates per-token dollar display on priceStatus === fresh so stale worthTodayUsdE6 never renders dollars", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const staleWithWorth: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((token) =>
+          token.symbol === "tWBTC"
+            ? { ...token, priceStatus: "stale", worthTodayUsdE6: "155219973" }
+            : token,
+        ),
+      },
+    };
+    const html = renderToStaticMarkup(createElement(MoneyTiles, { summary: staleWithWorth }));
+    const text = stripTags(html);
+
+    expect(text).toContain("0.00293 tWBTC · Price unavailable right now");
+    expect(text).not.toContain("0.00293 tWBTC · $155.22");
+    expect(text).toContain("350.00 tUSDC · $350.00");
+  });
 });
 
 describe("ValueChart", () => {
@@ -218,6 +239,36 @@ describe("ValueChart", () => {
     expect(mixedText).not.toContain("Price feed stale during shaded window: tUSDC");
     expect(mixedText).not.toContain("tWBTC, tUSDC");
     expect(mixedText).not.toContain("tUSDC, tWBTC");
+  });
+
+  it("marks partial-priced points with non-null vaultValueUsdE6 in the SVG, legend, and footnote", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const base = loadHistoryFixture("seven-days");
+    const wbtcAddr = "0x9a65000000000000000000000000000000000002";
+
+    const partialHistory: VaultHistoryV1 = {
+      ...base,
+      points: base.points.map((pt, idx) =>
+        idx === 2
+          ? { ...pt, vaultValueUsdE6: "350000000", partial: true, staleTokens: [wbtcAddr] }
+          : pt,
+      ),
+    };
+    const html = renderToStaticMarkup(
+      createElement(ValueChart, { history: partialHistory, tokens: summary.money.byToken, testnet: true }),
+    );
+    const text = stripTags(html);
+
+    expect(html).toContain("money-chart-partial-dot");
+    expect(text).toContain("Partial price");
+    expect(text).toContain("Partial price points exclude tokens without a fresh Chainlink feed: tWBTC.");
+
+    // Non-partial history must not show the partial marker or legend entry.
+    const cleanHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: base, tokens: summary.money.byToken, testnet: true }),
+    );
+    expect(cleanHtml).not.toContain("money-chart-partial-dot");
+    expect(stripTags(cleanHtml)).not.toContain("Partial price points exclude");
   });
 });
 
@@ -435,6 +486,130 @@ describe("PlanResults", () => {
     expect(invalidText).not.toContain("Blue Chip");
     expect(invalidText).not.toContain("Your own agent");
   });
+
+  it("handles fills-with-null-prices, units-0 sold-all, direct-deposit vs withdrawal, grant-scoped fills, and partial-pricing Notice", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const baseFills = loadActivityTradeFills();
+
+    // 1. fills > 0 with null avgCostE8 / upBps / valueE8 / basisE8 must NOT claim "No dip buys" or "Waiting for first buy".
+    const nullPricesSummary: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        pricing: { partial: true, partialReasons: ["price-stale"], oldestPriceAt: null },
+      },
+      plan: base.plan
+        ? {
+            ...base.plan,
+            assets: base.plan.assets.map((entry) => ({
+              ...entry,
+              price: null,
+              book: entry.book
+                ? {
+                    ...entry.book,
+                    avgCostE8: null,
+                    upBps: null,
+                    valueE8: null,
+                    basisE8: null,
+                  }
+                : null,
+            })),
+          }
+        : null,
+    };
+    const nullPricesText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: nullPricesSummary })));
+    expect(nullPricesText).toContain("You've accumulated 0.00293 tWBTC. Average cost is not available yet.");
+    expect(nullPricesText).toContain("Progress to take profit · Price unavailable right now · target +10%");
+    expect(nullPricesText).toContain("Not available yet");
+    expect(nullPricesText).toContain("Partial USD total.");
+    expect(nullPricesText).toContain("A Chainlink price feed is stale, so that token is excluded from live USD totals.");
+    expect(nullPricesText).not.toContain("No tWBTC dip buys filled yet");
+    expect(nullPricesText).not.toContain("Waiting for first buy");
+    expect(nullPricesText).not.toContain("Cost basis starts after the first buy fill");
+
+    // 2. fills > 0 with units === "0" after full take-profit must show sold-all copy, never "no buys".
+    const soldAllSummary: VaultSummaryV1 = {
+      ...base,
+      plan: base.plan
+        ? {
+            ...base.plan,
+            state: "finished",
+            endReason: "took-profit",
+            assets: base.plan.assets.map((entry) => ({
+              ...entry,
+              book: entry.book
+                ? {
+                    ...entry.book,
+                    fills: 4,
+                    units: "0",
+                    vaultHoldsRaw: "0",
+                    avgCostE8: null,
+                    basisE8: null,
+                    valueE8: null,
+                    upBps: null,
+                  }
+                : null,
+              takeProfit: entry.takeProfit ? { ...entry.takeProfit, reached: true, finished: true, sellAmountRaw: "0" } : null,
+            })),
+          }
+        : null,
+    };
+    const soldAllText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: soldAllSummary })));
+    expect(soldAllText).toContain("All tWBTC bought under this plan was sold at take profit.");
+    expect(soldAllText).toContain("Progress to take profit · Take profit completed · target +10%");
+    expect(soldAllText).toContain("All bought tWBTC sold at take profit");
+    expect(soldAllText).toContain("Take-profit sale completed");
+    expect(soldAllText).not.toContain("No tWBTC dip buys filled yet");
+    expect(soldAllText).not.toContain("Waiting for first buy");
+    expect(soldAllText).not.toContain("Cost basis starts after the first buy fill");
+
+    // 3. vaultHoldsRaw > units (owner deposited directly) must NOT say "after your withdrawal".
+    const directDepositSummary: VaultSummaryV1 = {
+      ...base,
+      plan: base.plan
+        ? {
+            ...base.plan,
+            assets: base.plan.assets.map((entry) => ({
+              ...entry,
+              book: entry.book ? { ...entry.book, vaultHoldsRaw: "493000" } : null,
+            })),
+          }
+        : null,
+    };
+    const directDepositText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: directDepositSummary })),
+    );
+    expect(directDepositText).toContain("Vault holds 0.00493 tWBTC in total, including 0.002 tWBTC not bought by this plan.");
+    expect(directDepositText).not.toContain("after your withdrawal");
+
+    // 4. vaultHoldsRaw < units (owner withdrew) says "after your withdrawal".
+    const withdrawnSummary: VaultSummaryV1 = {
+      ...base,
+      plan: base.plan
+        ? {
+            ...base.plan,
+            assets: base.plan.assets.map((entry) => ({
+              ...entry,
+              book: entry.book ? { ...entry.book, vaultHoldsRaw: "193000" } : null,
+            })),
+          }
+        : null,
+    };
+    const withdrawnText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: withdrawnSummary })));
+    expect(withdrawnText).toContain("Vault holds 0.00193 tWBTC now after your withdrawal.");
+
+    // 5. Fills from unrelated grantIds are filtered out so PlanResults only shows this plan's own fills.
+    const foreignFill: PlanFill = {
+      ...baseFills[0],
+      grantId: "999",
+      txHash: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+    };
+    const filteredText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: base, fills: [...baseFills, foreignFill] })),
+    );
+    expect(filteredText).toContain("0x7a7a");
+    expect(filteredText).not.toContain("0xdead");
+  });
 });
 
 describe("EndStateCard", () => {
@@ -508,6 +683,69 @@ describe("EndStateCard", () => {
       "Withdraw $82.63 of tWBTC",
     ]);
   });
+
+  it("handles zero balances without 'no tokens' or no-op withdraws, missing stable in no-cash, and stale worthTodayUsdE6", () => {
+    const base = loadSummaryFixture("finished-took-profit");
+    const emptyVault: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        worthTodayUsdE6: "0",
+        byToken: base.money.byToken.map((token) => ({
+          ...token,
+          balanceNowRaw: "0",
+          worthTodayUsdE6: "0",
+        })),
+      },
+    };
+
+    for (const kind of allSevenStates) {
+      const view = buildEndStateView(emptyVault, kind);
+      expect(view).not.toBeNull();
+      expect(view!.actions.some((a) => a.id === "withdraw-all" || a.id === "withdraw-asset" || a.id === "withdraw-stable")).toBe(false);
+      const html = renderToStaticMarkup(createElement(EndStateCard, { summary: emptyVault, state: kind }));
+      const text = stripTags(html);
+      expect(text).not.toContain("no tokens");
+      expect(text).not.toContain("Your no tokens");
+      expect(text).not.toContain("Moves no tokens");
+      expect(text).not.toContain("Take my money out");
+    }
+
+    // Missing stable token in no-cash must show cash balance unavailable, never fabricated "0.00 tUSDC".
+    const missingStable: VaultSummaryV1 = {
+      ...emptyVault,
+      money: {
+        ...emptyVault.money,
+        byToken: emptyVault.money.byToken.filter((token) => token.symbol !== "tUSDC"),
+      },
+    };
+    const missingStableText = stripTags(
+      renderToStaticMarkup(createElement(EndStateCard, { summary: missingStable, state: "no-cash" })),
+    );
+    expect(missingStableText).toContain("Cash balance unavailable for tUSDC right now.");
+    expect(missingStableText).not.toContain("0.00 tUSDC");
+
+    // Stale price with populated worthTodayUsdE6 must show raw token amount + "Price unavailable right now.", never dollars.
+    const staleWorth: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((token) => ({
+          ...token,
+          priceStatus: "stale",
+        })),
+      },
+    };
+    const staleTpView = buildEndStateView(staleWorth, "took-profit")!;
+    expect(staleTpView.actions[0].label).toBe("Withdraw 432.626 tUSDC");
+    expect(staleTpView.actions[0].label).not.toContain("$");
+    expect(staleTpView.actions[0].description).toContain("Price unavailable right now.");
+
+    const staleBudgetView = buildEndStateView(staleWorth, "budget-used")!;
+    expect(staleBudgetView.actions[0].label).toBe("Withdraw 0.001465 tWBTC");
+    expect(staleBudgetView.actions[0].label).not.toContain("$");
+    expect(staleBudgetView.actions[0].description).toContain("Price unavailable right now.");
+  });
 });
 
 describe("MoneyActions & WalletPreview", () => {
@@ -569,6 +807,29 @@ describe("MoneyActions & WalletPreview", () => {
     const text = stripTags(html);
     expect(text).toContain("Deposit tUSDC");
     expect(text).not.toContain("Deposit funds");
+    expect(text).not.toContain("no tokens");
+    expect(text).toContain("Your vault is currently empty.");
+  });
+
+  it("gates withdraw dollar labels on priceStatus === fresh when worthTodayUsdE6 is stale", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const staleAsset: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((token) =>
+          token.symbol === "tWBTC"
+            ? { ...token, priceStatus: "stale", worthTodayUsdE6: "155219973" }
+            : token,
+        ),
+      },
+    };
+    const actions = deriveMoneyActions(staleAsset);
+    const withdrawAsset = actions.find((action) => action.id === "withdraw-asset");
+    expect(withdrawAsset).toBeDefined();
+    expect(withdrawAsset!.buttonLabel).toBe("Withdraw 0.00293 tWBTC");
+    expect(withdrawAsset!.buttonLabel).not.toContain("$155.22");
+    expect(withdrawAsset!.description).toContain("Price unavailable right now.");
   });
 
   it("renders full WalletPreview card with balance changes, unknown-token hint, and single cancel message", () => {

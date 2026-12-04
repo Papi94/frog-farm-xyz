@@ -282,7 +282,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
       )}
       {status === "revoked" && (
         <Notice kind="danger">
-          Farmhand permissions are revoked. Every later trade under them is blocked on-chain. Your tokens stay safe in your vault and only you can withdraw.
+          Farmhand permissions are revoked. Every later trade under them is blocked on-chain. Your tokens are in your vault. Only your wallet can withdraw.
         </Notice>
       )}
       {status === "expired" && (
@@ -752,7 +752,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
           <div className="current-settings-retry">
             <span>
               {completeHosted.error
-                ? `Couldn't read older permissions on this vault (${completeHosted.error}). Retry before stopping.`
+                ? `Couldn't read older permissions on this vault: ${completeHosted.error}. Retry before stopping.`
                 : "Checking older permissions on this vault before stopping…"}
             </span>
             {completeHosted.error && (
@@ -922,7 +922,7 @@ function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: Vau
         </div>
       )}
       <p className="muted small">
-        On-chain vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
+        On-chain vault events in blocks {activity.data.fromBlock.toString()} to {activity.data.toBlock.toString()}.
       </p>
       <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} permit={permit} config={scope.config} />
     </>

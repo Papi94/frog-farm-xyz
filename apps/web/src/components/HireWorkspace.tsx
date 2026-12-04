@@ -962,7 +962,7 @@ export function HireWorkspace({
           <div className="current-settings-retry">
             <span>
               {hostedGrantsHold.error
-                ? `Could not read all permissions on this vault: ${hostedGrantsHold.error}. Retry before hiring or stopping.`
+                ? `Couldn't read all permissions on this vault: ${hostedGrantsHold.error}. Retry before hiring or stopping.`
                 : "Checking older permissions on this vault before hiring or stopping…"}
             </span>
             {hostedGrantsHold.error && (

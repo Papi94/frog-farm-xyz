@@ -51,6 +51,9 @@ func (r *Reporting) validate(operator common.Address) error {
 	return nil
 }
 
+// coalesceFile keeps a unit's hold.v2 coalesce counters across restarts.
+const coalesceFile = "report-coalesce.json"
+
 // authFile is a unit's authorization file, written before any authorization in it is submitted, so a nonce the fleet
 // signed is never signed again for other content.
 const authFile = "reporter-authorizations.json"
@@ -79,6 +82,9 @@ func (f *Fleet) startReporter(ctx context.Context, k unitKey, spec sdk.Spec, sta
 		Pairing:   reporter.Pairing{BuyGrant: buy, SellGrant: sell, StockToken: k.asset, QuoteToken: stable},
 		Sequences: seqs, Ingest: rp.Ingest, Redactor: f.cfg.Redactor, Audit: log, Logger: f.cfg.Logger, Now: f.cfg.Now,
 		Farmhand: spec.Name, Strategy: audit.Strategy{Name: spec.Name, Version: spec.Version},
+		// v2 holds go to the primary grant only (PLAN D8), with nextCheckAt one interval on and the run of repeated
+		// holds counted in the unit's state directory.
+		Interval: f.cfg.Interval, CoalescePath: filepath.Join(dir, coalesceFile),
 	})
 }
 

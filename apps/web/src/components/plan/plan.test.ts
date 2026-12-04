@@ -240,6 +240,24 @@ describe("FarmhandSprite & plan.css token purity", () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(css).not.toMatch(/\brgba?\s*\(/i);
 
+    // Confirm every CSS custom property referenced in plan.css and primitives.css (including --pf-soft, --pale, --danger)
+    // is defined in the app stylesheet bundle.
+    const stylesDir = path.resolve(process.cwd(), "src/styles");
+    const bundleCss = ["base.css", "components.css", "game.css", "primitives.css", "plan.css"]
+      .map((name) => readFileSync(path.join(stylesDir, name), "utf8"))
+      .join("\n");
+    const definedVars = new Set([...bundleCss.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+    const checkedCss = [
+      readFileSync(path.join(stylesDir, "plan.css"), "utf8"),
+      readFileSync(path.join(stylesDir, "primitives.css"), "utf8"),
+    ].join("\n");
+    const referencedVars = [...new Set([...checkedCss.matchAll(/var\(\s*(--[a-z0-9-]+)\s*[,)]/gi)].map((m) => m[1]))];
+    const undefinedVars = referencedVars.filter((name) => !definedVars.has(name));
+    expect(undefinedVars).toEqual([]);
+    expect(definedVars.has("--pf-soft")).toBe(true);
+    expect(definedVars.has("--pale")).toBe(true);
+    expect(definedVars.has("--danger")).toBe(true);
+
     for (const [name, html] of [
       ["checking", checkingHtml],
       ["waiting", waitingHtml],
@@ -551,6 +569,45 @@ describe("Heartbeat", () => {
     expect(byoQuietHtml).toContain("Custom reason from your agent: x-rsi-high");
     expect(byoQuietHtml).not.toContain("Matches your signed settings");
     assertCopyRules(byoQuietHtml, "Heartbeat:byo-quiet");
+
+    // Item 3 regression: running or finished plan with null report and non-pending liveness must NOT render plan-starting.
+    const runningLiveNoReportHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: null,
+        farmhand: "trench-digger",
+        planState: "running",
+      }),
+    );
+    expect(runningLiveNoReportHtml).toContain("Last signed check at 12:50 UTC.");
+    expect(runningLiveNoReportHtml).toContain("Latest check details are not available yet.");
+    expect(runningLiveNoReportHtml).not.toContain("Waiting for the first signed check");
+    assertCopyRules(runningLiveNoReportHtml, "Heartbeat:running-live-null-report");
+
+    const runningLateNoReportHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: { status: "late", lastCheckAt: hbLive.liveness!.lastCheckAt, nextCheckAt: null },
+        report: null,
+        farmhand: "trench-digger",
+        planState: "running",
+      }),
+    );
+    expect(runningLateNoReportHtml).toContain("Check late");
+    expect(runningLateNoReportHtml).not.toContain("Waiting for the first signed check");
+    assertCopyRules(runningLateNoReportHtml, "Heartbeat:running-late-null-report");
+
+    const finishedNoReportHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: null,
+        farmhand: "trench-digger",
+        planState: "finished",
+      }),
+    );
+    expect(finishedNoReportHtml).not.toContain("Waiting for the first signed check");
+    expect(finishedNoReportHtml).not.toContain("Latest check details are not available yet.");
+    expect(finishedNoReportHtml).not.toContain("Next check");
+    assertCopyRules(finishedNoReportHtml, "Heartbeat:finished-null-report");
   });
 });
 
@@ -594,16 +651,21 @@ describe("PlanStory", () => {
     expect(tdStoryHtml).toContain("<h3>Take-profit goal</h3>");
     expect(tdStoryHtml).toContain("Stops all trading. Your money stays in your vault.");
 
-    // Take-profit status sentence appears ONCE; liveness line appears ONCE.
+    // Take-profit status sentence appears ONCE; liveness line appears ONCE; watch[0] trigger appears ONCE (owned by WatchLine).
     const tpLine = "Up 3.47% on tWBTC. Selling 50% at +10%.";
     expect(tdStoryHtml.split(tpLine).length - 1).toBe(1);
     expect(tdStoryHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    expect(tdStoryHtml.split("Buys 50 tUSDC if the price falls to $51,958.00.").length - 1).toBe(1);
+    // Right now beat must not repeat header badge ("Running") verbatim.
+    const rightNowMatch = tdStoryHtml.match(/data-beat="right-now"[\s\S]*?<strong class="ff-plan-path-value">([^<]+)<\/strong>/);
+    expect(rightNowMatch?.[1]).toBeDefined();
+    expect(rightNowMatch?.[1]).not.toBe("Running");
     expect(tdStoryHtml).toContain(
       '<div class="plan-heartbeat-sentence">Held. No dip big enough yet. The closest trigger waits for 3% and tWBTC is down 1.1%.</div>',
     );
     assertCopyRules(tdStoryHtml, "PlanStory:trench-digger");
 
-    // Item 5: liveness fallback with no report renders liveness line ONLY ONCE.
+    // Item 3 & 5: liveness fallback with no report renders liveness line ONLY ONCE and never says "Waiting for the first signed check".
     const noReportRunningHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: tdPlan,
@@ -612,6 +674,7 @@ describe("PlanStory", () => {
       }),
     );
     expect(noReportRunningHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    expect(noReportRunningHtml).not.toContain("Waiting for the first signed check");
     assertCopyRules(noReportRunningHtml, "PlanStory:no-report-liveness");
 
     const wvStoryHtml = renderToStaticMarkup(
@@ -642,12 +705,18 @@ describe("PlanStory", () => {
       const html = renderToStaticMarkup(
         createElement(PlanStory, {
           plan: { ...finishedTpPlan, endReason },
-          latestReport: repTdSell,
+          latestReport: null,
           proof: TEST_VERIFIED_PROOF,
           nowSeconds: summaryFinishedTookProfit.asOf.time,
         }),
       );
       expect(html.split(expectedCatalogLine).length - 1, `plan-ended-${endReason}`).toBe(1);
+      // Item 3: finished plan with null report must NOT render plan-starting.
+      expect(html, `finished-${endReason} no plan-starting`).not.toContain("Waiting for the first signed check");
+      // Item 8: finished plan must NOT attach permit endsAt date under "How it ends".
+      const howItEndsMatch = html.match(/data-beat="how-it-ends"[\s\S]*?<\/div>/);
+      expect(howItEndsMatch?.[0], `finished-${endReason} has How it ends beat`).toBeDefined();
+      expect(howItEndsMatch?.[0], `finished-${endReason} no endsAt in How it ends`).not.toContain("Jan 3, 2027");
       assertCopyRules(html, `PlanStory:finished-${endReason}`);
     }
 
