@@ -7,6 +7,15 @@
   "vault": "0xdaef0be67d14959824d99ed4dc8b51fabd58dfac",
   "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
   "adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+  "adapterNote": "The vault's UniswapV3Adapter on Base Sepolia (deploy/records/84532/deploy-1796327008.json, uniswapV3Adapter; router() returns 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4). The vault enabled it in AdapterSet at block 67179326, and the relay transaction's own AdapterSet log re-asserts it with enabled = true. The same address holds tWBTC on Hedera testnet only because the same deployer key created both contracts at nonce 1, and a CREATE address depends only on the deployer and its nonce.",
+  "adapterSetLog": {
+    "address": "0xdaef0be67d14959824d99ed4dc8b51fabd58dfac",
+    "topics": [
+      "0x85ff5d10aa202e69f691155a2050fed648b2d67f85e35d1279510cc434023736",
+      "0x0000000000000000000000009a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"
+    ],
+    "data": "0x0000000000000000000000000000000000000000000000000000000000000001"
+  },
   "transactionHash": "0x74bd372cf96b99ae76b44ce8555293b49790090c3b1d7db27d8e8b0faf0b2775",
   "blockNumber": 67256732,
   "status": 1,
