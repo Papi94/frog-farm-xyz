@@ -633,4 +633,85 @@ describe("currentSettingsState and retry rendering", () => {
       ),
     ).toEqual({ kind: "expired", expiredCount: 1, endedAt: ENDED_AT });
   });
+
+  it("never misnames live grants after a revoked settings tx and derives Trench Digger selling copy from signed exit", () => {
+    const NOW = 1_800_000_000n;
+    const makeGrant = (id: bigint): GrantView => ({
+      id,
+      operator: HOSTED_OP,
+      adapter: hedera.adapters[0].address,
+      tokenIn: hedera.tokens[0].address,
+      tokenOut: hedera.tokens[1].address,
+      maxAmountPerTrade: 50_000_000n,
+      totalBudget: 200_000_000n,
+      spent: 0n,
+      expiry: NOW + 86_400n,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+    });
+
+    // Revoked Trench Digger tx (grant #5) must NOT label live grants #1-#4 as Trench Digger.
+    const revokedTdSettings = describeCurrentSettingsState(hedera, {
+      data: { ...VERIFIED_TRENCH_DIGGER, grantIds: [5n] },
+    });
+    const withoutSummary = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [makeGrant(1n), makeGrant(2n), makeGrant(3n), makeGrant(4n)], nowSeconds: NOW },
+      settingsState: revokedTdSettings,
+    });
+    expect(withoutSummary.status).toBe("active");
+    if (withoutSummary.status === "active") {
+      expect(withoutSummary.identity.name).toBe("Hosted Farmhand");
+      expect(withoutSummary.identity.farmhand).toBeUndefined();
+    }
+
+    // Verified summaryPlan matching live grants #1-#4 correctly names Weathervane.
+    const withSummary = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [makeGrant(1n), makeGrant(2n), makeGrant(3n), makeGrant(4n)], nowSeconds: NOW },
+      settingsState: revokedTdSettings,
+      summaryPlan: {
+        kind: "hosted",
+        farmhand: "weathervane",
+        settingsStatus: "verified",
+        grants: [{ grantId: "1" }, { grantId: "2" }, { grantId: "3" }, { grantId: "4" }],
+      },
+    });
+    expect(withSummary.status).toBe("active");
+    if (withSummary.status === "active") {
+      expect(withSummary.identity.name).toBe("Weathervane");
+      expect(withSummary.identity.farmhand).toBe("weathervane");
+    }
+
+    // Signed Trench Digger v2 take-profit plan must describe take-profit selling, never "never sells".
+    const tdTakeProfit = describeCurrentSettingsState(hedera, {
+      data: {
+        ...VERIFIED_TRENCH_DIGGER,
+        settings: {
+          schemaVersion: "2",
+          farmhand: "trench-digger",
+          rulebook: "trench-digger-2.0.0",
+          chainId: 296,
+          stable: "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+          assets: ["0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"],
+          triggers: [{ kind: "drop24hPct", pct: 3 }],
+          buySize: "50",
+          cooldownHours: 12,
+          maxBuysPerDay: 2,
+          priceSource: "coinbase",
+          maxSourceGapPct: 2,
+          newsGate: "on",
+          exit: { mode: "takeProfit", upPct: 10, sellSharePct: 50, after: "stop" },
+        },
+      },
+    });
+    const tdTpIdentity = resolveHostedFarmhand(tdTakeProfit, "active");
+    expect(tdTpIdentity.howItDecidesBody).toContain("Sells 50% of what it bought once it is up 10% on cost, then stops buying.");
+    expect(tdTpIdentity.howItDecidesBody.toLowerCase()).not.toContain("never sells");
+  });
 });

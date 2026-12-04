@@ -1,4 +1,4 @@
-import { getAbiItem, isHex, size, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
+import { decodeEventLog, getAbiItem, isHex, size, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
 import { HIRE_ROSTER } from "@/config/hireRegistry";
 import type { ChainConfig } from "@/config/chains";
 import { frogVaultAbi } from "@/abi";
@@ -33,8 +33,12 @@ export type CurrentFarmhandSettings<T> = {
   blockNumber: bigint;
   transactionIndex: number;
   source: "indexer" | "chain";
+  /** Grant IDs emitted by GrantCreated logs in this settings transaction, when any. */
+  grantIds?: readonly bigint[];
 };
-type Candidate<T> = CurrentFarmhandSettings<T> | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex"> & { source: "retry" });
+type Candidate<T> =
+  | CurrentFarmhandSettings<T>
+  | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex" | "grantIds"> & { source: "retry" });
 
 export class SettingsOwnerCheckRetryError extends Error {
   constructor() {
@@ -49,6 +53,8 @@ export type ReadCurrentSettings<T> = {
   transactionHash?: Hex;
   farmhand?: Farmhand;
   activity?: readonly ActivityItem[];
+  /** Live hosted grant IDs on this vault, used to prefer settings bound to active permits over revoked plans. */
+  liveGrantIds?: readonly bigint[];
   /** Verify the supplied transaction and indexer hints without scanning historical RPC logs. */
   scanRecent?: boolean;
   validate: (value: unknown) => T;
@@ -90,6 +96,22 @@ async function readCandidate<T>(
     const provesOwnerCall = receipt.logs.some((log) => log.address.toLowerCase() === vault.toLowerCase() &&
       log.topics[0] !== undefined && ownerTopics.includes(log.topics[0]));
     if (!provesOwnerCall) return undefined;
+    const grantIds: bigint[] = [];
+    for (const log of receipt.logs) {
+      if (log.removed || log.address.toLowerCase() !== vault.toLowerCase()) continue;
+      try {
+        const decodedLog = decodeEventLog({
+          abi: frogVaultAbi,
+          data: log.data,
+          topics: log.topics,
+          strict: true,
+          eventName: "GrantCreated",
+        });
+        grantIds.push(decodedLog.args.grantId);
+      } catch {
+        // Non-GrantCreated receipt logs (such as AdapterSet) are ignored here.
+      }
+    }
     const decoded = decodeSettingsCalldata(tx.input);
     if (hint.settingsHash && hint.settingsHash.toLowerCase() !== decoded.settingsHash.toLowerCase()) return undefined;
     const farmhand = object(decoded.value) ? decoded.value.farmhand : undefined;
@@ -102,7 +124,7 @@ async function readCandidate<T>(
     if (sender === "not-owner") return undefined;
     const receiptSender = tx.from.toLowerCase() === receipt.from.toLowerCase() ? sender : await matchesOwner(receipt.from, owner);
     if (receiptSender === "not-owner") return undefined;
-    const position = { blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex };
+    const position = { blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, grantIds };
     if (sender === "retry" || receiptSender === "retry") return { ...position, source: "retry" };
     return {
       ...position, settings, settingsHash: decoded.settingsHash, transactionHash: hint.hash, source,
@@ -126,21 +148,33 @@ async function recentHireHashes(client: SettingsReader, config: ChainConfig, vau
 
 export async function readCurrentFarmhandSettings<T>(
   client: SettingsReader,
-  { config, vault, transactionHash, farmhand, activity = [], scanRecent = true, validate, signal }: ReadCurrentSettings<T>,
+  { config, vault, transactionHash, farmhand, activity = [], liveGrantIds = [], scanRecent = true, validate, signal }: ReadCurrentSettings<T>,
 ): Promise<CurrentFarmhandSettings<T> | null> {
   const timeout = config.id === 295 || config.id === 296 ? HIRE_READ_TIMEOUT_MS + MIRROR_TIMEOUT_MS : HIRE_READ_TIMEOUT_MS;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
   const { match, hasPending } = settingsOwnerMatcher(config, deadline, resolvedAliases);
   let available: Candidate<T> | null = null;
+  const liveSet = new Set(liveGrantIds);
   const hints = new Set(activity.filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet")
     .flatMap(({ transactionHash }) => transactionHash ? [transactionHash] : []));
   const hashes = [...(transactionHash ? [transactionHash] : []), ...[...hints].slice(0, MAX_ACTIVITY_CANDIDATES)];
   const candidates = [...new Map(hashes.map((hash) => [hash.toLowerCase(), hash])).values()];
   const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, match, "chain", validate)));
+  // Prefer candidates consistent with liveGrantIds (created a live grant, or settings-only with no GrantCreated logs)
+  // over hire transactions whose grants were all revoked or expired.
+  const isConsistentWithLive = (candidate: Candidate<T>): boolean => {
+    if (liveSet.size === 0) return true;
+    const ids = candidate.grantIds;
+    if (!ids || ids.length === 0) return true;
+    return ids.some((id) => liveSet.has(id));
+  };
   const newest = (found: readonly (Candidate<T> | undefined)[]) =>
     found.reduce<Candidate<T> | null>((best, current) => {
       if (!current) return best;
       if (!best) return current;
+      const currentOk = isConsistentWithLive(current);
+      const bestOk = isConsistentWithLive(best);
+      if (currentOk !== bestOk) return currentOk ? current : best;
       if (current.blockNumber !== best.blockNumber) return current.blockNumber > best.blockNumber ? current : best;
       if (current.transactionIndex !== best.transactionIndex) return current.transactionIndex > best.transactionIndex ? current : best;
       return best.source === "retry" ? current : best;

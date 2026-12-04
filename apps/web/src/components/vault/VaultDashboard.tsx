@@ -11,9 +11,10 @@ import { PlanResults } from "@/components/money/PlanResults";
 import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money/types";
 import { ValueChart } from "@/components/money/ValueChart";
 import { PlanStory } from "@/components/plan/PlanStory";
-import { EmptyState, Notice } from "@/components/ui";
+import { EmptyState, explorerUrl, Notice } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
+import { formatTokenAmount, shortAddress } from "@/lib/format";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type { Heartbeat, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
 import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
@@ -390,6 +391,13 @@ export function VaultOverviewContent({
 
   const mergedTokens = useMemo<ActivityTokenMeta[]>(() => {
     const byAddr = new Map<string, ActivityTokenMeta>();
+    for (const token of config.tokens) {
+      byAddr.set(token.address.toLowerCase(), {
+        address: token.address,
+        symbol: token.symbol,
+        decimals: token.decimals,
+      });
+    }
     if (tokens) {
       for (const token of tokens) {
         byAddr.set(token.address.toLowerCase(), token);
@@ -405,7 +413,38 @@ export function VaultOverviewContent({
       }
     }
     return [...byAddr.values()];
-  }, [tokens, summaryData]);
+  }, [config.tokens, tokens, summaryData]);
+
+  const freshHeartbeatTrade = useMemo(() => {
+    const exec = heartbeat.data?.latestExecution;
+    if (!exec || !summaryData) return null;
+    if (exec.block <= summaryData.asOf.block) return null;
+    const tokenInMeta = mergedTokens.find(
+      (t) => t.address.toLowerCase() === exec.tokenIn.toLowerCase(),
+    );
+    const tokenOutMeta = mergedTokens.find(
+      (t) => t.address.toLowerCase() === exec.tokenOut.toLowerCase(),
+    );
+    const inSymbol = tokenInMeta?.symbol ?? shortAddress(exec.tokenIn);
+    const outSymbol = tokenOutMeta?.symbol ?? shortAddress(exec.tokenOut);
+    const inLabel =
+      tokenInMeta?.decimals !== undefined
+        ? formatTokenAmount(BigInt(exec.amountIn), tokenInMeta.decimals, inSymbol)
+        : `${exec.amountIn} ${inSymbol}`;
+    const outLabel =
+      tokenOutMeta?.decimals !== undefined
+        ? formatTokenAmount(BigInt(exec.amountOut), tokenOutMeta.decimals, outSymbol)
+        : `${exec.amountOut} ${outSymbol}`;
+    const isBuy = /USD/i.test(inSymbol);
+    const sentence = isBuy
+      ? `Bought ${outLabel} for ${inLabel}`
+      : `Sold ${inLabel} for ${outLabel}`;
+    return {
+      sentence,
+      txHash: exec.txHash,
+      txUrl: explorerUrl(config, "tx", exec.txHash),
+    };
+  }, [heartbeat.data?.latestExecution, summaryData, mergedTokens, config]);
 
   if (!summaryData || !summaryV1) {
     return (
@@ -458,6 +497,23 @@ export function VaultOverviewContent({
 
   return (
     <div className="stack vault-dash-overview" data-overview-mode="summary">
+      {freshHeartbeatTrade && (
+        <Notice kind="success">
+          <div className="vault-dash-notice-row">
+            <p>
+              <strong>Latest trade on-chain:</strong> {freshHeartbeatTrade.sentence}.{" "}
+              {freshHeartbeatTrade.txUrl ? (
+                <a className="text-link mono" href={freshHeartbeatTrade.txUrl} target="_blank" rel="noreferrer">
+                  {shortAddress(freshHeartbeatTrade.txHash)} ↗
+                </a>
+              ) : (
+                <span className="mono">{shortAddress(freshHeartbeatTrade.txHash)}</span>
+              )}
+            </p>
+          </div>
+        </Notice>
+      )}
+
       {showEndState && endStateKind && (
         <EndStateCard
           summary={summaryV1}

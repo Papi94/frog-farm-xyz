@@ -27,17 +27,22 @@ import { executeTx, wasSubmitted, type TxOutcome, type TxState } from "./tx";
 export function useOwnedVaults(config: ChainConfig, owner: Address | undefined) {
   const client = usePublicClient({ chainId: config.id });
   return useQuery({
-    queryKey: ["ownedVaults", config.id, config.factory, owner],
+    queryKey: ["ownedVaults", config.id, config.factory?.toLowerCase(), owner?.toLowerCase()],
     enabled: Boolean(client && owner && config.factory),
+    staleTime: 30_000,
+    refetchOnReconnect: false,
     queryFn: () => fetchOwnedVaults(client!, config, owner!),
   });
 }
 
 export function useVaultState(config: ChainConfig, vault: Address | undefined, extraTokens: readonly Address[] = []) {
   const client = usePublicClient({ chainId: config.id });
+  const extraKey = extraTokens.map((t) => t.toLowerCase()).sort().join(",");
   return useQuery({
-    queryKey: ["vault", config.id, vault, extraTokens.join(",")],
+    queryKey: ["vault", config.id, vault?.toLowerCase(), extraKey],
     enabled: Boolean(vault && client),
+    staleTime: 30_000,
+    refetchOnReconnect: false,
     queryFn: () => fetchVaultState(client!, config, vault!, extraTokens),
   });
 }
@@ -47,8 +52,10 @@ export function useVaultStates(config: ChainConfig, vaults: readonly Address[]) 
   const client = usePublicClient({ chainId: config.id });
   return useQueries({
     queries: vaults.map((vault) => ({
-      queryKey: ["vault", config.id, vault, ""],
+      queryKey: ["vault", config.id, vault.toLowerCase(), ""],
       enabled: Boolean(client),
+      staleTime: 30_000,
+      refetchOnReconnect: false,
       queryFn: () => fetchVaultState(client!, config, vault),
     })),
   });
@@ -91,9 +98,10 @@ export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, 
       ? { status: "verified", factory: config.factory, blockNumber: null, transactionHash: null }
       : undefined;
   return useQuery<VaultOrigin>({
-    queryKey: ["origin", config.id, config.factory, vault, fromFactoryScan],
+    queryKey: ["origin", config.id, config.factory?.toLowerCase(), vault?.toLowerCase(), fromFactoryScan],
     enabled: Boolean(vault && (fromFactoryScan || client)),
     staleTime: Infinity,
+    refetchOnReconnect: false,
     initialData: scanned,
     queryFn: async () => {
       if (scanned) return scanned;
@@ -142,6 +150,8 @@ export function useCompleteHostedGrants(
       state?.nextGrantId.toString(),
     ],
     enabled: Boolean(needsFullScan && client && state && hosted),
+    staleTime: 30_000,
+    refetchOnReconnect: false,
     queryFn: () => fetchAllOperatorGrants(client!, state!.address, hosted!),
   });
 
@@ -200,6 +210,8 @@ export function useWalletTokenBalances(
   return useQuery<Record<string, bigint | undefined>>({
     queryKey: ["walletTokenBalances", config.id, account?.toLowerCase(), key],
     enabled: Boolean(client && account && tokens.length > 0),
+    staleTime: 30_000,
+    refetchOnReconnect: false,
     queryFn: async () => {
       const entries = await Promise.all(
         tokens.map(async (address) => {

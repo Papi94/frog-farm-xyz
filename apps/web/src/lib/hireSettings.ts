@@ -346,10 +346,20 @@ export function createInitialHireDraft(input: {
 export function applyHirePreset(draft: HireSettingsDraft, comfort: ComfortTier): HireSettingsDraft {
   const preset = COMFORT_DEFAULTS[comfort];
   const trend = draft.farmhand === "weathervane" ? WEATHERVANE_PRESETS[comfort] : undefined;
-  return { ...draft, comfort, expiryDays: preset.expiryDays, windowHours: preset.windowHours,
-    maxTradesPerWindow: preset.maxTradesPerWindow, totalPerTradeUsd: preset.totalPerTradeUsd,
-    totalBudgetUsd: preset.totalBudgetUsd, buySize: preset.buySize, ...trend,
-    basket: splitBasketByTarget(draft.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, draft.farmhand === "weathervane"),
+  const budgetUsd = Math.max(1, Math.round(draft.totalBudgetUsd));
+  const perTradeUsd = Math.min(preset.totalPerTradeUsd, budgetUsd);
+  const buySizeNum = Math.max(1, Math.min(Number(preset.buySize), budgetUsd));
+  const cleared = draft.basket.map((row) => ({ ...row, manualOverride: false }));
+  return {
+    ...draft,
+    comfort,
+    windowHours: preset.windowHours,
+    maxTradesPerWindow: preset.maxTradesPerWindow,
+    totalPerTradeUsd: perTradeUsd,
+    totalBudgetUsd: budgetUsd,
+    buySize: String(buySizeNum),
+    ...trend,
+    basket: splitBasketByTarget(cleared, perTradeUsd, budgetUsd, draft.farmhand === "weathervane"),
   };
 }
 
@@ -1274,10 +1284,16 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
 
   if (draft.farmhand === "trench-digger") {
     const first = draft.triggers[0] ? describeTrigger(draft.triggers[0], symbols.length === 1 ? symbols[0] : "any basket asset") : "Buy dips";
+    const exitPart =
+      draft.exit?.mode === "takeProfit"
+        ? draft.exit.after === "repeat"
+          ? `selling ${draft.exit.sellSharePct}% at +${draft.exit.upPct}% on cost then repeating`
+          : `selling ${draft.exit.sellSharePct}% at +${draft.exit.upPct}% on cost then stopping`
+        : "holding what it buys until you withdraw";
     const gate = draft.newsGate === "on"
-      ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
-      : "News Gate is off.";
-    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, never selling, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${gate}`;
+      ? "Pauses new buys around major news and shocks."
+      : "Major-news pause is off.";
+    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, ${exitPart}, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${gate}`;
   }
 
   if (draft.farmhand === "blue-chip") {

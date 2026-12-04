@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { keccak256, toBytes, type Address } from "viem";
+import { isAddress, keccak256, toBytes, type Address } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
@@ -77,7 +77,7 @@ import { useFills } from "@/lib/indexer/fills";
 import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import { useHistory } from "@/lib/indexer/history";
 import { useVaultSummary } from "@/lib/indexer/summary";
-import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
+import { formatIssuedGrants, grantStatus, isLivePermit, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 import { useDeposit } from "@/lib/useDeposit";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
@@ -131,6 +131,16 @@ export function VaultScreen() {
     (requestedAction === "pause" || requestedAction === "fire" || requestedAction === "change")
       ? requestedAction
       : undefined;
+  const rawDeposit = search.get("deposit")?.trim();
+  const initialDepositAmount =
+    rawDeposit && /^\d+(?:\.\d{1,18})?$/.test(rawDeposit) && Number(rawDeposit) > 0
+      ? rawDeposit
+      : undefined;
+  const rawDepositToken = search.get("depositToken")?.trim();
+  const initialDepositToken =
+    rawDepositToken && isAddress(rawDepositToken, { strict: false })
+      ? rawDepositToken
+      : undefined;
 
   return (
     <>
@@ -141,12 +151,14 @@ export function VaultScreen() {
       <VaultGate scope={scope}>
         {(state) => (
           <VaultBody
-            key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}`}
+            key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}:${initialDepositAmount ?? ""}:${initialDepositToken ?? ""}`}
             scope={scope}
             state={state}
             initialTab={requestedTab}
             requestedPermit={requestedPermit}
             action={action}
+            initialDepositAmount={initialDepositAmount}
+            initialDepositToken={initialDepositToken}
           />
         )}
       </VaultGate>
@@ -160,12 +172,16 @@ function VaultBody({
   initialTab,
   requestedPermit,
   action,
+  initialDepositAmount,
+  initialDepositToken,
 }: {
   scope: VaultScope;
   state: VaultState;
   initialTab: Tab;
   requestedPermit: string | null;
   action?: PermitAction;
+  initialDepositAmount?: string;
+  initialDepositToken?: string;
 }) {
   const router = useRouter();
   const publicClient = usePublicClient({ chainId: scope.config.id });
@@ -183,13 +199,30 @@ function VaultBody({
   const stockSection = useRef<HTMLElement>(null);
 
   useEffect(() => () => loadMoreAbort.current?.abort(), []);
+  useEffect(() => {
+    if (!initialDepositAmount || tab !== "balances") return;
+    const frame = requestAnimationFrame(() => {
+      stockSection.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialDepositAmount, tab]);
 
   const summaryQuery = useVaultSummary(scope.config, state.address);
   const summaryData = summaryQuery.data;
+  const completeHosted = useCompleteHostedGrants(scope.config, state);
+  const liveHostedGrantIds = useMemo(() => {
+    const hosted = scope.config.farmhandOperator?.toLowerCase();
+    if (!hosted) return [];
+    return completeHosted.grants
+      .filter((g) => g.operator.toLowerCase() === hosted && isLivePermit(g, completeHosted.nowSeconds))
+      .map((g) => g.id);
+  }, [scope.config.farmhandOperator, completeHosted.grants, completeHosted.nowSeconds]);
   const activeHostedPlanId =
     summaryData?.plan?.kind === "hosted" ? summaryData.plan.planId : undefined;
   const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, state.address, {
     transactionHash: activeHostedPlanId,
+    liveGrantIds: liveHostedGrantIds,
+    enabled: liveHostedGrantIds.length > 0 || Boolean(activeHostedPlanId),
   });
   const verifiedSettingsHash = currentSettingsQuery.data?.settingsHash;
 
@@ -201,7 +234,35 @@ function VaultBody({
   );
   const fillsQuery = useFills(scope.config, state.address, fillGrantIds);
   const activityQuery = useGroupedActivity(scope.config, state.address, { limit: 30 });
-  const completeHosted = useCompleteHostedGrants(scope.config, state);
+
+  const lastSeenExecutionRef = useRef<string | null>(null);
+  const latestExecutionTxHash = heartbeatQuery.data?.latestExecution?.txHash?.toLowerCase() ?? null;
+  const latestExecutionBlock = heartbeatQuery.data?.latestExecution?.block;
+  const summaryAsOfBlock = summaryData?.asOf.block;
+  useEffect(() => {
+    if (!latestExecutionTxHash) return;
+    const isNewTx =
+      lastSeenExecutionRef.current !== null && lastSeenExecutionRef.current !== latestExecutionTxHash;
+    const aheadOfSummary =
+      latestExecutionBlock !== undefined &&
+      summaryAsOfBlock !== undefined &&
+      latestExecutionBlock > summaryAsOfBlock;
+    lastSeenExecutionRef.current = latestExecutionTxHash;
+    if (!isNewTx && !aheadOfSummary) return;
+    void summaryQuery.refetch();
+    void activityQuery.refetch();
+    void scope.state.refetch();
+    if (fillGrantIds.length > 0) void fillsQuery.refetch();
+  }, [
+    latestExecutionTxHash,
+    latestExecutionBlock,
+    summaryAsOfBlock,
+    summaryQuery,
+    activityQuery,
+    scope.state,
+    fillsQuery,
+    fillGrantIds.length,
+  ]);
 
   const mergedActivityItems = useMemo(
     () => mergeActivityPages(activityQuery.data?.items ?? [], olderActivity.items),
@@ -632,7 +693,15 @@ function VaultBody({
             fullActivityHref={fullActivityHref}
           />
         )}
-        {tab === "balances" && <Balances scope={scope} state={state} stockRef={stockSection} />}
+        {tab === "balances" && (
+          <Balances
+            scope={scope}
+            state={state}
+            stockRef={stockSection}
+            initialDepositAmount={initialDepositAmount}
+            initialDepositToken={initialDepositToken}
+          />
+        )}
         {tab === "permissions" && (
           <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />
         )}
@@ -668,20 +737,13 @@ function VaultBody({
 function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultState; onStock: () => void }) {
   const usd = vaultUsdSummary(state);
   const status = fieldStatus(state);
-  const active = activeGrants(state);
   const ended = classifyEndedGrants(state.grants, state.nowSeconds);
-  const hasActiveHosted = Boolean(
-    scope.config.farmhandOperator &&
-      active.some((g) => g.operator.toLowerCase() === scope.config.farmhandOperator!.toLowerCase()),
-  );
   const statusBadge =
     status === "active" && scope.config.routeUnavailable
       ? ({ label: "Can't trade here", kind: "warning" } as const)
-      : status === "active" && scope.config.testnet && hasActiveHosted
-        ? ({ label: "Waiting to start", kind: "info" } as const)
-        : ended.kind === "expired"
-          ? ({ label: formatPlanEnded(ended.endedAt), kind: "warning" } as const)
-          : FIELD_STATUS[status];
+      : ended.kind === "expired"
+        ? ({ label: formatPlanEnded(ended.endedAt), kind: "warning" } as const)
+        : FIELD_STATUS[status];
   const unavailableNotice = routeUnavailableNotice(scope.config);
   return (
     <>
@@ -784,10 +846,14 @@ function StockBarnCard({
   scope,
   state,
   sectionRef,
+  initialDepositAmount,
+  initialDepositToken,
 }: {
   scope: VaultScope;
   state: VaultState;
   sectionRef: React.RefObject<HTMLElement | null>;
+  initialDepositAmount?: string;
+  initialDepositToken?: string;
 }) {
   const { config, account, canSign, verified, isOwner, ownerActions } = scope;
   const wagmiConfig = useConfig();
@@ -864,6 +930,8 @@ function StockBarnCard({
       onRefresh={refresh}
       onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
       sectionRef={sectionRef}
+      initialSelection={initialDepositToken}
+      initialAmount={initialDepositAmount}
     />
   );
 }
@@ -872,15 +940,25 @@ function Balances({
   scope,
   state,
   stockRef,
+  initialDepositAmount,
+  initialDepositToken,
 }: {
   scope: VaultScope;
   state: VaultState;
   stockRef: React.RefObject<HTMLElement | null>;
+  initialDepositAmount?: string;
+  initialDepositToken?: string;
 }) {
   const tx = useAdapterToggle(scope);
   return (
     <>
-      <StockBarnCard scope={scope} state={state} sectionRef={stockRef} />
+      <StockBarnCard
+        scope={scope}
+        state={state}
+        sectionRef={stockRef}
+        initialDepositAmount={initialDepositAmount}
+        initialDepositToken={initialDepositToken}
+      />
 
       <section className="vault-ledger" role="region" aria-label="Balances">
         <header className="vault-ledger-rail">

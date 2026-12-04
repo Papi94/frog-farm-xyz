@@ -325,6 +325,51 @@ describe("VaultDashboard money-first mount", () => {
     expect(staleText).toContain("Vault summary is behind the latest chain block.");
     expect(staleText).toContain("Chart history read failed");
     expect(staleText).toContain("On-chain trade list could not load.");
+
+    // N1: When /heartbeat reports a trade newer than summary.asOf.block, surface it immediately on overview.
+    const freshTradeHtml = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "My Vault",
+        nowSeconds: BigInt(summary.asOf.time) + 10n,
+        summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+        heartbeat: {
+          status: "ready",
+          data: {
+            chainId: summary.chainId,
+            vault: summary.vault,
+            planId: summary.plan!.planId,
+            planKind: summary.plan!.kind,
+            settingsStatus: summary.plan!.settingsStatus,
+            settingsInvalidCode: summary.plan!.settingsInvalidCode,
+            settingsHash: summary.plan!.settings!.hash,
+            indexedBlock: summary.asOf.block + 2,
+            liveness: summary.plan!.liveness,
+            reports: [],
+            latestExecution: {
+              grantId: "6",
+              txHash: "0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818",
+              block: summary.asOf.block + 2,
+              blockTime: String(Number(summary.asOf.time) + 5),
+              tokenIn: summary.money.byToken.find((t) => t.symbol === "tUSDC")!.token,
+              tokenOut: summary.money.byToken.find((t) => t.symbol === "tWBTC")!.token,
+              amountIn: "50000000",
+              amountOut: "100173",
+              minAmountOut: "99000",
+            },
+          },
+          verifiedReports: [],
+          verifiedLiveness: summary.plan!.liveness,
+        },
+        history: { status: "not-available", range: "7d" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        hireHref: "/permissions?vault=0x1",
+      }),
+    );
+    const freshTradeText = stripTags(freshTradeHtml);
+    expect(freshTradeText).toContain("Latest trade on-chain:");
+    expect(freshTradeText).toContain("Bought 0.00100173 tWBTC for 50 tUSDC");
   });
 });
 
@@ -499,8 +544,11 @@ describe("Live hook wiring and security invariants", () => {
 
     // Live HireWakeupScene wiring in PermissionsScreen & HireWorkspace
     expect(permissionsScreenSrc).toContain("useHeartbeat");
+    expect(permissionsScreenSrc).toContain("useVaultSummary");
+    expect(permissionsScreenSrc).toContain("useTabVisible");
     expect(permissionsScreenSrc).toContain("hireConfirmedAtMs");
     expect(permissionsScreenSrc).toContain("verifiedSettingsHash");
+    expect(permissionsScreenSrc).not.toContain('useActivity,');
     expect(hireWorkspaceSrc).toContain("settingsBound={Boolean(completion.settingsBound)}");
     expect(hireWorkspaceSrc).not.toContain("completion.settingsBound ?? completion.settingsHash");
 

@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { getAbiItem, getAddress, isAddress, toFunctionSelector, toFunctionSignature, type Address } from "viem";
 import { usePublicClient } from "wagmi";
 import { erc20Abi, frogVaultAbi } from "@/abi";
@@ -12,6 +12,7 @@ import { useFarmVaults, vaultHref } from "@/components/FarmContext";
 import { HireWorkspace, type HireCompletionState } from "@/components/HireWorkspace";
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
+import type { WakeupExecutionSummary } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
 import { selectLatestVerifiedReport } from "@/components/vault/vaultAdapters";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
@@ -27,6 +28,7 @@ import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
 import { checkHostedHireGuard, deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import { formatTokenAmount, shortAddress } from "@/lib/format";
 import { orderedGrantIds } from "@/lib/grantReplacement";
 import {
   buildCanonicalSettings,
@@ -36,10 +38,14 @@ import {
   type HireSettingsDraft,
   type HostedHireAdvanced,
 } from "@/lib/hireSettings";
-import { useActivity, useCompleteHostedGrants } from "@/lib/hooks";
+import { useCompleteHostedGrants } from "@/lib/hooks";
+import { useActivity as useGroupedActivity } from "@/lib/indexer/activity";
+import { useTabVisible } from "@/lib/indexer/client";
 import { useHeartbeat } from "@/lib/indexer/heartbeat";
+import { useVaultSummary } from "@/lib/indexer/summary";
 import { extractConfirmedGrants, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import { isLivePermit } from "@/lib/policy";
 import { buildSetupPreview, type PreviewCall } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
@@ -72,10 +78,26 @@ const ENCODING_LABEL: Record<RouteEncoding, string> = {
   "token-pair": "OracleSwapAdapter pair · tokenIn + tokenOut",
 };
 
-function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
-  if (customOperator || !hasKnownOperator) return "custom";
-  if (rawFarmhand === "weathervane" || rawFarmhand === "trench-digger" || rawFarmhand === "blue-chip" || rawFarmhand === "custom") {
-    return rawFarmhand;
+export function resolveDefaultHireFarmhand(input: {
+  rawFarmhand: string | null;
+  customOperator: boolean;
+  hasKnownOperator: boolean;
+  activeHostedFarmhand?: "weathervane" | "trench-digger" | "balancer";
+}): HireFarmhandId {
+  if (input.customOperator || !input.hasKnownOperator) return "custom";
+  if (
+    input.rawFarmhand === "weathervane" ||
+    input.rawFarmhand === "trench-digger" ||
+    input.rawFarmhand === "blue-chip" ||
+    input.rawFarmhand === "custom"
+  ) {
+    return input.rawFarmhand;
+  }
+  if (
+    input.activeHostedFarmhand === "trench-digger" ||
+    input.activeHostedFarmhand === "weathervane"
+  ) {
+    return input.activeHostedFarmhand;
   }
   return "weathervane";
 }
@@ -143,18 +165,47 @@ function HireController({
     ownerActions: scope.ownerActions,
   });
   const { list: ownedVaults } = useFarmVaults();
-  const activity = useActivity(config, state.address);
+  const tabVisible = useTabVisible();
+  const summaryQuery = useVaultSummary(config, state.address);
   const completeHosted = useCompleteHostedGrants(config, state);
+  const liveHostedGrantIds = useMemo(() => {
+    const hosted = config.farmhandOperator?.toLowerCase();
+    if (!hosted) return [];
+    return orderedGrantIds(
+      completeHosted.grants
+        .filter((grant) => grant.operator.toLowerCase() === hosted && isLivePermit(grant, completeHosted.nowSeconds))
+        .map((grant) => grant.id),
+    );
+  }, [config.farmhandOperator, completeHosted.grants, completeHosted.nowSeconds]);
+  const summaryPlan = summaryQuery.data?.plan ?? null;
+  const activeHostedPlanId = useMemo(() => {
+    if (!summaryPlan || summaryPlan.kind !== "hosted" || liveHostedGrantIds.length === 0) return undefined;
+    const liveSet = new Set(liveHostedGrantIds.map(String));
+    return summaryPlan.grants.some((grant) => liveSet.has(grant.grantId))
+      ? summaryPlan.planId
+      : undefined;
+  }, [summaryPlan, liveHostedGrantIds]);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
-    activity: activity.data?.items,
+    transactionHash: activeHostedPlanId,
+    liveGrantIds: liveHostedGrantIds,
+    scanRecent: !config.indexerUrl,
+    enabled: liveHostedGrantIds.length > 0 || !completeHosted.complete,
   });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config,
     state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
+    summaryPlan,
   });
   const activeHostedName = hostedFarmhand.status === "active" ? hostedFarmhand.identity.name : undefined;
+  const activeHostedFarmhandId =
+    completeHosted.complete &&
+    hostedFarmhand.status === "active" &&
+    (hostedFarmhand.identity.farmhand === "weathervane" ||
+      hostedFarmhand.identity.farmhand === "trench-digger")
+      ? hostedFarmhand.identity.farmhand
+      : undefined;
   const stopHostedFarmhand = useRevoke(scope, state, {
     pause: true,
     farmhandLabel: activeHostedName,
@@ -166,7 +217,7 @@ function HireController({
       setWalletCancelled(false);
       void completeHosted.refetch();
       void currentSettingsQuery.refetch();
-      void activity.refetch();
+      void summaryQuery.refetch();
     },
   });
   const fieldId = useId();
@@ -178,16 +229,34 @@ function HireController({
       ? undefined
       : operatorAddress;
 
-  const initialFarmhand = parseInitialFarmhand(rawFarmhand, customOperator, Boolean(knownOperator));
+  const initialFarmhand = resolveDefaultHireFarmhand({
+    rawFarmhand,
+    customOperator,
+    hasKnownOperator: Boolean(knownOperator),
+    activeHostedFarmhand: activeHostedFarmhandId,
+  });
   const stableDefault = hire.registry.settlement ?? config.tokens.find((t) => /USD/i.test(t.symbol)) ?? config.tokens[0];
   const initialAssets =
     hire.registry.assets.length > 0
       ? hire.registry.assets.slice(0, 1)
       : config.tokens.filter((t) => t.address.toLowerCase() !== stableDefault?.address.toLowerCase()).slice(0, 1);
 
-  const [draft, setDraft] = useState<HireSettingsDraft>(() =>
-    createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
-  );
+  const [draftState, setDraftState] = useState<{ draft: HireSettingsDraft; userTouched: boolean }>(() => ({
+    draft: createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
+    userTouched: false,
+  }));
+  const autoFarmhand =
+    !rawFarmhand &&
+    !customOperator &&
+    knownOperator &&
+    !draftState.userTouched &&
+    activeHostedFarmhandId &&
+    draftState.draft.farmhand !== activeHostedFarmhandId
+      ? activeHostedFarmhandId
+      : undefined;
+  const draft = autoFarmhand
+    ? createInitialHireDraft({ farmhand: autoFarmhand, stable: stableDefault, initialAssets })
+    : draftState.draft;
   const [customOperatorAddress, setCustomOperatorAddress] = useState("");
   const [advancedForm, setAdvancedForm] = useState<WizardForm>(() => initialWizardForm(config));
   const [advancedConfirmed, setAdvancedConfirmed] = useState(false);
@@ -213,6 +282,11 @@ function HireController({
           : undefined,
     },
   );
+  const wakeupActivity = useGroupedActivity(
+    config,
+    wakeupActive ? state.address : undefined,
+    { limit: 10 },
+  );
   const confirmedGrantIds = useMemo(
     () =>
       completion?.kind === "confirmed"
@@ -226,6 +300,94 @@ function HireController({
       wakeupHeartbeat.data?.planId &&
       wakeupHeartbeat.data.planId.toLowerCase() === completion.hash.toLowerCase(),
   );
+  const wakeupLatestExecution = useMemo<WakeupExecutionSummary | null>(() => {
+    if (!wakeupActive || completion?.kind !== "confirmed") return null;
+    const formatSideAndAmounts = (
+      tokenIn: Address,
+      tokenOut: Address,
+      amountInRaw: string,
+      amountOutRaw: string,
+      txHash: `0x${string}`,
+      blockTime?: string | null,
+    ): WakeupExecutionSummary => {
+      const inMeta =
+        state.tokens.find((t) => t.address.toLowerCase() === tokenIn.toLowerCase()) ??
+        config.tokens.find((t) => t.address.toLowerCase() === tokenIn.toLowerCase());
+      const outMeta =
+        state.tokens.find((t) => t.address.toLowerCase() === tokenOut.toLowerCase()) ??
+        config.tokens.find((t) => t.address.toLowerCase() === tokenOut.toLowerCase());
+      const inSymbol = inMeta?.symbol ?? shortAddress(tokenIn);
+      const outSymbol = outMeta?.symbol ?? shortAddress(tokenOut);
+      const amountInLabel =
+        inMeta?.decimals !== undefined
+          ? formatTokenAmount(BigInt(amountInRaw), inMeta.decimals, inSymbol)
+          : `${amountInRaw} ${inSymbol}`;
+      const amountOutLabel =
+        outMeta?.decimals !== undefined
+          ? formatTokenAmount(BigInt(amountOutRaw), outMeta.decimals, outSymbol)
+          : `${amountOutRaw} ${outSymbol}`;
+      return {
+        side: /USD/i.test(inSymbol) ? "buy" : "sell",
+        amountInLabel,
+        amountOutLabel,
+        txHash,
+        blockTime: blockTime ?? null,
+      };
+    };
+
+    const hbExec = wakeupHeartbeat.data?.latestExecution;
+    if (
+      hbExec &&
+      (heartbeatMatchesNewPlan ||
+        (confirmedGrantIds.length > 0 && confirmedGrantIds.includes(hbExec.grantId)))
+    ) {
+      return formatSideAndAmounts(
+        hbExec.tokenIn,
+        hbExec.tokenOut,
+        hbExec.amountIn,
+        hbExec.amountOut,
+        hbExec.txHash,
+        hbExec.blockTime,
+      );
+    }
+
+    const tradeItem = (wakeupActivity.data?.items ?? []).find((item) => {
+      if (item.kind !== "trade") return false;
+      if (confirmedGrantIds.length > 0) return confirmedGrantIds.includes(item.grantId);
+      if (completion.confirmedAtMs) {
+        return Number(item.time) * 1000 >= completion.confirmedAtMs - 15_000;
+      }
+      return false;
+    });
+    if (tradeItem && tradeItem.kind === "trade") {
+      return formatSideAndAmounts(
+        tradeItem.tokenIn,
+        tradeItem.tokenOut,
+        tradeItem.amountIn,
+        tradeItem.amountOut,
+        tradeItem.txHash,
+        tradeItem.time,
+      );
+    }
+    return null;
+  }, [
+    wakeupActive,
+    completion,
+    wakeupHeartbeat.data?.latestExecution,
+    heartbeatMatchesNewPlan,
+    confirmedGrantIds,
+    wakeupActivity.data?.items,
+    state.tokens,
+    config.tokens,
+  ]);
+  const lastWakeupTradeRef = useRef<string | null>(null);
+  useEffect(() => {
+    const txHash = wakeupLatestExecution?.txHash.toLowerCase() ?? null;
+    if (!txHash || lastWakeupTradeRef.current === txHash) return;
+    lastWakeupTradeRef.current = txHash;
+    void scope.state.refetch();
+    void summaryQuery.refetch();
+  }, [wakeupLatestExecution?.txHash, scope.state, summaryQuery]);
   const wakeupSelection = useMemo(() => {
     if (!heartbeatMatchesNewPlan) {
       return {
@@ -300,19 +462,24 @@ function HireController({
     queryKey: [
       "hire-plan-snapshot",
       config.id,
-      state.address,
-      snapshotOwner,
-      knownOperator,
-      hire.registry.settlement?.address,
-      selectedHireAssets.map((asset) => asset.address).join(","),
+      state.address.toLowerCase(),
+      snapshotOwner.toLowerCase(),
+      knownOperator?.toLowerCase(),
+      hire.registry.settlement?.address.toLowerCase(),
+      selectedHireAssets.map((asset) => asset.address.toLowerCase()).join(","),
     ],
     enabled:
+      tabVisible &&
       isHostedBasket &&
       Boolean(config.factory) &&
       Boolean(knownOperator) &&
       Boolean(hire.registry.settlement) &&
       selectedHireAssets.length > 0,
-    staleTime: 30_000,
+    staleTime: 60_000,
+    gcTime: 300_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: async () => {
       const stable = hire.registry.settlement!;
       return readHireSnapshot(hireReadClient(config), {
@@ -360,7 +527,22 @@ function HireController({
   const currentReview = review?.key === draftKey ? review : null;
 
   const updateDraft = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
-    setDraft((prev) => updater(prev));
+    setDraftState((prev) => {
+      const base =
+        !rawFarmhand &&
+        !customOperator &&
+        knownOperator &&
+        !prev.userTouched &&
+        activeHostedFarmhandId &&
+        prev.draft.farmhand !== activeHostedFarmhandId
+          ? createInitialHireDraft({
+              farmhand: activeHostedFarmhandId,
+              stable: stableDefault,
+              initialAssets,
+            })
+          : prev.draft;
+      return { draft: updater(base), userTouched: true };
+    });
     hire.clearReview();
     hire.tx.reset();
     setAcknowledged(false);
@@ -696,7 +878,7 @@ function HireController({
       void scope.state.refetch();
       void completeHosted.refetch();
       void currentSettingsQuery.refetch();
-      void activity.refetch();
+      void summaryQuery.refetch();
       void hireSnapshotQuery.refetch();
     } else if (outcome.kind === "unconfirmed") {
       setCompletion({
@@ -986,9 +1168,14 @@ function HireController({
                 liveness: heartbeatMatchesNewPlan ? wakeupHeartbeat.verifiedLiveness : null,
                 latestReport: wakeupSelection.report,
                 proof: wakeupSelection.proof,
+                latestExecution: wakeupLatestExecution,
                 elapsedSeconds: wakeupElapsedSeconds,
-                onCheckAgain: () => void wakeupHeartbeat.refetch(),
-                checking: wakeupHeartbeat.isFetching || wakeupHeartbeat.proofsPending,
+                onCheckAgain: () => {
+                  void wakeupHeartbeat.refetch();
+                  void wakeupActivity.refetch();
+                  void scope.state.refetch();
+                },
+                checking: wakeupHeartbeat.isFetching || wakeupHeartbeat.proofsPending || wakeupActivity.isFetching,
                 unavailableMessage: wakeupHeartbeat.unavailableMessage,
                 errorMessage: wakeupHeartbeat.error
                   ? errorMessage(wakeupHeartbeat.error)

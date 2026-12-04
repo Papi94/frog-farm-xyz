@@ -52,7 +52,7 @@ export const WEATHERVANE_STEPS = [
 ] as const;
 
 export const HOSTED_FARMHAND_AVAILABILITY =
-  "Permissions are live on Hedera testnet. Hosted Farmhands start trading once the runner is live.";
+  "Live on Hedera testnet. Permissions and hosted Farmhands run on-chain.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY = "Coming soon";
 
@@ -72,7 +72,7 @@ export function hostedAvailabilityForChain(
   if (blocked) return blocked;
   if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
   if (config.testnet) {
-    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
+    return `Live on ${config.name}. Permissions and hosted Farmhands run on-chain.`;
   }
   return "";
 }
@@ -163,9 +163,9 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "trench-digger.v1",
     name: "Trench Digger",
     badge: "Dip buyer",
-    tagline: "Buys dips by amounts you set and never sells.",
-    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
-    riskLine: "Never sells and keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market.",
+    tagline: "Buys dips in chunks. Hold, or take profit on your target.",
+    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Holds what it buys by default, or takes profit at a gain target you choose. Pauses new buys around major news or shocks.",
+    riskLine: "Keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market, and take profit only runs if your bought position reaches your target.",
     markets: "Works on any whitelisted pair your vault permits.",
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
@@ -297,21 +297,7 @@ export function deriveFarmhandStatus(input: {
     };
   }
 
-  const knownOperator = config.farmhandOperator?.toLowerCase();
-  const usesHostedOperator = Boolean(
-    knownOperator && activeGrants.some((g) => g.operator.toLowerCase() === knownOperator),
-  );
   const swaps = activity.filter((item) => item.kind === "Executed");
-
-  if (config.testnet && usesHostedOperator) {
-    return {
-      code: "not-running",
-      label: "Waiting to start",
-      kind: "info",
-      sentence: "Permissions are set on-chain. Hosted Farmhands start trading once the runner is live.",
-      pose: "resting",
-    };
-  }
 
   if (swaps.length > 0) {
     return {
@@ -326,9 +312,9 @@ export function deriveFarmhandStatus(input: {
   const win = activeGrants[0];
   return {
     code: "resting",
-    label: "Resting",
-    kind: "neutral",
-    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Nothing to do right now, and that is normal.`,
+    label: "Watching",
+    kind: "info",
+    sentence: `Permitted for up to ${win.maxExecutionsPerWindow} trades per ${formatDuration(win.windowSeconds)}. Watching for the next rule signal.`,
     pose: "resting",
   };
 }

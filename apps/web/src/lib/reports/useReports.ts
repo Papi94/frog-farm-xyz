@@ -5,6 +5,7 @@ import { usePublicClient } from "wagmi";
 import type { Hex, PublicClient } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
+import { useTabVisible } from "@/lib/indexer/client";
 import { readGrantEvidence } from "./chain";
 import { checkIndexerChain, reportClient, type Missing, type PageRequest } from "./indexer";
 import { verifyStream, type ReportRow } from "./stream";
@@ -58,7 +59,15 @@ export function useReports(
   config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest, verifiedSettingsHash?: Hex | null,
 ) {
   const client = usePublicClient({ chainId: config.id });
-  return useQuery(reportsQueryOptions(config, state, activity, client, grantId, requested, verifiedSettingsHash));
+  const visible = useTabVisible();
+  const base = reportsQueryOptions(config, state, activity, client, grantId, requested, verifiedSettingsHash);
+  return useQuery({
+    ...base,
+    enabled: base.enabled && visible,
+    refetchInterval: visible ? base.refetchInterval : false,
+    refetchIntervalInBackground: false,
+    refetchOnReconnect: false,
+  });
 }
 
 export { REPORTS_PAGE_SIZE } from "./indexer";
