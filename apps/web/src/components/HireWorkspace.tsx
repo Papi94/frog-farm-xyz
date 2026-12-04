@@ -649,8 +649,18 @@ export function applyBasketCoinToggle(
  * MetaMask via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
  * behind progressive disclosure.
  */
+/** Pure keyboard navigation helper for the Weathervane single-select coin radiogroup (WAI-ARIA roving tabindex). */
+export function nextRadioIndex(currentIndex: number, total: number, key: string): number | null {
+  if (total <= 0) return null;
+  if (key === "ArrowRight" || key === "ArrowDown") return (currentIndex + 1) % total;
+  if (key === "ArrowLeft" || key === "ArrowUp") return (currentIndex - 1 + total) % total;
+  if (key === "Home") return 0;
+  if (key === "End") return total - 1;
+  return null;
+}
+
 export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChange"], tier: ComfortTier) {
-  onDraftChange((draft) => applyHirePreset(draft, tier));
+  onDraftChange((draft) => ({ ...applyHirePreset(draft, tier), expiryDays: draft.expiryDays }));
 }
 
 function ConfirmedFirstCheckStatus({
@@ -726,6 +736,7 @@ export function HireWorkspace({
   const finePrintRef = useRef<HTMLDetailsElement>(null);
   const advancedRef = useRef<HTMLDetailsElement>(null);
   const reviewPanelRef = useRef<HTMLElement>(null);
+  const seedTrayRef = useRef<HTMLDivElement>(null);
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
@@ -1028,20 +1039,13 @@ export function HireWorkspace({
           )
         }
         details={
-          completion.settingsSchemaId && completion.settingsHash || confirmedHire || config.routeUnavailable ? (
+          (completion.settingsSchemaId && completion.settingsHash) || config.routeUnavailable ? (
             <div className="stack">
               {completion.settingsSchemaId && completion.settingsHash && (
                 <p className="small muted">
                   Settings saved: <strong>{completion.settingsSchemaId}</strong> · hash{" "}
                   <span className="mono">{shortAddress(completion.settingsHash)}</span>
                 </p>
-              )}
-              {confirmedHire && (
-                <ConfirmedFirstCheckStatus
-                  config={config}
-                  vault={state.address}
-                  confirmedHire={confirmedHire}
-                />
               )}
               {config.routeUnavailable && (
                 <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
@@ -1645,32 +1649,57 @@ export function HireWorkspace({
               )}
 
               <div
+                ref={seedTrayRef}
                 className="hire-seed-tray"
                 role={draft.farmhand === "weathervane" ? "radiogroup" : "group"}
                 aria-label="Available market coins"
               >
-                {marketOptions.map((token) => {
-                  const inBasket = draft.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
-                  const check = checkByAddr.get(token.address.toLowerCase());
+                {(() => {
                   const isSingleSelect = draft.farmhand === "weathervane";
-                  return (
-                    <button
-                      key={token.address}
-                      type="button"
-                      role={isSingleSelect ? "radio" : undefined}
-                      className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
-                      aria-checked={isSingleSelect ? inBasket : undefined}
-                      aria-pressed={isSingleSelect ? undefined : inBasket}
-                      onClick={() => toggleAssetInBasket(token)}
-                    >
-                      <TokenChip symbol={token.symbol} size="sm" />
-                      {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
-                      <span className="hire-seed-mark" aria-hidden="true">
-                        {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
-                      </span>
-                    </button>
-                  );
-                })}
+                  const selectedIdx = isSingleSelect
+                    ? marketOptions.findIndex((option) =>
+                        draft.basket.some((row) => row.address.toLowerCase() === option.address.toLowerCase()),
+                      )
+                    : -1;
+                  const rovingTabIdx = selectedIdx >= 0 ? selectedIdx : 0;
+                  return marketOptions.map((token, idx) => {
+                    const inBasket = draft.basket.some(
+                      (row) => row.address.toLowerCase() === token.address.toLowerCase(),
+                    );
+                    const check = checkByAddr.get(token.address.toLowerCase());
+                    return (
+                      <button
+                        key={token.address}
+                        type="button"
+                        role={isSingleSelect ? "radio" : undefined}
+                        tabIndex={isSingleSelect ? (idx === rovingTabIdx ? 0 : -1) : undefined}
+                        className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
+                        aria-checked={isSingleSelect ? inBasket : undefined}
+                        aria-pressed={isSingleSelect ? undefined : inBasket}
+                        onClick={() => toggleAssetInBasket(token)}
+                        onKeyDown={
+                          isSingleSelect
+                            ? (event) => {
+                                const next = nextRadioIndex(idx, marketOptions.length, event.key);
+                                if (next === null) return;
+                                event.preventDefault();
+                                toggleAssetInBasket(marketOptions[next]);
+                                seedTrayRef.current
+                                  ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                                  [next]?.focus();
+                              }
+                            : undefined
+                        }
+                      >
+                        <TokenChip symbol={token.symbol} size="sm" />
+                        {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
+                        <span className="hire-seed-mark" aria-hidden="true">
+                          {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
+                        </span>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
 
               {draft.basket.some((row) =>

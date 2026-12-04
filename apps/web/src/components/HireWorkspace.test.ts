@@ -30,6 +30,7 @@ import { executeTx, type TxState } from "@/lib/tx";
 import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
 import { routesByHash } from "@/lib/wizard";
 import {
+  buildConfirmedFromUnconfirmed,
   buildCustomBuiltReview,
   buildHostedBuiltReview,
   executeHireSign,
@@ -41,6 +42,8 @@ import {
   formatDisplayTokenAmount,
   HireWorkspace,
   isMetaMaskCancelError,
+  nextRadioIndex,
+  selectHireComfort,
   type HireReviewSnapshot,
   type HireWorkspaceProps,
 } from "./HireWorkspace";
@@ -871,6 +874,17 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(seedTray.match(/role="radio"/g)).toHaveLength(2);
     expect(seedTray.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(seedTray.match(/aria-checked="false"/g)).toHaveLength(1);
+    // Roving tabindex: only the active radio is a Tab stop (0); unselected radios are -1.
+    expect(seedTray.match(/tabindex="0"/gi)).toHaveLength(1);
+    expect(seedTray.match(/tabindex="-1"/gi)).toHaveLength(1);
+    expect(nextRadioIndex(0, 2, "ArrowRight")).toBe(1);
+    expect(nextRadioIndex(1, 2, "ArrowRight")).toBe(0);
+    expect(nextRadioIndex(0, 2, "ArrowLeft")).toBe(1);
+    expect(nextRadioIndex(1, 2, "ArrowUp")).toBe(0);
+    expect(nextRadioIndex(0, 2, "ArrowDown")).toBe(1);
+    expect(nextRadioIndex(1, 2, "Home")).toBe(0);
+    expect(nextRadioIndex(0, 2, "End")).toBe(1);
+    expect(nextRadioIndex(0, 2, "Enter")).toBeNull();
     expect(stripTags(wvSwitchedHtml)).toContain("Stay in tWETH during uptrends");
     expect(stripTags(wvSwitchedHtml)).toContain("EXACT AGREEMENT");
 
@@ -1459,5 +1473,91 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(section).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(section).not.toMatch(/\brgba?\s*\(/i);
     expect(section).not.toMatch(/\bbox-shadow\s*:/i);
+  });
+
+  it("preserves the user's chosen plan length when switching How careful? cards and keeps the signed expiry intact", () => {
+    for (const farmhand of ["weathervane", "trench-digger"] as const) {
+      let draft: HireSettingsDraft = {
+        ...createInitialHireDraft({ farmhand, stable, initialAssets: [wbtc] }),
+        expiryDays: 60,
+      };
+      const apply = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
+        draft = updater(draft);
+      };
+      for (const tier of ["standard", "careful", "busy"] as const) {
+        selectHireComfort(apply, tier);
+        expect(draft.comfort).toBe(tier);
+        expect(draft.expiryDays).toBe(60);
+        const plan = buildSignedHirePlan({
+          mode: "hire",
+          draft,
+          registry,
+          snapshot: makeSnapshot(),
+          liveGrantIds: [],
+        });
+        expect(plan.grants[0].params.expiry).toBe(NOW_SECONDS + 60n * 86_400n);
+      }
+    }
+  });
+
+  it("sets hireConfirmedAtMs on unconfirmed-then-confirmed hosted hires for C3 first-check polling, and leaves BYO undefined", () => {
+    const hash = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
+    const settingsHash = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Hex;
+    const landedGrant = {
+      id: 7n,
+      operator: hederaTestnetConfig.farmhandOperator!,
+      adapter: registry.adapter!.address,
+      tokenIn: stable.address,
+      tokenOut: wbtc.address,
+      maxAmountPerTrade: 50_000_000n,
+      totalBudget: 500_000_000n,
+      spent: 0n,
+      expiry: NOW_SECONDS + 30n * 86_400n,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+    };
+
+    const hostedConfirmed = buildConfirmedFromUnconfirmed({
+      completion: {
+        kind: "unconfirmed",
+        hash,
+        expectedFirstId: 7n,
+        operatorName: "Trench Digger",
+        isKnownFarmhand: true,
+        error: "Timed out waiting for receipt",
+      },
+      landed: [landedGrant],
+      farmhand: "trench-digger",
+      settingsSchemaId: "trench-digger.v2",
+      settingsHash,
+      assetCount: 1,
+      nowMs: 1_796_380_123_000,
+    });
+    expect(hostedConfirmed.kind).toBe("confirmed");
+    expect(hostedConfirmed.hireConfirmedAtMs).toBe(1_796_380_123_000);
+    expect(hostedConfirmed.farmhandSlug).toBe("trench-digger");
+
+    const customConfirmed = buildConfirmedFromUnconfirmed({
+      completion: {
+        kind: "unconfirmed",
+        hash,
+        expectedFirstId: 7n,
+        operatorName: "Your operator",
+        isKnownFarmhand: false,
+        error: "Timed out waiting for receipt",
+      },
+      landed: [landedGrant],
+      farmhand: "custom",
+      assetCount: 1,
+      nowMs: 1_796_380_123_000,
+    });
+    expect(customConfirmed.kind).toBe("confirmed");
+    expect(customConfirmed.hireConfirmedAtMs).toBeUndefined();
+    expect(customConfirmed.farmhandSlug).toBeUndefined();
   });
 });
