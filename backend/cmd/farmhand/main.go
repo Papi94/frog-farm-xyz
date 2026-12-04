@@ -185,6 +185,7 @@ func run(args []string) (err error) {
 		DryRun:         dryRun,
 		MaxGas:         exe.MaxGas,
 		MaxFeePerGas:   maxFee,
+		FeeMode:        exe.FeeMode,
 		ReceiptTimeout: time.Duration(exe.ReceiptTimeoutSeconds) * time.Second,
 	})
 	if err != nil {

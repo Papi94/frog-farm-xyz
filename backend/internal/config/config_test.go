@@ -32,6 +32,9 @@ func TestBaseChainConfig(t *testing.T) {
 	if c.Execution.MaxFeePerGas() != 2_000_000_000 {
 		t.Fatal("max fee")
 	}
+	if c.Execution.FeeMode != FeeModeEIP1559 {
+		t.Fatalf("default fee mode %q", c.Execution.FeeMode)
+	}
 }
 
 func TestParseChainRejects(t *testing.T) {
@@ -63,15 +66,16 @@ func TestParseChainRejects(t *testing.T) {
 			r["encoding"], r["to"] = "token-pair", "0x0000000000000000000000000000000000000bb8"
 			r["path"] = "0x833589fcd6edb6e08f4c7c32d4f71b54bda029130000000000000000000000000000000000000bb8"
 		},
-		"bad timezone":    func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
-		"bad weekday":     func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
-		"ttl too long":    func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
-		"deadline < ttl":  func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
-		"token w/o feed":  func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
-		"short address":   func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
-		"duplicate token": func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
-		"no fee cap":      func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
-		"zero fee cap":    func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
+		"bad timezone":     func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
+		"bad weekday":      func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
+		"ttl too long":     func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
+		"deadline < ttl":   func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
+		"token w/o feed":   func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
+		"short address":    func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
+		"duplicate token":  func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
+		"no fee cap":       func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
+		"zero fee cap":     func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
+		"unknown fee mode": func(m map[string]any) { m["execution"].(map[string]any)["feeMode"] = "legacy" },
 	}
 	for name, f := range mutations {
 		var c map[string]any

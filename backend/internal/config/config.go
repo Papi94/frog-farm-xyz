@@ -96,6 +96,15 @@ type MarketHours struct {
 	Weekdays   []string `json:"weekdays,omitempty"`
 }
 
+// Fee modes for execution.feeMode.
+const (
+	// FeeModeEIP1559 signs dynamic-fee transactions priced from the block base fee and the suggested tip.
+	FeeModeEIP1559 = "eip1559"
+	// FeeModeLegacyGasPrice signs EIP-155 legacy transactions at eth_gasPrice, for relays without a usable fee
+	// market such as Hedera's hashio.
+	FeeModeLegacyGasPrice = "legacy-gasprice"
+)
+
 // Execution bounds decision lifetimes and transaction costs.
 type Execution struct {
 	DecisionTTLSeconds    int64  `json:"decisionTtlSeconds"`
@@ -104,6 +113,8 @@ type Execution struct {
 	ProviderTimeoutSecs   int64  `json:"providerTimeoutSeconds"`
 	MaxGas                uint64 `json:"maxGas"`
 	MaxFeePerGasWei       string `json:"maxFeePerGasWei"`
+	// FeeMode is FeeModeEIP1559 (the default) or FeeModeLegacyGasPrice.
+	FeeMode string `json:"feeMode,omitempty"`
 }
 
 // Chain is the explicit per-chain deployment configuration.
@@ -462,6 +473,9 @@ func (c *Chain) applyDefaults() {
 	if e.MaxGas == 0 {
 		e.MaxGas = 1_000_000
 	}
+	if e.FeeMode == "" {
+		e.FeeMode = FeeModeEIP1559
+	}
 }
 
 // Validate checks the chain configuration.
@@ -519,6 +533,9 @@ func (c Chain) Validate() error {
 	}
 	if e.MaxGas < 100_000 || e.MaxGas > 10_000_000 {
 		return errors.New("execution.maxGas must be within [100000, 10000000]")
+	}
+	if e.FeeMode != FeeModeEIP1559 && e.FeeMode != FeeModeLegacyGasPrice {
+		return fmt.Errorf("execution.feeMode %q must be %q or %q", e.FeeMode, FeeModeEIP1559, FeeModeLegacyGasPrice)
 	}
 	// A fee cap is required: without it the signer would accept whatever fee a faulty or hostile RPC suggests.
 	if _, ok := parseWei(e.MaxFeePerGasWei); !ok {

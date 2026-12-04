@@ -39,6 +39,7 @@ type Chain struct {
 	Gas        uint64
 	Nonce      uint64
 	Tip        *big.Int
+	GasPrice   *big.Int
 	// SendErr, when set, is returned by SendTransaction after the transaction is recorded.
 	SendErr error
 }
@@ -52,6 +53,7 @@ func New(blockTime uint64) *Chain {
 		Receipts: map[common.Hash]*types.Receipt{},
 		Gas:      300_000,
 		Tip:      big.NewInt(1_000),
+		GasPrice: big.NewInt(2_000_000),
 	}
 }
 
@@ -122,6 +124,7 @@ func (c *Chain) HeaderByNumber(context.Context, *big.Int) (*types.Header, error)
 func (c *Chain) EstimateGas(context.Context, ethereum.CallMsg) (uint64, error)   { return c.Gas, nil }
 func (c *Chain) PendingNonceAt(context.Context, common.Address) (uint64, error)  { return c.Nonce, nil }
 func (c *Chain) SuggestGasTipCap(context.Context) (*big.Int, error)              { return c.Tip, nil }
+func (c *Chain) SuggestGasPrice(context.Context) (*big.Int, error)               { return c.GasPrice, nil }
 
 // SendTransaction records the transaction.
 func (c *Chain) SendTransaction(_ context.Context, tx *types.Transaction) error {
