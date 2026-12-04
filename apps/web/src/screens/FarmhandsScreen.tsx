@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
@@ -30,11 +30,51 @@ import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
 import { farmhandHireHref } from "@/lib/selectedVault";
 
+const FARMHAND_GOAL_TAGLINE: Partial<Record<StrategyId, string>> = {
+  "trench-digger": "Buys dips in chunks. Hold, or take profit on your target.",
+};
+
+const HOW_IT_ENDS_COPY: Record<StrategyId, { short: string; detail: string }> = {
+  weathervane: {
+    short: "Runs for 14, 30, or 60 days, or parks on your loss stop. Stop anytime.",
+    detail:
+      "Runs for your chosen term of 14, 30, or 60 days, or parks if the loss stop hits. By default it holds what is in your vault when parked, or you can pick sell to cash. You can stop anytime.",
+  },
+  "trench-digger": {
+    short: "Default is Hold through your term, or choose Take profit to sell a share on a gain target.",
+    detail:
+      "Default is Hold: buys dips during your term and holds what it bought in your vault. Or choose Take profit to sell a chosen share once a gain target hits, then stop or repeat. You can stop anytime.",
+  },
+  "blue-chip": {
+    short: "Read-only preview for Base mainnet stocks later.",
+    detail:
+      "Read-only preview for Base mainnet stocks later. Every plan carries an end date and a one-click stop switch.",
+  },
+  custom: {
+    short: "Runs until your signed end date or until you stop permissions.",
+    detail:
+      "Runs only inside the per-trade caps, total budget, and end date you sign. You can stop permissions anytime with one click.",
+  },
+};
+
+function hireActionLabel(
+  entry: StrategyProfile,
+  activeHosted?: { farmhand?: string; name: string },
+): string {
+  if (activeHosted && (entry.id === "weathervane" || entry.id === "trench-digger")) {
+    return activeHosted.farmhand === entry.id
+      ? `Update ${entry.name}`
+      : `Replace ${activeHosted.name} with ${entry.name}`;
+  }
+  return `Hire ${entry.name}`;
+}
+
 /**
- * Polished Farmhands directory:
- * 1. Interactive Farmhand selector + spacious showcase card (big framed Pepe art, plain strategy, honest risk, clean hire CTA).
- * 2. Spacious 2x2 comparison grid so every Farmhand and its honest risk can be scanned at a glance.
- * 3. Separate live "Your vault" status strip so browsing Farmhands never implies an unhired agent is assigned.
+ * Goal-first Farmhands directory:
+ * 1. Interactive Farmhand selector + spacious showcase card (framed Pepe art, what happens to your money, how it ends, honest risk, replace-aware hire CTA).
+ * 2. Spacious 2x2 comparison grid so every Farmhand, its ending, and its honest risk can be scanned at a glance.
+ * 3. Dedicated BYO entry card slot ready for U5's ByoPanel.
+ * 4. Separate live "Your vault" status strip so browsing Farmhands never implies an unhired agent is assigned.
  */
 export function FarmhandsScreen() {
   const { config, selectVault } = useFarm();
@@ -69,23 +109,154 @@ export function FarmhandsScreen() {
     activityError: activityQuery.isError ? errorMessage(activityQuery.error) : undefined,
   });
 
+  if (vault && stateQuery.data) {
+    return (
+      <VaultAwareFarmhandsBody
+        config={config}
+        list={list}
+        vault={vault}
+        vaultName={vaultName}
+        state={stateQuery.data}
+        panel={panel}
+        selected={selected}
+        requested={requested}
+        onSelect={(id) => setChoice({ requested, id })}
+        onVaultChange={handleVaultChange}
+        activity={activityQuery.data?.items}
+        activityFetching={activityQuery.isFetching}
+        onRetryActivity={() => void activityQuery.refetch()}
+        stateFetching={stateQuery.isFetching}
+        onRetryState={() => void stateQuery.refetch()}
+      />
+    );
+  }
+
+  return (
+    <FarmhandsBody
+      config={config}
+      list={list}
+      vault={vault}
+      vaultName={vaultName}
+      panel={panel}
+      selected={selected}
+      onSelect={(id) => setChoice({ requested, id })}
+      onVaultChange={handleVaultChange}
+      stateFetching={stateQuery.isFetching}
+      activityFetching={activityQuery.isFetching}
+      onRetryState={() => void stateQuery.refetch()}
+      onRetryActivity={() => void activityQuery.refetch()}
+    />
+  );
+}
+
+function VaultAwareFarmhandsBody(props: {
+  config: ChainConfig;
+  list: ReadonlyArray<{ vault: Address }>;
+  vault: Address;
+  vaultName: string;
+  state: VaultState;
+  panel: LiveVaultPanelState;
+  selected: StrategyProfile;
+  requested: string | null;
+  onSelect: (id: StrategyId) => void;
+  onVaultChange: (nextVault: Address) => void;
+  activity?: readonly ActivityItem[];
+  activityFetching: boolean;
+  onRetryActivity: () => void;
+  stateFetching: boolean;
+  onRetryState: () => void;
+}) {
+  const { config, vault, state, activity, panel } = props;
+  const completeHosted = useCompleteHostedGrants(config, state);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
+  const pose = panel.kind === "ready" ? panel.liveStatus.pose : "resting";
+  const hostedFarmhand = deriveVaultHostedFarmhand({
+    config,
+    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
+    settingsState: currentSettingsState,
+    pose,
+  });
+  const activeHosted =
+    completeHosted.complete && hostedFarmhand.status === "active"
+      ? { farmhand: hostedFarmhand.identity.farmhand, name: hostedFarmhand.identity.name }
+      : undefined;
+
+  return (
+    <FarmhandsBody
+      {...props}
+      activeHosted={activeHosted}
+      liveVaultNode={
+        panel.kind === "ready" ? (
+          <LiveVaultGlance
+            config={config}
+            vault={vault}
+            state={state}
+            panel={panel}
+            hostedFarmhand={hostedFarmhand}
+            currentSettingsState={currentSettingsState}
+            retryingCurrentSettings={currentSettingsQuery.isFetching}
+            onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
+            activityFetching={props.activityFetching}
+            onRetryActivity={props.onRetryActivity}
+            hireBase={vaultHref("/permissions", vault)}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
+function FarmhandsBody({
+  config,
+  list,
+  vault,
+  vaultName,
+  panel,
+  selected,
+  onSelect,
+  onVaultChange,
+  activeHosted,
+  liveVaultNode,
+  stateFetching,
+  activityFetching,
+  onRetryState,
+  onRetryActivity,
+}: {
+  config: ChainConfig;
+  list: ReadonlyArray<{ vault: Address }>;
+  vault?: Address;
+  vaultName: string;
+  panel: LiveVaultPanelState;
+  selected: StrategyProfile;
+  onSelect: (id: StrategyId) => void;
+  onVaultChange: (nextVault: Address) => void;
+  activeHosted?: { farmhand?: string; name: string };
+  liveVaultNode?: ReactNode;
+  stateFetching: boolean;
+  activityFetching: boolean;
+  onRetryState: () => void;
+  onRetryActivity: () => void;
+}) {
   const registry = getHireRegistry(config);
   const availabilityOf = (profile: StrategyProfile) => {
     const regId = profile.id === "custom" ? "bring-your-own" : profile.id;
     return registry.roster.find((entry) => entry.id === regId)?.availability;
   };
 
-  const hireBase = vaultHref("/permissions", vault);
   const hireHrefFor = (profile: StrategyProfile) => farmhandHireHref(profile, vault);
-
   const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
+  const customProfile = STRATEGY_ROSTER.find((entry) => entry.id === "custom");
+  const firstLiveProfile =
+    STRATEGY_ROSTER.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name).hireable) ??
+    STRATEGY_ROSTER[0];
 
   return (
     <div className="fh-page-stack">
       <PageHeading
-        eyebrow="Trading agents"
+        eyebrow="Trading plans"
         title="Farmhands"
-        description="Automated trading agents that trade from your vault within the permissions you sign. Only your wallet can withdraw."
+        description="Automated trading agents that trade from your vault within the permissions you sign. Every plan shows what happens to your money and how it ends before you sign."
       />
 
       {/* 1. CHOOSE A FARMHAND — SELECTOR RAIL + FEATURED SHOWCASE */}
@@ -93,7 +264,9 @@ export function FarmhandsScreen() {
         <div className="fh-section-head">
           <div>
             <h2 id="fh-choose-heading">Choose a Farmhand</h2>
-            <p className="muted">Pick a strategy to inspect how it trades, what can go wrong, and where it is available.</p>
+            <p className="muted">
+              Pick a plan to see what happens to your money, how it ends, what can go wrong, and where it is available.
+            </p>
           </div>
           {list.length > 1 && vault && (
             <label className="fh-vault-picker">
@@ -101,7 +274,7 @@ export function FarmhandsScreen() {
               <select
                 aria-label="Target vault for hiring"
                 value={vault}
-                onChange={(e) => handleVaultChange(e.target.value as Address)}
+                onChange={(e) => onVaultChange(e.target.value as Address)}
               >
                 {list.map((entry, idx) => (
                   <option key={entry.vault} value={entry.vault}>
@@ -123,7 +296,7 @@ export function FarmhandsScreen() {
                 type="button"
                 aria-pressed={active}
                 className={`fh-selector-tab ${active ? "is-active" : ""} ${!entryStatus.hireable ? "is-planned" : ""}`}
-                onClick={() => setChoice({ requested, id: entry.id })}
+                onClick={() => onSelect(entry.id)}
               >
                 <span className="fh-selector-thumb">
                   <SpotArt asset={entry.activeArt} className="fh-selector-art" priority />
@@ -149,13 +322,18 @@ export function FarmhandsScreen() {
             <div className="fh-showcase-head">
               <span className="barn-kicker">{selected.badge.toUpperCase()}</span>
               <h3 id="fh-showcase-title">{selected.name}</h3>
-              <p className="fh-showcase-lead">{selected.tagline}</p>
+              <p className="fh-showcase-lead">{FARMHAND_GOAL_TAGLINE[selected.id] ?? selected.tagline}</p>
             </div>
 
             <div className="fh-showcase-details">
               <div className="fh-detail-block">
-                <span className="fh-qa-kicker">HOW IT TRADES</span>
+                <span className="fh-qa-kicker">WHAT HAPPENS TO YOUR MONEY</span>
                 <p>{selected.howItDecides}</p>
+              </div>
+
+              <div className="fh-detail-block">
+                <span className="fh-qa-kicker">HOW IT ENDS</span>
+                <p>{HOW_IT_ENDS_COPY[selected.id].detail}</p>
               </div>
 
               <div className="fh-risk-box" role="note" aria-label="Strategy risk">
@@ -178,9 +356,27 @@ export function FarmhandsScreen() {
             </div>
 
             <div className="fh-showcase-actions">
-              {selectedStatus.hireable ? (
+              {selected.id === "blue-chip" ? (
+                <>
+                  <Status label={selectedStatus.ctaLabel} kind="info" />
+                  <button
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    onClick={() => onSelect(firstLiveProfile.id)}
+                  >
+                    Back to plans on {config.name}
+                  </button>
+                </>
+              ) : selected.id === "custom" ? (
+                <>
+                  <Status label="Your own agent · Not run by Frog Farm" kind="neutral" />
+                  <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(selected)}>
+                    <Icon name="permit" /> Set up outside agent permissions
+                  </Link>
+                </>
+              ) : selectedStatus.hireable ? (
                 <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
-                  <Icon name="permit" /> {`Hire ${selected.name}`}
+                  <Icon name="permit" /> {hireActionLabel(selected, activeHosted)}
                 </Link>
               ) : (
                 <Status label={selectedStatus.ctaLabel} kind="info" />
@@ -200,7 +396,7 @@ export function FarmhandsScreen() {
         <div className="fh-section-head">
           <div>
             <h2 id="fh-compare-heading">Compare all Farmhands</h2>
-            <p className="muted">Every strategy at a glance, including its honest risk before you set permissions.</p>
+            <p className="muted">Every plan side by side, including how it ends and its honest risk before you sign.</p>
           </div>
         </div>
 
@@ -222,9 +418,13 @@ export function FarmhandsScreen() {
                       kind={entry.id === "weathervane" && entryStatus.hireable ? "success" : entry.comingLater ? "info" : "neutral"}
                     />
                     <h3>{entry.name}</h3>
-                    <p>{entry.tagline}</p>
+                    <p>{FARMHAND_GOAL_TAGLINE[entry.id] ?? entry.tagline}</p>
                   </div>
                 </div>
+
+                <p className="small muted">
+                  <strong>How it ends:</strong> {HOW_IT_ENDS_COPY[entry.id].short}
+                </p>
 
                 <p className="fh-compare-risk">
                   <strong>Risk:</strong> {entry.riskLine}
@@ -234,13 +434,17 @@ export function FarmhandsScreen() {
                   <button
                     type="button"
                     className="text-link small"
-                    onClick={() => setChoice({ requested, id: entry.id })}
+                    onClick={() => onSelect(entry.id)}
                   >
                     Inspect details
                   </button>
                   {entryStatus.hireable ? (
                     <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
-                      <Icon name="permit" /> {`Hire ${entry.name}`}
+                      <Icon name="permit" /> {hireActionLabel(entry, activeHosted)}
+                    </Link>
+                  ) : entry.id === "custom" ? (
+                    <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
+                      Set up outside agent
                     </Link>
                   ) : (
                     <span className="small muted">{entryStatus.shortLabel}</span>
@@ -252,7 +456,30 @@ export function FarmhandsScreen() {
         </div>
       </section>
 
-      {/* 3. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
+      {/* 3. BRING YOUR OWN AGENT SLOT (U5 ByoPanel DROP-IN) */}
+      {/* TODO(U5): Replace slot body with <ByoPanel /> once origin/feat/u5-byo-screens lands components/byo/ByoPanel.tsx. */}
+      <section className="card hire-byo-slot" data-byo-slot="ByoPanel" aria-labelledby="fh-byo-heading">
+        <div className="hire-byo-slot-head">
+          <SpotArt asset={art.customAgentFarmhand} className="hire-byo-art" />
+          <div>
+            <span className="eyebrow">OUTSIDE AGENT</span>
+            <h2 id="fh-byo-heading">Bring your own agent</h2>
+            <p className="muted">
+              Connect an agent you run yourself. Your vault enforces every per-trade cap, total budget, Chainlink price floor, and end date on-chain.
+            </p>
+          </div>
+          <Status label="Your own agent · Not run by Frog Farm" kind="neutral" />
+        </div>
+        <div className="fh-showcase-actions">
+          {customProfile && (
+            <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(customProfile)}>
+              <Icon name="permit" /> Grant permissions to your own agent
+            </Link>
+          )}
+        </div>
+      </section>
+
+      {/* 4. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
       <section className="fh-vault-panel" aria-labelledby="fh-vault-status-heading">
         <div className="fh-vault-panel-head">
           <div>
@@ -305,29 +532,20 @@ export function FarmhandsScreen() {
         ) : panel.kind === "error" ? (
           <ReadError
             title="Could not read your vault"
-            retrying={stateQuery.isFetching || activityQuery.isFetching}
+            retrying={stateFetching || activityFetching}
             onRetry={() => {
-              void stateQuery.refetch();
-              void activityQuery.refetch();
+              onRetryState();
+              onRetryActivity();
             }}
           >
             {panel.message}
           </ReadError>
         ) : (
-          <LiveVaultGlance
-            config={config}
-            vault={vault!}
-            state={stateQuery.data!}
-            panel={panel}
-            activity={activityQuery.data?.items}
-            activityFetching={activityQuery.isFetching}
-            onRetryActivity={() => void activityQuery.refetch()}
-            hireBase={hireBase}
-          />
+          liveVaultNode
         )}
       </section>
 
-      {/* 4. HOW WEATHERVANE DECIDES */}
+      {/* 5. HOW WEATHERVANE DECIDES */}
       <section className="card fh-rules-strip" aria-label="How Weathervane decides">
         <div className="fh-rules-head">
           <div>
@@ -355,7 +573,10 @@ function LiveVaultGlance({
   vault,
   state,
   panel,
-  activity,
+  hostedFarmhand,
+  currentSettingsState,
+  retryingCurrentSettings,
+  onRetryCurrentSettings,
   activityFetching,
   onRetryActivity,
   hireBase,
@@ -364,20 +585,14 @@ function LiveVaultGlance({
   vault: Address;
   state: VaultState;
   panel: Extract<LiveVaultPanelState, { kind: "ready" }>;
-  activity?: readonly ActivityItem[];
+  hostedFarmhand: ReturnType<typeof deriveVaultHostedFarmhand>;
+  currentSettingsState: ReturnType<typeof describeCurrentSettingsState>;
+  retryingCurrentSettings: boolean;
+  onRetryCurrentSettings: () => void;
   activityFetching: boolean;
   onRetryActivity: () => void;
   hireBase: string;
 }) {
-  const completeHosted = useCompleteHostedGrants(config, state);
-  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
-  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
-  const hostedFarmhand = deriveVaultHostedFarmhand({
-    config,
-    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
-    settingsState: currentSettingsState,
-    pose: panel.liveStatus.pose,
-  });
   const hasActiveHosted = hostedFarmhand.status === "active";
   const endedAll = classifyEndedGrants(state.grants, state.nowSeconds);
   const noLive = !hasActiveHosted && panel.activeGrantCount === 0 && state.grants.length > 0;
@@ -407,8 +622,8 @@ function LiveVaultGlance({
       {hasActiveHosted && (
         <CurrentSettingsNotice
           state={currentSettingsState}
-          retrying={currentSettingsQuery.isFetching}
-          onRetry={() => void currentSettingsQuery.refetch()}
+          retrying={retryingCurrentSettings}
+          onRetry={onRetryCurrentSettings}
           context="status"
         />
       )}
@@ -461,19 +676,19 @@ function LiveVaultGlance({
           <article className="fh-qa-tile">
             <span className="fh-qa-kicker">4. OWNER CONTROLS</span>
             <h3>Always in your hands</h3>
-            <p className="muted small">Change limits, revoke permissions permanently, or withdraw anytime.</p>
+            <p className="muted small">Replace your plan, stop permissions permanently, or withdraw anytime.</p>
             <div className="fh-qa-actions">
               {config.factory && (
                 <Link
                   className="game-btn game-btn-wood game-btn-sm"
                   href={panel.hasPermits ? `${vaultHref("/vault", vault)}&tab=permissions` : hireBase}
                 >
-                  {panel.hasPermits ? "Change limits" : "Set permissions"}
+                  {panel.hasPermits ? "Manage permissions" : "Set up a plan"}
                 </Link>
               )}
               {panel.hasPermits && (
                 <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", vault)}>
-                  Revoke
+                  Stop
                 </Link>
               )}
               <Link className="text-link small" href={vaultHref("/withdraw", vault)}>

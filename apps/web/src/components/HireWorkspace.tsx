@@ -4,10 +4,18 @@ import Link from "next/link";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Address, Hex } from "viem";
 import { art } from "@/art/manifest";
-import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
-import { getHireRegistry } from "@/config/hireRegistry";
+import {
+  DEFAULT_MAX_FEED_AGE_SECONDS,
+  DEFAULT_SPREAD_BPS,
+  MAX_TOKEN_SPREAD_BPS,
+  type ChainConfig,
+  type TokenInfo,
+} from "@/config/chains";
+import { getHireRegistry, sameToken, type HireRegistry, type HireToken } from "@/config/hireRegistry";
+import { ceilDivide } from "@/farmhands/costbasis/costbasis";
 import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
+import { deeperBuySize, TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
@@ -17,36 +25,65 @@ import {
   routeUnavailableNotice,
   STRATEGY_ROSTER,
 } from "@/lib/farmhandRoster";
-import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
+import { formatDuration, formatTokenAmount, formatUtc, parseAmount, shortAddress } from "@/lib/format";
 import {
+  applyHirePreset,
   buildCanonicalSettings,
   buildHireContractHeadline,
   COMFORT_DEFAULTS,
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
+  normalizeDecimalAmount,
   splitBasketByTarget,
   summarizeHireTotals,
+  TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
   validateHireSettings,
   type BasketAssetCheck,
   type ComfortTier,
   type HireBasketRow,
   type HireFarmhandId,
   type HireSettingsDraft,
+  type SignedHirePlan,
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
+import type { SetupPreview } from "@/lib/preview";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import type { TxState } from "@/lib/tx";
 import { CurrentSettingsNotice } from "./CurrentSettingsNotice";
 import { Icon } from "./icons";
 import { PermitStamp } from "./PermitStamp";
+import {
+  formatUtcDay,
+  renderPlanCatalogLine,
+  renderPlanHowItEndsLine,
+} from "./plan/catalogAdapter";
 import { PreviewView } from "./PreviewView";
-import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
+import {
+  FlowDoneScene,
+  FlowInFlightCard,
+  FlowRevertedCard,
+  FlowUnconfirmedCard,
+  HireWakeupScene,
+} from "./SignedFlowState";
 import { SpotArt } from "./SpotArt";
-import { AddressText, FieldError, fieldErrorProps, Kv, Notice, PoliteStatus, Receipt, Status, TokenChip, TxStatus } from "./ui";
-import type { SetupPreview } from "@/lib/preview";
-import type { TxState } from "@/lib/tx";
+import {
+  AddressText,
+  FieldError,
+  fieldErrorProps,
+  Kv,
+  Notice,
+  PoliteStatus,
+  Receipt,
+  Status,
+  TokenChip,
+  TxStatus,
+} from "./ui";
+import { Meter } from "./ui/Meter";
+import { PlanPath } from "./ui/PlanPath";
+import { WalletPreview } from "./ui/WalletPreview";
 
 export interface HireReviewSnapshot {
   key: string;
@@ -56,6 +93,7 @@ export interface HireReviewSnapshot {
   routeChecks?: readonly RouteAvailability[];
   checks?: readonly HirePreparationCheck[];
   limitsStatement?: string;
+  plan?: SignedHirePlan;
   transaction?: SettingsTransaction;
   canSign?: boolean;
   estimatedFee?: string;
@@ -68,9 +106,12 @@ export type HireCompletionState =
       hash: Hex;
       grants: ConfirmedGrantEvent[];
       operatorName: string;
+      farmhandSlug?: "weathervane" | "trench-digger";
       isKnownFarmhand: boolean;
+      replacedName?: string;
       settingsSchemaId?: string;
       settingsHash?: Hex;
+      settingsBound?: boolean;
       assetCount: number;
     }
   | {
@@ -102,14 +143,20 @@ export interface HireWorkspaceProps {
   /** Controlled draft synchronized with the parent transaction builder. */
   draft: HireSettingsDraft;
   onDraftChange: (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => void;
+  /** Live SignedHirePlan built strictly via buildSignedHirePlan before or after review. */
+  signedPlan?: SignedHirePlan | null;
+  /** True while the initial live Chainlink snapshot for buildSignedHirePlan is loading. */
+  planLoading?: boolean;
   /** Current on-chain Farmhand settings status (verified, retry, unavailable, or none). */
   currentSettingsState: CurrentSettingsViewState;
   retryingCurrentSettings?: boolean;
   onRetryCurrentSettings?: () => void;
-  /** Present when this vault already has an active hosted Farmhand (one hosted Farmhand per vault). */
+  /** Present when this vault already has an active hosted Farmhand (atomic Replace per D5). */
   activeHostedFarmhand?: {
+    farmhand?: "weathervane" | "trench-digger" | "balancer";
     name: string;
     grantCount: number;
+    grantIds: readonly bigint[];
     onStop: () => void;
   };
   /** Present when older omitted grants are still being paged or failed to read, holding hosted hire/Stop. */
@@ -139,11 +186,92 @@ export interface HireWorkspaceProps {
   nextLinks: { primary: NextStepLink; secondary: NextStepLink };
 }
 
-function isStableToken(token: TokenInfo): boolean {
-  return /USD/i.test(token.symbol);
+export interface SignedHirePlanView {
+  farmhand: "weathervane" | "trench-digger";
+  stableSymbol: string;
+  stableDecimals: number;
+  assetSymbol: string;
+  assetDecimals: number;
+  assetCount: number;
+  permitCount: number;
+  buyGrantCount: number;
+  sellGrantCount: number;
+  buyCapFormatted: string;
+  buyBudgetFormatted: string;
+  totalBuyBudgetFormatted: string;
+  sellCapFormatted: string | null;
+  sellBudgetFormatted: string | null;
+  maxExecutionsPerWindow: number;
+  windowHours: number;
+  rollingWindowTrades: number;
+  maxReviewTradeUsd: string;
+  limitsStatement: string;
+  expiryUnix: string;
+  expiryDateLabel: string;
+  spreadPctLabel: string;
+  settingsHash: Hex;
+  revokedCount: number;
+  howItEndsLine: string;
+  endDateLine: string;
+  onParkOutcomeLine: string | null;
+  estimatedMaxBuys: number | null;
 }
 
-const MIX_COLORS = ["#3a7d44", "#c89428", "#4e7fa8", "#a95c38", "#6d5f9c", "#3e8b7d", "#b5697a", "#7f8f3b", "#5c6c84", "#c77d3b", "#4e8a64", "#916b4a"];
+const WEATHERVANE_TIER_META: Record<
+  ComfortTier,
+  { label: string; tag: string; targetPct: number; lossStopPct: number; days: number; summary: string }
+> = {
+  careful: {
+    label: "Careful",
+    tag: "Lower exposure",
+    targetPct: 40,
+    lossStopPct: 8,
+    days: 14,
+    summary: "Smaller target share and tighter loss stop.",
+  },
+  standard: {
+    label: "Standard",
+    tag: "Default",
+    targetPct: 60,
+    lossStopPct: 12,
+    days: 30,
+    summary: "Balanced 60% target share during uptrends with a 12% loss stop.",
+  },
+  busy: {
+    label: "Busy",
+    tag: "Higher exposure",
+    targetPct: 75,
+    lossStopPct: 16,
+    days: 60,
+    summary: "Larger target share during uptrends and wider room before the loss stop.",
+  },
+};
+
+const TRENCH_TIER_META: Record<
+  ComfortTier,
+  { label: string; tag: string; summary: string }
+> = {
+  careful: {
+    label: "Careful",
+    tag: "Slower pace",
+    summary: "Smaller chunks, tighter daily cap, and a 14-day term.",
+  },
+  standard: {
+    label: "Standard",
+    tag: "Default",
+    summary: "Balanced dip sizing with a 30-day term.",
+  },
+  busy: {
+    label: "Busy",
+    tag: "Faster pace",
+    summary: "Larger chunks, wider trade window, and a 60-day term.",
+  },
+};
+
+const TERM_CHOICES = [14, 30, 60] as const;
+const BUDGET_PRESETS = [100, 200, 500] as const;
+const TP_GAIN_PRESETS = [10, 20, 50] as const;
+const TP_SHARE_CHOICES = [25, 50, 100] as const;
 
 const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "neutral"> = {
   ready: "success",
@@ -152,10 +280,167 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
   "not-deployed": "neutral",
 };
 
+function isStableToken(token: TokenInfo): boolean {
+  return /USD/i.test(token.symbol);
+}
+
+/** Detects a wallet-level user rejection so the cancel line renders once beside Sign. */
+export function isMetaMaskCancelError(error: string | undefined): boolean {
+  if (!error) return false;
+  return /user rejected|user denied|rejected the request|action_rejected|cancelled|canceled/i.test(error);
+}
+
+function findRegistryToken(registry: HireRegistry, address: Address): HireToken | undefined {
+  if (registry.settlement && sameToken(registry.settlement.address, address)) return registry.settlement;
+  return registry.assets.find((token) => sameToken(token.address, address));
+}
+
+function syncTrenchDiggerBuyCap(draft: HireSettingsDraft, stableDecimals: number): HireSettingsDraft {
+  if (draft.farmhand !== "trench-digger") return draft;
+  const rawBuy = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
+  if (!rawBuy || rawBuy <= 0n) return draft;
+  const largest = deeperBuySize(rawBuy, draft.useDeeperDip ? draft.deeperDipMultiplier : undefined);
+  const wholeCap = ceilDivide(largest, 10n ** BigInt(stableDecimals));
+  const capStr = wholeCap.toString();
+  return {
+    ...draft,
+    totalPerTradeUsd: Number(wholeCap) * Math.max(1, draft.basket.length),
+    basket: draft.basket.map((row) => ({ ...row, buyCap: capStr })),
+  };
+}
+
 /**
- * Redesigned Hire Workspace:
- * Simple first (pick Farmhand -> drop assets into basket -> pick comfort -> read one sentence & sign),
- * with progressive disclosure for Adjust, Read the fine print (canonical JSON + hash + multicall), and Advanced.
+ * Extracts every displayed number and catalog outcome sentence strictly from a `SignedHirePlan`
+ * produced by `buildSignedHirePlan`. Every figure shown on the hire card matches the signed tx.
+ */
+export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegistry): SignedHirePlanView | null {
+  if (plan.settings.farmhand !== "weathervane" && plan.settings.farmhand !== "trench-digger") return null;
+  const buyGrants = plan.grants.filter((grant) => grant.side === "buy");
+  const sellGrants = plan.grants.filter((grant) => grant.side === "sell");
+  const primaryBuy = buyGrants[0];
+  if (!primaryBuy) return null;
+
+  const stableToken = findRegistryToken(registry, primaryBuy.params.tokenIn) ?? registry.settlement;
+  const assetToken = findRegistryToken(registry, primaryBuy.params.tokenOut) ?? registry.assets[0];
+  if (!stableToken || !assetToken) return null;
+
+  const totalBuyBudgetRaw = buyGrants.reduce((sum, grant) => sum + grant.params.totalBudget, 0n);
+  const primarySell = sellGrants[0];
+  const totalSellBudgetRaw = sellGrants.reduce((sum, grant) => sum + grant.params.totalBudget, 0n);
+
+  const buyCapFormatted = formatTokenAmount(primaryBuy.params.maxAmountPerTrade, stableToken.decimals, stableToken.symbol);
+  const buyBudgetFormatted = formatTokenAmount(primaryBuy.params.totalBudget, stableToken.decimals, stableToken.symbol);
+  const totalBuyBudgetFormatted = formatTokenAmount(totalBuyBudgetRaw, stableToken.decimals, stableToken.symbol);
+
+  const sellCapFormatted = primarySell
+    ? formatTokenAmount(primarySell.params.maxAmountPerTrade, assetToken.decimals, assetToken.symbol)
+    : null;
+  const sellBudgetFormatted = primarySell
+    ? formatTokenAmount(totalSellBudgetRaw, assetToken.decimals, assetToken.symbol)
+    : null;
+
+  const expiryUnix = primaryBuy.params.expiry.toString();
+  const expiryDateLabel = formatUtcDay(expiryUnix);
+  const windowHours = Math.max(1, Math.round(primaryBuy.params.windowSeconds / 3_600));
+  const spreadBps = plan.tokenSettings[0]?.config.maxSpreadBps ?? DEFAULT_SPREAD_BPS;
+  const spreadPctLabel = `${(spreadBps / 100).toFixed(2)}%`;
+
+  const assetSymbols = buyGrants.map((grant) => {
+    const found = findRegistryToken(registry, grant.params.tokenOut);
+    return {
+      asset: { symbol: found?.symbol ?? assetToken.symbol },
+      stable: { symbol: stableToken.symbol },
+    };
+  });
+
+  const tdExit: TrenchDiggerExit =
+    (plan.settings.farmhand === "trench-digger" && "exit" in plan.settings ? plan.settings.exit : undefined) ??
+    TRENCH_DIGGER_DEFAULT_EXIT;
+  const wvOnPark =
+    plan.settings.farmhand === "weathervane" && "onPark" in plan.settings
+      ? plan.settings.onPark
+      : "hold";
+
+  const planSettingsForCatalog =
+    plan.settings.farmhand === "trench-digger"
+      ? { exit: tdExit }
+      : { onPark: wvOnPark };
+
+  const howItEndsLine = renderPlanHowItEndsLine({
+    kind: "hosted",
+    farmhand: plan.settings.farmhand,
+    settingsStatus: "verified",
+    settings: planSettingsForCatalog,
+    state: "running",
+    endReason: null,
+    endsAt: expiryUnix,
+    assets: assetSymbols,
+  });
+
+  const endDateLine = renderPlanCatalogLine("plan-exit-on-date", [
+    { key: "endsAt", kind: "time", value: expiryUnix },
+  ]);
+
+  const onParkOutcomeLine =
+    plan.settings.farmhand === "weathervane"
+      ? wvOnPark === "exit-to-cash"
+        ? renderPlanCatalogLine("plan-exit-on-park-cash", [
+            { key: "farmhand", kind: "name", value: "weathervane" },
+            { key: "asset", kind: "symbol", value: assetToken.symbol },
+            { key: "stable", kind: "symbol", value: stableToken.symbol },
+          ])
+        : renderPlanCatalogLine("plan-exit-on-park-hold", [
+            { key: "farmhand", kind: "name", value: "weathervane" },
+            { key: "asset", kind: "symbol", value: assetToken.symbol },
+          ])
+      : null;
+
+  let estimatedMaxBuys: number | null = null;
+  if (plan.settings.farmhand === "trench-digger") {
+    const rawBuySize = parseAmount(plan.settings.buySize, stableToken.decimals);
+    if (rawBuySize && rawBuySize > 0n) {
+      estimatedMaxBuys = Number(primaryBuy.params.totalBudget / rawBuySize);
+    }
+  }
+
+  return {
+    farmhand: plan.settings.farmhand,
+    stableSymbol: stableToken.symbol,
+    stableDecimals: stableToken.decimals,
+    assetSymbol: assetToken.symbol,
+    assetDecimals: assetToken.decimals,
+    assetCount: buyGrants.length,
+    permitCount: plan.grants.length,
+    buyGrantCount: buyGrants.length,
+    sellGrantCount: sellGrants.length,
+    buyCapFormatted,
+    buyBudgetFormatted,
+    totalBuyBudgetFormatted,
+    sellCapFormatted,
+    sellBudgetFormatted,
+    maxExecutionsPerWindow: primaryBuy.params.maxExecutionsPerWindow,
+    windowHours,
+    rollingWindowTrades: plan.limits.rollingSixHourTradeCount,
+    maxReviewTradeUsd: plan.limits.maxReviewTradeUsd,
+    limitsStatement: plan.limits.statement,
+    expiryUnix,
+    expiryDateLabel,
+    spreadPctLabel,
+    settingsHash: plan.transaction.settingsHash,
+    revokedCount: plan.revokedGrantIds.length,
+    howItEndsLine,
+    endDateLine,
+    onParkOutcomeLine,
+    estimatedMaxBuys,
+  };
+}
+
+/**
+ * Goal-first Hire Workspace:
+ * Leads with "What happens to my money", plain questions ("How much should X manage?", "How careful?",
+ * "How should it end?"), renders ONLY `buildSignedHirePlan` output for every hosted figure, previews
+ * MetaMask via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
+ * behind progressive disclosure.
  */
 export function HireWorkspace({
   config,
@@ -170,6 +455,8 @@ export function HireWorkspace({
   onCustomOperatorChange,
   draft,
   onDraftChange,
+  signedPlan = null,
+  planLoading = false,
   currentSettingsState,
   retryingCurrentSettings,
   onRetryCurrentSettings,
@@ -220,20 +507,49 @@ export function HireWorkspace({
     return tokens.filter(isStableToken);
   }, [draft.farmhand, registry, tokens]);
   const marketOptions = useMemo(
-    () => tokens.filter((t) => t.address.toLowerCase() !== draft.stableAddress.toLowerCase()),
+    () => tokens.filter((token) => token.address.toLowerCase() !== draft.stableAddress.toLowerCase()),
     [tokens, draft.stableAddress],
   );
 
-  const selectedStable = stableOptions.find((t) => t.address.toLowerCase() === draft.stableAddress.toLowerCase());
-  const validationIssues = useMemo(
-    () => validateHireSettings(draft, { chainId: config.id, stableDecimals: selectedStable?.decimals }),
-    [draft, config.id, selectedStable?.decimals],
+  const selectedStable = stableOptions.find((token) => token.address.toLowerCase() === draft.stableAddress.toLowerCase());
+  const stableDecimals = selectedStable?.decimals ?? registry.settlement?.decimals ?? 6;
+  const vaultStableToken = state.tokens.find(
+    (token) => draft.stableAddress && token.address.toLowerCase() === draft.stableAddress.toLowerCase(),
   );
-  const blockingIssues = validationIssues.filter((i) => i.severity === "error");
-  const issueByField = (field: string) => blockingIssues.find((i) => i.field === field)?.message;
+  const vaultStableBalance = vaultStableToken?.balance;
+  const vaultStableFormatted =
+    vaultStableBalance !== undefined && vaultStableToken?.decimals !== undefined
+      ? formatTokenAmount(vaultStableBalance, vaultStableToken.decimals, vaultStableToken.symbol)
+      : null;
+  const vaultWholeStable =
+    vaultStableBalance !== undefined && vaultStableToken?.decimals !== undefined
+      ? Number(vaultStableBalance / 10n ** BigInt(vaultStableToken.decimals))
+      : 0;
+
+  const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+  const activePlan = isHostedBasket ? (review?.plan ?? signedPlan ?? null) : null;
+  const planView = useMemo(
+    () => (activePlan ? extractSignedPlanView(activePlan, registry) : null),
+    [activePlan, registry],
+  );
+  const tdPlan = activePlan && activePlan.settings.farmhand === "trench-digger" ? activePlan.settings : null;
+  const wvPlan =
+    activePlan && activePlan.settings.farmhand === "weathervane" && activePlan.settings.schemaVersion === "2"
+      ? activePlan.settings
+      : null;
+  const tdPlanExit: TrenchDiggerExit =
+    (tdPlan && "exit" in tdPlan ? tdPlan.exit : undefined) ?? TRENCH_DIGGER_DEFAULT_EXIT;
+  const wvPlanOnPark = wvPlan?.onPark ?? "hold";
+
+  const validationIssues = useMemo(
+    () => validateHireSettings(draft, { chainId: config.id, stableDecimals }),
+    [draft, config.id, stableDecimals],
+  );
+  const blockingIssues = validationIssues.filter((issue) => issue.severity === "error");
+  const issueByField = (field: string) => blockingIssues.find((issue) => issue.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
-  const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
-  const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
+  const customTotals = useMemo(() => summarizeHireTotals(draft), [draft]);
+  const customHeadline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
   const assetChecks = useMemo(
     () =>
@@ -245,9 +561,8 @@ export function HireWorkspace({
       }),
     [config, state, draft.basket, review?.routeChecks],
   );
-
   const checkByAddr = useMemo(
-    () => new Map(assetChecks.map((c) => [c.address.toLowerCase(), c])),
+    () => new Map(assetChecks.map((check) => [check.address.toLowerCase(), check])),
     [assetChecks],
   );
 
@@ -263,8 +578,19 @@ export function HireWorkspace({
   const customAddrValid = customOpCheck.valid;
   const customTargetsHosted = !customOpCheck.valid && Boolean(customOpCheck.isHostedOperator);
 
-  const activeStrategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand) ?? STRATEGY_ROSTER[0];
-  const farmhandLabel = draft.farmhand === "custom" ? "Your operator" : activeStrategy.name;
+  const activeStrategy = STRATEGY_ROSTER.find((strategy) => strategy.id === draft.farmhand) ?? STRATEGY_ROSTER[0];
+  const farmhandLabel = draft.farmhand === "custom" ? "Your own agent" : activeStrategy.name;
+  const primaryAssetSymbol = planView?.assetSymbol ?? draft.basket[0]?.symbol ?? marketOptions[0]?.symbol ?? "tWBTC";
+
+  const isReplacingHosted = Boolean(isHostedBasket && activeHostedFarmhand && activeHostedFarmhand.grantIds.length > 0);
+  const isUpdatingSameFarmhand = Boolean(
+    isReplacingHosted && activeHostedFarmhand?.farmhand === draft.farmhand,
+  );
+  const replaceHeadline = isReplacingHosted
+    ? isUpdatingSameFarmhand
+      ? `Update ${farmhandLabel} on this vault`
+      : `Replace ${activeHostedFarmhand!.name} with ${farmhandLabel}`
+    : null;
 
   const openDisclosure = (el: HTMLDetailsElement | null) => {
     if (!el) return;
@@ -274,20 +600,28 @@ export function HireWorkspace({
 
   const selectFarmhand = (nextId: HireFarmhandId) => {
     if (nextId === draft.farmhand) return;
-    const stable = stableOptions.find((t) => t.address.toLowerCase() === draft.stableAddress.toLowerCase()) ?? stableOptions[0];
+    const stable =
+      stableOptions.find((token) => token.address.toLowerCase() === draft.stableAddress.toLowerCase()) ??
+      stableOptions[0];
     const currentAssets = draft.basket
-      .map((row) => marketOptions.find((t) => t.address.toLowerCase() === row.address.toLowerCase()))
-      .filter((t): t is TokenInfo => Boolean(t));
+      .map((row) => marketOptions.find((token) => token.address.toLowerCase() === row.address.toLowerCase()))
+      .filter((token): token is TokenInfo => Boolean(token));
     const seedAssets = currentAssets.length > 0 ? currentAssets : marketOptions.slice(0, 1);
-    onDraftChange(() => createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }));
+    onDraftChange(() =>
+      syncTrenchDiggerBuyCap(
+        createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }),
+        stable?.decimals ?? stableDecimals,
+      ),
+    );
   };
 
   const toggleAssetInBasket = (token: TokenInfo) => {
     onDraftChange((prev) => {
-      const exists = prev.basket.some((r) => r.address.toLowerCase() === token.address.toLowerCase());
+      const exists = prev.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
       let nextRows: HireBasketRow[];
       if (exists) {
-        nextRows = prev.basket.filter((r) => r.address.toLowerCase() !== token.address.toLowerCase());
+        if (prev.farmhand === "weathervane" && prev.basket.length <= 1) return prev;
+        nextRows = prev.basket.filter((row) => row.address.toLowerCase() !== token.address.toLowerCase());
       } else if (prev.farmhand === "weathervane") {
         const cap = String(Math.max(1, Math.round(prev.totalPerTradeUsd)));
         const budget = String(Math.max(1, Math.round(prev.totalBudgetUsd)));
@@ -323,33 +657,53 @@ export function HireWorkspace({
           },
         ];
       }
-      const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane");
-      return {
-        ...prev,
-        basket: split,
-      };
+      const split = splitBasketByTarget(
+        nextRows,
+        prev.totalPerTradeUsd,
+        prev.totalBudgetUsd,
+        prev.farmhand === "weathervane",
+      );
+      return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
     });
   };
 
   const pickComfort = (tier: ComfortTier) => {
-    const preset = COMFORT_DEFAULTS[tier];
-    onDraftChange((prev) => ({
-      ...prev,
-      comfort: tier,
-      totalPerTradeUsd: preset.totalPerTradeUsd,
-      totalBudgetUsd: preset.totalBudgetUsd,
-      maxTradesPerWindow: preset.maxTradesPerWindow,
-      windowHours: preset.windowHours,
-      expiryDays: preset.expiryDays,
-      buySize: preset.buySize,
-      basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, prev.farmhand === "weathervane"),
-    }));
+    onDraftChange((prev) => syncTrenchDiggerBuyCap(applyHirePreset(prev, tier), stableDecimals));
+  };
+
+  const setTotalBudget = (wholeAmount: number) => {
+    const clean = Math.max(1, Math.round(wholeAmount));
+    onDraftChange((prev) => {
+      const nextPerTrade =
+        prev.farmhand === "weathervane"
+          ? Math.min(prev.totalPerTradeUsd, clean)
+          : prev.totalPerTradeUsd;
+      const cleared = prev.basket.map((row) => ({ ...row, manualOverride: false }));
+      const split = splitBasketByTarget(cleared, nextPerTrade, clean, prev.farmhand === "weathervane");
+      return syncTrenchDiggerBuyCap(
+        {
+          ...prev,
+          totalPerTradeUsd: nextPerTrade,
+          totalBudgetUsd: clean,
+          basket: split,
+        },
+        stableDecimals,
+      );
+    });
+  };
+
+  const setTrenchBuySize = (nextRaw: string) => {
+    onDraftChange((prev) => syncTrenchDiggerBuyCap({ ...prev, buySize: nextRaw }, stableDecimals));
+  };
+
+  const setTrenchExit = (nextExit: TrenchDiggerExit) => {
+    onDraftChange((prev) => ({ ...prev, exit: nextExit }));
   };
 
   const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
     onDraftChange((prev) => {
-      const updated = prev.basket.map((r) =>
-        r.address.toLowerCase() === address.toLowerCase() ? { ...r, ...patch } : r,
+      const updated = prev.basket.map((row) =>
+        row.address.toLowerCase() === address.toLowerCase() ? { ...row, ...patch } : row,
       );
       const resplit =
         patch.targetPct !== undefined
@@ -384,8 +738,29 @@ export function HireWorkspace({
     );
   }
 
-  // Phase 2: Confirmed done scene listing every permit created + settings saved
+  // Phase 2: Confirmed done screen (HireWakeupScene for hosted Farmhands, money-first FlowDoneScene for BYO)
   if (completion?.kind === "confirmed") {
+    if (completion.isKnownFarmhand) {
+      return (
+        <div className="stack">
+          {config.routeUnavailable && (
+            <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+          )}
+          <HireWakeupScene
+            config={config}
+            hash={completion.hash}
+            farmhand={completion.farmhandSlug ?? draft.farmhand}
+            kind="hosted"
+            onChainConfirmed={true}
+            settingsBound={Boolean(completion.settingsBound ?? completion.settingsHash)}
+            expectedSettingsHash={completion.settingsHash ?? null}
+            primary={nextLinks.primary}
+            secondary={nextLinks.secondary}
+          />
+        </div>
+      );
+    }
+
     const readbackLines = completion.grants.map((ev) => {
       const inMeta = reportTokenMeta(state, ev.tokenIn, config);
       const outMeta = reportTokenMeta(state, ev.tokenOut, config);
@@ -404,49 +779,31 @@ export function HireWorkspace({
         config={config}
         hash={completion.hash}
         eyebrow="Permissions sealed on-chain"
-        title={`${completion.operatorName} is hired!`}
+        title={`${completion.operatorName} is ready`}
         artwork={art.contractScrollSeal}
         companionArt={activeStrategy.restingArt}
         summary={
           readbackLines.length > 0 ? (
             <ul className="flow-done-list">
               {readbackLines.map((line) => (
-                <li key={line.id}>
-                  <strong>Grant #{line.id}:</strong> {line.text}
-                </li>
+                <li key={line.id}>{line.text}</li>
               ))}
             </ul>
           ) : (
             <p>
-              Your permissions for <strong>{completion.operatorName}</strong> across {completion.assetCount}{" "}
-              {completion.assetCount === 1 ? "asset" : "assets"} are now enforced on-chain by vault{" "}
-              <strong>{vaultName}</strong>.
+              Permissions for <strong>{completion.operatorName}</strong> across {completion.assetCount}{" "}
+              {completion.assetCount === 1 ? "asset" : "assets"} are now live on vault{" "}
+              <strong>{vaultName}</strong>. Only your wallet can withdraw.
             </p>
           )
         }
         details={
-          <div className="stack">
-            {completion.settingsSchemaId && completion.settingsHash && (
-              <p className="small muted">
-                Settings saved: <strong>{completion.settingsSchemaId}</strong> · hash{" "}
-                <span className="mono">{shortAddress(completion.settingsHash)}</span>
-              </p>
-            )}
-            {config.routeUnavailable ? (
-              <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
-            ) : (
-              config.testnet &&
-              completion.isKnownFarmhand && (
-                <p className="small muted">
-                  {completion.operatorName} is set up on your vault. Waiting for the hosted testnet runner to start. Your vault enforces every limit on-chain.
-                </p>
-              )
-            )}
-          </div>
+          config.routeUnavailable ? (
+            <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+          ) : undefined
         }
         primary={nextLinks.primary}
         secondary={nextLinks.secondary}
-        onAgain={completion.isKnownFarmhand ? undefined : { label: "Set another operator permission", onClick: onReset }}
       />
     );
   }
@@ -471,7 +828,7 @@ export function HireWorkspace({
         hash={completion.hash}
         error={completion.error}
         onReset={onReset}
-        resetLabel="Build a fresh contract"
+        resetLabel="Review plan again"
       />
     );
   }
@@ -482,9 +839,15 @@ export function HireWorkspace({
   const farmhandUnavailable = activeRegistryEntry !== undefined && activeRegistryEntry.availability !== "available";
   const targetsHostedOperator = draft.farmhand !== "custom" || customTargetsHosted;
   const blockedByHostedHold = Boolean(hostedGrantsHold && targetsHostedOperator);
-  const blockedByExistingHosted = Boolean(activeHostedFarmhand && targetsHostedOperator);
+  const replaceUnavailable = Boolean(
+    review?.checks?.some((check) => check.code === "replace-unavailable"),
+  );
+  const blockedByExistingHosted = Boolean(
+    activeHostedFarmhand && targetsHostedOperator && (!isHostedBasket || replaceUnavailable),
+  );
   const hasBlockingValidation =
     blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByHostedHold || blockedByExistingHosted;
+
   const reviewDisabledReason = customTargetsHosted
     ? customOpCheck.error
     : blockedByHostedHold
@@ -502,6 +865,7 @@ export function HireWorkspace({
             : !knownOperator && draft.farmhand !== "custom"
               ? `Operator not configured for ${config.name} yet.`
               : undefined;
+
   const signDisabledReason = !ownerActions
     ? `Connect the vault owner wallet on ${config.name} to sign.`
     : hasBlockingValidation
@@ -511,12 +875,60 @@ export function HireWorkspace({
         : !simulationOk || !reviewAllowsSign
           ? "Simulation and all blocking chain checks must pass before signing."
           : !acknowledged
-            ? "Tick the confirmation box after reviewing the fine print."
+            ? "Tick the confirmation box after reviewing your exact limits."
             : undefined;
   const canSign = !signDisabledReason && !txBusy && !reviewing;
 
-  const riskOnSharePct = Math.max(0, Math.min(100, Math.round(draft.riskOnSharePct)));
-  const cashSharePct = Math.max(0, 100 - riskOnSharePct);
+  const cancelledInWallet =
+    txState.status === "failed" && !txState.hash && isMetaMaskCancelError(txState.error);
+
+  const deskTitle = replaceHeadline
+    ? replaceHeadline
+    : draft.farmhand === "trench-digger"
+      ? `Build a ${primaryAssetSymbol} position by buying dips`
+      : draft.farmhand === "weathervane"
+        ? `Stay in ${primaryAssetSymbol} during uptrends, step to cash on downturns`
+        : draft.farmhand === "blue-chip"
+          ? "Blue Chip"
+          : "Bring your own agent";
+
+  const deskSubtitle = isReplacingHosted
+    ? isUpdatingSameFarmhand
+      ? `${farmhandLabel} is already working for this vault. Signing replaces its current permissions with your updated limits in one transaction.`
+      : `Revokes ${activeHostedFarmhand!.name} and starts ${farmhandLabel} in one signature. Only your wallet can withdraw.`
+    : draft.farmhand === "trench-digger"
+      ? "Powered by Trench Digger. Buys dips in chunks using fixed rules only, and finishes on the ending you pick below."
+      : draft.farmhand === "weathervane"
+        ? "Powered by Weathervane. Pick how much to manage, how careful to be, and how this plan ends before you sign."
+        : draft.farmhand === "blue-chip"
+          ? "Tokenized stocks specialist for Base mainnet, coming later."
+          : "Give your own bot or trading agent scoped on-chain permissions enforced by your vault.";
+
+  const deskKicker = isReplacingHosted
+    ? `ONE SIGNATURE · REPLACE PLAN · ${vaultName}`
+    : draft.farmhand === "blue-chip"
+      ? "READ-ONLY PREVIEW · COMING LATER"
+      : `START A PLAN · ${vaultName}`;
+
+  const currentExit: TrenchDiggerExit = draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT;
+  const isTakeProfitSelected = currentExit.mode === "takeProfit";
+  const takeProfitConfig =
+    currentExit.mode === "takeProfit" ? currentExit : TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS;
+
+  const walletPreviewSummary = isReplacingHosted
+    ? isUpdatingSameFarmhand
+      ? `Updates ${farmhandLabel}'s permissions on Vault ${shortAddress(state.address)} in one signature.`
+      : `Replaces ${activeHostedFarmhand!.name} with ${farmhandLabel} on Vault ${shortAddress(state.address)} in one signature.`
+    : `Sets ${farmhandLabel}'s trading permissions and settings on Vault ${shortAddress(state.address)} in one signature.`;
+
+  const signButtonLabel = isReplacingHosted
+    ? isUpdatingSameFarmhand
+      ? `Update ${farmhandLabel} in MetaMask`
+      : `Replace ${activeHostedFarmhand!.name} with ${farmhandLabel}`
+    : `Approve ${farmhandLabel} plan in MetaMask`;
+
+  const backToPlansFarmhand: HireFarmhandId =
+    rosterById.get("weathervane")?.availability === "available" ? "weathervane" : "trench-digger";
 
   return (
     <div className="hire-workspace">
@@ -527,7 +939,7 @@ export function HireWorkspace({
           <div className="current-settings-retry">
             <span>
               {hostedGrantsHold.error
-                ? `Couldn't read all permissions on this vault (${hostedGrantsHold.error}). Retry before hiring or stopping.`
+                ? `Could not read all permissions on this vault: ${hostedGrantsHold.error}. Retry before hiring or stopping.`
                 : "Checking older permissions on this vault before hiring or stopping…"}
             </span>
             {hostedGrantsHold.error && (
@@ -545,11 +957,15 @@ export function HireWorkspace({
       )}
 
       {activeHostedFarmhand && targetsHostedOperator && (
-        <Notice kind="warning">
+        <Notice kind={isHostedBasket && !replaceUnavailable ? "info" : "warning"}>
           <div className="stack">
             <p>
               <strong>
-                This vault already has {activeHostedFarmhand.name} working. Stop {activeHostedFarmhand.name} first, or use another vault.
+                {isHostedBasket && !replaceUnavailable
+                  ? isUpdatingSameFarmhand
+                    ? `${activeHostedFarmhand.name} is already working on this vault. Signing below updates its limits in one transaction.`
+                    : `One hosted Farmhand runs per vault. Signing below replaces ${activeHostedFarmhand.name} with ${farmhandLabel} in one transaction.`
+                  : `This vault already has ${activeHostedFarmhand.name} working. Stop ${activeHostedFarmhand.name} first, or use another vault.`}
               </strong>
             </p>
             <div className="actions">
@@ -586,1050 +1002,1604 @@ export function HireWorkspace({
           <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
             <strong>Price check heads-up on {config.name}</strong>
-            <p>
-              This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe. You can still build, simulate, and sign permissions normally.
-            </p>
-            <small className="muted">{config.routeUnavailable}</small>
+            <p>{routeUnavailableNotice(config)}</p>
           </div>
         </aside>
       )}
 
-      {/* MAIN SIMPLE CONTRACT DESK */}
+      {/* MAIN GOAL-FIRST CONTRACT DESK */}
       <section className="permit-slip hire-desk" aria-labelledby="hire-desk-title">
         <div className="permit-slip-head">
           <div>
-            <span className="barn-kicker">ONE SIGNATURE · PERMISSIONS + SETTINGS</span>
-            <h2 id="hire-desk-title">Hire {farmhandLabel}</h2>
-            <p>
-              {draft.farmhand === "weathervane"
-                ? "Pick a Farmhand, choose your market, set a comfort level, and review permissions."
-                : "Pick a Farmhand, choose assets for your basket, set a comfort level, and review permissions."}
-            </p>
+            <span className="barn-kicker">{deskKicker}</span>
+            <h2 id="hire-desk-title">{deskTitle}</h2>
+            <p>{deskSubtitle}</p>
           </div>
-          <PermitStamp draft>{review?.preview ? "Exact preview ready" : "Draft permissions"}</PermitStamp>
+          {draft.farmhand !== "blue-chip" && (
+            <PermitStamp draft>
+              {review?.preview ? "Exact preview ready" : isReplacingHosted ? "One-signature replace" : "Draft plan"}
+            </PermitStamp>
+          )}
         </div>
 
-        {/* STEP 1: PICK A FARMHAND */}
-        <fieldset className="hire-step-block">
-          <legend className="hire-step-legend">
-            <span className="home-beat-num">1</span> Pick a Farmhand
-          </legend>
-          <div className="hire-farmhand-grid" role="group" aria-label="Choose Farmhand">
-            {STRATEGY_ROSTER.map((item) => {
-              const selected = draft.farmhand === item.id;
-              const regEntry = rosterById.get(item.id);
-              const unavailable = regEntry !== undefined && regEntry.availability !== "available";
-              const availabilityBadge = farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={selected}
-                  className={`hire-fh-option ${selected ? "is-selected" : ""} ${unavailable || item.comingLater ? "is-coming-later" : ""}`}
-                  onClick={() => selectFarmhand(item.id)}
-                >
-                  <SpotArt asset={item.activeArt} className="hire-fh-art" />
-                  <span className="hire-fh-copy">
-                    <strong>{item.name}</strong>
-                    <small>{availabilityBadge}</small>
-                    <span className="hire-fh-tag">{item.tagline}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {draft.farmhand === "custom" ? (
-            <label className="field hire-custom-op">
-              <span>Outside operator address</span>
-              <input
-                {...fieldErrorProps(`${fieldId}-custom-op`, !customOpCheck.valid ? customOpCheck.error : undefined)}
-                value={customOperatorAddress}
-                placeholder="0x… separate operator signer address"
-                onChange={(e) => onCustomOperatorChange(e.target.value)}
-              />
-              {!customOpCheck.valid && (
-                <FieldError id={`${fieldId}-custom-op`} message={customOpCheck.error} />
-              )}
-              <small className="muted">
-                Bring your own agent tooling is coming soon. You can still set permissions for a separate operator address manually; your vault enforces every cap and price floor on-chain.
-              </small>
-            </label>
-          ) : draft.farmhand === "blue-chip" ? (
-            <p className="small muted hire-op-line">
-              Blue Chip is our Base mainnet stocks specialist, coming later. Choose Weathervane or Trench Digger to set permissions today.
-            </p>
-          ) : (
-            <p className="small muted hire-op-line">
-              {knownOperator ? (
-                <>
-                  Scoped operator <AddressText address={knownOperator} /> · Schema{" "}
-                  <span className="mono">{activeStrategy.schemaId}</span>
-                  {hostedAvailabilityForChain(config) ? ` · ${hostedAvailabilityForChain(config)}` : ""}
-                </>
-              ) : (
-                `Operator not deployed on ${config.name} yet.`
-              )}
-            </p>
-          )}
-        </fieldset>
-
-        {/* STEP 2: PICK MARKET */}
-        <fieldset className="hire-step-block">
-          <legend className="hire-step-legend">
-            <span className="home-beat-num">2</span>{" "}
-            {draft.farmhand === "weathervane" ? "Pick your market" : "Build your basket"}
-            <span className="hire-step-count">
-              {draft.farmhand === "weathervane" ? "1 asset · trend rider" : `${draft.basket.length} of 12 assets`}
-            </span>
-          </legend>
-
-          <div className="hire-stable-row">
-            <label className="field hire-stable-select">
-              <span>Cash token for buys &amp; trims</span>
-              <select
-                value={draft.stableAddress}
-                onChange={(e) => {
-                  const chosen = stableOptions.find((t) => t.address.toLowerCase() === e.target.value.toLowerCase());
-                  if (!chosen) return;
-                  onDraftChange((prev) => ({
-                    ...prev,
-                    stableAddress: chosen.address,
-                    stableSymbol: chosen.symbol,
-                    basket: prev.basket.filter((r) => r.address.toLowerCase() !== chosen.address.toLowerCase()),
-                  }));
-                }}
+        {/* FARMHAND SELECTOR STRIP */}
+        <div className="hire-farmhand-grid" role="group" aria-label="Choose a plan">
+          {STRATEGY_ROSTER.map((item) => {
+            const selected = draft.farmhand === item.id;
+            const regEntry = rosterById.get(item.id);
+            const unavailable = regEntry !== undefined && regEntry.availability !== "available";
+            const availabilityBadge = farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={selected}
+                className={`hire-fh-option ${selected ? "is-selected" : ""} ${unavailable || item.comingLater ? "is-coming-later" : ""}`}
+                onClick={() => selectFarmhand(item.id)}
               >
-                {stableOptions.map((t) => (
-                  <option key={t.address} value={t.address}>
-                    {t.symbol} · {t.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="hire-seed-tray" role="group" aria-label="Available market assets">
-            {marketOptions.map((token) => {
-              const inBasket = draft.basket.some((r) => r.address.toLowerCase() === token.address.toLowerCase());
-              return (
-                <button
-                  key={token.address}
-                  type="button"
-                  className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
-                  aria-pressed={inBasket}
-                  onClick={() => toggleAssetInBasket(token)}
-                >
-                  <TokenChip symbol={token.symbol} size="sm" />
-                  <span className="hire-seed-mark" aria-hidden="true">
-                    {inBasket ? <Icon name="check" /> : <Icon name="plus" />}
+                <SpotArt asset={item.activeArt} className="hire-fh-art" />
+                <span className="hire-fh-copy">
+                  <strong>{item.name}</strong>
+                  <small>{availabilityBadge}</small>
+                  <span className="hire-fh-tag">
+                    {item.id === "trench-digger"
+                      ? "Buys dips in chunks. Hold, or take profit on your target."
+                      : item.tagline}
                   </span>
-                </button>
-              );
-            })}
-          </div>
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-          {/* Live visual risk-on share bar for Weathervane */}
-          {draft.basket.length > 0 && draft.farmhand === "weathervane" && (
-            <div className="hire-mix-wrap" aria-label="Target mix when trend is up">
-              <div className="hire-mix-bar">
-                <span
-                  className="hire-mix-seg"
-                  style={{
-                    width: `${Math.max(2, riskOnSharePct)}%`,
-                    backgroundColor: MIX_COLORS[0],
-                  }}
-                  title={`${draft.basket[0].symbol} ${riskOnSharePct}% when trend is up`}
-                />
-                {cashSharePct > 0 && (
-                  <span
-                    className="hire-mix-seg hire-mix-cash"
-                    style={{ width: `${Math.min(100, cashSharePct)}%` }}
-                    title={`${draft.stableSymbol} cash ${cashSharePct}% when trend is up`}
-                  />
-                )}
+        {/* BLUE CHIP READ-ONLY PREVIEW */}
+        {draft.farmhand === "blue-chip" && (
+          <section className="hire-bluechip-preview" aria-label="Blue Chip preview">
+            <div className="hire-story-stage">
+              <SpotArt asset={art.blueChipPepe} className="hire-story-art" priority />
+              <Status label="Base mainnet later" kind="info" />
+            </div>
+            <div className="hire-bluechip-body">
+              <span className="barn-kicker">TOKENIZED STOCKS · BASE MAINNET</span>
+              <h3>Planned for tokenized stocks with market-hours checks</h3>
+              <p className="muted">
+                Blue Chip is a read-only preview while tokenized stock markets come to Base mainnet. Every swap will check Chainlink stock feeds and market hours on-chain.
+              </p>
+              <div className="fh-risk-box" role="note" aria-label="Blue Chip honest risk">
+                <span className="fh-risk-kicker">
+                  <Icon name="alert" /> HONEST RISK
+                </span>
+                <p>
+                  Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.
+                </p>
               </div>
-              <div className="hire-mix-legend">
-                <span>
-                  {draft.basket[0].symbol} when trend is up <strong>{riskOnSharePct}%</strong>
-                </span>
-                <span>
-                  {draft.stableSymbol} cash <strong>{cashSharePct}%</strong> · 100% cash when trend breaks
-                </span>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold"
+                  onClick={() => selectFarmhand(backToPlansFarmhand)}
+                >
+                  Back to plans on {config.name}
+                </button>
               </div>
             </div>
-          )}
+          </section>
+        )}
 
-          {/* Compact expandable basket rows — scales smoothly from 1 to 12 assets */}
-          {draft.basket.length > 0 && (
-            <div className="hire-basket-list" role="list" aria-label="Selected basket assets">
-              {draft.basket.map((row, idx) => {
-                const key = row.address.toLowerCase();
-                const check = checkByAddr.get(key);
-                const isOpen = expandedAsset === key;
-                const rowIssues = validationIssues.filter((i) => i.assetAddress?.toLowerCase() === key);
-                return (
-                  <article key={row.address} className={`hire-basket-row ${isOpen ? "is-open" : ""}`} role="listitem">
-                    <div className="hire-basket-row-head">
-                      <button
-                        type="button"
-                        className="hire-basket-expand"
-                        aria-expanded={isOpen}
-                        onClick={() => setExpandedAsset(isOpen ? null : key)}
-                      >
-                        <span className="hire-color-dot" style={{ backgroundColor: MIX_COLORS[idx % MIX_COLORS.length] }} aria-hidden="true" />
-                        <TokenChip symbol={row.symbol} size="sm" />
-                        <span className="hire-row-summary">
-                          {draft.farmhand === "weathervane"
-                            ? `${draft.maDays}-day trend · ±${draft.hysteresisPct}% band · ${draft.riskOnSharePct}% share · Cap ${row.buyCap} ${draft.stableSymbol}`
-                            : draft.farmhand === "trench-digger"
-                              ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
-                              : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
-                        </span>
-                        <span className="hire-row-trail">
-                          {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
-                          <span className="hire-chevron" aria-hidden="true">
-                            {isOpen ? "▴" : "▾"}
+        {/* BYO / CUSTOM AGENT SLOT + MANUAL OPERATOR ENTRY */}
+        {draft.farmhand === "custom" && (
+          <div className="stack">
+            {/* TODO(U5): Replace this slot with `import { ByoPanel } from "@/components/byo/ByoPanel"` once feat/u5-byo-screens lands. */}
+            <section className="hire-byo-slot" data-byo-slot="ByoPanel" aria-label="Bring your own agent">
+              <div className="hire-byo-slot-head">
+                <SpotArt asset={art.customAgentFarmhand} className="hire-byo-art" />
+                <div>
+                  <div className="actions">
+                    <span className="barn-kicker">YOUR OWN AGENT</span>
+                    <Status label="Not run by Frog Farm" kind="info" />
+                  </div>
+                  <h3>Give your own agent scoped vault permissions</h3>
+                  <p className="small muted">
+                    Enter the separate operator address your bot signs from. Your vault enforces every cap, budget, rate window, expiry, and Chainlink price check on-chain. Only your wallet can withdraw.
+                  </p>
+                </div>
+              </div>
+              <label className="field hire-custom-op">
+                <span>Outside operator address</span>
+                <input
+                  {...fieldErrorProps(`${fieldId}-custom-op`, !customOpCheck.valid ? customOpCheck.error : undefined)}
+                  value={customOperatorAddress}
+                  placeholder="0x… separate operator signer address"
+                  onChange={(e) => onCustomOperatorChange(e.target.value)}
+                />
+                {!customOpCheck.valid && (
+                  <FieldError id={`${fieldId}-custom-op`} message={customOpCheck.error} />
+                )}
+              </label>
+            </section>
+          </div>
+        )}
+
+        {/* HOSTED FARMHAND: LEAD WITH "WHAT HAPPENS TO MY MONEY" DRIVEN STRICTLY BY SignedHirePlan */}
+        {isHostedBasket && (
+          <section className="hire-story-card" aria-labelledby="hire-story-heading">
+            <div className="hire-story-stage">
+              <SpotArt asset={activeStrategy.activeArt} className="hire-story-art" priority />
+              <Status
+                label={
+                  planView
+                    ? planView.sellGrantCount === 0
+                      ? "Buy permission only"
+                      : `${planView.permitCount} permissions`
+                    : `Ready on ${config.name}`
+                }
+                kind="info"
+              />
+            </div>
+
+            <div className="hire-story-main">
+              <div className="hire-story-head">
+                <h3 id="hire-story-heading">What happens to my money</h3>
+                <span className="badge">
+                  {draft.farmhand === "trench-digger"
+                    ? "Rules only · No model"
+                    : "50-day trend · Chainlink prices"}
+                </span>
+              </div>
+
+              {planView && (tdPlan || wvPlan) ? (
+                <>
+                  <PlanPath
+                    started={{
+                      value:
+                        planView.farmhand === "trench-digger"
+                          ? `Up to ${planView.buyCapFormatted} per dip · ${planView.totalBuyBudgetFormatted} budget`
+                          : `Up to ${planView.buyCapFormatted} per trade · ${planView.totalBuyBudgetFormatted} budget`,
+                      detail: "Cash waits in your vault. Only your wallet can withdraw.",
+                    }}
+                    rightNow={{
+                      value: tdPlan
+                        ? `Buys ${tdPlan.buySize} ${planView.stableSymbol} on dips, up to ${tdPlan.maxBuysPerDay} buys a day`
+                        : `Holds ${wvPlan!.riskOnSharePct}% ${planView.assetSymbol} when trend is up, cash when it breaks`,
+                      detail:
+                        (tdPlan ? tdPlan.newsGate : wvPlan!.newsGate) === "on"
+                          ? "News Gate pauses new buys around Fed and CPI releases."
+                          : "News Gate is off.",
+                    }}
+                    howItEnds={{
+                      value: planView.howItEndsLine,
+                      detail:
+                        planView.howItEndsLine === planView.endDateLine
+                          ? undefined
+                          : planView.endDateLine,
+                    }}
+                    activeBeat="how-it-ends"
+                  />
+
+                  {/* RULE STRIP FROM EXACT SIGNED SETTINGS */}
+                  {tdPlan ? (
+                    <div className="hire-rule-strip" role="list" aria-label="Trench Digger rules">
+                      <div className="hire-rule-row" role="listitem">
+                        <strong>Normal price movement</strong>
+                        <span className="small muted">Stays in {planView.stableSymbol} cash and waits for a dip.</span>
+                        <span className="badge">Waits</span>
+                      </div>
+                      {tdPlan.triggers.slice(0, 2).map((trigger, idx) => (
+                        <div key={`${trigger.kind}-${idx}`} className="hire-rule-row" role="listitem">
+                          <strong>{describeTrigger(trigger, planView.assetSymbol)}</strong>
+                          <span className="small muted">
+                            Checks Coinbase and Chainlink agree within {tdPlan.maxSourceGapPct}% · Waits {tdPlan.cooldownHours}h between buys.
                           </span>
+                          <span className="badge badge-info">
+                            Buys {tdPlan.buySize} {planView.stableSymbol}
+                          </span>
+                        </div>
+                      ))}
+                      <div className="hire-rule-row is-accent" role="listitem">
+                        <strong>
+                          {tdPlanExit.mode === "takeProfit"
+                            ? `Take profit at +${tdPlanExit.upPct}%`
+                            : "Ending: Hold until you withdraw"}
+                        </strong>
+                        <span className="small muted">{planView.howItEndsLine}</span>
+                        <span className="badge">
+                          {tdPlanExit.mode === "takeProfit"
+                            ? `Sell ${tdPlanExit.sellSharePct}%`
+                            : "Hold"}
                         </span>
-                      </button>
+                      </div>
+                    </div>
+                  ) : wvPlan ? (
+                    <div className="hire-rule-strip" role="list" aria-label="Weathervane rules">
+                      <div className="hire-rule-row" role="listitem">
+                        <strong>
+                          Close {wvPlan.hysteresisPct}% above {wvPlan.maDays}-day average
+                        </strong>
+                        <div className="hire-rule-meter">
+                          <Meter
+                            percent={wvPlan.riskOnSharePct}
+                            role="meter"
+                            tone="share"
+                            ariaLabel={`${planView.assetSymbol} target share when trend is up`}
+                            ariaValueText={`${wvPlan.riskOnSharePct}% ${planView.assetSymbol}`}
+                          />
+                        </div>
+                        <span className="badge badge-info">
+                          Holds {wvPlan.riskOnSharePct}% {planView.assetSymbol}
+                        </span>
+                      </div>
+                      <div className="hire-rule-row" role="listitem">
+                        <strong>Inside the {wvPlan.hysteresisPct}% middle band</strong>
+                        <span className="small muted">Stays in its current position to avoid noisy flips.</span>
+                        <span className="badge">Stays put</span>
+                      </div>
+                      <div className="hire-rule-row" role="listitem">
+                        <strong>
+                          Close {wvPlan.hysteresisPct}% below {wvPlan.maDays}-day average
+                        </strong>
+                        <span className="small muted">Moves into 100% {planView.stableSymbol} cash.</span>
+                        <span className="badge">100% cash</span>
+                      </div>
+                      <div className="hire-rule-row is-accent" role="listitem">
+                        <strong>{wvPlan.lossParkPct}% loss stop</strong>
+                        <span className="small muted">{planView.onParkOutcomeLine}</span>
+                        <span className="badge">
+                          {wvPlanOnPark === "exit-to-cash" ? "Move to cash" : "Hold and pause"}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="small muted">
+                  {planLoading
+                    ? "Reading live Chainlink prices to compute the exact signed plan…"
+                    : "Fix the highlighted settings below to compute the exact signed plan."}
+                </p>
+              )}
+
+              <div className="fh-risk-box" role="note" aria-label="Honest strategy risk">
+                <span className="fh-risk-kicker">
+                  <Icon name="alert" /> HONEST RISK
+                </span>
+                <p>
+                  {draft.farmhand === "trench-digger"
+                    ? "Keeps buying into deeper drops until your budget runs out. Losses can grow in a long decline, and take profit only runs if your bought position reaches your target above cost."
+                    : "Most weeks it does nothing. It can lose money in choppy sideways markets and can trail simply holding during sharp rallies."}
+                </p>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* PLAIN QUESTIONS (FOR HOSTED + CUSTOM; HIDDEN FOR BLUE CHIP) */}
+        {draft.farmhand !== "blue-chip" && (
+          <>
+            {/* QUESTION 1: WHICH COIN */}
+            <fieldset className="hire-step-block">
+              <legend className="hire-step-legend">
+                <span className="home-beat-num">1</span>{" "}
+                {draft.farmhand === "weathervane"
+                  ? "Which coin is this plan for?"
+                  : draft.farmhand === "trench-digger"
+                    ? "Which coin should Trench Digger buy on dips?"
+                    : "Choose your market pair"}
+                <span className="hire-step-count">
+                  Cash token · {draft.stableSymbol}
+                </span>
+              </legend>
+
+              {draft.farmhand === "custom" && stableOptions.length > 1 && (
+                <div className="hire-stable-row">
+                  <label className="field hire-stable-select">
+                    <span>Cash token</span>
+                    <select
+                      value={draft.stableAddress}
+                      onChange={(e) => {
+                        const chosen = stableOptions.find(
+                          (token) => token.address.toLowerCase() === e.target.value.toLowerCase(),
+                        );
+                        if (!chosen) return;
+                        onDraftChange((prev) => ({
+                          ...prev,
+                          stableAddress: chosen.address,
+                          stableSymbol: chosen.symbol,
+                          basket: prev.basket.filter(
+                            (row) => row.address.toLowerCase() !== chosen.address.toLowerCase(),
+                          ),
+                        }));
+                      }}
+                    >
+                      {stableOptions.map((token) => (
+                        <option key={token.address} value={token.address}>
+                          {token.symbol} · {token.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              <div className="hire-seed-tray" role="group" aria-label="Available market coins">
+                {marketOptions.map((token) => {
+                  const inBasket = draft.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
+                  const check = checkByAddr.get(token.address.toLowerCase());
+                  return (
+                    <button
+                      key={token.address}
+                      type="button"
+                      className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
+                      aria-pressed={inBasket}
+                      onClick={() => toggleAssetInBasket(token)}
+                    >
+                      <TokenChip symbol={token.symbol} size="sm" />
+                      {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
+                      <span className="hire-seed-mark" aria-hidden="true">
+                        {inBasket ? <Icon name="check" /> : <Icon name="plus" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {draft.basket.some((row) =>
+                validationIssues.some((issue) => issue.assetAddress?.toLowerCase() === row.address.toLowerCase()),
+              ) && (
+                <div className="hire-inline-guidance">
+                  {validationIssues
+                    .filter((issue) => issue.assetAddress)
+                    .map((issue) => (
+                      <div key={issue.id} className="hire-issue-pill">
+                        <span>{issue.message}</span>
+                        {issue.fix && (
+                          <button
+                            type="button"
+                            className="hire-fix-btn"
+                            onClick={() => onDraftChange(issue.fix!.apply)}
+                          >
+                            {issue.fix.label}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+            </fieldset>
+
+            {/* QUESTION 2: HOW MUCH SHOULD IT MANAGE? */}
+            <fieldset className="hire-step-block">
+              <legend className="hire-step-legend">
+                <span className="home-beat-num">2</span> How much should {farmhandLabel} manage?
+                {vaultStableFormatted && (
+                  <span className="hire-step-count">In your vault · {vaultStableFormatted}</span>
+                )}
+              </legend>
+
+              <div className="hire-chip-row" role="group" aria-label="Quick total budget presets">
+                {BUDGET_PRESETS.map((amount) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    className={`hire-chip-btn ${draft.totalBudgetUsd === amount ? "is-active" : ""}`}
+                    aria-pressed={draft.totalBudgetUsd === amount}
+                    onClick={() => setTotalBudget(amount)}
+                  >
+                    {amount} {draft.stableSymbol}
+                  </button>
+                ))}
+                {vaultWholeStable >= 1 && (
+                  <button
+                    type="button"
+                    className={`hire-chip-btn ${draft.totalBudgetUsd === vaultWholeStable ? "is-active" : ""}`}
+                    aria-pressed={draft.totalBudgetUsd === vaultWholeStable}
+                    onClick={() => setTotalBudget(vaultWholeStable)}
+                  >
+                    All in vault · {vaultWholeStable} {draft.stableSymbol}
+                  </button>
+                )}
+              </div>
+
+              <div className="form-grid">
+                <label className="field">
+                  <span>Total budget · {draft.stableSymbol}</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-total-budget`, issueByField("buyBudget"))}
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={draft.totalBudgetUsd}
+                    onChange={(e) => setTotalBudget(Number(e.target.value) || 1)}
+                  />
+                  <FieldError id={`${fieldId}-total-budget`} message={issueByField("buyBudget")} />
+                </label>
+
+                {draft.farmhand === "trench-digger" && (
+                  <label className="field">
+                    <span>Amount per dip · {draft.stableSymbol}</span>
+                    <input
+                      {...fieldErrorProps(`${fieldId}-per-dip`, issueByField("buySize"))}
+                      inputMode="decimal"
+                      value={draft.buySize}
+                      onChange={(e) => setTrenchBuySize(e.target.value)}
+                    />
+                    <FieldError id={`${fieldId}-per-dip`} message={issueByField("buySize")} />
+                  </label>
+                )}
+              </div>
+
+              {planView && activePlan && (
+                <p className="small muted">
+                  {activePlan.settings.farmhand === "trench-digger" && planView.estimatedMaxBuys !== null
+                    ? `At ${activePlan.settings.buySize} ${planView.stableSymbol} per dip, a ${planView.buyBudgetFormatted} budget funds up to ${planView.estimatedMaxBuys} dip ${planView.estimatedMaxBuys === 1 ? "buy" : "buys"}. Only your wallet can withdraw.`
+                    : `Sets both your ${planView.buyBudgetFormatted} buy budget and equivalent ${planView.sellBudgetFormatted ?? ""} sell permission on-chain. Only your wallet can withdraw.`}
+                </p>
+              )}
+            </fieldset>
+
+            {/* QUESTION 3: HOW CAREFUL? */}
+            <fieldset className="hire-step-block">
+              <legend className="hire-step-legend">
+                <span className="home-beat-num">3</span> How careful?
+                <span className="hire-step-count">
+                  {isHostedBasket ? `News Gate · ${draft.newsGate === "on" ? "On" : "Off"}` : "On-chain caps"}
+                </span>
+              </legend>
+
+              <div className="hire-preset-cards" role="group" aria-label="How careful should this plan be">
+                {(["careful", "standard", "busy"] as const).map((tier) => {
+                  const selected = draft.comfort === tier;
+                  const preset = COMFORT_DEFAULTS[tier];
+                  const wvMeta = WEATHERVANE_TIER_META[tier];
+                  const tdMeta = TRENCH_TIER_META[tier];
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      className={`hire-preset-card ${selected ? "is-selected" : ""}`}
+                      aria-pressed={selected}
+                      onClick={() => pickComfort(tier)}
+                    >
+                      <div className="hire-preset-card-head">
+                        <strong>{draft.farmhand === "weathervane" ? wvMeta.label : tdMeta.label}</strong>
+                        <span className={`badge ${tier === "standard" ? "badge-info" : ""}`}>
+                          {draft.farmhand === "weathervane" ? wvMeta.tag : tdMeta.tag}
+                        </span>
+                      </div>
+                      <p className="small muted">
+                        {draft.farmhand === "weathervane"
+                          ? wvMeta.summary
+                          : draft.farmhand === "trench-digger"
+                            ? tdMeta.summary
+                            : `Up to ${preset.totalPerTradeUsd} ${draft.stableSymbol} per trade over ${preset.expiryDays} days.`}
+                      </p>
+                      <div className="hire-preset-tags">
+                        {draft.farmhand === "weathervane" ? (
+                          <>
+                            <span className="badge">{wvMeta.targetPct}% {primaryAssetSymbol} target</span>
+                            <span className="badge">{wvMeta.lossStopPct}% loss stop</span>
+                            <span className="badge">{wvMeta.days} days</span>
+                          </>
+                        ) : draft.farmhand === "trench-digger" ? (
+                          <>
+                            <span className="badge">{preset.buySize} {draft.stableSymbol} per dip</span>
+                            <span className="badge">{preset.totalBudgetUsd} {draft.stableSymbol} budget</span>
+                            <span className="badge">{preset.expiryDays} days</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="badge">{preset.totalPerTradeUsd} {draft.stableSymbol} per trade</span>
+                            <span className="badge">{preset.totalBudgetUsd} {draft.stableSymbol} budget</span>
+                            <span className="badge">{preset.expiryDays} days</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {isHostedBasket && (
+                <label className="flow-check hire-news-gate-toggle">
+                  <input
+                    type="checkbox"
+                    checked={draft.newsGate === "on"}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, newsGate: e.target.checked ? "on" : "off" }))
+                    }
+                  />
+                  <span>
+                    <strong>Pause new buys around major news</strong>
+                    <small className="muted">
+                      {" "}
+                      Pauses new buys around Fed and US inflation announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.
+                    </small>
+                  </span>
+                </label>
+              )}
+            </fieldset>
+
+            {/* QUESTION 4: HOW SHOULD IT END? */}
+            {isHostedBasket && (
+              <fieldset className="hire-step-block">
+                <legend className="hire-step-legend">
+                  <span className="home-beat-num">4</span> How should it end?
+                  <span className="hire-step-count">
+                    {draft.farmhand === "trench-digger"
+                      ? isTakeProfitSelected
+                        ? "Adds sell permit"
+                        : "Buy permission only"
+                      : `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop`}
+                  </span>
+                </legend>
+
+                {draft.farmhand === "trench-digger" ? (
+                  <div className="hire-ending-grid" role="group" aria-label="Trench Digger ending rule">
+                    {/* HOLD OPTION — PRE-SELECTED, LABELLED "Default" */}
+                    <div className={`hire-ending-card ${!isTakeProfitSelected ? "is-selected" : ""}`}>
                       <button
                         type="button"
-                        className="hire-row-remove"
-                        aria-label={`Remove ${row.symbol} from basket`}
+                        className="hire-ending-select"
+                        aria-pressed={!isTakeProfitSelected}
+                        onClick={() => setTrenchExit({ mode: "hold" })}
+                      >
+                        <div className="hire-preset-card-head">
+                          <strong>Hold until you withdraw</strong>
+                          <span className="badge badge-info">Default</span>
+                        </div>
+                        <p className="small muted">
+                          Buy dips until your budget is spent or the end date arrives. Your bought {primaryAssetSymbol} stays in your vault until you withdraw. Zero sell permission signed.
+                        </p>
+                      </button>
+
+                      <div className="hire-chip-row" role="group" aria-label="Plan term length">
+                        {TERM_CHOICES.map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            className={`hire-chip-btn ${draft.expiryDays === days ? "is-active" : ""}`}
+                            aria-pressed={draft.expiryDays === days}
+                            onClick={() => onDraftChange((prev) => ({ ...prev, expiryDays: days }))}
+                          >
+                            {days} days
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* TAKE PROFIT OPTION — SUB-DEFAULTS +10%, 50%, STOP */}
+                    <div className={`hire-ending-card ${isTakeProfitSelected ? "is-selected" : ""}`}>
+                      <button
+                        type="button"
+                        className="hire-ending-select"
+                        aria-pressed={isTakeProfitSelected}
                         onClick={() =>
-                          toggleAssetInBasket({
-                            address: row.address,
-                            symbol: row.symbol,
-                            name: row.symbol,
-                            decimals: row.decimals,
-                            kind: "crypto",
-                          })
+                          setTrenchExit(
+                            isTakeProfitSelected ? currentExit : { ...TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS },
+                          )
                         }
                       >
-                        <Icon name="close" />
+                        <div className="hire-preset-card-head">
+                          <strong>Take profit at +{takeProfitConfig.upPct}%</strong>
+                          <span className="badge">Adds sell permit</span>
+                        </div>
+                        <p className="small muted">
+                          When Trench Digger&apos;s own buys are worth {takeProfitConfig.upPct}% more than cost, sell back to {draft.stableSymbol}. Never counts tokens you deposited yourself.
+                        </p>
+                      </button>
+
+                      <div className="hire-tp-controls">
+                        <div className="hire-tp-row">
+                          <span className="small">Target</span>
+                          <div className="hire-chip-row">
+                            {TP_GAIN_PRESETS.map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                className={`hire-chip-btn ${isTakeProfitSelected && takeProfitConfig.upPct === pct ? "is-active" : ""}`}
+                                aria-pressed={isTakeProfitSelected && takeProfitConfig.upPct === pct}
+                                onClick={() => setTrenchExit({ ...takeProfitConfig, upPct: pct })}
+                              >
+                                +{pct}%
+                              </button>
+                            ))}
+                            <label className="hire-inline-num">
+                              <span className="sr-only">Take profit target percent</span>
+                              <input
+                                type="number"
+                                min={5}
+                                max={500}
+                                step={1}
+                                aria-label="Take profit target percent"
+                                value={takeProfitConfig.upPct}
+                                onChange={(e) => {
+                                  const nextPct = Math.round(Number(e.target.value));
+                                  if (Number.isFinite(nextPct) && nextPct >= 5 && nextPct <= 500) {
+                                    setTrenchExit({ ...takeProfitConfig, upPct: nextPct });
+                                  }
+                                }}
+                              />
+                              <span>%</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="hire-tp-row">
+                          <span className="small">Sell</span>
+                          <div className="hire-chip-row" role="group" aria-label="Take profit sell share">
+                            {TP_SHARE_CHOICES.map((share) => (
+                              <button
+                                key={share}
+                                type="button"
+                                className={`hire-chip-btn ${isTakeProfitSelected && takeProfitConfig.sellSharePct === share ? "is-active" : ""}`}
+                                aria-pressed={isTakeProfitSelected && takeProfitConfig.sellSharePct === share}
+                                onClick={() => setTrenchExit({ ...takeProfitConfig, sellSharePct: share })}
+                              >
+                                {share}%
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="hire-tp-row">
+                          <span className="small">Then</span>
+                          <div className="hire-chip-row" role="group" aria-label="After take profit">
+                            {(["stop", "repeat"] as const).map((afterMode) => (
+                              <button
+                                key={afterMode}
+                                type="button"
+                                className={`hire-chip-btn ${isTakeProfitSelected && takeProfitConfig.after === afterMode ? "is-active" : ""}`}
+                                aria-pressed={isTakeProfitSelected && takeProfitConfig.after === afterMode}
+                                onClick={() => setTrenchExit({ ...takeProfitConfig, after: afterMode })}
+                              >
+                                {afterMode === "stop" ? "Stop" : "Repeat"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="stack">
+                    <div className="hire-tp-row">
+                      <span className="small">
+                        <strong>Stop automatically after</strong>
+                      </span>
+                      <div className="hire-chip-row" role="group" aria-label="Weathervane plan term">
+                        {TERM_CHOICES.map((days) => (
+                          <button
+                            key={days}
+                            type="button"
+                            className={`hire-chip-btn ${draft.expiryDays === days ? "is-active" : ""}`}
+                            aria-pressed={draft.expiryDays === days}
+                            onClick={() => onDraftChange((prev) => ({ ...prev, expiryDays: days }))}
+                          >
+                            {days} days
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="hire-ending-grid" role="group" aria-label="Weathervane loss-stop outcome">
+                      <button
+                        type="button"
+                        className={`hire-ending-card hire-ending-select ${draft.onPark === "hold" ? "is-selected" : ""}`}
+                        aria-pressed={draft.onPark === "hold"}
+                        onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "hold" }))}
+                      >
+                        <div className="hire-preset-card-head">
+                          <strong>Hold your tokens and pause</strong>
+                          <span className="badge badge-info">Default</span>
+                        </div>
+                        <p className="small muted">
+                          {renderPlanCatalogLine("plan-exit-on-park-hold", [
+                            { key: "farmhand", kind: "name", value: "weathervane" },
+                            { key: "asset", kind: "symbol", value: primaryAssetSymbol },
+                          ])}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`hire-ending-card hire-ending-select ${draft.onPark === "exit-to-cash" ? "is-selected" : ""}`}
+                        aria-pressed={draft.onPark === "exit-to-cash"}
+                        onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "exit-to-cash" }))}
+                      >
+                        <div className="hire-preset-card-head">
+                          <strong>Move back to cash, then stop</strong>
+                          <span className="badge">Exit sale</span>
+                        </div>
+                        <p className="small muted">
+                          {renderPlanCatalogLine("plan-exit-on-park-cash", [
+                            { key: "farmhand", kind: "name", value: "weathervane" },
+                            { key: "asset", kind: "symbol", value: primaryAssetSymbol },
+                            { key: "stable", kind: "symbol", value: draft.stableSymbol },
+                          ])}
+                        </p>
                       </button>
                     </div>
 
-                    {rowIssues.length > 0 && (
-                      <div className="hire-inline-guidance">
-                        {rowIssues.map((iss) => (
-                          <div key={iss.id} className="hire-issue-pill">
-                            <span>{iss.message}</span>
-                            {iss.fix && (
-                              <button type="button" className="hire-fix-btn" onClick={() => onDraftChange(iss.fix!.apply)}>
-                                {iss.fix.label}
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                    {planView && (
+                      <p className="small muted">{planView.endDateLine}</p>
                     )}
+                  </div>
+                )}
+              </fieldset>
+            )}
 
-                    {isOpen && (
-                      <div className="hire-basket-row-detail">
-                        {check && <p className="small muted">{check.detail}</p>}
-                        {draft.farmhand === "weathervane" && (
-                          <div className="hire-slider-pair">
-                            <label className="field">
-                              <span>Asset share when trend is up: {draft.riskOnSharePct}%</span>
-                              <input
-                                type="range"
-                                min={10}
-                                max={80}
-                                value={draft.riskOnSharePct}
-                                onChange={(e) => {
-                                  const nextShare = Number(e.target.value);
-                                  onDraftChange((prev) => ({
-                                    ...prev,
-                                    riskOnSharePct: nextShare,
-                                    basket: prev.basket.map((r) => ({ ...r, targetPct: nextShare })),
-                                  }));
-                                }}
-                              />
-                            </label>
-                            <label className="field">
-                              <span>Trend flip buffer: ±{draft.hysteresisPct}%</span>
-                              <input
-                                type="range"
-                                min={0}
-                                max={10}
-                                step={0.5}
-                                value={draft.hysteresisPct}
-                                onChange={(e) =>
-                                  onDraftChange((prev) => ({ ...prev, hysteresisPct: Number(e.target.value) }))
-                                }
-                              />
-                            </label>
-                          </div>
-                        )}
-
-                        <div className="hire-cap-grid">
-                          <label className="field">
-                            <span>Buy cap per trade · {draft.stableSymbol}</span>
-                            <input
-                              {...fieldErrorProps(`${fieldId}-buy-cap-${key}`, rowIssues.find((i) => i.field === "buyCap")?.message)}
-                              inputMode="decimal"
-                              value={row.buyCap}
-                              onChange={(e) => updateRow(row.address, { buyCap: e.target.value, manualOverride: true })}
-                            />
-                            <FieldError id={`${fieldId}-buy-cap-${key}`} message={rowIssues.find((i) => i.field === "buyCap")?.message} />
-                          </label>
-                          <label className="field">
-                            <span>Total buy budget · {draft.stableSymbol}</span>
-                            <input
-                              {...fieldErrorProps(`${fieldId}-buy-budget-${key}`, rowIssues.find((i) => i.field === "buyBudget")?.message)}
-                              inputMode="decimal"
-                              value={row.buyBudget}
-                              onChange={(e) => updateRow(row.address, { buyBudget: e.target.value, manualOverride: true })}
-                            />
-                            <FieldError id={`${fieldId}-buy-budget-${key}`} message={rowIssues.find((i) => i.field === "buyBudget")?.message} />
-                          </label>
-                          {draft.farmhand !== "trench-digger" && (
-                            <>
-                              <label className="field">
-                                <span>
-                                  {draft.farmhand === "weathervane"
-                                    ? `Sell cap per trade · USD value in ${row.symbol}`
-                                    : `Sell cap per trade · ${row.symbol}`}
-                                </span>
-                                <input
-                                  {...fieldErrorProps(`${fieldId}-sell-cap-${key}`, rowIssues.find((i) => i.field === "sellCap")?.message)}
-                                  inputMode="decimal"
-                                  value={row.sellCap}
-                                  onChange={(e) => updateRow(row.address, { sellCap: e.target.value, manualOverride: true })}
-                                />
-                                <FieldError id={`${fieldId}-sell-cap-${key}`} message={rowIssues.find((i) => i.field === "sellCap")?.message} />
-                              </label>
-                              <label className="field">
-                                <span>
-                                  {draft.farmhand === "weathervane"
-                                    ? `Total sell budget · USD value in ${row.symbol}`
-                                    : `Total sell budget · ${row.symbol}`}
-                                </span>
-                                <input
-                                  {...fieldErrorProps(`${fieldId}-sell-budget-${key}`, rowIssues.find((i) => i.field === "sellBudget")?.message)}
-                                  inputMode="decimal"
-                                  value={row.sellBudget}
-                                  onChange={(e) => updateRow(row.address, { sellBudget: e.target.value, manualOverride: true })}
-                                />
-                                <FieldError id={`${fieldId}-sell-budget-${key}`} message={rowIssues.find((i) => i.field === "sellBudget")?.message} />
-                              </label>
-                            </>
-                          )}
-                        </div>
-                        {draft.farmhand === "weathervane" && (
-                          <small className="muted">
-                            Sell amounts in USD convert to exact raw {row.symbol} limits at the live Chainlink price when you review.
-                          </small>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </fieldset>
-
-        {/* STEP 3: COMFORT LEVEL (SWAP-ONLY HIRING) */}
-        <fieldset className="permit-presets hire-step-block">
-          <legend className="hire-step-legend">
-            <span className="home-beat-num">3</span> Comfort level
-          </legend>
-          <div className="ws-segment">
-            {(["careful", "standard", "busy"] as const).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
-                aria-pressed={draft.comfort === tier}
-                onClick={() => pickComfort(tier)}
-              >
-                {COMFORT_DEFAULTS[tier].label}
-              </button>
-            ))}
-          </div>
-          <small className="muted">{COMFORT_DEFAULTS[draft.comfort].summary}</small>
-        </fieldset>
-
-        {draft.farmhand === "trench-digger" && (
-          <div className="hire-step-block">
-            <label className="flow-check hire-news-gate-toggle">
-              <input
-                type="checkbox"
-                checked={draft.newsGate === "on"}
-                onChange={(e) =>
-                  onDraftChange((prev) => ({ ...prev, newsGate: e.target.checked ? "on" : "off" }))
-                }
-              />
-              <span>
-                <strong>Pause new buys around major news</strong>
-                <small className="muted">
-                  {" "}
-                  Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.
-                </small>
-              </span>
-            </label>
-          </div>
-        )}
-
-        {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
-        {validationIssues.filter((i) => !i.assetAddress).length > 0 && (
-          <div className="hire-guidance-box" role="status" aria-live="polite">
-            {validationIssues
-              .filter((i) => !i.assetAddress)
-              .map((iss) => (
-                <div key={iss.id} className="hire-issue-pill">
-                  <span>
-                    <Icon name="alert" /> {iss.message}
-                  </span>
-                  {iss.fix && (
-                    <button type="button" className="hire-fix-btn" onClick={() => onDraftChange(iss.fix!.apply)}>
-                      {iss.fix.label}
-                    </button>
-                  )}
-                </div>
-              ))}
-          </div>
-        )}
-
-        {/* ONE-SENTENCE CONTRACT + COMBINED TOTALS */}
-        <div className="permit-summary hire-contract-box">
-          <span className="barn-kicker">STRATEGY SETTINGS &amp; TRADING PERMISSIONS</span>
-          <p className="hire-contract-sentence">{headline}</p>
-          <p className="hire-contract-totals">
-            <Icon name="shield" /> <strong>{review?.limitsStatement ?? totals.sentence}</strong>
-          </p>
-          <p className="small muted">
-            Every trade clears your vault&apos;s Chainlink price check and expires in {draft.expiryDays} days. Only your wallet can withdraw.
-          </p>
-        </div>
-
-        <div className="permit-simple-controls">
-          <div className="hire-cta-group">
-            <button
-              type="button"
-              className="game-btn game-btn-gold"
-              disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
-              onClick={() => {
-                onBuildReview();
-                requestAnimationFrame(() => reviewPanelRef.current?.focus());
-              }}
-            >
-              <Icon name="permit" />{" "}
-              {reviewing ? "Simulating exact batch…" : review?.preview ? "Refresh review" : "Review permissions"}
-            </button>
-            {reviewDisabledReason && <small className="barn-disabled-reason">{reviewDisabledReason}</small>}
-          </div>
-          <div className="permit-layer-links">
-            <button type="button" onClick={() => openDisclosure(adjustRef.current)}>
-              Adjust
-            </button>
-            <button
-              type="button"
-              disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
-              onClick={() => (review?.preview ? openDisclosure(finePrintRef.current) : onBuildReview())}
-            >
-              Read the fine print
-            </button>
-            <button type="button" onClick={() => openDisclosure(advancedRef.current)}>
-              Advanced
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* LAYER 1: ADJUST — STRATEGY SETTINGS + TRIGGERS + CAPS + WINDOW + NOTES */}
-      <details className="permit-layer" ref={adjustRef}>
-        <summary>Adjust settings &amp; limits</summary>
-        <div className="permit-layer-body stack">
-          {draft.farmhand === "trench-digger" && (
-            <section className="hire-adjust-group">
-              <h3>Dip triggers · buy only, never sells</h3>
-              <p className="small muted">
-                Any single trigger firing starts a buy. Prices read {draft.priceSource === "coinbase" ? "Coinbase" : "Chainlink"} and hold if Coinbase and Chainlink differ by more than {draft.maxSourceGapPct}%.
-              </p>
-              <div className="hire-trigger-list">
-                {draft.triggers.map((tr, idx) => (
-                  <div key={idx} className="hire-trigger-row">
-                    <span className="hire-trigger-preview">{describeTrigger(tr, draft.basket[0]?.symbol ?? "BTC")}</span>
-                    <div className="hire-trigger-controls">
-                      <label className="field">
-                        <span>Drop %</span>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={tr.kind === "drop24hPct" ? 0.5 : 1}
-                          max={tr.kind === "drop24hPct" ? 50 : 80}
-                          value={tr.pct}
-                          onChange={(e) => {
-                            const pct = Number(e.target.value);
-                            onDraftChange((prev) => ({
-                              ...prev,
-                              triggers: prev.triggers.map((x, j) => (j === idx ? { ...x, pct } : x)),
-                            }));
-                          }}
-                        />
-                      </label>
-                      {tr.kind !== "drop24hPct" && (
-                        <label className="field">
-                          <span>Look-back days</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={90}
-                            value={tr.days}
-                            onChange={(e) => {
-                              const days = Number(e.target.value);
-                              onDraftChange((prev) => ({
-                                ...prev,
-                                triggers: prev.triggers.map((x, j) =>
-                                  j === idx && x.kind !== "drop24hPct" ? { ...x, days } : x,
-                                ),
-                              }));
-                            }}
-                          />
-                        </label>
-                      )}
-                      {draft.triggers.length > 1 && (
+            {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
+            {validationIssues.filter((issue) => !issue.assetAddress).length > 0 && (
+              <div className="hire-guidance-box" role="status" aria-live="polite">
+                {validationIssues
+                  .filter((issue) => !issue.assetAddress)
+                  .map((issue) => (
+                    <div key={issue.id} className="hire-issue-pill">
+                      <span>
+                        <Icon name="alert" /> {issue.message}
+                      </span>
+                      {issue.fix && (
                         <button
                           type="button"
-                          className="text-link small"
-                          onClick={() =>
-                            onDraftChange((prev) => ({
-                              ...prev,
-                              triggers: prev.triggers.filter((_, j) => j !== idx),
-                            }))
-                          }
+                          className="hire-fix-btn"
+                          onClick={() => onDraftChange(issue.fix!.apply)}
                         >
-                          Remove
+                          {issue.fix.label}
                         </button>
                       )}
                     </div>
-                  </div>
-                ))}
+                  ))}
               </div>
-              <div className="actions">
-                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("drop24hPct")}>
-                  + 24h drop
-                </button>
-                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowHighPct")}>
-                  + Below recent high
-                </button>
-                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowAvgPct")}>
-                  + Below recent average
-                </button>
-              </div>
-              <div className="form-grid">
-                <label className="field">
-                  <span>Buy amount per trigger · {draft.stableSymbol}</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-buy-size`, issueByField("buySize"))}
-                    inputMode="decimal"
-                    value={draft.buySize}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, buySize: e.target.value }))}
-                  />
-                  <FieldError id={`${fieldId}-buy-size`} message={issueByField("buySize")} />
-                </label>
-                <label className="field">
-                  <span>Cooldown between buys · hours in 6-hour windows</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-cooldown`, issueByField("cooldownHours"))}
-                    type="number"
-                    min={6}
-                    step={6}
-                    max={168}
-                    value={draft.cooldownHours}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, cooldownHours: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-cooldown`} message={issueByField("cooldownHours")} />
-                </label>
-                <label className="field">
-                  <span>Max buys per asset per day</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-max-buys`, issueByField("maxBuysPerDay"))}
-                    type="number"
-                    min={1}
-                    max={24}
-                    value={draft.maxBuysPerDay}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maxBuysPerDay: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-max-buys`} message={issueByField("maxBuysPerDay")} />
-                </label>
-                <label className="field">
-                  <span>Coinbase vs Chainlink hold gap %</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-source-gap`, issueByField("maxSourceGapPct"))}
-                    type="number"
-                    step="0.5"
-                    min={0.1}
-                    max={10}
-                    value={draft.maxSourceGapPct}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maxSourceGapPct: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-source-gap`} message={issueByField("maxSourceGapPct")} />
-                </label>
-                <label className="field">
-                  <span>Pause new buys around major news</span>
-                  <select
-                    value={draft.newsGate}
-                    onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
-                    }
-                  >
-                    <option value="on">On · pause new buys around Fed, CPI, USDC depegs, or shocks</option>
-                    <option value="off">Off · no news pause</option>
-                  </select>
-                </label>
-              </div>
-              {issueByField("triggers") && <FieldError id={`${fieldId}-triggers`} message={issueByField("triggers")} />}
-            </section>
-          )}
+            )}
 
-          {draft.farmhand === "weathervane" && (
-            <section className="hire-adjust-group">
-              <h3>Weathervane trend rules &amp; safeguards</h3>
-              <p className="small muted">
-                Holds {draft.riskOnSharePct}% in {draft.basket[0]?.symbol ?? "your asset"} when the daily close is more than {draft.hysteresisPct}% above its {draft.maDays}-day average, moves to {draft.stableSymbol} more than {draft.hysteresisPct}% below, and holds steady in between.
-              </p>
-              <div className="form-grid">
-                <label className="field">
-                  <span>Moving average · days</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-ma-days`, issueByField("maDays"))}
-                    type="number"
-                    min={20}
-                    max={200}
-                    step={1}
-                    value={draft.maDays}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maDays: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-ma-days`} message={issueByField("maDays")} />
-                </label>
-                <label className="field">
-                  <span>Trend flip buffer · ±%</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-hysteresis`, issueByField("hysteresisPct"))}
-                    type="number"
-                    min={0}
-                    max={10}
-                    step={0.5}
-                    value={draft.hysteresisPct}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, hysteresisPct: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-hysteresis`} message={issueByField("hysteresisPct")} />
-                </label>
-                <label className="field">
-                  <span>Asset share when trend is up · %</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-risk-on`, issueByField("riskOnSharePct"))}
-                    type="number"
-                    min={10}
-                    max={80}
-                    step={1}
-                    value={draft.riskOnSharePct}
-                    onChange={(e) => {
-                      const nextShare = Number(e.target.value);
-                      onDraftChange((prev) => ({
-                        ...prev,
-                        riskOnSharePct: nextShare,
-                        basket: prev.basket.map((r) => ({ ...r, targetPct: nextShare })),
-                      }));
-                    }}
-                  />
-                  <FieldError id={`${fieldId}-risk-on`} message={issueByField("riskOnSharePct")} />
-                </label>
-                <label className="field">
-                  <span>Drift band · %</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-rebalance-band`, issueByField("rebalanceBandPct"))}
-                    type="number"
-                    min={5}
-                    max={15}
-                    step={1}
-                    value={draft.rebalanceBandPct}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, rebalanceBandPct: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-rebalance-band`} message={issueByField("rebalanceBandPct")} />
-                </label>
-                <label className="field">
-                  <span>Max loss park line · %</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-loss-park`, issueByField("lossParkPct"))}
-                    type="number"
-                    min={8}
-                    max={20}
-                    step={1}
-                    value={draft.lossParkPct}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, lossParkPct: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-loss-park`} message={issueByField("lossParkPct")} />
-                </label>
-                <label className="field">
-                  <span>When parked</span>
-                  <select
-                    value={draft.onPark}
-                    onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, onPark: e.target.value as "hold" | "exit-to-cash" }))
-                    }
-                  >
-                    <option value="hold">Hold · stop all trading until you resume</option>
-                    <option value="exit-to-cash">Exit to cash · sell to 0% then stop</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Pause new buys around major news</span>
-                  <select
-                    value={draft.newsGate}
-                    onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
-                    }
-                  >
-                    <option value="on">On · pause new buys around Fed, CPI, USDC depegs, or shocks</option>
-                    <option value="off">Off · no news pause</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Decision model</span>
-                  <select
-                    value={draft.decisionModel}
-                    onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "off" | "shadow" }))
-                    }
-                  >
-                    <option value="off">Off · fixed rules only</option>
-                    <option value="shadow">Shadow · records buy checks without blocking trades</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Fill cost alert · bps, optional</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-fill-cost`, issueByField("fillCostAlertBps"))}
-                    type="number"
-                    min={10}
-                    max={140}
-                    step={1}
-                    placeholder="Default: 40 Base, 90 Hedera"
-                    value={draft.fillCostAlertBps ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      onDraftChange((prev) => ({
-                        ...prev,
-                        fillCostAlertBps: raw === "" ? undefined : Number(raw),
-                      }));
-                    }}
-                  />
-                  <FieldError id={`${fieldId}-fill-cost`} message={issueByField("fillCostAlertBps")} />
-                </label>
-                <label className="field">
-                  <span>Resume counter</span>
-                  <input
-                    {...fieldErrorProps(`${fieldId}-resume-nonce`, issueByField("resumeNonce"))}
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={draft.resumeNonce}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, resumeNonce: Number(e.target.value) }))}
-                  />
-                  <FieldError id={`${fieldId}-resume-nonce`} message={issueByField("resumeNonce")} />
-                </label>
-              </div>
-            </section>
-          )}
+            {/* EXACT AGREEMENT BOX — EVERY NUMBER COMES STRICTLY FROM buildSignedHirePlan */}
+            <div className="permit-summary hire-contract-box" aria-label="Exact agreement">
+              <span className="barn-kicker">EXACT AGREEMENT · EVERY NUMBER BELOW IS WHAT YOU SIGN</span>
 
-          {/* Shared basket budget, window, and expiry */}
-          <section className="hire-adjust-group">
-            <h3>Basket limits, window, and expiry</h3>
-            <div className="form-grid">
-              <label className="field">
-                <span>Combined per-trade budget · {draft.stableSymbol}</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={draft.totalPerTradeUsd}
-                  onChange={(e) => {
-                    const total = Math.max(1, Number(e.target.value) || 0);
-                    onDraftChange((prev) => ({
-                      ...prev,
-                      totalPerTradeUsd: total,
-                      basket: splitBasketByTarget(prev.basket, total, prev.totalBudgetUsd, prev.farmhand === "weathervane"),
-                    }));
-                  }}
-                />
-                <small className="muted">Splits automatically across assets by target share.</small>
-              </label>
-              <label className="field">
-                <span>Combined lifetime budget · {draft.stableSymbol}</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={draft.totalBudgetUsd}
-                  onChange={(e) => {
-                    const total = Math.max(1, Number(e.target.value) || 0);
-                    onDraftChange((prev) => ({
-                      ...prev,
-                      totalBudgetUsd: total,
-                      basket: splitBasketByTarget(prev.basket, prev.totalPerTradeUsd, total, prev.farmhand === "weathervane"),
-                    }));
-                  }}
-                />
-              </label>
-              <label className="field">
-                <span>Max trades per asset per window</span>
-                <input
-                  {...fieldErrorProps(`${fieldId}-max-trades`, issueByField("maxTradesPerWindow"))}
-                  type="number"
-                  min={1}
-                  max={24}
-                  value={draft.maxTradesPerWindow}
-                  onChange={(e) => onDraftChange((prev) => ({ ...prev, maxTradesPerWindow: Number(e.target.value) }))}
-                />
-                <FieldError id={`${fieldId}-max-trades`} message={issueByField("maxTradesPerWindow")} />
-              </label>
-              <label className="field">
-                <span>Rate window · hours</span>
-                <input
-                  {...fieldErrorProps(`${fieldId}-window-hours`, issueByField("windowHours"))}
-                  type="number"
-                  min={1}
-                  max={168}
-                  value={draft.windowHours}
-                  onChange={(e) => onDraftChange((prev) => ({ ...prev, windowHours: Number(e.target.value) }))}
-                />
-                <FieldError id={`${fieldId}-window-hours`} message={issueByField("windowHours")} />
-              </label>
-              <label className="field">
-                <span>Expiry · days from now</span>
-                <input
-                  {...fieldErrorProps(`${fieldId}-expiry-days`, issueByField("expiryDays"))}
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={draft.expiryDays}
-                  onChange={(e) => onDraftChange((prev) => ({ ...prev, expiryDays: Number(e.target.value) }))}
-                />
-                <FieldError id={`${fieldId}-expiry-days`} message={issueByField("expiryDays")} />
-              </label>
-            </div>
-          </section>
-        </div>
-      </details>
-
-      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + FFS1 SUFFIX + MULTICALL CALLDATA */}
-      <details className="permit-layer" ref={finePrintRef}>
-        <summary>Read the fine print · settings JSON, hash, and calldata</summary>
-        <div className="permit-layer-body stack">
-          <CurrentSettingsNotice
-            state={currentSettingsState}
-            retrying={retryingCurrentSettings}
-            onRetry={onRetryCurrentSettings}
-            context="fine-print"
-          />
-          {(review?.transaction || settingsBundle) && (
-            <section className="card">
-              <div className="card-head">
-                <div>
-                  <span className="eyebrow">
-                    PUBLIC ON-CHAIN SETTINGS · {settingsBundle?.schemaId ?? "FFS1"}
-                  </span>
-                  <h3>Canonical settings payload &amp; FFS1 suffix</h3>
-                </div>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-small"
-                    onClick={() => {
-                      const hashVal = review?.transaction?.settingsHash ?? settingsBundle?.hash ?? "";
-                      void navigator.clipboard?.writeText(hashVal);
-                      setCopiedHash(true);
-                      setTimeout(() => setCopiedHash(false), 1500);
-                    }}
-                  >
-                    <Icon name={copiedHash ? "check" : "copy"} /> {copiedHash ? "Hash copied" : "Copy hash"}
-                  </button>
-                  {review?.transaction && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(review.transaction!.data);
-                        setCopiedCalldata(true);
-                        setTimeout(() => setCopiedCalldata(false), 1500);
-                      }}
-                    >
-                      <Icon name={copiedCalldata ? "check" : "copy"} /> {copiedCalldata ? "Calldata copied" : "Copy calldata"}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <Kv
-                rows={[
-                  ["Rulebook", settingsBundle ? settingsBundle.payload.rulebook : "-"],
-                  ["Settings hash", <span key="h" className="mono break">{review?.transaction?.settingsHash ?? settingsBundle?.hash}</span>],
-                  ...(review?.transaction?.dataSuffix ?? settingsBundle?.dataSuffix
-                    ? ([
-                        [
-                          "FFS1 suffix",
-                          <span key="sfx" className="mono break">
-                            {((review?.transaction?.dataSuffix ?? settingsBundle!.dataSuffix!).length - 2) / 2} bytes
-                          </span>,
-                        ],
-                      ] as [string, ReactNode][])
-                    : []),
-                  ["Combined totals", review?.limitsStatement ?? totals.sentence],
-                ]}
-              />
-              <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
-                {review?.transaction
-                  ? review.transaction.canonicalJson
-                  : settingsBundle
-                    ? JSON.stringify(settingsBundle.payload, null, 2)
-                    : ""}
-              </pre>
-              {review?.transaction && (
-                <details className="flow-envelope">
-                  <summary>Exact multicall + FFS1 suffix calldata · {(review.transaction.data.length - 2) / 2} bytes</summary>
-                  <pre className="ff-raw" tabIndex={0} role="region" aria-label="Exact multicall calldata with FFS1 suffix">
-                    {review.transaction.data}
-                  </pre>
-                </details>
+              {isHostedBasket ? (
+                planView && (tdPlan || wvPlan) ? (
+                  <>
+                    <p className="hire-contract-sentence">
+                      {tdPlan
+                        ? `Buy ${tdPlan.buySize} ${planView.stableSymbol} of ${planView.assetSymbol} on dips, up to ${tdPlan.maxBuysPerDay} buys a day. ${planView.howItEndsLine}`
+                        : `Hold up to ${wvPlan!.riskOnSharePct}% ${planView.assetSymbol} when the ${wvPlan!.maDays}-day trend is up, and 100% ${planView.stableSymbol} cash when it breaks. ${planView.howItEndsLine}`}
+                    </p>
+                    <p className="hire-contract-totals">
+                      <Icon name="shield" />{" "}
+                      <strong>
+                        {planView.permitCount === 1
+                          ? "1 buy-only permission"
+                          : `${planView.permitCount} permissions`}
+                        {" · "}Up to {planView.buyCapFormatted} per buy · {planView.totalBuyBudgetFormatted} total buy budget
+                        {planView.sellCapFormatted && planView.sellBudgetFormatted
+                          ? ` · Sell up to ${planView.sellCapFormatted} per trade, ${planView.sellBudgetFormatted} total`
+                          : ""}
+                        {" · "}Expires {planView.expiryDateLabel}.
+                      </strong>
+                    </p>
+                    <p className="small muted">
+                      {planView.limitsStatement} Every trade clears your vault&apos;s Chainlink price check within {planView.spreadPctLabel} spread.
+                      {planView.revokedCount > 0
+                        ? ` Replaces ${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction.`
+                        : ""}
+                      {" "}Only your wallet can withdraw.
+                    </p>
+                  </>
+                ) : (
+                  <p className="small muted">
+                    {planLoading
+                      ? "Reading live Chainlink prices to build your exact signed limits…"
+                      : "Adjust the highlighted fields to build your exact signed limits."}
+                  </p>
+                )
+              ) : (
+                <>
+                  <p className="hire-contract-sentence">{customHeadline}</p>
+                  <p className="hire-contract-totals">
+                    <Icon name="shield" /> <strong>{review?.limitsStatement ?? customTotals.sentence}</strong>
+                  </p>
+                  <p className="small muted">
+                    Every trade clears your vault&apos;s Chainlink price check and expires in {draft.expiryDays} days. Only your wallet can withdraw.
+                  </p>
+                </>
               )}
-            </section>
-          )}
-        </div>
-      </details>
 
-      {/* LAYER 3: ADVANCED — ADAPTERS, FEEDS, SPREADS, STALENESS, ORACLE OPT-OUT */}
-      {advancedBody && (
-        <details className="permit-layer" ref={advancedRef}>
-          <summary>Advanced · spreads, feeds, adapters, and oracle opt-out</summary>
-          <div className="permit-layer-body">
-            <p className="small muted">
-              Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
-            </p>
-            {advancedBody}
-          </div>
-        </details>
-      )}
-
-      {/* REVIEW & SIGN PANEL */}
-      <PoliteStatus>
-        {reviewing
-          ? "Building the exact transaction preview."
-          : reviewError
-            ? `Preview failed: ${reviewError}`
-            : simulationOk
-              ? "Simulation of the exact batch succeeded."
-              : ""}
-      </PoliteStatus>
-
-      <section
-        className="permit-review"
-        ref={reviewPanelRef}
-        tabIndex={-1}
-        aria-label="Transaction review"
-        hidden={!reviewing && !review && !reviewError && txState.status === "idle"}
-      >
-        {reviewing && <Notice>Building the exact transaction preview…</Notice>}
-        {reviewError && (
-          <Notice kind="danger" announce={false}>
-            Preview failed: {reviewError}
-          </Notice>
-        )}
-        {review && review.errors.length > 0 && (
-          <Notice kind="danger">
-            <strong>Fix these before signing:</strong>
-            <ul>
-              {review.errors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-        {review && review.warnings.length > 0 && (
-          <Notice kind="warning">
-            <ul>
-              {review.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          </Notice>
-        )}
-        {review?.simulation && "skipped" in review.simulation && <Notice kind="info">{review.simulation.skipped}</Notice>}
-        {review?.simulation && "ok" in review.simulation && !review.simulation.ok && (
-          <Notice kind="danger" announce={false}>
-            Simulation reverted: {review.simulation.error}
-          </Notice>
-        )}
-        {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
-        {review?.preview?.warnings.map((warning) => (
-          <Notice key={warning} kind="danger">
-            {warning}
-          </Notice>
-        ))}
-
-        {review?.checks && review.checks.length > 0 && (
-          <section className="card" aria-label="Live chain checks">
-            <div className="card-head">
-              <h3>Live chain checks</h3>
-              <Status
-                label={review.checks.some((c) => c.severity === "blocking") ? "Blocked" : "Checks ready"}
-                kind={review.checks.some((c) => c.severity === "blocking") ? "danger" : "success"}
+              {/* BEFORE METAMASK OPENS STRIP */}
+              <WalletPreview
+                variant="strip"
+                whatThisDoes={`${walletPreviewSummary} Funds leaving your vault right now: none.`}
+                targetAddress={state.address}
+                targetLabel="your vault"
+                fundsMovedSummary="Funds leaving your vault right now: none"
+                estimatedFeeLabel={review?.estimatedFee}
+                chainName={config.name}
               />
-            </div>
-            <ul className="flow-done-list">
-              {review.checks.map((chk, idx) => (
-                <li key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}>
-                  <Status
-                    label={chk.severity === "ok" ? "Pass" : chk.severity === "warning" ? "Warning" : "Blocked"}
-                    kind={chk.severity === "ok" ? "success" : chk.severity === "warning" ? "warning" : "danger"}
-                  />{" "}
-                  <span>{chk.text}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
 
-        {review?.preview && (
-          <>
-            <Receipt
-              eyebrow={`Owner transaction · ${config.name}`}
-              title="Trading permissions & strategy settings"
-              rows={[
-                ["Signer", account ? <AddressText key="s" address={account} full /> : "Not connected"],
-                ["Vault", <AddressText key="v" config={config} address={state.address} full />],
-                ["Farmhand", farmhandLabel],
-                ["Basket", `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${totals.permitCount} permissions`],
-                ...(review.transaction ?? settingsBundle
-                  ? ([["Settings hash", <span key="sh" className="mono break">{review.transaction?.settingsHash ?? settingsBundle!.hash}</span>]] as [string, ReactNode][])
-                  : []),
-                ...(review.estimatedFee
-                  ? ([["Estimated network fee", `≈ ${review.estimatedFee}`]] as [string, ReactNode][])
-                  : []),
-                ["Owner functions granted", "None"],
-              ]}
-              footer="Review builds the exact multicall with the FFS1 settings suffix, simulates it from your wallet, and verifies every Chainlink price check."
-            />
-            <PreviewView preview={review.preview} showWarnings={false} />
-            <div className="permit-sign">
-              <label className="flow-check">
-                <input type="checkbox" checked={acknowledged} onChange={(e) => onAcknowledgedChange(e.target.checked)} />
-                <span>I reviewed every call, basket limit, settings hash, and route hash, and want to sign exactly this batch.</span>
-              </label>
+              {hostedAvailabilityForChain(config) && isHostedBasket && (
+                <p className="small muted">{hostedAvailabilityForChain(config)}</p>
+              )}
+            </div>
+
+            <div className="permit-simple-controls">
               <div className="hire-cta-group">
-                <button type="button" className="game-btn game-btn-gold" onClick={onSign} disabled={!canSign}>
-                  <Icon name="permit" /> Sign with owner wallet
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold"
+                  disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
+                  onClick={() => {
+                    onBuildReview();
+                    requestAnimationFrame(() => reviewPanelRef.current?.focus());
+                  }}
+                >
+                  <Icon name="permit" />{" "}
+                  {reviewing
+                    ? "Simulating exact batch…"
+                    : review?.preview
+                      ? "Refresh review"
+                      : isReplacingHosted
+                        ? replaceHeadline ?? "Review replacement"
+                        : "Review permissions"}
                 </button>
-                {signDisabledReason && <small className="barn-disabled-reason">{signDisabledReason}</small>}
+                {reviewDisabledReason && <small className="barn-disabled-reason">{reviewDisabledReason}</small>}
+              </div>
+              <div className="permit-layer-links">
+                <button type="button" onClick={() => openDisclosure(adjustRef.current)}>
+                  Adjust
+                </button>
+                <button
+                  type="button"
+                  disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
+                  onClick={() => (review?.preview || activePlan ? openDisclosure(finePrintRef.current) : onBuildReview())}
+                >
+                  Read the fine print
+                </button>
+                <button type="button" onClick={() => openDisclosure(advancedRef.current)}>
+                  Advanced
+                </button>
               </div>
             </div>
           </>
         )}
-
-        <TxStatus config={config} state={txState} seal="granted" />
       </section>
+
+      {/* PROGRESSIVE DISCLOSURE LAYERS (HIDDEN FOR BLUE CHIP) */}
+      {draft.farmhand !== "blue-chip" && (
+        <>
+          {/* LAYER 1: ADJUST — STRATEGY SETTINGS, TRIGGERS, PER-ASSET LIMITS, WINDOW, EXPIRY */}
+          <details className="permit-layer" ref={adjustRef}>
+            <summary>Adjust settings and limits</summary>
+            <div className="permit-layer-body stack">
+              {draft.farmhand === "trench-digger" && (
+                <section className="hire-adjust-group">
+                  <h3>Dip triggers and pacing</h3>
+                  <p className="small muted">
+                    Any single trigger firing starts a buy. Prices read {draft.priceSource === "coinbase" ? "Coinbase" : "Chainlink"} and hold if Coinbase and Chainlink differ by more than {draft.maxSourceGapPct}%.
+                  </p>
+                  <div className="hire-trigger-list">
+                    {draft.triggers.map((tr, idx) => (
+                      <div key={idx} className="hire-trigger-row">
+                        <span className="hire-trigger-preview">
+                          {describeTrigger(tr, draft.basket[0]?.symbol ?? "tWBTC")}
+                        </span>
+                        <div className="hire-trigger-controls">
+                          <label className="field">
+                            <span>Drop %</span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min={tr.kind === "drop24hPct" ? 0.5 : 1}
+                              max={tr.kind === "drop24hPct" ? 50 : 80}
+                              value={tr.pct}
+                              onChange={(e) => {
+                                const pct = Number(e.target.value);
+                                onDraftChange((prev) => ({
+                                  ...prev,
+                                  triggers: prev.triggers.map((x, j) => (j === idx ? { ...x, pct } : x)),
+                                }));
+                              }}
+                            />
+                          </label>
+                          {tr.kind !== "drop24hPct" && (
+                            <label className="field">
+                              <span>Look-back days</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={90}
+                                value={tr.days}
+                                onChange={(e) => {
+                                  const days = Number(e.target.value);
+                                  onDraftChange((prev) => ({
+                                    ...prev,
+                                    triggers: prev.triggers.map((x, j) =>
+                                      j === idx && x.kind !== "drop24hPct" ? { ...x, days } : x,
+                                    ),
+                                  }));
+                                }}
+                              />
+                            </label>
+                          )}
+                          {draft.triggers.length > 1 && (
+                            <button
+                              type="button"
+                              className="text-link small"
+                              onClick={() =>
+                                onDraftChange((prev) => ({
+                                  ...prev,
+                                  triggers: prev.triggers.filter((_, j) => j !== idx),
+                                }))
+                              }
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="actions">
+                    <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("drop24hPct")}>
+                      + 24h drop
+                    </button>
+                    <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowHighPct")}>
+                      + Below recent high
+                    </button>
+                    <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowAvgPct")}>
+                      + Below recent average
+                    </button>
+                  </div>
+                  <div className="form-grid">
+                    <label className="field">
+                      <span>Cooldown between buys · 6-hour steps</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-cooldown`, issueByField("cooldownHours"))}
+                        type="number"
+                        min={6}
+                        step={6}
+                        max={168}
+                        value={draft.cooldownHours}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, cooldownHours: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-cooldown`} message={issueByField("cooldownHours")} />
+                    </label>
+                    <label className="field">
+                      <span>Max buys per asset per day</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-max-buys`, issueByField("maxBuysPerDay"))}
+                        type="number"
+                        min={1}
+                        max={24}
+                        value={draft.maxBuysPerDay}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, maxBuysPerDay: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-max-buys`} message={issueByField("maxBuysPerDay")} />
+                    </label>
+                    <label className="field">
+                      <span>Coinbase vs Chainlink hold gap %</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-source-gap`, issueByField("maxSourceGapPct"))}
+                        type="number"
+                        step="0.5"
+                        min={0.1}
+                        max={10}
+                        value={draft.maxSourceGapPct}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, maxSourceGapPct: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-source-gap`} message={issueByField("maxSourceGapPct")} />
+                    </label>
+                    <label className="field">
+                      <span>Price source</span>
+                      <select
+                        value={draft.priceSource}
+                        onChange={(e) =>
+                          onDraftChange((prev) => ({ ...prev, priceSource: e.target.value as "coinbase" | "chainlink" }))
+                        }
+                      >
+                        <option value="coinbase">Coinbase · cross-checked with Chainlink</option>
+                        <option value="chainlink">Chainlink feed only</option>
+                      </select>
+                    </label>
+                    <label className="flow-check">
+                      <input
+                        type="checkbox"
+                        checked={draft.useDeeperDip}
+                        onChange={(e) =>
+                          onDraftChange((prev) =>
+                            syncTrenchDiggerBuyCap({ ...prev, useDeeperDip: e.target.checked }, stableDecimals),
+                          )
+                        }
+                      />
+                      <span>Scale up on deeper dips · {draft.deeperDipMultiplier}x</span>
+                    </label>
+                    {draft.useDeeperDip && (
+                      <label className="field">
+                        <span>Deeper-dip multiplier</span>
+                        <input
+                          {...fieldErrorProps(`${fieldId}-mult`, issueByField("deeperDipMultiplier"))}
+                          type="number"
+                          step="0.1"
+                          min={1.1}
+                          max={3}
+                          value={draft.deeperDipMultiplier}
+                          onChange={(e) =>
+                            onDraftChange((prev) =>
+                              syncTrenchDiggerBuyCap(
+                                { ...prev, deeperDipMultiplier: Number(e.target.value) },
+                                stableDecimals,
+                              ),
+                            )
+                          }
+                        />
+                        <FieldError id={`${fieldId}-mult`} message={issueByField("deeperDipMultiplier")} />
+                      </label>
+                    )}
+                  </div>
+                  {issueByField("triggers") && <FieldError id={`${fieldId}-triggers`} message={issueByField("triggers")} />}
+                </section>
+              )}
+
+              {draft.farmhand === "weathervane" && (
+                <section className="hire-adjust-group">
+                  <h3>Weathervane trend rules and safeguards</h3>
+                  <div className="form-grid">
+                    <label className="field">
+                      <span>Moving average · days</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-ma-days`, issueByField("maDays"))}
+                        type="number"
+                        min={20}
+                        max={200}
+                        step={1}
+                        value={draft.maDays}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, maDays: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-ma-days`} message={issueByField("maDays")} />
+                    </label>
+                    <label className="field">
+                      <span>Trend flip buffer · ±%</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-hysteresis`, issueByField("hysteresisPct"))}
+                        type="number"
+                        min={0}
+                        max={10}
+                        step={0.5}
+                        value={draft.hysteresisPct}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, hysteresisPct: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-hysteresis`} message={issueByField("hysteresisPct")} />
+                    </label>
+                    <label className="field">
+                      <span>Asset share when trend is up · %</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-risk-on`, issueByField("riskOnSharePct"))}
+                        type="number"
+                        min={10}
+                        max={80}
+                        step={1}
+                        value={draft.riskOnSharePct}
+                        onChange={(e) => {
+                          const nextShare = Number(e.target.value);
+                          onDraftChange((prev) => ({
+                            ...prev,
+                            riskOnSharePct: nextShare,
+                            basket: prev.basket.map((row) => ({ ...row, targetPct: nextShare })),
+                          }));
+                        }}
+                      />
+                      <FieldError id={`${fieldId}-risk-on`} message={issueByField("riskOnSharePct")} />
+                    </label>
+                    <label className="field">
+                      <span>Drift band · %</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-rebalance-band`, issueByField("rebalanceBandPct"))}
+                        type="number"
+                        min={5}
+                        max={15}
+                        step={1}
+                        value={draft.rebalanceBandPct}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, rebalanceBandPct: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-rebalance-band`} message={issueByField("rebalanceBandPct")} />
+                    </label>
+                    <label className="field">
+                      <span>Max loss stop · %</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-loss-park`, issueByField("lossParkPct"))}
+                        type="number"
+                        min={8}
+                        max={20}
+                        step={1}
+                        value={draft.lossParkPct}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, lossParkPct: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-loss-park`} message={issueByField("lossParkPct")} />
+                    </label>
+                    <label className="field">
+                      <span>Decision model</span>
+                      <select
+                        value={draft.decisionModel}
+                        onChange={(e) =>
+                          onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "off" | "shadow" }))
+                        }
+                      >
+                        <option value="off">Off · fixed rules only</option>
+                        <option value="shadow">Shadow · records buy checks without blocking trades</option>
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>Fill cost alert · bps, optional</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-fill-cost`, issueByField("fillCostAlertBps"))}
+                        type="number"
+                        min={10}
+                        max={140}
+                        step={1}
+                        placeholder="Default: 40 Base, 90 Hedera"
+                        value={draft.fillCostAlertBps ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          onDraftChange((prev) => ({
+                            ...prev,
+                            fillCostAlertBps: raw === "" ? undefined : Number(raw),
+                          }));
+                        }}
+                      />
+                      <FieldError id={`${fieldId}-fill-cost`} message={issueByField("fillCostAlertBps")} />
+                    </label>
+                    <label className="field">
+                      <span>Resume counter</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-resume-nonce`, issueByField("resumeNonce"))}
+                        type="number"
+                        min={0}
+                        step={1}
+                        value={draft.resumeNonce}
+                        onChange={(e) => onDraftChange((prev) => ({ ...prev, resumeNonce: Number(e.target.value) }))}
+                      />
+                      <FieldError id={`${fieldId}-resume-nonce`} message={issueByField("resumeNonce")} />
+                    </label>
+                  </div>
+                </section>
+              )}
+
+              {/* PER-ASSET CAPS & WINDOW/EXPIRY */}
+              <section className="hire-adjust-group">
+                <h3>Trade caps, rate window, and term</h3>
+                <div className="form-grid">
+                  {draft.farmhand !== "trench-digger" && (
+                    <label className="field">
+                      <span>Per-trade cap · {draft.stableSymbol}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={draft.totalPerTradeUsd}
+                        onChange={(e) => {
+                          const total = Math.max(1, Number(e.target.value) || 0);
+                          onDraftChange((prev) => ({
+                            ...prev,
+                            totalPerTradeUsd: total,
+                            basket: splitBasketByTarget(
+                              prev.basket,
+                              total,
+                              prev.totalBudgetUsd,
+                              prev.farmhand === "weathervane",
+                            ),
+                          }));
+                        }}
+                      />
+                    </label>
+                  )}
+                  <label className="field">
+                    <span>Max trades per asset per window</span>
+                    <input
+                      {...fieldErrorProps(`${fieldId}-max-trades`, issueByField("maxTradesPerWindow"))}
+                      type="number"
+                      min={1}
+                      max={24}
+                      value={draft.maxTradesPerWindow}
+                      onChange={(e) => onDraftChange((prev) => ({ ...prev, maxTradesPerWindow: Number(e.target.value) }))}
+                    />
+                    <FieldError id={`${fieldId}-max-trades`} message={issueByField("maxTradesPerWindow")} />
+                  </label>
+                  <label className="field">
+                    <span>Rate window · hours</span>
+                    <input
+                      {...fieldErrorProps(`${fieldId}-window-hours`, issueByField("windowHours"))}
+                      type="number"
+                      min={1}
+                      max={168}
+                      value={draft.windowHours}
+                      onChange={(e) => onDraftChange((prev) => ({ ...prev, windowHours: Number(e.target.value) }))}
+                    />
+                    <FieldError id={`${fieldId}-window-hours`} message={issueByField("windowHours")} />
+                  </label>
+                  <label className="field">
+                    <span>Expiry · days from now</span>
+                    <input
+                      {...fieldErrorProps(`${fieldId}-expiry-days`, issueByField("expiryDays"))}
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={draft.expiryDays}
+                      onChange={(e) => onDraftChange((prev) => ({ ...prev, expiryDays: Number(e.target.value) }))}
+                    />
+                    <FieldError id={`${fieldId}-expiry-days`} message={issueByField("expiryDays")} />
+                  </label>
+                </div>
+
+                {draft.basket.length > 0 && (
+                  <div className="hire-basket-list" role="list" aria-label="Per-asset overrides">
+                    {draft.basket.map((row) => {
+                      const key = row.address.toLowerCase();
+                      const isOpen = expandedAsset === key;
+                      const rowIssues = validationIssues.filter((i) => i.assetAddress?.toLowerCase() === key);
+                      return (
+                        <article key={row.address} className={`hire-basket-row ${isOpen ? "is-open" : ""}`} role="listitem">
+                          <div className="hire-basket-row-head">
+                            <button
+                              type="button"
+                              className="hire-basket-expand"
+                              aria-expanded={isOpen}
+                              onClick={() => setExpandedAsset(isOpen ? null : key)}
+                            >
+                              <TokenChip symbol={row.symbol} size="sm" />
+                              <span className="hire-row-summary">
+                                Buy budget {row.buyBudget} {draft.stableSymbol}
+                                {draft.farmhand !== "trench-digger"
+                                  ? ` · Cap ${row.buyCap} ${draft.stableSymbol}`
+                                  : ""}
+                              </span>
+                              <span className="hire-chevron" aria-hidden="true">
+                                {isOpen ? "▴" : "▾"}
+                              </span>
+                            </button>
+                          </div>
+                          {isOpen && (
+                            <div className="hire-basket-row-detail">
+                              <div className="hire-cap-grid">
+                                {draft.farmhand !== "trench-digger" && (
+                                  <label className="field">
+                                    <span>Buy cap per trade · {draft.stableSymbol}</span>
+                                    <input
+                                      {...fieldErrorProps(`${fieldId}-buy-cap-${key}`, rowIssues.find((i) => i.field === "buyCap")?.message)}
+                                      inputMode="decimal"
+                                      value={row.buyCap}
+                                      onChange={(e) => updateRow(row.address, { buyCap: e.target.value, manualOverride: true })}
+                                    />
+                                    <FieldError id={`${fieldId}-buy-cap-${key}`} message={rowIssues.find((i) => i.field === "buyCap")?.message} />
+                                  </label>
+                                )}
+                                <label className="field">
+                                  <span>Total buy budget · {draft.stableSymbol}</span>
+                                  <input
+                                    {...fieldErrorProps(`${fieldId}-buy-budget-${key}`, rowIssues.find((i) => i.field === "buyBudget")?.message)}
+                                    inputMode="decimal"
+                                    value={row.buyBudget}
+                                    onChange={(e) => updateRow(row.address, { buyBudget: e.target.value, manualOverride: true })}
+                                  />
+                                  <FieldError id={`${fieldId}-buy-budget-${key}`} message={rowIssues.find((i) => i.field === "buyBudget")?.message} />
+                                </label>
+                                {draft.farmhand !== "trench-digger" && (
+                                  <>
+                                    <label className="field">
+                                      <span>
+                                        {draft.farmhand === "weathervane"
+                                          ? `Sell cap per trade · USD in ${row.symbol}`
+                                          : `Sell cap per trade · ${row.symbol}`}
+                                      </span>
+                                      <input
+                                        {...fieldErrorProps(`${fieldId}-sell-cap-${key}`, rowIssues.find((i) => i.field === "sellCap")?.message)}
+                                        inputMode="decimal"
+                                        value={row.sellCap}
+                                        onChange={(e) => updateRow(row.address, { sellCap: e.target.value, manualOverride: true })}
+                                      />
+                                      <FieldError id={`${fieldId}-sell-cap-${key}`} message={rowIssues.find((i) => i.field === "sellCap")?.message} />
+                                    </label>
+                                    <label className="field">
+                                      <span>
+                                        {draft.farmhand === "weathervane"
+                                          ? `Total sell budget · USD in ${row.symbol}`
+                                          : `Total sell budget · ${row.symbol}`}
+                                      </span>
+                                      <input
+                                        {...fieldErrorProps(`${fieldId}-sell-budget-${key}`, rowIssues.find((i) => i.field === "sellBudget")?.message)}
+                                        inputMode="decimal"
+                                        value={row.sellBudget}
+                                        onChange={(e) => updateRow(row.address, { sellBudget: e.target.value, manualOverride: true })}
+                                      />
+                                      <FieldError id={`${fieldId}-sell-budget-${key}`} message={rowIssues.find((i) => i.field === "sellBudget")?.message} />
+                                    </label>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          </details>
+
+          {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + FFS1 SUFFIX + MULTICALL CALLDATA */}
+          <details className="permit-layer" ref={finePrintRef}>
+            <summary>Read the fine print · settings JSON, hash, and calldata</summary>
+            <div className="permit-layer-body stack">
+              <CurrentSettingsNotice
+                state={currentSettingsState}
+                retrying={retryingCurrentSettings}
+                onRetry={onRetryCurrentSettings}
+                context="fine-print"
+              />
+              {(review?.transaction || activePlan?.transaction || settingsBundle) && (
+                <section className="card">
+                  <div className="card-head">
+                    <div>
+                      <span className="eyebrow">
+                        PUBLIC ON-CHAIN SETTINGS · {settingsBundle?.schemaId ?? "FFS1"}
+                      </span>
+                      <h3>Canonical settings payload and FFS1 suffix</h3>
+                    </div>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-small"
+                        onClick={() => {
+                          const hashVal =
+                            review?.transaction?.settingsHash ??
+                            activePlan?.transaction.settingsHash ??
+                            settingsBundle?.hash ??
+                            "";
+                          void navigator.clipboard?.writeText(hashVal);
+                          setCopiedHash(true);
+                          setTimeout(() => setCopiedHash(false), 1500);
+                        }}
+                      >
+                        <Icon name={copiedHash ? "check" : "copy"} /> {copiedHash ? "Hash copied" : "Copy hash"}
+                      </button>
+                      {(review?.transaction ?? activePlan?.transaction) && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-small"
+                          onClick={() => {
+                            const txData = (review?.transaction ?? activePlan?.transaction)!.data;
+                            void navigator.clipboard?.writeText(txData);
+                            setCopiedCalldata(true);
+                            setTimeout(() => setCopiedCalldata(false), 1500);
+                          }}
+                        >
+                          <Icon name={copiedCalldata ? "check" : "copy"} />{" "}
+                          {copiedCalldata ? "Calldata copied" : "Copy calldata"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <Kv
+                    rows={[
+                      ["Rulebook", activePlan ? activePlan.settings.rulebook : settingsBundle ? settingsBundle.payload.rulebook : "-"],
+                      [
+                        "Settings hash",
+                        <span key="h" className="mono break">
+                          {review?.transaction?.settingsHash ?? activePlan?.transaction.settingsHash ?? settingsBundle?.hash}
+                        </span>,
+                      ],
+                      ...(review?.transaction?.dataSuffix ?? activePlan?.transaction.dataSuffix ?? settingsBundle?.dataSuffix
+                        ? ([
+                            [
+                              "FFS1 suffix",
+                              <span key="sfx" className="mono break">
+                                {((review?.transaction?.dataSuffix ?? activePlan?.transaction.dataSuffix ?? settingsBundle!.dataSuffix!).length - 2) / 2} bytes
+                              </span>,
+                            ],
+                          ] as [string, ReactNode][])
+                        : []),
+                      ["Combined limits", review?.limitsStatement ?? planView?.limitsStatement ?? customTotals.sentence],
+                    ]}
+                  />
+                  <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
+                    {review?.transaction
+                      ? review.transaction.canonicalJson
+                      : activePlan
+                        ? activePlan.transaction.canonicalJson
+                        : settingsBundle
+                          ? JSON.stringify(settingsBundle.payload, null, 2)
+                          : ""}
+                  </pre>
+                  {(review?.transaction ?? activePlan?.transaction) && (
+                    <details className="flow-envelope">
+                      <summary>
+                        Exact multicall and FFS1 suffix calldata ·{" "}
+                        {((review?.transaction ?? activePlan?.transaction)!.data.length - 2) / 2} bytes
+                      </summary>
+                      <pre className="ff-raw" tabIndex={0} role="region" aria-label="Exact multicall calldata with FFS1 suffix">
+                        {(review?.transaction ?? activePlan?.transaction)!.data}
+                      </pre>
+                    </details>
+                  )}
+                </section>
+              )}
+            </div>
+          </details>
+
+          {/* LAYER 3: ADVANCED — ADAPTERS, FEEDS, SPREADS, STALENESS */}
+          {advancedBody && (
+            <details className="permit-layer" ref={advancedRef}>
+              <summary>Advanced · spreads, feeds, and adapters</summary>
+              <div className="permit-layer-body">
+                <p className="small muted">
+                  Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+                </p>
+                {advancedBody}
+              </div>
+            </details>
+          )}
+
+          {/* REVIEW & SIGN PANEL */}
+          <PoliteStatus>
+            {reviewing
+              ? "Building the exact transaction preview."
+              : reviewError
+                ? `Preview failed: ${reviewError}`
+                : simulationOk
+                  ? "Simulation of the exact batch succeeded."
+                  : ""}
+          </PoliteStatus>
+
+          <section
+            className="permit-review"
+            ref={reviewPanelRef}
+            tabIndex={-1}
+            aria-label="Transaction review"
+            hidden={!reviewing && !review && !reviewError && txState.status === "idle"}
+          >
+            {reviewing && <Notice>Building the exact transaction preview…</Notice>}
+            {reviewError && (
+              <Notice kind="danger" announce={false}>
+                Preview failed: {reviewError}
+              </Notice>
+            )}
+            {review && review.errors.length > 0 && (
+              <Notice kind="danger">
+                <strong>Fix these before signing:</strong>
+                <ul>
+                  {review.errors.map((err) => (
+                    <li key={err}>{err}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            {review && review.warnings.length > 0 && (
+              <Notice kind="warning">
+                <ul>
+                  {review.warnings.map((warn) => (
+                    <li key={warn}>{warn}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            {review?.simulation && "skipped" in review.simulation && (
+              <Notice kind="info">{review.simulation.skipped}</Notice>
+            )}
+            {review?.simulation && "ok" in review.simulation && !review.simulation.ok && (
+              <Notice kind="danger" announce={false}>
+                Simulation reverted: {review.simulation.error}
+              </Notice>
+            )}
+            {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
+            {review?.preview?.warnings.map((warning) => (
+              <Notice key={warning} kind="danger">
+                {warning}
+              </Notice>
+            ))}
+
+            {review?.checks && review.checks.length > 0 && (
+              <section className="card" aria-label="Live chain checks">
+                <div className="card-head">
+                  <h3>Live chain checks</h3>
+                  <Status
+                    label={review.checks.some((c) => c.severity === "blocking") ? "Blocked" : "Checks ready"}
+                    kind={review.checks.some((c) => c.severity === "blocking") ? "danger" : "success"}
+                  />
+                </div>
+                <ul className="flow-done-list">
+                  {review.checks.map((chk, idx) => (
+                    <li key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}>
+                      <Status
+                        label={chk.severity === "ok" ? "Pass" : chk.severity === "warning" ? "Warning" : "Blocked"}
+                        kind={chk.severity === "ok" ? "success" : chk.severity === "warning" ? "warning" : "danger"}
+                      />{" "}
+                      <span>{chk.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {review?.preview && (
+              <>
+                <WalletPreview
+                  variant="card"
+                  whatThisDoes={walletPreviewSummary}
+                  targetAddress={state.address}
+                  targetLabel="your vault"
+                  fundsMovedSummary="Funds leaving your vault right now: none"
+                  estimatedFeeLabel={review.estimatedFee}
+                  chainName={config.name}
+                />
+
+                <Receipt
+                  eyebrow={`Owner transaction · ${config.name}`}
+                  title={isReplacingHosted ? replaceHeadline ?? "Replace plan" : "Trading permissions and strategy settings"}
+                  rows={[
+                    ["Signer", account ? <AddressText key="s" address={account} full /> : "Not connected"],
+                    ["Vault", <AddressText key="v" config={config} address={state.address} full />],
+                    ["Plan", farmhandLabel],
+                    [
+                      "Permissions",
+                      planView
+                        ? `${planView.assetCount} ${planView.assetCount === 1 ? "asset" : "assets"} · ${planView.permitCount} ${planView.permitCount === 1 ? "permission" : "permissions"}`
+                        : `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${customTotals.permitCount} permissions`,
+                    ],
+                    ...(planView && planView.revokedCount > 0
+                      ? ([["Replaced permissions", `${planView.revokedCount} revoked in this transaction`]] as [string, ReactNode][])
+                      : []),
+                    ...(review.transaction ?? settingsBundle
+                      ? ([
+                          [
+                            "Settings hash",
+                            <span key="sh" className="mono break">
+                              {review.transaction?.settingsHash ?? settingsBundle!.hash}
+                            </span>,
+                          ],
+                        ] as [string, ReactNode][])
+                      : []),
+                    ...(review.estimatedFee
+                      ? ([["Estimated network fee", `about ${review.estimatedFee}`]] as [string, ReactNode][])
+                      : []),
+                    ["Funds leaving your vault right now", "None"],
+                    ["Owner functions granted", "None"],
+                  ]}
+                  footer="Every number matches the exact simulated transaction and signed settings."
+                />
+
+                <details className="permit-layer">
+                  <summary>Exact decoded calls · {review.preview.calls.length} calls</summary>
+                  <div className="permit-layer-body">
+                    <PreviewView preview={review.preview} showWarnings={false} />
+                  </div>
+                </details>
+
+                <div className="permit-sign">
+                  <label className="flow-check">
+                    <input
+                      type="checkbox"
+                      checked={acknowledged}
+                      onChange={(e) => onAcknowledgedChange(e.target.checked)}
+                    />
+                    <span>I reviewed my exact limits and want to sign this transaction.</span>
+                  </label>
+                  <div className="hire-sign-row">
+                    <div className="hire-cta-group">
+                      <button type="button" className="game-btn game-btn-gold" onClick={onSign} disabled={!canSign}>
+                        <Icon name="permit" /> {signButtonLabel}
+                      </button>
+                      {signDisabledReason && <small className="barn-disabled-reason">{signDisabledReason}</small>}
+                    </div>
+                    {cancelledInWallet && (
+                      <p className="hire-cancel-line" role="status">
+                        You cancelled in MetaMask. Nothing was sent.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {!cancelledInWallet && <TxStatus config={config} state={txState} seal="granted" />}
+          </section>
+        </>
+      )}
     </div>
   );
 }
