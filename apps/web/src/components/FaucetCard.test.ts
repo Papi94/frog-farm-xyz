@@ -214,8 +214,11 @@ describe("FaucetCard formatting and explorer helpers", () => {
     expect(cooldownRefetchIntervalMs(BigInt(nowSec + 15), nowMs)).toBe(16_000);
     // 20 h remaining -> capped at 60 s
     expect(cooldownRefetchIntervalMs(BigInt(nowSec + 72_000), nowMs)).toBe(60_000);
-    // Already past nextClaimAt -> refetch promptly in 1 s
+    // Just past nextClaimAt (within 5 s clock-skew grace) -> refetch promptly in 1 s
     expect(cooldownRefetchIntervalMs(BigInt(nowSec - 5), nowMs)).toBe(1_000);
+    // Well past nextClaimAt while server still reports cooldown -> back off smoothly up to 60 s
+    expect(cooldownRefetchIntervalMs(BigInt(nowSec - 30), nowMs)).toBe(30_000);
+    expect(cooldownRefetchIntervalMs(BigInt(nowSec - 180), nowMs)).toBe(60_000);
   });
 });
 
@@ -1098,6 +1101,31 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
         recipientAddress: ACCOUNT,
         statusData: readyStatus,
         statusUpdatedAtMs: t0 + 5_000,
+      }),
+    ).toBeUndefined();
+
+    // drip-unknown does NOT clear if status omits lastDrip; clears only once a present lastDrip is reconciled
+    const unknownPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-unknown",
+      message: "Your test funds may have arrived. Check the links below.",
+      drip: { id: "drip_unk_guard", status: "unknown", transfers: [] },
+    };
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: unknownPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: sampleDripStatus({ lastDrip: undefined }),
+        statusUpdatedAtMs: t0 + 5_000,
+      }),
+    ).toBe(unknownPost);
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: unknownPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: sampleDripStatus({ lastDrip: { id: "drip_unk_guard", status: "confirmed", transfers: [] } }),
+        statusUpdatedAtMs: t0 + 86_401_000,
       }),
     ).toBeUndefined();
 

@@ -73,16 +73,23 @@ export function sanitizeTokenSymbol(raw: string): string | undefined {
   return trimmed;
 }
 
+const COOLDOWN_PAST_GRACE_MS = 5_000;
+
 /**
  * Computes the next query refetch interval while on cooldown: wakes promptly right after `nextAtSeconds`,
- * bounded to at most 60 s so open tabs unlock on cooldown expiry without 32-bit timer overflow.
+ * bounded to at most 60 s so open tabs unlock on cooldown expiry without 32-bit timer overflow, and backs off
+ * up to 60 s if the server still reports cooldown well past `nextAtSeconds` instead of polling at 1 s forever.
  */
 export function cooldownRefetchIntervalMs(nextAtSeconds: bigint | undefined, nowMs = Date.now()): number | false {
   if (nextAtSeconds === undefined || nextAtSeconds <= 0n) return false;
   const targetMs = Number(nextAtSeconds) * 1000;
   if (!Number.isFinite(targetMs)) return false;
   const remainingMs = targetMs - nowMs;
-  if (remainingMs <= 0) return MIN_COOLDOWN_POLL_MS;
+  if (remainingMs <= 0) {
+    const pastMs = -remainingMs;
+    if (pastMs <= COOLDOWN_PAST_GRACE_MS) return MIN_COOLDOWN_POLL_MS;
+    return Math.min(pastMs, MAX_COOLDOWN_POLL_MS);
+  }
   return Math.min(Math.max(remainingMs + 1_000, MIN_COOLDOWN_POLL_MS), MAX_COOLDOWN_POLL_MS);
 }
 
@@ -216,7 +223,9 @@ export function resolveActiveSessionPost(opts: {
       post.error === "drip-unknown" &&
       statusData.enabled &&
       statusData.eligible === true &&
-      statusData.lastDrip?.status !== "unknown"
+      Boolean(statusData.lastDrip) &&
+      statusData.lastDrip?.status !== "unknown" &&
+      statusData.lastDrip?.status !== "pending"
     ) {
       return undefined;
     }
