@@ -20,7 +20,10 @@ import {
 import { ProofPill } from "@/components/plan/ProofPill";
 import { EmptyState, Notice, Status, type StatusKind } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
+import { WithheldDetailsNotice } from "@/components/WithheldDetailsNotice";
 import type { ChainConfig } from "@/config/chains";
+import { detailsAccess, isWithheld } from "@/lib/auth/gated";
+import type { WalletSessionState } from "@/lib/auth/session";
 import { shortAddress } from "@/lib/format";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
@@ -71,6 +74,10 @@ export interface VaultActivityFeedProps {
   maxItems?: number;
   onOpenFullActivity?: () => void;
   fullActivityHref?: string;
+  /** Wallet sign-in session state for rendering withheld private details placeholders. */
+  walletSession?: WalletSessionState;
+  /** Opens the Wallet Sign-In prompt when withheld details require owner sign-in. */
+  onSignIn?: () => void;
 }
 
 function buildTokenLookup(
@@ -198,6 +205,8 @@ function ActivityRow({
   expectedSettingsHash,
   signerLabel,
   priorPlan,
+  walletSession,
+  onSignIn,
 }: {
   item: GroupedActivityItem;
   config: ChainConfig;
@@ -206,12 +215,23 @@ function ActivityRow({
   expectedSettingsHash?: string | null;
   signerLabel: string;
   priorPlan?: PriorPlanContext;
+  walletSession?: WalletSessionState;
+  onSignIn?: () => void;
 }) {
   switch (item.kind) {
     case "checks": {
       const checked = verifiedReports?.get(reportRecordKey(item.latest));
       const verifiedPayload =
         checked && isVerifiedReasonedV2(checked.result) ? checked.result.payload.value : null;
+      const checkWithheld =
+        !verifiedPayload &&
+        (isWithheld(item.latest) ||
+          (checked?.result.status === "failed" && checked.result.failureCode === "withheld"));
+      const checkAccess = checkWithheld
+        ? walletSession
+          ? detailsAccess(true, walletSession)
+          : "sign-in"
+        : "visible";
       const verifiedReason =
         verifiedPayload && verifiedPayload.reasons.length > 0
           ? renderCatalogReason(verifiedPayload.reasons[0], verifiedPayload.strategy.name)
@@ -242,6 +262,7 @@ function ActivityRow({
             <span className="small muted mono">{rangeText}</span>
           </div>
           <p className="vault-feed-headline">{verifiedReason ?? fallbackHeadline}</p>
+          {checkWithheld && <WithheldDetailsNotice access={checkAccess} onSignIn={onSignIn} compact />}
           {verifiedNotes.map((note, idx) => (
             <p key={`check-note-${idx}`} className="small muted">
               {note}
@@ -291,6 +312,15 @@ function ActivityRow({
         ? verifiedPayload.reasons.slice(1).map((reason) => renderCatalogReason(reason, verifiedPayload.strategy.name))
         : [];
       const fallbackProof = checkedRecords[0]?.result ?? null;
+      const tradeWithheld =
+        !verifiedPayload &&
+        (item.reports.some((record) => isWithheld(record)) ||
+          (fallbackProof?.status === "failed" && fallbackProof.failureCode === "withheld"));
+      const tradeAccess = tradeWithheld
+        ? walletSession
+          ? detailsAccess(true, walletSession)
+          : "sign-in"
+        : "visible";
       const isPriorUnverifiedTrade = Boolean(priorPlan?.isPriorPlan && !verifiedDecision);
 
       return (
@@ -304,6 +334,7 @@ function ActivityRow({
           </div>
           <p className="vault-feed-headline">{headline}</p>
           {decisionLine && <p className="small muted">{decisionLine}</p>}
+          {tradeWithheld && <WithheldDetailsNotice access={tradeAccess} onSignIn={onSignIn} compact />}
           {decisionNotes.map((note, idx) => (
             <p key={`decision-note-${idx}`} className="small muted">
               {note}
@@ -541,6 +572,8 @@ export function VaultActivityFeed({
   maxItems,
   onOpenFullActivity,
   fullActivityHref,
+  walletSession,
+  onSignIn,
 }: VaultActivityFeedProps) {
   const lookup = useMemo(() => buildTokenLookup(config, tokens), [config, tokens]);
   const priorPlanLookup = useMemo(
@@ -652,6 +685,8 @@ export function VaultActivityFeed({
                   expectedSettingsHash={expectedSettingsHash}
                   signerLabel={signerLabel}
                   priorPlan={priorPlanLookup.get(item.id)}
+                  walletSession={walletSession}
+                  onSignIn={onSignIn}
                 />
               ))}
             </ol>

@@ -3,6 +3,7 @@
 import "@/styles/plan.css";
 import Link from "next/link";
 import type { ChainConfig } from "@/config/chains";
+import type { DetailsAccess } from "@/lib/auth/gated";
 import { formatTokenAmount } from "@/lib/format";
 import { Meter } from "../ui/Meter";
 import { PlanPath } from "../ui/PlanPath";
@@ -42,6 +43,10 @@ export interface PlanStoryProps {
   config?: ChainConfig;
   /** Optional money actions rendered as tiles beneath the plan summary. */
   actions?: readonly PlanStoryAction[];
+  /** Result of detailsAccess(withheld, session) when the latest check payload is withheld for the owner. */
+  detailsAccess?: DetailsAccess;
+  /** Opens the Wallet Sign-In prompt when detailsAccess is "sign-in" or "switch-account". */
+  onSignIn?: () => void;
   className?: string;
 }
 
@@ -275,6 +280,8 @@ export function PlanStory({
   nowSeconds,
   config,
   actions = [],
+  detailsAccess,
+  onSignIn,
   className = "",
 }: PlanStoryProps) {
   const settingsUnverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
@@ -388,6 +395,8 @@ export function PlanStory({
         config={config}
         omitLeadingReason={headline.usedPrimaryReason}
         omitStartingSentence={headline.usedStartingLine}
+        detailsAccess={detailsAccess}
+        onSignIn={onSignIn}
       />
 
       {latestReport && latestReport.watch.length > 0 && (

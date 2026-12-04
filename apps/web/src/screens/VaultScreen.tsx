@@ -59,6 +59,7 @@ import {
 import { VaultProtectionsPanel } from "@/components/vault/VaultProtectionsPanel";
 import { collectActivityReportRecords, verifyActivityReports } from "@/components/vault/verifyActivityReports";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
+import { useWalletSessionContext } from "@/components/WalletSessionContext";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
@@ -250,6 +251,7 @@ function VaultBody({
   const router = useRouter();
   const publicClient = usePublicClient({ chainId: scope.config.id });
   const watched = useWatchedVaults(scope.config.id, scope.account);
+  const { state: walletSession, openModal: openSignInModal } = useWalletSessionContext();
   const [tab, setTab] = useState<Tab>(initialTab);
   const [directLink, setDirectLink] = useState(true);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("7d");
@@ -849,6 +851,8 @@ function VaultBody({
             onOpenBalances={isUnverifiedOrigin ? undefined : openStock}
             onOpenFullActivity={() => selectTab("activity")}
             fullActivityHref={fullActivityHref}
+            walletSession={walletSession}
+            onSignIn={openSignInModal}
           />
         )}
         {tab === "balances" &&
@@ -921,6 +925,8 @@ function VaultBody({
             loadingMore={loadingMoreActivity}
             loadMoreError={loadMoreError}
             onLoadMore={() => void loadMoreActivity()}
+            walletSession={walletSession}
+            onSignIn={openSignInModal}
           />
         )}
       </div>

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { isAddress, type Address } from "viem";
 import { schemaIssues, type SchemaNode } from "@/farmhands/settings/schemaRules";
+import { credentialsFor } from "@/lib/auth/session";
 import reportRecord from "../../../../../schemas/reports/envelopes/report-record.v1.schema.json";
 import { readIndexerChainStatus } from "../reports/indexer";
 import { object, strictJson } from "../reports/json";
@@ -70,10 +71,11 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   const url = new URL(base);
   url.pathname = `${base.pathname.replace(/\/$/, "")}/v1/vaults/${vault.toLowerCase()}/${endpoint}`;
   url.search = params.toString();
-  const requestKey = `${config.id}:${url.href}`;
+  const creds = credentialsFor(base);
+  const requestKey = `${config.id}:${creds}:${url.href}`;
   const cached = previous?.status === "available" && previous.requestKey === requestKey ? previous : undefined;
   const get = (etag?: string) => fetch(url, { method: "GET", signal: deadline,
-    credentials: "omit", cache: "no-cache", redirect: "error", referrerPolicy: "no-referrer",
+    credentials: creds, cache: "no-cache", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json", ...(etag ? { "If-None-Match": etag } : {}) } });
   let response: Response;
   let sentETag = cached?.etag;

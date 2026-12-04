@@ -10,8 +10,14 @@ import { siweMessageFor } from "./siwe";
 
 const sessionKey = (chainId: number, indexerUrl?: string) => ["wallet-session", chainId, indexerUrl] as const;
 
-// Queries whose answers can change with the session: report pages, and owner-gated reads keyed under "owner-gated".
-const gatedQueryKeys = [["signed-reports"], ["owner-gated"]] as const;
+// Queries whose answers can change with the session: report pages, vault indexer views, and owner-gated reads.
+const gatedQueryKeys = [
+  ["signed-reports"],
+  ["owner-gated"],
+  ["vault-indexer"],
+  ["heartbeat-proofs"],
+  ["activity-report-proofs"],
+] as const;
 
 /**
  * "Sign in with your wallet" for one chain's indexer: the session state, signIn (nonce, EIP-4361 message, wallet

@@ -56,18 +56,23 @@ export function ProofPill({
   const [open, setOpen] = useState(defaultOpen);
 
   const isVerified = proof?.status === "verified" && proof.verified === true;
-  const isFailed = proof?.status === "failed";
+  const isWithheld = proof?.status === "failed" && proof.failureCode === "withheld";
+  const isFailed = proof?.status === "failed" && !isWithheld;
   const verifiedSettingsHash = isVerified ? (proof.settingsHash ?? reportSettingsHash) : null;
   const settingsVerifiedMatch = isVerified && settingsHashMatches(verifiedSettingsHash, expectedSettingsHash);
 
   const signatureSummary = isVerified
     ? "Verified in your browser"
-    : isFailed
-      ? `Not verified yet: ${proof.failureCode}`
-      : "Not verified yet";
+    : isWithheld
+      ? "Signed · private details withheld for vault owner"
+      : isFailed
+        ? `Not verified yet: ${proof.failureCode}`
+        : "Not verified yet";
 
   const settingsSummary = !isVerified
-    ? "Not confirmed until signature verifies"
+    ? isWithheld
+      ? "Sign in with the owner wallet to unlock details"
+      : "Not confirmed until signature verifies"
     : settingsVerifiedMatch
       ? "Matches your signed settings"
       : verifiedSettingsHash
@@ -128,8 +133,14 @@ export function ProofPill({
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
       >
-        <Icon name={isVerified ? "shield" : "clock"} />
-        <span>{isVerified ? `Signed by ${signerLabel}` : "Not verified yet"}</span>
+        <Icon name={isVerified ? "shield" : isWithheld ? "lock" : "clock"} />
+        <span>
+          {isVerified
+            ? `Signed by ${signerLabel}`
+            : isWithheld
+              ? "Signed · details private"
+              : "Not verified yet"}
+        </span>
       </button>
 
       {settingsVerifiedMatch && (

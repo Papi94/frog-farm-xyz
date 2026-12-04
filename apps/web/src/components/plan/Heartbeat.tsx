@@ -2,8 +2,10 @@
 
 import "@/styles/plan.css";
 import type { ChainConfig } from "@/config/chains";
+import type { DetailsAccess } from "@/lib/auth/gated";
 import { Icon } from "../icons";
 import { Kv, Status, type StatusKind } from "../ui";
+import { WithheldDetailsNotice } from "../WithheldDetailsNotice";
 import {
   formatCatalogField,
   formatUtcClock,
@@ -61,6 +63,10 @@ export interface HeartbeatProps {
   omitLeadingReason?: boolean;
   /** Skips repeating plan-starting when an outer container such as PlanStory already renders it. */
   omitStartingSentence?: boolean;
+  /** Result of detailsAccess(withheld, session) when the latest check payload is withheld for the owner. */
+  detailsAccess?: DetailsAccess;
+  /** Opens the Wallet Sign-In prompt when detailsAccess is "sign-in" or "switch-account". */
+  onSignIn?: () => void;
   className?: string;
 }
 
@@ -114,8 +120,12 @@ export function Heartbeat({
   hideSprite = false,
   omitLeadingReason = false,
   omitStartingSentence = false,
+  detailsAccess: accessOverride,
+  onSignIn,
   className = "",
 }: HeartbeatProps) {
+  const isWithheld = !report && proof?.status === "failed" && proof.failureCode === "withheld";
+  const resolvedAccess: DetailsAccess = isWithheld ? accessOverride ?? "sign-in" : "visible";
   const unverifiedHosted = isHostedSettingsUnverified(kind, settingsStatus);
   const effectiveFarmhand = unverifiedHosted
     ? null
@@ -197,11 +207,13 @@ export function Heartbeat({
           <span className="plan-heartbeat-meta">{livenessLine}</span>
         </div>
 
-        {(primaryReason || fallbackSentence) && (
+        {isWithheld ? (
+          <WithheldDetailsNotice access={resolvedAccess} onSignIn={onSignIn} compact />
+        ) : (primaryReason || fallbackSentence) ? (
           <div className="plan-heartbeat-sentence">
             {primaryReason ? renderReasonBlock(primaryReason, strategy) : fallbackSentence}
           </div>
-        )}
+        ) : null}
 
         {showInvalidFinePrint && settingsInvalidCode && (
           <details className="plan-watch-details">
@@ -233,11 +245,11 @@ export function Heartbeat({
           <p className="plan-heartbeat-footnote">Practice check. No on-chain trade was sent.</p>
         )}
 
-        {report && (
+        {(report || isWithheld) && (
           <ProofPill
             proof={proof}
             expectedSettingsHash={expectedSettingsHash}
-            reportSettingsHash={report.settingsHash ?? null}
+            reportSettingsHash={report?.settingsHash ?? null}
             config={config}
             signerLabel={signerLabel}
           />

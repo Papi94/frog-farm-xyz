@@ -7,12 +7,15 @@ import { art } from "@/art/manifest";
 import { AppShell } from "./AppShell";
 import { FarmProvider } from "./FarmContext";
 import { SpotArt } from "./SpotArt";
+import { WalletSessionProvider } from "./WalletSessionContext";
 
 function Shell({ children }: { children: ReactNode }) {
   return (
     <Providers>
       <FarmProvider>
-        <AppShell>{children}</AppShell>
+        <WalletSessionProvider>
+          <AppShell>{children}</AppShell>
+        </WalletSessionProvider>
       </FarmProvider>
     </Providers>
   );

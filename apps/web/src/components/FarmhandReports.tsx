@@ -2,6 +2,8 @@
 
 import { useCallback, useId, useRef, useState } from "react";
 import type { ChainConfig } from "@/config/chains";
+import { detailsAccess } from "@/lib/auth/gated";
+import type { WalletSessionState } from "@/lib/auth/session";
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
 import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
@@ -13,6 +15,7 @@ import { tokenMeta } from "@/lib/tokens";
 import { Icon } from "./icons";
 import { Kv, Modal, PoliteStatus } from "./ui";
 import { FieldLoading } from "./VaultGate";
+import { WithheldDetailsNotice } from "./WithheldDetailsNotice";
 
 const reasons: Record<VerificationCode, string> = {
   malformed: "invalid report format",
@@ -48,7 +51,12 @@ export function reportId(row: ReportRow): string {
 
 function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   const { result } = row;
-  if (result.status === "failed") return { title: "Report could not be verified", description: "" };
+  if (result.status === "failed") {
+    if (result.code === "withheld") {
+      return { title: "Signed check · private details", description: "" };
+    }
+    return { title: "Report could not be verified", description: "" };
+  }
   const { payload } = result;
   if (payload.kind === "hold") {
     const { reasonCode, summary } = payload.value;
@@ -66,21 +74,27 @@ function summary(row: ReportRow, state: VaultState, config: ChainConfig) {
   };
 }
 
-export function ReportEntry({ row, state, config, rows, onProof }: {
+export function ReportEntry({ row, state, config, rows, onProof, walletSession, onSignIn }: {
   row: ReportRow; state: VaultState; config: ChainConfig; rows: readonly ReportRow[]; onProof: () => void;
+  walletSession?: WalletSessionState; onSignIn?: () => void;
 }) {
   const { record, result } = row;
   const { title, description } = summary(row, state, config);
   const decision = decisionFor(row, rows);
-  const seal = result.status === "failed" ? `Not verified: ${reasons[result.code]}`
+  const isWithheld = result.status === "failed" && result.code === "withheld";
+  const access = isWithheld ? (walletSession ? detailsAccess(true, walletSession) : "sign-in") : "visible";
+  const seal = isWithheld
+    ? "Signed · details private"
+    : result.status === "failed" ? `Not verified: ${reasons[result.code]}`
     : result.status === "stale" ? "Stale" : "Verified by the Farmhand’s key";
   return (
     <div className="report-entry" id={result.status === "failed" ? undefined : reportId(row)}>
-      <span className={`report-mark report-mark-${result.status}`} aria-hidden="true">
-        <Icon name={result.status === "failed" ? "permit" : result.status === "stale" ? "clock" : "shield"} />
+      <span className={`report-mark report-mark-${isWithheld ? "stale" : result.status}`} aria-hidden="true">
+        <Icon name={isWithheld ? "lock" : result.status === "failed" ? "permit" : result.status === "stale" ? "clock" : "shield"} />
       </span>
       <div className="report-description">
         <strong>{title}</strong>
+        {isWithheld && <WithheldDetailsNotice access={access} onSignIn={onSignIn} compact />}
         {description && <p>{description}</p>}
         {decision && <a className="text-link report-decision-link" href={`#${reportId(decision)}`}>Decision #{decision.record!.report.sequence}</a>}
         {record && result.status !== "failed" && (
@@ -99,9 +113,10 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
   );
 }
 
-export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof }: {
+export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof, walletSession, onSignIn }: {
   query: ReturnType<typeof useReports>; rows: ReportRow[]; state: VaultState; config: ChainConfig;
   grant: bigint | undefined; onGrant?: (id: bigint) => void; changePage: (page?: PageRequest) => void; onProof: (row: ReportRow) => void;
+  walletSession?: WalletSessionState; onSignIn?: () => void;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -146,7 +161,8 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
               {sorted.length ? (
                 <ul className="report-rows" role="list">
                   {sorted.map((row, index) => <li key={`${row.record?.signature ?? "invalid"}-${index}`}><ReportEntry
-                    row={row} rows={rows} state={state} config={config} onProof={() => onProof(row)} /></li>)}
+                    row={row} rows={rows} state={state} config={config} onProof={() => onProof(row)}
+                    walletSession={walletSession} onSignIn={onSignIn} /></li>)}
                 </ul>
               ) : <p>{rows.length ? "Execution notes appear beside matching on-chain events." : "No signed reports for this grant."}</p>}
               {data && (data.offset > 0 || data.nextOffset !== null) && (

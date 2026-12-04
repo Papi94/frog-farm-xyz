@@ -15,6 +15,8 @@ import { proofSignerLabel } from "@/components/plan/catalogAdapter";
 import { EmptyState, explorerUrl, Notice, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
+import { detailsAccess } from "@/lib/auth/gated";
+import type { WalletSessionState } from "@/lib/auth/session";
 import { formatTokenAmount, shortAddress } from "@/lib/format";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type { Heartbeat, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
@@ -146,6 +148,10 @@ export interface VaultOverviewContentProps {
   fullActivityHref?: string;
   onOpenBalances?: () => void;
   walletCancelled?: boolean;
+  /** Wallet sign-in session state for rendering withheld private details placeholders. */
+  walletSession?: WalletSessionState;
+  /** Opens the Wallet Sign-In prompt when withheld details require owner sign-in. */
+  onSignIn?: () => void;
 }
 
 export interface VaultDashboardProps extends VaultOverviewContentProps {
@@ -413,6 +419,8 @@ export function VaultOverviewContent({
   fullActivityHref,
   onOpenBalances,
   walletCancelled = false,
+  walletSession,
+  onSignIn,
 }: VaultOverviewContentProps) {
   const [dismissedEndStateKey, setDismissedEndStateKey] = useState<string | null>(null);
   const [holdingNote, setHoldingNote] = useState(false);
@@ -631,6 +639,8 @@ export function VaultOverviewContent({
           maxItems={5}
           onOpenFullActivity={onOpenFullActivity}
           fullActivityHref={fullActivityHref}
+          walletSession={walletSession}
+          onSignIn={onSignIn}
         />
       </div>
     );
@@ -680,6 +690,14 @@ export function VaultOverviewContent({
             chainNote={null}
             nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summaryData.asOf.time}
             config={config}
+            detailsAccess={
+              verifiedSelection.proof?.status === "failed" && verifiedSelection.proof.failureCode === "withheld"
+                ? walletSession
+                  ? detailsAccess(true, walletSession)
+                  : "sign-in"
+                : "visible"
+            }
+            onSignIn={onSignIn}
           />
 
           {(heartbeat.status === "error" || heartbeat.proofError) && (
@@ -873,6 +891,8 @@ export function VaultOverviewContent({
         maxItems={5}
         onOpenFullActivity={onOpenFullActivity}
         fullActivityHref={fullActivityHref}
+        walletSession={walletSession}
+        onSignIn={onSignIn}
       />
     </div>
   );

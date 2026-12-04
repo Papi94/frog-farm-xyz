@@ -13,6 +13,7 @@ import "@/styles/ledger.css";
 import "@/styles/home.css";
 import "@/styles/game.css";
 import "@/styles/byo-home.css";
+import "@/styles/wallet-signin.css";
 
 export const metadata: Metadata = {
   title: "Frog Farm · Bring your own trading agent",
