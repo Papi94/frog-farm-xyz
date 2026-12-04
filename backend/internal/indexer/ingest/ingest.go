@@ -305,6 +305,9 @@ func (h *Handler) authorization(ctx context.Context, body []byte) outcome {
 	if h.st.IsStoredAuthorization(authorizationRecord(req, 0)) {
 		return accepted(CodeDuplicate)
 	}
+	if !claimed.IsRevocation() && claimed.ExpiresAt <= uint64(max(h.cfg.Now().Unix(), 0)) {
+		return rejected(report.CodeAuthorizationExpired)
+	}
 	if !h.st.HasVault(claimed.Vault) {
 		return rejected(CodeUnknownVault)
 	}
@@ -340,6 +343,11 @@ func (h *Handler) commitAuthorization(ctx context.Context, req report.Authorizat
 	onChain func(vault.Grant) outcome, opts store.CommitOptions) outcome {
 	a := va.Authorization
 	rec := authorizationRecord(req, h.cfg.Now().Unix())
+	now := uint64(max(rec.ReceivedAt, 0))
+	// The authorization itself must be live at receipt; the check under the store lock below repeats it.
+	if !a.IsRevocation() && a.ExpiresAt <= now {
+		return rejected(report.CodeAuthorizationExpired)
+	}
 	g, err := h.readGrant(ctx, a.Vault, a.GrantID)
 	if err != nil {
 		h.logger.Warn("getGrant failed during authorization ingest")
@@ -348,7 +356,6 @@ func (h *Handler) commitAuthorization(ctx context.Context, req report.Authorizat
 	if g.Operator != a.Operator {
 		return rejected(CodeOperatorMismatch)
 	}
-	now := uint64(max(rec.ReceivedAt, 0))
 	if !a.IsRevocation() && (g.Revoked || g.Expiry <= now) {
 		// authorization-response.v1 has no grant-revoked code.
 		return rejected(CodeOperatorMismatch)

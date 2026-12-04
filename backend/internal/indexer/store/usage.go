@@ -50,68 +50,74 @@ type CommitOptions struct {
 	Quota *AgentQuota
 }
 
+// usageEntry is one accepted record in the rolling window.
 type usageEntry struct {
-	at int64
-	n  int64
+	at              int64
+	n               int64
+	vault, operator common.Address
 }
 
-// byteWindow is the accepted bytes of one vault or operator, in receive order.
-type byteWindow struct {
-	entries []usageEntry
-	sum     int64
-}
-
-func (w *byteWindow) trim(now int64) {
-	i := 0
-	for i < len(w.entries) && w.entries[i].at <= now-usageWindow {
-		w.sum -= w.entries[i].n
-		i++
-	}
-	if i > 0 {
-		w.entries = append(w.entries[:0:0], w.entries[i:]...)
-	}
-}
-
+// usageIndex counts accepted agent bytes per vault and per operator over the last usageWindow seconds. Every record,
+// house or BYO, enters one time-ordered queue, and each add or read first drops the entries older than the window
+// from the queue and from both sums, deleting a sum that reaches zero (Codex review, item 7). Memory is therefore
+// bounded by one day of accepted records, whatever reads the quotas.
 type usageIndex struct {
-	vaults    map[common.Address]*byteWindow
-	operators map[common.Address]*byteWindow
+	queue     []usageEntry
+	head      int
+	latest    int64
+	vaults    map[common.Address]int64
+	operators map[common.Address]int64
 }
 
 func newUsageIndex() usageIndex {
-	return usageIndex{vaults: map[common.Address]*byteWindow{}, operators: map[common.Address]*byteWindow{}}
+	return usageIndex{vaults: map[common.Address]int64{}, operators: map[common.Address]int64{}}
 }
 
 func (u *usageIndex) add(vault, operator common.Address, at, n int64) {
 	if n <= 0 {
 		return
 	}
-	for _, w := range []*byteWindow{u.window(u.vaults, vault), u.window(u.operators, operator)} {
-		w.entries = append(w.entries, usageEntry{at: at, n: n})
-		w.sum += n
+	u.queue = append(u.queue, usageEntry{at: at, n: n, vault: vault, operator: operator})
+	u.vaults[vault] += n
+	u.operators[operator] += n
+	u.trim(at)
+}
+
+// trim drops the entries older than the window before now. Receive times come from one clock in log order, so the
+// queue is ordered; the newest time seen is used, so a clock step backwards cannot keep old entries forever.
+func (u *usageIndex) trim(now int64) {
+	u.latest = max(u.latest, now)
+	cut := u.latest - usageWindow
+	for u.head < len(u.queue) && u.queue[u.head].at <= cut {
+		e := u.queue[u.head]
+		u.queue[u.head] = usageEntry{}
+		u.head++
+		drop(u.vaults, e.vault, e.n)
+		drop(u.operators, e.operator, e.n)
+	}
+	if u.head > 0 && u.head*2 >= len(u.queue) {
+		u.queue = append(u.queue[:0:0], u.queue[u.head:]...)
+		u.head = 0
 	}
 }
 
-func (u *usageIndex) window(m map[common.Address]*byteWindow, a common.Address) *byteWindow {
-	w := m[a]
-	if w == nil {
-		w = &byteWindow{}
-		m[a] = w
+func drop(m map[common.Address]int64, a common.Address, n int64) {
+	if v := m[a] - n; v > 0 {
+		m[a] = v
+	} else {
+		delete(m, a)
 	}
-	return w
 }
 
 // used returns the vault's and the operator's accepted bytes in the day before now.
 func (u *usageIndex) used(vault, operator common.Address, now int64) (int64, int64) {
-	var v, o int64
-	if w := u.vaults[vault]; w != nil {
-		w.trim(now)
-		v = w.sum
-	}
-	if w := u.operators[operator]; w != nil {
-		w.trim(now)
-		o = w.sum
-	}
-	return v, o
+	u.trim(now)
+	return u.vaults[vault], u.operators[operator]
+}
+
+// size returns the entries and the tracked addresses, for tests.
+func (u *usageIndex) size() (entries, addresses int) {
+	return len(u.queue) - u.head, len(u.vaults) + len(u.operators)
 }
 
 // checkQuotaLocked refuses n more bytes for vault and operator at now when q is set and either count would pass it.
@@ -144,10 +150,17 @@ func (s *Store) SetStorageLimits(l StorageLimits) {
 // freeCacheFor is how long a free-space reading is reused.
 const freeCacheFor = 5 * time.Second
 
-// checkHighWaterLocked refuses an agent record of n bytes above the high-water mark.
-func (s *Store) checkHighWaterLocked(n int64) error {
+// RevocationAllowance is how far past the high-water mark a reporter revocation may still be written: a revocation is
+// the operator's way to stop a compromised reporter, so it must not be refused when ordinary agent records are. The
+// allowance bounds the extra disk a flood of revocations (each needing an operator signature and a higher nonce) can
+// use: about 25,000 revocations.
+const RevocationAllowance = 16 << 20
+
+// checkHighWaterLocked refuses an agent record of n bytes above the high-water mark. allowance raises MaxLogBytes and
+// lowers MinFreeBytes for that record (RevocationAllowance for revocations, else 0).
+func (s *Store) checkHighWaterLocked(n, allowance int64) error {
 	l := s.limits
-	if l.MaxLogBytes > 0 && s.size+n > l.MaxLogBytes {
+	if l.MaxLogBytes > 0 && s.size+n > l.MaxLogBytes+allowance {
 		s.warnHighWaterLocked()
 		return ErrStorageFull
 	}
@@ -163,7 +176,7 @@ func (s *Store) checkHighWaterLocked(n int64) error {
 		} else if s.free >= 0 {
 			s.free -= n
 		}
-		if s.free >= 0 && s.free-n < l.MinFreeBytes {
+		if s.free >= 0 && s.free-n < max(l.MinFreeBytes-allowance, 0) {
 			s.warnHighWaterLocked()
 			return ErrStorageFull
 		}

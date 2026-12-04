@@ -434,8 +434,8 @@ func (s *Store) CommitAuthorization(rec AuthorizationRecord, check Authorization
 	return s.CommitAuthorizationWith(rec, CommitOptions{}, check)
 }
 
-// CommitAuthorizationWith is CommitAuthorization with opts. A revocation is exempt from opts.Quota; every
-// authorization is subject to the storage high-water mark (ErrStorageFull).
+// CommitAuthorizationWith is CommitAuthorization with opts. A revocation is exempt from opts.Quota and may pass the
+// storage high-water mark by RevocationAllowance; any other authorization above it returns ErrStorageFull.
 func (s *Store) CommitAuthorizationWith(rec AuthorizationRecord, opts CommitOptions, check AuthorizationCheck) error {
 	a, err := parseAuthorization(rec)
 	if err != nil {
@@ -458,12 +458,15 @@ func (s *Store) CommitAuthorizationWith(rec AuthorizationRecord, opts CommitOpti
 		return err
 	}
 	n := int64(len(line))
-	if !a.Parsed.IsRevocation() {
-		if err := s.checkQuotaLocked(opts.Quota, a.Parsed.Vault, a.Parsed.Operator, rec.ReceivedAt, n); err != nil {
-			return err
-		}
+	var allowance int64
+	if a.Parsed.IsRevocation() {
+		// A revocation is exempt from the quota and may pass the high-water mark by RevocationAllowance: an operator
+		// can always stop a reporter.
+		allowance = RevocationAllowance
+	} else if err := s.checkQuotaLocked(opts.Quota, a.Parsed.Vault, a.Parsed.Operator, rec.ReceivedAt, n); err != nil {
+		return err
 	}
-	if err := s.checkHighWaterLocked(n); err != nil {
+	if err := s.checkHighWaterLocked(n, allowance); err != nil {
 		return err
 	}
 	if err := s.appendLineLocked(line); err != nil {
@@ -581,7 +584,7 @@ func (s *Store) CommitReportWith(rec ReportRecord, opts CommitOptions, check Rep
 	if err := s.checkQuotaLocked(opts.Quota, r.Parsed.Vault, r.Parsed.Operator, rec.ReceivedAt, n); err != nil {
 		return err
 	}
-	if err := s.checkHighWaterLocked(n); err != nil {
+	if err := s.checkHighWaterLocked(n, 0); err != nil {
 		return err
 	}
 	if err := s.appendLineLocked(line); err != nil {

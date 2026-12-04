@@ -53,46 +53,56 @@ func (e *byoEnv) reportAt(reporterIndex int, seq, issuedAt uint64, payload []byt
 
 func (e *byoEnv) hold() []byte { return example(e.t, "hold.v2/valid/byo-external-custom-code.json") }
 
-// TestBYOUnauthenticatedFloodCannotStarveVerified (Codex I1, Gemini I-2): junk, strangers, and unknown vaults drain
-// the route buckets, yet take no global token and no signature or RPC work, and a real agent still gets through.
-func TestBYOUnauthenticatedFloodCannotStarveVerified(t *testing.T) {
+// TestBYODrainedRouteRefusesBeforeWork (Codex I1, Gemini I-2, review item 4): verified requests are never charged to
+// their route, so a real agent can send far more than the route burst; junk is charged, and once it drains a route
+// every request on that route is refused with 429 before it is even decoded, while other routes and the global
+// bucket are untouched.
+func TestBYODrainedRouteRefusesBeforeWork(t *testing.T) {
 	cfg := defaultBYOConfig()
-	cfg.RoutePerMinute, cfg.RouteBurst = 1, 1
-	cfg.GlobalPerMinute, cfg.GlobalBurst = 60, 2
+	cfg.RoutePerMinute, cfg.RouteBurst = 1, 3
+	cfg.GlobalPerMinute, cfg.GlobalBurst = 60, 100
 	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
 	e := newBYOEnv(t, cfg)
-	stranger := devAddress(t, byoStranger)
+	for n := uint64(1); n <= 10; n++ {
+		e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(n), ingest.CodeAccepted, 200)
+	}
+	calls := e.rpcCalls()
 	unknown := common.HexToAddress("0x00000000000000000000000000000000000dead1")
-	for range 100 {
+	for range 3 {
 		e.expect(ingest.PathBYOReports, []byte(`{}`), report.CodeMalformed, 400)
-		e.expect(ingest.PathBYOAuthorizations, []byte(`{"x":1}`), report.CodeMalformed, 400)
 	}
 	for range 20 {
-		e.expect(ingest.PathBYOAuthorizations, e.authorization(byoStranger, indexertest.VectorVault, 1, stranger, nobody, 1),
-			ingest.CodeOperatorMismatch, 403)
-		e.expect(ingest.PathBYOAuthorizations, e.authorization(byoStranger, unknown, 1, stranger, nobody, 1),
-			ingest.CodeUnknownVault, 404)
+		e.expect(ingest.PathBYOReports, []byte(`{}`), ingest.CodeRateLimited, 429)
+		e.expect(ingest.PathBYOReports, e.report(byoStranger, unknown, 1, devAddress(t, byoOwner), 1, report.KindHold, e.hold()), ingest.CodeRateLimited, 429)
 	}
-	if got := e.rpcCalls(); got != 0 {
+	// While the route is drained, a real report waits too.
+	e.expect(ingest.PathBYOReports, e.ownReport(1, report.KindHold, e.hold()), ingest.CodeRateLimited, 429)
+	counts := map[ingest.MetricKey]uint64{}
+	for _, c := range e.h.Metrics().Snapshot() {
+		counts[c.MetricKey] = c.Count
+	}
+	if got := counts[ingest.MetricKey{Route: "byo.report", Status: "rejected", Code: report.CodeMalformed}]; got != 3 {
+		t.Fatalf("%d junk reports decoded, want 3: the drained route must refuse before decoding", got)
+	}
+	if got := e.rpcCalls() - calls; got != 0 {
 		t.Fatalf("the flood cost %d RPC calls", got)
 	}
-	// Both route buckets are empty; the operator and its reporter use their reserved buckets, and the two global
-	// tokens are still there.
-	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
-	e.expect(ingest.PathBYOReports, e.ownReport(1, report.KindHold, e.hold()), ingest.CodeAccepted, 200)
-	if got := e.rpcCalls(); got != 2 {
-		t.Fatalf("%d RPC calls, want 2", got)
+	// Other routes are untouched.
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(11), ingest.CodeAccepted, 200)
+	// The route refills; verified reports do not drain it again.
+	e.advance(5 * time.Minute)
+	for seq := uint64(1); seq <= 5; seq++ {
+		e.expect(ingest.PathBYOReports, e.ownReport(seq, report.KindHold, e.hold()), ingest.CodeAccepted, 200)
+		e.advance(time.Second)
 	}
 }
 
-// TestBYOForgedSignaturesDrainOnlyTheClaimedSigner: with the route bucket empty, a forger copying a real operator's
-// public fields spends that operator's reserved bucket on signature checks and is then refused; other signers keep
-// theirs.
-func TestBYOForgedSignaturesDrainOnlyTheClaimedSigner(t *testing.T) {
+// TestBYOForgedSignaturesAreChargedToTheRoute: a forger copying a real operator's public fields passes the store
+// checks but fails signature verification, so each attempt is charged to the route and the forgery stops at the
+// route burst, before more signature work.
+func TestBYOForgedSignaturesAreChargedToTheRoute(t *testing.T) {
 	cfg := defaultBYOConfig()
-	cfg.RoutePerMinute, cfg.RouteBurst = 1, 1
-	cfg.SignerPerMinute, cfg.SignerBurst = 1, 3
-	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
+	cfg.RoutePerMinute, cfg.RouteBurst = 1, 3
 	e := newBYOEnv(t, cfg)
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
 	stranger, operator := devAddress(t, byoStranger), devAddress(t, byoOperator)
@@ -100,11 +110,8 @@ func TestBYOForgedSignaturesDrainOnlyTheClaimedSigner(t *testing.T) {
 	for range 3 {
 		e.expect(ingest.PathBYOAuthorizations, forged, report.CodeSignerMismatch, 403)
 	}
-	r := e.post(ingest.PathBYOAuthorizations, forged)
-	if r.Code != ingest.CodeRateLimited || r.http != 429 {
-		t.Fatalf("forgery past the reserve: %+v", r)
-	}
-	// The reporter's reserve is its own.
+	e.expect(ingest.PathBYOAuthorizations, forged, ingest.CodeRateLimited, 429)
+	// The report route is separate.
 	e.expect(ingest.PathBYOReports, e.ownReport(1, report.KindHold, e.hold()), ingest.CodeAccepted, 200)
 }
 

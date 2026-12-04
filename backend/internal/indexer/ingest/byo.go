@@ -32,8 +32,7 @@ var byoPaths = []string{PathBYOAuthorizations, PathBYOReports, PathBYOProposals}
 type BYOConfig struct {
 	ChainID uint64
 	// SignerPerMinute and SignerBurst rate-limit each verified signer: the operator for authorizations, the reporter
-	// for reports, the proposer for proposals. MaxSigners bounds how many signers the limiter tracks at once. The same
-	// limits apply to a claimed signer's reserved bucket when its route bucket is empty.
+	// for reports, the proposer for proposals. MaxSigners bounds how many signers the limiter tracks at once.
 	SignerPerMinute int
 	SignerBurst     int
 	MaxSigners      int
@@ -43,7 +42,9 @@ type BYOConfig struct {
 	GlobalPerMinute int
 	GlobalBurst     int
 	// RoutePerMinute and RouteBurst bound the unauthenticated work of the report and authorization routes, each its
-	// own bucket, taken before decoding. Zero means the defaults. Proposals use ProposalPerMinute and ProposalBurst.
+	// own bucket. A request is refused with rate-limited before any work while its route bucket is empty, and only a
+	// request that never passes signature verification is charged to it, so junk drains it and verified agents do
+	// not. Zero means the defaults. Proposals use ProposalPerMinute and ProposalBurst.
 	RoutePerMinute int
 	RouteBurst     int
 	// SourceHeader names the trusted edge header holding the client address ("CF-Connecting-IP" behind a Cloudflare
@@ -110,15 +111,16 @@ func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst in
 // the cheapest check that can refuse it, no stranger costs signature work beyond a bounded budget, and none costs an
 // RPC call (Codex I1, Gemini I-2, I-5):
 //
-//  1. the source bucket (when a trusted edge header is configured), then the body size (payload-too-large) and type;
-//  2. the route's bucket. When it is empty the request is not refused yet: it may still use its claimed signer's
-//     reserved bucket at step 5, so garbage that drains a route cannot lock out the agents that route serves;
+//  1. the source bucket (when a trusted edge header is configured);
+//  2. the route's bucket: while it is empty the request is refused with rate-limited before any further work. Only
+//     requests that end without a verified signature are charged to it (serve), so the agents a route serves do not
+//     drain it, and junk that does is refused before it costs a decode; then the body size (payload-too-large) and
+//     type;
 //  3. strict decoding, the chain ID, and the message fields, with no signature work;
 //  4. an exact copy of a stored record is a duplicate (Codex I5), before any freshness or standing gate; then the
 //     follower store with zero RPC, from the claimed fields: house operators, the clock, the vault, a live grant
 //     naming the operator, and a report's reporter as the grant's current one;
-//  5. with an empty route bucket, the claimed signer's reserved bucket; then signature recovery, bounded by the
-//     verify gate;
+//  5. signature recovery, bounded by the verify gate;
 //  6. the global bucket and the per-signer bucket, keyed by the recovered signer;
 //  7. the deep payload schema (reports: an external v2 payload);
 //  8. the on-chain getGrant, bounded by the RPC gate; then, under the store lock, the authorization, epoch, expiry,
@@ -135,24 +137,23 @@ type BYO struct {
 	// routes are the route buckets; proposalBucket is the proposal route's.
 	routes         map[string]*limiter
 	proposalBucket *limiter
-	// reserve is the claimed-signer bucket used when a route bucket is empty.
-	reserve *limiter
-	sources *limiter
-	keyer   *sourceKeyer
-	house   map[common.Address]bool
-	signers *limiter
-	global  *limiter
-	metrics *Metrics
-	logger  *slog.Logger
-	mux     *http.ServeMux
+	sources        *limiter
+	keyer          *sourceKeyer
+	house          map[common.Address]bool
+	signers        *limiter
+	global         *limiter
+	metrics        *Metrics
+	logger         *slog.Logger
+	mux            *http.ServeMux
 	// beforeProposalCommit, nil outside tests, runs between the proposal's checks and its commit, to prove the
 	// standing check under the store lock sees state changed in that window.
 	beforeProposalCommit func()
 }
 
-// admission is what the entry buckets decided: overflow means the route bucket was empty.
+// admission tracks one request through its route: verified is set once its signature verifies, which exempts it
+// from the route bucket's charge.
 type admission struct {
-	overflow bool
+	verified bool
 }
 
 // NewBYO returns the BYO ingest handler.
@@ -218,7 +219,6 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 			"report":        newLimiter(cfg.RoutePerMinute, cfg.RouteBurst, 1, cfg.Now),
 		},
 		proposalBucket: newLimiter(cfg.ProposalPerMinute, cfg.ProposalBurst, 1, cfg.Now),
-		reserve:        newLimiter(cfg.SignerPerMinute, cfg.SignerBurst, cfg.MaxSigners, cfg.Now),
 		sources:        newLimiter(cfg.SourcePerMinute, cfg.SourceBurst, cfg.MaxSources, cfg.Now),
 		keyer:          newSourceKeyer(cfg.SourceHeader),
 		house:          make(map[common.Address]bool, len(cfg.HouseOperators)),
@@ -264,8 +264,9 @@ func (b *BYO) ServeHTTP(w http.ResponseWriter, r *http.Request) { b.mux.ServeHTT
 func (b *BYO) Metrics() *Metrics { return b.metrics }
 
 func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string,
-	fn func(context.Context, []byte, admission) outcome) {
-	adm, o := b.preflight(r, kind)
+	fn func(context.Context, []byte, *admission) outcome) {
+	adm := &admission{}
+	o, charged := b.preflight(r, kind)
 	if o.code == "" {
 		body, err := report.ReadBody(r.Body)
 		if err != nil {
@@ -273,6 +274,9 @@ func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string,
 		} else {
 			o = fn(r.Context(), body, adm)
 		}
+	}
+	if charged && !adm.verified {
+		b.routes[kind].charge("all")
 	}
 	b.metrics.record("byo."+kind, o)
 	level := slog.LevelDebug
@@ -283,41 +287,33 @@ func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string,
 	writeOutcome(w, o)
 }
 
-// preflight is steps 1 and 2. A declared oversized body is refused before it takes a token; a chunked one is refused
-// by report.ReadBody without being buffered.
-func (b *BYO) preflight(r *http.Request, kind string) (admission, outcome) {
+// preflight is steps 1 and 2. charged reports whether the request passed the route bucket, so serve charges it unless
+// its signature verifies. A declared oversized body is refused (and charged) without being read; a chunked one is
+// refused by report.ReadBody without being buffered.
+func (b *BYO) preflight(r *http.Request, kind string) (o outcome, charged bool) {
 	if src := b.keyer.source(r); src != "" {
 		if ok, wait := b.sources.allow(src); !ok {
-			return admission{}, retry(CodeRateLimited, retryAfterSeconds(wait))
+			return retry(CodeRateLimited, retryAfterSeconds(wait)), false
 		}
 	}
+	if ok, wait := b.routes[kind].ready("all"); !ok {
+		return retry(CodeRateLimited, retryAfterSeconds(wait)), false
+	}
 	if r.ContentLength > report.MaxRequestBytes {
-		return admission{}, rejected(report.CodePayloadTooLarge)
+		return rejected(report.CodePayloadTooLarge), true
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
-			return admission{}, rejected(report.CodeMalformed)
+			return rejected(report.CodeMalformed), true
 		}
-	}
-	ok, _ := b.routes[kind].allow("all")
-	return admission{overflow: !ok}, outcome{}
-}
-
-// reserved is step 5's first half: with an empty route bucket, the request uses its claimed signer's reserved
-// bucket. The claimed signer passed the follower gate, so the table holds only real grants' operators and reporters;
-// a forger copying one's public fields can drain only that one signer's reserve.
-func (b *BYO) reserved(adm admission, claimed common.Address) (outcome, bool) {
-	if !adm.overflow {
-		return outcome{}, true
-	}
-	if ok, wait := b.reserve.allow(claimed.Hex()); !ok {
-		return retry(CodeRateLimited, retryAfterSeconds(wait)), false
 	}
 	return outcome{}, true
 }
 
-// allowVerified is step 6: the global bucket, then the signer's.
-func (b *BYO) allowVerified(addr common.Address) (outcome, bool) {
+// allowVerified is step 6: the request's signature verified, so it is no longer charged to its route; then the global
+// bucket and the signer's.
+func (b *BYO) allowVerified(adm *admission, addr common.Address) (outcome, bool) {
+	adm.verified = true
 	if ok, wait := b.global.allow("all"); !ok {
 		return retry(CodeRateLimited, retryAfterSeconds(wait)), false
 	}
@@ -351,7 +347,7 @@ func (b *BYO) commitOptions() store.CommitOptions {
 	return store.CommitOptions{Quota: &q}
 }
 
-func (b *BYO) authorization(ctx context.Context, body []byte, adm admission) outcome {
+func (b *BYO) authorization(ctx context.Context, body []byte, adm *admission) outcome {
 	req, err := report.DecodeAuthorizationRequest(body)
 	if err != nil {
 		return fromError(err)
@@ -383,14 +379,11 @@ func (b *BYO) authorization(ctx context.Context, body []byte, adm admission) out
 	if g.Revoked || (g.Expiry <= now && !claimed.IsRevocation()) {
 		return rejected(CodeOperatorMismatch)
 	}
-	if o, ok := b.reserved(adm, claimed.Operator); !ok {
-		return o
-	}
 	var va report.VerifiedAuthorization
 	if o, ok := b.core.verifySig(ctx, func() (err error) { va, err = req.Verify(); return err }); !ok {
 		return o
 	}
-	if o, ok := b.allowVerified(va.Authorization.Operator); !ok {
+	if o, ok := b.allowVerified(adm, va.Authorization.Operator); !ok {
 		return o
 	}
 	return b.core.commitAuthorization(ctx, req, va, func(onChain vault.Grant) outcome {
@@ -401,7 +394,7 @@ func (b *BYO) authorization(ctx context.Context, body []byte, adm admission) out
 	}, b.commitOptions())
 }
 
-func (b *BYO) report(ctx context.Context, body []byte, adm admission) outcome {
+func (b *BYO) report(ctx context.Context, body []byte, adm *admission) outcome {
 	req, err := report.DecodeReportRequest(body)
 	if err != nil {
 		return fromError(err)
@@ -432,15 +425,12 @@ func (b *BYO) report(ctx context.Context, body []byte, adm admission) outcome {
 	if !currentReporter(g, claimed.Reporter) {
 		return rejected(report.CodeReporterNotAuthorized)
 	}
-	if o, ok := b.reserved(adm, claimed.Reporter); !ok {
-		return o
-	}
 	var vr report.VerifiedReport
 	if o, ok := b.core.verifySig(ctx, func() (err error) { vr, err = req.Verify(); return err }); !ok {
 		return o
 	}
 	r := vr.Report
-	if o, ok := b.allowVerified(r.Reporter); !ok {
+	if o, ok := b.allowVerified(adm, r.Reporter); !ok {
 		return o
 	}
 	if err := b.core.payloads.Validate(r.Kind, vr.Payload); err != nil {

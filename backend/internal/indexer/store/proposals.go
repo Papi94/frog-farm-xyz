@@ -393,7 +393,7 @@ func (s *Store) CommitProposalChecked(rec ProposalRecord, lim ProposalLimits, ch
 	if err != nil {
 		return err
 	}
-	if err := s.checkHighWaterLocked(int64(len(line))); err != nil {
+	if err := s.checkHighWaterLocked(int64(len(line)), 0); err != nil {
 		return err
 	}
 	if err := s.appendLineLocked(line); err != nil {

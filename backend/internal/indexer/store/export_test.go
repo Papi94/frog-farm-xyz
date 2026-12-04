@@ -20,3 +20,10 @@ func EncodeReportLine(rec ReportRecord) ([]byte, error) {
 	line = append(line, body...)
 	return append(line, '\n'), nil
 }
+
+// UsageSize returns the usage index's live entries and tracked addresses. For tests.
+func UsageSize(s *Store) (entries, addresses int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.usage.size()
+}

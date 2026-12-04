@@ -58,7 +58,8 @@ func (cfg *BYOConfig) proposalDefaults() {
 
 // proposal serves POST /v1/byo/proposals with the BYO check order (byo.go), refusing a stranger before its first
 // lookup in anything but the follower store, and never calling the chain. Before it runs, the source bucket, the
-// body size and type, and the proposal route bucket are checked (preflight). Then:
+// proposal route bucket (empty: rate-limited before any work), and the body size and type are checked (preflight).
+// Then:
 //
 //  1. strict decoding (byo.DecodeProposalRequest) and the chain ID; the claimed fields with no signature work
 //     (byo.ProposalRequest.Claims: formats, kind, zero playbookHash, nonce >= 1, issuedAt < expiresAt <= issuedAt +
@@ -69,14 +70,14 @@ func (cfg *BYOConfig) proposalDefaults() {
 //     and holds an indexed grant on it that is unrevoked and unexpired, or else its newest grant is unrevoked and
 //     expired at most ProposalGrantGrace ago; a reporter proposer's embedded authorization is exactly the grant's
 //     stored current one (same nonce, expiry, and signature) and unexpired now (Codex I3, Gemini I-3);
-//  5. with an empty route bucket, the proposer's reserved bucket; then the signatures, under the verify gate
+//  5. the signatures, under the verify gate
 //     (byo.ProposalRequest.VerifySignatures: payloadHash, the proposer's signature, the embedded authorization);
 //  6. the global bucket and the per-signer bucket, keyed by the proposer;
 //  7. the kind's payload schema and rules (VerifiedProposal.CheckPayload);
 //  8. under the store lock: step 4 again with every grant the proposal revokes or replaces being the operator's and
 //     not revoked, so a reporter rotation or revocation indexed meanwhile cannot be missed; then the duplicate,
 //     nonce, and quota rules, the storage high-water mark, and the durable append.
-func (b *BYO) proposal(ctx context.Context, body []byte, adm admission) outcome {
+func (b *BYO) proposal(ctx context.Context, body []byte, adm *admission) outcome {
 	req, err := byo.DecodeProposalRequest(body)
 	if err != nil {
 		return fromBYOError(err)
@@ -109,9 +110,6 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm admission) outcome 
 	if o, ok := b.standing(req, p, vp, grants, nil, now); !ok {
 		return o
 	}
-	if o, ok := b.reserved(adm, p.Proposer); !ok {
-		return o
-	}
 	var v byo.VerifiedProposal
 	if o, ok := b.core.verifySigMapped(ctx, func() (err error) {
 		v, err = req.VerifySignatures(b.core.cfg.ChainID)
@@ -119,7 +117,7 @@ func (b *BYO) proposal(ctx context.Context, body []byte, adm admission) outcome 
 	}, fromBYOError); !ok {
 		return o
 	}
-	if o, ok := b.allowVerified(p.Proposer); !ok {
+	if o, ok := b.allowVerified(adm, p.Proposer); !ok {
 		return o
 	}
 	if err := v.CheckPayload(); err != nil {

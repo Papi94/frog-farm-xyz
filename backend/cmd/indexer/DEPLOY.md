@@ -152,7 +152,7 @@ The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house inge
 | `houseOperators` | required | 1 to 64 addresses: every hosted Farmhand operator, the same list the agent manifest publishes. Requests that name one as operator or reporter are refused. |
 | `signerPerMinute`, `signerBurst` | 12, 6 | Token bucket per verified signer: the operator for authorizations, the reporter for reports, the proposer for proposals. |
 | `globalPerMinute`, `globalBurst` | 300, 60 | Token bucket for every BYO request whose signature verified, over all routes. Requests refused earlier never take a token, so junk cannot starve real agents. |
-| `routePerMinute`, `routeBurst` | 240, 60 | One bucket each for reports and authorizations, taken before decoding. When it is empty, a request whose claimed signer passes the store checks may still use that signer's reserved bucket (the signer limits). |
+| `routePerMinute`, `routeBurst` | 240, 60 | One bucket each for reports and authorizations. While it is empty, every request on the route answers 429 `rate-limited` before it is read. Only requests that end without a verified signature are charged to it (junk, strangers, forgeries, duplicates), so real agents do not drain it. |
 | `clientIpHeader` | empty | `CF-Connecting-IP` when the listener is reachable only through the tunnel: enables a per-source bucket. The address is kept only as an in-memory HMAC, never stored or logged. |
 | `sourcePerMinute`, `sourceBurst`, `maxSources` | 60, 20, 10000 | The per-source bucket, when `clientIpHeader` is set. An IPv6 /64 is one source. |
 | `verifyConcurrency`, `rpcConcurrency` | 8, 4 | Concurrent signature recoveries (1 to 256) and `getGrant` calls (1 to 64). A request that waits more than 2 s for a slot gets `retry`. |
@@ -161,18 +161,18 @@ The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house inge
 | `proposalOpenPerVault` | 20 | Pending proposals per vault, over every operator (at least `proposalOpenPerAgent`, at most 1000). |
 | `proposalDailyPerAgent` | 30 | Proposals stored per operator in any 24 h, on every vault, superseded ones included (1 to 10000). |
 | `proposalGrantGraceDays` | 7 | With no live grant, the days (inclusive) after its newest grant expired that an operator can still propose, for example a renewal (1 to 30). If the owner revoked the newest grant there is no grace. |
-| `proposalPerMinute`, `proposalBurst` | 60, 20 | The proposal route's bucket, with the same reserved-bucket rule as `routePerMinute`. Must stay below `globalPerMinute` and `globalBurst`. |
+| `proposalPerMinute`, `proposalBurst` | 60, 20 | The proposal route's bucket, with the same rule as `routePerMinute`. Must stay below `globalPerMinute` and `globalBurst`. |
 | `maxSigners` | computed | Signers the per-signer limiter tracks at once. Only signers that passed the store check (step 5) reach it, so strangers never take a slot. As a second safeguard it must be at least `globalBurst + globalPerMinute × (floor(signerBurst / signerPerMinute) + 1)`, 360 with the defaults: more than the signers the global limit can admit while their buckets refill, so the table is never full when a new signer arrives. |
 
 While `byoIngest` is on, the config is refused unless `ingest.listen` is a loopback IP, and the indexer refuses `--allow-public-ingest`. The Docker image cannot serve it (Option A).
 
 Each request goes through these checks in order. The cheapest check that can refuse a request does, no stranger costs signature work beyond a bounded budget, and nothing before the last step makes an RPC call (design.md, "Backend hardening (audit response)"):
 
-1. The per-source bucket when `clientIpHeader` is set (429 `rate-limited`). Body at most 16384 bytes (413 `payload-too-large`), JSON content type.
-2. The route bucket. When it is empty the request carries on to step 5 on its claimed signer's reserved bucket.
+1. The per-source bucket when `clientIpHeader` is set (429 `rate-limited`).
+2. The route bucket: while it is empty, 429 `rate-limited` before anything else. Then body at most 16384 bytes (413 `payload-too-large`), JSON content type. A request that ends without a verified signature is charged to the route.
 3. Strict decoding, `chainId` (400 `unsupported-chain`), and the message fields, with no signature work.
 4. An exact copy of a stored record answers 200 `duplicate`. Then, from the claimed fields: a house operator as operator or reporter is refused (403 `operator-mismatch`), as is a report outside the 5-minute clock skew or an expired authorization; the vault must be indexed (404 `unknown-vault`); the grant must be indexed, unrevoked and unexpired, and must name the operator, and that operator must be neither the vault's owner nor the vault (403 `operator-mismatch`, or `grant-revoked` for a report; after expiry an operator may still revoke its reporter). A report's reporter must hold the grant's current authorization (403 `reporter-not-authorized`).
-5. With an empty route bucket, the claimed signer's reserved bucket (429). Then signature recovery under the verify gate (403 `signer-mismatch` or `bad-signature`).
+5. Signature recovery under the verify gate (403 `signer-mismatch` or `bad-signature`).
 6. The global bucket and the per-signer bucket, keyed by the recovered signer (429 `rate-limited`).
 7. Reports only: the payload is v2 and fits its schema. Holds and decisions must name `provider: external`, the only provider allowed `x-` codes (400 `payload-invalid`).
 8. One on-chain `getGrant` under the RPC gate: its operator must match, and a grant revoked or expired on-chain is refused (`operator-mismatch` for an authorization, `grant-revoked` for a report) even before the follower indexes it. Then, under the store lock: the authorization must be unexpired at receipt (403 `authorization-expired`), the sequence must increase within the authorization epoch (409 `sequence-not-increasing`), the byte quota (429, `retryAfterSeconds` 3600) and the storage high-water mark (503 `unavailable`, `retryAfterSeconds` 600); then the fsync append, as on the house ingest.
@@ -192,6 +192,8 @@ The top-level `storage` section bounds the data directory for agent records (rep
 | `maxLogBytes` | 34359738368 (32 GiB) | 64 MiB to 1 TiB. Above it every agent record answers `retry` `unavailable` (600 s) and nothing is written. |
 | `minFreeBytes` | 1073741824 (1 GiB) | 1 byte to 1 TiB of free space that must remain on the data directory's file system after an append. |
 
+A reporter revocation may pass either limit by 16 MiB, so an operator can always stop a compromised reporter.
+
 Chain batches are never refused, so the follower stays current. The log line `store high-water mark reached` (Error, once per process) means agents are being turned away: free space or raise the limit, then restart.
 
 `GET /v1/ingest/metrics` on the private house ingest listener serves the ingest outcome counters (`route`, `status`, `code`, `count`) for both listeners. Every 5 minutes the indexer logs the counters that changed, at Info (`ingest outcomes`). Never publish the house listener.
@@ -200,12 +202,12 @@ Chain batches are never refused, so the follower stays current. The log line `st
 
 `POST /v1/byo/proposals` stores an agent's signed request for the owner's inbox. The owner reads it back from the read API (`GET /v1/vaults/{v}/proposals`, `schemas/indexer/proposals.v1`), and the browser verifies the signature and rebuilds the transaction itself. It makes no RPC call at all. Its checks, in order:
 
-1. Source bucket, body size and content type as above, then the proposal bucket (an empty one defers to step 6).
+1. Source bucket, the proposal bucket (empty: 429 before anything else), body size and content type, as above.
 2. Strict decoding and `chainId` (400 `malformed`, `unsupported-chain`).
 3. The claimed fields with no signature work: kind, zero `playbookHash`, nonce at least 1, a lifetime of at most 72 h (400 `bad-expiry`). An identical resubmission of a stored proposal answers 200 `duplicate` here, before the clock.
 4. A house operator as operator or proposer is refused (403 `operator-mismatch`). `issuedAt` at most 5 minutes ahead (400 `clock-skew`), and not past `expiresAt` (400 `expired`).
 5. The follower store. The vault is indexed (404 `unknown-vault`). The operator is neither the owner nor the vault, and holds an indexed grant on the vault that is unrevoked and unexpired, or else its newest grant is unrevoked and expired at most `proposalGrantGraceDays` ago (403 `operator-mismatch`). A reporter proposer's embedded authorization must be exactly the grant's current stored one (same nonce, expiry and signature) and unexpired now (403 `reporter-not-authorized`).
-6. With an empty proposal bucket, the proposer's reserved bucket. Then, under the verify gate, `payloadHash`, the proposer's signature (403 `bad-signature`, `signer-mismatch`), and the embedded authorization's signature; then the global and per-signer buckets (429 `rate-limited`); then the kind's payload schema (400 `payload-invalid`).
+6. Under the verify gate, `payloadHash`, the proposer's signature (403 `bad-signature`, `signer-mismatch`), and the embedded authorization's signature; then the global and per-signer buckets (429 `rate-limited`); then the kind's payload schema (400 `payload-invalid`).
 7. Under the store lock: step 5 again, with every grant the proposal revokes or replaces being the operator's (403 `operator-mismatch`) and not revoked (403 `grant-revoked`); then the fsync append. A lower or equal nonce for the vault, operator and proposer answers 409 `stale-nonce`, and a nonce more than 86400 above the indexer clock (unix seconds) answers 400 `nonce-too-high`, so no proposal can push the nonce out of reach. A quota answers 429 `quota-exceeded`, which the agent should not retry until a pending proposal is executed, superseded, or expires.
 
 A newer nonce of the same kind from the same operator supersedes the open older one, unless an indexed change executes the older one, which then shows as `executed`. Statuses (`pending`, `executed`, `superseded`, `expired`) are derived on replay, never stored; `schemas/indexer/README.md` gives the executed-matching rules.

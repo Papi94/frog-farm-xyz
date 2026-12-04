@@ -288,8 +288,8 @@ func TestBYOProposalNonceTooHigh(t *testing.T) {
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: now, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
 }
 
-// TestBYOProposalBucket: proposals have their own route bucket. Garbage that drains it takes no global token, and an
-// agent whose standing checks out still gets through on its reserved bucket.
+// TestBYOProposalBucket: proposals have their own route bucket. A verified proposal is not charged to it, junk is,
+// and once junk drains it every proposal is refused with 429 before decoding, while the other routes still serve.
 func TestBYOProposalBucket(t *testing.T) {
 	cfg := defaultBYOConfig()
 	cfg.ProposalPerMinute, cfg.ProposalBurst = 1, 1
@@ -297,11 +297,12 @@ func TestBYOProposalBucket(t *testing.T) {
 	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
 	e := newBYOEnv(t, cfg)
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
-	for range 50 {
-		e.expect(ingest.PathBYOProposals, []byte(`{}`), report.CodeMalformed, 400)
-	}
-	// The route bucket is empty, but the operator's reserved bucket admits its proposal; the junk took no global
-	// token, so the third is left for an authorization.
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: defaultGrantPayload(t)}), ingest.CodeAccepted, 200)
+	e.expect(ingest.PathBYOProposals, []byte(`{}`), report.CodeMalformed, 400)
+	for range 5 {
+		e.expect(ingest.PathBYOProposals, []byte(`{}`), ingest.CodeRateLimited, 429)
+	}
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 3, payload: revoke(t, 1)}), ingest.CodeRateLimited, 429)
+	// The junk took no global token: the third serves an authorization.
 	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
 }
