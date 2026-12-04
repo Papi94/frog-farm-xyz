@@ -159,3 +159,19 @@ func TestOpenRouterRubricMismatchRejected(t *testing.T) {
 		t.Fatalf("score request with check answers: %v", err)
 	}
 }
+
+// NoCache makes every ask reach the model, for the stability test and anchor re-asks.
+func TestOpenRouterNoCache(t *testing.T) {
+	s := buyServer(t)
+	o, _ := newOR(t, s)
+	o.noCache = true
+	for range 2 {
+		a, err := o.Decide(context.Background(), wxInput)
+		if err != nil || a.Reading.Cached {
+			t.Fatalf("%+v %v", a, err)
+		}
+	}
+	if s.calls.Load() != 4 {
+		t.Fatalf("calls = %d, want 4", s.calls.Load())
+	}
+}

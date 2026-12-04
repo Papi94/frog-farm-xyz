@@ -132,6 +132,8 @@ type OpenRouterOptions struct {
 	Now              func() time.Time
 	// Rubric selects the questions asked next to the action. Empty means RubricChecks.
 	Rubric Rubric
+	// NoCache disables the reading cache, for the stability test and anchor re-asks, which must reach the model.
+	NoCache bool
 }
 
 // OpenRouter calls OpenRouter's alpha Decisions API with the pinned Liquid decision model. Each Decide asks the same
@@ -144,6 +146,7 @@ type OpenRouter struct {
 	maxBytes int64
 	now      func() time.Time
 	rubric   Rubric
+	noCache  bool
 
 	mu        sync.Mutex
 	notBefore time.Time
@@ -213,7 +216,7 @@ func NewOpenRouter(o OpenRouterOptions) (*OpenRouter, error) {
 	red.Add(o.APIKey.Value())
 	return &OpenRouter{
 		endpoint: u.String(), apiKey: o.APIKey, red: red, client: &cc, maxBytes: o.MaxResponseBytes,
-		now: o.Now, cache: map[string]cacheEntry{}, rubric: o.Rubric,
+		now: o.Now, cache: map[string]cacheEntry{}, rubric: o.Rubric, noCache: o.NoCache,
 	}, nil
 }
 
@@ -529,7 +532,7 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 	hash := RequestHash(fwd, rev)
 
 	now := o.now()
-	if a, ok := o.cached(hash, now); ok {
+	if a, ok := o.cached(hash, now); ok && !o.noCache {
 		return a, nil
 	}
 	if wait := o.backoff(now); wait > 0 {
