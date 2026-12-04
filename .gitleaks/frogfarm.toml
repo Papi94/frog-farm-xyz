@@ -42,10 +42,23 @@ regex = '''(?i)https?://[^\s"'<>]+[?&](?:dkey|apikey|api_key|key|token|auth|proj
 secretGroup = 1
 keywords = ["dkey", "apikey", "api_key", "key=", "token=", "auth=", "projectid"]
 
-# BIP-39 seed phrases assigned to a seed-like name, quoted or unquoted to the end of the line.
+# BIP-39 seed phrases: 12 to 24 words of 3 to 8 letters (the BIP-39 word lengths). Short words, long words and
+# punctuation in ordinary prose break the run. The words must follow one of these:
+#   - a seed-like name and an assignment (=, :, :=, =>), with an optional string type annotation, as in .env,
+#     YAML, TOML, JSON (also escaped inside a string), Go, Rust, TypeScript or Python;
+#   - a seed-like call such as mnemonicToAccount(, Wallet.fromMnemonic( or Wallet.fromPhrase(;
+#   - a quoted value on the next line, or a YAML block scalar (| or >);
+#   - a quoted --mnemonic or --seed-phrase command-line argument.
+# The value ends at a closing quote, an inline comment (#, //, /* or ;), or the end of a LF or CRLF line.
 [[rules]]
 id = "bip39-mnemonic"
 description = "Seed phrase assigned to a mnemonic or seed name"
-regex = '''(?im)(?:mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|secret[_ -]?phrase)["'`]?[ \t]*[:=][ \t]*["'`]?[ \t]*((?:[a-z]{3,8}[ \t]+){11,23}[a-z]{3,8})[ \t]*(?:["'`]|$)'''
+regex = '''(?im)(?:(?:mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|secret[_ -]?phrase|from_?phrase)[a-z0-9_-]*\\?["'`]?(?:[ \t]*:?[ \t]*&?(?:'static[ \t]+)?str(?:ing)?)?[ \t]*(?::=|=>|[:=(])(?:[ \t]*\\?["'`]?|[ \t]*[|>][-+]?[ \t]*\r?\n|[ \t]*\r?\n[ \t]*\\?["'`])|--(?:mnemonic|seed-phrase|recovery-phrase)[a-z0-9_-]*(?:[ \t]+|=)["'])[ \t]*((?:[a-z]{3,8}[ \t]+){11,23}[a-z]{3,8})[ \t]*(?:\\?["'`]|[#;]|/[/*]|\r?$)'''
 secretGroup = 1
 keywords = ["mnemonic", "seed", "phrase"]
+
+# The development mnemonic published by Foundry (anvil) and Hardhat is public and controls only test accounts.
+[[rules.allowlists]]
+description = "Public Foundry and Hardhat development mnemonic"
+regexTarget = "secret"
+regexes = ['''(?i)^test(?:[ \t]+test){10}[ \t]+junk$''']
