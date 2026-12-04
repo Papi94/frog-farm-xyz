@@ -2,8 +2,10 @@
 // or a typed hold reason. It never sets a size, a price, a route, or a minimum output: code sizes the trade and the
 // minimum output is always the vault's oracle floor (see BuildOrder).
 //
-// Two kinds are registered. Model strategies (jev, mock, openrouter) ask a decision provider. Rules strategies, such
-// as rules.dca (Hopper, the Steady Buyer), are pure functions of typed chain and market facts and never call a model.
+// Two kinds are registered. Model strategies (jev, mock, openrouter) ask a decision provider. Rules strategies are
+// decided by rules over typed chain and market facts: rules.dca (Hopper, the Steady Buyer) never calls a model, and
+// rules.weathervane asks one only from Phase B, where the model can veto a firm almanac lean or (in Phase C) allow a
+// larger tier, but never start a trade or unblock a rule.
 package strategy
 
 import (
@@ -141,6 +143,8 @@ type Input struct {
 	Model provider.Input
 	// DCA is the typed fact set for rules.dca.
 	DCA *DCAFacts
+	// Wx is the typed fact set for rules.weathervane.
+	Wx *WxTick
 }
 
 // Strategy answers one tick.
@@ -160,6 +164,12 @@ type Strategy interface {
 type Deps struct {
 	NewProvider func(name string) (provider.Provider, error)
 	DCA         DCAParams
+	// Weathervane settings, its guard log, and the Phase C evidence gate (NoEvidence when nil). From Phase B it asks
+	// the provider named WeathervaneProvider (openrouter by default).
+	Weathervane         WxParams
+	WeathervaneProvider string
+	GuardLog            GuardLog
+	Evidence            EvidenceGate
 }
 
 // Spec describes a registered strategy.
@@ -181,6 +191,26 @@ var registry = map[string]Spec{
 	NameDCA: {Name: NameDCA, Kind: KindRules, Sells: false, New: func(d Deps) (Strategy, error) {
 		return NewDCA(d.DCA)
 	}},
+	NameWeathervane: {Name: NameWeathervane, Kind: KindRules, UsesModel: true, UsesNews: true, Sells: true, New: newWeathervane},
+}
+
+func newWeathervane(d Deps) (Strategy, error) {
+	var model provider.Provider
+	if d.Weathervane.Phase == PhaseB || d.Weathervane.Phase == PhaseC {
+		if d.NewProvider == nil {
+			return nil, errors.New("rules.weathervane needs a provider constructor from phase B")
+		}
+		name := d.WeathervaneProvider
+		if name == "" {
+			name = provider.NameOpenRouter
+		}
+		p, err := d.NewProvider(name)
+		if err != nil {
+			return nil, err
+		}
+		model = p
+	}
+	return NewWeathervane(d.Weathervane, model, d.GuardLog, d.Evidence)
 }
 
 // Names lists the registered strategies, sorted.

@@ -7,9 +7,9 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 )
 
-// Weathervane scaffolding: the almanac scorecard, the weather signal, and the pre-trade guide rules as pure functions,
-// plus a Phase A evaluation in which the decision model runs in shadow only. It is not registered as a strategy yet:
-// sizing tiers beyond Phase A, the safeguards G1-G7, the post-model rules, and the signal fetchers are still to come.
+// Weathervane's pure pieces: the almanac scorecard, the weather signal, and the pre-trade guide rules, plus the
+// Phase A evaluation. The safeguards are in wxguard.go, the post-model rules in wxpost.go, sizing in wxsize.go, the
+// model's situation labels in wxbucket.go, and the registered strategy that composes them in wxstrategy.go.
 
 // Point bands for the almanac. Each signal is an integer in basis points (bps) unless noted.
 
@@ -204,6 +204,8 @@ func WeatherOf(rv, median float64, dvol *float64) Weather {
 // WxFacts are the inputs of Weathervane's pre-trade guide rules.
 type WxFacts struct {
 	Now time.Time
+	// Missing names essential inputs that are unknown; any makes R1 hold.
+	Missing []string
 	// Prices and data health. Zero times mean unknown.
 	FeedKnown    bool
 	RefAt        time.Time
@@ -269,7 +271,7 @@ func GuideRules(f WxFacts, sellScore int) Allowed {
 		}
 	}
 	refAge, candleAge := age(f.Now, f.RefAt), age(f.Now, f.CandlesAt)
-	r1 := !f.FeedKnown || !f.TrendKnown || f.Weather == WeatherUnknown || f.Weather == "" ||
+	r1 := len(f.Missing) > 0 || !f.FeedKnown || !f.TrendKnown || f.Weather == WeatherUnknown || f.Weather == "" ||
 		refAge > 900 || candleAge > 7200
 	mark("R1", r1, false, false)
 	mark("R2", false, f.Weather == WeatherStormy, false)
@@ -288,23 +290,16 @@ func GuideRules(f WxFacts, sellScore int) Allowed {
 	return a
 }
 
-// ShadowReading is the decision model's reading in shadow mode: both orders' probability of the model's choice.
-type ShadowReading struct {
-	Choice      decision.Choice
-	PFwd, PRev  float64
-	OrdersAgree bool
-	Unavailable bool
-}
-
 // Shadow records what the model would have done. It never changes the action.
 type Shadow struct {
 	Asked bool `json:"asked"`
-	// WouldTrade is true when the model would have confirmed the firm lean: same choice in both orders, at or above
-	// 0.80 in both, and equal to the lean (R9 and R11; the rubric rule R10 is not built yet).
+	// WouldTrade is true when the model would have confirmed the firm lean under R9-R11; Post has the detail,
+	// including the tier R12 would have allowed.
 	WouldTrade bool            `json:"wouldTrade"`
 	Choice     decision.Choice `json:"choice,omitempty"`
 	PBps       int64           `json:"pBps"`
 	PRevBps    int64           `json:"pRevBps"`
+	Post       *PostResult     `json:"post,omitempty"`
 }
 
 // WxOutcome is one Phase A tick.
@@ -336,8 +331,10 @@ func EvaluatePhaseA(f WxFacts, in AlmanacInputs, reading *ShadowReading) WxOutco
 			out.Shadow.Choice = reading.Choice
 			out.Shadow.PBps = int64(math.Round(reading.PFwd * 1e4))
 			out.Shadow.PRevBps = int64(math.Round(reading.PRev * 1e4))
-			out.Shadow.WouldTrade = alm.Lean != decision.ChoiceHold && reading.OrdersAgree &&
-				reading.Choice == alm.Lean && out.Shadow.PBps >= 8000 && out.Shadow.PRevBps >= 8000
+			if alm.Lean != decision.ChoiceHold {
+				post := PostRules(alm.Lean, *reading, f.Weather)
+				out.Shadow.Post, out.Shadow.WouldTrade = &post, post.Pass
+			}
 		}
 	}
 	return out
@@ -371,6 +368,12 @@ func ruleHoldReason(id string) HoldReason {
 		return HoldPriceStale
 	case "R25":
 		return HoldNewsUnknown
+	case "G3":
+		return HoldBuysPaused
+	case "S2.buy-permit", "S2.sell-permit":
+		return HoldPermitExpired
+	case "S2.buy-budget", "S2.sell-budget":
+		return HoldBudgetSpent
 	default:
 		return HoldRuleBlock
 	}

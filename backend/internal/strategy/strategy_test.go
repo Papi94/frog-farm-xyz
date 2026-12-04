@@ -12,7 +12,7 @@ import (
 )
 
 func TestRegistryNames(t *testing.T) {
-	want := []string{"jev", "mock", "openrouter", "rules.dca"}
+	want := []string{"jev", "mock", "openrouter", "rules.dca", "rules.weathervane"}
 	if got := Names(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("names = %v, want %v", got, want)
 	}
@@ -22,7 +22,10 @@ func TestRegistryNames(t *testing.T) {
 			t.Errorf("%s spec = %+v", n, s)
 		}
 	}
-	if _, err := New("rules.weathervane", Deps{}); err == nil {
+	if s, _ := Lookup(NameWeathervane); s.Kind != KindRules || !s.UsesModel || !s.UsesNews || !s.Sells {
+		t.Errorf("weathervane spec = %+v", s)
+	}
+	if _, err := New("rules.unknown", Deps{}); err == nil {
 		t.Error("unregistered strategy built")
 	}
 }

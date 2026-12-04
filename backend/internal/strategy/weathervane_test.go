@@ -195,7 +195,7 @@ func TestShadowNeverChangesTheAction(t *testing.T) {
 	f.ShareBps = 2000
 	base := EvaluatePhaseA(f, firmBuy, nil)
 	readings := []*ShadowReading{
-		{Choice: decision.ChoiceBuy, PFwd: 0.95, PRev: 0.93, OrdersAgree: true},
+		{Choice: decision.ChoiceBuy, PFwd: 0.95, PRev: 0.93, OrdersAgree: true, Criteria: agreeing(decision.ChoiceBuy, 3)},
 		{Choice: decision.ChoiceSell, PFwd: 0.99, PRev: 0.99, OrdersAgree: true},
 		{Choice: decision.ChoiceHold, PFwd: 0.9, PRev: 0.9, OrdersAgree: true},
 		{Choice: decision.ChoiceBuy, PFwd: 0.85, PRev: 0.79, OrdersAgree: true},
