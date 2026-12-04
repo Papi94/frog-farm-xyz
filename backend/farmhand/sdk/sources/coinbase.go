@@ -158,7 +158,13 @@ func (s CoinbaseCandles) Fetch(ctx context.Context) (sdk.Reading[sdk.Candles], e
 		q := url.Values{}
 		q.Set("granularity", strconv.FormatInt(int64(s.Interval/time.Second), 10))
 		q.Set("start", strconv.FormatInt(from.Unix(), 10))
-		q.Set("end", strconv.FormatInt(to.Unix(), 10))
+		// Coinbase includes both ends of the range, so a full page ends one interval before the next page starts;
+		// otherwise a 300-interval page returns 301 candles and fails the size check.
+		end := to
+		if to.Sub(from) == step {
+			end = to.Add(-s.Interval)
+		}
+		q.Set("end", strconv.FormatInt(end.Unix(), 10))
 		body, err := s.HTTP.GetJSON(ctx, CoinbaseHost, "/products/"+s.Product+"/candles?"+q.Encode())
 		if err != nil {
 			return zero, err
