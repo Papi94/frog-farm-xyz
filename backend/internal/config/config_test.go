@@ -35,6 +35,9 @@ func TestBaseChainConfig(t *testing.T) {
 	if c.Execution.FeeMode != FeeModeEIP1559 {
 		t.Fatalf("default fee mode %q", c.Execution.FeeMode)
 	}
+	if c.Preflight.OperatorGasTrades != DefaultOperatorGasTrades || len(c.Preflight.InventoryAdapters) != 0 {
+		t.Fatalf("default preflight %+v", c.Preflight)
+	}
 }
 
 func TestParseChainRejects(t *testing.T) {
@@ -66,16 +69,25 @@ func TestParseChainRejects(t *testing.T) {
 			r["encoding"], r["to"] = "token-pair", "0x0000000000000000000000000000000000000bb8"
 			r["path"] = "0x833589fcd6edb6e08f4c7c32d4f71b54bda029130000000000000000000000000000000000000bb8"
 		},
-		"bad timezone":     func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
-		"bad weekday":      func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
-		"ttl too long":     func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
-		"deadline < ttl":   func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
-		"token w/o feed":   func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
-		"short address":    func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
-		"duplicate token":  func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
-		"no fee cap":       func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
-		"zero fee cap":     func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
-		"unknown fee mode": func(m map[string]any) { m["execution"].(map[string]any)["feeMode"] = "legacy" },
+		"bad timezone":         func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
+		"bad weekday":          func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
+		"ttl too long":         func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },
+		"deadline < ttl":       func(m map[string]any) { m["execution"].(map[string]any)["deadlineSeconds"] = 30 },
+		"token w/o feed":       func(m map[string]any) { delete(m["tokens"].([]any)[0].(map[string]any), "feed") },
+		"short address":        func(m map[string]any) { m["tokens"].([]any)[0].(map[string]any)["address"] = "0x1234" },
+		"duplicate token":      func(m map[string]any) { m["tokens"] = append(m["tokens"].([]any), m["tokens"].([]any)[0]) },
+		"no fee cap":           func(m map[string]any) { delete(m["execution"].(map[string]any), "maxFeePerGasWei") },
+		"zero fee cap":         func(m map[string]any) { m["execution"].(map[string]any)["maxFeePerGasWei"] = "0" },
+		"unknown fee mode":     func(m map[string]any) { m["execution"].(map[string]any)["feeMode"] = "legacy" },
+		"gas trades above 100": func(m map[string]any) { m["preflight"] = map[string]any{"operatorGasTrades": 101} },
+		"zero inventory adapter": func(m map[string]any) {
+			m["preflight"] = map[string]any{"inventoryAdapters": []string{"0x0000000000000000000000000000000000000000"}}
+		},
+		"duplicate inventory adapter": func(m map[string]any) {
+			a := "0xcfe85927E3A426608A8a69B5e907aF6349E172Ee"
+			m["preflight"] = map[string]any{"inventoryAdapters": []string{a, a}}
+		},
+		"unknown preflight field": func(m map[string]any) { m["preflight"] = map[string]any{"minGasWei": "1"} },
 	}
 	for name, f := range mutations {
 		var c map[string]any
@@ -109,6 +121,17 @@ func TestLoad(t *testing.T) {
 	}
 	if b, _ := json.Marshal(cfg); strings.Contains(string(b), testAPIKey) {
 		t.Fatal("JSON config leaks a secret")
+	}
+	if cfg.LockDir != "." {
+		t.Fatalf("lock dir %q, want the audit log's directory", cfg.LockDir)
+	}
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath, AuditLog: "/srv/fh/audit.jsonl"}, env(map[string]string{EnvTypesafeAPIKey: testAPIKey}))
+	if err != nil || cfg.LockDir != "/srv/fh" {
+		t.Fatalf("lock dir %q %v", cfg.LockDir, err)
+	}
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{EnvTypesafeAPIKey: testAPIKey, EnvLockDir: "/run/farmhand"}))
+	if err != nil || cfg.LockDir != "/run/farmhand" {
+		t.Fatalf("lock dir from env %q %v", cfg.LockDir, err)
 	}
 
 	cfg, err = Load(Paths{ChainConfig: chainPath, Params: paramsPath}, env(map[string]string{

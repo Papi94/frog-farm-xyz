@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -32,6 +33,7 @@ const (
 	EnvChainConfig           = "FARMHAND_CHAIN_CONFIG"
 	EnvParams                = "FARMHAND_PARAMS"
 	EnvAuditLog              = "FARMHAND_AUDIT_LOG"
+	EnvLockDir               = "FARMHAND_LOCK_DIR"
 	EnvRPCURL                = "RPC_URL"
 	EnvOperatorKeyFile       = "OPERATOR_KEY_FILE"
 	EnvTypesafeAPIKey        = "TYPESAFE_API_KEY"
@@ -117,6 +119,19 @@ type Execution struct {
 	FeeMode string `json:"feeMode,omitempty"`
 }
 
+// DefaultOperatorGasTrades is how many trades' worth of gas the operator must hold by default.
+const DefaultOperatorGasTrades = 5
+
+// Preflight configures the operational checks run on a swap before it is simulated.
+type Preflight struct {
+	// OperatorGasTrades is how many trades the operator's native balance must cover, each priced at
+	// execution.maxGas and the current gas price. Default 5, at most 100.
+	OperatorGasTrades uint64 `json:"operatorGasTrades,omitempty"`
+	// InventoryAdapters are adapters that pay out from their own balance, such as the demo OracleSwapAdapter. A swap
+	// through one holds unless the adapter holds the expected output of tokenOut.
+	InventoryAdapters []common.Address `json:"inventoryAdapters,omitempty"`
+}
+
 // Chain is the explicit per-chain deployment configuration.
 type Chain struct {
 	Name                string         `json:"name"`
@@ -127,6 +142,7 @@ type Chain struct {
 	Uniswap             Uniswap        `json:"uniswap"`
 	MarketHours         MarketHours    `json:"marketHours"`
 	Execution           Execution      `json:"execution"`
+	Preflight           Preflight      `json:"preflight"`
 }
 
 // Config is everything the farmhand command needs.
@@ -140,7 +156,9 @@ type Config struct {
 	TypesafeAPIURL  string
 	UniswapAPIKey   redact.Secret
 	AuditLog        string
-	MockAnswer      string
+	// LockDir holds the per-operator lock file a signing farmhand takes. Default: the audit log's directory.
+	LockDir    string
+	MockAnswer string
 
 	// Reporting holds the signed-report settings. Reporting is off unless all three are set.
 	Reporting Reporting
@@ -231,6 +249,7 @@ type Paths struct {
 	ChainConfig string
 	Params      string
 	AuditLog    string
+	LockDir     string
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -266,6 +285,7 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 		AuditLog:        first(p.AuditLog, getenv(EnvAuditLog), DefaultAuditLog),
 		MockAnswer:      getenv(EnvMockAnswer),
 	}
+	cfg.LockDir = first(p.LockDir, getenv(EnvLockDir), filepath.Dir(cfg.AuditLog))
 	rpc := first(getenv(EnvRPCURL), chain.RPCURL)
 	if rpc == "" {
 		return Config{}, fmt.Errorf("set rpcUrl in the chain config or %s", EnvRPCURL)
@@ -476,6 +496,9 @@ func (c *Chain) applyDefaults() {
 	if e.FeeMode == "" {
 		e.FeeMode = FeeModeEIP1559
 	}
+	if c.Preflight.OperatorGasTrades == 0 {
+		c.Preflight.OperatorGasTrades = DefaultOperatorGasTrades
+	}
 }
 
 // Validate checks the chain configuration.
@@ -540,6 +563,20 @@ func (c Chain) Validate() error {
 	// A fee cap is required: without it the signer would accept whatever fee a faulty or hostile RPC suggests.
 	if _, ok := parseWei(e.MaxFeePerGasWei); !ok {
 		return errors.New("execution.maxFeePerGasWei is required and must be a positive decimal integer string")
+	}
+	pf := c.Preflight
+	if pf.OperatorGasTrades < 1 || pf.OperatorGasTrades > 100 {
+		return errors.New("preflight.operatorGasTrades must be within [1, 100]")
+	}
+	if len(pf.InventoryAdapters) > 8 {
+		return errors.New("preflight.inventoryAdapters lists more than 8 adapters")
+	}
+	seenAdapter := map[common.Address]bool{}
+	for _, a := range pf.InventoryAdapters {
+		if a == (common.Address{}) || seenAdapter[a] {
+			return errors.New("preflight.inventoryAdapters has a zero or duplicate address")
+		}
+		seenAdapter[a] = true
 	}
 	return nil
 }

@@ -27,8 +27,10 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
@@ -62,6 +64,7 @@ func run(args []string) (err error) {
 	fs.StringVar(&paths.ChainConfig, "chain-config", "", "chain config JSON (or "+config.EnvChainConfig+")")
 	fs.StringVar(&paths.Params, "params", "", "stock-trader.v1 parameters JSON (or "+config.EnvParams+")")
 	fs.StringVar(&paths.AuditLog, "audit-log", "", "append-only audit JSONL (or "+config.EnvAuditLog+")")
+	fs.StringVar(&paths.LockDir, "lock-dir", "", "directory for the per-operator lock a signing run takes (or "+config.EnvLockDir+"; default: the audit log's directory)")
 	fs.DurationVar(&interval, "interval", 0, "run a tick every interval; 0 runs one tick and exits")
 	fs.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
 	if err := fs.Parse(args); err != nil {
@@ -134,6 +137,17 @@ func run(args []string) (err error) {
 		operator = g.Operator
 	}
 
+	// One signing process per operator: a second would race on nonces and rate-limit windows. Dry runs never sign, so
+	// they take no lock and can run beside a live farmhand.
+	if !dryRun {
+		lock, err := oplock.Acquire(cfg.LockDir, cfg.Chain.ChainID, operator)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
+		logger.Info("operator lock held", "path", lock.Path())
+	}
+
 	prov, err := newProvider(cfg)
 	if err != nil {
 		return err
@@ -160,19 +174,6 @@ func run(args []string) (err error) {
 		feeds[t.Address] = t.Feed
 	}
 	exe := cfg.Chain.Execution
-	pol, err := policy.New(policy.Config{
-		ChainID:       cfg.Chain.ChainID,
-		Params:        prm,
-		Operator:      operator,
-		ExpectedFeeds: feeds,
-		MarketOpen:    cfg.Chain.MarketHours.IsOpen,
-		DecisionTTL:   time.Duration(exe.DecisionTTLSeconds) * time.Second,
-		Deadline:      time.Duration(exe.DeadlineSeconds) * time.Second,
-	}, vc, resolver)
-	if err != nil {
-		return err
-	}
-
 	var maxFee *big.Int
 	if v := exe.MaxFeePerGas(); v > 0 {
 		maxFee = new(big.Int).SetUint64(v)
@@ -188,6 +189,29 @@ func run(args []string) (err error) {
 		FeeMode:        exe.FeeMode,
 		ReceiptTimeout: time.Duration(exe.ReceiptTimeoutSeconds) * time.Second,
 	})
+	if err != nil {
+		return err
+	}
+
+	checker, err := preflight.New(preflight.Config{
+		Operator:          operator,
+		MaxGas:            exe.MaxGas,
+		GasTrades:         cfg.Chain.Preflight.OperatorGasTrades,
+		InventoryAdapters: cfg.Chain.Preflight.InventoryAdapters,
+	}, client, executor)
+	if err != nil {
+		return err
+	}
+	pol, err := policy.New(policy.Config{
+		ChainID:       cfg.Chain.ChainID,
+		Params:        prm,
+		Operator:      operator,
+		ExpectedFeeds: feeds,
+		MarketOpen:    cfg.Chain.MarketHours.IsOpen,
+		DecisionTTL:   time.Duration(exe.DecisionTTLSeconds) * time.Second,
+		Deadline:      time.Duration(exe.DeadlineSeconds) * time.Second,
+		Preflight:     checker,
+	}, vc, resolver)
 	if err != nil {
 		return err
 	}
