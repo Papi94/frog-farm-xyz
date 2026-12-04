@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import type { Address, Hex, PublicClient } from "viem";
+import { ContractFunctionZeroDataError, type Address, type Hex, type PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import byoVectors from "../../../../../schemas/byo/vectors.json";
 import manifest from "../../../public/agents/v1/manifest.json";
@@ -1313,8 +1313,15 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       factoryVerified?: boolean;
       nextGrantId?: bigint;
       grantActive?: boolean;
+      // Undefined models the deployed Hedera testnet factory, which predates isVault (no data, log-scan fallback).
+      factoryIsVault?: boolean;
     }) => {
-      const readContract = vi.fn(async (req: { functionName: string; args?: readonly unknown[] }) => {
+      const readContract = vi.fn(async (req: { address: Address; functionName: string; args?: readonly unknown[] }) => {
+        if (req.functionName === "isVault") {
+          if (req.address !== factory) throw new Error(`isVault read from ${req.address}, not the factory`);
+          if (opts.factoryIsVault === undefined) throw new ContractFunctionZeroDataError({ functionName: "isVault" });
+          return opts.factoryIsVault;
+        }
         if (req.functionName === "nextGrantId") return opts.nextGrantId ?? 2n;
         if (req.functionName === "getGrant") {
           return {
@@ -1359,11 +1366,28 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       };
     };
 
+    // The factory's own isVault read is the origin check; every other read targets the vault and must wait for it.
+    const vaultReads = (spy: typeof unverified.spies.readContract) =>
+      spy.mock.calls.filter(([req]) => !(req.functionName === "isVault" && req.address === factory));
+
     // 1. Unverified vault (no factory VaultCreated log): returns false and NEVER reads nextGrantId/getGrant/getBlock
     const unverified = makeClient({ factoryVerified: false, nextGrantId: 999_999n, grantActive: true });
     expect(await readVaultHasRunningPlan(unverified.client, hederaConfig, vault)).toBe(false);
-    expect(unverified.spies.readContract).not.toHaveBeenCalled();
+    expect(vaultReads(unverified.spies.readContract)).toEqual([]);
     expect(unverified.spies.getBlock).not.toHaveBeenCalled();
+
+    // 1b. A hardened factory answering isVault false: false, no vault reads, and no log scan either.
+    const refused = makeClient({ factoryVerified: true, factoryIsVault: false, nextGrantId: 2n, grantActive: true });
+    expect(await readVaultHasRunningPlan(refused.client, hederaConfig, vault)).toBe(false);
+    expect(refused.spies.readContract).toHaveBeenCalledTimes(1);
+    expect(vaultReads(refused.spies.readContract)).toEqual([]);
+    expect(refused.spies.getLogs).not.toHaveBeenCalled();
+    expect(refused.spies.getBlock).not.toHaveBeenCalled();
+
+    // 1c. A hardened factory answering isVault true verifies the origin without logs.
+    const registered = makeClient({ factoryVerified: false, factoryIsVault: true, nextGrantId: 2n, grantActive: true });
+    expect(await readVaultHasRunningPlan(registered.client, hederaConfig, vault)).toBe(true);
+    expect(registered.spies.getLogs).not.toHaveBeenCalled();
 
     // 2. Wrong chain ID on client: returns false and NEVER queries code/logs/contract
     const wrongChain = makeClient({ chainId: 84532, factoryVerified: true, grantActive: true });
@@ -1387,7 +1411,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
       grantActive: true,
     });
     expect(await readVaultHasRunningPlan(huge.client, hederaConfig, vault)).toBe(false);
-    expect(huge.spies.readContract).toHaveBeenCalledTimes(1);
+    expect(vaultReads(huge.spies.readContract)).toHaveLength(1);
     expect(huge.spies.readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "nextGrantId" }));
 
     // 6. Aborted signal: returns false immediately with zero RPC calls

@@ -10,7 +10,7 @@ import {
   type Hex,
 } from "viem";
 import { frogVaultAbi } from "@/abi";
-import { MAX_TOKEN_SPREAD_BPS } from "@/config/chains";
+import { MAX_FEED_AGE_SECONDS, MAX_TOKEN_SPREAD_BPS } from "@/config/chains";
 
 /** Mirrors FrogVault.TokenConfig. */
 export interface TokenConfigInput {
@@ -89,6 +89,9 @@ export function validateTokenSetting(setting: TokenSettingInput): string[] {
   if (c.allowed && !c.oracleCheckDisabled) {
     if (same(c.feed, zeroAddress)) errors.push("An oracle-checked token needs a Chainlink feed.");
     if (c.maxStaleness === 0) errors.push("An oracle-checked token needs a non-zero max feed age.");
+    if (c.maxStaleness > MAX_FEED_AGE_SECONDS) {
+      errors.push(`Max feed age is above the contract cap of ${MAX_FEED_AGE_SECONDS} seconds.`);
+    }
     if (c.maxSpreadBps > MAX_TOKEN_SPREAD_BPS) {
       errors.push(`Max spread is above the contract cap of ${MAX_TOKEN_SPREAD_BPS} bps.`);
     }

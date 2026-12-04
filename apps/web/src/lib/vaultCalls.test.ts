@@ -199,7 +199,10 @@ describe("validation mirrors the vault", () => {
     expect(validateTokenSetting(base)).toEqual([]);
     expect(validateTokenSetting({ ...base, config: { ...base.config, feed: zeroAddress } }).join(" ")).toMatch(/feed/);
     expect(validateTokenSetting({ ...base, config: { ...base.config, maxStaleness: 0 } }).join(" ")).toMatch(/feed age/);
-    expect(validateTokenSetting({ ...base, config: { ...base.config, maxSpreadBps: 2_501 } }).join(" ")).toMatch(/cap/);
+    expect(validateTokenSetting({ ...base, config: { ...base.config, maxSpreadBps: 500 } })).toEqual([]);
+    expect(validateTokenSetting({ ...base, config: { ...base.config, maxSpreadBps: 501 } }).join(" ")).toMatch(/cap/);
+    expect(validateTokenSetting({ ...base, config: { ...base.config, maxStaleness: 172_800 } })).toEqual([]);
+    expect(validateTokenSetting({ ...base, config: { ...base.config, maxStaleness: 172_801 } }).join(" ")).toMatch(/feed age is above/);
     // An explicit opt-out needs no feed, matching the contract.
     expect(
       validateTokenSetting({ ...base, config: { ...base.config, oracleCheckDisabled: true, feed: zeroAddress, maxStaleness: 0 } }),

@@ -14,6 +14,7 @@ import {PoolGuardMath} from "../src/libraries/PoolGuardMath.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockAggregator} from "./mocks/MockAggregator.sol";
 import {MockV3Factory, MockV3Pool, MockSwapRouter02, MockFeeERC20} from "./mocks/MockUniswapV3.sol";
+import {MockTaxOnReceiveERC20} from "./mocks/MockOddTokens.sol";
 
 /// @notice Offline tests of GuardedUniswapV3Adapter through FrogVault.execute, with mock pools whose spot price and
 /// TWAP are scripted and Chainlink mock feeds. A "manipulated spot" is a pool whose spot moved while its TWAP did not,
@@ -188,11 +189,26 @@ contract GuardedUniswapV3AdapterTest is Test {
         adapter.setGuardConfig(address(vault), c);
     }
 
+    /// @dev Turns the vault's oracle check off for `token`. That weakens the token, which invalidates existing grants
+    /// (FrogVault.setTokens), so the one-hop grant is recreated under the new settings, as an owner would.
     function _vaultOracleOff(address token) internal {
         FrogVault.TokenSetting[] memory s = new FrogVault.TokenSetting[](1);
         s[0] = _setting(token, address(0), true);
         vm.prank(owner);
         vault.setTokens(s);
+        assertTrue(vault.grantInvalidated(grantId));
+        grantId = _regrant(address(adapter));
+    }
+
+    function _regrant(address adapter_) internal returns (uint256 id) {
+        bytes32[] memory routes = new bytes32[](2);
+        routes[0] = keccak256(oneHop);
+        routes[1] = keccak256(noPool);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grantParams(routes);
+        ps[0].adapter = adapter_;
+        vm.prank(owner);
+        id = vault.grant(ps)[0];
     }
 
     // ---------------------------------------------------------------------
@@ -617,6 +633,8 @@ contract GuardedUniswapV3AdapterTest is Test {
         (GuardedUniswapV3Adapter prod, uint256 prodGrant) = _productionAdapter();
         _exec(prodGrant, oneHop, 0);
         _vaultOracleOff(address(wbtc));
+        assertTrue(vault.grantInvalidated(prodGrant));
+        prodGrant = _regrant(address(prod));
         _expectExecRevert(
             prodGrant,
             oneHop,
@@ -662,23 +680,24 @@ contract GuardedUniswapV3AdapterTest is Test {
     }
 
     function test_unsupportedTokenDecimalsReverts() public {
-        MockERC20 huge = new MockERC20("Huge", "HUGE", 37);
+        // The vault refuses a 37-decimal token at allowlisting, so this models an upgradeable token whose decimals
+        // change after it was allowed.
+        MockERC20 huge = new MockERC20("Huge", "HUGE", 36);
         (bytes memory route, MockV3Pool pool) = _pairWith(huge, address(new MockAggregator(8, 1e8)));
         pool.setPrice(0);
-        vm.expectRevert(
-            abi.encodeWithSelector(GuardedUniswapV3Adapter.UnsupportedTokenDecimals.selector, address(huge), uint8(37))
-        );
+        vm.mockCall(address(huge), abi.encodeWithSignature("decimals()"), abi.encode(uint8(37)));
+        vm.expectRevert(abi.encodeWithSelector(PriceFloor.UnsupportedTokenDecimals.selector, address(huge), uint8(37)));
         adapter.previewSwap(address(vault), address(usdc), address(huge), AMOUNT, route);
     }
 
     function test_unsupportedFeedDecimalsReverts() public {
+        // As above, for a feed whose decimals change after the token was allowed.
         MockERC20 tok = new MockERC20("Tok", "TOK", 18);
-        MockAggregator feed = new MockAggregator(19, 1e19);
+        MockAggregator feed = new MockAggregator(18, 1e18);
         (bytes memory route, MockV3Pool pool) = _pairWith(tok, address(feed));
         pool.setPrice(_fairTick(pool, address(usdc), 1e6, address(tok), 1e18));
-        vm.expectRevert(
-            abi.encodeWithSelector(GuardedUniswapV3Adapter.UnsupportedFeedDecimals.selector, address(feed), uint8(19))
-        );
+        vm.mockCall(address(feed), abi.encodeWithSignature("decimals()"), abi.encode(uint8(19)));
+        vm.expectRevert(abi.encodeWithSelector(PriceFloor.UnsupportedFeedDecimals.selector, address(feed), uint8(19)));
         adapter.previewSwap(address(vault), address(usdc), address(tok), AMOUNT, route);
     }
 
@@ -707,6 +726,38 @@ contract GuardedUniswapV3AdapterTest is Test {
         assertEq(usdc.balanceOf(address(adapter)), 123);
         assertEq(vault.getGrant(grantId).spent, AMOUNT * 9_990 / 10_000);
         assertEq(usdc.allowance(address(adapter), address(router)), 0);
+    }
+
+    function test_feeOnTransferOutputCheckedAgainstTwapFloor() public {
+        // Gemini C-1: the router checks its gross output against the raised TWAP floor, but a token taxed on delivery
+        // reaches the vault 1% short. With the vault's oracle off, the vault only checks the operator's minimum of 1,
+        // so the adapter must check what actually arrived.
+        MockTaxOnReceiveERC20 taxed = new MockTaxOnReceiveERC20("Taxed", "TAX", 8);
+        MockV3Pool pool = factory.createPool(address(usdc), address(taxed), 500);
+        pool.setPrice(_fairTick(pool, address(usdc), 100_000e6, address(taxed), 1e8));
+        bytes memory route = abi.encodePacked(address(usdc), uint24(500), address(taxed));
+        FrogVault.TokenSetting[] memory s = new FrogVault.TokenSetting[](1);
+        s[0] = _setting(address(taxed), address(0), true);
+        bytes32[] memory routes = new bytes32[](1);
+        routes[0] = keccak256(route);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grantParams(routes);
+        ps[0].tokenOut = address(taxed);
+        vm.startPrank(owner);
+        vault.setTokens(s);
+        uint256 id = vault.grant(ps)[0];
+        vm.stopPrank();
+
+        // The router's own check passes (otherwise it would revert "Too little received"); the adapter's does not.
+        vm.prank(operator);
+        vm.expectPartialRevert(GuardedUniswapV3Adapter.InsufficientOutput.selector);
+        vault.execute(id, AMOUNT, 1, route, block.timestamp);
+    }
+
+    function test_swapReturnsMeasuredOutput() public {
+        uint256 before = wbtc.balanceOf(address(vault));
+        uint256 out = _exec(grantId, oneHop, 0);
+        assertEq(out, wbtc.balanceOf(address(vault)) - before);
     }
 
     function test_feeOnTransferInputReverts() public {
