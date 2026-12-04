@@ -1,5 +1,6 @@
 {
   "chainId": 84532,
+  "testnet": true,
   "rpcUrl": "https://sepolia.base.org",
   "factory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
   "startBlock": 67025755,

@@ -670,6 +670,12 @@ func (s *Store) MoneyInput(addr common.Address, p MoneyParams) (money.Input, boo
 	if v == nil {
 		return money.Input{}, false
 	}
+	return s.moneyInputLocked(v, p), true
+}
+
+// moneyInputLocked is MoneyInput for a vault the caller holds the read lock for.
+func (s *Store) moneyInputLocked(v *vaultState, p MoneyParams) money.Input {
+	addr := v.Address
 	f := s.ownFacts(v)
 	in := money.Input{Vault: addr, Transfers: f.Transfers, Events: f.Events, Native: p.Native, Now: money.Unix(p.Now),
 		Balances: map[common.Address]string{}}
@@ -762,5 +768,5 @@ func (s *Store) MoneyInput(addr common.Address, p MoneyParams) (money.Input, boo
 		in.ExtraPartialReasons = append(in.ExtraPartialReasons, r)
 	}
 	sort.Strings(in.ExtraPartialReasons)
-	return in, true
+	return in
 }
