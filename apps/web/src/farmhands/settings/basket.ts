@@ -114,18 +114,29 @@ export function buildBasketFromIntent(
   if (!assets.length || assets.length > MAX_HIRE_ASSETS) throw new Error("Choose between one and fifteen basket assets.");
   const tokenSettings = [tokenSetting(stable, options.stableSpreadBps ?? DEFAULT_SPREAD_BPS, advanced)];
   const grants: BuiltGrant[] = [];
-  const count = assets.reduce((sum, { intent }) => sum + intent.sides.length, 0);
-  const totalWeight = assets.reduce((sum, { weight }) => sum + (weight || 1n), 0n);
+  const totalWeight = assets.reduce((sum, { weight }) => sum + weight, 0n);
+  const presetBudget = usd(preset.buy[1]);
+  const allocations = assets.map(({ weight, intent, override, ...entry }) => {
+    const defaultBudget = totalWeight === 0n
+      ? presetBudget / BigInt(assets.length)
+      : presetBudget * weight / totalWeight;
+    // A zero target cannot authorize buys. A sell still needs a positive budget.
+    const sides = intent.sides.filter((side) => side === "buy"
+      ? weight > 0n
+      : defaultBudget > 0n || override?.sell?.budgetUsd !== undefined);
+    return { ...entry, intent, override, defaultBudget, sides };
+  });
+  const count = allocations.reduce((sum, { sides }) => sum + sides.length, 0);
   const expiry = nowSeconds + BigInt(preset.expiryDays) * 86_400n;
   const perGrantExecutions = Math.max(1, Math.floor(Number(preset.runs) / Math.max(1, count)));
   let maxUsd = 0n;
 
-  for (const { asset, intent, override, weight } of assets) {
+  for (const { asset, intent, override, defaultBudget, sides } of allocations) {
     tokenSettings.push(tokenSetting(asset, override?.maxSpreadBps ?? DEFAULT_SPREAD_BPS, advanced));
-    const defaultBudget = usd(preset.buy[1]) * (weight || 1n) / totalWeight;
+    if (sides.length === 0) continue;
     const encoding = adapter.routeEncoding;
     const v3Fee = encoding === "uniswap-v3-path" ? chooseV3Fee(registry, stable, asset, override?.v3Fee) : undefined;
-    for (const side of intent.sides) {
+    for (const side of sides) {
       const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
       const adjust = override?.[side];
       const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);

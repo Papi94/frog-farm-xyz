@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import snapshot from "../../../../../schemas/farmhands/settings-snapshot.json";
-import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, type SettingsPermitContext } from "./validation";
+import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
@@ -64,4 +64,15 @@ it("rejects a trailing newline on a lowercase locator or public note", () => {
   const fixture = fixtureFiles("weathervane", "valid")[0].json as Record<string, unknown>;
   expect(readFarmhandSettings({ ...fixture, stable: `${fixture.stable}\n` })).toMatchObject({ ok: false });
   expect(readFarmhandSettings({ ...fixture, notes: "owner note\n" })).toMatchObject({ ok: false });
+});
+
+
+it("exposes News Gate on by default and preserves existing Trench Digger settings", () => {
+  const settings = fixtureFiles("trench-digger", "valid")[0].json as Record<string, unknown>;
+  expect(TRENCH_DIGGER_DEFAULTS.newsGate).toBe("on");
+  expect(readFarmhandSettings(settings)).toEqual({ ok: true, settings });
+  for (const newsGate of ["on", "off"]) {
+    expect(readFarmhandSettings({ ...settings, newsGate })).toMatchObject({ ok: true, settings: { newsGate } });
+  }
+  expect(readFarmhandSettings({ ...settings, newsGate: "maybe" })).toMatchObject({ ok: false });
 });

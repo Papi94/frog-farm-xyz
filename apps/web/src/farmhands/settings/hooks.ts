@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef } from "react";
-import { concatHex, decodeFunctionData, isHex, size, type Address, type Hex } from "viem";
+import { decodeFunctionData, isHex, size, type Address, type Hex } from "viem";
 import { useConfig } from "wagmi";
 import { getConnection, writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
@@ -11,12 +11,11 @@ import { getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import type { ActivityItem } from "@/lib/chainReads";
 import { wasSubmitted } from "@/lib/tx";
-import { encodeMulticall } from "@/lib/vaultCalls";
 import type { BasketPermitOptions } from "./basket";
 import { hireReadClient } from "./chainFacts";
 import { readCurrentFarmhandSettings } from "./current";
 import { prepareHireReview, type HireReview, type HireScope } from "./prepare";
-import { decodeSettingsTransaction } from "./transaction";
+import { captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
 import { readFarmhandSettings, type FarmhandSettings } from "./validation";
 
 const receiptKey = (chain: number, vault: Address) => `frogfarm:hire-receipt:${chain}:${vault.toLowerCase()}`;
@@ -26,35 +25,26 @@ export function useHireFarmhand(scope: HireScope) {
   const tx = useTx();
   const [, remember] = useLocalStorage(receiptKey(scope.config.id, scope.vault));
   const pending = useRef(0);
-  const active = useRef<HireReview | null>(null);
+  const active = useRef<HireSigningApproval | undefined>(undefined);
 
   const clearReview = useCallback(() => {
     pending.current++;
-    active.current = null;
+    active.current = undefined;
   }, []);
   const prepare = useCallback(async (request: Parameters<typeof prepareHireReview>[1]) => {
     clearReview();
     const id = pending.current;
     const result = await prepareHireReview(scope, request);
-    if (id === pending.current) active.current = result;
+    if (id === pending.current) active.current = captureHireSigningApproval(result);
     return result;
   }, [clearReview, scope]);
 
   const sign = async (review: HireReview) => {
-    const { account, vault, config, ownerActions } = scope;
-    const transaction = review.transaction;
-    if (!ownerActions || !account || review !== active.current || !review.canSign || !transaction ||
-        review.chainId !== config.id || !review.account || !sameToken(account, review.account) || !sameToken(vault, transaction.vault)) {
-      throw new Error("Build and simulate a fresh transaction for this vault before signing.");
-    }
-    const inner = [...transaction.inner];
-    const { data, dataSuffix, settingsHash } = transaction;
-    if (concatHex([encodeMulticall(inner), dataSuffix]) !== data || decodeSettingsTransaction(data).settingsHash !== settingsHash) {
-      throw new Error("The transaction preview changed. Build a fresh review.");
-    }
+    const { vault, config } = scope;
+    const { approval, account, data, dataSuffix, inner } = requireHireSigningReview(scope, active.current, review);
     const outcome = await tx.run(config.id, async () => {
       const client = hireReadClient(config);
-      if (review.mode === "settings-only") {
+      if (approval.mode === "settings-only") {
         const expected = getHireRegistry(config).adapter?.address;
         const call = decodeFunctionData({ abi: frogVaultAbi, data: inner[0] });
         if (!expected || inner.length !== 1 || call.functionName !== "setAdapter" ||
@@ -64,14 +54,15 @@ export function useHireFarmhand(scope: HireScope) {
       }
       await client.call({ account, to: vault, data });
       const connection = getConnection(wagmi);
-      if (active.current !== review || connection.chainId !== config.id || !connection.address || !sameToken(connection.address, account)) {
+      requireHireSigningReview(scope, active.current, review);
+      if (active.current !== approval || connection.chainId !== config.id || !connection.address || !sameToken(connection.address, account)) {
         throw new Error("The wallet or transaction review changed.");
       }
       return writeContract(wagmi, {
         chainId: config.id, account, address: vault, abi: frogVaultAbi, functionName: "multicall", args: [inner], dataSuffix,
       });
     });
-    if (wasSubmitted(outcome) && active.current === review) clearReview();
+    if (wasSubmitted(outcome) && active.current === approval) clearReview();
     if (outcome.kind === "confirmed") remember(outcome.hash);
     return outcome;
   };

@@ -30,6 +30,8 @@ type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: S
   | SettingsPermitContext;
 type SettingsValidation = { ok: true; settings: FarmhandSettings } | { ok: false; issues: SettingsIssue[] };
 
+export const TRENCH_DIGGER_DEFAULTS = { newsGate: "on" } as const satisfies Pick<TrenchDiggerSettings, "newsGate">;
+
 export const PUBLIC_SETTINGS_NOTES = "Notes are public on-chain and are displayed only.";
 
 export function sanitizeFarmhandNotes(text: string): string {
@@ -211,7 +213,7 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
     return settings.assets.map((token) => ({ token, sides: ["buy"], requiredBuyStable: amount }));
   }
   return settings.basket.map(({ asset, targetPct }) => ({
-    token: asset, weight: targetPct, sides: ["buy", "sell"],
+    token: asset, weight: targetPct, sides: targetPct === 0 ? ["sell"] : ["buy", "sell"],
     requiredBuyStable: settings.farmhand === "balancer" ? settings.stepUsd : undefined,
   }));
 }

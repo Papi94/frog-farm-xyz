@@ -91,3 +91,17 @@ it("excludes Balancer from current roster lookups while allowing explicit histor
     source: "chain", settings: historicalSettings,
   });
 });
+
+
+it("rejects settings signed before the vault transferred to its current owner", async () => {
+  const client = chain();
+  const currentOwner = "0x4444444444444444444444444444444444444444";
+  client.readContract.mockImplementation(async ({ blockNumber }) => blockNumber === 123n ? owner : currentOwner);
+  await expect(readCurrentFarmhandSettings(client as unknown as PublicClient, {
+    ...options, config: { ...config, indexerUrl: undefined }, transactionHash: hash,
+    activity: [{ kind: "AdapterSet", args: {}, transactionHash: hash, blockNumber: 123n, logIndex: 1 }],
+  })).resolves.toBeNull();
+  expect(client.readContract).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    address: vault, functionName: "owner", blockTag: "latest",
+  }));
+});
