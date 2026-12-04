@@ -5,29 +5,29 @@
   "sequencerUptimeFeed": "0x0000000000000000000000000000000000000000",
   "tokens": [
     {
-      "symbol": "USDC",
-      "address": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "symbol": "tUSDC",
+      "address": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
       "feed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165"
     },
     {
-      "symbol": "WETH",
-      "address": "0x4200000000000000000000000000000000000006",
-      "feed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1"
+      "symbol": "tWBTC",
+      "address": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+      "feed": "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298"
     }
   ],
   "uniswap": {
     "staticRoutes": [
       {
-        "from": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
-        "to": "0x4200000000000000000000000000000000000006",
+        "from": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
+        "to": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
         "encoding": "v3-path",
-        "path": "0x036cbd53842c5426634e7929541ec2318f3dcf7e0000644200000000000000000000000000000000000006"
+        "path": "0x3d69fdcfe14ba14b977efacd3472aabac75272c40001f4a69ff65644c5c16de3b0295d6875f9e5ff7ef6b5"
       },
       {
-        "from": "0x4200000000000000000000000000000000000006",
-        "to": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "from": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+        "to": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
         "encoding": "v3-path",
-        "path": "0x4200000000000000000000000000000000000006000064036cbd53842c5426634e7929541ec2318f3dcf7e"
+        "path": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b50001f43d69fdcfe14ba14b977efacd3472aabac75272c4"
       }
     ]
   },

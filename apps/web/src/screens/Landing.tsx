@@ -144,7 +144,9 @@ export function Landing() {
                 <span className={`chain-icon ${isBase ? "" : "hedera"}`} aria-hidden="true">{isBase ? "−" : "H"}</span>
                 <span>
                   <strong>{chain.name}</strong>
-                  <p>{chain.factory ? (chain.routeUnavailable ?? (isBase ? "Vaults and test tokens." : "Vaults, test tokens and an oracle-priced adapter."))
+                  <p>{chain.factory ? (chain.routeUnavailable ?? (chain.adapters.some(({ kind }) => kind === "oracle-swap")
+                    ? "Vaults, test tokens and an oracle-priced adapter."
+                    : chain.testnet && chain.uniswapV3?.pools.length ? "Vaults, test tokens and a Uniswap v3 pool." : "Vaults and test tokens."))
                     : `Not deployed on ${chain.name} yet`}</p>
                 </span>
                 {chain.factory && <Status label={chain.testnet ? "Live testnet" : "Deployed"} kind="info" />}
