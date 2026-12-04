@@ -53,8 +53,13 @@ const (
 	// ReasonGasFeeUnsupported: the receipt has a fee component the indexer cannot compute exactly (a blob
 	// transaction, an OP-stack operator fee, no effectiveGasPrice).
 	ReasonGasFeeUnsupported = "gas-fee-unsupported"
-	// ReasonGasPayerUnresolved: on Hedera, the mirror node did not identify the sender's account debit.
+	// ReasonGasPayerUnresolved: on Hedera, the sender's debit is not exactly the charged fee plus the value it sent
+	// (the relay paid part, or the call moved HBAR to or from the sender), or the sender's account and its EVM
+	// address do not agree.
 	ReasonGasPayerUnresolved = "gas-payer-unresolved"
+	// ReasonGasL1FeeMissing: an OP-stack receipt (Optimism, Base, and their testnets) has no l1Fee, so the L1 data
+	// fee is unknown.
+	ReasonGasL1FeeMissing = "gas-l1-fee-missing"
 )
 
 // GasDecimals are the decimals of every gas amount: wei, or weibar on Hedera.
@@ -68,7 +73,7 @@ const (
 	GasPaidByAgent = "agent"
 )
 
-var gasReasons = []string{ReasonGasMismatch, ReasonGasFeeUnsupported, ReasonGasPayerUnresolved}
+var gasReasons = []string{ReasonGasMismatch, ReasonGasFeeUnsupported, ReasonGasPayerUnresolved, ReasonGasL1FeeMissing}
 
 // TxGas is the stored gas fact of one transaction.
 type TxGas struct {
@@ -77,8 +82,11 @@ type TxGas struct {
 	Status string      `json:"status"`
 	Reason string      `json:"reason,omitempty"`
 	Source string      `json:"source,omitempty"`
-	// Payer is the receipt's from: the account that signed and paid.
+	// Payer is the account that signed and paid: the receipt's from, and on Hedera its EVM alias (the Executed
+	// operator's form) when the receipt names it by its long-zero address.
 	Payer common.Address `json:"payer"`
+	// PayerAccount is the payer's Hedera account number (shard 0, realm 0), from the mirror node; 0 elsewhere.
+	PayerAccount uint64 `json:"payerAccount,omitempty"`
 	// FeeWei is the fee the payer paid, a decimal integer in 18-decimal units. Set only when Status is exact.
 	FeeWei string `json:"feeWei,omitempty"`
 	// The receipt's parts, kept for audit: gasUsed, effectiveGasPrice, and the OP-stack l1Fee when present.
@@ -302,11 +310,32 @@ type ExecutionGas struct {
 	TxExecutions int `json:"txExecutions"`
 }
 
-func paidBy(payer common.Address, house []common.Address) string {
-	if slices.Contains(house, payer) {
-		return GasPaidByPlatform
+// paidBy is platform when the payer is a house operator, in either Hedera form: the same EVM address (addresses
+// compare as bytes, so hex case never matters), or the long-zero address of the payer's account.
+func paidBy(f *TxGas, house []common.Address) string {
+	for _, h := range house {
+		if h == f.Payer {
+			return GasPaidByPlatform
+		}
+		if n, ok := longZeroAccount(h); ok && f.PayerAccount != 0 && n == f.PayerAccount {
+			return GasPaidByPlatform
+		}
 	}
 	return GasPaidByAgent
+}
+
+// longZeroAccount returns the account number of a Hedera long-zero address: 12 zero bytes and a non-zero number.
+func longZeroAccount(a common.Address) (uint64, bool) {
+	for _, b := range a[:12] {
+		if b != 0 {
+			return 0, false
+		}
+	}
+	var n uint64
+	for _, b := range a[12:] {
+		n = n<<8 | uint64(b)
+	}
+	return n, n != 0
 }
 
 // gasView renders an execution's fact.
@@ -319,7 +348,7 @@ func gasView(f *TxGas, house []common.Address, txExecs int) ExecutionGas {
 	out.Status, out.Source = f.Status, strOrNil(f.Source)
 	if f.Payer != (common.Address{}) {
 		payer := lowerAddr(f.Payer)
-		out.Payer, out.PaidBy = &payer, strOrNil(paidBy(f.Payer, house))
+		out.Payer, out.PaidBy = &payer, strOrNil(paidBy(f, house))
 	}
 	if f.Status == GasExact {
 		fee := f.FeeWei
@@ -369,7 +398,7 @@ func bookGas(fills []Execution, counts map[common.Hash]int, house []common.Addre
 			if reason == "" {
 				reason = ReasonGasSharedTx
 			}
-		case paidBy(f.Payer, house) == GasPaidByPlatform:
+		case paidBy(f, house) == GasPaidByPlatform:
 			fee, _ := new(big.Int).SetString(f.FeeWei, 10)
 			total.Add(total, fee)
 		}

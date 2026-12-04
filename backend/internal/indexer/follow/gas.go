@@ -58,7 +58,6 @@ type GasFetcher struct {
 	cfg    GasConfig
 	logger *slog.Logger
 	retry  map[common.Hash]*gasRetry
-	warned bool
 }
 
 type gasRetry struct {
@@ -210,6 +209,10 @@ type receiptJSON struct {
 	OperatorFeeConstant *hexutil.Big    `json:"operatorFeeConstant"`
 }
 
+// opStackChains are the OP-stack chains, whose fee includes an L1 data fee that only the receipt's l1Fee gives:
+// Optimism, Base, and their Sepolia testnets. A receipt there without l1Fee has no exact fee.
+var opStackChains = map[uint64]bool{10: true, 8453: true, 84532: true, 11155420: true}
+
 // tinybarWei is weibar per tinybar.
 var tinybarWei = big.NewInt(10_000_000_000)
 
@@ -264,6 +267,9 @@ func (g *GasFetcher) fetch(ctx context.Context, t store.GasTask) (store.TxGas, e
 		(r.OperatorFeeConstant != nil && r.OperatorFeeConstant.ToInt().Sign() != 0):
 		return store.TxGas{}, mismatch(store.ReasonGasFeeUnsupported, "OP-stack operator fee", payer)
 	}
+	if opStackChains[g.cfg.ChainID] && r.L1Fee == nil {
+		return store.TxGas{}, mismatch(store.ReasonGasL1FeeMissing, "OP-stack receipt without l1Fee", payer)
+	}
 	fee := new(big.Int).Mul(r.GasUsed.ToInt(), r.EffectiveGasPrice.ToInt())
 	if r.L1Fee != nil {
 		fee.Add(fee, r.L1Fee.ToInt())
@@ -276,9 +282,14 @@ func (g *GasFetcher) fetch(ctx context.Context, t store.GasTask) (store.TxGas, e
 	return f, nil
 }
 
-// hederaFee completes f from the mirror node: the contract result names the consensus timestamp and the sender's
-// account, and the transaction at that timestamp lists the HBAR transfers. The fee the sender paid is its debit less
-// the value it sent, at most the charged fee.
+// hederaFee completes f from the mirror node. The contract result names the consensus timestamp, the value sent,
+// and the sender's account; the EthereumTransaction at that timestamp has charged_tx_fee and the HBAR transfers.
+//
+// On Hedera the parent record's transfer list carries the net HBAR change of every account in the transaction: the
+// fee and the value the sender sent, and anything the call moved. The fee is attributed to the sender only when its
+// net debit is exactly charged_tx_fee + value, so it paid the whole fee and nothing else moved its balance. Any other
+// debit (the relay covering part of the fee, a refund or payment to the sender inside the call) cannot be split
+// exactly and is gas-payer-unresolved.
 func (g *GasFetcher) hederaFee(ctx context.Context, t store.GasTask, f store.TxGas) (store.TxGas, error) {
 	cr, err := g.cfg.Mirror.ContractResult(ctx, t.TxHash)
 	if err != nil {
@@ -296,15 +307,14 @@ func (g *GasFetcher) hederaFee(ctx context.Context, t store.GasTask, f store.TxG
 	}
 	account, ok := settings.LongZeroAccount(cr.From)
 	if !ok {
-		n, err := g.cfg.Mirror.AccountNum(ctx, cr.From)
-		if err != nil {
-			if errors.Is(err, errMirrorAnswer) {
-				return store.TxGas{}, mismatch(store.ReasonGasPayerUnresolved, "mirror sender account unresolved", f.Payer)
-			}
+		if account, err = g.accountNum(ctx, cr.From, f.Payer); err != nil {
 			return store.TxGas{}, err
 		}
-		account = n
 	}
+	if f.Payer, err = g.hederaPayer(ctx, t, f.Payer, account); err != nil {
+		return store.TxGas{}, err
+	}
+	f.PayerAccount = account
 	tx, err := g.cfg.Mirror.Transaction(ctx, cr.Timestamp)
 	if err != nil {
 		return store.TxGas{}, mirrorErr(err, f.Payer)
@@ -314,21 +324,78 @@ func (g *GasFetcher) hederaFee(ctx context.Context, t store.GasTask, f store.TxG
 	}
 	id := fmt.Sprintf("0.0.%d", account)
 	debit := new(big.Int)
-	seen := false
 	for _, tr := range tx.Transfers {
 		if tr.Account == id {
 			debit.Sub(debit, tr.Amount)
-			seen = true
 		}
 	}
-	paid := debit.Sub(debit, cr.Amount)
-	if !seen || paid.Sign() < 0 || paid.Cmp(tx.ChargedTxFee) > 0 {
-		return store.TxGas{}, mismatch(store.ReasonGasPayerUnresolved, "sender debit does not match the charged fee", f.Payer)
+	if want := new(big.Int).Add(tx.ChargedTxFee, cr.Amount); debit.Cmp(want) != 0 {
+		return store.TxGas{}, mismatch(store.ReasonGasPayerUnresolved,
+			"sender debit is not exactly the charged fee plus the value sent", f.Payer)
 	}
 	f.Source = store.GasSourceMirror
-	f.ChargedTinybar, f.PaidTinybar = tx.ChargedTxFee.String(), paid.String()
-	f.FeeWei = new(big.Int).Mul(paid, tinybarWei).String()
+	f.ChargedTinybar, f.PaidTinybar = tx.ChargedTxFee.String(), tx.ChargedTxFee.String()
+	f.FeeWei = new(big.Int).Mul(tx.ChargedTxFee, tinybarWei).String()
 	return f, nil
+}
+
+// accountNum resolves an EVM address to its account number through the mirror node. An unexpected answer is
+// gas-payer-unresolved; a transport failure stays transient.
+func (g *GasFetcher) accountNum(ctx context.Context, a, payer common.Address) (uint64, error) {
+	n, err := g.cfg.Mirror.AccountNum(ctx, a)
+	if errors.Is(err, errMirrorAnswer) {
+		return 0, mismatch(store.ReasonGasPayerUnresolved, "mirror account unresolved", payer)
+	}
+	return n, err
+}
+
+// hederaPayer returns the payer's EVM address in the form houseOperators uses, checked against the mirror node's
+// sender account. Hedera names an account either by its EVM alias or by its long-zero address (0x00…{account}):
+//
+//   - a receipt sender in alias form must resolve to the mirror's sender account;
+//   - a receipt sender in long-zero form must be that account, and is replaced by the Executed operator whose
+//     account it is (the address the vault saw), else by the account's alias, else kept.
+func (g *GasFetcher) hederaPayer(ctx context.Context, t store.GasTask, from common.Address, account uint64) (common.Address, error) {
+	if n, ok := settings.LongZeroAccount(from); ok {
+		if n != account {
+			return common.Address{}, mismatch(store.ReasonGasPayerUnresolved, "receipt sender is not the mirror sender", from)
+		}
+		for _, op := range t.Operators {
+			if op == from {
+				return op, nil
+			}
+			if _, long := settings.LongZeroAccount(op); long {
+				continue
+			}
+			m, err := g.accountNum(ctx, op, from)
+			if err != nil {
+				var mm *gasMismatch
+				if errors.As(err, &mm) {
+					continue // the operator has no account the mirror knows: not this sender
+				}
+				return common.Address{}, err
+			}
+			if m == account {
+				return op, nil
+			}
+		}
+		alias, found, err := g.cfg.Mirror.AccountAlias(ctx, account)
+		if err != nil {
+			return common.Address{}, mirrorErr(err, from)
+		}
+		if found {
+			return alias, nil
+		}
+		return from, nil
+	}
+	n, err := g.accountNum(ctx, from, from)
+	if err != nil {
+		return common.Address{}, err
+	}
+	if n != account {
+		return common.Address{}, mismatch(store.ReasonGasPayerUnresolved, "receipt sender is not the mirror sender", from)
+	}
+	return from, nil
 }
 
 // mirrorErr makes an unexpected mirror answer a mismatch, so that it is asked again only MismatchTries times. Other

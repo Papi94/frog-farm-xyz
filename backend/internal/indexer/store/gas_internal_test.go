@@ -29,3 +29,27 @@ func TestBookGasSharedTx(t *testing.T) {
 		t.Fatalf("no fills %+v", g)
 	}
 }
+
+// TestPaidByAddressForms: a house operator matches by EVM address, or by the long-zero address of the payer's
+// Hedera account; a long-zero house entry never matches a payer without an account, and an agent stays an agent.
+func TestPaidByAddressForms(t *testing.T) {
+	alias := common.HexToAddress("0x8959ece1cc5b6b330598141d82258e96c45fd05b")
+	longZero := common.HexToAddress("0x0000000000000000000000000000000000b2ce8c") // 0.0.11718284
+	agent := common.HexToAddress("0x0c43180872f59b904cd78510d40da114909a1b98")
+	for _, c := range []struct {
+		name  string
+		fact  TxGas
+		house []common.Address
+		want  string
+	}{
+		{"alias house, alias payer", TxGas{Payer: alias, PayerAccount: 11718284}, []common.Address{alias}, GasPaidByPlatform},
+		{"long-zero house, alias payer", TxGas{Payer: alias, PayerAccount: 11718284}, []common.Address{longZero}, GasPaidByPlatform},
+		{"alias house, long-zero payer kept", TxGas{Payer: longZero, PayerAccount: 11718284}, []common.Address{longZero}, GasPaidByPlatform},
+		{"long-zero house, EVM payer without account", TxGas{Payer: alias}, []common.Address{longZero}, GasPaidByAgent},
+		{"agent", TxGas{Payer: agent, PayerAccount: 11725088}, []common.Address{alias, longZero}, GasPaidByAgent},
+	} {
+		if got := paidBy(&c.fact, c.house); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}

@@ -1,6 +1,9 @@
 package store_test
 
 import (
+	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -111,5 +114,44 @@ func TestGasCommitRejects(t *testing.T) {
 	}
 	if stored, pending := s.GasCounts(); stored != 0 || pending != 6 {
 		t.Fatalf("counts %d %d", stored, pending)
+	}
+}
+
+// TestGasLinesStripForRollback: the README's rollback removes exactly the gas lines (grep -v of
+// `^[0-9a-f]{8} {"t":"gas"`), and the rest of the log still opens, with those fees pending again.
+func TestGasLinesStripForRollback(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	commitAll(t, s, fillsHistory(t))
+	op := it.DevAddress(t, 1)
+	if _, err := s.CommitGas(store.GasBatch{Items: []store.TxGas{exactGas(tx(10), 14, op, "1")}}); err != nil {
+		t.Fatal(err)
+	}
+	path := store.LogPath(s)
+	s.Close()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gasLine := regexp.MustCompile(`^[0-9a-f]{8} \{"t":"gas"`)
+	var kept []string
+	dropped := 0
+	for _, line := range strings.SplitAfter(string(b), "\n") {
+		if gasLine.MatchString(line) {
+			dropped++
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if dropped != 1 {
+		t.Fatalf("dropped %d gas lines", dropped)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(kept, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir)
+	defer s.Close()
+	if stored, pending := s.GasCounts(); stored != 0 || pending != 6 {
+		t.Fatalf("after strip %d %d", stored, pending)
 	}
 }

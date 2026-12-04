@@ -56,7 +56,10 @@ const (
 // errMirrorAnswer is a mirror answer that is not the expected shape.
 var errMirrorAnswer = errors.New("mirror node: unexpected answer")
 
-// ContractResult is the part of a mirror contract result the fee needs. Amount is the HBAR value sent, in tinybars.
+// ContractResult is the part of a mirror contract result the fee needs. Amount is the HBAR value sent, in tinybars;
+// the mirror node serves null for some results, which reads as 0. That never hides a value: the fee is attributed
+// only when the sender's debit is exactly the charged fee plus Amount, so a value it left out makes the fee
+// unresolved.
 type ContractResult struct {
 	Hash        common.Hash
 	BlockNumber uint64
@@ -199,6 +202,32 @@ func (c *HederaFees) AccountNum(ctx context.Context, a common.Address) (uint64, 
 		return 0, errMirrorAnswer
 	}
 	return n, nil
+}
+
+// AccountAlias returns an account's EVM alias, or found false when it has none (an ED25519 account).
+func (c *HederaFees) AccountAlias(ctx context.Context, num uint64) (common.Address, bool, error) {
+	id := "0.0." + strconv.FormatUint(num, 10)
+	var doc struct {
+		Account    string  `json:"account"`
+		EVMAddress *string `json:"evm_address"`
+	}
+	if err := c.get(ctx, "/api/v1/accounts/"+id, &doc); err != nil {
+		return common.Address{}, false, err
+	}
+	if doc.Account != id {
+		return common.Address{}, false, errMirrorAnswer
+	}
+	if doc.EVMAddress == nil || *doc.EVMAddress == "" {
+		return common.Address{}, false, nil
+	}
+	if !hexAddrPattern.MatchString(*doc.EVMAddress) {
+		return common.Address{}, false, errMirrorAnswer
+	}
+	a := common.HexToAddress(*doc.EVMAddress)
+	if n, long := settings.LongZeroAccount(a); long && n == num {
+		return common.Address{}, false, nil // the mirror's own long-zero form: no alias
+	}
+	return a, true, nil
 }
 
 // get fetches path and decodes the JSON body into out, keeping numbers exact.
