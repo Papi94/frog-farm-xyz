@@ -2,7 +2,7 @@ import { keccak256, toBytes, type Address, type Hex } from "viem";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
 import type { BasketAdjust, BasketPermitOptions } from "@/farmhands/settings/basket";
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
-import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes } from "@/farmhands/settings/validation";
+import { hireCadenceIssue, readFarmhandSettings } from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
 import type { PermitPreset } from "./permit";
 import type { RouteAvailability } from "./routeAvailability";
@@ -10,29 +10,28 @@ import type { WizardForm } from "./wizard";
 
 export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
-export type DecisionModelMode = "on" | "rules-only";
-export type NewsCautionMode = "standard" | "strict";
-export type ExecutionMode = "swap";
+export type DecisionModelMode = "off" | "on";
+export type NewsGateMode = "on" | "off";
+export type OnParkMode = "hold" | "exit-to-cash";
 export type PriceSourceMode = "coinbase" | "chainlink";
 
-export interface WeathervaneBasketItem {
-  asset: string;
-  targetPct: number;
-  trimAbovePct: number;
-}
-
-export interface WeathervaneSettingsV1 {
-  schemaVersion: "1";
+export interface WeathervaneSettingsV2 {
+  schemaVersion: "2";
   farmhand: "weathervane";
-  rulebook: "weathervane-btc-1.1.0";
+  rulebook: "regime-switch-2.0.0";
   chainId: number;
   stable: string;
-  basket: WeathervaneBasketItem[];
-  comfort: ComfortTier;
+  asset: string;
+  maDays: number;
+  hysteresisPct: number;
+  riskOnSharePct: number;
+  rebalanceBandPct: number;
+  lossParkPct: number;
+  onPark: OnParkMode;
+  resumeNonce: number;
+  fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
-  newsCaution: NewsCautionMode;
-  execution: ExecutionMode;
-  notes?: string;
+  newsGate: NewsGateMode;
 }
 
 export type TrenchDiggerTrigger =
@@ -54,10 +53,11 @@ export interface TrenchDiggerSettingsV1 {
   maxBuysPerDay: number;
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
+  newsGate: NewsGateMode;
 }
 
 export type FarmhandSettingsPayload =
-  | WeathervaneSettingsV1
+  | WeathervaneSettingsV2
   | TrenchDiggerSettingsV1;
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
@@ -95,11 +95,18 @@ export interface HireSettingsDraft {
   totalPerTradeUsd: number;
   totalBudgetUsd: number;
   basket: HireBasketRow[];
-  // Weathervane-specific
+  // Weathervane v2 trend & safeguards
+  maDays: number;
+  hysteresisPct: number;
+  riskOnSharePct: number;
+  rebalanceBandPct: number;
+  lossParkPct: number;
+  onPark: OnParkMode;
+  resumeNonce: number;
+  fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
-  newsCaution: NewsCautionMode;
-  execution: ExecutionMode;
-  notes: string;
+  // Shared News Gate (Weathervane v2 + Trench Digger v1)
+  newsGate: NewsGateMode;
   // Trench Digger-specific
   triggers: TrenchDiggerTrigger[];
   buySize: string;
@@ -136,7 +143,7 @@ export interface HireBasketTotals {
 }
 
 export interface CanonicalSettingsBundle {
-  schemaId: "weathervane.v1" | "trench-digger.v1";
+  schemaId: "weathervane.v2" | "trench-digger.v1";
   payload: FarmhandSettingsPayload;
   canonicalJson: string;
   hash: Hex;
@@ -153,7 +160,6 @@ export interface HireSettingsHookAdapter {
   validateSettings?: (payload: FarmhandSettingsPayload) => readonly HireValidationIssue[];
 }
 
-const FORBIDDEN_NOTES_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/;
 const CANONICAL_AMOUNT_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{0,17}[1-9])?$/;
 
 export const COMFORT_DEFAULTS: Record<
@@ -258,10 +264,11 @@ export function createInitialHireDraft(input: {
 }): HireSettingsDraft {
   const comfort = input.comfort ?? "standard";
   const tier = COMFORT_DEFAULTS[comfort];
-  const count = Math.max(1, input.initialAssets.length);
-  const perTarget = Math.max(5, Math.min(40, Math.floor(80 / count)));
+  const chosenAssets = input.farmhand === "weathervane" ? input.initialAssets.slice(0, 1) : input.initialAssets;
+  const count = Math.max(1, chosenAssets.length);
+  const perTarget = input.farmhand === "weathervane" ? 60 : Math.max(5, Math.min(40, Math.floor(80 / count)));
 
-  const rawBasket: HireBasketRow[] = input.initialAssets.map((t) => ({
+  const rawBasket: HireBasketRow[] = chosenAssets.map((t) => ({
     address: t.address,
     symbol: t.symbol,
     decimals: t.decimals,
@@ -286,10 +293,16 @@ export function createInitialHireDraft(input: {
     totalPerTradeUsd: tier.totalPerTradeUsd,
     totalBudgetUsd: tier.totalBudgetUsd,
     basket,
-    decisionModel: "on",
-    newsCaution: "standard",
-    execution: "swap",
-    notes: "",
+    maDays: 50,
+    hysteresisPct: 3,
+    riskOnSharePct: 60,
+    rebalanceBandPct: 10,
+    lossParkPct: 12,
+    onPark: "hold",
+    resumeNonce: 0,
+    fillCostAlertBps: undefined,
+    decisionModel: "off",
+    newsGate: "on",
     triggers: [
       { kind: "drop24hPct", pct: 3 },
       { kind: "belowHighPct", days: 7, pct: 8 },
@@ -315,7 +328,7 @@ export function canonicalJsonString(value: unknown): string {
 }
 
 function encodeBundle(
-  schemaId: "weathervane.v1" | "trench-digger.v1",
+  schemaId: "weathervane.v2" | "trench-digger.v1",
   payload: FarmhandSettingsPayload,
 ): CanonicalSettingsBundle {
   try {
@@ -341,24 +354,25 @@ export function buildCanonicalSettings(
   const stable = draft.stableAddress.toLowerCase();
 
   if (draft.farmhand === "weathervane") {
-    const payload: WeathervaneSettingsV1 = {
-      schemaVersion: "1",
+    const payload: WeathervaneSettingsV2 = {
+      schemaVersion: "2",
       farmhand: "weathervane",
-      rulebook: "weathervane-btc-1.1.0",
+      rulebook: "regime-switch-2.0.0",
       chainId,
       stable,
-      basket: draft.basket.map((row) => ({
-        asset: row.address.toLowerCase(),
-        targetPct: Math.round(row.targetPct),
-        trimAbovePct: Math.round(row.trimAbovePct),
-      })),
-      comfort: draft.comfort,
+      asset: draft.basket[0].address.toLowerCase(),
+      maDays: Math.round(draft.maDays),
+      hysteresisPct: Number(draft.hysteresisPct),
+      riskOnSharePct: Math.round(draft.riskOnSharePct),
+      rebalanceBandPct: Math.round(draft.rebalanceBandPct),
+      lossParkPct: Math.round(draft.lossParkPct),
+      onPark: draft.onPark,
+      resumeNonce: Math.round(draft.resumeNonce),
+      ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: Math.round(draft.fillCostAlertBps) } : {}),
       decisionModel: draft.decisionModel,
-      newsCaution: draft.newsCaution,
-      execution: draft.execution,
-      ...(draft.notes.length > 0 ? { notes: draft.notes } : {}),
+      newsGate: draft.newsGate,
     };
-    return encodeBundle("weathervane.v1", payload);
+    return encodeBundle("weathervane.v2", payload);
   }
 
   const payload: TrenchDiggerSettingsV1 = {
@@ -375,6 +389,7 @@ export function buildCanonicalSettings(
     maxBuysPerDay: Math.round(draft.maxBuysPerDay),
     priceSource: draft.priceSource,
     maxSourceGapPct: draft.maxSourceGapPct,
+    newsGate: draft.newsGate,
   };
   return encodeBundle("trench-digger.v1", payload);
 }
@@ -497,115 +512,120 @@ export function validateHireSettings(
   }
 
   if (draft.farmhand === "weathervane") {
-    const targetSum = draft.basket.reduce((sum, row) => sum + Math.round(row.targetPct), 0);
-    if (targetSum > 90) {
-      const largest = [...draft.basket].sort((a, b) => b.targetPct - a.targetPct)[0];
-      const excess = targetSum - 90;
-      const lowered = Math.max(5, Math.round(largest.targetPct) - excess);
-      const canSingleFix = targetSum - (Math.round(largest.targetPct) - lowered) <= 90;
+    if (draft.basket.length > 1) {
       issues.push({
-        id: "wv-target-sum",
-        field: "basket",
-        assetAddress: canSingleFix ? largest.address : undefined,
+        id: "wv-single-asset",
+        field: "asset",
         severity: "error",
-        message: `Target shares add up to ${targetSum}%, above the 90% maximum so at least 10% stays in cash.`,
-        fix: canSingleFix
-          ? {
-              label: `Lower ${largest.symbol} target to ${lowered}%`,
-              apply: (d) => ({
-                ...d,
-                basket: d.basket.map((r) =>
-                  r.address.toLowerCase() === largest.address.toLowerCase()
-                    ? { ...r, targetPct: lowered, trimAbovePct: Math.max(r.trimAbovePct, lowered + 5) }
-                    : r,
-                ),
-              }),
-            }
-          : {
-              label: "Scale targets to 90%",
-              apply: (d) => {
-                const factor = 90 / targetSum;
-                let running = 0;
-                const scaled = d.basket.map((r, idx) => {
-                  const next = idx === d.basket.length - 1
-                    ? Math.max(5, 90 - running)
-                    : Math.max(5, Math.floor(r.targetPct * factor));
-                  running += next;
-                  return { ...r, targetPct: next, trimAbovePct: Math.max(r.trimAbovePct, Math.min(80, next + 8)) };
-                });
-                return { ...d, basket: scaled };
-              },
-            },
-      });
-    }
-
-    for (const row of draft.basket) {
-      const t = Math.round(row.targetPct);
-      const trim = Math.round(row.trimAbovePct);
-      if (t < 5 || t > 60) {
-        const clamped = Math.min(60, Math.max(5, t));
-        issues.push({
-          id: `wv-target-bounds-${row.address}`,
-          field: "basket",
-          assetAddress: row.address,
-          severity: "error",
-          message: `${row.symbol} target must stay between 5% and 60%.`,
-          fix: {
-            label: `Set ${row.symbol} target to ${clamped}%`,
-            apply: (d) => ({
-              ...d,
-              basket: d.basket.map((r) =>
-                r.address === row.address
-                  ? { ...r, targetPct: clamped, trimAbovePct: Math.max(r.trimAbovePct, Math.min(80, clamped + 5)) }
-                  : r,
-              ),
-            }),
-          },
-        });
-      }
-      if (trim <= t || trim > 80 || trim < 6) {
-        const safeTrim = Math.min(80, Math.max(6, Math.min(60, Math.max(5, t)) + 10));
-        issues.push({
-          id: `wv-trim-${row.address}`,
-          field: "basket",
-          assetAddress: row.address,
-          severity: "error",
-          message: `${row.symbol} trim line must sit above its ${t}% target and at most 80%.`,
-          fix: {
-            label: `Set ${row.symbol} trim to ${safeTrim}%`,
-            apply: (d) => ({
-              ...d,
-              basket: d.basket.map((r) => (r.address === row.address ? { ...r, trimAbovePct: safeTrim } : r)),
-            }),
-          },
-        });
-      }
-    }
-
-    if (draft.notes.length > 280) {
-      issues.push({
-        id: "wv-notes-length",
-        field: "notes",
-        severity: "error",
-        message: "Notes must stay at or under 280 characters.",
+        message: "Weathervane rides one asset against your cash token.",
         fix: {
-          label: "Shorten to 280 characters",
-          apply: (d) => ({ ...d, notes: d.notes.trim().slice(0, 280).trimEnd() }),
+          label: `Keep ${draft.basket[0].symbol} only`,
+          apply: (d) => ({ ...d, basket: d.basket.slice(0, 1) }),
         },
       });
-    } else if (draft.notes.length > 0 && (/^ | $/.test(draft.notes) || FORBIDDEN_NOTES_RE.test(draft.notes))) {
+    }
+
+    const ma = Math.round(draft.maDays);
+    if (!Number.isFinite(draft.maDays) || !Number.isInteger(draft.maDays) || ma < 20 || ma > 200) {
+      const clamped = Math.min(200, Math.max(20, Number.isFinite(ma) ? ma : 50));
       issues.push({
-        id: "wv-notes-chars",
-        field: "notes",
+        id: "wv-ma-days",
+        field: "maDays",
         severity: "error",
-        message: "Notes must be plain single-line text without leading or trailing spaces.",
-          fix: {
-            label: "Clean up notes",
-            apply: (d) => ({
-              ...d,
-              notes: sanitizeFarmhandNotes(d.notes),
-            }),
-          },
+        message: "Moving average look-back must be a whole number between 20 and 200 days.",
+        fix: {
+          label: `Set to ${clamped} days`,
+          apply: (d) => ({ ...d, maDays: clamped }),
+        },
+      });
+    }
+
+    if (!Number.isFinite(draft.hysteresisPct) || draft.hysteresisPct < 0 || draft.hysteresisPct > 10) {
+      const clamped = Math.min(10, Math.max(0, Number.isFinite(draft.hysteresisPct) ? draft.hysteresisPct : 3));
+      issues.push({
+        id: "wv-hysteresis",
+        field: "hysteresisPct",
+        severity: "error",
+        message: "Trend flip buffer must stay between 0% and 10%.",
+        fix: {
+          label: `Set buffer to ${clamped}%`,
+          apply: (d) => ({ ...d, hysteresisPct: clamped }),
+        },
+      });
+    }
+
+    const share = Math.round(draft.riskOnSharePct);
+    if (!Number.isFinite(draft.riskOnSharePct) || !Number.isInteger(draft.riskOnSharePct) || share < 10 || share > 80) {
+      const clamped = Math.min(80, Math.max(10, Number.isFinite(share) ? share : 60));
+      issues.push({
+        id: "wv-risk-on-share",
+        field: "riskOnSharePct",
+        severity: "error",
+        message: "Asset share when the trend is up must stay between 10% and 80%.",
+        fix: {
+          label: `Set asset share to ${clamped}%`,
+          apply: (d) => ({ ...d, riskOnSharePct: clamped }),
+        },
+      });
+    }
+
+    const band = Math.round(draft.rebalanceBandPct);
+    if (!Number.isFinite(draft.rebalanceBandPct) || !Number.isInteger(draft.rebalanceBandPct) || band < 5 || band > 15) {
+      const clamped = Math.min(15, Math.max(5, Number.isFinite(band) ? band : 10));
+      issues.push({
+        id: "wv-rebalance-band",
+        field: "rebalanceBandPct",
+        severity: "error",
+        message: "Drift band must stay between 5% and 15%.",
+        fix: {
+          label: `Set drift band to ${clamped}%`,
+          apply: (d) => ({ ...d, rebalanceBandPct: clamped }),
+        },
+      });
+    }
+
+    const park = Math.round(draft.lossParkPct);
+    if (!Number.isFinite(draft.lossParkPct) || !Number.isInteger(draft.lossParkPct) || park < 8 || park > 20) {
+      const clamped = Math.min(20, Math.max(8, Number.isFinite(park) ? park : 12));
+      issues.push({
+        id: "wv-loss-park",
+        field: "lossParkPct",
+        severity: "error",
+        message: "Max loss park line must stay between 8% and 20%.",
+        fix: {
+          label: `Set park line to ${clamped}%`,
+          apply: (d) => ({ ...d, lossParkPct: clamped }),
+        },
+      });
+    }
+
+    if (!Number.isInteger(draft.resumeNonce) || draft.resumeNonce < 0 || draft.resumeNonce > 4_294_967_295) {
+      issues.push({
+        id: "wv-resume-nonce",
+        field: "resumeNonce",
+        severity: "error",
+        message: "Resume counter must be a whole number starting at 0.",
+        fix: {
+          label: "Reset resume counter to 0",
+          apply: (d) => ({ ...d, resumeNonce: 0 }),
+        },
+      });
+    }
+
+    if (
+      draft.fillCostAlertBps !== undefined &&
+      (!Number.isInteger(draft.fillCostAlertBps) || draft.fillCostAlertBps < 10 || draft.fillCostAlertBps > 140)
+    ) {
+      const clamped = Math.min(140, Math.max(10, Number.isFinite(draft.fillCostAlertBps) ? Math.round(draft.fillCostAlertBps) : 90));
+      issues.push({
+        id: "wv-fill-cost",
+        field: "fillCostAlertBps",
+        severity: "error",
+        message: "Fill cost alert must stay between 10 and 140 bps, or leave blank for the network default.",
+        fix: {
+          label: `Set fill cost alert to ${clamped} bps`,
+          apply: (d) => ({ ...d, fillCostAlertBps: clamped }),
+        },
       });
     }
   }
@@ -949,7 +969,10 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
 
   if (draft.farmhand === "trench-digger") {
     const first = draft.triggers[0] ? describeTrigger(draft.triggers[0], symbols.length === 1 ? symbols[0] : "any basket asset") : "Buy dips";
-    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, never selling, cross-checked against Chainlink within ${draft.maxSourceGapPct}%.`;
+    const gate = draft.newsGate === "on"
+      ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
+      : "News Gate is off.";
+    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, never selling, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${gate}`;
   }
 
   if (draft.farmhand === "blue-chip") {
@@ -960,6 +983,12 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
     return `Allow your outside operator to trade ${marketText} against ${draft.stableSymbol} within your per-trade caps, rate window, and Chainlink price floor.`;
   }
 
-  const modelText = draft.decisionModel === "on" ? "with the decision model double-checking trades" : "using fixed rules only";
-  return `Ride the 50-day trend on ${marketText}, staying in the market when the trend is up and in ${draft.stableSymbol} when it breaks ${modelText}, with ${draft.newsCaution} news caution.`;
+  const asset = symbols[0] ?? "your asset";
+  const gateText = draft.newsGate === "on"
+    ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
+    : "News Gate is off.";
+  const modelText = draft.decisionModel === "on"
+    ? "Decision model shadow check enabled before buys."
+    : "Fixed rules only, decision model off.";
+  return `Hold ${draft.riskOnSharePct}% in ${asset} more than ${draft.hysteresisPct}% above its ${draft.maDays}-day average, move to ${draft.stableSymbol} more than ${draft.hysteresisPct}% below, and hold steady in between. ${gateText} ${modelText}`;
 }

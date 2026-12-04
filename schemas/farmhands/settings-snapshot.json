@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "49a6d2d6fca08739ad9dd8bbb5119f3855829e06",
+  "schemaCommit": "50c0adf50839ee51c42a8fc09a4af1511e52b89d",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -567,7 +567,7 @@
     },
     {
       "path": "schemas/farmhands/trench-digger.v1.schema.json",
-      "gitBlob": "95d6aecabd11780730c7c761913679545cc2949c"
+      "gitBlob": "01d5438a762aad175bf47e5930ee49a3256493ed"
     },
     {
       "path": "schemas/farmhands/vectors.json",
@@ -576,6 +576,10 @@
     {
       "path": "schemas/farmhands/weathervane.v1.schema.json",
       "gitBlob": "9857b8bdd9c19ef31e998c8475c4b1631a523ab9"
+    },
+    {
+      "path": "schemas/farmhands/weathervane.v2.schema.json",
+      "gitBlob": "5d74cee047cca40592b73e7509e582f7b61bc6a4"
     }
   ],
   "vectorCommit": "49a6d2d6fca08739ad9dd8bbb5119f3855829e06"

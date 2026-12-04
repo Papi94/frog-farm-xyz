@@ -53,7 +53,7 @@ export const WEATHERVANE_STEPS = [
 export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "weathervane",
-    schemaId: "weathervane.v1",
+    schemaId: "weathervane.v2",
     name: "Weathervane",
     badge: "50-day trend",
     tagline: "Rides the 50-day trend. In the market when the trend is up, in cash when it breaks.",

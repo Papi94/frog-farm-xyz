@@ -32,61 +32,86 @@ export const TEST_BASE_TEN_ASSET_TOKENS: readonly TokenInfo[] = [
 const STABLE: TokenInfo = { symbol: "USDC", name: "USD Coin", address: USDC, decimals: 6, kind: "stable" };
 
 describe("hireSettings schemas, validation, one-click fixes, and totals", () => {
-  it("builds valid canonical weathervane.v1 JSON and deterministic keccak256 hash for a 10-asset basket", () => {
+  it("builds valid canonical weathervane.v2 JSON and deterministic FFS1 suffix with 50-day trend defaults", () => {
     const draft = createInitialHireDraft({
       farmhand: "weathervane",
       stable: STABLE,
       initialAssets: TEST_BASE_TEN_ASSET_TOKENS,
       comfort: "standard",
     });
-    expect(draft.basket).toHaveLength(10);
-    expect(validateHireSettings(draft)).toEqual([]);
+    expect(draft.basket).toHaveLength(1);
+    expect(validateHireSettings(draft, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
 
     const bundle = buildCanonicalSettings(draft, 8453);
-    expect(bundle?.schemaId).toBe("weathervane.v1");
-    expect(bundle?.payload.farmhand).toBe("weathervane");
-    expect(bundle?.payload.stable).toBe(USDC.toLowerCase());
+    expect(bundle?.schemaId).toBe("weathervane.v2");
+    expect(bundle?.payload).toMatchObject({
+      schemaVersion: "2",
+      farmhand: "weathervane",
+      rulebook: "regime-switch-2.0.0",
+      chainId: 8453,
+      stable: USDC.toLowerCase(),
+      asset: TEST_BASE_TEN_ASSET_TOKENS[0].address.toLowerCase(),
+      maDays: 50,
+      hysteresisPct: 3,
+      riskOnSharePct: 60,
+      rebalanceBandPct: 10,
+      lossParkPct: 12,
+      onPark: "hold",
+      resumeNonce: 0,
+      decisionModel: "off",
+      newsGate: "on",
+    });
     expect(bundle?.hash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(bundle?.dataSuffix).toMatch(/^0x[0-9a-f]+$/);
-    expect(bundle?.canonicalJson).not.toContain(USDC); // lowercase address required by schema
+    expect(bundle?.canonicalJson).not.toContain(USDC);
     const decoded = decodeSettingsSuffix(bundle!.dataSuffix!);
     expect(decoded.settingsHash).toBe(bundle!.hash);
     expect(decoded.canonicalJson).toBe(bundle!.canonicalJson);
   });
 
-  it("provides gentle inline validation and one-click fixes for Weathervane target total and trim line", () => {
+  it("provides gentle inline validation and one-click fixes for Weathervane v2 bounds and single-asset rule", () => {
     const draft = createInitialHireDraft({
       farmhand: "weathervane",
       stable: STABLE,
-      initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 2),
+      initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 1),
     });
     const broken = {
       ...draft,
-      basket: [
-        { ...draft.basket[0], targetPct: 55, trimAbovePct: 50 },
-        { ...draft.basket[1], targetPct: 45, trimAbovePct: 60 },
-      ],
+      maDays: 10,
+      hysteresisPct: 15,
+      riskOnSharePct: 90,
+      rebalanceBandPct: 2,
+      lossParkPct: 25,
+      fillCostAlertBps: 200,
     };
-    const issues = validateHireSettings(broken);
-    const sumIssue = issues.find((i) => i.id === "wv-target-sum");
-    const trimIssue = issues.find((i) => i.id.startsWith("wv-trim-"));
-    expect(sumIssue?.fix?.label).toBe("Lower cbBTC target to 45%");
-    expect(trimIssue?.fix?.label).toContain("Set cbBTC trim");
+    const issues = validateHireSettings(broken, { chainId: 8453, stableDecimals: 6 });
+    expect(issues.map((i) => i.id)).toEqual(
+      expect.arrayContaining([
+        "wv-ma-days",
+        "wv-hysteresis",
+        "wv-risk-on-share",
+        "wv-rebalance-band",
+        "wv-loss-park",
+        "wv-fill-cost",
+      ]),
+    );
 
-    const fixedOnce = sumIssue!.fix!.apply(broken);
-    const afterFixes = validateHireSettings(fixedOnce).reduce((d, iss) => (iss.fix ? iss.fix.apply(d) : d), fixedOnce);
-    expect(validateHireSettings(afterFixes)).toEqual([]);
+    const fixed = issues.reduce((d, iss) => (iss.fix ? iss.fix.apply(d) : d), broken as typeof draft);
+    expect(validateHireSettings(fixed, { chainId: 8453, stableDecimals: 6 })).toEqual([]);
   });
 
-  it("validates Trench Digger (trench-digger.v1) dip triggers, buySize cap, and cross-check bounds", () => {
+  it("validates Trench Digger (trench-digger.v1) dip triggers, newsGate, buySize cap, and cross-check bounds", () => {
     const draft = createInitialHireDraft({
       farmhand: "trench-digger",
       stable: STABLE,
       initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 2),
     });
-    expect(validateHireSettings(draft)).toEqual([]);
+    expect(draft.newsGate).toBe("on");
+    expect(validateHireSettings(draft, { chainId: 296, stableDecimals: 6 })).toEqual([]);
     const bundle = buildCanonicalSettings(draft, 296);
     expect(bundle?.schemaId).toBe("trench-digger.v1");
+    expect(bundle?.payload).toMatchObject({ newsGate: "on" });
+    expect(buildCanonicalSettings({ ...draft, newsGate: "off" }, 296)?.payload).toMatchObject({ newsGate: "off" });
     expect(describeTrigger({ kind: "drop24hPct", pct: 3 }, "BTC")).toBe("Buy when BTC drops 3% in a day");
 
     // Buy size above per-trade cap gets a one-click fix
@@ -110,7 +135,7 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     const draft = createInitialHireDraft({
       farmhand: "blue-chip",
       stable: STABLE,
-      initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 2),
+      initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 1),
     });
     expect(buildCanonicalSettings(draft, 8453)).toBeUndefined();
     const issue = validateHireSettings(draft).find((i) => i.id === "bc-coming-later");
@@ -120,14 +145,14 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
 
   it("computes plain combined basket totals and auto-splits caps by target without overriding manual rows", () => {
     const draft = createInitialHireDraft({
-      farmhand: "weathervane",
+      farmhand: "trench-digger",
       stable: STABLE,
       initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 2),
     });
     const totals = summarizeHireTotals(draft);
-    expect(totals.permitCount).toBe(4);
-    expect(totals.maxTradesPerWindow).toBe(16);
-    expect(totals.sentence).toBe("At most 16 trades every 6 hours across 2 assets, at most $100 per trade.");
+    expect(totals.permitCount).toBe(2);
+    expect(totals.maxTradesPerWindow).toBe(8);
+    expect(totals.sentence).toBe("At most 8 trades every 6 hours across 2 assets, at most $100 per trade.");
 
     const manual = splitBasketByTarget(
       [
@@ -155,7 +180,9 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     ] })[0].status).toBe("blocked-price");
 
     const headline = buildHireContractHeadline(draft);
-    expect(draft.execution).toBe("swap");
+    expect(headline).toContain("60%");
+    expect(headline).toContain("50-day average");
+    expect(headline).toContain("News Gate");
     expect(headline).not.toMatch(/[()—]/);
   });
 });

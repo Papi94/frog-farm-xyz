@@ -261,6 +261,20 @@ export function HireWorkspace({
       let nextRows: HireBasketRow[];
       if (exists) {
         nextRows = prev.basket.filter((r) => r.address.toLowerCase() !== token.address.toLowerCase());
+      } else if (prev.farmhand === "weathervane") {
+        nextRows = [
+          {
+            address: token.address,
+            symbol: token.symbol,
+            decimals: token.decimals,
+            targetPct: prev.riskOnSharePct,
+            trimAbovePct: Math.min(80, prev.riskOnSharePct + 15),
+            buyCap: String(Math.max(1, Math.round(prev.totalPerTradeUsd))),
+            buyBudget: String(Math.max(1, Math.round(prev.totalBudgetUsd))),
+            sellCap: "1",
+            sellBudget: "5",
+          },
+        ];
       } else {
         if (prev.basket.length >= 12) return prev;
         const count = prev.basket.length + 1;
@@ -455,8 +469,8 @@ export function HireWorkspace({
             : undefined;
   const canSign = !signDisabledReason && !txBusy && !reviewing;
 
-  const totalTargetPct = draft.basket.reduce((s, r) => s + Math.round(r.targetPct), 0);
-  const cashSharePct = Math.max(0, 100 - totalTargetPct);
+  const riskOnSharePct = Math.max(0, Math.min(100, Math.round(draft.riskOnSharePct)));
+  const cashSharePct = Math.max(0, 100 - riskOnSharePct);
 
   return (
     <div className="hire-workspace">
@@ -493,11 +507,15 @@ export function HireWorkspace({
       <section className="permit-slip hire-desk" aria-labelledby="hire-desk-title">
         <div className="permit-slip-head">
           <div>
-            <span className="barn-kicker">ONE SIGNATURE · PERMITS + SETTINGS</span>
+            <span className="barn-kicker">ONE SIGNATURE · PERMISSIONS + SETTINGS</span>
             <h2 id="hire-desk-title">Hire {farmhandLabel}</h2>
-            <p>Pick a Farmhand, drop assets into your basket, choose a comfort level, and seal the contract.</p>
+            <p>
+              {draft.farmhand === "weathervane"
+                ? "Pick a Farmhand, choose your market, set a comfort level, and review permissions."
+                : "Pick a Farmhand, choose assets for your basket, set a comfort level, and review permissions."}
+            </p>
           </div>
-          <PermitStamp draft>{review?.preview ? "Exact preview ready" : "Draft contract"}</PermitStamp>
+          <PermitStamp draft>{review?.preview ? "Exact preview ready" : "Draft permissions"}</PermitStamp>
         </div>
 
         {/* STEP 1: PICK A FARMHAND */}
@@ -571,11 +589,14 @@ export function HireWorkspace({
           )}
         </fieldset>
 
-        {/* STEP 2: PICK MARKET · DROP SEED PACKETS INTO THE BASKET */}
+        {/* STEP 2: PICK MARKET */}
         <fieldset className="hire-step-block">
           <legend className="hire-step-legend">
-            <span className="home-beat-num">2</span> Build your basket
-            <span className="hire-step-count">{draft.basket.length} of 12 assets</span>
+            <span className="home-beat-num">2</span>{" "}
+            {draft.farmhand === "weathervane" ? "Pick your market" : "Build your basket"}
+            <span className="hire-step-count">
+              {draft.farmhand === "weathervane" ? "1 asset · trend rider" : `${draft.basket.length} of 12 assets`}
+            </span>
           </legend>
 
           <div className="hire-stable-row">
@@ -623,35 +644,32 @@ export function HireWorkspace({
             })}
           </div>
 
-          {/* Live visual mix bar for Weathervane */}
+          {/* Live visual risk-on share bar for Weathervane */}
           {draft.basket.length > 0 && draft.farmhand === "weathervane" && (
-            <div className="hire-mix-wrap" aria-label="Target basket mix">
+            <div className="hire-mix-wrap" aria-label="Target mix when trend is up">
               <div className="hire-mix-bar">
-                {draft.basket.map((row, idx) => (
-                  <span
-                    key={row.address}
-                    className="hire-mix-seg"
-                    style={{
-                      width: `${Math.max(2, Math.min(100, row.targetPct))}%`,
-                      backgroundColor: MIX_COLORS[idx % MIX_COLORS.length],
-                    }}
-                    title={`${row.symbol} ${row.targetPct}%`}
-                  />
-                ))}
+                <span
+                  className="hire-mix-seg"
+                  style={{
+                    width: `${Math.max(2, riskOnSharePct)}%`,
+                    backgroundColor: MIX_COLORS[0],
+                  }}
+                  title={`${draft.basket[0].symbol} ${riskOnSharePct}% when trend is up`}
+                />
                 {cashSharePct > 0 && (
                   <span
                     className="hire-mix-seg hire-mix-cash"
                     style={{ width: `${Math.min(100, cashSharePct)}%` }}
-                    title={`${draft.stableSymbol} cash ${cashSharePct}%`}
+                    title={`${draft.stableSymbol} cash ${cashSharePct}% when trend is up`}
                   />
                 )}
               </div>
               <div className="hire-mix-legend">
                 <span>
-                  Assets <strong>{totalTargetPct}%</strong>
+                  {draft.basket[0].symbol} when trend is up <strong>{riskOnSharePct}%</strong>
                 </span>
                 <span>
-                  {draft.stableSymbol} cash <strong>{cashSharePct}%</strong>
+                  {draft.stableSymbol} cash <strong>{cashSharePct}%</strong> · 100% cash when trend breaks
                 </span>
               </div>
             </div>
@@ -678,7 +696,7 @@ export function HireWorkspace({
                         <TokenChip symbol={row.symbol} size="sm" />
                         <span className="hire-row-summary">
                           {draft.farmhand === "weathervane"
-                            ? `Target ${row.targetPct}% · Trim ${row.trimAbovePct}% · Cap ${row.buyCap} ${draft.stableSymbol}`
+                            ? `${draft.maDays}-day trend · ±${draft.hysteresisPct}% band · ${draft.riskOnSharePct}% share · Cap ${row.buyCap} ${draft.stableSymbol}`
                             : draft.farmhand === "trench-digger"
                               ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
                               : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
@@ -729,23 +747,33 @@ export function HireWorkspace({
                         {draft.farmhand === "weathervane" && (
                           <div className="hire-slider-pair">
                             <label className="field">
-                              <span>Target share: {row.targetPct}%</span>
+                              <span>Asset share when trend is up: {draft.riskOnSharePct}%</span>
                               <input
                                 type="range"
-                                min={5}
-                                max={60}
-                                value={row.targetPct}
-                                onChange={(e) => updateRow(row.address, { targetPct: Number(e.target.value) })}
+                                min={10}
+                                max={80}
+                                value={draft.riskOnSharePct}
+                                onChange={(e) => {
+                                  const nextShare = Number(e.target.value);
+                                  onDraftChange((prev) => ({
+                                    ...prev,
+                                    riskOnSharePct: nextShare,
+                                    basket: prev.basket.map((r) => ({ ...r, targetPct: nextShare })),
+                                  }));
+                                }}
                               />
                             </label>
                             <label className="field">
-                              <span>Trim above: {row.trimAbovePct}%</span>
+                              <span>Trend flip buffer: ±{draft.hysteresisPct}%</span>
                               <input
                                 type="range"
-                                min={6}
-                                max={80}
-                                value={row.trimAbovePct}
-                                onChange={(e) => updateRow(row.address, { trimAbovePct: Number(e.target.value) })}
+                                min={0}
+                                max={10}
+                                step={0.5}
+                                value={draft.hysteresisPct}
+                                onChange={(e) =>
+                                  onDraftChange((prev) => ({ ...prev, hysteresisPct: Number(e.target.value) }))
+                                }
                               />
                             </label>
                           </div>
@@ -1015,6 +1043,18 @@ export function HireWorkspace({
                   />
                   <FieldError id={`${fieldId}-source-gap`} message={issueByField("maxSourceGapPct")} />
                 </label>
+                <label className="field">
+                  <span>News Gate</span>
+                  <select
+                    value={draft.newsGate}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
+                    }
+                  >
+                    <option value="on">On · pause new buys on Fed, CPI, USDC depegs, or shocks</option>
+                    <option value="off">Off · no news pause</option>
+                  </select>
+                </label>
               </div>
               {issueByField("triggers") && <FieldError id={`${fieldId}-triggers`} message={issueByField("triggers")} />}
             </section>
@@ -1022,45 +1062,152 @@ export function HireWorkspace({
 
           {draft.farmhand === "weathervane" && (
             <section className="hire-adjust-group">
-              <h3>Weathervane judgment &amp; public notes</h3>
+              <h3>Weathervane trend rules &amp; safeguards</h3>
+              <p className="small muted">
+                Holds {draft.riskOnSharePct}% in {draft.basket[0]?.symbol ?? "your asset"} when the daily close is more than {draft.hysteresisPct}% above its {draft.maDays}-day average, moves to {draft.stableSymbol} more than {draft.hysteresisPct}% below, and holds steady in between.
+              </p>
               <div className="form-grid">
+                <label className="field">
+                  <span>Moving average · days</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-ma-days`, issueByField("maDays"))}
+                    type="number"
+                    min={20}
+                    max={200}
+                    step={1}
+                    value={draft.maDays}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maDays: Number(e.target.value) }))}
+                  />
+                  <FieldError id={`${fieldId}-ma-days`} message={issueByField("maDays")} />
+                </label>
+                <label className="field">
+                  <span>Trend flip buffer · ±%</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-hysteresis`, issueByField("hysteresisPct"))}
+                    type="number"
+                    min={0}
+                    max={10}
+                    step={0.5}
+                    value={draft.hysteresisPct}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, hysteresisPct: Number(e.target.value) }))}
+                  />
+                  <FieldError id={`${fieldId}-hysteresis`} message={issueByField("hysteresisPct")} />
+                </label>
+                <label className="field">
+                  <span>Asset share when trend is up · %</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-risk-on`, issueByField("riskOnSharePct"))}
+                    type="number"
+                    min={10}
+                    max={80}
+                    step={1}
+                    value={draft.riskOnSharePct}
+                    onChange={(e) => {
+                      const nextShare = Number(e.target.value);
+                      onDraftChange((prev) => ({
+                        ...prev,
+                        riskOnSharePct: nextShare,
+                        basket: prev.basket.map((r) => ({ ...r, targetPct: nextShare })),
+                      }));
+                    }}
+                  />
+                  <FieldError id={`${fieldId}-risk-on`} message={issueByField("riskOnSharePct")} />
+                </label>
+                <label className="field">
+                  <span>Drift band · %</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-rebalance-band`, issueByField("rebalanceBandPct"))}
+                    type="number"
+                    min={5}
+                    max={15}
+                    step={1}
+                    value={draft.rebalanceBandPct}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, rebalanceBandPct: Number(e.target.value) }))}
+                  />
+                  <FieldError id={`${fieldId}-rebalance-band`} message={issueByField("rebalanceBandPct")} />
+                </label>
+                <label className="field">
+                  <span>Max loss park line · %</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-loss-park`, issueByField("lossParkPct"))}
+                    type="number"
+                    min={8}
+                    max={20}
+                    step={1}
+                    value={draft.lossParkPct}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, lossParkPct: Number(e.target.value) }))}
+                  />
+                  <FieldError id={`${fieldId}-loss-park`} message={issueByField("lossParkPct")} />
+                </label>
+                <label className="field">
+                  <span>When parked</span>
+                  <select
+                    value={draft.onPark}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, onPark: e.target.value as "hold" | "exit-to-cash" }))
+                    }
+                  >
+                    <option value="hold">Hold · stop all trading until you resume</option>
+                    <option value="exit-to-cash">Exit to cash · sell to 0% then stop</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>News Gate</span>
+                  <select
+                    value={draft.newsGate}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, newsGate: e.target.value as "on" | "off" }))
+                    }
+                  >
+                    <option value="on">On · pause new buys on Fed, CPI, USDC depegs, or shocks</option>
+                    <option value="off">Off · no news pause</option>
+                  </select>
+                </label>
                 <label className="field">
                   <span>Decision model</span>
                   <select
                     value={draft.decisionModel}
                     onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "on" | "rules-only" }))
+                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "off" | "on" }))
                     }
                   >
-                    <option value="on">On · confirms or vetoes trades</option>
-                    <option value="rules-only">Rules only · never asks model</option>
+                    <option value="off">Off · fixed rules only</option>
+                    <option value="on">Shadow · checks buys only, never forces live use</option>
                   </select>
                 </label>
                 <label className="field">
-                  <span>News caution</span>
-                  <select
-                    value={draft.newsCaution}
-                    onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, newsCaution: e.target.value as "standard" | "strict" }))
-                    }
-                  >
-                    <option value="standard">Standard · holds on major shocks</option>
-                    <option value="strict">Strict · holds on any warning</option>
-                  </select>
+                  <span>Fill cost alert · bps, optional</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-fill-cost`, issueByField("fillCostAlertBps"))}
+                    type="number"
+                    min={10}
+                    max={140}
+                    step={1}
+                    placeholder="Default: 40 Base, 90 Hedera"
+                    value={draft.fillCostAlertBps ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      onDraftChange((prev) => ({
+                        ...prev,
+                        fillCostAlertBps: raw === "" ? undefined : Number(raw),
+                      }));
+                    }}
+                  />
+                  <FieldError id={`${fieldId}-fill-cost`} message={issueByField("fillCostAlertBps")} />
+                </label>
+                <label className="field">
+                  <span>Resume counter</span>
+                  <input
+                    {...fieldErrorProps(`${fieldId}-resume-nonce`, issueByField("resumeNonce"))}
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={draft.resumeNonce}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, resumeNonce: Number(e.target.value) }))}
+                  />
+                  <FieldError id={`${fieldId}-resume-nonce`} message={issueByField("resumeNonce")} />
                 </label>
               </div>
-              <label className="field">
-                <span>Public on-chain note · {draft.notes.length} of 280 characters</span>
-                <input
-                  {...fieldErrorProps(`${fieldId}-notes`, issueByField("notes"))}
-                  maxLength={280}
-                  value={draft.notes}
-                  placeholder="Optional personal note saved publicly with this hire"
-                  onChange={(e) => onDraftChange((prev) => ({ ...prev, notes: e.target.value }))}
-                />
-                <FieldError id={`${fieldId}-notes`} message={issueByField("notes")} />
-                <small className="muted">Stored publicly on-chain for your own record. Never sent to the decision model.</small>
-              </label>
             </section>
           )}
 

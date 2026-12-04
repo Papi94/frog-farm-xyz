@@ -86,7 +86,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!bound.ok) return stop(settingsIssues(bound.issues));
       transaction = buildSettingsOnlyTransaction(vault, enabledAdapter, parsed.settings);
     } else {
-      if (parsed.settings.farmhand === "weathervane" && parsed.settings.comfort !== request.options.comfort.toLowerCase()) {
+      if (parsed.settings.farmhand === "weathervane" && parsed.settings.schemaVersion === "1" && parsed.settings.comfort !== request.options.comfort.toLowerCase()) {
         throw new Error("Match the comfort level in the settings and permit.");
       }
       const { snapshot, checks: snapshotChecks } = await readHireSnapshot(client, { vault, owner: account, operator, stable, tokens: [stable, ...assets] });
