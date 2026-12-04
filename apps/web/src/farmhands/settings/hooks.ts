@@ -6,14 +6,13 @@ import { decodeFunctionData, isHex, size, type Address, type Hex } from "viem";
 import { useConfig } from "wagmi";
 import { getConnection, writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
-import type { ChainConfig } from "@/config/chains";
 import { getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import type { ActivityItem } from "@/lib/chainReads";
 import { wasSubmitted } from "@/lib/tx";
 import type { BasketPermitOptions } from "./basket";
 import { hireReadClient } from "./chainFacts";
-import { readCurrentFarmhandSettings } from "./current";
+import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError, type SettingsChainConfig } from "./current";
 import { prepareHireReview, type HireReview, type HireScope } from "./prepare";
 import { captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
 import { readFarmhandSettings, type FarmhandSettings } from "./validation";
@@ -78,7 +77,7 @@ export function useHireFarmhand(scope: HireScope) {
 const asHash = (value: string | null) => value && isHex(value, { strict: true }) && size(value) === 32 ? value : undefined;
 
 export function useCurrentFarmhandSettings(
-  config: ChainConfig, vault: Address,
+  config: SettingsChainConfig, vault: Address,
   options: { farmhand?: FarmhandSettings["farmhand"]; transactionHash?: Hex; activity?: readonly ActivityItem[] } = {},
 ) {
   const [cached] = useLocalStorage(receiptKey(config.id, vault));
@@ -87,8 +86,8 @@ export function useCurrentFarmhandSettings(
   const activity = options.activity ?? [];
   const knownHires = activity.filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet").slice(0, 8).map(({ transactionHash }) => transactionHash);
   const registry = getHireRegistry(config);
-  return useQuery({
-    queryKey: ["farmhand-settings", config.id, config.indexerUrl, vault, options.farmhand, transactionHash, knownHires],
+  const query = useQuery({
+    queryKey: ["farmhand-settings", config.id, config.indexerUrl, config.mirrorUrl, vault, options.farmhand, transactionHash, knownHires],
     enabled: config.factory !== undefined,
     queryFn: ({ signal }) => readCurrentFarmhandSettings(client, {
       config, vault, transactionHash, farmhand: options.farmhand, activity, signal,
@@ -99,4 +98,5 @@ export function useCurrentFarmhandSettings(
       },
     }),
   });
+  return query.error instanceof SettingsOwnerCheckRetryError ? { ...query, data: undefined } : query;
 }

@@ -1,0 +1,117 @@
+{
+  "description": "Settings binding: when the sender of a settings transaction counts as the vault owner. On Hedera (chain IDs 295 and 296) only, a long-zero sender (12 zero bytes, then the shard-0 realm-0 account number as 8 big-endian bytes) is resolved through the mirror node, GET {mirror}/api/v1/accounts/0.0.{num}; it counts as the owner only when the answer is HTTP 200 with account equal to \"0.0.{num}\" and evm_address equal to owner(), compared as 20 bytes. mirror is the answer the mirror node gives, or null when it is never asked. expect is owner, not-owner (a verdict), or retry (the mirror node could not be asked: hold, record nothing, try again).",
+  "cases": [
+    {
+      "name": "hedera testnet: long-zero sender resolving to the owner (vault 0xc9Ba...2E25, block 43913248)",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717801", "evm_address": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9" } },
+      "expect": "owner"
+    },
+    {
+      "name": "evm_address compares as bytes, not as text",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717801", "evm_address": "0x53AA6424FBDC2AB89A00A39FBDBEDACB6DCB92C9" } },
+      "expect": "owner"
+    },
+    {
+      "name": "hedera mainnet: same rule",
+      "chainId": 295,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717801", "evm_address": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9" } },
+      "expect": "owner"
+    },
+    {
+      "name": "long-zero sender resolving to someone else",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717801", "evm_address": "0x00000000000000000000000000000000c0ffee00" } },
+      "expect": "not-owner"
+    },
+    {
+      "name": "account without an alias: evm_address is the long-zero address itself",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000000002",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.2", "evm_address": "0x0000000000000000000000000000000000000002" } },
+      "expect": "not-owner"
+    },
+    {
+      "name": "no evm_address in the answer",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717801" } },
+      "expect": "not-owner"
+    },
+    {
+      "name": "the answer is for another account",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 200, "body": { "account": "0.0.11717802", "evm_address": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9" } },
+      "expect": "not-owner"
+    },
+    {
+      "name": "unknown account (404)",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 404, "body": { "_status": { "messages": [ { "message": "Not found" } ] } } },
+      "expect": "not-owner"
+    },
+    {
+      "name": "mirror node unavailable (503): hold and retry, no verdict",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 503, "body": {} },
+      "expect": "retry"
+    },
+    {
+      "name": "mirror node rate limit (429): hold and retry",
+      "chainId": 296,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": { "status": 429, "body": {} },
+      "expect": "retry"
+    },
+    {
+      "name": "not Hedera: a long-zero sender is never resolved",
+      "chainId": 8453,
+      "from": "0x0000000000000000000000000000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": null,
+      "expect": "not-owner"
+    },
+    {
+      "name": "the sender is the owner: the mirror node is never asked",
+      "chainId": 296,
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": null,
+      "expect": "owner"
+    },
+    {
+      "name": "a sender that is not a long-zero address is never resolved",
+      "chainId": 296,
+      "from": "0x1111111111111111111111111111111111111111",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": null,
+      "expect": "not-owner"
+    },
+    {
+      "name": "shard or realm not zero: not a long-zero address",
+      "chainId": 296,
+      "from": "0x0000000000000000000000010000000000b2cca9",
+      "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "mirror": null,
+      "expect": "not-owner"
+    }
+  ]
+}

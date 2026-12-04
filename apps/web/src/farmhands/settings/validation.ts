@@ -13,6 +13,7 @@ export type FarmhandSettings = TrenchDiggerSettings | BalancerSettings | Weather
 export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
   revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
+  adapterEnabled?: boolean;
 };
 export type SettingsPermitToken = {
   address: string;
@@ -21,7 +22,7 @@ export type SettingsPermitToken = {
   feed: string;
   maxSpreadBps: number;
   maxStaleness: number;
-} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string });
+} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string; feedRoundValid?: boolean });
 export type SettingsPermitContext = {
   chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
   tokens?: readonly SettingsPermitToken[];
@@ -72,7 +73,7 @@ const tokenRules = {
   "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
   "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
   "feed-stale": "The token’s price feed is stale.",
-  "feed-answer-invalid": "The token’s price feed must return a positive answer.",
+  "feed-answer-invalid": "The token’s price feed must return a valid round with a positive answer.",
 } as const;
 
 function permitTokenIssues(
@@ -100,8 +101,10 @@ function permitTokenIssues(
       add("staleness-above-default", path);
     }
     if (setting.feedUpdatedAt !== undefined) {
-      if (setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) add("feed-stale", path);
-      if (BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
+      if (setting.feedUpdatedAt === 0 || setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) {
+        add("feed-stale", path);
+      }
+      if (setting.feedRoundValid === false || BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
     }
   }
   // Backend issues are ordered by rule, with the stable first and then assets in document order.
@@ -203,6 +206,12 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     }
   }
   issues.push(...permitTokenIssues(settings.stable, assets, permit));
+  assets.forEach(({ token, path }, i) => {
+    const sell = settings.farmhand === "trench-digger" ? undefined : live(token, settings.stable);
+    if (buys[i]?.adapterEnabled === false || sell?.adapterEnabled === false) {
+      issue("adapter-disabled", path, "Enable the swap adapter used by the active permit for this asset.");
+    }
+  });
   return issues.length ? { ok: false, issues } : parsed;
 }
 
