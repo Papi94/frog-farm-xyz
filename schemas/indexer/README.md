@@ -6,11 +6,13 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 | --- | --- | --- |
 | [heartbeat.v1.schema.json](heartbeat.v1.schema.json) | `/v1/vaults/{v}/heartbeat`: liveness, the newest `report-record.v1` per plan grant, and the latest execution | B3 |
 | [activity.v1.schema.json](activity.v1.schema.json) | `/v1/vaults/{v}/activity?limit=&cursor=`: items of kind `checks`, `trade`, `hire`, `deposit`, `withdraw`, `stop`, `settings-update`, or `owner-call` | B3 (B4 adds deposit and withdraw) |
-| [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 |
+| [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 (B9 adds the optional `book.gasPaidByPlatform`) |
 | [history.v1.schema.json](history.v1.schema.json) | `/v1/vaults/{v}/history?range=24h\|7d\|30d\|all`: up to 240 points and the markers | B5 |
 | [plan-state-vectors.json](plan-state-vectors.json) | Case list for the plan state machine and liveness. B3 fills `input` and `want`. | S0 lists, B3 fills |
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
+
+`book.gasPaidByPlatform` (B9) is optional, so payloads from an indexer before B9 still validate. It is an object with `symbol`, `decimals` (always 18: wei, or weibar on Hedera), `amountRaw`, and `reason`: exactly one of `amountRaw` and `reason` is null. Unknown gas is `amountRaw: null` with `gas-pending`, `gas-unavailable`, or `gas-shared-tx`, never `"0"` and never an estimate. On Hedera the amount is the mirror node's charged fee. See "Gas per trade" in [backend/cmd/indexer/README.md](../../backend/cmd/indexer/README.md).
 
 Value conventions:
 
