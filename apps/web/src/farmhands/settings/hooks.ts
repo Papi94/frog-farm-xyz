@@ -73,6 +73,28 @@ export function useHireFarmhand(scope: HireScope) {
         canSign: false,
       };
     }
+    const hostedOp = config.farmhandOperator;
+    if (hostedOp) {
+      try {
+        assertNoHostedOperatorGrant(inner, hostedOp);
+      } catch (error) {
+        return {
+          chainId: config.id,
+          account,
+          mode: "custom",
+          customTransaction,
+          simulation: "not-run",
+          checks: [
+            {
+              code: "settings-invalid",
+              severity: "blocking",
+              text: error instanceof Error ? error.message : String(error),
+            },
+          ],
+          canSign: false,
+        };
+      }
+    }
     const client = hireReadClient(config);
     const simulationCheck = await withRouteDeadline<HirePreparationCheck>(
       client.call({ account, to: vault, data })

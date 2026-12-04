@@ -169,12 +169,21 @@ it("rejects a custom grant targeting the hosted Farmhand operator in useHireFarm
   expect(capturedHire).toBeDefined();
 
   const prepared = await capturedHire!.prepareCustomHire(callsWithHostedOp);
-  expect(prepared.canSign).toBe(true);
-  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/Use a hosted Farmhand plan for the Frog Farm operator/);
+  expect(prepared.canSign).toBe(false);
+  expect(prepared.simulation).toBe("not-run");
+  expect(prepared.checks).toEqual([
+    expect.objectContaining({
+      code: "settings-invalid",
+      severity: "blocking",
+      text: expect.stringMatching(/Use a hosted Farmhand plan for the Frog Farm operator/),
+    }),
+  ]);
+  expect(mockClientCall).not.toHaveBeenCalled();
+  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/simulate a fresh transaction/);
   expect(mockWriteContract).not.toHaveBeenCalled();
 });
 
-it("rejects a hosted-operator grant nested inside a custom multicall in both requireHireSigningReview and useHireFarmhand.sign", async () => {
+it("rejects a hosted-operator grant nested inside a custom multicall in prepareCustomHire, requireHireSigningReview, and useHireFarmhand.sign", async () => {
   mockWriteContract.mockReset();
   mockClientCall.mockReset().mockResolvedValue({ data: "0x" });
   mockGetConnection.mockReset().mockReturnValue({ chainId: scope.config.id, address: account });
@@ -234,7 +243,16 @@ it("rejects a hosted-operator grant nested inside a custom multicall in both req
   }
   renderToStaticMarkup(createElement(Harness));
   const prepared = await capturedHire!.prepareCustomHire(nestedCalls);
-  expect(prepared.canSign).toBe(true);
-  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/Use a hosted Farmhand plan for the Frog Farm operator/);
+  expect(prepared.canSign).toBe(false);
+  expect(prepared.simulation).toBe("not-run");
+  expect(prepared.checks).toEqual([
+    expect.objectContaining({
+      code: "settings-invalid",
+      severity: "blocking",
+      text: expect.stringMatching(/Use a hosted Farmhand plan for the Frog Farm operator/),
+    }),
+  ]);
+  expect(mockClientCall).not.toHaveBeenCalled();
+  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/simulate a fresh transaction/);
   expect(mockWriteContract).not.toHaveBeenCalled();
 });

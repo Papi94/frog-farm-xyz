@@ -598,6 +598,69 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
 }
 
 /**
+ * Pure basket toggle used by the coin picker.
+ * Weathervane v2 rides strictly one market coin (schemas/farmhands/weathervane.v2.schema.json `asset`),
+ * so clicking another coin replaces the current selection instead of appending a second row.
+ */
+export function applyBasketCoinToggle(
+  prev: HireSettingsDraft,
+  token: TokenInfo,
+  stableDecimals: number,
+): HireSettingsDraft {
+  const exists = prev.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
+  let nextRows: HireBasketRow[];
+  if (exists) {
+    if (prev.farmhand === "weathervane") {
+      if (prev.basket.length <= 1) return prev;
+      nextRows = prev.basket.filter((row) => row.address.toLowerCase() === token.address.toLowerCase()).slice(0, 1);
+    } else {
+      nextRows = prev.basket.filter((row) => row.address.toLowerCase() !== token.address.toLowerCase());
+    }
+  } else if (prev.farmhand === "weathervane") {
+    const cap = String(Math.max(1, Math.round(prev.totalPerTradeUsd)));
+    const budget = String(Math.max(1, Math.round(prev.totalBudgetUsd)));
+    nextRows = [
+      {
+        address: token.address,
+        symbol: token.symbol,
+        decimals: token.decimals,
+        targetPct: prev.riskOnSharePct,
+        trimAbovePct: Math.min(80, prev.riskOnSharePct + 15),
+        buyCap: cap,
+        buyBudget: budget,
+        sellCap: cap,
+        sellBudget: budget,
+      },
+    ];
+  } else {
+    if (prev.basket.length >= 12) return prev;
+    const count = prev.basket.length + 1;
+    const defaultTarget = Math.max(5, Math.min(35, Math.floor(80 / count)));
+    nextRows = [
+      ...prev.basket,
+      {
+        address: token.address,
+        symbol: token.symbol,
+        decimals: token.decimals,
+        targetPct: defaultTarget,
+        trimAbovePct: Math.min(80, defaultTarget + 15),
+        buyCap: String(Math.max(1, Math.round(prev.totalPerTradeUsd / count))),
+        buyBudget: String(Math.max(1, Math.round(prev.totalBudgetUsd / count))),
+        sellCap: "1",
+        sellBudget: "5",
+      },
+    ];
+  }
+  const split = splitBasketByTarget(
+    nextRows,
+    prev.totalPerTradeUsd,
+    prev.totalBudgetUsd,
+    prev.farmhand === "weathervane",
+  );
+  return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
+}
+
+/**
  * Goal-first Hire Workspace:
  * Leads with "What happens to my money", plain questions ("How much should X manage?", "How careful?",
  * "How should it end?"), renders ONLY `buildSignedHirePlan` output for every hosted figure, previews
@@ -784,55 +847,7 @@ export function HireWorkspace({
   };
 
   const toggleAssetInBasket = (token: TokenInfo) => {
-    onDraftChange((prev) => {
-      const exists = prev.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
-      let nextRows: HireBasketRow[];
-      if (exists) {
-        if (prev.farmhand === "weathervane" && prev.basket.length <= 1) return prev;
-        nextRows = prev.basket.filter((row) => row.address.toLowerCase() !== token.address.toLowerCase());
-      } else if (prev.farmhand === "weathervane") {
-        const cap = String(Math.max(1, Math.round(prev.totalPerTradeUsd)));
-        const budget = String(Math.max(1, Math.round(prev.totalBudgetUsd)));
-        nextRows = [
-          {
-            address: token.address,
-            symbol: token.symbol,
-            decimals: token.decimals,
-            targetPct: prev.riskOnSharePct,
-            trimAbovePct: Math.min(80, prev.riskOnSharePct + 15),
-            buyCap: cap,
-            buyBudget: budget,
-            sellCap: cap,
-            sellBudget: budget,
-          },
-        ];
-      } else {
-        if (prev.basket.length >= 12) return prev;
-        const count = prev.basket.length + 1;
-        const defaultTarget = Math.max(5, Math.min(35, Math.floor(80 / count)));
-        nextRows = [
-          ...prev.basket,
-          {
-            address: token.address,
-            symbol: token.symbol,
-            decimals: token.decimals,
-            targetPct: defaultTarget,
-            trimAbovePct: Math.min(80, defaultTarget + 15),
-            buyCap: String(Math.max(1, Math.round(prev.totalPerTradeUsd / count))),
-            buyBudget: String(Math.max(1, Math.round(prev.totalBudgetUsd / count))),
-            sellCap: "1",
-            sellBudget: "5",
-          },
-        ];
-      }
-      const split = splitBasketByTarget(
-        nextRows,
-        prev.totalPerTradeUsd,
-        prev.totalBudgetUsd,
-        prev.farmhand === "weathervane",
-      );
-      return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
-    });
+    onDraftChange((prev) => applyBasketCoinToggle(prev, token, stableDecimals));
   };
 
   const pickComfort = (tier: ComfortTier) => {
@@ -1599,22 +1614,29 @@ export function HireWorkspace({
                 </div>
               )}
 
-              <div className="hire-seed-tray" role="group" aria-label="Available market coins">
+              <div
+                className="hire-seed-tray"
+                role={draft.farmhand === "weathervane" ? "radiogroup" : "group"}
+                aria-label="Available market coins"
+              >
                 {marketOptions.map((token) => {
                   const inBasket = draft.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
                   const check = checkByAddr.get(token.address.toLowerCase());
+                  const isSingleSelect = draft.farmhand === "weathervane";
                   return (
                     <button
                       key={token.address}
                       type="button"
+                      role={isSingleSelect ? "radio" : undefined}
                       className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
-                      aria-pressed={inBasket}
+                      aria-checked={isSingleSelect ? inBasket : undefined}
+                      aria-pressed={isSingleSelect ? undefined : inBasket}
                       onClick={() => toggleAssetInBasket(token)}
                     >
                       <TokenChip symbol={token.symbol} size="sm" />
                       {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
                       <span className="hire-seed-mark" aria-hidden="true">
-                        {inBasket ? <Icon name="check" /> : <Icon name="plus" />}
+                        {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
                       </span>
                     </button>
                   );

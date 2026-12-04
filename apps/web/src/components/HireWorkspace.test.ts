@@ -36,6 +36,7 @@ import {
   type BuiltHireReview,
 } from "@/screens/hireSignFlow";
 import {
+  applyBasketCoinToggle,
   extractSignedPlanView,
   formatDisplayTokenAmount,
   HireWorkspace,
@@ -837,6 +838,50 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       expect(text).toContain(expectedSellCap);
       expect(text).toContain(expectedSellBudget);
     }
+
+    // Exercise the actual coin-picker toggle path (applyBasketCoinToggle) for Weathervane single-select:
+    // clicking a second market coin replaces the first instead of appending a second row, keeping the
+    // story and exact agreement valid and signed through buildSignedHirePlan.
+    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth, multiStable.decimals);
+    expect(wvPickedSecond.basket).toHaveLength(1);
+    expect(wvPickedSecond.basket[0].symbol).toBe("tWETH");
+    // Clicking the already-selected coin keeps it selected rather than leaving an empty basket.
+    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth, multiStable.decimals);
+    expect(wvClickedSame.basket).toHaveLength(1);
+    expect(wvClickedSame.basket[0].symbol).toBe("tWETH");
+
+    const wvSwitchedPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: wvPickedSecond,
+      registry: multiRegistry,
+      snapshot: baseSnapshot,
+      liveGrantIds: [],
+    });
+    const wvSwitchedHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(wvPickedSecond, {
+          config: multiConfig,
+          signedPlan: wvSwitchedPlan,
+        }),
+      ),
+    );
+    const seedTray = wvSwitchedHtml.match(/<div class="hire-seed-tray"[^>]*aria-label="Available market coins"[\s\S]*?<\/div>/)![0];
+    expect(seedTray).toContain('role="radiogroup"');
+    expect(seedTray.match(/role="radio"/g)).toHaveLength(2);
+    expect(seedTray.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(seedTray.match(/aria-checked="false"/g)).toHaveLength(1);
+    expect(stripTags(wvSwitchedHtml)).toContain("Stay in tWETH during uptrends");
+    expect(stripTags(wvSwitchedHtml)).toContain("EXACT AGREEMENT");
+
+    // Trench Digger's picker still supports multi-coin selection through the same toggle helper.
+    const tdSingle = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable: multiStable,
+      initialAssets: [tWbtc],
+    });
+    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth, multiStable.decimals);
+    expect(tdAddedSecond.basket.map((row) => row.symbol)).toEqual(["tWBTC", "tWETH"]);
   });
 
   it("keeps the selected How careful? card aligned with signed settings and clears selection after manual edits", () => {
