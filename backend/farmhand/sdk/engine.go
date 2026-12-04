@@ -165,6 +165,16 @@ func boundError(s string) string {
 	return s[:maxErrorBytes]
 }
 
+// signalAge is how old a reading stamped at is at now, in whole seconds, with a reading up to skew ahead of now
+// counted as age 0.
+func signalAge(now, at time.Time, skew time.Duration) int64 {
+	age := now.Sub(at)
+	if age < 0 && -age <= skew {
+		return 0
+	}
+	return int64(age / time.Second)
+}
+
 // Spec returns the engine's strategy spec.
 func (e *Engine) Spec() Spec { return e.spec }
 
@@ -210,7 +220,8 @@ type SignalState struct {
 	Key     string `json:"key"`
 	Present bool   `json:"present"`
 	Fresh   bool   `json:"fresh"`
-	// AgeSeconds is the data's age, when present.
+	// AgeSeconds is the data's age, when present. A reading up to the future skew ahead of the tick reads 0, as the
+	// market reader reports a Chainlink round; one further ahead keeps its negative age and is not fresh.
 	AgeSeconds int64 `json:"ageSeconds,omitempty"`
 }
 
@@ -303,7 +314,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		st := SignalState{Key: n.Key(snap.Asset.Market)}
 		if sig, ok := snap.Signals[st.Key]; ok {
 			st.Present, st.Fresh = true, sig.FreshWithin(now, snap.Skew())
-			st.AgeSeconds = int64(now.Sub(sig.At) / time.Second)
+			st.AgeSeconds = signalAge(now, sig.At, snap.Skew())
 		}
 		o.Signals = append(o.Signals, st)
 		if n.Required && !st.Fresh && stale == nil {
