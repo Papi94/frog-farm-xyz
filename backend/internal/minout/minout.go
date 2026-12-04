@@ -23,6 +23,9 @@ const (
 	HoldQuoteUnavailable = "quote-unavailable"
 	// HoldOracleFloor: the price check is on and the vault returned no usable floor. It is the policy's existing check.
 	HoldOracleFloor = "oracle-floor"
+	// HoldSlippageUnknown: the owner's slippage limit could not be established, so no minimum is set rather than one
+	// that might be looser than the owner's.
+	HoldSlippageUnknown = "slippage-unknown"
 )
 
 // Bases name what set the minimum.

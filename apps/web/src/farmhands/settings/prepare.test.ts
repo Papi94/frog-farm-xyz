@@ -344,10 +344,43 @@ it("simulates a settings-only update when a token's price check is off on a test
 it("drops the testnet warning when the price-check-off grant goes through a guarded adapter", async () => {
   const { settings, permit } = priceCheckOff;
   const adapter = getHireRegistry(scope.config).adapter!.address;
-  const guarded: HireScope = { ...scope, config: { ...scope.config, guardedAdapters: [adapter] } };
+  const guarded: HireScope = { ...scope, config: { ...scope.config, guardedAdapters: [{ address: adapter, oracleRequired: false }] } };
   mockHireRpc(guarded, settings, [], permit);
   const review = await prepareHireReview(guarded, { mode: "settings-only", settings });
   expect(review).toMatchObject({ canSign: true, checks: [{ code: "simulation-passed" }] });
+});
+
+it("reads each grant's adapter in a mainnet settings-only update: plain blocks, oracle-optional guard allowed, production guard blocks", async () => {
+  // Hedera testnet's wiring with a mainnet chain id, so rule 21 runs on the permit the settings-only path reads.
+  const mainnet: HireScope = { ...scope, config: { ...scope.config, id: 8453 } };
+  const settings = { ...(priceCheckOff.settings as object), chainId: 8453 };
+  const permit = { ...priceCheckOff.permit, chainId: 8453 };
+  const adapter = getHireRegistry(mainnet.config).adapter!.address;
+
+  mockHireRpc(mainnet, settings, [], permit);
+  const plain = await prepareHireReview(mainnet, { mode: "settings-only", settings });
+  expect(plain).toMatchObject({ canSign: false, simulation: "not-run", checks: [{ code: "unbounded-price", path: "/asset" }] });
+
+  const optional: HireScope = { ...mainnet, config: { ...mainnet.config, guardedAdapters: [{ address: adapter, oracleRequired: false }] } };
+  vi.unstubAllGlobals();
+  mockHireRpc(optional, settings, [], permit);
+  expect(await prepareHireReview(optional, { mode: "settings-only", settings }))
+    .toMatchObject({ canSign: true, checks: [{ code: "simulation-passed" }] });
+
+  // The grant read from getGrant goes through a different adapter than the configured guard: still a plain adapter.
+  vi.unstubAllGlobals();
+  mockHireRpc(optional, settings, [], { ...permit, grantAdapter: "0x00000000000000000000000000000000000ada01" });
+  expect(await prepareHireReview(optional, { mode: "settings-only", settings }))
+    .toMatchObject({ canSign: false, checks: [{ code: "unbounded-price" }] });
+
+  for (const id of [8453, 296]) {
+    const production: HireScope = { ...scope, config: { ...scope.config, id, guardedAdapters: [{ address: adapter, oracleRequired: true }] } };
+    const docs = id === 296 ? priceCheckOff : { settings, permit };
+    vi.unstubAllGlobals();
+    mockHireRpc(production, docs.settings, [], docs.permit);
+    expect(await prepareHireReview(production, { mode: "settings-only", settings: docs.settings }))
+      .toMatchObject({ canSign: false, simulation: "not-run", checks: [{ code: "oracle-check-required", path: "/asset", severity: "blocking" }] });
+  }
 });
 
 it("classifies unbounded-price by chain: blocking on mainnet, guarded allowed, adapter unknown blocked, sell grant counted", () => {
@@ -364,17 +397,24 @@ it("classifies unbounded-price by chain: blocking on mainnet, guarded allowed, a
     expect.objectContaining({ code: "unbounded-price", severity: "blocking", path: "/assets/0", text: expect.stringMatching(/^Blocked on mainnet/) }),
   ]);
   // Mainnet, guarded adapter: allowed.
-  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: [plain] }, parse(main), main.permit)).toEqual([]);
+  const optional = (address: Address) => [{ address, oracleRequired: false }];
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: optional(plain) }, parse(main), main.permit)).toEqual([]);
+  // Mainnet or testnet, production-profile guard: oracle-check-required, blocking, instead of unbounded-price.
+  for (const config of [baseConfig, hederaTestnetConfig]) {
+    expect(unboundedPriceChecks({ ...config, guardedAdapters: [{ address: plain, oracleRequired: true }] }, parse(main), main.permit)).toEqual([
+      expect.objectContaining({ code: "oracle-check-required", severity: "blocking", path: "/assets/0" }),
+    ]);
+  }
   // Mainnet, adapter unknown: fails closed.
   const unknown = { ...main.permit, grants: main.permit.grants.map(({ adapter: _a, ...grant }) => { void _a; return grant; }) };
-  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: [plain] }, parse(main), unknown)).toHaveLength(1);
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: optional(plain) }, parse(main), unknown)).toHaveLength(1);
   // Testnet: the same grant is a warning.
   expect(unboundedPriceChecks(hederaTestnetConfig, parse(main), main.permit)).toEqual([
     expect.objectContaining({ code: "unbounded-price", severity: "warning", path: "/assets/0" }),
   ]);
   // Take-profit: the buy grant is guarded but the sell grant is not, so the asset is unbounded.
   const sell = unboundedSell as unknown as Fixture;
-  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: sell.permit.guardedAdapters as Address[] }, parse(sell), sell.permit))
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: (sell.permit.guardedAdapters as Address[]).flatMap(optional) }, parse(sell), sell.permit))
     .toEqual([expect.objectContaining({ path: "/assets/0", severity: "blocking" })]);
   // Checks on everywhere: the vault floor bounds the price, so nothing is reported.
   const on = { ...main.permit, tokens: main.permit.tokens!.map((token) => ({ ...token, oracleCheckDisabled: false })) };

@@ -20,6 +20,7 @@ import {
 } from "@/config/chains";
 import { adapterInfo, adapterLabel } from "./adapters";
 import type { VaultState } from "./chainReads";
+import { ORACLE_CHECK_REQUIRED_TEXT } from "./priceCheck";
 import {
   DEFAULT_GUARD_CONFIG,
   GUARD_BOUNDS,
@@ -60,8 +61,14 @@ export const CHAINLINK_OFF_LINE = CHAINLINK_OFF_GUARDED_LINE;
  * Returns the honest Chainlink-off explanation based on whether a guarded adapter is active on the vault
  * and whether the chain is a testnet. Never claims pool safety checks when the vault uses a plain adapter.
  */
-export function chainlinkOffLine(options: { guardActive: boolean; testnet: boolean }): string {
-  if (options.guardActive) return CHAINLINK_OFF_GUARDED_LINE;
+export function chainlinkOffLine(options: {
+  guardActive: boolean;
+  testnet: boolean;
+  oracleRequired?: boolean;
+}): string {
+  if (options.guardActive) {
+    return options.oracleRequired ? ORACLE_CHECK_REQUIRED_TEXT : CHAINLINK_OFF_GUARDED_LINE;
+  }
   return options.testnet ? CHAINLINK_OFF_PLAIN_TESTNET_LINE : CHAINLINK_OFF_PLAIN_MAINNET_LINE;
 }
 
@@ -675,6 +682,7 @@ export function buildProtectionsPlan(input: {
   const offLine = chainlinkOffLine({
     guardActive: guardProbe.status === "active",
     testnet: config.testnet,
+    oracleRequired: guardProbe.status === "active" && Boolean(guardProbe.profile?.oracleRequired),
   });
   const decodedRows: [string, string][] = [];
   for (const setting of changedTokens) {

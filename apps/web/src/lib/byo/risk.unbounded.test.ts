@@ -26,8 +26,15 @@ describe("unbounded-price in proposal review", () => {
   it("blocks a price-check-off grant through a plain adapter on a mainnet, allows a guarded one", () => {
     const mainnet = { ...testnet, id: 8453 } as ChainConfig;
     expect(grantSetup(grant, state(true), withRoutes(mainnet), deployment, true)).toEqual({ risk: "Blocked", code: "unbounded-price" });
-    const guarded = { ...mainnet, guardedAdapters: [adapter] } as ChainConfig;
+    const guarded = { ...mainnet, guardedAdapters: [{ address: adapter, oracleRequired: false }] } as ChainConfig;
     expect(grantSetup(grant, state(true), guarded, deployment, true)).toMatchObject({ priceBound: "guard-twap" });
+  });
+  it("blocks a price-check-off grant through a production-profile guard on every chain, but not a checked one", () => {
+    for (const id of [296, 8453]) {
+      const production = { ...testnet, id, guardedAdapters: [{ address: adapter, oracleRequired: true }] } as ChainConfig;
+      expect(grantSetup(grant, state(true), production, deployment, true)).toEqual({ risk: "Blocked", code: "oracle-check-required" });
+      expect(grantSetup(grant, state(false), production, deployment, true)).toMatchObject({ priceBound: "vault-floor" });
+    }
   });
   it("allows it on a testnet with priceBound unbounded, and checked tokens are bounded by the vault floor", () => {
     expect(grantSetup(grant, state(true), testnet, deployment, true)).toMatchObject({ priceBound: "unbounded" });

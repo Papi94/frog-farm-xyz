@@ -132,6 +132,16 @@ func TestUnboundedPriceOnMainnet(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(ix.Close)
+	// The fixture summary is for chain 296; serve it for this test's chain.
+	raw, err := agenttest.Summary("valid/weathervane-sell-only.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["chainId"] = 8453
+	body, _ := json.Marshal(doc)
+	ix.Set("/v1/vaults/"+strings.ToLower(agenttest.Vault.Hex())+"/summary", 200, string(body))
 	for _, guarded := range []bool{false, true} {
 		chain := agenttest.NewChain()
 		chain.PriceCheckOff = map[common.Address]bool{agenttest.TWBTC: true}
@@ -157,6 +167,11 @@ func TestUnboundedPriceOnMainnet(t *testing.T) {
 		if q.WouldPass == !guarded {
 			t.Fatalf("guarded %v: quote %+v", guarded, q)
 		}
+		// simulate_trade holds the same way and never runs execute for an unbounded grant.
+		s := result[agent.Simulation](t, call(t, a, agent.ToolSimulateTrade, `{"grantId":"2","amountIn":"10000000"}`).Text)
+		if !guarded && (s.OK || s.Blocker == nil || *s.Blocker != agent.BlockUnboundedPrice || chain.Calls["execute"] != 0) {
+			t.Fatalf("simulate unbounded: %+v", s)
+		}
 		if guarded {
 			// The same guarded adapter in its production profile refuses swaps with the check off: the quote blocks
 			// with oracle-check-required instead of offering a minimum.
@@ -165,6 +180,51 @@ func TestUnboundedPriceOnMainnet(t *testing.T) {
 			if q.WouldPass || q.MinAmountOut != nil || !slices.Contains(q.Blockers, "oracle-check-required") {
 				t.Fatalf("oracle required: %+v", q)
 			}
+		}
+	}
+}
+
+// The owner's slippage limit must be known before the agent sets a minimum: an unreadable summary, or a hosted plan
+// whose settings are not verified, holds with slippage-unknown instead of falling back to a possibly looser 50 bps.
+// A BYO plan has no owner settings, so 50 bps applies.
+func TestSlippageUnknownHolds(t *testing.T) {
+	uri := "/v1/vaults/" + strings.ToLower(agenttest.Vault.Hex()) + "/summary"
+	for name, c := range map[string]struct {
+		status int
+		edit   func(plan map[string]any)
+		hold   bool
+	}{
+		"summary down":        {500, nil, true},
+		"settings unverified": {200, func(p map[string]any) { p["settingsStatus"], p["settings"], p["farmhand"] = "missing", nil, nil }, true},
+		"verified settings":   {200, nil, false},
+	} {
+		a, chain, ix := newAgent(t, agent.Keys{})
+		chain.PriceCheckOff = map[common.Address]bool{agenttest.TWBTC: true}
+		raw, _ := agenttest.Summary("valid/weathervane-sell-only.json")
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		if c.edit != nil {
+			c.edit(doc["plan"].(map[string]any))
+		}
+		body, _ := json.Marshal(doc)
+		if c.status != 200 {
+			body = []byte(`{"error":"down"}`)
+		}
+		ix.Set(uri, c.status, string(body))
+		q := result[agent.Quote](t, call(t, a, agent.ToolQuoteWithinGrant, `{"grantId":"2","amountIn":"10000000"}`).Text)
+		held := slices.Contains(q.Blockers, "slippage-unknown")
+		if held != c.hold || held && q.MinAmountOut != nil {
+			t.Fatalf("%s: %+v", name, q)
+		}
+		s := result[agent.Simulation](t, call(t, a, agent.ToolSimulateTrade, `{"grantId":"2","amountIn":"10000000"}`).Text)
+		if c.hold && (s.Blocker == nil || *s.Blocker != "slippage-unknown") {
+			t.Fatalf("%s: simulate %+v", name, s)
+		}
+		// With the check on, an unknown limit leaves the vault floor as the minimum, as before.
+		chain.PriceCheckOff = nil
+		q = result[agent.Quote](t, call(t, a, agent.ToolQuoteWithinGrant, `{"grantId":"2","amountIn":"10000000"}`).Text)
+		if c.hold && (q.MinAmountOut == nil || *q.MinAmountOut != "16496" || slices.Contains(q.Blockers, "slippage-unknown")) {
+			t.Fatalf("%s, check on: %+v", name, q)
 		}
 	}
 }

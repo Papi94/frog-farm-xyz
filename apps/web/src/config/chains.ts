@@ -76,6 +76,9 @@ export interface AdapterInfo {
   demoOnly?: boolean;
 }
 
+/** A GuardedUniswapV3Adapter and its immutable oracleRequired() profile (PR #74). */
+export type GuardedAdapter = { address: Address; oracleRequired: boolean };
+
 export interface ChainConfig {
   chain: Chain;
   id: number;
@@ -105,12 +108,15 @@ export interface ChainConfig {
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
   /**
-   * GuardedUniswapV3Adapter deployments (PR #74). They enforce the owner's per-vault slippage limit against a TWAP quote
-   * on-chain, so a grant through one keeps an on-chain price bound with the vault's price check off. Add the address
-   * here once the adapter is deployed; until then every adapter counts as plain, and a price-check-off grant is
-   * unbounded-price (blocked on mainnet, a warning on testnets).
+   * GuardedUniswapV3Adapter deployments (PR #74), each with its immutable oracleRequired() profile. A guard enforces the
+   * owner's per-vault slippage limit against a TWAP quote on-chain. In the oracle-optional profile (oracleRequired
+   * false) a grant through it keeps an on-chain price bound with the vault's price check off. In the production
+   * profile (oracleRequired true, always on mainnet) it reverts OracleCheckRequired while a token's check is off, so a
+   * check-off grant through it is oracle-check-required. Add each adapter once deployed, with the profile read from
+   * the contract; until then every adapter counts as plain, and a price-check-off grant is unbounded-price (blocked on
+   * mainnet, a warning on testnets).
    */
-  guardedAdapters: readonly Address[];
+  guardedAdapters: readonly GuardedAdapter[];
   tokens: TokenInfo[];
   /** Feeds available for custom tokens on this chain. */
   feeds: PriceFeed[];
@@ -123,6 +129,11 @@ export interface ChainConfig {
   /** Farmhand template shown for this chain. This does not indicate a running operator. */
   farmhand: "blue-chip" | "hash";
   farmhandOperator?: Address;
+  /**
+   * True when Frog Farm's hosted Farmhand fleet runs for this chain's hosted operator (frogfarm-fleet@<chainId>), so a
+   * hire is served within minutes: Hedera testnet (since OPS1, 2026-12-04) and Base Sepolia.
+   */
+  hostedRunnerLive?: boolean;
   /**
    * TestnetFaucet (contracts/src/TestnetFaucet.sol) that hands out the chain's demo tokens. Testnets only: from a
    * public deployment record in deployments.json or an environment override. Mainnet configs never set it.
@@ -299,22 +310,33 @@ export const baseConfig: ChainConfig = {
 };
 
 // Base Sepolia (84532)
+// The public Base Sepolia Uniswap v3 pools do not track Chainlink, so vault buys fell below the oracle floor. The app
+// trades the demo tokens through UniswapV3Adapter and Frog Farm's own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at
+// the Chainlink price (deploy/records/84532/uniswap-pool-*.json). The vault's Chainlink floor is unchanged.
 const baseSepoliaDeployment = deployments[baseSepolia.id];
-const SEPOLIA_USDC: Address = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
-const SEPOLIA_WETH: Address = "0x4200000000000000000000000000000000000006";
-const SEPOLIA_USDC_FEED: PriceFeed = {
-  address: "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+const baseSepoliaFactory = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS", rawEnv.baseSepoliaFactory);
+const baseSepoliaTusdc = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_TUSDC_ADDRESS", rawEnv.baseSepoliaTusdc) ??
+  getAddress(baseSepoliaDeployment.tUSDC);
+const baseSepoliaTwbtc = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_TWBTC_ADDRESS", rawEnv.baseSepoliaTwbtc) ??
+  getAddress(baseSepoliaDeployment.tWBTC);
+const SEPOLIA_BTC_USD_FEED: PriceFeed = {
+  address: getAddress(baseSepoliaDeployment.btcUsdFeed),
+  description: "Chainlink BTC / USD · testnet",
+  decimals: 8,
+  heartbeatSeconds: 24 * HOUR,
+};
+const SEPOLIA_USDC_USD_FEED: PriceFeed = {
+  address: getAddress(baseSepoliaDeployment.usdcUsdFeed),
   description: "Chainlink USDC / USD · testnet",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
-const SEPOLIA_ETH_FEED: PriceFeed = {
-  address: "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
-  description: "Chainlink ETH / USD · testnet",
-  decimals: 8,
-  heartbeatSeconds: 24 * HOUR,
-};
-const baseSepoliaFactory = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS", rawEnv.baseSepoliaFactory);
+
+/** Frog Farm's tUSDC/tWBTC pool, with its tokens in Uniswap's order (token0 has the lower address). */
+function sepoliaDemoPool(deployment: { uniswapV3Pool: string; uniswapV3PoolFee: number }, a: Address, b: Address): V3Pool {
+  const [token0, token1] = a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
+  return { address: getAddress(deployment.uniswapV3Pool), token0, token1, fee: deployment.uniswapV3PoolFee };
+}
 
 export const baseSepoliaConfig: ChainConfig = {
   guardedAdapters: [],
@@ -340,23 +362,19 @@ export const baseSepoliaConfig: ChainConfig = {
     routeEncoding: "uniswap-v3-path",
   }],
   tokens: [
-    { address: SEPOLIA_USDC, symbol: "USDC", name: "USD Coin · testnet", decimals: 6, kind: "stable", feed: SEPOLIA_USDC_FEED },
-    { address: SEPOLIA_WETH, symbol: "WETH", name: "Wrapped ETH · testnet", decimals: 18, kind: "crypto", feed: SEPOLIA_ETH_FEED },
+    { address: baseSepoliaTusdc, symbol: "tUSDC", name: "Test USD Coin", decimals: 6, kind: "test", feed: SEPOLIA_USDC_USD_FEED },
+    { address: baseSepoliaTwbtc, symbol: "tWBTC", name: "Test wrapped bitcoin", decimals: 8, kind: "test", feed: SEPOLIA_BTC_USD_FEED },
   ],
-  feeds: [SEPOLIA_USDC_FEED, SEPOLIA_ETH_FEED],
+  feeds: [SEPOLIA_BTC_USD_FEED, SEPOLIA_USDC_USD_FEED],
   uniswapV3: {
     swapRouter02: getAddress(baseSepoliaDeployment.swapRouter02),
     quoterV2: "0xC5290058841028F1614F3A6F0F5816cAd0df5E27",
-    pools: [
-      { address: "0x57183717A087d2fe3Ad890873877244c3B96156c", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 100 },
-      { address: "0x94bfc0574FF48E92cE43d495376C477B1d0EEeC0", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 500 },
-      { address: "0x46880b404CD35c165EDdefF7421019F8dD25F4Ad", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 3000 },
-      { address: "0x4664755562152EDDa3a3073850FB62835451926a", token0: SEPOLIA_USDC, token1: SEPOLIA_WETH, fee: 10000 },
-    ],
+    pools: [sepoliaDemoPool(baseSepoliaDeployment, baseSepoliaTusdc, baseSepoliaTwbtc)],
   },
-  stockTrader: { stableToken: SEPOLIA_USDC, stockToken: SEPOLIA_WETH, v3Fee: 100 },
-  routeUnavailable: "Base Sepolia liquidity is uneven. WETH buys fell below the price check at every fee tier with a quote. On the default route, a small WETH sell passed, but a 1 WETH sell fell below the floor. Review the live quote for the route and size you choose.",
+  stockTrader: { stableToken: baseSepoliaTusdc, stockToken: baseSepoliaTwbtc, v3Fee: baseSepoliaDeployment.uniswapV3PoolFee },
   farmhand: "hash",
+  // frogfarm-fleet@84532 serves the hosted operator; it traded on 2026-12-04 (deploy/records/84532, PR #71).
+  hostedRunnerLive: true,
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
     getAddress(baseSepoliaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS", rawEnv.baseSepoliaFaucet) ??
@@ -413,6 +431,8 @@ export const hederaTestnetConfig: ChainConfig = {
   ],
   stockTrader: { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 },
   farmhand: "hash",
+  // frogfarm-fleet@296 serves the hosted operator; it has traded since OPS1 (2026-12-04).
+  hostedRunnerLive: true,
   farmhandOperator: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS", rawEnv.hederaTestnetFarmhandOperator) ??
     getAddress(hederaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??

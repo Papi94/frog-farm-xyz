@@ -10,9 +10,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 )
 
-// TestHederaMoneyTokens: both Hedera testnet configs price exactly the demo tokens of deploy/chains.json, with their
-// feeds and maximum feed ages.
-func TestHederaMoneyTokens(t *testing.T) {
+// TestTestnetMoneyTokens: both configs of each testnet price exactly the demo tokens of deploy/chains.json, with
+// their feeds and maximum feed ages.
+func TestTestnetMoneyTokens(t *testing.T) {
 	b, err := os.ReadFile("../../../../deploy/chains.json")
 	if err != nil {
 		t.Fatal(err)
@@ -25,32 +25,40 @@ func TestHederaMoneyTokens(t *testing.T) {
 	if err := json.Unmarshal(b, &chains); err != nil {
 		t.Fatal(err)
 	}
-	want := map[common.Address]MoneyToken{}
-	for name, raw := range chains.Chains["296"].Demo {
-		var tok struct {
-			Address      common.Address `json:"address"`
-			Feed         common.Address `json:"chainlinkUsdFeed"`
-			MaxStaleness uint64         `json:"maxStalenessSeconds"`
+	for _, tc := range []struct {
+		chain, file, native string
+		tokens              int
+	}{
+		{"296", "indexer.hedera-testnet.json", "HBAR", 5},
+		{"84532", "indexer.base-sepolia.json", "ETH", 2},
+	} {
+		want := map[common.Address]MoneyToken{}
+		for name, raw := range chains.Chains[tc.chain].Demo {
+			var tok struct {
+				Address      common.Address `json:"address"`
+				Feed         common.Address `json:"chainlinkUsdFeed"`
+				MaxStaleness uint64         `json:"maxStalenessSeconds"`
+			}
+			if !strings.HasPrefix(name, "t") || json.Unmarshal(raw, &tok) != nil || tok.Address == (common.Address{}) {
+				continue
+			}
+			want[tok.Address] = MoneyToken{Address: tok.Address, Feed: tok.Feed, MaxStalenessSeconds: tok.MaxStaleness}
 		}
-		if !strings.HasPrefix(name, "t") || json.Unmarshal(raw, &tok) != nil || tok.Address == (common.Address{}) {
-			continue
+		if len(want) != tc.tokens {
+			t.Fatalf("deploy/chains.json chain %s demo tokens: %d", tc.chain, len(want))
 		}
-		want[tok.Address] = MoneyToken{Address: tok.Address, Feed: tok.Feed, MaxStalenessSeconds: tok.MaxStaleness}
-	}
-	if len(want) != 5 {
-		t.Fatalf("deploy/chains.json demo tokens: %d", len(want))
-	}
-	for _, p := range []string{"indexer.hedera-testnet.json", "hosted/indexer.hedera-testnet.json"} {
-		c, err := Load(filepath.Join("../../../config", p), func(string) string { return "" })
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Money == nil || len(c.Money.Tokens) != len(want) || c.Money.NativeSymbol != "HBAR" {
-			t.Fatalf("%s: money %+v", p, c.Money)
-		}
-		for _, tok := range c.Money.Tokens {
-			if want[tok.Address] != tok {
-				t.Errorf("%s: %+v, deploy/chains.json has %+v", p, tok, want[tok.Address])
+		for _, p := range []string{tc.file, "hosted/" + tc.file} {
+			c, err := Load(filepath.Join("../../../config", p), func(string) string { return "" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Money == nil || len(c.Money.Tokens) != len(want) || c.Money.NativeSymbol != tc.native {
+				t.Fatalf("%s: money %+v", p, c.Money)
+			}
+			for _, tok := range c.Money.Tokens {
+				if want[tok.Address] != tok {
+					t.Errorf("%s: %+v, deploy/chains.json has %+v", p, tok, want[tok.Address])
+				}
 			}
 		}
 	}

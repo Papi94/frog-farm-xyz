@@ -93,7 +93,8 @@ func (st *state) applySettings(f TxFact, blockTime uint64, txLogs []RawLog) {
 // indexer does not know which operator runs the Farmhand, read token decimals, or read feeds, so its status is
 // advisory: the runner re-checks against its own operator's grants, the amounts, and live feed answers.
 func (st *state) permit(v *vaultState, now uint64) *settings.Permit {
-	p := &settings.Permit{ChainID: st.chainID, Now: now, Tokens: []settings.PermitToken{}}
+	p := &settings.Permit{ChainID: st.chainID, Now: now, Tokens: []settings.PermitToken{},
+		GuardedAdapters: append([]common.Address(nil), st.guarded...)}
 	for _, a := range v.tokenOrder {
 		t := v.tokens[a]
 		p.Tokens = append(p.Tokens, settings.PermitToken{Address: t.Token, Allowed: t.Allowed,

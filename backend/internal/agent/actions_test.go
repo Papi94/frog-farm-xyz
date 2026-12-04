@@ -49,6 +49,7 @@ type rigOptions struct {
 	reporter  bool // reporter key only
 	mutate    func(c *agenttest.Chain)
 	ingestURL bool
+	guarded   bool // the pinned adapter is a guarded adapter
 }
 
 func newRig(t *testing.T, o rigOptions) *actionRig {
@@ -83,6 +84,10 @@ func newRig(t *testing.T, o rigOptions) *actionRig {
 	c = agenttest.Chain296(c)
 	c.Stable = agenttest.TUSDC
 	c.BYOIngestURL = r.ingest.URL
+	if o.guarded {
+		c.Adapters = append([]agent.Adapter(nil), c.Adapters...)
+		c.Adapters[0].Guarded = true
+	}
 	keys := agent.NewKeys(opKey, repKey)
 	switch {
 	case o.noKeys:
