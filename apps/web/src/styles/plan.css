@@ -1,6 +1,7 @@
 /* ============================================================================
    Living Plan & Just-Hired Wakeup Components (U2)
-   Strictly uses existing game.css & base.css storybook design tokens.
+   Built strictly from existing design tokens in base.css, components.css,
+   and game.css. Zero hardcoded colors.
    ============================================================================ */
 
 /* --- Farmhand Sprite Stage (3 motion states: checking, waiting, acting) --- */
@@ -11,18 +12,18 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 16px 14px 14px;
+  gap: var(--pf-space-2);
+  padding: var(--pf-space-4) 14px 14px;
   border: 2px solid var(--ff-ink);
   border-radius: 16px;
-  background: linear-gradient(180deg, #f3f7e8 0%, var(--ff-linen) 100%);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.72), 0 3px 0 var(--ff-ink);
+  background: linear-gradient(180deg, var(--pf-soft) 0%, var(--ff-linen) 100%);
+  box-shadow: inset 0 2px 0 var(--surface), 0 3px 0 var(--ff-ink);
   min-width: 0;
   text-align: center;
 }
 
 .plan-sprite--sm {
-  padding: 12px 10px 10px;
+  padding: var(--pf-space-3) 10px 10px;
   border-radius: 14px;
 }
 
@@ -50,18 +51,18 @@
 
 .plan-sprite[data-sprite-state="checking"] .plan-sprite-halo {
   border: 2px dashed var(--ff-pine);
-  background: radial-gradient(circle, rgba(91, 130, 64, 0.14) 0%, transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-moss) 16%, transparent) 0%, transparent 70%);
   animation: plan-radar-spin 8s linear infinite;
 }
 
 .plan-sprite[data-sprite-state="waiting"] .plan-sprite-halo {
-  border: 1.5px solid rgba(91, 130, 64, 0.35);
-  background: radial-gradient(circle, rgba(91, 130, 64, 0.1) 0%, transparent 72%);
+  border: 1.5px solid color-mix(in srgb, var(--ff-moss) 38%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-moss) 10%, transparent) 0%, transparent 72%);
 }
 
 .plan-sprite[data-sprite-state="acting"] .plan-sprite-halo {
   border: 2px solid var(--ff-gold);
-  background: radial-gradient(circle, rgba(239, 196, 79, 0.32) 0%, transparent 72%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ff-gold) 32%, transparent) 0%, transparent 72%);
   animation: plan-gold-pulse 1.4s ease-in-out infinite;
 }
 
@@ -73,7 +74,7 @@
   max-height: 102px;
   height: auto;
   object-fit: contain;
-  filter: drop-shadow(0 4px 6px rgba(22, 46, 32, 0.18));
+  filter: drop-shadow(0 4px 6px color-mix(in srgb, var(--ff-ink) 18%, transparent));
 }
 
 .plan-sprite--sm .plan-sprite-art {
@@ -191,7 +192,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--pf-space-2);
 }
 
 .plan-proof-pill {
@@ -202,7 +203,7 @@
   padding: 4px 11px;
   border-radius: 999px;
   border: 1.5px solid var(--ff-ink);
-  background: #eaf3df;
+  background: var(--pf-soft);
   color: var(--ff-ink);
   font-size: 0.78rem;
   font-weight: 700;
@@ -212,14 +213,20 @@
 }
 
 .plan-proof-pill:hover {
-  background: #dff0cc;
+  background: var(--pale);
   transform: translateY(-1px);
 }
 
-.plan-proof-pill.is-unverified {
-  background: #fae8e4;
-  border-color: var(--ff-wax);
-  color: #7a261c;
+.plan-proof-pill.is-pending {
+  background: var(--ff-linen);
+  border-color: var(--ff-linen-deep);
+  color: var(--ff-sage-ink);
+}
+
+.plan-proof-pill.is-pending:hover {
+  background: var(--ff-parchment);
+  border-color: var(--ff-ink);
+  color: var(--ff-ink);
 }
 
 .plan-proof-pill .icon {
@@ -235,7 +242,7 @@
   min-height: 32px;
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1.5px solid #bfa66b;
+  border: 1.5px solid var(--ff-wood);
   background: var(--ff-linen);
   color: var(--ff-ink);
   font-size: 0.76rem;
@@ -253,12 +260,12 @@
 
 .plan-watch-card {
   display: grid;
-  gap: 12px;
+  gap: var(--pf-space-3);
   padding: 18px 20px;
   border: 2px solid var(--ff-ink);
   border-radius: 16px;
   background: var(--ff-parchment);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.78), 0 3px 0 var(--ff-ink);
+  box-shadow: inset 0 2px 0 var(--surface), 0 3px 0 var(--ff-ink);
 }
 
 .plan-watch-head {
@@ -266,7 +273,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--pf-space-2) var(--pf-space-3);
 }
 
 .plan-watch-kicker {
@@ -291,7 +298,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: var(--pf-space-2);
 }
 
 .plan-watch-item {
@@ -299,10 +306,10 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 10px var(--pf-space-3);
   border: 1.5px solid var(--ff-linen-deep);
   border-radius: 12px;
-  background: #fffdf7;
+  background: var(--surface);
 }
 
 .plan-watch-icon {
@@ -350,7 +357,7 @@
   cursor: pointer;
 }
 
-/* --- Take-Profit Progress Bar (Trench Digger v2) --- */
+/* --- Take-Profit Card (Trench Digger v2) --- */
 
 .plan-tp-card {
   display: grid;
@@ -359,7 +366,7 @@
   border: 2px solid var(--ff-ink);
   border-radius: 16px;
   background: var(--ff-parchment);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.78), 0 3px 0 var(--ff-ink);
+  box-shadow: inset 0 2px 0 var(--surface), 0 3px 0 var(--ff-ink);
 }
 
 .plan-tp-head {
@@ -367,75 +374,13 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--pf-space-2) var(--pf-space-3);
 }
 
 .plan-tp-head h3 {
   margin: 2px 0 0;
   font-family: var(--display);
   font-size: 1.18rem;
-  color: var(--ff-ink);
-}
-
-.plan-tp-meter-wrap {
-  display: grid;
-  gap: 6px;
-}
-
-.plan-tp-meter-labels {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 12px;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--ff-ink);
-}
-
-.plan-tp-track {
-  position: relative;
-  height: 14px;
-  border-radius: 999px;
-  border: 2px solid var(--ff-ink);
-  background: var(--ff-linen);
-  overflow: hidden;
-}
-
-.plan-tp-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--ff-moss) 0%, var(--ff-gold) 100%);
-  transition: width 240ms ease;
-}
-
-.plan-tp-fill.is-reached {
-  background: var(--ff-pine);
-}
-
-.plan-tp-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.plan-tp-stat {
-  display: grid;
-  gap: 3px;
-  padding: 10px 12px;
-  border: 1.5px solid var(--ff-linen-deep);
-  border-radius: 12px;
-  background: #fffdf7;
-  min-width: 0;
-}
-
-.plan-tp-stat small {
-  font-size: 0.74rem;
-  color: var(--ff-sage-ink);
-}
-
-.plan-tp-stat strong {
-  font-size: 0.96rem;
-  font-variant-numeric: tabular-nums;
   color: var(--ff-ink);
 }
 
@@ -453,12 +398,12 @@
 .plan-heartbeat-card {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--pf-space-4);
   padding: 18px 20px;
   border: 2px solid var(--ff-ink);
   border-radius: 18px;
   background: var(--ff-parchment);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.8), 0 4px 0 var(--ff-ink);
+  box-shadow: inset 0 2px 0 var(--surface), 0 4px 0 var(--ff-ink);
   align-items: start;
 }
 
@@ -477,7 +422,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--pf-space-2) var(--pf-space-3);
 }
 
 .plan-heartbeat-meta {
@@ -499,7 +444,7 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 4px;
+  gap: var(--pf-space-1);
   font-size: 0.86rem;
   color: var(--ff-sage-ink);
 }
@@ -511,7 +456,7 @@
 }
 
 .plan-checks-disclosure {
-  padding-top: 8px;
+  padding-top: var(--pf-space-2);
   border-top: 1px dashed var(--ff-linen-deep);
 }
 
@@ -532,7 +477,7 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 6px var(--pf-space-2);
 }
 
 .plan-check-chip {
@@ -542,28 +487,28 @@
   padding: 3px 9px;
   border-radius: 999px;
   border: 1.5px solid var(--ff-linen-deep);
-  background: #fffdf7;
+  background: var(--surface);
   font-size: 0.76rem;
   font-family: var(--mono);
   color: var(--ff-ink);
 }
 
 .plan-check-chip.is-ok {
-  border-color: #9ab580;
-  background: #edf5e4;
+  border-color: var(--ff-moss);
+  background: var(--pf-soft);
 }
 
 .plan-check-chip.is-fail {
   border-color: var(--ff-wax);
-  background: #fae8e4;
-  color: #7a261c;
+  background: color-mix(in srgb, var(--ff-wax) 12%, var(--surface));
+  color: var(--danger);
 }
 
 /* --- Complete Plan Story Container --- */
 
 .plan-story {
   display: grid;
-  gap: 16px;
+  gap: var(--pf-space-4);
 }
 
 .plan-story-hero {
@@ -572,8 +517,8 @@
   padding: 20px 22px;
   border: 2.5px solid var(--ff-ink);
   border-radius: 18px;
-  background: linear-gradient(180deg, #fffdf6 0%, var(--ff-parchment) 100%);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.85), 0 5px 0 var(--ff-ink);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--ff-parchment) 100%);
+  box-shadow: inset 0 2px 0 var(--surface), 0 5px 0 var(--ff-ink);
 }
 
 .plan-story-head {
@@ -581,11 +526,11 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 10px var(--pf-space-4);
 }
 
 .plan-story-title {
-  margin: 4px 0 0;
+  margin: var(--pf-space-1) 0 0;
   font-family: var(--display);
   font-size: clamp(1.32rem, 2.2vw, 1.65rem);
   line-height: 1.2;
@@ -593,56 +538,10 @@
 }
 
 .plan-story-lead {
-  margin: 4px 0 0;
+  margin: var(--pf-space-1) 0 0;
   font-size: 0.96rem;
   line-height: 1.5;
   color: var(--ff-sage-ink);
-}
-
-.plan-story-term {
-  display: grid;
-  gap: 6px;
-}
-
-.plan-story-term-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px 12px;
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--ff-ink);
-}
-
-.plan-story-beats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.plan-story-beat {
-  display: grid;
-  gap: 4px;
-  padding: 12px 14px;
-  border: 1.5px solid var(--ff-linen-deep);
-  border-radius: 12px;
-  background: var(--ff-linen);
-  min-width: 0;
-}
-
-.plan-story-beat small {
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ff-sage-ink);
-}
-
-.plan-story-beat strong {
-  font-size: 0.92rem;
-  line-height: 1.38;
-  color: var(--ff-ink);
 }
 
 .plan-story-actions {
@@ -653,12 +552,12 @@
 
 .plan-action-tile {
   display: grid;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: var(--pf-space-1);
+  padding: var(--pf-space-3) 14px;
   border: 2px solid var(--ff-ink);
   border-radius: 14px;
   background: var(--ff-parchment);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.75), 0 3px 0 var(--ff-ink);
+  box-shadow: inset 0 2px 0 var(--surface), 0 3px 0 var(--ff-ink);
   color: var(--ff-ink);
   text-decoration: none;
   text-align: left;
@@ -668,7 +567,7 @@
 
 .plan-action-tile:hover:not(:disabled) {
   transform: translateY(-1px);
-  background: #fffdf6;
+  background: var(--surface);
 }
 
 .plan-action-tile.is-primary {
@@ -677,8 +576,8 @@
 
 .plan-action-tile.is-danger {
   border-color: var(--ff-wax);
-  background: #fdf0ec;
-  color: #7a261c;
+  background: color-mix(in srgb, var(--ff-wax) 10%, var(--surface));
+  color: var(--danger);
 }
 
 .plan-action-tile strong {
@@ -692,19 +591,19 @@
 }
 
 .plan-action-tile.is-danger small {
-  color: #8b362b;
+  color: var(--danger);
 }
 
 /* --- Just-Hired 3-Step Wakeup Scene (SignedFlowState) --- */
 
 .wakeup-scene {
   display: grid;
-  gap: 16px;
+  gap: var(--pf-space-4);
   padding: 20px 22px;
   border: 2.5px solid var(--ff-ink);
   border-radius: 18px;
-  background: linear-gradient(180deg, #fffdf6 0%, var(--ff-parchment) 100%);
-  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.85), 0 5px 0 var(--ff-ink);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--ff-parchment) 100%);
+  box-shadow: inset 0 2px 0 var(--surface), 0 5px 0 var(--ff-ink);
 }
 
 .wakeup-head {
@@ -712,7 +611,7 @@
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px 16px;
+  gap: var(--pf-space-3) var(--pf-space-4);
 }
 
 .wakeup-head-main {
@@ -729,7 +628,7 @@
 }
 
 .wakeup-head h2 {
-  margin: 4px 0 0;
+  margin: var(--pf-space-1) 0 0;
   font-family: var(--display);
   font-size: clamp(1.3rem, 2.2vw, 1.65rem);
   line-height: 1.2;
@@ -745,7 +644,7 @@
 .wakeup-grid {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--pf-space-4);
   align-items: start;
 }
 
@@ -762,15 +661,15 @@
   grid-template-columns: 28px minmax(0, 1fr) auto;
   align-items: start;
   gap: 10px;
-  padding: 12px 14px;
+  padding: var(--pf-space-3) 14px;
   border: 1.5px solid var(--ff-linen-deep);
   border-radius: 12px;
-  background: #fffdf7;
+  background: var(--surface);
 }
 
 .wakeup-step.is-done {
-  border-color: #9ab580;
-  background: #f3f9ec;
+  border-color: var(--ff-moss);
+  background: var(--pf-soft);
 }
 
 .wakeup-step.is-active {
@@ -794,7 +693,7 @@
 
 .wakeup-step.is-done .wakeup-step-badge {
   background: var(--ff-moss);
-  color: #fffdf5;
+  color: var(--surface);
 }
 
 .wakeup-step.is-active .wakeup-step-badge {
@@ -850,11 +749,6 @@
     grid-template-columns: 1fr;
   }
 
-  .plan-story-beats,
-  .plan-tp-stats {
-    grid-template-columns: 1fr;
-  }
-
   .plan-story-hero,
   .plan-heartbeat-card,
   .plan-watch-card,
@@ -879,7 +773,6 @@
   .plan-sprite-halo,
   .plan-sprite-art,
   .plan-proof-pill,
-  .plan-tp-fill,
   .plan-action-tile {
     animation: none !important;
     transition: none !important;
@@ -889,7 +782,6 @@
 .reduce-motion .plan-sprite-halo,
 .reduce-motion .plan-sprite-art,
 .reduce-motion .plan-proof-pill,
-.reduce-motion .plan-tp-fill,
 .reduce-motion .plan-action-tile {
   animation: none !important;
   transition: none !important;

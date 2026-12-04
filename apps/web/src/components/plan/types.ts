@@ -1,5 +1,5 @@
 import type { Address, Hex } from "viem";
-import type { ReportProof } from "@/lib/reports/verify";
+import type { ReportProof, VerificationCode } from "@/lib/reports/verify";
 
 /**
  * Pure TypeScript types mirroring the frozen S0 contracts:
@@ -276,9 +276,7 @@ export interface VaultPlanSummary {
   assets: readonly PlanAssetSummary[];
 }
 
-export interface ReportVerificationProof {
-  /** True only when browser EIP-712 signature & authorization verification succeeded. */
-  verified: boolean;
+export interface ProofEnvelopeMeta {
   /** Report sequence number from the signed envelope. */
   sequence?: string;
   /** Grant id bound in the signed envelope. */
@@ -291,11 +289,37 @@ export interface ReportVerificationProof {
   payloadHash?: Hex | string;
   /** settingsHash carried inside the signed v2 payload (absent for BYO). */
   settingsHash?: Hex | string;
-  /** Raw EIP-712 proof details from verify.ts when available. */
-  eip712?: ReportProof;
-  /** Plain failure code when verified is false. */
-  failureCode?: string;
 }
+
+/**
+ * Typed browser EIP-712 verification result produced by C2's verifier (`@/lib/reports/verify`).
+ *
+ * - `status: "verified"`: EIP-712 signature, reporter authorization, payload hash, and grant evidence
+ *   passed browser verification.
+ * - `status: "failed"`: EIP-712 verification failed with a typed `VerificationCode`.
+ * - `status: "pending"`: Verification has not completed yet.
+ *
+ * Components must never fabricate `status: "verified"` outside unit tests.
+ */
+export type ProofResult =
+  | ({
+      status: "verified";
+      verified: true;
+      eip712?: ReportProof;
+    } & ProofEnvelopeMeta)
+  | ({
+      status: "failed";
+      verified: false;
+      failureCode: VerificationCode;
+      eip712?: ReportProof;
+    } & ProofEnvelopeMeta)
+  | ({
+      status: "pending";
+      verified: false;
+    } & ProofEnvelopeMeta);
+
+/** @deprecated Use ProofResult. Kept as an alias for backwards compatibility. */
+export type ReportVerificationProof = ProofResult;
 
 export type SpriteMotionState = "checking" | "waiting" | "acting";
 

@@ -41,6 +41,8 @@ export type {
   PlanStoryAction,
   PlanTakeProfit,
   PlanTokenRef,
+  ProofEnvelopeMeta,
+  ProofResult,
   ReportCheck,
   ReportCoalesce,
   ReportField,

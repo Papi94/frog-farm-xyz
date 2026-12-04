@@ -11,15 +11,15 @@ import {
   catalogDisplayName,
   formatUtcDay,
   renderCatalogReason,
-  renderLivenessLine,
   renderPlanCatalogLine,
 } from "./catalogAdapter";
 import { Heartbeat } from "./Heartbeat";
 import { TakeProfitBar } from "./TakeProfitBar";
 import type {
+  PlanEndReason,
   PlanStoryAction,
+  ProofResult,
   ReportPayloadV2,
-  ReportVerificationProof,
   VaultPlanSummary,
 } from "./types";
 import { WatchLine } from "./WatchLine";
@@ -27,10 +27,10 @@ import { WatchLine } from "./WatchLine";
 export interface PlanStoryProps {
   /** Active or most recent vault plan from /summary. */
   plan: VaultPlanSummary;
-  /** Optional latest verified v2 report payload matching this plan. */
+  /** Optional latest v2 report payload matching this plan. */
   latestReport?: ReportPayloadV2 | null;
-  /** Browser EIP-712 verification metadata for latestReport. */
-  proof?: ReportVerificationProof | null;
+  /** Typed browser EIP-712 verification result produced by C2's verifier. */
+  proof?: ProofResult | null;
   /** Optional chain-level catalog code from /summary, e.g. "chain-no-trading". */
   chainNote?: string | null;
   /** Deterministic unix seconds for elapsed day count; defaults to latest report or hire time. */
@@ -78,23 +78,40 @@ function planKicker(plan: VaultPlanSummary): string {
   return "Active Farmhand plan";
 }
 
+const PLAN_END_REASON_CODE: Record<Exclude<PlanEndReason, null>, string> = {
+  stopped: "plan-ended-stopped",
+  "took-profit": "plan-ended-took-profit",
+  "budget-used": "plan-ended-budget-used",
+  "ended-on-date": "plan-ended-on-date",
+};
+
+function planEndCatalogLine(plan: VaultPlanSummary): string | null {
+  if (plan.state !== "finished" || !plan.endReason) return null;
+  const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
+  return renderPlanCatalogLine(PLAN_END_REASON_CODE[plan.endReason], [
+    { key: "farmhand", kind: "name", value: farmhandValue },
+  ]);
+}
+
+/**
+ * Resolves the hero subtitle strictly from schemas/reports/catalog.json.
+ * Returns null when the liveness line in Heartbeat or the finished plan-end line in PlanPath already covers the status,
+ * preventing liveness or plan-end repetition.
+ */
 function planHeadline(
   plan: VaultPlanSummary,
   latestReport: ReportPayloadV2 | null,
-): { text: string; usedPrimaryReason: boolean } {
+): { text: string | null; usedPrimaryReason: boolean; usedStartingLine: boolean } {
   const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
   const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
   const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
 
+  // Finished plans render their catalog plan-ended-* sentence once in PlanPath's "How it ends" beat.
   if (plan.state === "finished" && plan.endReason) {
-    const endCode = `plan-ended-${plan.endReason}`;
-    return {
-      text: renderPlanCatalogLine(endCode, [{ key: "farmhand", kind: "name", value: farmhandValue }]),
-      usedPrimaryReason: false,
-    };
+    return { text: null, usedPrimaryReason: false, usedStartingLine: false };
   }
   if (plan.state === "starting") {
-    return { text: renderPlanCatalogLine("plan-starting"), usedPrimaryReason: false };
+    return { text: renderPlanCatalogLine("plan-starting"), usedPrimaryReason: false, usedStartingLine: true };
   }
   if (plan.state === "running" && plan.activity === "sell-only") {
     return {
@@ -103,21 +120,25 @@ function planHeadline(
         { key: "asset", kind: "symbol", value: primaryAsset },
       ]),
       usedPrimaryReason: false,
+      usedStartingLine: false,
     };
   }
   if (plan.state === "running" && plan.activity === "no-cash") {
     return {
       text: renderPlanCatalogLine("plan-no-cash", [{ key: "stable", kind: "symbol", value: primaryStable }]),
       usedPrimaryReason: false,
+      usedStartingLine: false,
     };
   }
   if (latestReport && latestReport.reasons.length > 0) {
     return {
       text: renderCatalogReason(latestReport.reasons[0], latestReport.strategy.name),
       usedPrimaryReason: true,
+      usedStartingLine: false,
     };
   }
-  return { text: renderLivenessLine(plan.liveness), usedPrimaryReason: false };
+  // No duplicate liveness fallback here: Heartbeat renders renderLivenessLine(plan.liveness) once.
+  return { text: null, usedPrimaryReason: false, usedStartingLine: false };
 }
 
 function planStartedValue(plan: VaultPlanSummary): string {
@@ -127,51 +148,58 @@ function planStartedValue(plan: VaultPlanSummary): string {
   if (buyGrant && primaryStable) {
     return `${startDate} · ${formatTokenAmount(BigInt(buyGrant.totalBudgetRaw), primaryStable.decimals, primaryStable.symbol)} budget`;
   }
-  return `${startDate} · Scoped on-chain limits`;
+  return startDate;
 }
 
-function planHowItEnds(plan: VaultPlanSummary): string {
-  if (plan.state === "finished") {
-    switch (plan.endReason) {
-      case "took-profit":
-        return "Reached take-profit goal and stopped.";
-      case "stopped":
-        return "Stopped by vault owner.";
-      case "budget-used":
-        return "Used its full permit budget.";
-      case "ended-on-date":
-        return "Reached its permit end date.";
-      default:
-        return "Plan finished.";
-    }
+/**
+ * Resolves the "How it ends" beat without constructing non-catalog prose sentences:
+ * - Finished plans render the exact catalog `plan-ended-*` line.
+ * - Active plans render structured parameters directly from `/summary` until active exit-rule codes exist in catalog.json.
+ */
+function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
+  const endedLine = planEndCatalogLine(plan);
+  if (endedLine) {
+    return {
+      value: endedLine,
+      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
+    };
   }
   if (plan.settings?.exit?.mode === "takeProfit") {
     const exit = plan.settings.exit;
-    const afterLabel = exit.after === "stop" ? "stops" : "repeats";
-    return `Sells ${exit.sellSharePct}% at +${exit.upPct}% and ${afterLabel}.`;
+    return {
+      value: `+${exit.upPct}% · ${exit.sellSharePct}% · ${exit.after}`,
+      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
+    };
   }
-  if (plan.settings?.onPark === "exit-to-cash") {
-    return plan.endsAt
-      ? `Moves to cash if parked, or ends ${formatUtcDay(plan.endsAt)}.`
-      : "Moves to cash if parked, or runs until you stop it.";
+  if (plan.settings?.onPark) {
+    const parkLabel = plan.settings.onPark === "exit-to-cash" ? "Exit to cash on park" : "Hold on park";
+    return {
+      value: parkLabel,
+      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
+    };
   }
   if (plan.endsAt) {
-    return `Runs until ${formatUtcDay(plan.endsAt)} unless you stop it sooner.`;
+    return { value: formatUtcDay(plan.endsAt) };
   }
-  return "Runs until you stop it.";
+  return { value: planBadge(plan).label };
 }
 
-function planNextBeat(plan: VaultPlanSummary, latestReport: ReportPayloadV2 | null): string {
+/**
+ * Resolves the "Right now" beat using strictly catalog watch[] lines plus the plain state label.
+ * Never duplicates Heartbeat's liveness line or constructs prose outside schemas/reports/catalog.json.
+ */
+function planRightNowBeat(
+  plan: VaultPlanSummary,
+  latestReport: ReportPayloadV2 | null,
+): { value: string; detail?: string } {
+  const badge = planBadge(plan);
   if (latestReport && latestReport.watch.length > 0) {
-    return renderCatalogReason(latestReport.watch[0], latestReport.strategy.name);
+    return {
+      value: badge.label,
+      detail: renderCatalogReason(latestReport.watch[0], latestReport.strategy.name),
+    };
   }
-  if (plan.state === "finished") {
-    return "No more automated trades can run.";
-  }
-  if (plan.state === "parked") {
-    return "Waiting for your review before trading resumes.";
-  }
-  return renderPlanCatalogLine("liveness-first-check-pending");
+  return { value: badge.label };
 }
 
 function computeTermProgress(
@@ -230,7 +258,7 @@ export function PlanStory({
           <div>
             <span className="plan-watch-kicker">{planKicker(plan)}</span>
             <h2 className="plan-story-title">{displayName}</h2>
-            <p className="plan-story-lead">{headline.text}</p>
+            {headline.text && <p className="plan-story-lead">{headline.text}</p>}
           </div>
           <Status label={badge.label} kind={badge.kind} />
         </header>
@@ -252,14 +280,8 @@ export function PlanStory({
             value: planStartedValue(plan),
             detail: term ? `Day ${term.dayNow} of ${term.totalDays}` : undefined,
           }}
-          rightNow={{
-            value: renderLivenessLine(plan.liveness),
-            detail: planNextBeat(plan, latestReport),
-          }}
-          howItEnds={{
-            value: planHowItEnds(plan),
-            detail: term && plan.state !== "finished" ? `Ends ${term.endsLabel}` : undefined,
-          }}
+          rightNow={planRightNowBeat(plan, latestReport)}
+          howItEnds={planHowItEndsBeat(plan)}
           activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
         />
 
@@ -308,6 +330,7 @@ export function PlanStory({
         activity={plan.activity}
         config={config}
         omitLeadingReason={headline.usedPrimaryReason}
+        omitStartingSentence={headline.usedStartingLine}
       />
 
       {latestReport && latestReport.watch.length > 0 && (

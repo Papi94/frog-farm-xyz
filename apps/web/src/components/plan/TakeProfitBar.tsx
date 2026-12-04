@@ -49,6 +49,10 @@ export function TakeProfitBar({
   if (!tp) return null;
 
   const book = asset.book;
+  const hasFills = Boolean(book && book.fills > 0);
+  const hasUpBps = book?.upBps !== null && book?.upBps !== undefined;
+  const priceUnavailable = hasFills && !hasUpBps;
+
   const reachedOrFinished = tp.finished || tp.reached;
   const progressPct = computeProgressPct(book?.upBps, tp.targetBps, reachedOrFinished);
   const targetBps = BigInt(tp.targetBps);
@@ -59,14 +63,17 @@ export function TakeProfitBar({
     ? { label: "Took profit", kind: "success" as const }
     : tp.reached
       ? { label: "Target reached", kind: "info" as const }
-      : !book || book.fills === 0
+      : !hasFills
         ? { label: "Waiting for buys", kind: "neutral" as const }
-        : { label: "Tracking", kind: "neutral" as const };
+        : priceUnavailable
+          ? { label: "Price unavailable right now", kind: "warning" as const }
+          : { label: "Tracking", kind: "neutral" as const };
 
-  const leftMeterLabel =
-    book?.upBps !== null && book?.upBps !== undefined
-      ? formatNeutralUpLabel(book.upBps)
-      : "No fills on this plan yet";
+  const leftMeterLabel = hasUpBps
+    ? formatNeutralUpLabel(book!.upBps!)
+    : !hasFills
+      ? "No fills on this plan yet"
+      : "Price unavailable right now";
   const rightMeterLabel = `Target +${formatBpsPercent(tp.targetBps)}`;
   const sellShareNote =
     exitRule?.mode === "takeProfit"
@@ -107,7 +114,13 @@ export function TakeProfitBar({
         <MetricTile
           compact
           label="Position worth now"
-          value={book?.valueE8 ? formatPriceE8(book.valueE8) : "None yet"}
+          value={
+            book?.valueE8
+              ? formatPriceE8(book.valueE8)
+              : hasFills
+                ? "Price unavailable right now"
+                : "None yet"
+          }
         />
         <MetricTile
           compact

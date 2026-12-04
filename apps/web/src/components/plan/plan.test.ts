@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -24,8 +24,8 @@ import {
   type DecisionPayloadV2,
   type HeartbeatResponse,
   type HoldPayloadV2,
+  type ProofResult,
   type ReportReason,
-  type ReportVerificationProof,
   type VaultPlanSummary,
 } from "./index";
 
@@ -78,13 +78,38 @@ const repLiveEmbedded = JSON.parse(
   Buffer.from(liveEnvelope.payloadBase64, "base64").toString("utf8"),
 ) as HoldPayloadV2;
 
-const verifiedProof: ReportVerificationProof = {
+/**
+ * TEST-ONLY fixture mimicking C2's verified ProofResult output (`lib/reports/verify.ts`).
+ * Production runtime components NEVER construct `status: "verified"`; only C2's verifier does.
+ */
+const TEST_VERIFIED_PROOF: ProofResult = {
+  status: "verified",
   verified: true,
   grantId: liveEnvelope.report.grantId,
   sequence: liveEnvelope.report.sequence,
   reporter: liveEnvelope.report.reporter,
   operator: liveEnvelope.report.operator,
   payloadHash: liveEnvelope.report.payloadHash,
+  settingsHash: repLiveEmbedded.settingsHash,
+};
+
+const TEST_FAILED_PROOF_WITH_MATCHING_HASH: ProofResult = {
+  status: "failed",
+  verified: false,
+  failureCode: "bad-signature",
+  grantId: liveEnvelope.report.grantId,
+  sequence: liveEnvelope.report.sequence,
+  reporter: liveEnvelope.report.reporter,
+  operator: liveEnvelope.report.operator,
+  payloadHash: liveEnvelope.report.payloadHash,
+  settingsHash: repLiveEmbedded.settingsHash,
+};
+
+const TEST_PENDING_PROOF_WITH_MATCHING_HASH: ProofResult = {
+  status: "pending",
+  verified: false,
+  grantId: liveEnvelope.report.grantId,
+  sequence: liveEnvelope.report.sequence,
   settingsHash: repLiveEmbedded.settingsHash,
 };
 
@@ -169,8 +194,8 @@ describe("catalogAdapter over schemas/reports/render-vectors.json", () => {
   });
 });
 
-describe("FarmhandSprite", () => {
-  it("renders all three motion states with strategy-matched art and reduced-motion CSS", () => {
+describe("FarmhandSprite & plan.css token purity", () => {
+  it("renders all three motion states with strategy-matched art, reduced-motion CSS, and zero hardcoded colors", () => {
     expect(deriveSpriteState({ planState: "starting" })).toBe("checking");
     expect(deriveSpriteState({ liveness: "first-check-pending" })).toBe("checking");
     expect(deriveSpriteState({ activity: "buying" })).toBe("acting");
@@ -201,6 +226,9 @@ describe("FarmhandSprite", () => {
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain(".reduce-motion .plan-sprite-art");
     expect(css).toContain("animation: none !important");
+    // Item 7: zero hardcoded hex or rgba colors in plan.css.
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(css).not.toMatch(/\brgba?\s*\(/i);
 
     for (const [name, html] of [
       ["checking", checkingHtml],
@@ -213,17 +241,17 @@ describe("FarmhandSprite", () => {
   });
 });
 
-describe("ProofPill", () => {
-  it("shows Matches your signed settings only on exact settingsHash match", () => {
+describe("ProofPill & runtime verifier boundary", () => {
+  it("gates Matches your signed settings strictly on verified === true and matching settingsHash", () => {
     expect(settingsHashMatches(repLiveEmbedded.settingsHash, tdPlan.settings?.hash)).toBe(true);
     expect(settingsHashMatches(repWvInCash.settingsHash, tdPlan.settings?.hash)).toBe(false);
     expect(settingsHashMatches(undefined, tdPlan.settings?.hash)).toBe(false);
 
+    // Verified + matching hash => shows signed pill and match chip.
     const matchedHtml = renderToStaticMarkup(
       createElement(ProofPill, {
-        verified: true,
-        settingsMatch: true,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
+        expectedSettingsHash: tdPlan.settings?.hash,
         config: hedera,
         signerLabel: "Trench Digger",
         defaultOpen: true,
@@ -235,11 +263,11 @@ describe("ProofPill", () => {
     expect(matchedHtml).toContain("Dollar totals always come straight from on-chain events.");
     assertCopyRules(matchedHtml, "ProofPill:matched");
 
+    // Verified + mismatched hash => signed pill without match chip.
     const mismatchHtml = renderToStaticMarkup(
       createElement(ProofPill, {
-        verified: true,
-        settingsMatch: false,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
+        expectedSettingsHash: repWvInCash.settingsHash,
         signerLabel: "your agent",
       }),
     );
@@ -247,15 +275,63 @@ describe("ProofPill", () => {
     expect(mismatchHtml).not.toContain("Matches your signed settings");
     assertCopyRules(mismatchHtml, "ProofPill:mismatch");
 
-    const unverifiedHtml = renderToStaticMarkup(
+    // Item 1 regression: matching hash + absent proof => neutral "Not verified yet" and NEVER match chip.
+    const noProofHtml = renderToStaticMarkup(
       createElement(ProofPill, {
-        verified: false,
-        settingsMatch: false,
+        proof: null,
+        expectedSettingsHash: tdPlan.settings?.hash,
+        reportSettingsHash: tdPlan.settings?.hash,
+        defaultOpen: true,
       }),
     );
-    expect(unverifiedHtml).toContain("Signature not verified");
-    expect(unverifiedHtml).not.toContain("Matches your signed settings");
-    assertCopyRules(unverifiedHtml, "ProofPill:unverified");
+    expect(noProofHtml).toContain("Not verified yet");
+    expect(noProofHtml).toContain("plan-proof-pill is-pending");
+    expect(noProofHtml).not.toContain("Matches your signed settings");
+    expect(noProofHtml).toContain("Not confirmed until signature verifies");
+    assertCopyRules(noProofHtml, "ProofPill:no-proof");
+
+    // Item 1 regression: matching hash + failed proof => neutral "Not verified yet" and NEVER match chip.
+    const failedProofHtml = renderToStaticMarkup(
+      createElement(ProofPill, {
+        proof: TEST_FAILED_PROOF_WITH_MATCHING_HASH,
+        expectedSettingsHash: tdPlan.settings?.hash,
+        reportSettingsHash: tdPlan.settings?.hash,
+        defaultOpen: true,
+      }),
+    );
+    expect(failedProofHtml).toContain("Not verified yet");
+    expect(failedProofHtml).toContain("Not verified yet: bad-signature");
+    expect(failedProofHtml).not.toContain("Matches your signed settings");
+    assertCopyRules(failedProofHtml, "ProofPill:failed-proof");
+
+    // Item 1 regression: matching hash + pending proof => neutral "Not verified yet" and NEVER match chip.
+    const pendingProofHtml = renderToStaticMarkup(
+      createElement(ProofPill, {
+        proof: TEST_PENDING_PROOF_WITH_MATCHING_HASH,
+        expectedSettingsHash: tdPlan.settings?.hash,
+        reportSettingsHash: tdPlan.settings?.hash,
+      }),
+    );
+    expect(pendingProofHtml).toContain("Not verified yet");
+    expect(pendingProofHtml).not.toContain("Matches your signed settings");
+    assertCopyRules(pendingProofHtml, "ProofPill:pending-proof");
+  });
+
+  it("never fabricates verified: true in non-test plan or SignedFlowState runtime modules", () => {
+    const planDir = path.resolve(process.cwd(), "src/components/plan");
+    const files = [
+      ...readdirSync(planDir)
+        .filter((name) => name.endsWith(".tsx") || (name.endsWith(".ts") && !name.endsWith(".test.ts")))
+        .map((name) => path.join(planDir, name)),
+      path.resolve(process.cwd(), "src/components/SignedFlowState.tsx"),
+    ];
+    for (const file of files) {
+      if (file.endsWith("types.ts")) continue;
+      const src = readFileSync(file, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "");
+      expect(src, `${path.basename(file)} must not fabricate verified: true`).not.toMatch(/verified\s*:\s*true/);
+    }
   });
 });
 
@@ -291,7 +367,7 @@ describe("WatchLine", () => {
 });
 
 describe("TakeProfitBar", () => {
-  it("renders plain Take-profit goal title, neutral progress, and separate signed-check and indexer-price times", () => {
+  it("renders plain Take-profit goal title, neutral progress, separate timestamps, and honest price-unavailable state", () => {
     const html = renderToStaticMarkup(
       createElement(TakeProfitBar, {
         asset: tdPlan.assets[0],
@@ -310,6 +386,42 @@ describe("TakeProfitBar", () => {
     expect(html).toContain("0.001465 tWBTC");
     assertCopyRules(html, "TakeProfitBar:trench-digger");
 
+    // Item 4: when fills exist (fills > 0) but upBps is null, show "Price unavailable right now", NOT "Tracking" or "No fills".
+    const priceMissingAsset = {
+      ...tdPlan.assets[0],
+      book: {
+        ...tdPlan.assets[0].book!,
+        upBps: null,
+        valueE8: null,
+      },
+      price: null,
+    };
+    const priceMissingHtml = renderToStaticMarkup(
+      createElement(TakeProfitBar, {
+        asset: priceMissingAsset,
+        exitRule: tdPlan.settings?.exit,
+      }),
+    );
+    expect(priceMissingHtml).toContain("Price unavailable right now");
+    expect(priceMissingHtml).not.toContain("No fills on this plan yet");
+    expect(priceMissingHtml).not.toContain(">Tracking<");
+    assertCopyRules(priceMissingHtml, "TakeProfitBar:price-unavailable");
+
+    // No fills yet => "No fills on this plan yet" + "Waiting for buys".
+    const noFillsAsset = {
+      ...tdPlan.assets[0],
+      book: null,
+    };
+    const noFillsHtml = renderToStaticMarkup(
+      createElement(TakeProfitBar, {
+        asset: noFillsAsset,
+        exitRule: tdPlan.settings?.exit,
+      }),
+    );
+    expect(noFillsHtml).toContain("No fills on this plan yet");
+    expect(noFillsHtml).toContain("Waiting for buys");
+    assertCopyRules(noFillsHtml, "TakeProfitBar:no-fills");
+
     const nullTpHtml = renderToStaticMarkup(
       createElement(TakeProfitBar, {
         asset: wvSellOnlyPlan.assets[0],
@@ -320,12 +432,12 @@ describe("TakeProfitBar", () => {
 });
 
 describe("Heartbeat", () => {
-  it("renders live, acting, parked, starting, and BYO quiet states straight from schema fixtures", () => {
+  it("renders live, acting, parked, starting, BYO quiet, and never shows settings match on unverified reports", () => {
     const liveHtml = renderToStaticMarkup(
       createElement(Heartbeat, {
         liveness: hbLive.liveness!,
         report: repLiveEmbedded,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
         expectedSettingsHash: hbLive.settingsHash,
         farmhand: "trench-digger",
         config: hedera,
@@ -338,11 +450,36 @@ describe("Heartbeat", () => {
     expect(liveHtml).toContain("Checks before every trade: 1 of 1 passed");
     assertCopyRules(liveHtml, "Heartbeat:live");
 
+    // Item 1 regression inside Heartbeat: matching settingsHash + unverified/absent/failed proof => NO match chip!
+    const unverifiedMatchHashHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: repLiveEmbedded,
+        proof: null,
+        expectedSettingsHash: hbLive.settingsHash,
+        farmhand: "trench-digger",
+      }),
+    );
+    expect(unverifiedMatchHashHtml).toContain("Not verified yet");
+    expect(unverifiedMatchHashHtml).not.toContain("Matches your signed settings");
+
+    const failedMatchHashHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbLive.liveness!,
+        report: repLiveEmbedded,
+        proof: TEST_FAILED_PROOF_WITH_MATCHING_HASH,
+        expectedSettingsHash: hbLive.settingsHash,
+        farmhand: "trench-digger",
+      }),
+    );
+    expect(failedMatchHashHtml).toContain("Not verified yet");
+    expect(failedMatchHashHtml).not.toContain("Matches your signed settings");
+
     const buyHtml = renderToStaticMarkup(
       createElement(Heartbeat, {
         liveness: hbLive.liveness!,
         report: repTdBuy,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
         expectedSettingsHash: hbLive.settingsHash,
         farmhand: "trench-digger",
       }),
@@ -355,7 +492,7 @@ describe("Heartbeat", () => {
       createElement(Heartbeat, {
         liveness: hbLive.liveness!,
         report: repTdSell,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
         expectedSettingsHash: hbLive.settingsHash,
         farmhand: "trench-digger",
       }),
@@ -368,7 +505,7 @@ describe("Heartbeat", () => {
       createElement(Heartbeat, {
         liveness: hbLive.liveness!,
         report: repWvParked,
-        proof: { ...verifiedProof, settingsHash: repWvParked.settingsHash },
+        proof: { ...TEST_VERIFIED_PROOF, settingsHash: repWvParked.settingsHash },
         expectedSettingsHash: repWvParked.settingsHash,
         farmhand: "weathervane",
         planState: "parked",
@@ -394,7 +531,7 @@ describe("Heartbeat", () => {
       createElement(Heartbeat, {
         liveness: hbByoQuiet.liveness!,
         report: repByoCustom,
-        proof: { ...verifiedProof, settingsHash: undefined },
+        proof: { ...TEST_VERIFIED_PROOF, settingsHash: undefined },
         expectedSettingsHash: null,
         farmhand: null,
         kind: "byo",
@@ -408,14 +545,14 @@ describe("Heartbeat", () => {
 });
 
 describe("PlanStory", () => {
-  it("avoids repeating the take-profit subtitle across PlanStory, Heartbeat, and TakeProfitBar", () => {
+  it("renders catalog sentences once without duplication or non-catalog prose", () => {
     expect(PLAN_ACTION_COPY.stopDescription).toBe("Stops all trading. Your money stays in your vault.");
 
     const tdStoryHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: tdPlan,
         latestReport: repLiveEmbedded,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
         nowSeconds: summaryTrenchDiggerTp.asOf.time,
         config: hedera,
         actions: [
@@ -445,23 +582,33 @@ describe("PlanStory", () => {
     expect(tdStoryHtml).toContain("Trench Digger");
     expect(tdStoryHtml).toContain("Day 1 of 30");
     expect(tdStoryHtml).toContain("<h3>Take-profit goal</h3>");
-    expect(tdStoryHtml).toContain("Sells 50% at +10% and stops.");
     expect(tdStoryHtml).toContain("Stops all trading. Your money stays in your vault.");
 
-    // Take-profit status sentence appears ONCE as the PlanStory subtitle; Heartbeat leads with its own check reason.
+    // Take-profit status sentence appears ONCE; liveness line appears ONCE.
     const tpLine = "Up 3.47% on tWBTC. Selling 50% at +10%.";
-    const occurrences = tdStoryHtml.split(tpLine).length - 1;
-    expect(occurrences).toBe(1);
+    expect(tdStoryHtml.split(tpLine).length - 1).toBe(1);
+    expect(tdStoryHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
     expect(tdStoryHtml).toContain(
       '<div class="plan-heartbeat-sentence">Held. No dip big enough yet. The closest trigger waits for 3% and tWBTC is down 1.1%.</div>',
     );
     assertCopyRules(tdStoryHtml, "PlanStory:trench-digger");
 
+    // Item 5: liveness fallback with no report renders liveness line ONLY ONCE.
+    const noReportRunningHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: tdPlan,
+        latestReport: null,
+        nowSeconds: summaryTrenchDiggerTp.asOf.time,
+      }),
+    );
+    expect(noReportRunningHtml.split("Last signed check at 12:50 UTC.").length - 1).toBe(1);
+    assertCopyRules(noReportRunningHtml, "PlanStory:no-report-liveness");
+
     const wvStoryHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: wvSellOnlyPlan,
         latestReport: repWvInCash,
-        proof: { ...verifiedProof, settingsHash: repWvInCash.settingsHash },
+        proof: { ...TEST_VERIFIED_PROOF, settingsHash: repWvInCash.settingsHash },
         nowSeconds: summaryWeathervaneSellOnly.asOf.time,
       }),
     );
@@ -474,17 +621,27 @@ describe("PlanStory", () => {
     expect(wvStoryHtml).not.toContain("Take-profit goal");
     assertCopyRules(wvStoryHtml, "PlanStory:weathervane-sell-only");
 
-    const finishedHtml = renderToStaticMarkup(
-      createElement(PlanStory, {
-        plan: finishedTpPlan,
-        latestReport: repTdSell,
-        proof: verifiedProof,
-        nowSeconds: summaryFinishedTookProfit.asOf.time,
-      }),
-    );
-    expect(finishedHtml).toContain("Trench Digger took profit and finished. Your tokens are in your vault.");
-    assertCopyRules(finishedHtml, "PlanStory:finished-took-profit");
+    // Item 5: every finished endReason renders its exact catalog plan-ended-* template once.
+    const finishedCases: Array<readonly [VaultPlanSummary["endReason"], string]> = [
+      ["took-profit", "Trench Digger took profit and finished. Your tokens are in your vault."],
+      ["budget-used", "Trench Digger used its whole budget. Your tokens are in your vault."],
+      ["ended-on-date", "Trench Digger reached its end date. Your tokens are in your vault."],
+      ["stopped", "Trench Digger stopped. No more trades can run. Your tokens are in your vault."],
+    ];
+    for (const [endReason, expectedCatalogLine] of finishedCases) {
+      const html = renderToStaticMarkup(
+        createElement(PlanStory, {
+          plan: { ...finishedTpPlan, endReason },
+          latestReport: repTdSell,
+          proof: TEST_VERIFIED_PROOF,
+          nowSeconds: summaryFinishedTookProfit.asOf.time,
+        }),
+      );
+      expect(html.split(expectedCatalogLine).length - 1, `plan-ended-${endReason}`).toBe(1);
+      assertCopyRules(html, `PlanStory:finished-${endReason}`);
+    }
 
+    // Starting plan renders plan-starting once.
     const byoChainNoteHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: byoStartingPlan,
@@ -495,6 +652,10 @@ describe("PlanStory", () => {
     );
     expect(byoChainNoteHtml).toContain("Your own agent");
     expect(byoChainNoteHtml).toContain("Farmhands can&#x27;t trade on this network yet. Your vault still holds your tokens.");
+    expect(
+      byoChainNoteHtml.split("Your permissions are live. Your money is in your vault. Waiting for the first signed check.")
+        .length - 1,
+    ).toBe(1);
     assertCopyRules(byoChainNoteHtml, "PlanStory:byo-starting");
   });
 });
@@ -502,8 +663,50 @@ describe("PlanStory", () => {
 describe("SignedFlowState HireWakeupScene", () => {
   const txHash = (hbLive.latestExecution?.txHash ?? tdPlan.planId) as Hex;
 
-  it("uses plain step copy, keeps technical details in Read the fine print, and enforces 90s fallback and settingsHash", () => {
+  it("defaults to unconfirmed, derives all copy from step statuses, and forces fresh live liveness on first check", () => {
     expect(WAKEUP_FALLBACK_SECONDS).toBe(90);
+
+    // Item 2: default render (onChainConfirmed and settingsBound omitted => false) must NOT claim confirmation.
+    const defaultUnconfirmedHtml = renderToStaticMarkup(
+      createElement(HireWakeupScene, {
+        config: hedera,
+        hash: txHash,
+        farmhand: "trench-digger",
+        expectedSettingsHash: tdPlan.settings?.hash,
+        latestReport: repLiveEmbedded,
+        proof: TEST_VERIFIED_PROOF,
+        elapsedSeconds: 120,
+        primary: { label: "Open vault", href: "/vault" },
+      }),
+    );
+    expect(defaultUnconfirmedHtml).toContain('data-wakeup-state="confirming"');
+    expect(defaultUnconfirmedHtml).toContain("Confirming on-chain");
+    expect(defaultUnconfirmedHtml).toContain("Hiring Trench Digger");
+    expect(defaultUnconfirmedHtml).toContain("Waiting for your permissions to be recorded on-chain.");
+    expect(defaultUnconfirmedHtml).toContain("Waiting for GrantCreated in the block receipt.");
+    expect(defaultUnconfirmedHtml).not.toContain("Permissions sealed on-chain");
+    expect(defaultUnconfirmedHtml).not.toContain("Your browser matched the settings suffix");
+    expect(defaultUnconfirmedHtml).not.toContain("Trench Digger is live");
+    assertCopyRules(defaultUnconfirmedHtml, "HireWakeupScene:default-unconfirmed");
+
+    // Confirmed on-chain, still checking settings binding.
+    const bindingHtml = renderToStaticMarkup(
+      createElement(HireWakeupScene, {
+        config: hedera,
+        hash: txHash,
+        farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: false,
+        expectedSettingsHash: tdPlan.settings?.hash,
+        elapsedSeconds: 95,
+        primary: { label: "Open vault", href: "/vault" },
+      }),
+    );
+    expect(bindingHtml).toContain('data-wakeup-state="binding"');
+    expect(bindingHtml).toContain("Checking signed settings");
+    expect(bindingHtml).not.toContain("Permissions sealed on-chain");
+    expect(bindingHtml).not.toContain("Check again");
+    assertCopyRules(bindingHtml, "HireWakeupScene:binding");
 
     const beforeFallbackSteps = deriveHireWakeupSteps({
       onChainConfirmed: true,
@@ -521,6 +724,8 @@ describe("SignedFlowState HireWakeupScene", () => {
         config: hedera,
         hash: txHash,
         farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: true,
         expectedSettingsHash: tdPlan.settings?.hash,
         liveness: hbStarting.liveness,
         latestReport: null,
@@ -543,6 +748,8 @@ describe("SignedFlowState HireWakeupScene", () => {
         config: hedera,
         hash: txHash,
         farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: true,
         expectedSettingsHash: tdPlan.settings?.hash,
         liveness: hbStarting.liveness,
         latestReport: null,
@@ -556,16 +763,18 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(fallbackHtml).toContain("Check again");
     assertCopyRules(fallbackHtml, "HireWakeupScene:fallback");
 
-    // A report with a mismatched settingsHash must NOT mark a hosted plan's first check as live.
+    // A report with a mismatched settingsHash or failed proof must NOT mark a hosted plan's first check as live.
     const wrongHashHtml = renderToStaticMarkup(
       createElement(HireWakeupScene, {
         config: hedera,
         hash: txHash,
         farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: true,
         expectedSettingsHash: tdPlan.settings?.hash,
         liveness: hbLive.liveness,
         latestReport: repWvInCash,
-        proof: { ...verifiedProof, settingsHash: repWvInCash.settingsHash },
+        proof: { ...TEST_VERIFIED_PROOF, settingsHash: repWvInCash.settingsHash },
         elapsedSeconds: 12,
         primary: { label: "Open vault", href: "/vault" },
       }),
@@ -573,16 +782,18 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(wrongHashHtml).toContain('data-wakeup-state="starting"');
     assertCopyRules(wrongHashHtml, "HireWakeupScene:wrong-hash");
 
-    // Once a verified report arrives with the matching settingsHash, step 3 completes and mounts Heartbeat + WatchLine.
+    // Item 6: even when passed STALE liveness (first-check-pending), embedded Heartbeat forces status="live" and lastCheckAt=latestReport.checkedAt.
     const liveWakeupHtml = renderToStaticMarkup(
       createElement(HireWakeupScene, {
         config: hedera,
         hash: txHash,
         farmhand: "trench-digger",
+        onChainConfirmed: true,
+        settingsBound: true,
         expectedSettingsHash: tdPlan.settings?.hash,
-        liveness: hbLive.liveness,
+        liveness: hbStarting.liveness,
         latestReport: repLiveEmbedded,
-        proof: verifiedProof,
+        proof: TEST_VERIFIED_PROOF,
         elapsedSeconds: 8,
         primary: { label: "Open vault", href: "/vault" },
         secondary: { label: "View activity", href: "/activity" },
@@ -590,6 +801,8 @@ describe("SignedFlowState HireWakeupScene", () => {
     );
     expect(liveWakeupHtml).toContain('data-wakeup-state="live"');
     expect(liveWakeupHtml).toContain("Trench Digger is live");
+    expect(liveWakeupHtml).toContain("Last signed check at 12:50 UTC.");
+    expect(liveWakeupHtml).not.toContain("Waiting for the first signed check.");
     expect(liveWakeupHtml).toContain("Matches your signed settings");
     expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $51,958.00.");
     expect(liveWakeupHtml).not.toContain("Check again");

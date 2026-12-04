@@ -18,8 +18,8 @@ import {
   settingsHashMatches,
   WatchLine,
   type PlanLiveness,
+  type ProofResult,
   type ReportPayloadV2,
-  type ReportVerificationProof,
 } from "./plan";
 import { SpotArt } from "./SpotArt";
 import { explorerUrl, Kv, Notice } from "./ui";
@@ -278,10 +278,10 @@ export interface HireWakeupSceneProps {
   expectedSettingsHash?: Hex | string | null;
   /** Liveness object from /heartbeat. */
   liveness?: PlanLiveness | null;
-  /** Latest verified v2 report payload from /heartbeat once the first check arrives. */
+  /** Latest v2 report payload from /heartbeat once the first check arrives. */
   latestReport?: ReportPayloadV2 | null;
-  /** Browser EIP-712 verification result for latestReport. */
-  proof?: ReportVerificationProof | null;
+  /** Typed browser EIP-712 verification result produced by C2's verifier. */
+  proof?: ProofResult | null;
   /** Elapsed seconds since confirmation; triggers the calm 90-second fallback at >= 90. */
   elapsedSeconds?: number;
   /** Triggered by the "Check again" button during the 90-second fallback. */
@@ -318,14 +318,45 @@ export function deriveHireWakeupSteps(input: {
         ? "done"
         : "active";
 
+  const settingsDetail =
+    settingsStatus === "done"
+      ? isByo
+        ? "Your permit limits are part of the transaction you signed."
+        : "Your settings are part of the transaction you signed."
+      : settingsStatus === "active"
+        ? isByo
+          ? "Checking that your permit limits match the transaction you signed."
+          : "Checking that your settings match the transaction you signed."
+        : isByo
+          ? "Checks your signed permit limits once the transaction confirms."
+          : "Checks your signed settings once the transaction confirms.";
+
+  const settingsTag =
+    settingsStatus === "done" ? "Verified" : settingsStatus === "active" ? "Checking" : "Pending";
+
+  const firstCheckDetail =
+    firstCheckStatus === "done"
+      ? input.checkedAt
+        ? `Signed check verified in your browser at ${formatUtcClock(input.checkedAt)}.`
+        : "Signed check verified in your browser."
+      : firstCheckStatus === "pending"
+        ? "Starts after your settings are confirmed on-chain."
+        : input.elapsedSeconds >= WAKEUP_FALLBACK_SECONDS
+          ? "Still waiting for the first signed check from your Farmhand."
+          : "Your Farmhand runs an immediate check and signs what it sees.";
+
+  const firstCheckTag =
+    firstCheckStatus === "done" ? "Live" : firstCheckStatus === "active" ? "Waiting" : "Pending";
+
   return [
     {
       id: "on-chain",
       title: "Sealed on-chain",
-      detail: input.onChainConfirmed
-        ? "Your permissions are recorded on-chain."
-        : "Waiting for your permissions to be recorded on-chain.",
-      tag: input.onChainConfirmed ? "Confirmed" : "Confirming",
+      detail:
+        onChainStatus === "done"
+          ? "Your permissions are recorded on-chain."
+          : "Waiting for your permissions to be recorded on-chain.",
+      tag: onChainStatus === "done" ? "Confirmed" : "Confirming",
       status: onChainStatus,
     },
     {
@@ -333,23 +364,15 @@ export function deriveHireWakeupSteps(input: {
       title: isByo
         ? "Your permit limits are bound to this transaction"
         : "Your settings are bound to this transaction",
-      detail: isByo
-        ? "Your permit limits are part of the transaction you signed."
-        : "Your settings are part of the transaction you signed.",
-      tag: input.settingsBound ? "Verified" : "Checking",
+      detail: settingsDetail,
+      tag: settingsTag,
       status: settingsStatus,
     },
     {
       id: "first-check",
       title: "First signed check",
-      detail: input.firstCheckArrived
-        ? input.checkedAt
-          ? `Signed check verified in your browser at ${formatUtcClock(input.checkedAt)}.`
-          : "Signed check verified in your browser."
-        : input.elapsedSeconds >= WAKEUP_FALLBACK_SECONDS
-          ? "Still waiting for the first signed check from your Farmhand."
-          : "Your Farmhand runs an immediate check and signs what it sees.",
-      tag: input.firstCheckArrived ? "Live" : "Waiting",
+      detail: firstCheckDetail,
+      tag: firstCheckTag,
       status: firstCheckStatus,
     },
   ];
@@ -357,16 +380,16 @@ export function deriveHireWakeupSteps(input: {
 
 /**
  * Three-step post-sign wakeup scene for a newly hired Farmhand.
- * Shows honest on-chain confirmation, receipt settings binding, and the immediate first signed check,
- * with a calm 90-second fallback and no fake replay controls.
+ * Defaults to unconfirmed until chain receipt, settings binding, and browser-verified first check arrive,
+ * deriving all header copy, pills, step tags, and fine print strictly from those step statuses.
  */
 export function HireWakeupScene({
   config,
   hash,
   farmhand,
   kind = "hosted",
-  onChainConfirmed = true,
-  settingsBound = true,
+  onChainConfirmed = false,
+  settingsBound = false,
   expectedSettingsHash = null,
   liveness = null,
   latestReport = null,
@@ -379,38 +402,115 @@ export function HireWakeupScene({
   onNavigate,
 }: HireWakeupSceneProps) {
   const displayName = catalogDisplayName(farmhand, kind);
-  const hashMatches = kind === "byo" || settingsHashMatches(latestReport?.settingsHash, expectedSettingsHash);
-  const firstCheckArrived = Boolean(latestReport && proof?.verified && hashMatches);
-  const showFallback = !firstCheckArrived && onChainConfirmed && elapsedSeconds >= WAKEUP_FALLBACK_SECONDS;
+  const isProofVerified = proof?.status === "verified" && proof.verified === true;
+  const verifiedSettingsHash = isProofVerified
+    ? (proof.settingsHash ?? latestReport?.settingsHash ?? null)
+    : null;
+  const hashMatches = kind === "byo" || settingsHashMatches(verifiedSettingsHash, expectedSettingsHash);
+  const firstCheckArrived = Boolean(
+    onChainConfirmed && settingsBound && latestReport && isProofVerified && hashMatches,
+  );
 
   const steps = deriveHireWakeupSteps({
     kind,
     onChainConfirmed,
     settingsBound,
     firstCheckArrived,
-    checkedAt: latestReport?.checkedAt ?? liveness?.lastCheckAt ?? null,
+    checkedAt: firstCheckArrived ? (latestReport?.checkedAt ?? null) : null,
     elapsedSeconds,
   });
 
+  const [onChainStep, settingsStep, firstCheckStep] = steps;
+  const showFallback =
+    onChainStep.status === "done" &&
+    settingsStep.status === "done" &&
+    firstCheckStep.status !== "done" &&
+    elapsedSeconds >= WAKEUP_FALLBACK_SECONDS;
+
+  const wakeupState =
+    firstCheckStep.status === "done"
+      ? "live"
+      : onChainStep.status !== "done"
+        ? "confirming"
+        : settingsStep.status !== "done"
+          ? "binding"
+          : showFallback
+            ? "fallback"
+            : "starting";
+
+  const pillClass =
+    onChainStep.status === "done" && settingsStep.status === "done"
+      ? "flow-stage-pill flow-stage-pill-done"
+      : "flow-stage-pill flow-stage-pill-wait";
+  const pillIcon = onChainStep.status === "done" && settingsStep.status === "done" ? "check" : "clock";
+  const pillLabel =
+    firstCheckStep.status === "done"
+      ? "First signed check live"
+      : onChainStep.status !== "done"
+        ? "Confirming on-chain"
+        : settingsStep.status !== "done"
+          ? "Checking signed settings"
+          : "Permissions sealed on-chain";
+
+  const heading =
+    firstCheckStep.status === "done"
+      ? `${displayName} is live`
+      : onChainStep.status !== "done"
+        ? `Hiring ${displayName}`
+        : settingsStep.status !== "done"
+          ? `Checking ${displayName} settings`
+          : `${displayName} is waking up`;
+
+  const subtitle =
+    firstCheckStep.status === "done"
+      ? "Your permissions are live on-chain and the first signed check is verified in your browser."
+      : onChainStep.status !== "done"
+        ? "Waiting for your transaction to be recorded on-chain."
+        : settingsStep.status !== "done"
+          ? "Your permissions are recorded on-chain. Checking that your signed settings match the transaction."
+          : "Your permissions are live on-chain. Watching for the first signed check on your plan.";
+
+  const spriteCaption =
+    firstCheckStep.status === "done"
+      ? "First check verified"
+      : onChainStep.status !== "done"
+        ? "Waiting for confirmation"
+        : settingsStep.status !== "done"
+          ? "Checking signed settings"
+          : "Listening for first check";
+
   const url = hash ? explorerUrl(config, "tx", hash) : undefined;
-  const effectiveLiveness: PlanLiveness = liveness ?? {
-    status: firstCheckArrived ? "live" : "first-check-pending",
-    lastCheckAt: latestReport?.checkedAt ?? null,
-    nextCheckAt: latestReport?.nextCheckAt ?? null,
-  };
+
+  // Force fresh live liveness from latestReport.checkedAt when firstCheckArrived so stale polling liveness never leaks through.
+  const embeddedLiveness: PlanLiveness | null =
+    firstCheckStep.status === "done" && latestReport
+      ? {
+          status: "live",
+          lastCheckAt: latestReport.checkedAt,
+          nextCheckAt: latestReport.nextCheckAt ?? liveness?.nextCheckAt ?? null,
+        }
+      : null;
 
   const finePrintRows: [ReactNode, ReactNode][] = [
     [
       "On-chain event",
-      onChainConfirmed
+      onChainStep.status === "done"
         ? "GrantCreated confirmed in the block receipt."
         : "Waiting for GrantCreated in the block receipt.",
     ],
     [
       "Transaction input",
-      kind === "byo"
-        ? "Your browser checked the receipt against the limits you signed."
-        : "Your browser matched the settings suffix in the transaction input.",
+      settingsStep.status === "done"
+        ? kind === "byo"
+          ? "Your browser checked the receipt against the permit limits you signed."
+          : "Your browser matched the settings suffix in the transaction input."
+        : settingsStep.status === "active"
+          ? kind === "byo"
+            ? "Checking the confirmed receipt against the permit limits you signed."
+            : "Checking the settings suffix in the confirmed transaction input."
+          : kind === "byo"
+            ? "Waiting for the confirmed receipt before checking permit limits."
+            : "Waiting for the confirmed receipt before checking the settings suffix.",
     ],
   ];
   if (hash) {
@@ -434,28 +534,24 @@ export function HireWakeupScene({
     <section
       className="wakeup-scene"
       role="region"
-      aria-label={`${displayName} hired and waking up`}
-      data-wakeup-state={firstCheckArrived ? "live" : showFallback ? "fallback" : "starting"}
+      aria-label={`${displayName} hire progress`}
+      data-wakeup-state={wakeupState}
     >
       <header className="wakeup-head">
         <div className="wakeup-head-main">
           <SpotArt asset={art.contractScrollSeal} className="wakeup-head-art" />
           <div>
-            <span className="flow-stage-pill flow-stage-pill-done">
-              <Icon name="check" /> {firstCheckArrived ? "First signed check live" : "Permissions sealed on-chain"}
+            <span className={pillClass}>
+              <Icon name={pillIcon} /> {pillLabel}
             </span>
-            <h2>{firstCheckArrived ? `${displayName} is live` : `${displayName} is waking up`}</h2>
-            <p>
-              {firstCheckArrived
-                ? "Your permissions are live on-chain and the first signed check is verified in your browser."
-                : "Your permissions are live on-chain. Watching for the first signed check on your plan."}
-            </p>
+            <h2>{heading}</h2>
+            <p>{subtitle}</p>
           </div>
         </div>
 
         {hash && (
           <p className="flow-stage-tx">
-            Receipt{" "}
+            {onChainStep.status === "done" ? "Receipt" : "Transaction"}{" "}
             {url ? (
               <a className="text-link mono" href={url} target="_blank" rel="noreferrer">
                 {shortAddress(hash)} ↗
@@ -471,8 +567,8 @@ export function HireWakeupScene({
         <FarmhandSprite
           farmhand={farmhand}
           kind={kind}
-          state={firstCheckArrived ? "waiting" : "checking"}
-          caption={firstCheckArrived ? "First check verified" : "Listening for first check"}
+          state={firstCheckStep.status === "done" ? "waiting" : "checking"}
+          caption={spriteCaption}
           size="sm"
         />
 
@@ -515,10 +611,10 @@ export function HireWakeupScene({
         </Notice>
       )}
 
-      {firstCheckArrived && latestReport && (
+      {firstCheckStep.status === "done" && latestReport && embeddedLiveness && (
         <>
           <Heartbeat
-            liveness={effectiveLiveness}
+            liveness={embeddedLiveness}
             report={latestReport}
             proof={proof}
             expectedSettingsHash={expectedSettingsHash}

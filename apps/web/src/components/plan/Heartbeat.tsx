@@ -11,7 +11,6 @@ import {
   renderCatalogReason,
   renderLivenessLine,
   renderPlanCatalogLine,
-  settingsHashMatches,
 } from "./catalogAdapter";
 import { deriveSpriteState, FarmhandSprite } from "./FarmhandSprite";
 import { ProofPill } from "./ProofPill";
@@ -20,19 +19,19 @@ import type {
   PlanActivity,
   PlanLiveness,
   PlanState,
+  ProofResult,
   ReportPayloadV2,
   ReportReason,
-  ReportVerificationProof,
 } from "./types";
 
 export interface HeartbeatProps {
   /** Liveness status and check timestamps from /heartbeat or /summary. */
   liveness: PlanLiveness;
-  /** Latest verified v2 report payload, or null while starting. */
+  /** Latest v2 report payload, or null while starting. */
   report?: ReportPayloadV2 | null;
-  /** Browser EIP-712 verification result for the report. */
-  proof?: ReportVerificationProof | null;
-  /** Owner-signed settingsHash from the plan; compared against report.settingsHash. */
+  /** Typed browser EIP-712 verification result produced by C2's verifier. */
+  proof?: ProofResult | null;
+  /** Owner-signed settingsHash from the plan; matched ONLY when proof is verified. */
   expectedSettingsHash?: string | null;
   /** Farmhand slug ("trench-digger", "weathervane", etc.) or null for BYO. */
   farmhand?: string | null;
@@ -44,13 +43,15 @@ export interface HeartbeatProps {
   config?: ChainConfig;
   /** Uses compact sprite sizing for tighter containers such as HireWakeupScene. */
   compact?: boolean;
-  /** Hides the left sprite column when an outer stage (such as HireWakeupScene) already shows it. */
+  /** Hides the left sprite column when an outer stage already shows it. */
   hideSprite?: boolean;
   /**
    * Skips repeating report.reasons[0] when PlanStory already renders it as the hero subtitle,
    * promoting the latest check's own reason (reasons[1]) to the Heartbeat headline.
    */
   omitLeadingReason?: boolean;
+  /** Skips repeating plan-starting when an outer container such as PlanStory already renders it. */
+  omitStartingSentence?: boolean;
   className?: string;
 }
 
@@ -86,7 +87,7 @@ function renderReasonBlock(reason: ReportReason, strategy: string) {
 
 /**
  * Living heartbeat card pairing the animated Farmhand sprite, catalog-rendered decisive check sentence,
- * liveness status, ProofPill, and collapsed pre-trade checks.
+ * liveness status, typed ProofPill, and collapsed pre-trade checks.
  */
 export function Heartbeat({
   liveness,
@@ -101,6 +102,7 @@ export function Heartbeat({
   compact = false,
   hideSprite = false,
   omitLeadingReason = false,
+  omitStartingSentence = false,
   className = "",
 }: HeartbeatProps) {
   const effectiveFarmhand = farmhand ?? (kind === "hosted" ? report?.strategy.name ?? null : null);
@@ -134,26 +136,11 @@ export function Heartbeat({
     : [];
   const primaryReason = visibleReasons[0] ?? null;
   const secondaryReasons = visibleReasons.slice(1);
-  const showStartingFallback = !report;
+  const showStartingFallback = !report && !omitStartingSentence;
   const coalesce = report && "coalesce" in report ? report.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
   const passedChecks = report ? report.checks.filter((c) => c.ok).length : 0;
   const signerLabel = kind === "byo" ? "your agent" : catalogDisplayName(effectiveFarmhand, kind);
-
-  const settingsMatch = settingsHashMatches(report?.settingsHash, expectedSettingsHash);
-  const proofPayload: ReportVerificationProof | null = report
-    ? {
-        verified: Boolean(proof?.verified),
-        sequence: proof?.sequence,
-        grantId: proof?.grantId,
-        reporter: proof?.reporter,
-        operator: proof?.operator,
-        payloadHash: proof?.payloadHash,
-        settingsHash: proof?.settingsHash ?? report.settingsHash,
-        eip712: proof?.eip712,
-        failureCode: proof?.failureCode,
-      }
-    : null;
 
   return (
     <section
@@ -207,9 +194,9 @@ export function Heartbeat({
 
         {report && (
           <ProofPill
-            verified={Boolean(proof?.verified)}
-            settingsMatch={settingsMatch}
-            proof={proofPayload}
+            proof={proof}
+            expectedSettingsHash={expectedSettingsHash}
+            reportSettingsHash={report.settingsHash ?? null}
             config={config}
             signerLabel={signerLabel}
           />
