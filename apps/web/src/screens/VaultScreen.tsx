@@ -11,6 +11,7 @@ import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { DepositForm } from "@/components/DepositForm";
+import { FaucetCard } from "@/components/FaucetCard";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
@@ -343,6 +344,8 @@ function StockBarnCard({
     [state.tokens, walletBalances.data, config.tokens],
   );
   const hasActiveFarmhand = activeGrants(state).length > 0;
+  const tusdcOption = depositTokens.find((t) => t.symbol === "tUSDC");
+  const walletHasNoTusdc = Boolean(account && tusdcOption && tusdcOption.walletBalance === 0n);
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
@@ -351,32 +354,36 @@ function StockBarnCard({
   }, [scope.state, walletBalances, customQuery, customAddress]);
 
   return (
-    <DepositForm
-      config={config}
-      vault={state.address}
-      vaultName={scope.name}
-      vaultOwner={state.owner}
-      account={account}
-      onChain={canSign}
-      verified={verified}
-      isOwner={isOwner}
-      hasActiveFarmhand={hasActiveFarmhand}
-      tokens={depositTokens}
-      walletBalancesLoading={walletBalances.isLoading}
-      customAddress={customAddress}
-      onCustomAddressChange={setCustomAddress}
-      customToken={customQuery.data ?? null}
-      customLoading={customQuery.isFetching}
-      customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
-      prepare={prepare}
-      simulate={simulate}
-      send={send}
-      onAllowToken={allowToken}
-      onConfirmed={refresh}
-      onRefresh={refresh}
-      onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-      sectionRef={sectionRef}
-    />
+    <>
+      {!walletHasNoTusdc && <FaucetCard variant="card" onClaimed={refresh} />}
+      <DepositForm
+        config={config}
+        vault={state.address}
+        vaultName={scope.name}
+        vaultOwner={state.owner}
+        account={account}
+        onChain={canSign}
+        verified={verified}
+        isOwner={isOwner}
+        hasActiveFarmhand={hasActiveFarmhand}
+        tokens={depositTokens}
+        walletBalancesLoading={walletBalances.isLoading}
+        customAddress={customAddress}
+        onCustomAddressChange={setCustomAddress}
+        customToken={customQuery.data ?? null}
+        customLoading={customQuery.isFetching}
+        customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
+        prepare={prepare}
+        simulate={simulate}
+        send={send}
+        onAllowToken={allowToken}
+        onConfirmed={refresh}
+        onRefresh={refresh}
+        onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
+        faucetSlot={walletHasNoTusdc ? <FaucetCard variant="inline" onClaimed={refresh} /> : undefined}
+        sectionRef={sectionRef}
+      />
+    </>
   );
 }
 

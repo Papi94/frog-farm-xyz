@@ -7,6 +7,7 @@ import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, type ArtAsset } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { FaucetCard } from "@/components/FaucetCard";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
@@ -220,6 +221,7 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
+          {account && <FaucetCard variant="card" />}
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (
@@ -529,6 +531,8 @@ function EmptyMeadowStage({
             </button>
           )}
         </div>
+
+        {account && hasFactory && <FaucetCard variant="inline" />}
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>

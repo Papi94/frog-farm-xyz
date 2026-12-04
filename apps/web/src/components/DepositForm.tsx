@@ -131,6 +131,8 @@ export type DepositFormProps = {
   onConfirmed?: () => void;
   onRefresh?: () => void;
   onSwitchChain?: () => void;
+  /** Optional testnet faucet card rendered inline when the connected wallet has no tUSDC. */
+  faucetSlot?: ReactNode;
   sectionRef?: RefObject<HTMLElement | null>;
   initialSelection?: string;
   initialAmount?: string;
@@ -166,6 +168,7 @@ export function DepositForm({
   onConfirmed,
   onRefresh,
   onSwitchChain,
+  faucetSlot,
   sectionRef,
   initialSelection,
   initialAmount = "",
@@ -206,6 +209,8 @@ export function DepositForm({
     : tokens.find((t) => t.address.toLowerCase() === selection.toLowerCase()) ?? tokens[0];
 
   const symbolLabel = selectedToken?.symbol ?? "tokens";
+  const tusdcToken = tokens.find((t) => t.symbol === "tUSDC");
+  const walletHasNoTusdc = Boolean(account && tusdcToken && tusdcToken.walletBalance === 0n);
   const percentPresets = buildDepositPercentPresets(selectedToken);
   const showWatchAsset = Boolean(selectedToken && (selectedToken.vaultBalance ?? 0n) === 0n);
   const activeWatchNotice =
@@ -427,6 +432,8 @@ export function DepositForm({
             </button>
           )}
         </div>
+
+        {walletHasNoTusdc && faucetSlot}
 
         {selectedToken && !selectedToken.allowed && (
           allowPlan ? (
