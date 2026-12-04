@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,9 +288,11 @@ type summaryDoc struct {
 		} `json:"pricing"`
 	} `json:"money"`
 	Plan *struct {
-		Kind     string
-		Farmhand *string
-		Settings *struct {
+		Kind                string
+		Farmhand            *string
+		SettingsStatus      *string `json:"settingsStatus"`
+		SettingsInvalidCode *string `json:"settingsInvalidCode"`
+		Settings            *struct {
 			Exit *struct {
 				Mode  string
 				UpPct int
@@ -376,8 +379,25 @@ func checkSummary(t *testing.T, name string, b []byte, cat catalogDoc) {
 	if p == nil {
 		return
 	}
-	if (p.Kind == "byo") != (p.Farmhand == nil) || (p.Kind == "byo") != (p.Settings == nil) {
-		t.Errorf("%s: kind %s with farmhand or settings set inconsistently", name, p.Kind)
+	status := ""
+	if p.SettingsStatus != nil {
+		status = *p.SettingsStatus
+	}
+	verified := p.Kind == "hosted" && status == "verified"
+	switch {
+	case p.Kind == "byo" && (status != "" || p.SettingsInvalidCode != nil):
+		t.Errorf("%s: BYO plan with a settings status or code", name)
+	case p.Kind == "hosted" && status == "":
+		t.Errorf("%s: hosted plan without a settings status", name)
+	case verified != (p.Farmhand != nil) || verified != (p.Settings != nil):
+		t.Errorf("%s: farmhand and settings must be set exactly for a verified hosted plan", name)
+	case (status == "invalid") != (p.SettingsInvalidCode != nil):
+		t.Errorf("%s: settingsInvalidCode must be set exactly when settings are invalid", name)
+	}
+	if p.SettingsInvalidCode != nil {
+		if _, ok := cat.Plan[*p.SettingsInvalidCode]; !ok || !slices.Contains(settingsCodes, *p.SettingsInvalidCode) {
+			t.Errorf("%s: settingsInvalidCode %s is not a settings verifier code with a catalog entry", name, *p.SettingsInvalidCode)
+		}
 	}
 	if p.State == "starting" {
 		if p.Latest != nil || p.Liveness.Status != "first-check-pending" {
@@ -399,8 +419,8 @@ func checkSummary(t *testing.T, name string, b []byte, cat catalogDoc) {
 			if _, ok := cat.lookup(*p.Farmhand, code); !ok {
 				t.Errorf("%s: latest code %s is not in the catalog for %s", name, code, *p.Farmhand)
 			}
-		} else if _, ok := cat.Shared[code]; !ok && !strings.HasPrefix(code, "x-") {
-			t.Errorf("%s: BYO latest code %s is neither a shared nor an x- code", name, code)
+		} else if _, ok := cat.Shared[code]; !ok && (p.Kind == "hosted" || !strings.HasPrefix(code, "x-")) {
+			t.Errorf("%s: latest code %s needs a shared entry, or an x- code for BYO", name, code)
 		}
 		if p.State == "parked" && code != "parked" && code != "parked-holding" && code != "park-exit" {
 			t.Errorf("%s: parked with latest code %s", name, code)
