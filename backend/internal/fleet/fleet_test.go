@@ -611,3 +611,26 @@ func TestFleetSignedReports(t *testing.T) {
 		t.Fatal("reporter key equal to the operator key accepted")
 	}
 }
+
+// Each tick's nextCheckAt is one --interval after the tick, not one --tick-window: with a 2-minute window and a
+// 5-minute interval, the journal says five minutes. Without Interval the fleet falls back to the window.
+func TestFleetNextCheckAtUsesInterval(t *testing.T) {
+	w := newWorld(t)
+	v := vaultAddr(1)
+	w.hire(v, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
+	w.signals("BTC-USD", btcE8, 6)
+	for _, c := range []struct {
+		interval, want time.Duration
+	}{{5 * time.Minute, 5 * time.Minute}, {0, 2 * time.Minute}} {
+		cfg := w.fleetConfig()
+		cfg.StateDir = t.TempDir()
+		cfg.Window, cfg.VaultReserve, cfg.Interval = 2*time.Minute, time.Minute, c.interval
+		f := w.fleet(cfg)
+		e := tickUnit(t, f, v)
+		if e.NextCheckAt != now.Add(c.want).Unix() {
+			t.Fatalf("interval %s: nextCheckAt %s after the tick, want %s",
+				c.interval, time.Unix(e.NextCheckAt, 0).Sub(now), c.want)
+		}
+		f.Close()
+	}
+}
