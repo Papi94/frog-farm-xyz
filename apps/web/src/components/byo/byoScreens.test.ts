@@ -14,6 +14,7 @@ import type { VaultSummaryV1 } from "@/components/money";
 import type { HoldPayloadV2 } from "@/components/plan";
 import { getChainConfig } from "@/config/chains";
 import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
+import type { BlockCode } from "@/lib/byo/risk";
 import { verifyPairingBundle, verifyProposalRequest } from "@/lib/byo/verify";
 import { InboxView, type InboxReviewState } from "@/screens/InboxScreen";
 import { PairAgentView, type PairReviewState } from "@/screens/PairAgentScreen";
@@ -21,7 +22,11 @@ import {
   ByoBadge,
   ByoCard,
   ByoPanel,
+  buildByoSetupSnippets,
+  checkPreSignPairingDrift,
+  checkPreSignProposalDrift,
   draftFromGrant,
+  resolveScopedValue,
   validateTightenDraft,
   type ByoAssetSummary,
 } from "./index";
@@ -79,17 +84,48 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
 
     expect(html).toContain("/art/custom-agent-farmhand.webp");
     expect(html).toContain('class="ff-plan-path"');
+    expect(html).toContain("ff-metric-grid--2");
+    expect(html).not.toContain("money-tile-head");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("Bring your own agent");
     expect(text).toContain("Ready on Hedera testnet");
+    expect(text).toContain("SETUP · CONNECT YOUR AGENT");
     expect(text).toContain("Hedera Testnet");
     expect(text).toContain("Base Sepolia");
     expect(text).toContain("Hedera Mainnet");
     expect(text).toContain("frogfarm-agent");
     expect(text).toContain("Frog Farm does not create, see, store, back up, or recover your agent's keys or wallets.");
+    expect(text).toContain("Use a new, dedicated, low-balance address, never your owner wallet, and start on testnet.");
     expect(html).toContain(`/agents/pair?vault=${vault}`);
     expect(html).toContain(`/inbox?vault=${vault}`);
     expect(html).toContain(`/permissions?vault=${vault}&amp;operator=custom`);
+  });
+
+  it("matches the pinned skill's frogfarm-agent MCP and CLI commands exactly in setup snippets", () => {
+    const installDoc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/public/agents/v1/0.1.0/references/install.md"),
+      "utf8",
+    );
+    const vault = byoVectors.vault;
+    const snippets = buildByoSetupSnippets(vault);
+
+    const parsedMcp = JSON.parse(snippets.claudeMcp) as {
+      mcpServers: { frogfarm: { command: string; args: string[] } };
+    };
+    expect(parsedMcp.mcpServers.frogfarm.command).toBe("/abs/path/frogfarm-agent");
+    expect(parsedMcp.mcpServers.frogfarm.args).toEqual(["mcp", "--chain", "296", "--vault", vault, "--practice"]);
+    expect(installDoc).toContain('"/abs/path/frogfarm-agent"');
+
+    expect(snippets.codexToml).toContain("[mcp_servers.frogfarm]");
+    expect(snippets.codexToml).toContain('command = "/abs/path/frogfarm-agent"');
+    expect(snippets.codexToml).toContain(`args = ["mcp", "--chain", "296", "--vault", "${vault}", "--practice"]`);
+
+    expect(snippets.manualCli).toContain(`./frogfarm-agent status --chain 296 --vault ${vault}`);
+    expect(snippets.manualCli).not.toContain("--json");
+    expect(snippets.manualCli).toContain("./frogfarm-agent tools");
+    expect(snippets.manualCli).toContain("call propose_permission");
+    expect(snippets.manualCli).not.toContain("propose permission");
+    expect(installDoc).toContain("frogfarm-agent call propose_permission");
   });
 
   it("renders ByoCard reusing shared plan/* and money/* components from S0 BYO fixtures", () => {
@@ -174,21 +210,35 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     );
     const text = stripTags(html);
 
-    // 4-word fingerprint + suffix from lib/byo
+    // 4-word fingerprint + suffix from lib/byo (rendered once visually + sr-only + Copy code button)
     expect(text).toContain(verified.fingerprint.display);
+    expect(text).toContain("Copy code");
+    expect(html).toContain(`<span class="sr-only">${verified.fingerprint.display}</span>`);
     for (const word of verified.fingerprint.words) {
       expect(text).toContain(word);
     }
 
-    // Typed fields + shared primitives
+    // Typed fields + shared primitives + plain copy (P1, P2, B2)
     expect(html).toContain("ff-plan-path");
     expect(html).toContain("ff-metric-tile");
     expect(html).toContain("ff-wallet-card");
+    expect(html).toContain("home-beat-num");
+    expect(html).not.toContain("byo-step-num");
+    expect(html).not.toContain("money-tile-head");
+    expect(html).toContain('class="barn-disabled-reason"');
+    expect(text).toContain("Tick the 4-word code box above first.");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("tUSDC to tWBTC");
     expect(text).toContain("10 tUSDC");
     expect(text).toContain("30 tUSDC");
     expect(text).toContain("2 trades per 6 hours");
+    expect(text).toContain("Max total");
+    expect(text).toContain("Limited by cash in your vault");
+    expect(text).toContain("Chainlink price check active");
+    expect(text).not.toContain("Gross ceiling");
+    expect(text).not.toContain("Clamped to");
+    expect(text).not.toContain("Adapter: OracleSwapAdapter");
+    expect(text).not.toContain("atomic transaction");
     expect(text).toContain("Before MetaMask opens");
     expect(text).toContain("about 0.47 HBAR");
     expect(text).toContain("Replace Weathervane with your own agent.");
@@ -202,6 +252,302 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     if (verified.finePrint.planNote) {
       expect(text).not.toContain(verified.finePrint.planNote);
     }
+  });
+
+  it("uses the link's target chain name and id on preview switch-network buttons and names the link's chain on chain-mismatch without buttons", async () => {
+    const baseSepoliaConfig = getChainConfig(84532)!;
+    const vec = vectorCase("pairing-with-initial-grant");
+    const hash = new URL(vec.link!).hash;
+    const verified = await verifyPairingBundle(decodeFragment(hash), byoVectors.chainId);
+
+    const previewHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: baseSepoliaConfig,
+        account: owner,
+        canSign: false,
+        fragmentInput: hash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "preview-only",
+          pairing: verified,
+          reason: "switch-network",
+          notice: "Use Hedera Testnet in your wallet to verify vault state and sign.",
+          nowSeconds: verified.pairing.issuedAt,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "0.01",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+        onSwitchNetwork: noop,
+      }),
+    );
+    const previewText = stripTags(previewHtml);
+    expect(previewText).toContain(`Use ${hederaConfig.name}`);
+    expect(previewText).not.toContain(`Use ${baseSepoliaConfig.name}`);
+
+    const blockedTargetHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "#other-chain",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "chain-mismatch", targetChainId: 84532 },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+        onSwitchNetwork: noop,
+      }),
+    );
+    const blockedTargetText = stripTags(blockedTargetHtml);
+    expect(blockedTargetText).toContain("Frog Farm will not build this.");
+    expect(blockedTargetText).toContain(baseSepoliaConfig.name);
+    expect(blockedTargetText).not.toContain(hederaConfig.name);
+    expect(blockedTargetHtml).not.toContain("<button");
+
+    const unsupportedHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "#unknown-chain",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "chain-mismatch", targetChainId: 999999 },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+        onSwitchNetwork: noop,
+      }),
+    );
+    expect(stripTags(unsupportedHtml)).toContain("signed for a different network");
+    expect(stripTags(unsupportedHtml)).not.toContain(hederaConfig.name);
+    expect(unsupportedHtml).not.toContain("<button");
+  });
+
+  it("connects the owner wallet inline on /agents/pair and /inbox without navigating to /connect or dropping the #fragment", async () => {
+    const pairVec = vectorCase("pairing-with-initial-grant");
+    const pairHash = new URL(pairVec.link!).hash;
+    const verifiedPairing = await verifyPairingBundle(decodeFragment(pairHash), byoVectors.chainId);
+
+    const pairPreviewHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: undefined,
+        canSign: false,
+        fragmentInput: pairHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "preview-only",
+          pairing: verifiedPairing,
+          reason: "connect-wallet",
+          notice: "Connect the wallet that owns this vault to finish checking on-chain state and sign.",
+          assets: SAMPLE_ASSETS,
+          proposedGrant: verifiedPairing.initial!.payload.kind === "permit.grant" ? verifiedPairing.initial!.payload.grant : undefined,
+          nowSeconds: verifiedPairing.pairing.issuedAt,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+        onConnectWallet: noop,
+      }),
+    );
+    expect(pairPreviewHtml).toContain("<button");
+    expect(stripTags(pairPreviewHtml)).toContain("Connect owner wallet");
+    expect(pairPreviewHtml).not.toContain('href="/connect"');
+
+    const propVec = vectorCase("proposal-permit-change-by-reporter");
+    const propHash = new URL(propVec.link!).hash;
+    const verifiedProp = await verifyProposalRequest(decodeFragment(propHash), byoVectors.chainId);
+
+    const inboxPreviewHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: undefined,
+        canSign: false,
+        fragmentInput: propHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "preview-only",
+          verified: verifiedProp,
+          reason: "connect-wallet",
+          notice: "Connect the wallet that owns this vault to check live vault state and sign.",
+          assets: SAMPLE_ASSETS,
+          nowSeconds: verifiedProp.proposal.issuedAt,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+        onConnectWallet: noop,
+      }),
+    );
+    expect(inboxPreviewHtml).toContain("<button");
+    expect(stripTags(inboxPreviewHtml)).toContain("Connect owner wallet");
+    expect(inboxPreviewHtml).not.toContain('href="/connect"');
+
+    for (const rel of ["screens/PairAgentScreen.tsx", "screens/InboxScreen.tsx"]) {
+      const source = readFileSync(path.join(WEB_SRC, rel), "utf8");
+      expect(source, rel).not.toContain('href="/connect"');
+      expect(source, rel).toContain("ConnectWalletModal");
+    }
+  });
+
+  it("resets fingerprint, replace, drift, and danger confirmations whenever swapping between valid links or recheck revisions", async () => {
+    const pairVecA = vectorCase("pairing-with-initial-grant");
+    const pairHashA = new URL(pairVecA.link!).hash;
+    const pairingA = await verifyPairingBundle(decodeFragment(pairHashA), byoVectors.chainId);
+
+    const pairVecB = vectorCase("pairing-no-initial-proposal");
+    const pairHashB = new URL(pairVecB.link!).hash;
+    const pairingB = await verifyPairingBundle(decodeFragment(pairHashB), byoVectors.chainId);
+    expect(pairingA.digest).not.toBe(pairingB.digest);
+
+    const grantA = pairingA.initial!.payload;
+    if (grantA.kind !== "permit.grant") throw new Error("Expected permit.grant");
+
+    const buildPairReady = (pairing: typeof pairingA, recheckRevision?: number): PairReviewState => ({
+      kind: "ready",
+      pairing,
+      risk: "Check carefully",
+      transaction: { chainId: 296, account: owner, to: pairing.pairing.vault, data: "0x1234" as Hex, value: 0n },
+      proposedGrant: grantA.grant,
+      effectiveGrant: grantA.grant,
+      assets: SAMPLE_ASSETS,
+      replacingGrantIds: [1n],
+      nowSeconds: pairing.pairing.issuedAt,
+      recheckRevision,
+    });
+
+    const htmlA = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairHashA,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: buildPairReady(pairingA),
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const htmlB = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairHashB,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: buildPairReady(pairingB),
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(htmlA).toContain(`data-byo-confirm-key="${pairingA.digest}:0"`);
+    expect(htmlB).toContain(`data-byo-confirm-key="${pairingB.digest}:0"`);
+
+    // Scoped confirmation state confirmed for pairing A immediately resets to false/empty for pairing B
+    const keyA = `${pairingA.digest}:0`;
+    const keyB = `${pairingB.digest}:0`;
+    const matchedA = { key: keyA, value: true };
+    const replaceA = { key: keyA, value: true };
+    const dangerA = { key: `${pairingA.digest}:Dangerous:0`, value: "I understand" };
+    expect(resolveScopedValue(matchedA, keyA, false)).toBe(true);
+    expect(resolveScopedValue(matchedA, keyB, false)).toBe(false);
+    expect(resolveScopedValue(replaceA, keyB, false)).toBe(false);
+    expect(resolveScopedValue(dangerA, `${pairingB.digest}:Dangerous:0`, "")).toBe("");
+    // Also resets on pre-sign recheck revision bump for the same pairing digest
+    expect(resolveScopedValue(matchedA, `${pairingA.digest}:1`, false)).toBe(false);
+
+    // Same isolation for Inbox proposals A -> B and pre-sign revision bumps
+    const propA = await verifyProposalRequest(decodeFragment(vectorHash("proposal-permit-change-by-reporter")), byoVectors.chainId);
+    const propB = await verifyProposalRequest(decodeFragment(vectorHash("proposal-permit-revoke-reason")), byoVectors.chainId);
+    expect(propA.digest).not.toBe(propB.digest);
+    const driftKeyA = `${propA.digest}:100:1:0`;
+    const driftKeyB = `${propB.digest}:100:1:0`;
+    const driftKeyARechecked = `${propA.digest}:101:1:1`;
+    expect(resolveScopedValue({ key: driftKeyA, value: true }, driftKeyA, false)).toBe(true);
+    expect(resolveScopedValue({ key: driftKeyA, value: true }, driftKeyB, false)).toBe(false);
+    expect(resolveScopedValue({ key: driftKeyA, value: true }, driftKeyARechecked, false)).toBe(false);
+
+    // Live screen wrappers key the views on extractedFragment so hash navigation remounts cleanly
+    expect(readFileSync(path.join(WEB_SRC, "screens/PairAgentScreen.tsx"), "utf8")).toContain(
+      "<PairAgentView\n        key={extractedFragment}",
+    );
+    expect(readFileSync(path.join(WEB_SRC, "screens/InboxScreen.tsx"), "utf8")).toContain(
+      "<InboxView\n        key={extractedFragment}",
+    );
+  });
+
+  it("renders empty PairAgentView using the pinned propose_permission command name", () => {
+    const html = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "empty" },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const text = stripTags(html);
+    expect(text).toContain("propose_permission");
+    expect(text).not.toContain("frogfarm-agent propose permission");
   });
 
   it("shows 'This link was changed.' with no sign button when a pairing link is altered", async () => {
@@ -337,7 +683,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
 describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
   const owner = "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9" as Address;
 
-  it("renders permit.change with Review and sign, Tighten and sign, Dismiss, and stateChanged warning requiring confirmation", async () => {
+  it("renders permit.change with concrete CTA, Hide limit editor toggle, Dismiss, stateChanged warning, and inline disabled reason", async () => {
     const vec = vectorCase("proposal-permit-change-by-reporter");
     const hash = new URL(vec.link!).hash;
     const verified = await verifyProposalRequest(decodeFragment(hash), byoVectors.chainId);
@@ -384,24 +730,71 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const text = stripTags(html);
 
     expect(html).toContain('data-state-changed="true"');
+    expect(html).toContain('class="barn-disabled-reason"');
     expect(text).toContain("Your own agent · Not run by Frog Farm");
     expect(text).toContain("The vault changed since your agent asked.");
-    expect(text).toContain("I checked the latest vault state at block");
-    expect(text).toContain("Review and sign");
-    expect(text).toContain("Tighten and sign");
+    expect(text).toContain("I checked my current vault balances and limits");
+    expect(text).toContain("Tick the updated vault state box above first.");
+    expect(text).toContain("Update limits in MetaMask");
+    expect(text).toContain("Hide limit editor");
+    expect(text).not.toContain("Tighten and sign");
     expect(text).toContain("Dismiss");
+    expect(text).toContain("Max total");
+    expect(text).toContain("Limited by cash in your vault");
+    expect(text).toContain("Chainlink price check active");
+    expect(text).not.toContain("Gross ceiling");
+    expect(text).not.toContain("Clamped to");
+    expect(text).not.toContain("Adapter: OracleSwapAdapter");
     expect(text).toContain("Before MetaMask opens");
     expect(text).toContain("about 0.52 HBAR");
     expect(text).toContain("authorized agent reporter");
 
-    // Review and sign button is disabled until stateChanged checkbox is checked.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Review and sign/);
+    // Primary CTA is disabled until stateChanged checkbox is checked.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*<svg[\s\S]*?Update limits in MetaMask/);
+
+    // Confirmed limit change offers View activity rather than Pair another link (P5).
+    const confirmedHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: hash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: readyState,
+        txState: { status: "confirmed", hash: "0x1111111111111111111111111111111111111111111111111111111111111111" as Hex },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    const confirmedText = stripTags(confirmedHtml);
+    expect(confirmedText).toContain("View activity");
+    expect(confirmedText).not.toContain("Pair another link");
   });
 
-  it("renders permit.revoke with typed catalog reason and zero grant # jargon", async () => {
+  it("renders permit.revoke with Stop agent in MetaMask, WHY YOUR AGENT ASKED, Withdraw after confirm, and zero grant # jargon", async () => {
     const vec = vectorCase("proposal-permit-revoke-reason");
     const hash = new URL(vec.link!).hash;
     const verified = await verifyProposalRequest(decodeFragment(hash), byoVectors.chainId);
+
+    const revokeReview: InboxReviewState = {
+      kind: "ready",
+      verified,
+      risk: "Routine",
+      stateChanged: false,
+      blockNumber: verified.proposal.basedOnBlock,
+      transaction: {
+        chainId: 296,
+        account: owner,
+        to: verified.proposal.vault,
+        data: "0x12345678" as Hex,
+        value: 0n,
+      },
+      nowSeconds: verified.proposal.issuedAt,
+    };
 
     const html = renderToStaticMarkup(
       createElement(InboxView, {
@@ -411,21 +804,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
         fragmentInput: hash,
         onFragmentSubmit: noop,
         loading: false,
-        review: {
-          kind: "ready",
-          verified,
-          risk: "Routine",
-          stateChanged: false,
-          blockNumber: verified.proposal.basedOnBlock,
-          transaction: {
-            chainId: 296,
-            account: owner,
-            to: verified.proposal.vault,
-            data: "0x12345678" as Hex,
-            value: 0n,
-          },
-          nowSeconds: verified.proposal.issuedAt,
-        },
+        review: revokeReview,
         estimatedFeeLabel: "0.06 HBAR",
         txState: { status: "idle" },
         txCancelled: false,
@@ -439,9 +818,32 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
 
     expect(text).toContain("Stop trading");
     expect(text).toContain("Routine");
-    expect(text).toContain("Review and sign");
+    expect(text).toContain("WHY YOUR AGENT ASKED");
+    expect(text).not.toContain("TYPED REASON");
+    expect(text).toContain("Stop agent in MetaMask");
     expect(text).toContain("Dismiss");
     expect(text).not.toMatch(/grant\s*#/i);
+
+    const confirmedHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: hash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: revokeReview,
+        txState: { status: "confirmed", hash: "0x2222222222222222222222222222222222222222222222222222222222222222" as Hex },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    const confirmedText = stripTags(confirmedHtml);
+    expect(confirmedText).toContain("Withdraw");
+    expect(confirmedText).not.toContain("Pair another link");
   });
 
   it("renders 'This link was changed.' on tampered proposal and 'Frog Farm will not build this.' on Blocked proposal with no sign button", async () => {
@@ -474,8 +876,9 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const tamperedText = stripTags(tamperedHtml);
     expect(tamperedText).toContain("This link was changed.");
     expect(tamperedText).toContain("Frog Farm will not build this.");
-    expect(tamperedText).not.toContain("Review and sign");
-    expect(tamperedText).not.toContain("Tighten and sign");
+    expect(tamperedText).not.toContain("Update limits in MetaMask");
+    expect(tamperedText).not.toContain("Stop agent in MetaMask");
+    expect(tamperedText).not.toContain("Approve limits in MetaMask");
 
     const blockedHtml = renderToStaticMarkup(
       createElement(InboxView, {
@@ -497,8 +900,221 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     const blockedText = stripTags(blockedHtml);
     expect(blockedText).toContain("Blocked");
     expect(blockedText).toContain("Frog Farm will not build this.");
-    expect(blockedText).not.toContain("Review and sign");
-    expect(blockedText).not.toContain("Tighten and sign");
+    expect(blockedText).not.toContain("Update limits in MetaMask");
+    expect(blockedText).not.toContain("Stop agent in MetaMask");
+    expect(blockedText).not.toContain("Approve limits in MetaMask");
+  });
+
+  it("keeps every Blocked view completely button-free on both PairAgentView and InboxView across all BlockCodes", () => {
+    const allCodes: BlockCode[] = [
+      "malformed",
+      "bad-signature",
+      "signer-mismatch",
+      "payload-hash-mismatch",
+      "payload-invalid",
+      "payload-too-large",
+      "operator-equals-reporter",
+      "nonzero-playbook",
+      "unknown-kind",
+      "bad-expiry",
+      "expired",
+      "clock-skew",
+      "chain-mismatch",
+      "reporter-not-authorized",
+      "unsupported-deployment",
+      "vault-mismatch",
+      "unverified-vault",
+      "owner-mismatch",
+      "operator-is-owner",
+      "operator-is-vault",
+      "operator-is-house",
+      "operator-has-code",
+      "grant-operator-mismatch",
+      "replace-required",
+      "state-unavailable",
+      "adapter-not-reviewed",
+      "adapter-disabled",
+      "token-not-reviewed",
+      "oracle-policy",
+      "route-not-reviewed",
+      "grant-expired",
+      "invalid-tightening",
+      "simulation-failed",
+    ];
+
+    for (const code of allCodes) {
+      const pairHtml = renderToStaticMarkup(
+        createElement(PairAgentView, {
+          config: hederaConfig,
+          account: owner,
+          canSign: true,
+          fragmentInput: "#blocked",
+          onFragmentSubmit: noop,
+          loading: false,
+          review: { kind: "blocked", code, targetChainId: code === "chain-mismatch" ? 84532 : undefined },
+          txState: { status: "idle" },
+          txCancelled: false,
+          onApplyTightening: noop,
+          onSign: noop,
+          gasAmount: "2.5",
+          onGasAmountChange: noop,
+          gasTxState: { status: "idle" },
+          gasTxCancelled: false,
+          onSendGas: noop,
+          onRetry: noop,
+          onSwitchNetwork: noop,
+          onConnectWallet: noop,
+        }),
+      );
+      expect(pairHtml, `PairAgentView blocked(${code})`).not.toContain("<button");
+      const pairCard = pairHtml.slice(pairHtml.indexOf("byo-blocked-card"));
+      expect(pairCard, `PairAgentView blocked card(${code})`).not.toContain("game-btn");
+      expect(pairCard, `PairAgentView blocked card(${code})`).not.toContain("<form");
+
+      const inboxHtml = renderToStaticMarkup(
+        createElement(InboxView, {
+          config: hederaConfig,
+          account: owner,
+          canSign: true,
+          fragmentInput: "#blocked",
+          onFragmentSubmit: noop,
+          loading: false,
+          review: { kind: "blocked", code, targetChainId: code === "chain-mismatch" ? 84532 : undefined },
+          txState: { status: "idle" },
+          txCancelled: false,
+          onApplyTightening: noop,
+          onSign: noop,
+          onDismiss: noop,
+          onUndoDismiss: noop,
+          onRetry: noop,
+          onSwitchNetwork: noop,
+          onConnectWallet: noop,
+        }),
+      );
+      expect(inboxHtml, `InboxView blocked(${code})`).not.toContain("<button");
+      const inboxCard = inboxHtml.slice(inboxHtml.indexOf("byo-blocked-card"));
+      expect(inboxCard, `InboxView blocked card(${code})`).not.toContain("game-btn");
+      expect(inboxCard, `InboxView blocked card(${code})`).not.toContain("<form");
+    }
+  });
+
+  it("stops before sendTransaction and asks again when pre-sign re-review sees stateChanged, risk, grant, or tx drift", async () => {
+    const propHash = vectorHash("proposal-permit-change-by-reporter");
+    const verified = await verifyProposalRequest(decodeFragment(propHash), byoVectors.chainId);
+    if (verified.payload.kind !== "permit.change") throw new Error("Expected permit.change");
+    const baseTx = {
+      chainId: 296,
+      account: owner,
+      to: verified.proposal.vault,
+      data: "0x12345678" as Hex,
+      value: 0n as const,
+    };
+    const baseGrant = verified.payload.grant;
+
+    const current = {
+      digest: verified.digest,
+      stateChanged: false,
+      risk: "Routine" as const,
+      effectiveGrant: baseGrant,
+      transaction: baseTx,
+    };
+
+    // Unchanged except newer blockNumber -> safe to proceed
+    expect(
+      checkPreSignProposalDrift(current, {
+        verified,
+        risk: "Routine",
+        stateChanged: false,
+        blockNumber: 1200n,
+        grant: baseGrant,
+        assets: SAMPLE_ASSETS,
+        transaction: baseTx,
+      }),
+    ).toEqual({ outcome: "unchanged", transaction: baseTx });
+
+    // Vault state changed between review and sign -> stop and reconfirm
+    const stateDrift = checkPreSignProposalDrift(current, {
+      verified,
+      risk: "Routine",
+      stateChanged: true,
+      blockNumber: 1201n,
+      grant: baseGrant,
+      assets: SAMPLE_ASSETS,
+      transaction: baseTx,
+    });
+    expect(stateDrift.outcome).toBe("changed");
+    if (stateDrift.outcome === "changed") {
+      expect(stateDrift.notice).toContain("The vault changed since you reviewed this request.");
+    }
+
+    // Risk escalated -> stop and reconfirm
+    const riskDrift = checkPreSignProposalDrift(current, {
+      verified,
+      risk: "Dangerous",
+      stateChanged: false,
+      blockNumber: 1201n,
+      grant: baseGrant,
+      assets: SAMPLE_ASSETS,
+      transaction: baseTx,
+    });
+    expect(riskDrift.outcome).toBe("changed");
+
+    // Effective grant changed -> stop and reconfirm
+    const grantDrift = checkPreSignProposalDrift(current, {
+      verified,
+      risk: "Routine",
+      stateChanged: false,
+      blockNumber: 1201n,
+      grant: { ...baseGrant, totalBudget: baseGrant.totalBudget - 1n },
+      assets: SAMPLE_ASSETS,
+      transaction: baseTx,
+    });
+    expect(grantDrift.outcome).toBe("changed");
+
+    // Built calldata changed -> stop and reconfirm
+    const txDrift = checkPreSignProposalDrift(current, {
+      verified,
+      risk: "Routine",
+      stateChanged: false,
+      blockNumber: 1201n,
+      grant: baseGrant,
+      assets: SAMPLE_ASSETS,
+      transaction: { ...baseTx, data: "0xdeadbeef" as Hex },
+    });
+    expect(txDrift.outcome).toBe("changed");
+
+    // Blocked on re-review -> block
+    expect(checkPreSignProposalDrift(current, { risk: "Blocked", code: "reporter-not-authorized" })).toEqual({
+      outcome: "blocked",
+      code: "reporter-not-authorized",
+    });
+
+    // Pairing pre-sign drift: active grants to replace changed -> replace-changed
+    const pairHash = vectorHash("pairing-with-initial-grant");
+    const verifiedPairing = await verifyPairingBundle(decodeFragment(pairHash), byoVectors.chainId);
+    if (verifiedPairing.initial?.payload.kind !== "permit.grant") throw new Error("Expected permit.grant");
+    const pairCurrent = {
+      digest: verifiedPairing.digest,
+      risk: "Check carefully" as const,
+      effectiveGrant: verifiedPairing.initial.payload.grant,
+      transaction: baseTx,
+    };
+    expect(
+      checkPreSignPairingDrift(pairCurrent, {
+        risk: "Blocked",
+        code: "replace-required",
+        activeGrantIds: [3n],
+      }),
+    ).toEqual({ outcome: "replace-changed", activeGrantIds: [3n] });
+    expect(
+      checkPreSignPairingDrift(pairCurrent, {
+        pairing: verifiedPairing,
+        risk: "Dangerous",
+        grant: verifiedPairing.initial.payload.grant,
+        assets: SAMPLE_ASSETS,
+        transaction: baseTx,
+      }).outcome,
+    ).toBe("changed");
   });
 });
 
@@ -587,6 +1203,7 @@ describe("U5 copy rules, CSS token purity, and lib/byo delegation guardrails", (
     expect(added).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(added).not.toMatch(/\brgba?\s*\(/i);
     expect(added).not.toMatch(/\bbox-shadow\s*:/i);
+    expect(added).not.toContain(".byo-step-num");
   });
 
   it("delegates all bundle decoding and signature verification exclusively to lib/byo", () => {

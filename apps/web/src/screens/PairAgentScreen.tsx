@@ -2,25 +2,29 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { art } from "@/art/manifest";
 import {
-  BYO_NO_LIABILITY_NOTICE,
+  BYO_NO_LIABILITY_PARTS,
   BYO_WORST_CASE_LINE,
   ByoBadge,
   TightenLimitsForm,
+  checkPreSignPairingDrift,
   describeBlockCode,
   extractFragmentInput,
   formatByoGrantDetails,
   isWalletRejectionError,
   renderProposalReasonView,
+  resolveScopedValue,
   riskStatusKind,
   type ByoAssetSummary,
+  type ScopedState,
 } from "@/components/byo";
 import { useFarm, useFarmVaults, vaultHref } from "@/components/FarmContext";
+import { ConnectWalletModal } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "@/components/SignedFlowState";
 import {
@@ -35,7 +39,7 @@ import {
   WalletPreview,
 } from "@/components/ui";
 import { FieldLoading } from "@/components/VaultGate";
-import type { ChainConfig } from "@/config/chains";
+import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import { reviewPairingFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
@@ -51,7 +55,7 @@ import type { TxState } from "@/lib/tx";
 
 export type PairReviewState =
   | { kind: "empty" }
-  | { kind: "blocked"; code: BlockCode; pairing?: VerifiedPairing }
+  | { kind: "blocked"; code: BlockCode; pairing?: VerifiedPairing; targetChainId?: number }
   | {
       kind: "preview-only";
       pairing: VerifiedPairing;
@@ -73,6 +77,9 @@ export type PairReviewState =
       activePlanLabel?: string;
       tightened?: GrantTightening;
       nowSeconds: bigint;
+      /** Bumped whenever a pre-sign re-review detects changed state so confirmations reset. */
+      recheckRevision?: number;
+      recheckNotice?: string;
     };
 
 export interface PairAgentViewProps {
@@ -97,6 +104,8 @@ export interface PairAgentViewProps {
   onSendGas: () => void;
   onRetry?: () => void;
   onSwitchNetwork?: (chainId: number) => void;
+  /** Opens inline wallet connection without leaving the pairing page or dropping the #fragment. */
+  onConnectWallet?: () => void;
   /** Allows tests or story views to start with the optional gas card expanded. */
   defaultShowGas?: boolean;
 }
@@ -127,10 +136,22 @@ function FingerprintPlaque({
   pairing: VerifiedPairing;
   config: ChainConfig;
 }) {
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard?.writeText(pairing.fingerprint.display);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1500);
+    } catch {
+      // Clipboard access can be unavailable in restricted contexts.
+    }
+  };
+
   return (
     <section className="hire-step-block byo-fingerprint-card" aria-label="Match the 4-word agent code">
       <div className="byo-step-head">
-        <span className="byo-step-num" aria-hidden="true">1</span>
+        <span className="home-beat-num" aria-hidden="true">1</span>
         <div className="byo-step-copy">
           <h3>Match the 4-word code</h3>
           <p className="small muted">
@@ -140,16 +161,21 @@ function FingerprintPlaque({
       </div>
 
       <div className="byo-fingerprint-display" aria-label={`Agent fingerprint ${pairing.fingerprint.display}`}>
-        <div className="byo-word-row">
-          {pairing.fingerprint.words.map((word, index) => (
-            <span key={`${word}-${index}`} className="byo-word-chip">
-              {word}
-            </span>
-          ))}
-          <span className="byo-word-sep" aria-hidden="true">·</span>
-          <code className="byo-suffix-chip">{pairing.fingerprint.operatorSuffix}</code>
+        <div className="byo-row-head">
+          <div className="byo-word-row">
+            {pairing.fingerprint.words.map((word, index) => (
+              <span key={`${word}-${index}`} className="byo-word-chip">
+                {word}
+              </span>
+            ))}
+            <span className="byo-word-sep" aria-hidden="true">·</span>
+            <code className="byo-suffix-chip">{pairing.fingerprint.operatorSuffix}</code>
+          </div>
+          <button type="button" className="game-btn game-btn-parchment game-btn-sm" onClick={() => void copyCode()}>
+            <Icon name={copiedCode ? "check" : "copy"} /> {copiedCode ? "Copied" : "Copy code"}
+          </button>
         </div>
-        <p className="small muted mono">{pairing.fingerprint.display}</p>
+        <span className="sr-only">{pairing.fingerprint.display}</span>
       </div>
 
       <Kv
@@ -287,6 +313,13 @@ function OptionalGasCard({
                 <Icon name="wallet" />{" "}
                 {gasBusy ? "Sending gas…" : `Send ${gasAmount || "0"} ${config.nativeSymbol} to your agent`}
               </button>
+              {!gasBusy && (!canSign || !parsedAmount) && (
+                <small className="barn-disabled-reason">
+                  {!canSign
+                    ? "Connect the vault owner wallet to send gas."
+                    : "Enter a gas amount above zero."}
+                </small>
+              )}
             </div>
           </>
         )}
@@ -321,20 +354,34 @@ export function PairAgentView({
   onSendGas,
   onRetry,
   onSwitchNetwork,
+  onConnectWallet,
   defaultShowGas = false,
 }: PairAgentViewProps) {
   const [pasteText, setPasteText] = useState(fragmentInput);
-  const [matchedFingerprint, setMatchedFingerprint] = useState(false);
-  const [confirmedReplace, setConfirmedReplace] = useState(false);
-  const [dangerInput, setDangerInput] = useState("");
-  const [tightenOpen, setTightenOpen] = useState(false);
+  const [matchedRecord, setMatchedRecord] = useState<ScopedState<boolean>>({ key: "", value: false });
+  const [replaceRecord, setReplaceRecord] = useState<ScopedState<boolean>>({ key: "", value: false });
+  const [dangerRecord, setDangerRecord] = useState<ScopedState<string>>({ key: "", value: "" });
+  const [tightenOpenRecord, setTightenOpenRecord] = useState<ScopedState<boolean | null>>({ key: "", value: null });
   const [showGasOptional, setShowGasOptional] = useState(defaultShowGas);
+
+  const readyDigest = review.kind === "ready" ? review.pairing.digest : "";
+  const confirmKey = review.kind === "ready" ? `${review.pairing.digest}:${review.recheckRevision ?? 0}` : "";
+  const dangerKey = review.kind === "ready" ? `${review.pairing.digest}:${review.risk}:${review.recheckRevision ?? 0}` : "";
+
+  const matchedFingerprint = resolveScopedValue(matchedRecord, confirmKey, false);
+  const confirmedReplace = resolveScopedValue(replaceRecord, confirmKey, false);
+  const dangerInput = resolveScopedValue(dangerRecord, dangerKey, "");
+  const tightenOpen = resolveScopedValue(tightenOpenRecord, readyDigest, null);
 
   const phase = txFlowPhase(txState);
   const txHash = txHashOf(txState);
 
   const handlePasteSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    setMatchedRecord({ key: "", value: false });
+    setReplaceRecord({ key: "", value: false });
+    setDangerRecord({ key: "", value: "" });
+    setTightenOpenRecord({ key: "", value: null });
     onFragmentSubmit(pasteText);
   };
 
@@ -393,7 +440,7 @@ export function PairAgentView({
           </header>
           <div className="byo-section-body">
             <p className="small">
-              Run <code className="mono">frogfarm-agent propose permission</code> from your own agent and open the link it prints, or paste the link below.
+              Run <code className="mono">propose_permission</code> from your own agent and open the link it prints, or paste the link below.
             </p>
             {renderPasteForm(false)}
             <Notice kind="info">
@@ -403,7 +450,9 @@ export function PairAgentView({
         </section>
       ) : review.kind === "blocked" ? (
         (() => {
-          const info = describeBlockCode(review.code);
+          const targetChainId = review.targetChainId ?? review.pairing?.chainId;
+          const targetChain = targetChainId !== undefined ? getChainConfig(targetChainId) : undefined;
+          const info = describeBlockCode(review.code, { targetChainName: targetChain?.name });
           return (
             <section
               className="barn-hero-card byo-blocked-card"
@@ -420,103 +469,88 @@ export function PairAgentView({
                 </Notice>
 
                 <div className="actions">
-                  {review.code === "owner-mismatch" && (
-                    <Link className="game-btn game-btn-wood game-btn-sm" href="/connect">
-                      <Icon name="wallet" /> Connect owner wallet
-                    </Link>
-                  )}
-                  {review.code === "chain-mismatch" && onSwitchNetwork && (
-                    <button
-                      type="button"
-                      className="game-btn game-btn-wood game-btn-sm"
-                      onClick={() => onSwitchNetwork(296)}
-                    >
-                      Use Hedera testnet
-                    </button>
-                  )}
-                  {review.code === "state-unavailable" && onRetry && (
-                    <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onRetry}>
-                      Try again
-                    </button>
-                  )}
                   <Link className="text-link small" href="/farmhands">
                     Back to Farmhands <Icon name="arrow" />
                   </Link>
                 </div>
-
-                <details className="game-fine-print">
-                  <summary>Try a different pairing link</summary>
-                  <div className="game-fine-print-body">{renderPasteForm(true)}</div>
-                </details>
               </div>
             </section>
           );
         })()
       ) : review.kind === "preview-only" ? (
-        <section className="barn-hero-card" data-byo-state={`preview-${review.reason}`}>
-          <header className="barn-hero-rail">
-            <ByoBadge showArt compact />
-            <Status label="Check carefully" kind="warning" />
-          </header>
-          <div className="byo-section-body">
-            <Notice kind="warning">{review.notice}</Notice>
+        (() => {
+          const targetChain = getChainConfig(review.pairing.chainId);
+          return (
+            <section className="barn-hero-card" data-byo-state={`preview-${review.reason}`}>
+              <header className="barn-hero-rail">
+                <ByoBadge showArt compact />
+                <Status label="Check carefully" kind="warning" />
+              </header>
+              <div className="byo-section-body">
+                <Notice kind="warning">{review.notice}</Notice>
 
-            <FingerprintPlaque pairing={review.pairing} config={config} />
+                <FingerprintPlaque pairing={review.pairing} config={config} />
 
-            {review.proposedGrant && (
-              (() => {
-                const details = formatByoGrantDetails(review.proposedGrant, review.assets, review.nowSeconds);
-                return (
-                  <section className="hire-step-block" aria-label="Proposed trading limits">
-                    <div className="byo-step-head">
-                      <span className="byo-step-num" aria-hidden="true">2</span>
-                      <div className="byo-step-copy">
-                        <h3>Proposed limits from your agent</h3>
-                        <p className="small muted">{details.howItEnds}</p>
-                      </div>
-                    </div>
-                    <MetricTileGrid columns={4} ariaLabel="Proposed BYO limits">
-                      <MetricTile label="TRADE PAIR" value={details.pairLabel} badge={<span className="badge">Chainlink checked</span>} compact />
-                      <MetricTile label="MAX PER TRADE" value={details.maxPerTradeLabel} badge={<span className="badge">On-chain cap</span>} compact />
-                      <MetricTile label="TOTAL BUDGET" value={details.totalBudgetLabel} badge={<span className="badge">Gross ceiling</span>} compact />
-                      <MetricTile label="RATE AND END" value={details.rateLabel} compact>
-                        <p className="small muted">{details.endDateLabel}</p>
-                      </MetricTile>
-                    </MetricTileGrid>
-                  </section>
-                );
-              })()
-            )}
+                {review.proposedGrant && (
+                  (() => {
+                    const details = formatByoGrantDetails(review.proposedGrant, review.assets, review.nowSeconds);
+                    return (
+                      <section className="hire-step-block" aria-label="Proposed trading limits">
+                        <div className="byo-step-head">
+                          <span className="home-beat-num" aria-hidden="true">2</span>
+                          <div className="byo-step-copy">
+                            <h3>Proposed limits from your agent</h3>
+                            <p className="small muted">{details.howItEnds}</p>
+                          </div>
+                        </div>
+                        <MetricTileGrid columns={4} ariaLabel="Proposed BYO limits">
+                          <MetricTile label="TRADE PAIR" value={details.pairLabel} badge={<span className="badge">Chainlink checked</span>} compact />
+                          <MetricTile label="MAX PER TRADE" value={details.maxPerTradeLabel} badge={<span className="badge">On-chain cap</span>} compact />
+                          <MetricTile label="TOTAL BUDGET" value={details.totalBudgetLabel} badge={<span className="badge">Max total</span>} compact />
+                          <MetricTile label="RATE AND END" value={details.rateLabel} compact>
+                            <p className="small muted">{details.endDateLabel}</p>
+                          </MetricTile>
+                        </MetricTileGrid>
+                      </section>
+                    );
+                  })()
+                )}
 
-            <div className="actions">
-              {review.reason === "connect-wallet" && (
-                <Link className="game-btn game-btn-gold" href="/connect">
-                  <Icon name="wallet" /> Connect owner wallet
-                </Link>
-              )}
-              {review.reason === "switch-network" && onSwitchNetwork && (
-                <button
-                  type="button"
-                  className="game-btn game-btn-gold"
-                  onClick={() => onSwitchNetwork(review.pairing.chainId)}
-                >
-                  Use {config.name}
-                </button>
-              )}
-              {review.reason === "no-initial-grant" && (
-                <Link
-                  className="game-btn game-btn-wood"
-                  href={`/permissions?vault=${review.pairing.pairing.vault}&operator=custom`}
-                >
-                  <Icon name="permit" /> Set limits manually
-                </Link>
-              )}
-              <Link className="text-link small" href={vaultHref("/vault", review.pairing.pairing.vault)}>
-                Open vault <Icon name="arrow" />
-              </Link>
-            </div>
-          </div>
-        </section>
+                <div className="actions">
+                  {review.reason === "connect-wallet" && (
+                    <button
+                      type="button"
+                      className="game-btn game-btn-gold"
+                      onClick={() => onConnectWallet?.()}
+                    >
+                      <Icon name="wallet" /> Connect owner wallet
+                    </button>
+                  )}
+                  {review.reason === "switch-network" && targetChain && onSwitchNetwork && (
+                    <button
+                      type="button"
+                      className="game-btn game-btn-gold"
+                      onClick={() => onSwitchNetwork(targetChain.id)}
+                    >
+                      Use {targetChain.name}
+                    </button>
+                  )}
+                  {review.reason === "no-initial-grant" && (
+                    <Link
+                      className="game-btn game-btn-wood"
+                      href={`/permissions?vault=${review.pairing.pairing.vault}&operator=custom`}
+                    >
+                      <Icon name="permit" /> Set limits manually
+                    </Link>
+                  )}
+                  <Link className="text-link small" href={vaultHref("/vault", review.pairing.pairing.vault)}>
+                    Open vault <Icon name="arrow" />
+                  </Link>
+                </div>
+              </div>
+            </section>
+          );
+        })()
       ) : (
         /* READY TO REVIEW AND SIGN */
         (() => {
@@ -531,6 +565,7 @@ export function PairAgentView({
             activePlanLabel,
             tightened,
             nowSeconds,
+            recheckNotice,
           } = review;
 
           const details = formatByoGrantDetails(effectiveGrant, assets, nowSeconds);
@@ -539,7 +574,16 @@ export function PairAgentView({
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
           const replaceConfirmed = !isReplacing || confirmedReplace;
           const readyToSign = canSign && matchedFingerprint && replaceConfirmed && dangerConfirmed && phase === "editing";
-          const showTighten = tightenOpen || isDangerous || Boolean(tightened);
+          const signDisabledReason = !canSign
+            ? "Connect the vault owner wallet to sign."
+            : !matchedFingerprint
+              ? "Tick the 4-word code box above first."
+              : isReplacing && !confirmedReplace
+                ? "Tick the replace confirmation box above first."
+                : isDangerous && !dangerConfirmed
+                  ? "Type I understand above to approve higher limits."
+                  : undefined;
+          const showTighten = tightenOpen ?? (isDangerous || Boolean(tightened));
           const reasonView = renderProposalReasonView(pairing.initial?.payload.reason);
           const whatThisDoes = isReplacing
             ? `Replaces the current plan on your vault and lets your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel} through ${details.endDayOnly}.`
@@ -637,7 +681,13 @@ export function PairAgentView({
 
           return (
             <>
-              <section className="barn-hero-card" data-byo-state="ready" data-byo-risk={risk}>
+              <section
+                key={confirmKey}
+                className="barn-hero-card"
+                data-byo-state="ready"
+                data-byo-risk={risk}
+                data-byo-confirm-key={confirmKey}
+              >
                 <header className="barn-hero-rail">
                   <ByoBadge showArt compact />
                   <div className="actions">
@@ -647,12 +697,14 @@ export function PairAgentView({
                 </header>
 
                 <div className="byo-section-body">
+                  {recheckNotice && <Notice kind="warning">{recheckNotice}</Notice>}
+
                   {isReplacing && (
                     <Notice kind="warning">
                       <strong>
                         Replace {activePlanLabel ?? "your current plan"} with your own agent.
                       </strong>{" "}
-                      One plan runs per vault at a time. Signing ends {replacingGrantIds.length === 1 ? "the current permission" : `all ${replacingGrantIds.length} current permissions`} and starts your own agent in one atomic transaction.
+                      One plan runs per vault at a time. Signing ends {replacingGrantIds.length === 1 ? "the current permission" : `all ${replacingGrantIds.length} current permissions`} and starts your own agent in one transaction.
                     </Notice>
                   )}
 
@@ -669,7 +721,7 @@ export function PairAgentView({
                     <input
                       type="checkbox"
                       checked={matchedFingerprint}
-                      onChange={(e) => setMatchedFingerprint(e.target.checked)}
+                      onChange={(e) => setMatchedRecord({ key: confirmKey, value: e.target.checked })}
                     />
                     <span>
                       <strong>I matched all four words and the last six characters</strong> with what my agent printed.
@@ -679,7 +731,7 @@ export function PairAgentView({
                   {/* STEP 2: TYPED PLAN, LIMITS, AND HOW IT ENDS */}
                   <section className="hire-step-block" aria-label="Your plan, limits, and how it ends">
                     <div className="byo-step-head">
-                      <span className="byo-step-num" aria-hidden="true">2</span>
+                      <span className="home-beat-num" aria-hidden="true">2</span>
                       <div className="byo-step-copy">
                         <h3>Your plan, limits, and how it ends</h3>
                         <p className="small muted">
@@ -695,7 +747,7 @@ export function PairAgentView({
                       }}
                       rightNow={{
                         value: `Up to ${details.maxPerTradeLabel} per trade`,
-                        detail: `${details.rateLabel} · Clamps to cash in your vault.`,
+                        detail: `${details.rateLabel} · Never more than cash in your vault.`,
                       }}
                       howItEnds={{
                         value: `Budget spent, cash used, or ${details.endDayOnly}`,
@@ -712,7 +764,7 @@ export function PairAgentView({
                         badge={<span className="badge">Chainlink checked</span>}
                         compact
                       >
-                        <p className="small muted">Adapter: {details.adapterName}</p>
+                        <p className="small muted">Chainlink price check active</p>
                       </MetricTile>
                       <MetricTile
                         label="MAX PER TRADE"
@@ -720,12 +772,12 @@ export function PairAgentView({
                         badge={<span className="badge">{tightened?.maxAmountPerTrade ? "Tightened" : "On-chain cap"}</span>}
                         compact
                       >
-                        <p className="small muted">Clamped to vault balance</p>
+                        <p className="small muted">Limited by cash in your vault</p>
                       </MetricTile>
                       <MetricTile
                         label="TOTAL BUDGET"
                         value={details.totalBudgetLabel}
-                        badge={<span className="badge">{tightened?.totalBudget ? "Tightened" : "Gross ceiling"}</span>}
+                        badge={<span className="badge">{tightened?.totalBudget ? "Tightened" : "Max total"}</span>}
                         compact
                       >
                         <p className="small muted">Max spent across all swaps</p>
@@ -742,7 +794,7 @@ export function PairAgentView({
 
                     {reasonView && (
                       <div className="hire-contract-box">
-                        <span className="fh-qa-kicker">TYPED REASON FROM AGENT</span>
+                        <span className="fh-qa-kicker">WHY YOUR AGENT ASKED</span>
                         <p className="hire-contract-sentence">
                           {reasonView.isCustomCode ? <code className="plan-watch-code">{reasonView.text}</code> : reasonView.text}
                         </p>
@@ -761,16 +813,22 @@ export function PairAgentView({
                       <span className="fh-risk-kicker">
                         <Icon name="alert" /> HONEST RISK AND WALLET RESPONSIBILITY
                       </span>
-                      <p>{BYO_WORST_CASE_LINE}</p>
-                      <p className="small muted">{BYO_NO_LIABILITY_NOTICE}</p>
+                      <div className="byo-notice-stack">
+                        <p>{BYO_WORST_CASE_LINE}</p>
+                        <p className="small muted">{BYO_NO_LIABILITY_PARTS.custody}</p>
+                        <p className="small muted">{BYO_NO_LIABILITY_PARTS.liability}</p>
+                        <p className="small">
+                          <strong>{BYO_NO_LIABILITY_PARTS.action}</strong>
+                        </p>
+                      </div>
                     </div>
                   </section>
 
                   {/* STEP 3: TIGHTEN LIMITS DOWNWARD */}
                   <section className="hire-step-block" aria-label="Tighten limits">
-                    <div className="money-tile-head">
+                    <div className="byo-row-head">
                       <div className="byo-step-head">
-                        <span className="byo-step-num" aria-hidden="true">3</span>
+                        <span className="home-beat-num" aria-hidden="true">3</span>
                         <div className="byo-step-copy">
                           <h3>Tighten limits if you want</h3>
                           <p className="small muted">Lower any cap, budget, rate, or end date before signing.</p>
@@ -780,7 +838,7 @@ export function PairAgentView({
                         type="button"
                         className="game-btn game-btn-parchment game-btn-sm"
                         aria-expanded={showTighten}
-                        onClick={() => setTightenOpen((prev) => !prev)}
+                        onClick={() => setTightenOpenRecord({ key: readyDigest, value: !showTighten })}
                       >
                         <Icon name="tools" /> {showTighten ? "Hide limit editor" : "Tighten limits"}
                       </button>
@@ -802,7 +860,7 @@ export function PairAgentView({
                   {/* STEP 4: WALLET PREVIEW AND SINGLE OWNER TRANSACTION */}
                   <section className="hire-step-block" aria-label="Approve with owner wallet">
                     <div className="byo-step-head">
-                      <span className="byo-step-num" aria-hidden="true">4</span>
+                      <span className="home-beat-num" aria-hidden="true">4</span>
                       <div className="byo-step-copy">
                         <h3>Review and sign one transaction</h3>
                         <p className="small muted">
@@ -828,7 +886,7 @@ export function PairAgentView({
                         <input
                           type="checkbox"
                           checked={confirmedReplace}
-                          onChange={(e) => setConfirmedReplace(e.target.checked)}
+                          onChange={(e) => setReplaceRecord({ key: confirmKey, value: e.target.checked })}
                         />
                         <span>
                           <strong>Replace the current plan on this vault</strong> in this same transaction.
@@ -844,7 +902,7 @@ export function PairAgentView({
                           className="input"
                           placeholder="I understand"
                           value={dangerInput}
-                          onChange={(e) => setDangerInput(e.target.value)}
+                          onChange={(e) => setDangerRecord({ key: dangerKey, value: e.target.value })}
                         />
                       </label>
                     )}
@@ -876,6 +934,9 @@ export function PairAgentView({
                         Cancel <Icon name="arrow" />
                       </Link>
                     </div>
+                    {signDisabledReason && (
+                      <small className="barn-disabled-reason">{signDisabledReason}</small>
+                    )}
                   </section>
                 </div>
               </section>
@@ -909,16 +970,23 @@ export function PairAgentView({
 export function PairAgentScreen() {
   const { config, account, canSign, pickChain, selectVault } = useFarm();
   const { list } = useFarmVaults();
+  const listRef = useRef(list);
+  useEffect(() => {
+    listRef.current = list;
+  }, [list]);
   const params = useSearchParams();
   const client = usePublicClient({ chainId: config.id });
   const wagmi = useConfig();
   const { mutate: switchChain } = useSwitchChain();
   const pairTx = useTx();
   const gasTx = useTx();
+  const { reset: resetPairTx } = pairTx;
+  const { reset: resetGasTx } = gasTx;
 
   const [fragmentInput, setFragmentInput] = useState(() =>
     typeof window !== "undefined" && window.location.hash.length > 1 ? window.location.hash : "",
   );
+  const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
   const [reviewRecord, setReviewRecord] = useState<{ key: string; state: PairReviewState }>();
   const [feeRecord, setFeeRecord] = useState<{ key: string; label?: string }>();
@@ -928,19 +996,20 @@ export function PairAgentScreen() {
   const [gasAmount, setGasAmount] = useState(() => (config.nativeSymbol === "HBAR" ? "2.5" : "0.01"));
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // Sync fragment on browser hashchange events.
+  // Sync fragment on browser hashchange events and clear prior tightening/tx state.
   useEffect(() => {
     const onHashChange = () => {
       const raw = window.location.hash;
-      if (raw && raw.length > 1) {
-        setFragmentInput(raw);
-        setTighten(undefined);
-        setTxCancelled(false);
-      }
+      setFragmentInput(raw && raw.length > 1 ? raw : "");
+      setTighten(undefined);
+      setTxCancelled(false);
+      setGasTxCancelled(false);
+      resetPairTx();
+      resetGasTx();
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [resetPairTx, resetGasTx]);
 
   const extractedFragment = extractFragmentInput(fragmentInput);
   const urlVaultParam = params.get("vault")?.trim();
@@ -1011,13 +1080,29 @@ export function PairAgentScreen() {
 
     const run = async () => {
       const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
+      let bytes: Uint8Array | undefined;
       let verified: VerifiedPairing;
       try {
-        verified = await verifyPairingBundle(decodeFragment(extractedFragment), config.id);
+        bytes = decodeFragment(extractedFragment);
+        verified = await verifyPairingBundle(bytes, config.id);
       } catch (err) {
         if (!active) return;
         const code: BlockCode = err instanceof ByoError ? err.code : "malformed";
-        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code } });
+        let targetChainId: number | undefined;
+        if (code === "chain-mismatch" && bytes) {
+          for (const candidate of chainConfigs) {
+            if (candidate.id === config.id) continue;
+            try {
+              await verifyPairingBundle(bytes, candidate.id);
+              targetChainId = candidate.id;
+              break;
+            } catch {
+              // Keep checking supported chains without parsing bundle bytes manually.
+            }
+          }
+        }
+        if (!active) return;
+        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code, targetChainId } });
         return;
       }
 
@@ -1042,6 +1127,7 @@ export function PairAgentScreen() {
 
       if (!account || !canSign || !client) {
         if (!active) return;
+        const targetChainName = getChainConfig(verified.chainId)?.name ?? "the link's network";
         setReviewRecord({
           key: reviewKey,
           state: {
@@ -1050,7 +1136,7 @@ export function PairAgentScreen() {
             reason: !account ? "connect-wallet" : "switch-network",
             notice: !account
               ? `Connect the wallet that owns vault ${shortAddress(verified.pairing.vault)} to finish checking on-chain state and sign.`
-              : `Switch your wallet to ${config.name} to verify vault state and sign.`,
+              : `Use ${targetChainName} in your wallet to verify vault state and sign.`,
             assets: manifestAssets,
             proposedGrant: initialGrant,
             nowSeconds,
@@ -1101,7 +1187,7 @@ export function PairAgentScreen() {
         return;
       }
 
-      if (list.some((item) => same(item.vault, verified.pairing.vault))) {
+      if (listRef.current.some((item) => same(item.vault, verified.pairing.vault))) {
         selectVault(verified.pairing.vault);
       }
 
@@ -1131,7 +1217,7 @@ export function PairAgentScreen() {
       active = false;
       controller.abort();
     };
-  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, list, selectVault]);
+  }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault]);
 
   const gasOperator = review.kind === "ready" ? review.pairing.pairing.operator : undefined;
   const gasKey = gasOperator ? `${config.id}:${account ?? ""}:${gasOperator}:${gasAmount.trim()}` : "";
@@ -1191,25 +1277,88 @@ export function PairAgentScreen() {
     if (!fragment) return;
     setTxCancelled(false);
 
+    const ctx: ReviewContext = { client, chainId: config.id, vault: review.pairing.pairing.vault, account };
     // Re-run lib/byo review immediately before handing to MetaMask.
-    const fresh = await reviewPairingFragment(
-      fragment,
-      { client, chainId: config.id, vault: review.pairing.pairing.vault, account },
-      { tighten: review.tightened, replaceGrantIds: review.replacingGrantIds },
+    const fresh = await reviewPairingFragment(fragment, ctx, {
+      tighten: review.tightened,
+      replaceGrantIds: review.replacingGrantIds,
+    });
+    const drift = checkPreSignPairingDrift(
+      {
+        digest: review.pairing.digest,
+        risk: review.risk,
+        effectiveGrant: review.effectiveGrant,
+        transaction: review.transaction,
+      },
+      fresh,
     );
-    if (fresh.risk === "Blocked" || !fresh.transaction) {
+
+    if (drift.outcome === "blocked") {
       setReviewRecord({
         key: reviewKey,
         state: {
           kind: "blocked",
-          code: fresh.risk === "Blocked" ? fresh.code : "payload-invalid",
+          code: drift.code,
           pairing: review.pairing,
         },
       });
       return;
     }
 
-    const tx = fresh.transaction;
+    if (drift.outcome === "replace-changed") {
+      const refreshed = await reviewPairingFragment(fragment, ctx, {
+        tighten: review.tightened,
+        replaceGrantIds: drift.activeGrantIds,
+      });
+      if (refreshed.risk === "Blocked" || !refreshed.transaction || !refreshed.grant || !refreshed.assets) {
+        setReviewRecord({
+          key: reviewKey,
+          state: {
+            kind: "blocked",
+            code: refreshed.risk === "Blocked" ? refreshed.code : "payload-invalid",
+            pairing: review.pairing,
+          },
+        });
+        return;
+      }
+      setReviewRecord({
+        key: reviewKey,
+        state: {
+          ...review,
+          pairing: refreshed.pairing,
+          risk: refreshed.risk,
+          transaction: refreshed.transaction,
+          effectiveGrant: refreshed.grant,
+          assets: refreshed.assets,
+          replacingGrantIds: drift.activeGrantIds,
+          nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+          recheckRevision: (review.recheckRevision ?? 0) + 1,
+          recheckNotice:
+            "Active permissions on your vault changed before signing. Review the updated replacement details and confirm again before MetaMask opens.",
+        },
+      });
+      return;
+    }
+
+    if (drift.outcome === "changed") {
+      setReviewRecord({
+        key: reviewKey,
+        state: {
+          ...review,
+          pairing: drift.fresh.pairing,
+          risk: drift.fresh.risk,
+          transaction: drift.fresh.transaction,
+          effectiveGrant: drift.fresh.grant ?? review.effectiveGrant,
+          assets: drift.fresh.assets ?? review.assets,
+          nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
+          recheckRevision: (review.recheckRevision ?? 0) + 1,
+          recheckNotice: drift.notice,
+        },
+      });
+      return;
+    }
+
+    const tx = drift.transaction;
     let rejected = false;
     await pairTx.run(config.id, async () => {
       const connection = getConnection(wagmi);
@@ -1268,34 +1417,39 @@ export function PairAgentScreen() {
   }, [review, account, canSign, gasAmount, config.chain.nativeCurrency.decimals, config.id, wagmi, gasTx]);
 
   return (
-    <PairAgentView
-      config={config}
-      account={account}
-      canSign={canSign}
-      fragmentInput={fragmentInput}
-      onFragmentSubmit={handleFragmentSubmit}
-      loading={loading}
-      review={review}
-      estimatedFeeLabel={estimatedFeeLabel}
-      gasFeeEstimateLabel={gasFeeEstimateLabel}
-      txState={pairTx.state}
-      txCancelled={txCancelled}
-      onApplyTightening={(next) => {
-        setTighten(next);
-        setTxCancelled(false);
-      }}
-      onSign={() => void handleSign()}
-      onResetTx={() => {
-        pairTx.reset();
-        setTxCancelled(false);
-      }}
-      gasAmount={gasAmount}
-      onGasAmountChange={setGasAmount}
-      gasTxState={gasTx.state}
-      gasTxCancelled={gasTxCancelled}
-      onSendGas={() => void handleSendGas()}
-      onRetry={() => setReloadNonce((n) => n + 1)}
-      onSwitchNetwork={handleSwitchNetwork}
-    />
+    <>
+      <PairAgentView
+        key={extractedFragment}
+        config={config}
+        account={account}
+        canSign={canSign}
+        fragmentInput={fragmentInput}
+        onFragmentSubmit={handleFragmentSubmit}
+        loading={loading}
+        review={review}
+        estimatedFeeLabel={estimatedFeeLabel}
+        gasFeeEstimateLabel={gasFeeEstimateLabel}
+        txState={pairTx.state}
+        txCancelled={txCancelled}
+        onApplyTightening={(next) => {
+          setTighten(next);
+          setTxCancelled(false);
+        }}
+        onSign={() => void handleSign()}
+        onResetTx={() => {
+          pairTx.reset();
+          setTxCancelled(false);
+        }}
+        gasAmount={gasAmount}
+        onGasAmountChange={setGasAmount}
+        gasTxState={gasTx.state}
+        gasTxCancelled={gasTxCancelled}
+        onSendGas={() => void handleSendGas()}
+        onRetry={() => setReloadNonce((n) => n + 1)}
+        onSwitchNetwork={handleSwitchNetwork}
+        onConnectWallet={() => setConnectOpen(true)}
+      />
+      {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
+    </>
   );
 }
