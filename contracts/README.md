@@ -20,9 +20,11 @@ They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist
 
 `BaseUniswapV3Positions.fork.t.sol` runs FrogVaultV2 range orders against the live v3 NonfungiblePositionManager. It uses the WETH/USDC 0.05% pool, where WETH is token0, and the cbBTC/USDC 0.05% pool, where USDC is token0. It records gas snapshots for open, close, `closeCrossed` and collect in `snapshots/FrogVaultV2-UniswapV3.json`.
 
+`BaseUniswapV4Positions.fork.t.sol` runs the Uniswap v4 position driver against the live PositionManager, PoolManager and Permit2. It uses the hookless native-ETH/USDC 0.05% and WETH/USDC 0.3% pools, plus hookless pools the test initialises itself, and drives the driver through `test/harness/V4VaultHarness.sol`, a stand-in for how FrogVault v2 delegatecalls it. Its pinned block is recent, so `BASE_RPC_URL=https://mainnet.base.org` also serves it when the default endpoint rate-limits.
+
 ## Range orders (FrogVaultV2)
 
-`FrogVaultV2` is `FrogVault` plus the `FrogPositions` module. The range-order logic is in the linked `PositionLogic` library, which forge links automatically in tests and scripts. Venue code sits behind `IPositionDriver` and runs by delegatecall, so the vault owns every position NFT. `UniswapV3PositionDriver` targets the v3 NonfungiblePositionManager (`0x03a5…34f1` on Base).
+`FrogVaultV2` is `FrogVault` plus the `FrogPositions` module. The range-order logic is in the linked `PositionLogic` library, which forge links automatically in tests and scripts. Venue code sits behind `IPositionDriver` and runs by delegatecall, so the vault owns every position NFT. `UniswapV3PositionDriver` targets the v3 NonfungiblePositionManager (`0x03a5…34f1` on Base). `src/drivers/UniswapV4PositionDriver.sol` implements `IPositionDriver` for one-sided range orders in hookless, static-fee Uniswap v4 pools, including native-ETH pools. FrogVault v2 delegatecalls it; see `design.md` for the guardrails.
 
 | Owner setup | Call |
 | --- | --- |
