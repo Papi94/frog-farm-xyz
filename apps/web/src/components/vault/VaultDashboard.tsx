@@ -1,0 +1,682 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState, type ReactNode } from "react";
+import { Icon } from "@/components/icons";
+import { EndStateCard } from "@/components/money/EndStateCard";
+import { deriveEndStateKind, formatFarmhandName, formatUtcDateTime } from "@/components/money/format";
+import { MoneyActions } from "@/components/money/MoneyActions";
+import { MoneyTiles } from "@/components/money/MoneyTiles";
+import { PlanResults } from "@/components/money/PlanResults";
+import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money/types";
+import { ValueChart } from "@/components/money/ValueChart";
+import { PlanStory } from "@/components/plan/PlanStory";
+import { EmptyState, Notice } from "@/components/ui";
+import { ReadError, Skeleton } from "@/components/VaultGate";
+import type { ChainConfig } from "@/config/chains";
+import type { GroupedActivityItem } from "@/lib/indexer/activity";
+import type { Heartbeat, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
+import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
+import type { PlanLiveness } from "@/lib/indexer/liveness";
+import { planActions } from "@/lib/money/actions";
+import {
+  detectStaleSummary,
+  indexVerifiedReports,
+  matchingSettingsHashForPlan,
+  selectLatestVerifiedReport,
+  toPlanSummary,
+  toSummaryV1,
+} from "./vaultAdapters";
+import {
+  VaultActivityFeed,
+  type ActivityFeedStatus,
+  type ActivityTokenMeta,
+} from "./VaultActivityFeed";
+
+export type ViewStatus =
+  | "loading"
+  | "ready"
+  | "not-available"
+  | "not-configured"
+  | "unknown-vault"
+  | "error";
+
+export interface SummaryViewProps {
+  status: ViewStatus;
+  data?: VaultSummary;
+  indexedBlock?: number;
+  unavailableMessage?: string;
+  errorMessage?: string;
+  refetchError?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}
+
+export interface HeartbeatViewProps {
+  status: ViewStatus;
+  data?: Heartbeat;
+  verifiedReports: readonly HeartbeatReport[];
+  verifiedLiveness: PlanLiveness | null;
+  proofsPending?: boolean;
+  proofError?: string;
+  unavailableMessage?: string;
+  errorMessage?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}
+
+export interface HistoryViewProps {
+  status: ViewStatus;
+  data?: VaultHistory;
+  range: HistoryRange;
+  onRangeChange?: (range: HistoryRange) => void;
+  unavailableMessage?: string;
+  errorMessage?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}
+
+export interface FillsViewProps {
+  status: ViewStatus | "idle";
+  fills?: readonly PlanFill[];
+  unavailableMessage?: string;
+  errorMessage?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}
+
+export interface ActivityViewProps {
+  status: ActivityFeedStatus;
+  items: readonly GroupedActivityItem[];
+  unavailableMessage?: string;
+  errorMessage?: string;
+  retrying?: boolean;
+  onRetry?: () => void;
+}
+
+export interface VaultMoneyHeaderProps {
+  config: ChainConfig;
+  vaultName: string;
+  nowSeconds: bigint;
+  summary: SummaryViewProps;
+  onDeposit?: () => void;
+  depositHref?: string;
+  withdrawHref?: string;
+  onRefreshAll?: () => void;
+  /** Live on-chain vault hero shown while /summary is loading, unavailable, or errored. */
+  fallbackHero?: ReactNode;
+}
+
+export interface VaultOverviewContentProps {
+  config: ChainConfig;
+  vaultName: string;
+  nowSeconds: bigint;
+  summary: SummaryViewProps;
+  heartbeat: HeartbeatViewProps;
+  history: HistoryViewProps;
+  fills: FillsViewProps;
+  activity: ActivityViewProps;
+  tokens?: readonly ActivityTokenMeta[];
+  verifiedActivityReports?: ReadonlyMap<string, HeartbeatReport>;
+  onMoneyAction?: (action: MoneyActionKind) => void;
+  actionHrefs?: Partial<Record<MoneyActionKind, string>>;
+  onStopOverlap?: () => void;
+  hireHref: string;
+  pairAgentHref?: string;
+  balancesHref?: string;
+  onOpenFullActivity?: () => void;
+  fullActivityHref?: string;
+  onOpenBalances?: () => void;
+  walletCancelled?: boolean;
+}
+
+export interface VaultDashboardProps extends VaultOverviewContentProps {
+  onDeposit?: () => void;
+  depositHref?: string;
+  withdrawHref?: string;
+  onRefreshAll?: () => void;
+  fallbackHero?: ReactNode;
+}
+
+const CHART_RANGES: readonly HistoryRange[] = ["24h", "7d", "30d", "all"];
+
+/**
+ * Money-first top summary for a vault: renders MoneyTiles when /summary is available,
+ * with explicit stale-data and refresh-error banners, or falls back honestly to live RPC state.
+ */
+export function VaultMoneyHeader({
+  config,
+  vaultName,
+  nowSeconds,
+  summary,
+  onDeposit,
+  depositHref,
+  withdrawHref,
+  onRefreshAll,
+  fallbackHero,
+}: VaultMoneyHeaderProps) {
+  const summaryV1 = useMemo(
+    () => (summary.data ? toSummaryV1(summary.data) : null),
+    [summary.data],
+  );
+  const stale = useMemo(
+    () =>
+      summary.data
+        ? detectStaleSummary(summary.data, nowSeconds, summary.indexedBlock)
+        : null,
+    [summary.data, nowSeconds, summary.indexedBlock],
+  );
+
+  if (summary.status === "ready" && summaryV1 && summary.data) {
+    return (
+      <div className="stack vault-dash-header" data-summary-status="ready">
+        <MoneyTiles
+          summary={summaryV1}
+          vaultName={vaultName}
+          nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summary.data.asOf.time}
+          onDeposit={onDeposit}
+          depositHref={depositHref}
+          withdrawHref={withdrawHref}
+          explorerBaseUrl={config.chain.blockExplorers?.default.url}
+        />
+
+        {stale?.isIndexerStale && stale.detail && (
+          <Notice kind="warning">
+            <div className="vault-dash-notice-row">
+              <p>
+                <strong>Vault summary is behind the latest chain block.</strong> {stale.detail}
+              </p>
+              {(onRefreshAll || summary.onRetry) && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={summary.retrying}
+                  onClick={onRefreshAll ?? summary.onRetry}
+                >
+                  {summary.retrying ? "Refreshing…" : "Refresh"}
+                </button>
+              )}
+            </div>
+          </Notice>
+        )}
+
+        {summary.refetchError && (
+          <Notice kind="warning">
+            <div className="vault-dash-notice-row">
+              <p>
+                <strong>Latest refresh failed.</strong> Showing indexed block {summary.data.asOf.block} at{" "}
+                {formatUtcDateTime(summary.data.asOf.time)}. {summary.refetchError}
+              </p>
+              {summary.onRetry && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={summary.retrying}
+                  onClick={summary.onRetry}
+                >
+                  {summary.retrying ? "Retrying…" : "Try again"}
+                </button>
+              )}
+            </div>
+          </Notice>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack vault-dash-header" data-summary-status={summary.status}>
+      {fallbackHero}
+
+      {summary.status === "loading" && (
+        <Skeleton label="Loading vault summary and money totals" />
+      )}
+
+      {summary.status === "error" && (
+        <ReadError
+          title="Vault summary read failed"
+          retrying={Boolean(summary.retrying)}
+          onRetry={summary.onRetry ?? (() => undefined)}
+        >
+          {summary.errorMessage ?? "Could not read vault summary from the indexer."}
+        </ReadError>
+      )}
+
+      {(summary.status === "not-available" ||
+        summary.status === "not-configured" ||
+        summary.status === "unknown-vault") && (
+        <Notice kind="info">
+          <p>
+            <strong>Vault summary is not available yet.</strong>{" "}
+            {summary.unavailableMessage ??
+              "This indexer view is not available yet."}{" "}
+            Live on-chain token balances, permissions, and owner controls remain ready below.
+          </p>
+        </Notice>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Money-first Overview tab body: EndStateCard when applicable, PlanStory with single TakeProfitBar,
+ * ValueChart, PlanResults, MoneyActions gated by C3 planActions, and compact VaultActivityFeed preview.
+ */
+export function VaultOverviewContent({
+  config,
+  nowSeconds,
+  summary,
+  heartbeat,
+  history,
+  fills,
+  activity,
+  tokens,
+  verifiedActivityReports,
+  onMoneyAction,
+  actionHrefs,
+  onStopOverlap,
+  hireHref,
+  pairAgentHref,
+  onOpenFullActivity,
+  fullActivityHref,
+  onOpenBalances,
+  walletCancelled = false,
+}: VaultOverviewContentProps) {
+  const [dismissedEndStateKey, setDismissedEndStateKey] = useState<string | null>(null);
+  const [holdingNote, setHoldingNote] = useState(false);
+
+  const summaryData = summary.data;
+  const summaryV1 = useMemo(
+    () => (summaryData ? toSummaryV1(summaryData) : null),
+    [summaryData],
+  );
+  const allowedActions = useMemo(
+    () => (summaryData ? planActions(summaryData) : undefined),
+    [summaryData],
+  );
+
+  const plan = summaryData?.plan ?? null;
+  const sameHeartbeatPlan = Boolean(
+    plan &&
+      heartbeat.data?.planId &&
+      heartbeat.data.planId.toLowerCase() === plan.planId.toLowerCase(),
+  );
+
+  const activePlanGrantIds = useMemo(
+    () => (plan ? plan.grants.map((grant) => grant.grantId) : []),
+    [plan],
+  );
+
+  const verifiedSelection = useMemo(
+    () =>
+      selectLatestVerifiedReport(heartbeat.verifiedReports, {
+        grantIds: activePlanGrantIds,
+        preferredGrantId: plan?.latest?.grantId ?? null,
+        proofsPending: heartbeat.proofsPending,
+      }),
+    [heartbeat.verifiedReports, activePlanGrantIds, plan?.latest?.grantId, heartbeat.proofsPending],
+  );
+
+  const effectiveLiveness = useMemo<PlanLiveness | null>(() => {
+    if (!plan) return null;
+    if (
+      sameHeartbeatPlan &&
+      heartbeat.status === "ready" &&
+      !heartbeat.proofsPending &&
+      heartbeat.verifiedLiveness &&
+      (plan.state === "running" || plan.state === "starting")
+    ) {
+      return heartbeat.verifiedLiveness;
+    }
+    return plan.liveness;
+  }, [
+    plan,
+    sameHeartbeatPlan,
+    heartbeat.status,
+    heartbeat.proofsPending,
+    heartbeat.verifiedLiveness,
+  ]);
+
+  const planStoryInput = useMemo(
+    () => (plan ? toPlanSummary(plan, effectiveLiveness) : null),
+    [plan, effectiveLiveness],
+  );
+
+  const mergedVerifiedReports = useMemo(() => {
+    const map = new Map(indexVerifiedReports(heartbeat.verifiedReports));
+    if (verifiedActivityReports) {
+      for (const [key, value] of verifiedActivityReports) {
+        if (!map.has(key) || value.result.status === "verified") {
+          map.set(key, value);
+        }
+      }
+    }
+    return map;
+  }, [heartbeat.verifiedReports, verifiedActivityReports]);
+
+  const expectedSettingsHash = useMemo(
+    () =>
+      matchingSettingsHashForPlan(
+        plan,
+        heartbeat.data?.settingsHash,
+        heartbeat.data?.planId,
+      ),
+    [plan, heartbeat.data?.settingsHash, heartbeat.data?.planId],
+  );
+
+  const signerLabel = plan
+    ? formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus)
+    : "your Farmhand";
+
+  const endStateKind = summaryV1 ? deriveEndStateKind(summaryV1.plan) : null;
+  const endStateKey =
+    summaryData?.plan && endStateKind
+      ? `${summaryData.plan.planId}:${endStateKind}`
+      : null;
+  const showEndState = Boolean(
+    summaryV1 && endStateKind && endStateKey !== dismissedEndStateKey,
+  );
+
+  const handleAction = (action: MoneyActionKind) => {
+    if (action === "keep-holding") {
+      if (endStateKey) setDismissedEndStateKey(endStateKey);
+      setHoldingNote(true);
+      onMoneyAction?.(action);
+      return;
+    }
+    setHoldingNote(false);
+    onMoneyAction?.(action);
+  };
+
+  const mergedTokens = useMemo<ActivityTokenMeta[]>(() => {
+    const byAddr = new Map<string, ActivityTokenMeta>();
+    if (tokens) {
+      for (const token of tokens) {
+        byAddr.set(token.address.toLowerCase(), token);
+      }
+    }
+    if (summaryData) {
+      for (const token of summaryData.money.byToken) {
+        byAddr.set(token.token.toLowerCase(), {
+          address: token.token,
+          symbol: token.symbol,
+          decimals: token.decimals,
+        });
+      }
+    }
+    return [...byAddr.values()];
+  }, [tokens, summaryData]);
+
+  if (!summaryData || !summaryV1) {
+    return (
+      <div className="stack vault-dash-overview" data-overview-mode="fallback">
+        <section className="card" aria-label="Vault overview actions">
+          <span className="eyebrow">VAULT OVERVIEW</span>
+          <h2>Manage your vault directly on-chain</h2>
+          <p className="muted">
+            Deposit funds, inspect active trading permissions, or set up a Farmhand plan using direct on-chain reads.
+          </p>
+          <div className="actions">
+            {onOpenBalances && (
+              <button
+                type="button"
+                className="game-btn game-btn-gold game-btn-sm"
+                onClick={onOpenBalances}
+              >
+                <Icon name="sprout" /> Balances and Deposit
+              </button>
+            )}
+            <Link className="game-btn game-btn-wood game-btn-sm" href={hireHref}>
+              <Icon name="permit" /> Hire a Farmhand
+            </Link>
+            {pairAgentHref && (
+              <Link className="text-link small" href={pairAgentHref}>
+                Connect your own agent <Icon name="arrow" />
+              </Link>
+            )}
+          </div>
+        </section>
+
+        <VaultActivityFeed
+          items={activity.items}
+          status={activity.status}
+          unavailableMessage={activity.unavailableMessage}
+          errorMessage={activity.errorMessage}
+          retrying={activity.retrying}
+          onRetry={activity.onRetry}
+          config={config}
+          tokens={mergedTokens}
+          verifiedReports={mergedVerifiedReports}
+          compact
+          maxItems={5}
+          onOpenFullActivity={onOpenFullActivity}
+          fullActivityHref={fullActivityHref}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack vault-dash-overview" data-overview-mode="summary">
+      {showEndState && endStateKind && (
+        <EndStateCard
+          summary={summaryV1}
+          state={endStateKind}
+          allowedActions={allowedActions}
+          onAction={onMoneyAction ? handleAction : undefined}
+          actionHrefs={actionHrefs}
+        />
+      )}
+
+      {holdingNote && (
+        <Notice kind="info">
+          <p>Keeping your tokens in your vault. Only your wallet can withdraw.</p>
+        </Notice>
+      )}
+
+      {planStoryInput ? (
+        <div className="stack vault-dash-plan-block">
+          <PlanStory
+            plan={planStoryInput}
+            latestReport={verifiedSelection.report}
+            proof={verifiedSelection.proof}
+            chainNote={null}
+            nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summaryData.asOf.time}
+            config={config}
+          />
+
+          {(heartbeat.status === "error" || heartbeat.proofError) && (
+            <Notice kind="warning">
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>Live check verification could not refresh.</strong>{" "}
+                  {heartbeat.proofError ??
+                    heartbeat.errorMessage ??
+                    "Could not read live heartbeat checks from the indexer."}
+                </p>
+                {heartbeat.onRetry && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    disabled={heartbeat.retrying}
+                    onClick={heartbeat.onRetry}
+                  >
+                    {heartbeat.retrying ? "Retrying…" : "Try again"}
+                  </button>
+                )}
+              </div>
+            </Notice>
+          )}
+
+          {(heartbeat.status === "not-available" ||
+            heartbeat.status === "not-configured" ||
+            heartbeat.status === "unknown-vault") && (
+            <Notice kind="info">
+              <p>
+                <strong>Live signed checks are not available yet.</strong>{" "}
+                {heartbeat.unavailableMessage ??
+                  "Signed check proofs will appear here once the heartbeat endpoint is live."}
+              </p>
+            </Notice>
+          )}
+        </div>
+      ) : (
+        <EmptyState
+          eyebrow="Your plan"
+          title="No active plan on this vault"
+          description="Hire a Farmhand with a clear goal and ending rule, or connect your own agent. Your tokens stay in your vault until you act."
+          actions={
+            <>
+              <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
+                Hire a Farmhand
+              </Link>
+              {pairAgentHref && (
+                <Link className="game-btn game-btn-wood game-btn-sm" href={pairAgentHref}>
+                  Connect your own agent
+                </Link>
+              )}
+            </>
+          }
+        />
+      )}
+
+      {history.status === "ready" && history.data ? (
+        <ValueChart
+          history={history.data}
+          tokens={summaryV1.money.byToken}
+          testnet={summaryV1.testnet}
+          ranges={CHART_RANGES}
+          onRangeChange={history.onRangeChange}
+          explorerBaseUrl={config.chain.blockExplorers?.default.url}
+        />
+      ) : history.status === "loading" ? (
+        <section className="vault-ledger" aria-label="Vault value over time">
+          <header className="vault-ledger-rail">
+            <h2>
+              <Icon name="activity" /> Vault value over time
+            </h2>
+          </header>
+          <div className="vault-dash-section-body">
+            <Skeleton label="Loading vault value history" />
+          </div>
+        </section>
+      ) : history.status === "error" ? (
+        <ReadError
+          title="Chart history read failed"
+          retrying={Boolean(history.retrying)}
+          onRetry={history.onRetry ?? (() => undefined)}
+        >
+          {history.errorMessage ?? "Could not load vault value history."}
+        </ReadError>
+      ) : (
+        <section className="vault-ledger" aria-label="Vault value over time">
+          <header className="vault-ledger-rail">
+            <h2>
+              <Icon name="activity" /> Vault value over time
+            </h2>
+          </header>
+          <div className="vault-dash-section-body">
+            <Notice kind="info">
+              <p>
+                <strong>Value chart is not available yet.</strong>{" "}
+                {history.unavailableMessage ??
+                  "Historical vault values will appear here once the history endpoint is live."}
+              </p>
+            </Notice>
+          </div>
+        </section>
+      )}
+
+      {summaryV1.plan && (
+        <div className="stack">
+          <PlanResults
+            summary={summaryV1}
+            fills={fills.fills}
+            nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summaryData.asOf.time}
+            explorerBaseUrl={config.chain.blockExplorers?.default.url}
+            onStopOverlap={onStopOverlap}
+            showTakeProfit={false}
+            showPlanPath={false}
+            showPartialPricingNotice={false}
+          />
+          {fills.status === "error" && (
+            <Notice kind="warning">
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>On-chain trade list could not load.</strong>{" "}
+                  {fills.errorMessage ?? "Could not load fills from the indexer."}
+                </p>
+                {fills.onRetry && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    disabled={fills.retrying}
+                    onClick={fills.onRetry}
+                  >
+                    {fills.retrying ? "Retrying…" : "Try again"}
+                  </button>
+                )}
+              </div>
+            </Notice>
+          )}
+        </div>
+      )}
+
+      <MoneyActions
+        summary={summaryV1}
+        allowedActions={allowedActions}
+        onAction={onMoneyAction ? handleAction : undefined}
+        actionHrefs={actionHrefs}
+        chainName={config.name}
+        cancelled={walletCancelled}
+      />
+
+      <VaultActivityFeed
+        items={activity.items}
+        status={activity.status}
+        unavailableMessage={activity.unavailableMessage}
+        errorMessage={activity.errorMessage}
+        retrying={activity.retrying}
+        onRetry={activity.onRetry}
+        config={config}
+        tokens={mergedTokens}
+        verifiedReports={mergedVerifiedReports}
+        expectedSettingsHash={expectedSettingsHash}
+        signerLabel={signerLabel}
+        compact
+        maxItems={5}
+        onOpenFullActivity={onOpenFullActivity}
+        fullActivityHref={fullActivityHref}
+      />
+    </div>
+  );
+}
+
+/**
+ * Full money-first vault dashboard combining VaultMoneyHeader and VaultOverviewContent.
+ */
+export function VaultDashboard({
+  onDeposit,
+  depositHref,
+  withdrawHref,
+  onRefreshAll,
+  fallbackHero,
+  ...overview
+}: VaultDashboardProps) {
+  return (
+    <div className="stack vault-dashboard">
+      <VaultMoneyHeader
+        config={overview.config}
+        vaultName={overview.vaultName}
+        nowSeconds={overview.nowSeconds}
+        summary={overview.summary}
+        onDeposit={onDeposit}
+        depositHref={depositHref}
+        withdrawHref={withdrawHref}
+        onRefreshAll={onRefreshAll}
+        fallbackHero={fallbackHero}
+      />
+      <VaultOverviewContent {...overview} />
+    </div>
+  );
+}

@@ -1,0 +1,520 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { hederaTestnetConfig } from "@/config/chains";
+import type { ActivityPage, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
+import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
+import type { ReportRecord } from "@/lib/reports/envelopes";
+import { failedProof, verifyReport } from "@/lib/reports/verify";
+import {
+  detectStaleSummary,
+  filterActivityByPermit,
+  indexVerifiedReports,
+  mergeActivityPages,
+  selectLatestVerifiedReport,
+} from "./vaultAdapters";
+import { VaultActivityFeed } from "./VaultActivityFeed";
+import { VaultDashboard } from "./VaultDashboard";
+
+const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
+const EXAMPLES_DIR = path.join(REPO_ROOT, "schemas/examples/indexer");
+
+function loadSummary(name: string): VaultSummary {
+  return JSON.parse(
+    readFileSync(path.join(EXAMPLES_DIR, "summary.v1/valid", `${name}.json`), "utf8"),
+  ) as VaultSummary;
+}
+
+function loadHistory(name: string): VaultHistory {
+  return JSON.parse(
+    readFileSync(path.join(EXAMPLES_DIR, "history.v1/valid", `${name}.json`), "utf8"),
+  ) as VaultHistory;
+}
+
+function loadActivity(name: string): ActivityPage {
+  return JSON.parse(
+    readFileSync(path.join(EXAMPLES_DIR, "activity.v1/valid", `${name}.json`), "utf8"),
+  ) as ActivityPage;
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let pos = 0;
+  while (true) {
+    const idx = haystack.indexOf(needle, pos);
+    if (idx === -1) return count;
+    count += 1;
+    pos = idx + needle.length;
+  }
+}
+
+async function verifyFixtureRecord(record: ReportRecord, settingsHash: `0x${string}`, now: bigint): Promise<HeartbeatReport> {
+  const { report, chainId, schemaVersion, payloadBase64, signature, authorization } = record;
+  const request = { report, chainId, schemaVersion, payloadBase64, signature };
+  const covered = { ...authorization, chainId, schemaVersion };
+  const result = await verifyReport(
+    request,
+    covered,
+    {
+      chainId,
+      vault: report.vault,
+      grantId: BigInt(report.grantId),
+      operator: report.operator,
+      settingsHash,
+    },
+    now,
+    covered,
+  );
+  return { record, result };
+}
+
+describe("VaultDashboard money-first mount", () => {
+  it("renders worth today and gain/loss first, then plan story with ONE take-profit bar, then chart, results, actions, and activity", async () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const history = loadHistory("seven-days");
+    const activity = loadActivity("every-kind");
+
+    const checksItem = activity.items.find((item) => item.kind === "checks");
+    expect(checksItem?.kind).toBe("checks");
+    const verifiedCheck = await verifyFixtureRecord(
+      checksItem!.kind === "checks" ? checksItem!.latest : (null as never),
+      summary.plan!.settings!.hash,
+      1796388700n,
+    );
+    expect(verifiedCheck.result.status).toBe("verified");
+
+    const tradeWithReports = activity.items.find(
+      (item) => item.kind === "trade" && item.reports.length > 0,
+    );
+    expect(tradeWithReports?.kind).toBe("trade");
+    const verifiedDecision = await verifyFixtureRecord(
+      tradeWithReports!.kind === "trade" ? tradeWithReports!.reports[0] : (null as never),
+      summary.plan!.settings!.hash,
+      1796388700n,
+    );
+    expect(verifiedDecision.result.status).toBe("verified");
+
+    const verifiedMap = indexVerifiedReports([verifiedCheck, verifiedDecision]);
+
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Treasury Vault",
+        nowSeconds: BigInt(summary.asOf.time),
+        summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+        heartbeat: {
+          status: "ready",
+          data: {
+            chainId: summary.chainId,
+            vault: summary.vault,
+            planId: summary.plan!.planId,
+            planKind: summary.plan!.kind,
+            settingsStatus: summary.plan!.settingsStatus,
+            settingsInvalidCode: summary.plan!.settingsInvalidCode,
+            settingsHash: summary.plan!.settings!.hash,
+            indexedBlock: summary.asOf.block,
+            liveness: summary.plan!.liveness,
+            reports: [verifiedCheck.record],
+            latestExecution: null,
+          },
+          verifiedReports: [verifiedCheck],
+          verifiedLiveness: summary.plan!.liveness,
+        },
+        history: { status: "ready", data: history, range: "7d" },
+        fills: { status: "ready", fills: [] },
+        activity: { status: "ready", items: activity.items },
+        verifiedActivityReports: verifiedMap,
+        hireHref: `/permissions?vault=${summary.vault}`,
+        pairAgentHref: `/permissions?vault=${summary.vault}&operator=custom`,
+        fullActivityHref: `/vault?vault=${summary.vault}&tab=activity`,
+      }),
+    );
+
+    const text = stripTags(html);
+
+    // Money-first order: Worth today & gain/loss -> PlanStory -> ValueChart -> PlanResults -> MoneyActions -> Recent activity
+    const worthIdx = text.indexOf("Worth today");
+    const gainIdx = text.indexOf("TOTAL GAIN OR LOSS");
+    const planIdx = text.indexOf("Active Farmhand plan");
+    const chartIdx = text.indexOf("Vault value over time");
+    const resultsIdx = text.indexOf("YOUR COST BASIS · OWN BUYS ONLY");
+    const actionsIdx = text.indexOf("What can I do with my money right now?");
+    const activityIdx = text.indexOf("Recent activity");
+
+    expect(worthIdx).toBeGreaterThan(-1);
+    expect(gainIdx).toBeGreaterThan(worthIdx);
+    expect(planIdx).toBeGreaterThan(gainIdx);
+    expect(chartIdx).toBeGreaterThan(planIdx);
+    expect(resultsIdx).toBeGreaterThan(chartIdx);
+    expect(actionsIdx).toBeGreaterThan(resultsIdx);
+    expect(activityIdx).toBeGreaterThan(actionsIdx);
+
+    // Take-profit progress MUST appear ONCE (TakeProfitBar inside PlanStory; PlanResults duplicate suppressed)
+    expect(countOccurrences(text, "Take-profit goal")).toBe(1);
+    expect(countOccurrences(text, "Progress to take profit")).toBe(0);
+
+    // PlanPath MUST appear ONCE (not duplicated inside PlanResults)
+    expect(countOccurrences(text, "How it ends")).toBe(1);
+
+    // Real browser EIP-712 verified report renders ProofPill, Matches your signed settings, and WatchLine
+    expect(text).toContain("Signed by Trench Digger");
+    expect(text).toContain("Matches your signed settings");
+    expect(text).toContain("What would make it act next");
+  });
+
+  it("renders Weathervane sell-only EndStateCard and gates MoneyActions via C3 planActions", () => {
+    const summary = loadSummary("weathervane-sell-only");
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Trend Vault",
+        nowSeconds: BigInt(summary.asOf.time),
+        summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+        heartbeat: { status: "not-available", verifiedReports: [], verifiedLiveness: null },
+        history: { status: "not-available", range: "7d" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        hireHref: `/permissions?vault=${summary.vault}`,
+      }),
+    );
+
+    const text = stripTags(html);
+    expect(text).toContain("Buying is stopped");
+    expect(text).toContain("Stop Weathervane");
+    expect(text).toContain("Take my money out");
+    // planActions(weathervane-sell-only) excludes "extend" and "deposit", so Extend the budget must not appear
+    expect(text).not.toContain("Extend the budget");
+    // No take-profit progress on Weathervane
+    expect(countOccurrences(text, "Take-profit goal")).toBe(0);
+    expect(countOccurrences(text, "Progress to take profit")).toBe(0);
+  });
+
+  it("renders Partial USD total notice ONCE when no plan is active with partial pricing", () => {
+    const summary = loadSummary("no-plan-partial-pricing");
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Starter Vault",
+        nowSeconds: BigInt(summary.asOf.time),
+        summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+        heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        hireHref: `/permissions?vault=${summary.vault}`,
+        pairAgentHref: `/permissions?vault=${summary.vault}&operator=custom`,
+      }),
+    );
+
+    const text = stripTags(html);
+    expect(countOccurrences(text, "Partial USD total.")).toBe(1);
+    expect(text).toContain("No active plan on this vault");
+    expect(text).toContain("Hire a Farmhand");
+    expect(text).toContain("Connect your own agent");
+  });
+
+  it("renders honest loading, not-available-yet, error, and stale states without mock data", () => {
+    const loadingText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "My Vault",
+          nowSeconds: 1796388600n,
+          summary: { status: "loading" },
+          heartbeat: { status: "loading", verifiedReports: [], verifiedLiveness: null },
+          history: { status: "loading", range: "7d" },
+          fills: { status: "idle" },
+          activity: { status: "loading", items: [] },
+          hireHref: "/permissions?vault=0x1",
+        }),
+      ),
+    );
+    expect(loadingText).toContain("Loading vault summary and money totals");
+    expect(loadingText).toContain("Reading vault activity");
+
+    const notAvailableText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "My Vault",
+          nowSeconds: 1796388600n,
+          summary: {
+            status: "not-available",
+            unavailableMessage: "This indexer view is not available yet.",
+          },
+          heartbeat: { status: "not-available", verifiedReports: [], verifiedLiveness: null },
+          history: { status: "not-available", range: "7d" },
+          fills: { status: "idle" },
+          activity: {
+            status: "not-available",
+            items: [],
+            unavailableMessage: "This indexer view is not available yet.",
+          },
+          hireHref: "/permissions?vault=0x1",
+        }),
+      ),
+    );
+    expect(notAvailableText).toContain("Vault summary is not available yet.");
+    expect(notAvailableText).toContain("Activity view is not available yet.");
+
+    const errorText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "My Vault",
+          nowSeconds: 1796388600n,
+          summary: { status: "error", errorMessage: "The indexer read failed with HTTP 503." },
+          heartbeat: { status: "error", verifiedReports: [], verifiedLiveness: null },
+          history: { status: "error", range: "7d" },
+          fills: { status: "idle" },
+          activity: {
+            status: "error",
+            items: [],
+            errorMessage: "The indexer read failed with HTTP 503.",
+          },
+          hireHref: "/permissions?vault=0x1",
+        }),
+      ),
+    );
+    expect(errorText).toContain("Vault summary read failed");
+    expect(errorText).toContain("HTTP 503");
+    expect(errorText).toContain("Vault activity read failed");
+
+    // Stale indexer summary (10 minutes behind on-chain block timestamp)
+    const summary = loadSummary("trench-digger-take-profit");
+    const staleNow = BigInt(summary.asOf.time) + 600n;
+    expect(detectStaleSummary(summary, staleNow, summary.asOf.block).isIndexerStale).toBe(true);
+
+    const staleText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "My Vault",
+          nowSeconds: staleNow,
+          summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+          heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+          history: {
+            status: "error",
+            range: "7d",
+            errorMessage: "History endpoint timed out.",
+          },
+          fills: {
+            status: "error",
+            errorMessage: "Fills endpoint timed out.",
+          },
+          activity: { status: "ready", items: [] },
+          hireHref: "/permissions?vault=0x1",
+          onRefreshAll: () => undefined,
+        }),
+      ),
+    );
+    expect(staleText).toContain("Vault summary is behind the latest chain block.");
+    expect(staleText).toContain("Chart history read failed");
+    expect(staleText).toContain("On-chain trade list could not load.");
+  });
+});
+
+describe("selectLatestVerifiedReport security boundary", () => {
+  it("never exposes unverified payloads or fabricates verified status", () => {
+    const activity = loadActivity("every-kind");
+    const checksItem = activity.items.find((item) => item.kind === "checks");
+    expect(checksItem?.kind).toBe("checks");
+    const record = checksItem!.kind === "checks" ? checksItem!.latest : (null as never);
+
+    const failedRow: HeartbeatReport = {
+      record,
+      result: failedProof("bad-signature", {}, {
+        grantId: record.report.grantId,
+        sequence: record.report.sequence,
+        settingsHash: "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      }),
+    };
+
+    const selected = selectLatestVerifiedReport([failedRow]);
+    expect(selected.report).toBeNull();
+    expect(selected.proof?.status).toBe("failed");
+    expect(selected.proof?.verified).toBe(false);
+
+    const summary = loadSummary("trench-digger-take-profit");
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "Vault",
+        nowSeconds: BigInt(summary.asOf.time),
+        summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+        heartbeat: {
+          status: "ready",
+          verifiedReports: [failedRow],
+          verifiedLiveness: { status: "quiet", lastCheckAt: null, nextCheckAt: null },
+        },
+        history: { status: "not-available", range: "7d" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [checksItem!] },
+        hireHref: `/permissions?vault=${summary.vault}`,
+      }),
+    );
+
+    const text = stripTags(html);
+    expect(text).toContain("Not verified yet");
+    expect(text).not.toContain("Matches your signed settings");
+    expect(text).not.toContain("Signed by Trench Digger");
+    expect(text).not.toContain("What would make it act next");
+  });
+});
+
+describe("VaultActivityFeed (activity.v1)", () => {
+  it("renders all 8 activity.v1 item kinds, permit filtering, pagination, and hosted invalid settings", async () => {
+    const everyKind = loadActivity("every-kind");
+    const invalidHire = loadActivity("hosted-settings-invalid-hire");
+    const summary = loadSummary("trench-digger-take-profit");
+
+    const checksItem = everyKind.items.find((item) => item.kind === "checks")!;
+    const verifiedCheck = await verifyFixtureRecord(
+      checksItem.kind === "checks" ? checksItem.latest : (null as never),
+      summary.plan!.settings!.hash,
+      1796388700n,
+    );
+
+    const merged = mergeActivityPages(everyKind.items, invalidHire.items);
+    const tokens = summary.money.byToken.map((t) => ({
+      address: t.token,
+      symbol: t.symbol,
+      decimals: t.decimals,
+    }));
+
+    const html = renderToStaticMarkup(
+      createElement(VaultActivityFeed, {
+        items: merged,
+        status: "ready",
+        config: hederaTestnetConfig,
+        tokens,
+        verifiedReports: indexVerifiedReports([verifiedCheck]),
+        expectedSettingsHash: summary.plan!.settings!.hash,
+        signerLabel: "Trench Digger",
+        nextCursor: "cursor-page-2",
+        onLoadMore: () => undefined,
+      }),
+    );
+
+    // Every single activity.v1 kind is present in the DOM
+    for (const kind of [
+      "checks",
+      "trade",
+      "hire",
+      "owner-call",
+      "withdraw",
+      "stop",
+      "settings-update",
+      "deposit",
+    ]) {
+      expect(html).toContain(`data-activity-kind="${kind}"`);
+    }
+
+    const text = stripTags(html);
+    expect(text).toContain("Started Trench Digger plan");
+    expect(text).toContain("Hosted plan created on-chain");
+    expect(text).toContain("buy-not-granted");
+    expect(text).toContain("Deposited 600.00 tUSDC");
+    expect(text).toContain("Withdrew 100.00 tUSDC");
+    expect(text).toContain("Bought 0.00097168 tWBTC with 50.00 tUSDC");
+    expect(text).toContain("Stopped part of plan on-chain");
+    expect(text).toContain("Updated signed plan settings");
+    expect(text).toContain("Executed direct owner call");
+    expect(text).toContain("Signed by Trench Digger");
+    expect(text).toContain("Matches your signed settings");
+    expect(text).toContain("Load earlier activity");
+
+    // Permit filtering keeps only entries tied to permit #7
+    const filtered = filterActivityByPermit(everyKind.items, 7n);
+    expect(filtered.every((item) => item.kind === "checks" || item.kind === "trade" || item.kind === "hire")).toBe(
+      true,
+    );
+    const permitHtml = renderToStaticMarkup(
+      createElement(VaultActivityFeed, {
+        items: everyKind.items,
+        status: "ready",
+        config: hederaTestnetConfig,
+        tokens,
+        permit: 7n,
+        clearPermitHref: `/vault?vault=${summary.vault}&tab=activity`,
+      }),
+    );
+    const permitText = stripTags(permitHtml);
+    expect(permitText).toContain("Activity for permit #7");
+    expect(permitText).toContain("See full vault activity");
+    // Unverified checks item never shows Matches your signed settings
+    expect(permitText).toContain("Not verified yet");
+    expect(permitText).not.toContain("Matches your signed settings");
+  });
+});
+
+describe("Live hook wiring and security invariants", () => {
+  it("wires VaultScreen and PermissionsScreen strictly to real C3 hooks without fabricating verified proofs", () => {
+    const vaultScreenSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/screens/VaultScreen.tsx"),
+      "utf8",
+    );
+    const permissionsScreenSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/screens/PermissionsScreen.tsx"),
+      "utf8",
+    );
+    const hireWorkspaceSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/HireWorkspace.tsx"),
+      "utf8",
+    );
+    const dashboardSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/vault/VaultDashboard.tsx"),
+      "utf8",
+    );
+    const adaptersSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/vault/vaultAdapters.ts"),
+      "utf8",
+    );
+    const verifyActivitySrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/components/vault/verifyActivityReports.ts"),
+      "utf8",
+    );
+
+    // Real C3 hooks wired into VaultScreen
+    expect(vaultScreenSrc).toContain("@/lib/indexer/summary");
+    expect(vaultScreenSrc).toContain("@/lib/indexer/heartbeat");
+    expect(vaultScreenSrc).toContain("@/lib/indexer/history");
+    expect(vaultScreenSrc).toContain("@/lib/indexer/fills");
+    expect(vaultScreenSrc).toContain("@/lib/indexer/activity");
+    expect(vaultScreenSrc).not.toContain("schemas/examples");
+
+    // Live HireWakeupScene wiring in PermissionsScreen & HireWorkspace
+    expect(permissionsScreenSrc).toContain("useHeartbeat");
+    expect(permissionsScreenSrc).toContain("hireConfirmedAtMs");
+    expect(permissionsScreenSrc).toContain("verifiedSettingsHash");
+    expect(hireWorkspaceSrc).toContain("settingsBound={Boolean(completion.settingsBound)}");
+    expect(hireWorkspaceSrc).not.toContain("completion.settingsBound ?? completion.settingsHash");
+
+    // No mounted module ever fabricates verified: true in executable code
+    const stripComments = (source: string) =>
+      source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+    for (const src of [
+      vaultScreenSrc,
+      permissionsScreenSrc,
+      dashboardSrc,
+      adaptersSrc,
+      verifyActivitySrc,
+    ]) {
+      expect(stripComments(src)).not.toMatch(/verified\s*:\s*true/);
+    }
+  });
+});

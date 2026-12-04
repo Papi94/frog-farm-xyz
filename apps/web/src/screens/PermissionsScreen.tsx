@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { getAbiItem, getAddress, isAddress, toFunctionSelector, toFunctionSignature, type Address } from "viem";
 import { usePublicClient } from "wagmi";
 import { erc20Abi, frogVaultAbi } from "@/abi";
@@ -13,6 +13,7 @@ import { HireWorkspace, type HireCompletionState } from "@/components/HireWorksp
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
 import { SpotArt } from "@/components/SpotArt";
+import { selectLatestVerifiedReport } from "@/components/vault/vaultAdapters";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
@@ -36,6 +37,7 @@ import {
   type HostedHireAdvanced,
 } from "@/lib/hireSettings";
 import { useActivity, useCompleteHostedGrants } from "@/lib/hooks";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import { extractConfirmedGrants, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { buildSetupPreview, type PreviewCall } from "@/lib/preview";
@@ -196,6 +198,67 @@ function HireController({
   const [walletCancelled, setWalletCancelled] = useState(false);
   const [completion, setCompletion] = useState<HireCompletionState>(null);
   const [checkingAgain, setCheckingAgain] = useState(false);
+  const [wakeupClockMs, setWakeupClockMs] = useState(0);
+
+  const wakeupActive = Boolean(completion?.kind === "confirmed" && completion.isKnownFarmhand);
+  const wakeupHeartbeat = useHeartbeat(
+    config,
+    wakeupActive ? state.address : undefined,
+    {
+      hireConfirmedAtMs:
+        wakeupActive && completion?.kind === "confirmed" ? completion.confirmedAtMs : undefined,
+      verifiedSettingsHash:
+        wakeupActive && completion?.kind === "confirmed" && completion.settingsBound
+          ? completion.settingsHash
+          : undefined,
+    },
+  );
+  const confirmedGrantIds = useMemo(
+    () =>
+      completion?.kind === "confirmed"
+        ? completion.grants.map((grant) => grant.grantId.toString())
+        : [],
+    [completion],
+  );
+  const heartbeatMatchesNewPlan = Boolean(
+    wakeupActive &&
+      completion?.kind === "confirmed" &&
+      wakeupHeartbeat.data?.planId &&
+      wakeupHeartbeat.data.planId.toLowerCase() === completion.hash.toLowerCase(),
+  );
+  const wakeupSelection = useMemo(() => {
+    if (!heartbeatMatchesNewPlan) {
+      return {
+        report: null,
+        proof: wakeupHeartbeat.proofsPending
+          ? ({ status: "pending", verified: false } as const)
+          : null,
+      };
+    }
+    return selectLatestVerifiedReport(wakeupHeartbeat.verifiedReports, {
+      grantIds: confirmedGrantIds.length > 0 ? confirmedGrantIds : undefined,
+      proofsPending: wakeupHeartbeat.proofsPending,
+    });
+  }, [
+    heartbeatMatchesNewPlan,
+    wakeupHeartbeat.verifiedReports,
+    wakeupHeartbeat.proofsPending,
+    confirmedGrantIds,
+  ]);
+  const wakeupConfirmedAtMs =
+    wakeupActive && completion?.kind === "confirmed" ? completion.confirmedAtMs : undefined;
+  const wakeupFirstCheckDone = Boolean(
+    wakeupSelection.report && wakeupSelection.proof?.status === "verified",
+  );
+  useEffect(() => {
+    if (!wakeupActive || wakeupConfirmedAtMs === undefined || wakeupFirstCheckDone) return;
+    const timer = window.setInterval(() => setWakeupClockMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [wakeupActive, wakeupConfirmedAtMs, wakeupFirstCheckDone]);
+  const wakeupElapsedSeconds =
+    wakeupActive && wakeupConfirmedAtMs !== undefined && wakeupClockMs > wakeupConfirmedAtMs
+      ? Math.floor((wakeupClockMs - wakeupConfirmedAtMs) / 1000)
+      : 0;
 
   const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
   const activeHostedGrantIds = useMemo(
@@ -619,6 +682,7 @@ function HireController({
       setCompletion({
         kind: "confirmed",
         hash: outcome.hash,
+        confirmedAtMs: Date.now(),
         grants,
         operatorName,
         farmhandSlug,
@@ -656,9 +720,22 @@ function HireController({
       const landed = (refreshed.data?.grants ?? []).filter((g) => g.id >= completion.expectedFirstId);
       if (landed.length > 0) {
         const bundle = buildCanonicalSettings(draft, config.id);
+        let settingsBound = false;
+        let verifiedHash = bundle?.hash;
+        if (client && completion.isKnownFarmhand) {
+          try {
+            const tx = await client.getTransaction({ hash: completion.hash });
+            const decoded = decodeSettingsTransaction(tx.input);
+            settingsBound = !bundle?.hash || decoded.settingsHash === bundle.hash;
+            verifiedHash = decoded.settingsHash;
+          } catch {
+            settingsBound = false;
+          }
+        }
         setCompletion({
           kind: "confirmed",
           hash: completion.hash,
+          confirmedAtMs: Date.now(),
           grants: landed.map((g) => ({
             grantId: g.id,
             operator: g.operator,
@@ -677,8 +754,8 @@ function HireController({
               : undefined,
           isKnownFarmhand: completion.isKnownFarmhand,
           settingsSchemaId: bundle?.schemaId,
-          settingsHash: bundle?.hash,
-          settingsBound: false,
+          settingsHash: verifiedHash,
+          settingsBound,
           assetCount: draft.basket.length,
         });
       }
@@ -903,6 +980,24 @@ function HireController({
         inFlightPhase={phase === "in-flight"}
         inFlightHash={txHashOf(activeTx.state)}
         completion={completion}
+        wakeup={
+          wakeupActive
+            ? {
+                liveness: heartbeatMatchesNewPlan ? wakeupHeartbeat.verifiedLiveness : null,
+                latestReport: wakeupSelection.report,
+                proof: wakeupSelection.proof,
+                elapsedSeconds: wakeupElapsedSeconds,
+                onCheckAgain: () => void wakeupHeartbeat.refetch(),
+                checking: wakeupHeartbeat.isFetching || wakeupHeartbeat.proofsPending,
+                unavailableMessage: wakeupHeartbeat.unavailableMessage,
+                errorMessage: wakeupHeartbeat.error
+                  ? errorMessage(wakeupHeartbeat.error)
+                  : wakeupHeartbeat.proofError
+                    ? errorMessage(wakeupHeartbeat.proofError)
+                    : undefined,
+              }
+            : undefined
+        }
         checkingAgain={checkingAgain}
         onCheckAgain={() => void checkUnconfirmed()}
         onReset={resetForAnother}

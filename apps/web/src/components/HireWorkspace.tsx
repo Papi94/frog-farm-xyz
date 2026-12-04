@@ -62,6 +62,7 @@ import {
   renderPlanCatalogLine,
   renderPlanHowItEndsLine,
 } from "./plan/catalogAdapter";
+import type { PlanLiveness, ProofResult, ReportPayloadV2 } from "./plan/types";
 import { PreviewView } from "./PreviewView";
 import {
   FlowDoneScene,
@@ -106,6 +107,7 @@ export type HireCompletionState =
   | {
       kind: "confirmed";
       hash: Hex;
+      confirmedAtMs?: number;
       grants: ConfirmedGrantEvent[];
       operatorName: string;
       farmhandSlug?: "weathervane" | "trench-digger";
@@ -184,6 +186,17 @@ export interface HireWorkspaceProps {
   inFlightPhase: boolean;
   inFlightHash?: Hex;
   completion: HireCompletionState;
+  /** Live post-hire heartbeat and browser verification state for HireWakeupScene. */
+  wakeup?: {
+    liveness?: PlanLiveness | null;
+    latestReport?: ReportPayloadV2 | null;
+    proof?: ProofResult | null;
+    elapsedSeconds: number;
+    onCheckAgain: () => void;
+    checking: boolean;
+    unavailableMessage?: string;
+    errorMessage?: string;
+  };
   checkingAgain: boolean;
   onCheckAgain: () => void;
   onReset: () => void;
@@ -536,6 +549,7 @@ export function HireWorkspace({
   inFlightPhase,
   inFlightHash,
   completion,
+  wakeup,
   checkingAgain,
   onCheckAgain,
   onReset,
@@ -822,11 +836,42 @@ export function HireWorkspace({
             farmhand={completion.farmhandSlug ?? draft.farmhand}
             kind="hosted"
             onChainConfirmed={true}
-            settingsBound={Boolean(completion.settingsBound ?? completion.settingsHash)}
+            settingsBound={Boolean(completion.settingsBound)}
             expectedSettingsHash={completion.settingsHash ?? null}
+            liveness={wakeup?.liveness ?? null}
+            latestReport={wakeup?.latestReport ?? null}
+            proof={wakeup?.proof ?? null}
+            elapsedSeconds={wakeup?.elapsedSeconds ?? 0}
+            onCheckAgain={wakeup?.onCheckAgain}
+            checking={wakeup?.checking ?? false}
             primary={nextLinks.primary}
             secondary={nextLinks.secondary}
           />
+          {!wakeup?.latestReport && wakeup?.errorMessage && (
+            <Notice kind="warning">
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>Could not read live wakeup check yet.</strong> {wakeup.errorMessage}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={wakeup.checking}
+                  onClick={wakeup.onCheckAgain}
+                >
+                  {wakeup.checking ? "Checking…" : "Check again"}
+                </button>
+              </div>
+            </Notice>
+          )}
+          {!wakeup?.latestReport && !wakeup?.errorMessage && wakeup?.unavailableMessage && (
+            <Notice kind="info">
+              <p>
+                <strong>Live check view is not available yet.</strong> {wakeup.unavailableMessage} Your
+                permissions are already confirmed on-chain and you can open your vault now.
+              </p>
+            </Notice>
+          )}
         </div>
       );
     }
