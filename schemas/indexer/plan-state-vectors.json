@@ -2660,7 +2660,7 @@
     },
     {
       "name": "byo-plan-identity",
-      "description": "Grants for a non-house operator with no settings suffix: kind byo, planId the grant tx, farmhand null.",
+      "description": "Grants for an operator not in houseOperators: kind byo, planId the grant tx; farmhand, settings, settingsStatus, and settingsInvalidCode null.",
       "input": {
         "now": "1796388600",
         "minTradeUsdE6": "5000000",
@@ -2749,7 +2749,7 @@
     },
     {
       "name": "house-plan-identity",
-      "description": "Grants for a houseOperators member in a verified settings tx: kind hosted, planId the settings tx.",
+      "description": "Grants for a houseOperators member in a verified settings tx: kind hosted, settingsStatus verified, farmhand and settings from the settings, planId the settings tx.",
       "input": {
         "now": "1796388600",
         "minTradeUsdE6": "5000000",

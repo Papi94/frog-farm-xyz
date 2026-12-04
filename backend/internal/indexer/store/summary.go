@@ -197,7 +197,9 @@ type SummaryPrice struct {
 // SummaryPrevious is one earlier plan.
 type SummaryPrevious struct {
 	PlanID               string    `json:"planId"`
+	Kind                 string    `json:"kind"`
 	Farmhand             *string   `json:"farmhand"`
+	SettingsStatus       *string   `json:"settingsStatus"`
 	HiredAt              BlockTime `json:"hiredAt"`
 	EndedAt              BlockTime `json:"endedAt"`
 	EndReason            string    `json:"endReason"`
@@ -211,11 +213,21 @@ type SummaryOverlap struct {
 
 // OverlapPlan is one live plan in an overlap.
 type OverlapPlan struct {
-	PlanID   string   `json:"planId"`
-	Kind     string   `json:"kind"`
-	Farmhand *string  `json:"farmhand"`
-	Operator string   `json:"operator"`
-	Grants   []string `json:"grants"`
+	PlanID         string   `json:"planId"`
+	Kind           string   `json:"kind"`
+	Farmhand       *string  `json:"farmhand"`
+	SettingsStatus *string  `json:"settingsStatus"`
+	Operator       string   `json:"operator"`
+	Grants         []string `json:"grants"`
+}
+
+// settingsStatusOf is a plan's settingsStatus: B3's status for a hosted plan, null for BYO.
+func settingsStatusOf(p *Plan) *string {
+	if p.Kind != PlanHosted || p.SettingsStatus == "" {
+		return nil
+	}
+	s := p.SettingsStatus
+	return &s
 }
 
 // summarySnap is what the summary and history copy from the store under one read lock.
@@ -442,8 +454,7 @@ func (b *bookCtx) plan(p *Plan, now uint64) *SummaryPlan {
 	// settingsStatus and settingsInvalidCode are B3's (Store.Plans); only a verified plan has a Farmhand and settings.
 	var set *planSettings
 	if p.Kind == PlanHosted {
-		status := p.SettingsStatus
-		out.SettingsStatus = &status
+		out.SettingsStatus = settingsStatusOf(p)
 		if p.SettingsStatus == SettingsInvalid {
 			code := p.SettingsInvalidCode
 			out.SettingsInvalidCode = &code
@@ -758,8 +769,9 @@ func clampedPosition(fills []costbasis.Fill) costbasis.Position {
 
 // previous is an earlier plan with its end and its result since hire valued at its end.
 func (b *bookCtx) previous(p *Plan) SummaryPrevious {
-	out := SummaryPrevious{PlanID: lowerHex(p.PlanID[:]), Farmhand: strOrNil(p.Farmhand),
-		HiredAt: BlockTime{Block: p.HiredBlock, Time: u64s(p.HiredAt)}, EndReason: p.EndReason}
+	out := SummaryPrevious{PlanID: lowerHex(p.PlanID[:]), Kind: p.Kind, Farmhand: strOrNil(p.Farmhand),
+		SettingsStatus: settingsStatusOf(p),
+		HiredAt:        BlockTime{Block: p.HiredBlock, Time: u64s(p.HiredAt)}, EndReason: p.EndReason}
 	end := b.endOf(p)
 	out.EndedAt = BlockTime{Block: end.block, Time: u64s(end.time)}
 	set := b.settings(p)
@@ -847,7 +859,7 @@ func overlap(vp VaultPlans) *SummaryOverlap {
 		if len(out.Plans) == maxOverlapPlans {
 			break
 		}
-		op := OverlapPlan{PlanID: lowerHex(p.PlanID[:]), Kind: p.Kind, Farmhand: strOrNil(p.Farmhand),
+		op := OverlapPlan{PlanID: lowerHex(p.PlanID[:]), Kind: p.Kind, Farmhand: strOrNil(p.Farmhand), SettingsStatus: settingsStatusOf(p),
 			Operator: lowerAddr(p.Operator), Grants: []string{}}
 		for _, g := range p.Grants {
 			if g.Live {
