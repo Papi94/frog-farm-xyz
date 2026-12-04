@@ -1,5 +1,5 @@
 import { isAddress, keccak256, zeroAddress, type Address, type Hex } from "viem";
-import { decimal } from "../reports/envelopes";
+import { decimal, type AuthorizationRequest } from "../reports/envelopes";
 import { exact, object, strictJson } from "../reports/json";
 import { decodePayloadBytes, MAX_PAYLOAD_BYTES } from "../reports/payload";
 import type { GrantParamsInput } from "../vaultCalls";
@@ -29,6 +29,21 @@ export function decodeFragment(fragment: string): Uint8Array {
   const canonical = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   if (canonical !== encoded) throw new ByoError("malformed");
   return Uint8Array.from(binary, (byte) => byte.charCodeAt(0));
+}
+
+/** Encodes raw UTF-8 JSON bytes into the canonical unpadded base64url `#fragment` format used by BYO links. */
+export function encodeFragmentBytes(bytes: Uint8Array): string {
+  if (bytes.length > MAX_BUNDLE_BYTES) throw new ByoError("payload-too-large");
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return `#${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
+/** Encodes a stored `proposal-request.v1` JSON object into a U5 `#fragment` for full browser re-verification. */
+export function encodeProposalRequestFragment(request: ProposalRequestWire): string {
+  return encodeFragmentBytes(new TextEncoder().encode(JSON.stringify(request)));
 }
 
 function parseObject(bytes: Uint8Array, code: VerificationCode): Record<string, unknown> {
@@ -61,6 +76,28 @@ type ProposalWire = WireHeader & {
   signature: string;
   payloadBase64: string;
   authorization?: unknown;
+};
+
+/** Wire format of `schemas/byo/proposal-request.v1.schema.json` carried in links and GET /v1/vaults/{v}/proposals. */
+export type ProposalRequestWire = {
+  schemaVersion: "1";
+  chainId: number;
+  proposal: {
+    vault: Address;
+    operator: Address;
+    proposer: Address;
+    nonce: string;
+    issuedAt: string;
+    expiresAt: string;
+    kind: ProposalKind;
+    payloadHash: Hex;
+    playbookHash: Hex;
+    basedOnBlock: string;
+    stateHash: Hex;
+  };
+  payloadBase64: string;
+  signature: Hex;
+  authorization?: AuthorizationRequest;
 };
 
 function hasMembers(value: Record<string, unknown>, required: readonly string[], optional: readonly string[]) {

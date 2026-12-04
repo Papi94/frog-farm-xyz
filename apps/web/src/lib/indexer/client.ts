@@ -6,6 +6,8 @@ import { isAddress, type Address } from "viem";
 import { schemaIssues, type SchemaNode } from "@/farmhands/settings/schemaRules";
 import { credentialsFor, sessionAddressFor, sessionScopeFor } from "@/lib/auth/session";
 import { useSessionScope } from "@/lib/auth/useWalletSession";
+import authorizationRequestSchema from "../../../../../schemas/reports/envelopes/authorization-request.v1.schema.json";
+import proposalRequestSchema from "../../../../../schemas/byo/proposal-request.v1.schema.json";
 import reportRecord from "../../../../../schemas/reports/envelopes/report-record.v1.schema.json";
 import { readIndexerChainStatus } from "../reports/indexer";
 import { object, strictJson } from "../reports/json";
@@ -31,7 +33,11 @@ export const NOT_CONFIGURED = "The indexer is not connected on this network.";
 export const INDEXER_UNAVAILABLE_RETRY_MS = 15_000;
 const REQUEST_TIMEOUT = 8_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const references = { [reportRecord.$id]: reportRecord };
+const references = {
+  [reportRecord.$id]: reportRecord,
+  [proposalRequestSchema.$id]: proposalRequestSchema,
+  [authorizationRequestSchema.$id]: authorizationRequestSchema,
+};
 
 export function checkedResponse<T>(schema: SchemaNode, input: unknown): T {
   const [issue] = schemaIssues(schema, input, references);
@@ -44,7 +50,7 @@ export function assertVaultScope(value: VaultScope, scope: VaultScope): void {
   if (value.vault.toLowerCase() !== scope.vault.toLowerCase()) throw new Error("The indexer response is for a different vault.");
 }
 
-async function readBody(response: Response, cap: number): Promise<unknown> {
+export async function readBoundedIndexerJson(response: Response, cap: number): Promise<unknown> {
   if (!response.body || Number(response.headers.get("content-length")) > cap ||
       !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
     void response.body?.cancel().catch(() => undefined);
@@ -102,7 +108,7 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
     return cached;
   }
   if (response.status === 404) {
-    const body = await readBody(response, 512).catch(() => undefined);
+    const body = await readBoundedIndexerJson(response, 512).catch(() => undefined);
     deadline.throwIfAborted();
     return object(body) && body.error === "unknown-vault"
       ? { status: "unknown-vault", message: "The indexer has not found this vault yet." }
@@ -112,7 +118,7 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
     void response.body?.cancel().catch(() => undefined);
     throw new Error(`The indexer read failed with HTTP ${response.status}.`);
   }
-  const body = await readBody(response, MAX_RESPONSE_BYTES);
+  const body = await readBoundedIndexerJson(response, MAX_RESPONSE_BYTES);
   const data = parse(body, { chainId: config.id, vault });
   const etag = response.headers.get("etag") ?? undefined;
   return { status: "available", data, requestKey, indexedBlock, sessionAddress,

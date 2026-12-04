@@ -4,19 +4,26 @@ import Link from "next/link";
 import type { Address } from "viem";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
+import { usePendingRequests } from "@/components/PendingRequestsContext";
+import type { RequestsBadgeSummary } from "@/lib/indexer/proposals";
 
 export type AgentsSectionId = "hub" | "pair" | "templates" | "inbox" | "ready-made";
 
 export interface AgentsSubnavProps {
   active: AgentsSectionId;
   vault?: Address;
+  /** Optional explicit requests badge summary for pure rendering and unit tests. */
+  requestsBadge?: RequestsBadgeSummary;
 }
 
 /**
  * Shared sub-navigation across the Agents family: Your agents, Pair an agent,
  * Starter templates, Agent requests inbox, and Ready-made agents.
  */
-export function AgentsSubnav({ active, vault }: AgentsSubnavProps) {
+export function AgentsSubnav({ active, vault, requestsBadge }: AgentsSubnavProps) {
+  const { summary: liveSummary } = usePendingRequests();
+  const badge = requestsBadge ?? liveSummary;
+
   const items: ReadonlyArray<{
     id: AgentsSectionId;
     label: string;
@@ -34,6 +41,8 @@ export function AgentsSubnav({ active, vault }: AgentsSubnavProps) {
     <nav className="ff-agents-subnav" aria-label="Agent sections">
       {items.map((item) => {
         const isCurrent = item.id === active;
+        const showCount = item.id === "inbox" && badge.kind === "count";
+        const showGated = item.id === "inbox" && badge.kind === "sign-in-required";
         return (
           <Link
             key={item.id}
@@ -43,6 +52,22 @@ export function AgentsSubnav({ active, vault }: AgentsSubnavProps) {
           >
             <Icon name={item.icon} />
             <span>{item.label}</span>
+            {showCount && (
+              <span
+                className="ff-subnav-requests-pill ff-subnav-requests-pill--count"
+                data-subnav-requests="count"
+              >
+                {badge.label}
+              </span>
+            )}
+            {showGated && (
+              <span
+                className="ff-subnav-requests-pill ff-subnav-requests-pill--gated"
+                data-subnav-requests="gated"
+              >
+                Sign in
+              </span>
+            )}
           </Link>
         );
       })}

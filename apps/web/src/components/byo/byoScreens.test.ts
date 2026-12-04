@@ -507,6 +507,7 @@ describe("U5 copy rules, CSS token purity, and lib/byo delegation guardrails", (
     "components/byo/ByoBadge.tsx",
     "components/byo/ByoCard.tsx",
     "components/byo/ByoPanel.tsx",
+    "components/byo/IndexedProposalsList.tsx",
     "components/byo/TightenLimitsForm.tsx",
     "screens/PairAgentScreen.tsx",
     "screens/InboxScreen.tsx",
