@@ -1288,6 +1288,11 @@
         "template": "Held. The settings do not match this vault, chain or asset.",
         "fields": []
       },
+      "slippage-unavailable": {
+        "group": "reason",
+        "template": "Held. This runner cannot enforce the signed quote slippage limit.",
+        "fields": []
+      },
       "spacing": {
         "group": "reason",
         "template": "Held back a {asset} {side}. The last {side} was less than an hour ago. The next can happen after {next}.",

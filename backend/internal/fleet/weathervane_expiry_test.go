@@ -27,10 +27,13 @@ func (b *minedNonceBackend) NonceAt(context.Context, common.Address, *big.Int) (
 }
 
 func TestFleetWeathervaneExpiryPendingSell(t *testing.T) {
-	for _, outcome := range []string{"landed", "replaced", "cutoff"} {
+	for _, outcome := range []string{"landed", "replaced", "cutoff", "last eligible tick", "long deadline"} {
 		t.Run(outcome, func(t *testing.T) {
 			w := newWorld(t)
 			w.chain.Execution.ReceiptTimeoutSeconds = 1
+			if outcome == "long deadline" {
+				w.chain.Execution.DeadlineSeconds = 360
+			}
 			v := vaultAddr(1)
 			doc := `{"schemaVersion":"3","farmhand":"weathervane","rulebook":"regime-switch-2.0.0","chainId":296,` +
 				`"stable":"` + lower(tUSDC) + `","asset":"` + lower(tWBTC) + `","maDays":50,"hysteresisPct":3,` +
@@ -83,6 +86,27 @@ func TestFleetWeathervaneExpiryPendingSell(t *testing.T) {
 				advance(expiry.Add(-time.Second))
 				if e := tick(); e.Reason != string(weathervane.CodeExpiryCutoff) || len(w.c.Sent) != 0 {
 					t.Fatalf("last-second tick: %+v, %d sends", e, len(w.c.Sent))
+				}
+				return
+			}
+			if outcome == "last eligible tick" || outcome == "long deadline" {
+				advance(expiry.Add(-3*time.Minute - time.Second))
+				e := tick()
+				if outcome == "long deadline" {
+					if e.Reason != "grant-not-expired" || len(w.c.Sent) != 0 {
+						t.Fatalf("the policy allowed a deadline past the permit: %+v, %d sends", e, len(w.c.Sent))
+					}
+					return
+				}
+				if e.Status != StatusTraded || len(w.c.Sent) != 1 {
+					t.Fatalf("last eligible tick: %+v, %d sends", e, len(w.c.Sent))
+				}
+				args, err := vault.ABI.Methods["execute"].Inputs.Unpack(w.c.Sent[0].Data()[4:])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if deadline := args[4].(*big.Int).Int64(); deadline != expiry.Unix()-1 {
+					t.Fatalf("near-cutoff signed deadline %d, want %d", deadline, expiry.Unix()-1)
 				}
 				return
 			}

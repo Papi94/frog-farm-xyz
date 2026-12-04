@@ -50,8 +50,9 @@ type Settings struct {
 	ModelThresholdBps int64  `json:"modelThresholdBps"`
 	NewsGate          string `json:"newsGate"`
 	ExitBeforeExpiry  bool   `json:"exitBeforeExpiry,omitempty"`
-	// MaxSlippageBps is zero when the owner did not supply a quote slippage limit.
-	MaxSlippageBps int64 `json:"maxSlippageBps,omitempty"`
+	// MaxSlippageBps is the signed quote slippage limit, defaulting to 50 when omitted.
+	MaxSlippageBps   int64 `json:"maxSlippageBps"`
+	explicitSlippage bool
 }
 
 // Defaults returns the default settings for a chain, stable, and asset: MA 50, 3% buffer, 60% share, 10 point band,
@@ -60,7 +61,7 @@ func Defaults(chainID uint64, stable, asset string) Settings {
 	return Settings{
 		schema: SettingsSchemaV2, ChainID: chainID, Stable: stable, Asset: asset, MADays: 50, HysteresisBps: 300, RiskOnShareBps: 6000,
 		RebalanceBandBps: 1000, LossParkBps: 1200, OnPark: OnParkHold, DecisionModel: ModelOff,
-		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn,
+		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn, MaxSlippageBps: 50,
 	}
 }
 
@@ -110,7 +111,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		w.ResumeNonce == nil || w.DecisionModel == nil || w.NewsGate == nil:
 		return Settings{}, errors.New("missing required setting")
 	}
-	s := Settings{schema: SettingsSchemaV2, ModelThresholdBps: DefaultModelThresholdPct * 100}
+	s := Settings{schema: SettingsSchemaV2, ModelThresholdBps: DefaultModelThresholdPct * 100, MaxSlippageBps: 50}
 	if *w.SchemaVersion == "3" {
 		s.schema = SettingsSchema
 		switch string(w.ExitBeforeExpiry) {
@@ -134,7 +135,9 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		{"lossParkPct", w.LossParkPct, 8, 20, func(v int64) { s.LossParkBps = v * 100 }},
 		{"resumeNonce", w.ResumeNonce, 0, 4294967295, func(v int64) { s.ResumeNonce = v }},
 		{"fillCostAlertBps", w.FillCostAlertBps, 10, 140, func(v int64) { s.FillCostAlertBps = v }},
-		{"maxSlippageBps", w.MaxSlippageBps, 1, 500, func(v int64) { s.MaxSlippageBps = v }},
+		{"maxSlippageBps", w.MaxSlippageBps, 1, 500, func(v int64) {
+			s.MaxSlippageBps, s.explicitSlippage = v, true
+		}},
 		{"modelThresholdPct", w.ModelThreshold, MinModelThresholdPct, MaxModelThresholdPct, func(v int64) { s.ModelThresholdBps = v * 100 }},
 	}
 	for _, f := range ints {

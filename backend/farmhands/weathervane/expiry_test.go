@@ -89,3 +89,23 @@ func TestFinalDayExitSafeguards(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalDayExitClosedSellPreventsReentryBeforeWindow(t *testing.T) {
+	set := settings(map[string]string{"schemaVersion": `"3"`, "exitBeforeExpiry": "true"})
+	for _, reason := range []string{"revoked", "adapter disabled", "missing"} {
+		t.Run(reason, func(t *testing.T) {
+			b := mkt(now, stayOn).AssetBalance(big.NewInt(20_000)).Edit(func(s *sdk.Snapshot) {
+				s.Asset.Sell.Expiry = now.Add(2 * day)
+				switch reason {
+				case "revoked":
+					s.Asset.Sell.Revoked = true
+				case "adapter disabled":
+					s.Asset.Sell.AdapterEnabled = false
+				case "missing":
+					s.Asset.Sell = nil
+				}
+			})
+			wantHold(t, eval(t, set, b), CodeExpiryNoSell, "")
+		})
+	}
+}

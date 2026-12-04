@@ -277,6 +277,10 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	// the unit's state directory, so a restart rescans the chain, if ever, only from the last agreed block.
 	var basis farmhand.BasisChecker
 	expiryExit := ver.Settings.WeathervaneV3 != nil && ver.Settings.WeathervaneV3.ExitBeforeExpiry
+	if expiryExit && f.nonces == nil {
+		cfg.Logger.Warn("fleet: expiry exit cannot reconcile replacements without a mined nonce reader",
+			"vault", k.vault.Hex(), "asset", assetTok.Symbol)
+	}
 	if (spec.VerifyBasis && eng.Sells() && cfg.Fills != nil) || expiryExit {
 		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
 			Logs: cfg.Logs, Receipts: f.backend, Nonces: f.nonces, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange,

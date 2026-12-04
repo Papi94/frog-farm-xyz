@@ -139,11 +139,13 @@ func TestExplicitSlippageRequiresQuoteBoundRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings, err := DecodeSettings(b)
-	if err != nil || settings.MaxSlippageBps != 45 {
-		t.Fatalf("v3 slippage: %+v %v", settings, err)
+	decoded, err := DecodeSettings(b)
+	if err != nil || decoded.MaxSlippageBps != 45 {
+		t.Fatalf("v3 slippage: %+v %v", decoded, err)
 	}
-	if _, err := sdk.NewEngine(Spec(), b, sdk.Options{}); err == nil {
-		t.Fatal("the oracle-only runner accepted an explicit slippage limit")
+	if _, err := sdk.NewEngine(Spec(), b, sdk.Options{}); err != nil {
+		t.Fatalf("the legacy runner must load schema-valid settings: %v", err)
 	}
+	set := settings(map[string]string{"schemaVersion": `"3"`, "maxSlippageBps": "45"})
+	wantHold(t, eval(t, set, mkt(now, stayOn)), CodeSlippageUnavailable, "")
 }

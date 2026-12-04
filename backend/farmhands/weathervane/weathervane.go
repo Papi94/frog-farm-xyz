@@ -102,13 +102,14 @@ const (
 	// Context.
 	CodeTrend sdk.Code = "trend"
 	// Holds: on target.
-	CodeOnTarget         sdk.Code = "on-target"
-	CodeInCash           sdk.Code = "in-cash"
-	CodeExpiryCash       sdk.Code = "expiry-cash"
-	CodeExpiryCashNoDate sdk.Code = "expiry-cash-no-date"
-	CodeExpiryCutoff     sdk.Code = "expiry-exit-cutoff"
-	CodeExpiryPending    sdk.Code = "expiry-exit-pending"
-	CodeExpiryNoSell     sdk.Code = "expiry-no-sell-permit"
+	CodeOnTarget            sdk.Code = "on-target"
+	CodeInCash              sdk.Code = "in-cash"
+	CodeExpiryCash          sdk.Code = "expiry-cash"
+	CodeExpiryCashNoDate    sdk.Code = "expiry-cash-no-date"
+	CodeExpiryCutoff        sdk.Code = "expiry-exit-cutoff"
+	CodeExpiryPending       sdk.Code = "expiry-exit-pending"
+	CodeExpiryNoSell        sdk.Code = "expiry-no-sell-permit"
+	CodeSlippageUnavailable sdk.Code = "slippage-unavailable"
 	// Holds: guide rules.
 	CodeStormy     sdk.Code = "stormy"
 	CodeSpike      sdk.Code = "spike"
@@ -161,13 +162,14 @@ var journal = map[sdk.Code]string{
 	CodeExpiryExit: "Moving {asset} to {stable} before the sell permit expires at {at}.",
 	CodeTrend:      "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
 
-	CodeOnTarget:         "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
-	CodeInCash:           "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
-	CodeExpiryCash:       "Holding {stable}. The sell permit expiry is {at}.",
-	CodeExpiryCashNoDate: "Holding {stable}. There is no {asset} left to sell.",
-	CodeExpiryCutoff:     "Held. The sell permit is too close to expiry at {at}.",
-	CodeExpiryPending:    "Waiting for an earlier {asset} trade to settle before selling again.",
-	CodeExpiryNoSell:     "Held. The final-day exit needs an active {asset} sell permit.",
+	CodeOnTarget:            "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
+	CodeInCash:              "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+	CodeExpiryCash:          "Holding {stable}. The sell permit expiry is {at}.",
+	CodeExpiryCashNoDate:    "Holding {stable}. There is no {asset} left to sell.",
+	CodeExpiryCutoff:        "Held. The sell permit is too close to expiry at {at}.",
+	CodeExpiryPending:       "Waiting for an earlier {asset} trade to settle before selling again.",
+	CodeExpiryNoSell:        "Held. The final-day exit needs an active {asset} sell permit.",
+	CodeSlippageUnavailable: "Held. This runner cannot enforce the signed quote slippage limit.",
 
 	CodeStormy:     "Held back a {asset} buy. Short-term volatility of {rv} is more than double its 30-day norm of {median}.",
 	CodeSpike:      "Held back a {asset} buy. The price jumped {jump} in the last 24 hours.",
@@ -254,9 +256,6 @@ func Spec() sdk.Spec {
 			if !ok {
 				return sdk.Parts{}, errors.New("settings are not Weathervane trend settings")
 			}
-			if s.MaxSlippageBps != 0 {
-				return sdk.Parts{}, errors.New("maxSlippageBps needs a runner with quote-based minimum output")
-			}
 			parts := sdk.Parts{Strategy: New(s)}
 			if s.NewsGate == GateOn {
 				// The News Gate holds buys only; its signals are optional, so it can never hold a sell.
@@ -312,6 +311,12 @@ func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	a := snap.Asset
 	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) {
 		return hold(sdk.R(CodeMismatch))
+	}
+	// PR #75 supplies internal/minout and feeds the signed limit into the policy for buys and sells.
+	// Keep explicit limits fail-closed until that policy is wired in. The legacy oracle floor alone
+	// cannot enforce a bound relative to a venue quote.
+	if s.explicitSlippage {
+		return hold(sdk.R(CodeSlippageUnavailable))
 	}
 	if !snap.Book.Readable {
 		return hold(sdk.R(CodeBookUnread))
@@ -521,7 +526,7 @@ func (w *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
 	s := w.s
 	a := snap.Asset
 	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) ||
-		!snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+		s.explicitSlippage || !snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
 		return nil
 	}
 	st, dailyCloses := w.measure(snap, a.Token.Oracle.PriceE8)

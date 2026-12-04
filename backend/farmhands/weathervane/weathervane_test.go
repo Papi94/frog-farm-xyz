@@ -42,7 +42,7 @@ func settings(extra map[string]string) string {
 	first := true
 	for _, k := range []string{"schemaVersion", "farmhand", "rulebook", "chainId", "stable", "asset", "maDays", "hysteresisPct",
 		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel",
-		"modelThresholdPct", "newsGate", "exitBeforeExpiry"} {
+		"modelThresholdPct", "newsGate", "exitBeforeExpiry", "maxSlippageBps"} {
 		v, ok := fields[k]
 		if !ok {
 			continue
