@@ -12,8 +12,9 @@ import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type Setting
 
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
 export type HirePreparationCheck = HireCheck | {
-  code: "farmhand-unavailable" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable";
+  code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable";
   severity: HireCheck["severity"];
+  path?: string;
   text: string;
 };
 export type HireReview = {
@@ -42,8 +43,8 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
 
   const registry = getHireRegistry(config);
   const parsed = readFarmhandSettings(request.settings, { chainId: config.id, stableDecimals: registry.settlement?.decimals });
-  if (!parsed.ok) return stop(parsed.issues.map(({ path, message }) => ({
-    code: "settings-invalid", severity: "blocking", text: `${path === "$" ? "Settings" : path.slice(1)}. ${message}`,
+  if (!parsed.ok) return stop(parsed.issues.map(({ code, path, message }) => ({
+    code: code === "schema-invalid" ? code : "settings-invalid", severity: "blocking", path, text: `${path === "$" ? "Settings" : path.slice(1)}. ${message}`,
   })));
 
   const entry = registry.roster.find(({ id }) => id === parsed.settings.farmhand);

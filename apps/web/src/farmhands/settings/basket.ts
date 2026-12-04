@@ -13,7 +13,7 @@ const USD_DECIMALS = 6;
 
 export type BasketAssetIntent = {
   token: string;
-  /** Allocation weight for the comfort-level budget. A zero target can still have a sell permit. */
+  /** Positive allocation weight for the comfort-level budget. */
   weight?: number;
   sides: readonly BuiltGrant["side"][];
   /** A settings-defined ceiling the comfort choice and Adjust cannot exceed. */
@@ -107,36 +107,28 @@ export function buildBasketFromIntent(
     if (seen.has(key)) throw new Error(`${asset.symbol} already appears in the basket.`);
     seen.add(key);
     const override = options.overrides?.[key] ?? options.overrides?.[asset.address] ?? options.overrides?.[asset.symbol];
-    const weight = intent.weight === undefined ? 1_000_000n : Number.isFinite(intent.weight) && intent.weight >= 0 ? BigInt(Math.round(intent.weight * 1_000_000)) : undefined;
-    if (weight === undefined) throw new Error(`The ${asset.symbol} target cannot be used to allocate a budget.`);
-    return { asset, intent, override, weight };
+    const scaledWeight = Math.round((intent.weight ?? 1) * 1_000_000);
+    if (!Number.isSafeInteger(scaledWeight) || scaledWeight <= 0) {
+      throw new Error(`Set a positive allocation weight within the supported precision for ${asset.symbol}.`);
+    }
+    return { asset, intent, override, weight: BigInt(scaledWeight) };
   });
   if (!assets.length || assets.length > MAX_HIRE_ASSETS) throw new Error("Choose between one and fifteen basket assets.");
   const tokenSettings = [tokenSetting(stable, options.stableSpreadBps ?? DEFAULT_SPREAD_BPS, advanced)];
   const grants: BuiltGrant[] = [];
   const totalWeight = assets.reduce((sum, { weight }) => sum + weight, 0n);
   const presetBudget = usd(preset.buy[1]);
-  const allocations = assets.map(({ weight, intent, override, ...entry }) => {
-    const defaultBudget = totalWeight === 0n
-      ? presetBudget / BigInt(assets.length)
-      : presetBudget * weight / totalWeight;
-    // A zero target cannot authorize buys. A sell still needs a positive budget.
-    const sides = intent.sides.filter((side) => side === "buy"
-      ? weight > 0n
-      : defaultBudget > 0n || override?.sell?.budgetUsd !== undefined);
-    return { ...entry, intent, override, defaultBudget, sides };
-  });
-  const count = allocations.reduce((sum, { sides }) => sum + sides.length, 0);
+  const count = assets.reduce((sum, { intent }) => sum + intent.sides.length, 0);
   const expiry = nowSeconds + BigInt(preset.expiryDays) * 86_400n;
   const perGrantExecutions = Math.max(1, Math.floor(Number(preset.runs) / Math.max(1, count)));
   let maxUsd = 0n;
 
-  for (const { asset, intent, override, defaultBudget, sides } of allocations) {
+  for (const { asset, intent, override, weight } of assets) {
     tokenSettings.push(tokenSetting(asset, override?.maxSpreadBps ?? DEFAULT_SPREAD_BPS, advanced));
-    if (sides.length === 0) continue;
+    const defaultBudget = presetBudget * weight / totalWeight;
     const encoding = adapter.routeEncoding;
     const v3Fee = encoding === "uniswap-v3-path" ? chooseV3Fee(registry, stable, asset, override?.v3Fee) : undefined;
-    for (const side of sides) {
+    for (const side of intent.sides) {
       const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
       const adjust = override?.[side];
       const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);

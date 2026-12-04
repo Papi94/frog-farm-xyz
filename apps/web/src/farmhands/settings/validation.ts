@@ -225,7 +225,7 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
     return [{ token: settings.asset, weight: settings.riskOnSharePct, sides: ["buy", "sell"] }];
   }
   return settings.basket.map(({ asset, targetPct }) => ({
-    token: asset, weight: targetPct, sides: targetPct === 0 ? ["sell"] : ["buy", "sell"],
+    token: asset, weight: targetPct, sides: ["buy", "sell"],
     requiredBuyStable: settings.farmhand === "balancer" ? settings.stepUsd : undefined,
   }));
 }
