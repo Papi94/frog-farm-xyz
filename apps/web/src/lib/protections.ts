@@ -39,9 +39,29 @@ import {
   type TokenSettingInput,
 } from "./vaultCalls";
 
-/** Plain-language line shown whenever a token's Chainlink price check is toggled off. */
-export const CHAINLINK_OFF_LINE =
+/** Plain-language line shown when a token's Chainlink price check is off on a vault with an active guarded adapter. */
+export const CHAINLINK_OFF_GUARDED_LINE =
   "Trades use your slippage limit and the pool safety checks instead of Chainlink.";
+
+/** Plain-language line shown when Chainlink is off on a testnet vault without a guarded adapter. */
+export const CHAINLINK_OFF_PLAIN_TESTNET_LINE =
+  "No pool safety checks on this adapter. The only price protection is your agent's minimum output from a fresh quote less your slippage limit.";
+
+/** Plain-language line shown when Chainlink is off on a mainnet vault without a guarded adapter. */
+export const CHAINLINK_OFF_PLAIN_MAINNET_LINE =
+  "No pool safety checks on this adapter. The only price protection is your agent's minimum output, which mainnet plans block until a guarded adapter is enabled.";
+
+/** Backwards-compatible alias for the guarded-adapter Chainlink-off copy. */
+export const CHAINLINK_OFF_LINE = CHAINLINK_OFF_GUARDED_LINE;
+
+/**
+ * Returns the honest Chainlink-off explanation based on whether a guarded adapter is active on the vault
+ * and whether the chain is a testnet. Never claims pool safety checks when the vault uses a plain adapter.
+ */
+export function chainlinkOffLine(options: { guardActive: boolean; testnet: boolean }): string {
+  if (options.guardActive) return CHAINLINK_OFF_GUARDED_LINE;
+  return options.testnet ? CHAINLINK_OFF_PLAIN_TESTNET_LINE : CHAINLINK_OFF_PLAIN_MAINNET_LINE;
+}
 
 /** Honest plain line shown whenever a vault does not have a guarded Uniswap adapter enabled. */
 export const POOL_SAFETY_UNAVAILABLE_LINE =
@@ -283,7 +303,6 @@ export function createProtectionsDraft(
   state: VaultState,
   guardProbe: GuardProbeState,
 ): ProtectionsDraft {
-  const hasAnyAllowed = state.tokens.some((t) => t.config.allowed);
   const tokens: TokenProtectionDraft[] = state.tokens.map((vaultToken) => {
     const meta = findToken(config, vaultToken.address);
     const cfg = vaultToken.config;
@@ -300,7 +319,8 @@ export function createProtectionsDraft(
       symbol: vaultToken.symbol || meta?.symbol || vaultToken.address,
       name: meta?.name ?? vaultToken.symbol,
       onChainAllowed: cfg.allowed,
-      allowed: hasAnyAllowed ? cfg.allowed : Boolean(configuredFeed),
+      // Never flip disallowed tokens to allowed from Protections; only edit protection fields of allowed tokens.
+      allowed: cfg.allowed,
       chainlinkEnabled: cfg.allowed ? !cfg.oracleCheckDisabled : true,
       feed: activeFeed,
       feedDescription: feedMeta?.description,
@@ -329,7 +349,7 @@ export function guardConfigToDraft(cfg: GuardConfig): GuardProtectionDraft {
   };
 }
 
-/** Applies one of the three named presets (Strict, Standard, Relaxed). Presets never turn safety checks off. */
+/** Applies one of the three named presets (Strict, Standard, Relaxed). Presets never turn safety checks off or allow disallowed tokens. */
 export function applyProtectionPreset(
   draft: ProtectionsDraft,
   presetId: ProtectionPresetId,
@@ -337,7 +357,7 @@ export function applyProtectionPreset(
   const preset = getProtectionPreset(presetId);
   return {
     tokens: draft.tokens.map((row) => {
-      if (!row.allowed) return row;
+      if (!row.onChainAllowed || !row.allowed) return row;
       const ageSec = presetMaxStalenessSeconds(row.feedHeartbeatSeconds, preset);
       return {
         ...row,
@@ -356,7 +376,8 @@ export function detectProtectionChoice(
   draft: ProtectionsDraft,
   guardActive: boolean,
 ): ProtectionChoiceId {
-  const activeTokens = draft.tokens.filter((row) => row.allowed);
+  const activeTokens = draft.tokens.filter((row) => row.onChainAllowed && row.allowed);
+  if (activeTokens.length === 0 && !guardActive) return "standard";
   for (const preset of PROTECTION_PRESETS) {
     const tokensMatch = activeTokens.every((row) => {
       if (!row.chainlinkEnabled) return false;
@@ -373,6 +394,30 @@ export function detectProtectionChoice(
     if (sameGuardConfig(guard.config, preset.guard)) return preset.id;
   }
   return "custom";
+}
+
+/**
+ * Returns symbols of allowed Chainlink-checked tokens whose spread or max feed age exceeds
+ * the default Farmhand limits (100 bps spread or heartbeat + 1h max age).
+ */
+export function tokensExceedingHostedFarmhandLimits(
+  config: ChainConfig,
+  draft: ProtectionsDraft,
+): string[] {
+  const symbols: string[] = [];
+  for (const row of draft.tokens) {
+    if (!row.onChainAllowed || !row.allowed || !row.chainlinkEnabled) continue;
+    const spreadBps = parsePercentToBps(row.maxSpreadPct);
+    const ageMin = parseWholeMinutes(row.maxAgeMinutes);
+    const feedMeta = findFeed(config, row.feed.trim()) ?? findToken(config, row.address)?.feed;
+    const defaultAgeSec = defaultMaxFeedAge(feedMeta);
+    const exceedsSpread = spreadBps !== undefined && spreadBps > DEFAULT_SPREAD_BPS;
+    const exceedsAge = ageMin !== undefined && ageMin * 60 > defaultAgeSec;
+    if (exceedsSpread || exceedsAge) {
+      symbols.push(row.symbol);
+    }
+  }
+  return symbols;
 }
 
 export function sameGuardConfig(a: GuardConfig, b: GuardConfig): boolean {
@@ -499,7 +544,9 @@ export function buildProtectionsPlan(input: {
 
   for (const row of draft.tokens) {
     const existing = state.tokens.find((t) => sameAddr(t.address, row.address))?.config;
-    if (!row.allowed && (!existing || !existing.allowed)) continue;
+    // Protections never changes a token's whitelist status (`allowed`); it only edits
+    // protection fields on tokens that are already allowed on-chain.
+    if (!existing || !existing.allowed) continue;
 
     const feedTrimmed = row.feed.trim();
     let feed: Address = zeroAddress;
@@ -514,7 +561,7 @@ export function buildProtectionsPlan(input: {
           message: `${row.symbol}: enter a valid Chainlink feed address.`,
         });
       }
-    } else if (row.allowed && row.chainlinkEnabled) {
+    } else if (row.chainlinkEnabled) {
       issues.push({
         scope: "token",
         tokenAddress: row.address,
@@ -555,7 +602,8 @@ export function buildProtectionsPlan(input: {
     const nextSetting: TokenSettingInput = {
       token: getAddress(row.address),
       config: {
-        allowed: row.allowed,
+        // Strictly preserve the on-chain allowed state (always true here).
+        allowed: existing.allowed,
         oracleCheckDisabled: !row.chainlinkEnabled,
         feed,
         maxSpreadBps: spreadBps,
@@ -569,7 +617,7 @@ export function buildProtectionsPlan(input: {
       }
       continue;
     }
-    if (!existing || !sameTokenConfig(existing, nextSetting.config)) {
+    if (!sameTokenConfig(existing, nextSetting.config)) {
       changedTokens.push(nextSetting);
     }
   }
@@ -608,12 +656,16 @@ export function buildProtectionsPlan(input: {
     findToken(config, addr)?.symbol ??
     addr;
 
+  const offLine = chainlinkOffLine({
+    guardActive: guardProbe.status === "active",
+    testnet: config.testnet,
+  });
   const decodedRows: [string, string][] = [];
   for (const setting of changedTokens) {
     const sym = symbolFor(setting.token);
     const c = setting.config;
     if (c.oracleCheckDisabled) {
-      decodedRows.push([`${sym} price check`, `Off · ${CHAINLINK_OFF_LINE}`]);
+      decodedRows.push([`${sym} price check`, `Off · ${offLine}`]);
     } else {
       const feedDesc = findFeed(config, c.feed)?.description ?? c.feed;
       decodedRows.push([

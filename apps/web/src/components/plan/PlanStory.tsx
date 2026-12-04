@@ -18,7 +18,7 @@ import {
   renderPlanParkedLine,
 } from "./catalogAdapter";
 import { Heartbeat } from "./Heartbeat";
-import { TakeProfitBar } from "./TakeProfitBar";
+import { TakeProfitBar, type TakeProfitValuationState } from "./TakeProfitBar";
 import type {
   PlanStoryAction,
   ProofResult,
@@ -40,6 +40,8 @@ export interface PlanStoryProps {
   nowSeconds?: string | number | bigint;
   /** Optional chain config for ProofPill explorer links. */
   config?: ChainConfig;
+  /** Optional per-asset take-profit valuation states keyed by lowercase token address (e.g. not-priced when a token has no feed). */
+  takeProfitValuations?: ReadonlyMap<string, TakeProfitValuationState>;
   /** Optional money actions rendered as tiles beneath the plan summary. */
   actions?: readonly PlanStoryAction[];
   className?: string;
@@ -274,6 +276,7 @@ export function PlanStory({
   chainNote = null,
   nowSeconds,
   config,
+  takeProfitValuations,
   actions = [],
   className = "",
 }: PlanStoryProps) {
@@ -399,6 +402,7 @@ export function PlanStory({
           key={asset.asset.address}
           asset={asset}
           exitRule={plan.settings?.exit}
+          valuation={takeProfitValuations?.get(asset.asset.address.toLowerCase())}
           reportCheckedAt={latestReport?.checkedAt ?? null}
         />
       ))}
