@@ -45,7 +45,7 @@ export async function checkRouteAvailability(
   return { side: grant.side, tokenIn, tokenOut, cap, small };
 }
 
-async function quotePath(client: Pick<PublicClient, "call">, quoter: Address, route: Hex, input: bigint, blockNumber: bigint) {
+export async function quoteV3Path(client: Pick<PublicClient, "call">, quoter: Address, route: Hex, input: bigint, blockNumber: bigint) {
   const data = encodeFunctionData({ abi: quoterV2Abi, functionName: "quoteExactInput", args: [route, input] });
   const result = await client.call({ to: quoter, data, blockNumber });
   if (!result.data) throw new Error("Empty QuoterV2 response.");
@@ -85,7 +85,7 @@ export async function checkSetupRouteAvailability({ config, owner, vault, firstG
       return await Promise.all(routes.map(({ grant, id }) => {
         const decimals = config.tokens.find(({ address }) => address.toLowerCase() === grant.params.tokenIn.toLowerCase())?.decimals;
         const sample = decimals !== undefined && decimals >= 3 ? 10n ** BigInt(decimals - 3) : undefined;
-        return checkRouteAvailability(grant, (input) => quotePath(client, uniswap.quoterV2, grant.route, input, blockNumber), async (input) => {
+        return checkRouteAvailability(grant, (input) => quoteV3Path(client, uniswap.quoterV2, grant.route, input, blockNumber), async (input) => {
           const sim = buildFloorSimulation(setupCalls, [{ ...grant.params, maxAmountPerTrade: input }], id);
           const result = await client.call({ account: owner, to: vault, data: sim.data, blockNumber });
           if (!result.data) throw new Error("Empty floor simulation.");
