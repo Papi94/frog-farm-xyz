@@ -25,7 +25,12 @@ const (
 	DefaultProposalOpenPerVault  = 20
 	DefaultProposalDailyPerAgent = 30
 	DefaultProposalGrantGrace    = 7 * 24 * time.Hour
+	DefaultProposalPerMinute     = 60
+	DefaultProposalBurst         = 20
 )
+
+// CodeNonceTooHigh refuses a nonce more than store.MaxNonceLead seconds above the indexer clock.
+const CodeNonceTooHigh = "nonce-too-high"
 
 func (cfg *BYOConfig) proposalDefaults() {
 	if cfg.Proposals.OpenPerAgent == 0 {
@@ -40,18 +45,26 @@ func (cfg *BYOConfig) proposalDefaults() {
 	if cfg.ProposalGrantGrace == 0 {
 		cfg.ProposalGrantGrace = DefaultProposalGrantGrace
 	}
+	if cfg.ProposalPerMinute == 0 {
+		cfg.ProposalPerMinute = DefaultProposalPerMinute
+	}
+	if cfg.ProposalBurst == 0 {
+		cfg.ProposalBurst = DefaultProposalBurst
+	}
 }
 
 // proposal serves POST /v1/byo/proposals with the BYO check order, refusing a stranger before its first lookup in
-// anything but the follower store, and never calling the chain:
+// anything but the follower store, and never calling the chain. Before it runs, the body size, the content type, the
+// proposal bucket, and the global bucket are checked (serveLimited). Then:
 //
 //  1. strict decoding (byo.DecodeProposalRequest) and the chain ID;
 //  2. byo verification: formats, kind, zero playbookHash, nonce >= 1, issuedAt < expiresAt <= issuedAt + 72 h,
 //     payloadHash, the kind's payload schema and rules, the proposer's signature, and for a reporter proposer the
 //     embedded operator-signed ReporterAuthorization naming it;
 //  3. a house operator as operator or proposer is refused (operator-mismatch); then the clock (clock-skew, expired);
-//  4. the follower store: the vault is indexed; the operator is not its owner or the vault and holds an indexed
-//     grant on it that is not revoked and expired at most ProposalGrantGrace ago; a reporter proposer is the stored
+//  4. the follower store: the vault is indexed; the operator is not its owner or the vault, and holds an indexed
+//     grant on it that is unrevoked and unexpired, or else its newest grant is unrevoked and expired at most
+//     ProposalGrantGrace ago; a reporter proposer is the stored
 //     current reporter of the live grant its authorization names; every grant the proposal revokes or replaces is
 //     the operator's and not revoked;
 //  5. the per-signer bucket, keyed by the proposer;
@@ -92,6 +105,8 @@ func (b *BYO) proposal(_ context.Context, body []byte) outcome {
 		return rejected(CodeStaleNonce)
 	case errors.Is(err, store.ErrProposalQuota):
 		return rejected(CodeQuotaExceeded)
+	case errors.Is(err, store.ErrNonceTooHigh):
+		return rejected(CodeNonceTooHigh)
 	case err != nil:
 		b.logger.Error("store commit failed for a proposal")
 		return retry(CodeUnavailable, unavailableRetry)
@@ -111,14 +126,20 @@ func (b *BYO) proposerStanding(vp byo.VerifiedProposal, now uint64) (outcome, bo
 	}
 	grants, _ := b.core.st.OperatorGrants(p.Vault, p.Operator)
 	grace := uint64(b.proposalGrace / time.Second)
-	reachable := func(g store.GrantView) bool { return !g.Revoked && (g.Expiry > now || now-g.Expiry < grace) }
-	live := false
+	// A grant gives standing while it is unrevoked and unexpired, or unrevoked and expired at most grace ago.
+	reachable := func(g store.GrantView) bool { return !g.Revoked && (g.Expiry > now || now-g.Expiry <= grace) }
+	standing := false
 	byID := map[string]store.GrantView{}
 	for _, g := range grants {
 		byID[g.GrantID] = g
-		live = live || reachable(g)
+		standing = standing || (!g.Revoked && g.Expiry > now)
 	}
-	if !live {
+	// With no live grant, only the operator's newest grant can give grace: once the owner revokes it, an older grant
+	// that merely expired gives no standing.
+	if !standing && len(grants) > 0 {
+		standing = reachable(grants[len(grants)-1])
+	}
+	if !standing {
 		return rejected(CodeOperatorMismatch), false
 	}
 	if p.Proposer != p.Operator {

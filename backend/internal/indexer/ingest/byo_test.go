@@ -92,7 +92,7 @@ type byoEnv struct {
 func defaultBYOConfig() ingest.BYOConfig {
 	return ingest.BYOConfig{
 		ChainID: indexertest.VectorChainID, SignerPerMinute: 600, SignerBurst: 100, MaxSigners: 100_000,
-		GlobalPerMinute: 6000, GlobalBurst: 1000,
+		GlobalPerMinute: 6000, GlobalBurst: 1000, ProposalPerMinute: 6000, ProposalBurst: 1000,
 	}
 }
 

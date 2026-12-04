@@ -37,8 +37,13 @@ type BYOIngest struct {
 	ProposalOpenPerAgent  int `json:"proposalOpenPerAgent"`
 	ProposalOpenPerVault  int `json:"proposalOpenPerVault"`
 	ProposalDailyPerAgent int `json:"proposalDailyPerAgent"`
-	// ProposalGrantGraceDays is how many days after its grant expired an operator can still propose. Default 7.
+	// ProposalGrantGraceDays is how many days after its newest grant expired an operator can still propose. Default 7.
 	ProposalGrantGraceDays int `json:"proposalGrantGraceDays"`
+	// ProposalPerMinute and ProposalBurst limit all proposal requests together, before the global bucket. They must
+	// stay below globalPerMinute and globalBurst, so proposals cannot take the whole global limit from reports.
+	// Defaults 60 and 20.
+	ProposalPerMinute int `json:"proposalPerMinute"`
+	ProposalBurst     int `json:"proposalBurst"`
 }
 
 // BYO ingest limits. The defaults suit an agent that checks in every few minutes.
@@ -74,6 +79,12 @@ func (b *BYOIngest) applyDefaults() {
 	}
 	if b.ProposalDailyPerAgent == 0 {
 		b.ProposalDailyPerAgent = ingest.DefaultProposalDailyPerAgent
+	}
+	if b.ProposalPerMinute == 0 {
+		b.ProposalPerMinute = ingest.DefaultProposalPerMinute
+	}
+	if b.ProposalBurst == 0 {
+		b.ProposalBurst = ingest.DefaultProposalBurst
 	}
 	if b.ProposalGrantGraceDays == 0 {
 		b.ProposalGrantGraceDays = int(ingest.DefaultProposalGrantGrace / (24 * time.Hour))
@@ -111,6 +122,10 @@ func (f File) validateBYO() error {
 		b.ProposalDailyPerAgent < 1 || b.ProposalDailyPerAgent > 10_000 ||
 		b.ProposalGrantGraceDays < 1 || b.ProposalGrantGraceDays > 30 {
 		return errors.New("byoIngest proposal quotas are out of range")
+	}
+	if b.ProposalPerMinute < 1 || b.ProposalPerMinute >= b.GlobalPerMinute || b.ProposalBurst < 1 ||
+		b.ProposalBurst >= b.GlobalBurst {
+		return errors.New("byoIngest proposalPerMinute and proposalBurst must be positive and below the global limits")
 	}
 	if len(b.HouseOperators) == 0 || len(b.HouseOperators) > maxBYOHouseOperators {
 		return errors.New("byoIngest.houseOperators must list 1 to 64 addresses")
@@ -166,5 +181,7 @@ func (f File) BYOConfig() (ingest.BYOConfig, bool) {
 			DailyPerAgent: b.ProposalDailyPerAgent,
 		},
 		ProposalGrantGrace: time.Duration(b.ProposalGrantGraceDays) * 24 * time.Hour,
+		ProposalPerMinute:  b.ProposalPerMinute,
+		ProposalBurst:      b.ProposalBurst,
 	}, true
 }

@@ -155,7 +155,8 @@ The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house inge
 | `proposalOpenPerAgent` | 5 | Pending proposals per vault and operator (1 to 100). A reporter's proposals count for its operator. |
 | `proposalOpenPerVault` | 20 | Pending proposals per vault, over every operator (at least `proposalOpenPerAgent`, at most 1000). |
 | `proposalDailyPerAgent` | 30 | Proposals stored per operator in any 24 h, on every vault, superseded ones included (1 to 10000). |
-| `proposalGrantGraceDays` | 7 | Days after its last grant expired that an operator can still propose, for example a renewal (1 to 30). A revoked grant gives no standing. |
+| `proposalGrantGraceDays` | 7 | With no live grant, the days (inclusive) after its newest grant expired that an operator can still propose, for example a renewal (1 to 30). If the owner revoked the newest grant there is no grace. |
+| `proposalPerMinute`, `proposalBurst` | 60, 20 | Token bucket shared by every proposal request, taken before the global bucket, so a proposal flood leaves reports and authorizations the rest of the global limit. Must stay below `globalPerMinute` and `globalBurst`. |
 | `maxSigners` | computed | Signers the per-signer limiter tracks at once. Only signers that passed the store check (step 5) reach it, so strangers never take a slot. As a second safeguard it must be at least `globalBurst + globalPerMinute × (floor(signerBurst / signerPerMinute) + 1)`, 360 with the defaults: more than the signers the global limit can admit while their buckets refill, so the table is never full when a new signer arrives. |
 
 While `byoIngest` is on, the config is refused unless `ingest.listen` is a loopback IP, and the indexer refuses `--allow-public-ingest`. The Docker image cannot serve it (Option A).
@@ -177,15 +178,15 @@ A stranger therefore gets 403 without costing an RPC call or a rate-limiter slot
 
 `POST /v1/byo/proposals` stores an agent's signed request for the owner's inbox. The owner reads it back from the read API (`GET /v1/vaults/{v}/proposals`, `schemas/indexer/proposals.v1`), and the browser verifies the signature and rebuilds the transaction itself. It makes no RPC call at all. Its checks, in order:
 
-1. Body size, content type, and the global bucket, as above.
+1. Body size and content type as above, then the proposal bucket and the global bucket (429 `rate-limited`).
 2. Strict decoding and `chainId` (400 `malformed`, `unsupported-chain`).
 3. `backend/internal/byo` verification: kind, zero `playbookHash`, nonce at least 1, a lifetime of at most 72 h (400 `bad-expiry`), `payloadHash` and the kind's payload schema (400 `payload-hash-mismatch`, `payload-invalid`), the proposer's signature (403 `bad-signature`, `signer-mismatch`), and for a reporter proposer the embedded operator-signed authorization naming it (403 `reporter-not-authorized`).
 4. A house operator as operator or proposer is refused (403 `operator-mismatch`). `issuedAt` at most 5 minutes ahead (400 `clock-skew`), and not past `expiresAt` (400 `expired`).
-5. The follower store. The vault is indexed (404 `unknown-vault`). The operator is neither the owner nor the vault, and holds an indexed grant on the vault that is not revoked and expired at most `proposalGrantGraceDays` ago (403 `operator-mismatch`). A reporter proposer must hold the current stored authorization of the live grant it names (403 `reporter-not-authorized`). Every grant the proposal revokes or replaces must be the operator's (403 `operator-mismatch`) and not revoked (403 `grant-revoked`).
+5. The follower store. The vault is indexed (404 `unknown-vault`). The operator is neither the owner nor the vault, and holds an indexed grant on the vault that is unrevoked and unexpired, or else its newest grant is unrevoked and expired at most `proposalGrantGraceDays` ago (403 `operator-mismatch`). A reporter proposer must hold the current stored authorization of the live grant it names (403 `reporter-not-authorized`). Every grant the proposal revokes or replaces must be the operator's (403 `operator-mismatch`) and not revoked (403 `grant-revoked`).
 6. The per-signer bucket, keyed by the proposer (429 `rate-limited`).
-7. The fsync append, under the store lock. An identical resubmission answers 200 `duplicate`. A lower or equal nonce for the vault and operator answers 409 `stale-nonce`. A quota answers 429 `quota-exceeded`, which the agent should not retry until a pending proposal is executed, superseded, or expires.
+7. The fsync append, under the store lock. An identical resubmission answers 200 `duplicate`. A lower or equal nonce for the vault and operator answers 409 `stale-nonce`, and a nonce more than 86400 above the indexer clock (unix seconds) answers 400 `nonce-too-high`, so no proposal can push the nonce out of reach. A quota answers 429 `quota-exceeded`, which the agent should not retry until a pending proposal is executed, superseded, or expires.
 
-A newer nonce of the same kind from the same operator supersedes the open older one. Statuses (`pending`, `executed`, `superseded`, `expired`) are derived on replay, never stored; `schemas/indexer/README.md` gives the executed-matching rules.
+A newer nonce of the same kind from the same operator supersedes the open older one, unless an indexed change executes the older one, which then shows as `executed`. Statuses (`pending`, `executed`, `superseded`, `expired`) are derived on replay, never stored; `schemas/indexer/README.md` gives the executed-matching rules.
 
 Once a proposal is stored, the log has a `proposal` record, and an indexer binary from before D4 refuses that data directory. Roll back by restoring the data directory backup taken before the upgrade, or by keeping the new binary.
 

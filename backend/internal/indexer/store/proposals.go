@@ -7,20 +7,21 @@ package store
 // status is derived, never stored, so a replay reproduces it:
 //
 //   - executed: an on-chain change the follower indexed satisfies it (matchProposals below);
-//   - superseded: a newer nonce of the same kind from the same operator on the same vault arrived while it was open;
+//   - superseded: a newer nonce of the same kind from the same operator on the same vault arrived while it was open,
+//     and no indexed change executed it (a superseded proposal still matches, so a late-indexed execution wins);
 //   - expired: the clock is past expiresAt;
 //   - pending: none of these.
 //
 // Executed matching uses only indexed chain events after the proposal's basedOnBlock and no later than its expiresAt:
 //
 //   - permit.revoke: every grant in grantIds has a GrantRevoked;
-//   - permit.grant: a GrantCreated for the proposal's operator whose adapter, tokens and route-hash set equal the
-//     proposed ones and whose limits are the proposed ones or tighter (maxAmountPerTrade, totalBudget, expiry and
-//     maxExecutionsPerWindow no higher, windowSeconds no lower), which is what "Tighten and sign" may build;
+//   - permit.grant: a GrantCreated for the proposal's operator that "Tighten and sign" can build from the proposed
+//     grant (byo.Tightens, pinned by schemas/byo/tighten-vectors.json with the browser);
 //   - permit.change: both of the above, for replaceGrantIds and grant, where the new grant is not a replaced one.
 //
-// A new grant executes at most one proposal: permit.change proposals are matched first, then permit.grant, each in
-// arrival order, and the first match claims the grant. The executed transaction is the one that completed the match:
+// A new grant executes at most one proposal: permit.change proposals are matched first, then permit.grant, each
+// newest first, and the first match claims the grant. So when an old proposal and the one that superseded it both
+// fit a grant, the newer one takes it. The executed transaction is the one that completed the match:
 // the later of the new grant's and the last revocation's (one multicall transaction in the usual case).
 
 import (
@@ -51,7 +52,15 @@ var (
 	ErrStaleNonce = errors.New("store: proposal nonce is not above the stored nonce")
 	// ErrProposalQuota: storing the proposal would exceed a ProposalLimits quota.
 	ErrProposalQuota = errors.New("store: proposal quota exceeded")
+	// ErrNonceTooHigh: the nonce is more than MaxNonceLead above the receive time.
+	ErrNonceTooHigh = errors.New("store: proposal nonce is too high")
 )
+
+// MaxNonceLead bounds a proposal nonce to receivedAt + MaxNonceLead. Nonces only increase, so without a bound one
+// proposal with nonce 2^64-1 would end the operator's proposals on the vault for good. With it, a counter nonce
+// (1, 2, 3, ...) and frogfarm-agent's max(last+1, unix time) both fit, and a nonce pushed ahead blocks the channel
+// for at most a day.
+const MaxNonceLead = 24 * 3600
 
 // ProposalLimits are the proposal quotas. An agent is an operator: a reporter's proposals count for the operator it
 // speaks for.
@@ -216,8 +225,9 @@ func (st *state) matchProposals(vault common.Address) {
 	// permit.change first: a multicall(revoke, grant) is a change, so its new grant must not go to a pending
 	// permit.grant with the same parameters.
 	for _, kind := range []string{byo.KindPermitChange, byo.KindPermitGrant, byo.KindPermitRevoke} {
-		for _, ps := range ix.byVault[vault] {
-			if ps.payload.Kind == kind && ps.executed == nil && ps.supersededBy == nil {
+		list := ix.byVault[vault]
+		for i := len(list) - 1; i >= 0; i-- {
+			if ps := list[i]; ps.payload.Kind == kind && ps.executed == nil {
 				ps.executed = matchOne(v, ps, claimed)
 			}
 		}
@@ -277,37 +287,27 @@ func newGrantFor(v *vaultState, ps *proposalState, claimed map[string]bool) *gra
 			g.CreatedAt > ps.p.ExpiresAt {
 			continue
 		}
-		if grantSatisfies(g, want) {
+		if byo.Tightens(*want, g.params()) {
 			return g
 		}
 	}
 	return nil
 }
 
-// grantSatisfies reports whether the indexed grant is the proposed one, possibly tightened by the owner.
-func grantSatisfies(g *grantState, want *byo.GrantParams) bool {
-	if g.Adapter != want.Adapter || g.TokenIn != want.TokenIn || g.TokenOut != want.TokenOut ||
-		len(g.RouteHashes) != len(want.RouteHashes) {
-		return false
+// params is the grant in byo form. Amounts were parsed from uint256 event fields, so they are valid decimals.
+func (g *grantState) params() byo.GrantParams {
+	maxPer, _ := new(big.Int).SetString(g.MaxAmountPerTrade, 10)
+	budget, _ := new(big.Int).SetString(g.TotalBudget, 10)
+	return byo.GrantParams{
+		Adapter: g.Adapter, TokenIn: g.TokenIn, TokenOut: g.TokenOut, MaxAmountPerTrade: maxPer, TotalBudget: budget,
+		Expiry: g.Expiry, MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,
+		RouteHashes: g.RouteHashes,
 	}
-	routes := make(map[common.Hash]bool, len(want.RouteHashes))
-	for _, h := range want.RouteHashes {
-		routes[h] = true
-	}
-	for _, h := range g.RouteHashes {
-		if !routes[h] {
-			return false
-		}
-	}
-	maxPer, ok1 := new(big.Int).SetString(g.MaxAmountPerTrade, 10)
-	budget, ok2 := new(big.Int).SetString(g.TotalBudget, 10)
-	return ok1 && ok2 && maxPer.Cmp(want.MaxAmountPerTrade) <= 0 && budget.Cmp(want.TotalBudget) <= 0 &&
-		g.Expiry <= want.Expiry && g.MaxExecutionsPerWindow >= 1 &&
-		g.MaxExecutionsPerWindow <= want.MaxExecutionsPerWindow && g.WindowSeconds >= want.WindowSeconds
 }
 
 // CommitProposal durably stores a verified proposal that passes the nonce rule and lim, supersedes the open older
-// proposals of its kind, and matches it against the indexed chain. Callers have verified the signature and the
+// proposals of its kind, and matches it against the indexed chain. A nonce above receivedAt + MaxNonceLead returns
+// ErrNonceTooHigh. Callers have verified the signature and the
 // proposer's standing; rec.ReceivedAt is the clock the quotas use. An identical resubmission of a stored proposal
 // returns ErrDuplicate without writing; another nonce at or below the stored one returns ErrStaleNonce.
 func (s *Store) CommitProposal(rec ProposalRecord, lim ProposalLimits) error {
@@ -326,6 +326,9 @@ func (s *Store) CommitProposal(rec ProposalRecord, lim ProposalLimits) error {
 		return ErrStaleNonce
 	}
 	now := uint64(max(rec.ReceivedAt, 0))
+	if ps.p.Nonce > now+MaxNonceLead {
+		return ErrNonceTooHigh
+	}
 	agent, vault := 1, 1
 	for _, old := range ix.byVault[ps.p.Vault] {
 		if !old.open(now) || (old.p.Operator == ps.p.Operator && old.p.Kind == ps.p.Kind) {

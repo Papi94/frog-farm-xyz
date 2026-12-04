@@ -423,3 +423,51 @@ func TestProposalPages(t *testing.T) {
 }
 
 func itoa(n uint64) string { return strconv.FormatUint(n, 10) }
+
+// TestProposalSupersededThenExecuted: an execution of an older proposal that is indexed only after a newer one
+// superseded it still marks it executed (executed beats superseded). When both fit the grant, the newer one takes it.
+func TestProposalSupersededThenExecuted(t *testing.T) {
+	e := newPropEnv(t)
+	now := propT0 + 10
+	older := spec()
+	newer := spec()
+	newer.TotalBudget = 200
+	first := e.mustPut(e.sign(prop{operator: propOp, nonce: 1, payload: it.GrantPayload(t, older), based: 1}), now)
+	second := e.mustPut(e.sign(prop{operator: propOp, nonce: 2, payload: it.GrantPayload(t, newer), based: 1}), now)
+	e.wantStatus(first, now, store.ProposalSuperseded)
+	// The owner signed the first proposal's link; its grant is indexed after the second proposal arrived.
+	e.commit(it.GrantCreatedSpec(t, it.VectorVault, 4, it.DevAddress(t, propOp), older, e.next(0))...)
+	e.wantStatus(first, now, store.ProposalExecuted)
+	e.wantStatus(second, now, store.ProposalPending)
+	if v := e.view(first, now); v.SupersededBy != nil || v.Executed == nil || v.Executed.TxHash != txOf(2) {
+		t.Fatalf("view %+v", v)
+	}
+	// The replay agrees.
+	e.reopen()
+	e.wantStatus(first, now, store.ProposalExecuted)
+	e.wantStatus(second, now, store.ProposalPending)
+
+	// Both proposals fit a grant at the newer one's limits: the newer one takes it, the older stays superseded.
+	f := newPropEnv(t)
+	a := f.mustPut(f.sign(prop{operator: propOp, nonce: 1, payload: it.GrantPayload(t, older), based: 1}), now)
+	b := f.mustPut(f.sign(prop{operator: propOp, nonce: 2, payload: it.GrantPayload(t, newer), based: 1}), now)
+	f.commit(it.GrantCreatedSpec(t, it.VectorVault, 4, it.DevAddress(t, propOp), newer, f.next(0))...)
+	f.wantStatus(b, now, store.ProposalExecuted)
+	f.wantStatus(a, now, store.ProposalSuperseded)
+}
+
+// TestProposalNonceLead: a nonce more than MaxNonceLead above the receive time is refused, so no proposal can push
+// the operator's nonce out of reach.
+func TestProposalNonceLead(t *testing.T) {
+	e := newPropEnv(t)
+	now := propT0 + 10
+	for _, n := range []uint64{^uint64(0), now + store.MaxNonceLead + 1} {
+		err := e.put(e.sign(prop{operator: propOp, nonce: n, payload: it.RevokePayload(t, 1)}), now, roomy)
+		if !errors.Is(err, store.ErrNonceTooHigh) {
+			t.Fatalf("nonce %d: %v, want ErrNonceTooHigh", n, err)
+		}
+	}
+	// frogfarm-agent's nonce is max(last+1, unix time): accepted, and so is the bound itself.
+	e.mustPut(e.sign(prop{operator: propOp, nonce: now, payload: it.RevokePayload(t, 1)}), now)
+	e.mustPut(e.sign(prop{operator: propOp, nonce: now + store.MaxNonceLead, payload: it.GrantPayload(t, spec())}), now)
+}

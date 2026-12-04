@@ -186,7 +186,7 @@ func TestBYOProposalRefusals(t *testing.T) {
 }
 
 // TestBYOProposalGrantStanding: a revoked grant cannot be revoked or replaced again, and an operator whose only grant
-// expired can still propose for the configured grace, then not.
+// expired can still propose for exactly the configured grace, then not.
 func TestBYOProposalGrantStanding(t *testing.T) {
 	e := newBYOEnv(t, defaultBYOConfig())
 	op := devAddress(t, byoOperator)
@@ -199,12 +199,38 @@ func TestBYOProposalGrantStanding(t *testing.T) {
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: revoke(t, 1)}), ingest.CodeGrantRevoked, 403)
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: revoke(t, 3)}), ingest.CodeAccepted, 200)
 
-	// Grant 3 expires at issuedAt0 + 1 h; the default grace is 7 days.
-	e.advance(6 * 24 * time.Hour)
+	// Grant 3 expires at issuedAt0 + 1 h. Exactly the default grace of 7 days later the operator can still propose;
+	// one second later it cannot.
+	e.advance(time.Hour + ingest.DefaultProposalGrantGrace)
 	renew := indexertest.ChangePayload(t, []int64{3}, indexertest.DefaultGrantSpec(issuedAt0+30*86400))
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: renew}), ingest.CodeAccepted, 200)
-	e.advance(2 * 24 * time.Hour)
+	e.advance(time.Second)
 	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 3, payload: renew}), ingest.CodeOperatorMismatch, 403)
+}
+
+// TestBYOProposalStandingEndsWithNewestRevoked: with no live grant, the grace comes only from the operator's newest
+// grant. Once the owner revokes it, an older grant that merely expired gives no standing.
+func TestBYOProposalStandingEndsWithNewestRevoked(t *testing.T) {
+	for _, revoked := range []bool{false, true} {
+		e := newBYOEnv(t, defaultBYOConfig())
+		op := devAddress(t, byoOperator)
+		at := func(i uint) indexertest.At { return indexertest.At{Block: 2, Time: issuedAt0 - 50, Index: i} }
+		logs := indexertest.GrantCreatedSpec(t, indexertest.VectorVault, 3, op, indexertest.DefaultGrantSpec(issuedAt0+3600), at(0))
+		if revoked {
+			logs = append(logs, indexertest.GrantRevoked(indexertest.VectorVault, 3, at(2)))
+		}
+		if err := e.st.CommitChain(store.ChainBatch{From: 2, To: 2, ToHash: indexertest.BlockHash(2), Logs: logs}, true); err != nil {
+			t.Fatal(err)
+		}
+		// Two days on, grant 1 (expiry about issuedAt0 + 1 day) and grant 3 (issuedAt0 + 1 h) have both expired
+		// within the grace.
+		e.advance(48 * time.Hour)
+		want, status := ingest.CodeAccepted, 200
+		if revoked {
+			want, status = ingest.CodeOperatorMismatch, 403
+		}
+		e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: defaultGrantPayload(t)}), want, status)
+	}
 }
 
 // TestBYOProposalQuotaAndSupersede: quotas answer 429 quota-exceeded; a newer nonce of the same kind replaces the
@@ -250,4 +276,33 @@ func TestBYOProposalSignerLimit(t *testing.T) {
 	if r.Code != ingest.CodeRateLimited || r.http != 429 || r.RetryAfter < 1 {
 		t.Fatalf("second proposal within a minute: %+v", r)
 	}
+}
+
+// TestBYOProposalNonceTooHigh: a nonce more than a day above the clock is refused, so one proposal cannot block the
+// operator's later ones for good.
+func TestBYOProposalNonceTooHigh(t *testing.T) {
+	e := newBYOEnv(t, defaultBYOConfig())
+	now := uint64(e.clock().Unix())
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: ^uint64(0), payload: revoke(t, 1)}), ingest.CodeNonceTooHigh, 400)
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: now + store.MaxNonceLead + 1, payload: revoke(t, 1)}), ingest.CodeNonceTooHigh, 400)
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: now, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
+}
+
+// TestBYOProposalBucket: proposals have their own bucket, taken before the global one, so a proposal flood leaves
+// reports and authorizations their share of the global limit.
+func TestBYOProposalBucket(t *testing.T) {
+	cfg := defaultBYOConfig()
+	cfg.ProposalPerMinute, cfg.ProposalBurst = 1, 1
+	cfg.GlobalPerMinute, cfg.GlobalBurst = 2, 2
+	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
+	e := newBYOEnv(t, cfg)
+	e.expect(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 1, payload: revoke(t, 1)}), ingest.CodeAccepted, 200)
+	for range 5 {
+		r := e.post(ingest.PathBYOProposals, e.proposal(byoProp{nonce: 2, payload: defaultGrantPayload(t)}))
+		if r.Code != ingest.CodeRateLimited || r.http != 429 {
+			t.Fatalf("flooding proposal: %+v", r)
+		}
+	}
+	// The refused proposals took no global token: the one left serves an authorization.
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
 }

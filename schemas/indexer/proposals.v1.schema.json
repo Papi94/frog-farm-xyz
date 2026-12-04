@@ -105,7 +105,7 @@
       "pattern": "^(0|[1-9][0-9]{0,12})$"
     },
     "execution": {
-      "description": "The indexed transaction that satisfied the proposal: for permit.grant and permit.change the one that created the matching grant, for permit.revoke the last revocation.",
+      "description": "The indexed transaction that completed the match: for permit.revoke the last revocation; for permit.grant the grant's creation; for permit.change the later of the new grant's creation and the last revocation (one multicall transaction in the usual case).",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -150,7 +150,7 @@
           "$ref": "#/$defs/bytes32"
         },
         "status": {
-          "description": "executed: an indexed on-chain change after basedOnBlock and no later than expiresAt satisfies it. superseded: a newer nonce of the same kind from the same operator arrived while it was open. expired: the indexer clock is past expiresAt. pending: none of these. Precedence is that order.",
+          "description": "executed: an indexed on-chain change after basedOnBlock and no later than expiresAt satisfies it; a new grant must be one Tighten and sign can build (schemas/byo/tighten-vectors.json). This holds even if the proposal was superseded first. superseded: a newer nonce of the same kind from the same operator arrived while it was open, and nothing executed it. expired: the indexer clock is past expiresAt. pending: none of these. Precedence is that order.",
           "enum": [
             "pending",
             "executed",

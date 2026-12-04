@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:byo:proposal-response:v1",
   "title": "BYO proposal ingest response, version 1",
-  "description": "Response body of POST /v1/byo/proposals on the BYO ingest listener. It never echoes the request or any network address. HTTP 200 carries accepted; 4xx carries rejected (429 for quota-exceeded); 429 or 503 carries retry. A resubmission of a stored proposal (same EIP-712 digest and signature) is accepted with code duplicate, so an agent can retry after a lost response. A different proposal whose nonce is not above the highest stored nonce of its vault and operator is rejected with stale-nonce. quota-exceeded means the operator has too many pending proposals on the vault, the vault has too many pending proposals, or the operator sent too many proposals in the last 24 h; it is not retryable until a pending proposal is executed, superseded, or expires.",
+  "description": "Response body of POST /v1/byo/proposals on the BYO ingest listener. It never echoes the request or any network address. HTTP 200 carries accepted; 4xx carries rejected (429 for quota-exceeded); 429 or 503 carries retry. A resubmission of a stored proposal (same EIP-712 digest and signature) is accepted with code duplicate, so an agent can retry after a lost response. A different proposal whose nonce is not above the highest stored nonce of its vault and operator is rejected with stale-nonce, and a nonce more than 86400 above the indexer clock (unix seconds) with nonce-too-high, so no proposal can push the nonce out of reach. rate-limited covers the global bucket, a bucket shared by all proposals, and the per-proposer bucket. quota-exceeded means the operator has too many pending proposals on the vault, the vault has too many pending proposals, or the operator sent too many proposals in the last 24 h; it is not retryable until a pending proposal is executed, superseded, or expires.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -42,6 +42,7 @@
         "operator-mismatch",
         "grant-revoked",
         "stale-nonce",
+        "nonce-too-high",
         "quota-exceeded",
         "rate-limited",
         "unavailable"
