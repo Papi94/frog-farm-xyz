@@ -446,7 +446,7 @@ func TestFillCostAlert(t *testing.T) {
 	costly := func(s series) *sdktest.Builder { return bought(mkt(now, s), 2*time.Hour, 20, px, 39_600) }
 	o := eval(t, settings(nil), costly(stayOn))
 	wantHold(t, o, CodeFillCost,
-		"Held new tWBTC buys and trims until Dec 4 22:05 UTC. The last fill landed 1% below the Chainlink price, at or beyond the 0.9% alert line.")
+		"Held new tWBTC buys and trims until Dec 4 22:05 UTC. A recent fill landed 1% below the Chainlink price, at or beyond the 0.9% alert line.")
 	exit := costly(stayOff).AssetBalance(big.NewInt(300_000))
 	o = eval(t, settings(nil), exit)
 	wantTrade(t, o, sdk.ActionSell, big.NewInt(capSats), CodeTrendOff, "")
@@ -463,6 +463,39 @@ func TestFillCostAlert(t *testing.T) {
 	wantHold(t, o, CodeFillCost, "")
 	if VenueFor(8453).AlertBps != 40 || VenueFor(296).AlertBps != 90 || VenueFor(8453).GapParkBps >= 150 {
 		t.Fatal("venue lines")
+	}
+}
+
+// A costly fill holds buys and trims for its full 24 hours even when a normal fill, here a full exit, follows it.
+func TestFillCostAlertSurvivesANormalFill(t *testing.T) {
+	// A 1% short buy 14 hours ago, then a full exit at the Chainlink price 13 hours ago, past the 12-hour cooldown: the book is back in cash and
+	// the trend says buy.
+	b := bought(mkt(now, stayOn), 14*time.Hour, 20, px, 39_600).Edit(func(s *sdk.Snapshot) {
+		s.Book.Trades = append(s.Book.Trades, sdk.Trade{Time: now.Add(-13 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol,
+			Amount: big.NewInt(39_600), Out: big.NewInt(19_800_000), OracleE8: px})
+	})
+	o := eval(t, settings(nil), b)
+	wantHold(t, o, CodeFillCost,
+		"Held new tWBTC buys and trims until Dec 4 10:05 UTC. A recent fill landed 1% below the Chainlink price, at or beyond the 0.9% alert line.")
+
+	tok := sdk.Token{Symbol: sdktest.AssetSymbol, Decimals: 8}
+	st := sdk.Token{Symbol: sdktest.StableSymbol, Decimals: 6}
+	book := sdk.Book{Trades: []sdk.Trade{
+		{Time: now.Add(-14 * time.Hour), Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_600), OracleE8: px},
+		{Time: now.Add(-13 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol, Amount: big.NewInt(39_600), Out: big.NewInt(19_800_000), OracleE8: px},
+	}}
+	l := NewLedger(book, tok, st, px)
+	if !l.Fills[1].GapKnown || l.Fills[1].GapBps >= 90 {
+		t.Fatalf("the exit is not a normal measured fill: %+v", l.Fills[1])
+	}
+	s := Defaults(296, stable, asset)
+	sf := l.Check(now, s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0)
+	if sf.Alert == nil || !sf.Alert.Time.Equal(now.Add(-14*time.Hour)) {
+		t.Fatalf("alert = %+v", sf.Alert)
+	}
+	// 24 hours after the costly fill the alert ends.
+	if sf := l.Check(now.Add(10*time.Hour), s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0); sf.Alert != nil {
+		t.Fatalf("alert after 24 hours: %+v", sf.Alert)
 	}
 }
 

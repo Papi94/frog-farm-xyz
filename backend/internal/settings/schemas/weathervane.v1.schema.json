@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:farmhands:weathervane:v1",
+  "title": "Weathervane settings, version 1",
+  "description": "The owner's routine for Weathervane: build each basket asset toward its target share from cash and trim when it rises above its trim line. The settings travel in the owner's hire transaction (FFS1 suffix), are public on-chain, and can only make the Farmhand do less than the on-chain permit allows.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "rulebook",
+    "chainId",
+    "stable",
+    "basket",
+    "comfort",
+    "decisionModel",
+    "newsCaution",
+    "execution"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "farmhand": {
+      "const": "weathervane"
+    },
+    "rulebook": {
+      "description": "The rulebook version the settings were written for. The runner refuses settings for a rulebook it does not run.",
+      "enum": [
+        "weathervane-btc-1.1.0"
+      ]
+    },
+    "chainId": {
+      "description": "EVM chain ID. It must equal the chain of the transaction that carries the settings.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "stable": {
+      "description": "The stable token the Farmhand pays with and sells into: the tokenIn of its buy grants.",
+      "$ref": "#/$defs/address"
+    },
+    "basket": {
+      "description": "Assets to build, each once and never the stable. targetPct is 5 to 60, trimAbovePct is above targetPct and at most 80, and the targets sum to at most 90.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset",
+          "targetPct",
+          "trimAbovePct"
+        ],
+        "properties": {
+          "asset": {
+            "$ref": "#/$defs/address"
+          },
+          "targetPct": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 60
+          },
+          "trimAbovePct": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 80
+          }
+        }
+      }
+    },
+    "comfort": {
+      "description": "Largest size tier the Farmhand may use, as a share of the grant's per-trade cap: careful = small (40%), standard = medium (70%), busy = full (100%). It never exceeds the permit.",
+      "enum": [
+        "careful",
+        "standard",
+        "busy"
+      ]
+    },
+    "decisionModel": {
+      "description": "on: the decision model is asked, in shadow until the evidence gate passes; the owner cannot force live use. rules-only: it is never asked.",
+      "enum": [
+        "on",
+        "rules-only"
+      ]
+    },
+    "newsCaution": {
+      "description": "How strictly news holds apply. Both only remove trades or shrink sizes.",
+      "enum": [
+        "standard",
+        "strict"
+      ]
+    },
+    "execution": {
+      "description": "swap trades through the grant's adapter. orders (range orders) needs vault v2 and is refused until then.",
+      "enum": [
+        "swap",
+        "orders"
+      ]
+    },
+    "notes": {
+      "description": "Owner notes, at most 280 characters. Public on-chain. Display only: never sent to the decision model or put in reports. No control, invisible, or bidirectional formatting characters, and no leading or trailing space.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 280,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]*$",
+      "not": {
+        "pattern": "^ | $"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Token address as 0x plus 40 lowercase hex digits. Lowercase only, so one token has one spelling and one settings hash.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    }
+  }
+}

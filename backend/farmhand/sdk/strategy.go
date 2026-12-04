@@ -100,6 +100,9 @@ type Parts struct {
 	Guards []Guard
 	// Sizer is optional; nil uses RequestSizer.
 	Sizer Sizer
+	// Signals are signals the built parts read beyond Spec.Signals, such as a guard the settings turn on. The runner
+	// fetches them only for engines whose parts list them.
+	Signals []SignalNeed
 }
 
 // Spec describes a registered strategy.
@@ -169,15 +172,8 @@ func (s Spec) Validate() error {
 	default:
 		return fmt.Errorf("%s: unknown over-cap policy %q", s.Name, s.OverCap)
 	}
-	seen := map[string]bool{}
-	for _, n := range s.Signals {
-		if !rolePattern.MatchString(n.Role) || len(n.Role) > 48 {
-			return fmt.Errorf("%s: invalid signal role %q", s.Name, n.Role)
-		}
-		if seen[n.Role] {
-			return fmt.Errorf("%s: signal role %q listed twice", s.Name, n.Role)
-		}
-		seen[n.Role] = true
+	if err := checkNeeds(s.Name, s.Signals); err != nil {
+		return err
 	}
 	for _, c := range s.Codes {
 		if !c.Valid() {
@@ -203,6 +199,21 @@ func (s Spec) Validate() error {
 		if !s.declares(c) {
 			return fmt.Errorf("%s: journal template for undeclared code %s", s.Name, c)
 		}
+	}
+	return nil
+}
+
+// checkNeeds checks signal roles: each valid and listed once.
+func checkNeeds(name string, needs []SignalNeed) error {
+	seen := map[string]bool{}
+	for _, n := range needs {
+		if !rolePattern.MatchString(n.Role) || len(n.Role) > 48 {
+			return fmt.Errorf("%s: invalid signal role %q", name, n.Role)
+		}
+		if seen[n.Role] {
+			return fmt.Errorf("%s: signal role %q listed twice", name, n.Role)
+		}
+		seen[n.Role] = true
 	}
 	return nil
 }

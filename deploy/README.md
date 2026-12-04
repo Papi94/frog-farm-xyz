@@ -149,6 +149,27 @@ cast send $VAULT "$SIG" $GRANT 50000000 1 $ROUTE $(( $(date +%s) + 600 )) \
 
 Look up any address or transaction hash on [HashScan](https://hashscan.io/testnet).
 
+### Hedera testnet basket tokens
+
+Chainlink lists seven USD feeds on Hedera testnet: BTC, ETH, HBAR, LINK, USDC, USDT, and DAI ([directory](https://reference-data-directory.vercel.app/feeds-hedera-testnet.json), the data behind the docs' Hedera testnet tab). All seven answered within their 24 h heartbeat on 2026-12-04, with `description()` and 8 decimals matching the docs. `contracts/script/HederaBasketTokens.s.sol` adds a test token for each volatile asset besides BTC: an owner-mintable `DemoToken` registered with the existing `OracleSwapAdapter` at the real feed (25 h maximum age), with about $1,000 of adapter inventory. The adapter prices any token from its feed, so no contract change is needed. The script reads the adapter, tUSDC, and the feeds from `chains.json`, requires the broadcaster to own the adapter, and after its transactions quotes one whole token into tUSDC through the live feeds, failing on a zero quote.
+
+| Token | Decimals | Feed | Address | Adapter inventory |
+| --- | --- | --- | --- | --- |
+| tWETH | 18 | ETH / USD `0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9` | `0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7` | 0.65 |
+| tHBAR | 8 | HBAR / USD `0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a` | `0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441` | 20,000 |
+| tLINK | 18 | LINK / USD `0xF111b70231E89D69eBC9f6C9208e9890383Ef432` | `0xCb5634fd1f46848175541Ee292D23f7dC9731D59` | 120 |
+
+The run is recorded in `records/296/hedera-basket-tokens-1796373774.json`. It took nine transactions and cost the owner about 3.8 HBAR. A vault whitelists a basket token like tWBTC: with `setTokens`, its feed, `maxStaleness` 90000, and `maxSpreadBps` 100. The adapter holds 55 tUSDC, which limits sells into tUSDC until the owner mints more inventory.
+
+```sh
+cd contracts
+forge test --match-contract HederaBasketTokensTest
+forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER                       # simulation
+forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys a new set
+```
+
 ### Hedera gas and EVM notes
 
 - **EVM version.** Hedera supports Cancun opcodes since release v0.50 (HIP-865: `TSTORE`, `TLOAD`, `MCOPY`) and now runs the Prague EVM with EIP-7702 disabled. It has no EIP-4844 blobs and rejects type 3 and type 4 transactions ([Hedera docs](https://docs.hedera.com/evm/development/deploying), [HIP-865](https://hips.hedera.com/hip/hip-865)). On 2026-12-04, read-only `eth_call` contract-creation probes on testnet confirmed that `PUSH0`, `MCOPY`, `TSTORE`/`TLOAD` and `BLOBBASEFEE` execute, while an undefined opcode fails. The contracts' `evm_version = "cancun"` therefore works on Hedera unchanged and no separate Foundry profile is needed. A forked dry run of both scripts against testnet also succeeded. If a network ever lacks Cancun, build with `FOUNDRY_EVM_VERSION=shanghai`, which keeps solc from emitting `MCOPY`.

@@ -3,7 +3,10 @@
 // the trend replay, the guide rules, the safeguards, the sizing, and the engine's clamp are exactly what the runner
 // uses. It exists to show the Go implementation reproduces the independent verification of STRATEGY.md.
 //
-//	go run ./farmhands/weathervane/backtest -data /tmp/ff-weathervane-v2/data -asset btc
+//	go run ./farmhands/weathervane/backtest -data <dir> -asset btc
+//
+// -data is required: a directory with <asset>_usd_1h.csv and <asset>_usd_1d.csv, Coinbase candles with a
+// ts_unix,...,close header. The candle files are not in the repository.
 //
 // The model follows the verifier's (VERIFY.md, wx.py): a $250 field that starts in the stable; a tick at the end of
 // each hourly bar, where that bar's close is both the spot reference and the vault oracle; a permit renewed every 7
@@ -130,7 +133,7 @@ type sim struct {
 }
 
 func main() {
-	dir := flag.String("data", "/tmp/ff-weathervane-v2/data", "directory with <asset>_usd_1h.csv and <asset>_usd_1d.csv")
+	dir := flag.String("data", "", "directory with <asset>_usd_1h.csv and <asset>_usd_1d.csv (required)")
 	asset := flag.String("asset", "btc", "btc or eth")
 	from := flag.String("from", "2022-01-01", "first day, UTC")
 	to := flag.String("to", "2026-12-04T06:00:00Z", "end time, UTC")
@@ -139,6 +142,11 @@ func main() {
 	lag := flag.Int("lag", 0, "fill this many hourly closes after the decision")
 	chain := flag.Uint64("chain", 8453, "chain ID: 8453 uses Base's venue lines (fill cost alert 40 bps, gap park 50), 296 Hedera's (90, 125)")
 	flag.Parse()
+	if *dir == "" {
+		fmt.Fprintln(os.Stderr, "backtest: -data is required: a directory with <asset>_usd_1h.csv and <asset>_usd_1d.csv")
+		flag.Usage()
+		os.Exit(2)
+	}
 
 	hourly, err := load(filepath.Join(*dir, *asset+"_usd_1h.csv"), time.Hour)
 	must(err)

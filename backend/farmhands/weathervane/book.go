@@ -313,17 +313,20 @@ func (l Ledger) Check(now time.Time, s Settings, chainID uint64, fieldE8, priceE
 	if l.LastSide() != sdk.ActionSell {
 		out.FlipPauseUntil = time.Time{}
 	}
-	// Fill cost alert: the newest measured fill, if it landed at or beyond the alert line in the last 24 hours.
+	// Fill cost alert: the newest measured fill in the last 24 hours that landed at or beyond the alert line. Normal
+	// fills after it, a full exit included, do not clear it: a costly fill holds buys and trims for 24 hours.
 	line := s.FillCostAlertBps
 	if line == 0 {
 		line = venue.AlertBps
 	}
 	for i := len(l.Fills) - 1; i >= 0; i-- {
-		if f := l.Fills[i]; f.GapKnown {
-			if f.GapBps >= line && now.Sub(f.Time) < fillAlertHold {
-				fc := f
-				out.Alert = &fc
-			}
+		f := l.Fills[i]
+		if now.Sub(f.Time) >= fillAlertHold {
+			break // fills are oldest first, so every earlier fill is outside the window too
+		}
+		if f.GapKnown && f.GapBps >= line {
+			fc := f
+			out.Alert = &fc
 			break
 		}
 	}
