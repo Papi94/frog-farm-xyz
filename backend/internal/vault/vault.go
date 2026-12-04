@@ -199,6 +199,19 @@ func (c *Client) GetGrant(ctx context.Context, id *big.Int) (Grant, error) {
 	return g, nil
 }
 
+// Owner reads the vault's current owner (Ownable2Step owner(), not the pending owner).
+func (c *Client) Owner(ctx context.Context) (common.Address, error) {
+	vals, err := c.call(ctx, "owner")
+	if err != nil {
+		return common.Address{}, err
+	}
+	a, ok := vals[0].(common.Address)
+	if !ok {
+		return common.Address{}, fmt.Errorf("unpack owner: unexpected %T", vals[0])
+	}
+	return a, nil
+}
+
 // GetToken reads the owner's settings for a token.
 func (c *Client) GetToken(ctx context.Context, token common.Address) (TokenConfig, error) {
 	vals, err := c.call(ctx, "getToken", token)
