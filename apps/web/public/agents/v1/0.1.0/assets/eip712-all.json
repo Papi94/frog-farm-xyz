@@ -1,0 +1,191 @@
+{
+  "specVersion": "1",
+  "description": "Every EIP-712 domain and type a Frog Farm agent signs. The owner signs none of them. Each domain has version 1, the vault chain ID, and verifyingContract equal to the vault. Field order is significant. Sources: schemas/reports/eip712.json and schemas/byo/eip712-byo.json at the pinned commit.",
+  "domains": {
+    "ReporterAuthorization": {
+      "name": "Frog Farm Reporter Authorization",
+      "version": "1"
+    },
+    "FarmhandReport": {
+      "name": "Frog Farm Report",
+      "version": "1"
+    },
+    "AgentPairing": {
+      "name": "Frog Farm Agent Pairing",
+      "version": "1"
+    },
+    "AgentProposal": {
+      "name": "Frog Farm Proposal",
+      "version": "1"
+    }
+  },
+  "types": {
+    "EIP712Domain": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "version",
+        "type": "string"
+      },
+      {
+        "name": "chainId",
+        "type": "uint256"
+      },
+      {
+        "name": "verifyingContract",
+        "type": "address"
+      }
+    ],
+    "ReporterAuthorization": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "grantId",
+        "type": "uint256"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "reporter",
+        "type": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64"
+      },
+      {
+        "name": "expiresAt",
+        "type": "uint64"
+      }
+    ],
+    "FarmhandReport": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "grantId",
+        "type": "uint256"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "reporter",
+        "type": "address"
+      },
+      {
+        "name": "sequence",
+        "type": "uint64"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "kind",
+        "type": "string"
+      },
+      {
+        "name": "payloadHash",
+        "type": "bytes32"
+      }
+    ],
+    "AgentPairing": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "reporter",
+        "type": "address"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "expiresAt",
+        "type": "uint64"
+      },
+      {
+        "name": "initialProposalHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "playbookHash",
+        "type": "bytes32"
+      }
+    ],
+    "AgentProposal": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "proposer",
+        "type": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "expiresAt",
+        "type": "uint64"
+      },
+      {
+        "name": "kind",
+        "type": "string"
+      },
+      {
+        "name": "payloadHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "playbookHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "basedOnBlock",
+        "type": "uint64"
+      },
+      {
+        "name": "stateHash",
+        "type": "bytes32"
+      }
+    ]
+  },
+  "typeStrings": {
+    "EIP712Domain": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+    "ReporterAuthorization": "ReporterAuthorization(address vault,uint256 grantId,address operator,address reporter,uint64 nonce,uint64 expiresAt)",
+    "FarmhandReport": "FarmhandReport(address vault,uint256 grantId,address operator,address reporter,uint64 sequence,uint64 issuedAt,string kind,bytes32 payloadHash)",
+    "AgentPairing": "AgentPairing(address vault,address operator,address reporter,uint64 issuedAt,uint64 expiresAt,bytes32 initialProposalHash,bytes32 playbookHash)",
+    "AgentProposal": "AgentProposal(address vault,address operator,address proposer,uint64 nonce,uint64 issuedAt,uint64 expiresAt,string kind,bytes32 payloadHash,bytes32 playbookHash,uint64 basedOnBlock,bytes32 stateHash)"
+  },
+  "signers": {
+    "ReporterAuthorization": "operator",
+    "FarmhandReport": "reporter",
+    "AgentPairing": "operator and reporter, the same digest",
+    "AgentProposal": "operator, or a reporter the operator authorized"
+  }
+}
