@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:pairing-bundle:v1",
+  "title": "BYO pairing bundle, version 1",
+  "description": "The JSON a pairing link carries: https://<app>/agents/pair/#<unpadded base64url of these exact bytes>. The fragment never reaches a server. The pairing object is the AgentPairing EIP-712 message in JSON form; the operator and the reporter both sign it, under domain Frog Farm Agent Pairing with verifyingContract = vault. initialProposalBase64 is present exactly when initialProposalHash is not zero, and its decoded bytes are a permit.grant payload whose keccak256 is initialProposalHash. A bundle carries no agent prose, PLAN D2: every field the pairing page shows is covered by both signatures. Schema checks cannot express operator != reporter, the 24 h expiry bound, or the hash match; verifiers apply them in the order of README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "chainId",
+    "pairing",
+    "operatorSignature",
+    "reporterSignature"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "pairing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vault",
+        "operator",
+        "reporter",
+        "issuedAt",
+        "expiresAt",
+        "initialProposalHash",
+        "playbookHash"
+      ],
+      "properties": {
+        "vault": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "operator": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "reporter": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/uint64"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/positiveUint64"
+        },
+        "initialProposalHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "playbookHash": {
+          "$ref": "#/$defs/zeroBytes32"
+        }
+      }
+    },
+    "operatorSignature": {
+      "$ref": "#/$defs/signature"
+    },
+    "reporterSignature": {
+      "$ref": "#/$defs/signature"
+    },
+    "initialProposalBase64": {
+      "$ref": "#/$defs/payloadBase64"
+    }
+  },
+  "$defs": {
+    "nonZeroAddress": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "not": {
+        "pattern": "^0x0{40}$"
+      }
+    },
+    "uint64": {
+      "description": "uint64 decimal string. Decoders also reject values above 18446744073709551615.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "positiveUint64": {
+      "description": "uint64 decimal string, at least 1.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "zeroBytes32": {
+      "description": "Reserved for playbook v1 (phase 2); always zero tonight.",
+      "const": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "signature": {
+      "description": "65-byte r || s || v as lowercase hex. Verifiers reject v other than 27 or 28 and high-s values with bad-signature.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{130}$"
+    },
+    "payloadBase64": {
+      "description": "Standard padded base64 of the exact payload bytes, at most 8192 bytes decoded.",
+      "type": "string",
+      "maxLength": 10924,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    }
+  }
+}
