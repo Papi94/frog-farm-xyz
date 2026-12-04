@@ -72,6 +72,12 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
   }
 }
 
+/** Read a bounded public JSON resource. Missing or disabled features can fall back to chain reads. */
+export async function readIndexerJson(base: URL, path: string, maxBytes: number, signal: AbortSignal): Promise<unknown> {
+  const response = await read(base, path, maxBytes, signal);
+  return "body" in response ? response.body : undefined;
+}
+
 export class IndexerChainMismatchError extends Error {
   constructor(expected: number, actual: number) {
     super(`The configured indexer serves chain ${actual}. This vault is on chain ${expected}.`);

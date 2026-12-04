@@ -103,6 +103,18 @@ The generated files are committed so the app builds without a Solidity toolchain
 
 Model output, API responses, and operator requests never reach this app's signing paths. Every transaction the owner signs is built locally from form input and shown in full first.
 
+## Hire settings
+
+The hire registry lists Weathervane, Trench Digger, Blue Chip, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. Blue Chip is planned for Base mainnet. Bring your own agent opens custom operator permissions. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
+
+The UI can use [`src/farmhands/settings/hooks.ts`](src/farmhands/settings/hooks.ts):
+
+- Pass the selected chain, factory-verified vault, connected account, and owner-action state to `useHireFarmhand(scope)`. The returned `registry` includes the settlement token and basket assets. `prepareHire(settings, options, operator?)` takes a shared settings document, the comfort preset, and optional per-asset limits keyed by address. It returns typed checks, grant amounts and routes, the full simulated calldata, and the settings hash.
+- `prepareSettingsUpdate(settings, operator?)` checks the active permits and simulates a settings-only transaction. It reaffirms the currently enabled adapter so its `AdapterSet` event proves an owner signed the update. An adapter that is off must be handled through the explicit adapter controls.
+- Render the returned review before calling `sign(review)`. Call `clearReview()` when the owner edits settings or limits. Signing re-simulates the reviewed bytes, checks the connected wallet, and sends one `multicall` with `dataSuffix`. The hook exposes the existing `tx` lifecycle.
+- Read settings with `useCurrentFarmhandSettings(config, vault, { farmhand?, transactionHash?, activity? })`. It prefers an indexer hint and verifies the transaction, suffix, owner event, and signer on-chain. It can also use the remembered receipt, a known transaction hash, or a bounded scan of recent grant and adapter events.
+- Notes are public, display-only text. Use `sanitizeFarmhandNotes` for text entry. Grant windows start independently. The combined rolling trade count allows for window boundaries, and dollar figures use the prices at review. The vault enforces the exact raw limits shown for each grant.
+
 ## Signed reports
 
 Set the public read API base per chain with `NEXT_PUBLIC_INDEXER_URL_8453` (Base), `NEXT_PUBLIC_INDEXER_URL_84532` (Base Sepolia), `NEXT_PUBLIC_INDEXER_URL_295` (Hedera), or `NEXT_PUBLIC_INDEXER_URL_296` (Hedera testnet). Allow the app origin in each indexer's CORS configuration. A chain without a URL shows **Reports not connected** alongside chain events. Migrate the former `NEXT_PUBLIC_INDEXER_URL` to the variable for its chain.
