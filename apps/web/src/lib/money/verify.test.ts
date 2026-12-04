@@ -3,6 +3,7 @@ import type { Hex } from "viem";
 import type { SummaryMoney } from "@/components/money/types";
 import { fillFingerprint, type BasisFill } from "@/farmhands/costbasis/costbasis";
 import vectors from "../../../../../schemas/money/vectors.json";
+import replay from "../../../../../schemas/money/summary-replay.json";
 import { address, cashflows, readFacts } from "./facts";
 import { recomputePlanBook, verifyMoney, type MoneySummary } from "./verify";
 
@@ -108,4 +109,27 @@ it("rebuilds a plan book from its grants' fills and compares its basis and finge
   expect(verifyMoney(summary)).toMatchObject({ status: "mismatch", fields: expect.arrayContaining([
     { field: "plan.assets[0].book.cost", status: "mismatch", expected: "50000000", reported: "0" },
   ]) });
+});
+
+
+describe("seeded Go summary responses", () => {
+  it.each([
+    ["hosted", "match"],
+    ["oversold", "unavailable"],
+    ["overlap", "match"],
+  ] as const)("%s", (name, status) => {
+    const summary = replay[name] as unknown as MoneySummary;
+    const proof = verifyMoney(summary);
+    expect(proof.status).toBe(status);
+    expect(proof.fields.filter((field) => field.status === "mismatch")).toEqual([]);
+    expect(proof.fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "plan.id", status: "match" }),
+      expect.objectContaining({ field: "plan.assets[0].asset.address", status: "match" }),
+      expect.objectContaining({ field: "money.worthTodayUsdE6", status: "match" }),
+      expect.objectContaining({
+        field: name === "overlap" ? "plan.assets[0].book" : "plan.assets[0].book.resultSinceHireUsdE6",
+        status: "match",
+      }),
+    ]));
+  });
 });
