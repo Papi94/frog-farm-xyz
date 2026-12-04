@@ -27,12 +27,29 @@ Each grant bounds the operator with a per-trade cap, a total budget, an expiry, 
 | Adapter | Route encoding | Venue |
 | --- | --- | --- |
 | `UniswapV3Adapter` | Packed v3 path `tokenIn \| fee \| ... \| tokenOut` | Uniswap SwapRouter02 `exactInput` |
+| `GuardedUniswapV3Adapter` | Same packed v3 path | SwapRouter02 `exactInput` after owner-set pool manipulation checks |
 | `UniswapV4Adapter` | `abi.encode(PoolKey)` for one pool (160 bytes) | Uniswap v4 PoolManager `unlock` and `swap` (no Universal Router or Permit2) |
 | `OracleSwapAdapter` (demo only) | `abi.encodePacked(tokenIn, tokenOut)` | Own inventory at the Chainlink price less a spread |
 
 The vault forwards only routes whose `keccak256` hash the owner granted. Adapters send output only back to the calling vault and keep no approvals. `UniswapV3Adapter` also keeps no balances; the demo `OracleSwapAdapter` holds its own fill inventory.
 
 A v4 route hash pins the whole `PoolKey`, including the fee and the hooks contract, so owners allowlist exact pools. The v4 adapter rejects native currency, pays the PoolManager only what the swap owes, and returns unused input to the vault. Hooks can change a swap's price. For example, the owner of the DynamicFee hook used by most Base stock pools can set the LP fee and a hook fee close to 100%. Output from such pools is protected only by the vault's oracle floor, so grant hooked pools only for tokens with the oracle check enabled.
+
+`GuardedUniswapV3Adapter` adds pool manipulation checks that the vault owner sets per vault and the operator cannot change. Before each swap it checks every hop: the pool must be the factory's (its CREATE2 address must have code), its spot tick must be within `maxSpotTwapDeviationBps` of its `twapWindow` mean tick, and the route's spot price must be within `maxSpotOracleDeviationBps` of the vault's own Chainlink prices. In the oracle-optional profile, the Chainlink check is skipped when the vault opts either token out of the oracle check; the production profile reverts `OracleCheckRequired` instead (see the profiles below). The adapter then raises the router's minimum output to the route's TWAP output after pool fees, less `maxSlippageBps`. With the Chainlink check on or off, the operator's minimum can never be looser than the owner's slippage setting. Defaults are 200, 300 and 50 bps with a 300 s window. Bounds are 10 to 1,000, 10 to 2,000 and 1 to 500 bps, and 120 to 3,600 s. The owner can explicitly opt out of the spot/TWAP check. The spot/Chainlink check can be opted out of only in the oracle-optional profile; the production profile refuses it with `OracleOptOutNotAllowed`. The slippage floor always applies. A pool whose observations do not cover the window reverts `ObservationTooShort`; raise its cardinality with `increaseObservationCardinalityNext`. Only the vault's `owner()` can call `setGuardConfig` and `resetGuardConfig`, directly or through `ownerExecute`. `guardSettings`, `twapQuote`, `twapMinOut` and `previewSwap` show the effective floor. The vault's oracle floor and balance check still run after the adapter.
+
+The adapter is deployed in one of two profiles, fixed at construction (`oracleRequired`):
+
+- **Production.** The Chainlink cross-check is mandatory. `setGuardConfig` refuses the opt-out (`OracleOptOutNotAllowed`), and a swap reverts `OracleCheckRequired(token)` while the vault has turned off the oracle check for either swap token. Base mainnet always deploys this profile.
+- **Oracle-optional.** The default on testnets. Bots may trade with Chainlink off. Then every reference comes from the pools themselves. A dislocation held for the whole TWAP window in a thin pool moves both the spot and the TWAP, so the spot/TWAP check and the TWAP floor agree with the distorted price. Use this profile only where that risk is accepted.
+
+Token decimals above 36 and feed decimals above 18 revert `UnsupportedTokenDecimals` or `UnsupportedFeedDecimals`. Quotes and Chainlink conversions use full-precision 512-bit `mulDiv` and revert `QuoteOverflow` rather than panic. The adapter checks it received exactly `amountIn` (`InputNotReceived` for fee-on-transfer input). It returns input the router did not consume to the vault. Only balance above what the adapter held before the swap is returned, so stray dust is never paid out. Because the TWAP floor is computed for the whole input, a fill short by more than the slippage setting reverts anyway.
+
+Gas, from the Base Sepolia fork tests, one hop:
+
+- On a fresh fee-500 pool, `execute` costs 322,189 with `UniswapV3Adapter` and 365,148 with the oracle-optional guarded adapter, so the guard adds 42,959.
+- On the live tUSDC/tWBTC pool, which has a 100-slot observation history, it costs 311,994 and 379,462 with the production profile, so the guard adds 67,468.
+
+On mock pools an extra hop adds about 26,000. Run the fork tests with `BASE_SEPOLIA_FORK_TESTS=true forge test --match-path test/fork/BaseSepoliaGuardedV3.fork.t.sol -vv`. One suite creates its own pool. The other runs against the live keeper-maintained pool at a pinned block.
 
 `src/demo/` holds testnet-only contracts for the Hedera permission demo: `DemoToken` (owner-mintable ERC20), `DemoPriceFeed` (owner-set feed for local anvil runs) and `OracleSwapAdapter`. Hedera testnet has no BTC/ETH liquidity we control, so `OracleSwapAdapter` fills swaps from its own inventory. Never enable these in a production vault.
 
@@ -43,6 +60,7 @@ A v4 route hash pins the whole `PoolKey`, including the fee and the hooks contra
 | Script | Purpose |
 | --- | --- |
 | `script/Deploy.s.sol` | Deploys `FrogVaultFactory` and `UniswapV3Adapter` from `deploy/chains.json` |
+| `script/DeployGuardedAdapter.s.sol` | Deploys `GuardedUniswapV3Adapter` after checking the router's factory and the pool init code hash against live pools |
 | `script/HederaDemo.s.sol` | Hedera testnet (or local anvil) grant, swap, over-limit and revocation demo |
 | `script/DeployFaucet.s.sol` | Deploys `TestnetFaucet` on Hedera testnet and mints its tUSDC and tWBTC |
 
