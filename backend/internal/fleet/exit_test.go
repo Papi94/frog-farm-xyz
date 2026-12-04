@@ -383,15 +383,23 @@ func TestFleetPendingSaleNeverSellsTwice(t *testing.T) {
 	if e := tickUnit(t, f, v); e.Status != StatusTraded || e.Reason != string(exec.StatusPending) {
 		t.Fatalf("pending sale: %+v", e)
 	}
-	// Its outcome is unknown: hold, whatever the price says, for as long as it takes.
-	w.market(clock, now.Add(5*time.Hour), 56_000e8, 0)
+	// Its outcome is unknown: hold, whatever the price says, for as long as it takes, and past the usual
+	// confirmation time name the transaction and its age.
+	w.market(clock, now.Add(time.Hour+5*time.Minute), 56_000e8, 0)
 	if e := tickUnit(t, f, v); e.Reason != string(trenchdigger.CodeTPPending) || len(w.c.Sent) != 2 {
 		t.Fatalf("unknown outcome: %+v", e)
+	}
+	w.market(clock, now.Add(5*time.Hour), 56_000e8, 0)
+	e := tickUnit(t, f, v)
+	r, _ := reason(e, trenchdigger.CodeSalePendingUnknown)
+	tx, _ := r.Field("tx")
+	if e.Reason != string(trenchdigger.CodeSalePendingUnknown) || "0x"+tx.Text != w.c.Sent[1].Hash().Hex() || len(w.c.Sent) != 2 {
+		t.Fatalf("unknown outcome, later: %+v", e)
 	}
 	// It lands; the indexer has not seen it.
 	h := w.land()
 	w.market(clock, now.Add(6*time.Hour), 56_000e8, 0)
-	e := tickUnit(t, f, v)
+	e = tickUnit(t, f, v)
 	if e.Reason != string(trenchdigger.CodeFinished) || len(w.c.Sent) != 2 {
 		t.Fatalf("after landing: %+v, %d sent", e, len(w.c.Sent))
 	}

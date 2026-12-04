@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -67,10 +68,12 @@ type vecFile struct {
 	Exit     []struct {
 		Name         string `json:"name"`
 		SellSharePct int64  `json:"sellSharePct"`
+		ResetAt      int64  `json:"resetAt"`
 		Fills        []struct {
 			Side string `json:"side"`
 			Paid string `json:"paid"`
 			Got  string `json:"got"`
+			At   int64  `json:"at"`
 		} `json:"fills"`
 		Expect struct {
 			Open                    bool
@@ -178,9 +181,17 @@ func TestGoldenVectors(t *testing.T) {
 		t.Run("exit/"+c.Name, func(t *testing.T) {
 			var fills []Fill
 			for _, x := range c.Fills {
-				fills = append(fills, Fill{Side: Side(x.Side), Paid: bigOf(t, x.Paid), Got: bigOf(t, x.Got)})
+				f := Fill{Side: Side(x.Side), Paid: bigOf(t, x.Paid), Got: bigOf(t, x.Got)}
+				if x.At > 0 {
+					f.At = time.Unix(x.At, 0)
+				}
+				fills = append(fills, f)
 			}
-			e, err := ExitOf(fills, c.SellSharePct)
+			var since time.Time
+			if c.ResetAt > 0 {
+				since = time.Unix(c.ResetAt, 0)
+			}
+			e, err := ExitOf(fills, c.SellSharePct, since)
 			if err != nil {
 				t.Fatal(err)
 			}

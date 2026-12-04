@@ -323,3 +323,80 @@ func TestTakeProfitOldPendingSaleStillHolds(t *testing.T) {
 	})
 	wantHold(t, eval(t, settingsV2(takeProfit(10, 50, AfterRepeat)), old), CodeTPPending, "")
 }
+
+// run plays ticks on a market at 50,000, applying each sale to the book as a fill, and moves the settings' reset time
+// to the tick at resetAt (an owner settings update). The market stays fresh at now, so the ticks are stamped a minute
+// apart just before it. It returns each tick's outcome code and the total sold.
+func run(t *testing.T, set string, ticks, resetAt int, perTrade int64) ([]sdk.Code, int64) {
+	t.Helper()
+	b := bought(calm())
+	if perTrade > 0 {
+		b.SellGrant(big.NewInt(perTrade), big.NewInt(1_000_000))
+	}
+	var codes []sdk.Code
+	var sold int64
+	for i := range ticks {
+		at := now.Add(-time.Duration(ticks-i) * time.Minute)
+		snap := b.Build()
+		if i == resetAt {
+			b.Edit(func(s *sdk.Snapshot) { s.Book.ResetAt = at })
+			snap.Book.ResetAt = at
+		}
+		o := sdktest.Evaluate(t, Spec(), set, snap)
+		if o.Action == sdk.ActionSell {
+			q := o.Order.AmountIn.Int64()
+			sold += q
+			codes = append(codes, o.Reasons[0].Code)
+			b.Edit(func(s *sdk.Snapshot) {
+				txN++
+				s.Book.Trades = append(s.Book.Trades, sdk.Trade{Time: at, Side: sdk.ActionSell, Asset: sdktest.AssetSymbol,
+					Amount: big.NewInt(q), Out: big.NewInt(q * 500), Filled: true, TxHash: fmt.Sprintf("0x%064x", txN)})
+				s.Asset.Token.Balance = new(big.Int).Sub(s.Asset.Token.Balance, big.NewInt(q))
+			})
+			continue
+		}
+		codes = append(codes, o.Hold.Code)
+	}
+	return codes, sold
+}
+
+// Regression: an owner settings update after a sale must not turn the finished exit into a sale every tick. The new
+// settings start one fresh exit on what is left, with its own target, and then reach their terminal state.
+func TestTakeProfitSettingsUpdateAfterSale(t *testing.T) {
+	// stop, 50%: sell 22500 of 45000, finished; after the update one fresh sale of half the rest, 11250, finished.
+	codes, sold := run(t, settingsV2(takeProfit(10, 50, AfterStop)), 6, 2, 0)
+	want := []sdk.Code{CodeTPSold, CodeFinished, CodeTPSold, CodeFinished, CodeFinished, CodeFinished}
+	if fmt.Sprint(codes) != fmt.Sprint(want) || sold != 33750 {
+		t.Fatalf("stop: codes %v sold %d, want %v and 33750", codes, sold, want)
+	}
+	// repeat, 50%: one sale, then waiting for a buy; after the update one fresh sale, then waiting again.
+	codes, sold = run(t, settingsV2(takeProfit(10, 50, AfterRepeat)), 6, 2, 0)
+	if codes[0] != CodeTPSold || codes[1] != CodeTPRearm || codes[2] != CodeTPSold || codes[3] != CodeTPRearm ||
+		codes[4] != CodeTPRearm || codes[5] != CodeTPRearm || sold != 33750 {
+		t.Fatalf("repeat: codes %v sold %d", codes, sold)
+	}
+	// With no update the exit sells exactly its target.
+	if _, sold := run(t, settingsV2(takeProfit(10, 50, AfterStop)), 6, -1, 0); sold != 22500 {
+		t.Fatalf("no update: sold %d", sold)
+	}
+	// An update in the middle of a 100% exit clamped to 20000 per trade restarts the target on what is left, never
+	// beyond it: 20000, then 20000 and 5000 of the 25000 left, then finished.
+	codes, sold = run(t, settingsV2(takeProfit(10, 100, AfterStop)), 6, 1, 20000)
+	if sold != 45000 || fmt.Sprint(codes) != fmt.Sprint([]sdk.Code{CodeTPSold, CodeTPSold, CodeTPSold, CodeFinished, CodeFinished, CodeFinished}) {
+		t.Fatalf("100%%: codes %v sold %d", codes, sold)
+	}
+}
+
+func TestSalePendingUnknownNamesTheTransaction(t *testing.T) {
+	hash := "0x" + strings.Repeat("ab", 32)
+	old := bought(calm()).Edit(func(s *sdk.Snapshot) {
+		s.Book.Trades = append(s.Book.Trades, sdk.Trade{Time: now.Add(-3 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol,
+			Amount: big.NewInt(22500), Pending: true, TxHash: hash})
+	})
+	o := eval(t, settingsV2(takeProfit(10, 50, AfterStop)), old)
+	wantHold(t, o, CodeSalePendingUnknown,
+		"Held. A sale of tWBTC sent 3 hours ago is waiting to confirm, so no other sale is made until it does. Transaction "+hash+".")
+	if tx, _ := o.Hold.Field("tx"); "0x"+tx.Text != hash {
+		t.Fatalf("tx = %q", tx.Text)
+	}
+}

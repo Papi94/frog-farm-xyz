@@ -257,7 +257,7 @@
       "expect": {"maxAmountPerTrade": "73333333333333334", "totalBudget": "133333333333333334"}
     }
   ],
-  "exitRule": "A sale in progress is the run of sells at the end of the fills, with no buy after it. target = sellAmount(units just before its first sell, sellSharePct); sold = the run's sells; remaining = max(target - sold, 0), capped at the units still held. open = false with no such run. finished-took-profit (after stop) needs an open run with remaining 0; remaining above 0 is take-profit-partial.",
+  "exitRule": "A sale in progress is the run of sells at the end of the fills, with no buy after it, from its first sell at or after resetAt (when the current settings took effect; absent means every sell counts). Sells before resetAt are not part of it. target = sellAmount(units just before that first sell, sellSharePct); sold = the run's sells from there; remaining = max(target - sold, 0), capped at the units still held. open = false with no such run, and a due sale then starts one. finished-took-profit (after stop) needs an open run with remaining 0; remaining above 0 is take-profit-partial; with repeat an open run with remaining 0 waits for a buy. Times are unix seconds.",
   "exit": [
     {"name": "no-sells", "sellSharePct": 50, "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}],
       "expect": {"open": false, "target": "0", "sold": "0", "remaining": "0"}},
@@ -276,6 +276,17 @@
     {"name": "buy-after-sale-closes-run", "sellSharePct": 50,
       "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "sell", "paid": "10000", "got": "5500000"}, {"side": "buy", "paid": "10000000", "got": "25000"}],
       "expect": {"open": false, "target": "0", "sold": "0", "remaining": "0"}},
+    {"name": "finished-run-before-settings-update", "sellSharePct": 50, "resetAt": 300,
+      "fills": [{"side": "buy", "paid": "20000000", "got": "45000", "at": 100}, {"side": "sell", "paid": "22500", "got": "11250000", "at": 200}],
+      "expect": {"open": false, "target": "0", "sold": "0", "remaining": "0"}},
+    {"name": "fresh-run-after-settings-update", "sellSharePct": 50, "resetAt": 300,
+      "fills": [{"side": "buy", "paid": "20000000", "got": "45000", "at": 100}, {"side": "sell", "paid": "22500", "got": "11250000", "at": 200},
+        {"side": "sell", "paid": "11250", "got": "5625000", "at": 400}],
+      "expect": {"open": true, "target": "11250", "sold": "11250", "remaining": "0"}},
+    {"name": "partial-run-split-by-settings-update", "sellSharePct": 100, "resetAt": 300,
+      "fills": [{"side": "buy", "paid": "20000000", "got": "45000", "at": 100}, {"side": "sell", "paid": "8000", "got": "4000000", "at": 200},
+        {"side": "sell", "paid": "8000", "got": "4000000", "at": 400}],
+      "expect": {"open": true, "target": "37000", "sold": "8000", "remaining": "29000"}},
     {"name": "second-run-after-repeat-buy", "sellSharePct": 50,
       "fills": [{"side": "buy", "paid": "10000000", "got": "20000"}, {"side": "sell", "paid": "10000", "got": "5500000"}, {"side": "buy", "paid": "15000000", "got": "30000"}, {"side": "sell", "paid": "5000", "got": "2750000"}],
       "expect": {"open": true, "target": "20000", "sold": "5000", "remaining": "15000"}}

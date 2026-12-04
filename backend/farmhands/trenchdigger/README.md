@@ -45,7 +45,13 @@ Each asset in a basket has its own position, sale, and finish.
   grant's per-trade limit makes one sale smaller, the rest sells on the next ticks while the price stays above the line.
   The journal says how much is sold and how much is left. Trench Digger is not finished until all of it is sold.
 - **Never twice.** If a sale was sent and its outcome is not known yet, nothing else is sold. The runner reads that
-  sale's receipt each tick and counts it once it lands.
+  sale's receipt each tick and counts it once it lands. After 10 minutes the journal names the transaction and how
+  long it has waited. If the transaction was dropped and the operator's account has since used its nonce for another
+  transaction, it can never land, and the runner clears it by itself. If it is still waiting in the network, the
+  operator can replace it with another transaction of the same nonce, and the runner clears it on the next tick.
+- **New settings start fresh.** Sales made under earlier settings stay in the position, but they are not part of the
+  sale in progress. New owner settings can start one new take-profit on what is left. They never make a finished or
+  partly done sale sell more than its own target.
 
 For example, Trench Digger buys 10 USDC of BTC at $50,000 and gets 0.000199 BTC after the 0.5% test-market fee. At
 $52,000 the position is worth $10.348, up 3.48%, and the journal says "Up 3.48% on tWBTC. Selling 50% at +10%." At
@@ -90,6 +96,7 @@ raise the sell limit.
 | `sell-permission-too-small` | The sell grant has nothing left for the rest. Carries `need` and `allowed`. |
 | `take-profit-rearm` | Past the line with `repeat`, waiting for a new buy. |
 | `take-profit-pending` | A sale was sent and its outcome is not known yet. Nothing else is sold. |
+| `sale-pending-unknown` | The same, after 10 minutes. Carries `tx` (the hash without `0x`), `age`, and `sent`. |
 | `basis-invalid` | The fills do not add up to a position, so no sale is made. |
 | `basis-unverified` | The runner could not match the fills with the chain before a sale. |
 
