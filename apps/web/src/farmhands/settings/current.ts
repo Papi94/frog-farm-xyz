@@ -12,12 +12,19 @@ import { decodeSettingsCalldata } from "./transaction";
 
 const MAX_ACTIVITY_CANDIDATES = 8;
 const MAX_SETTINGS_RESPONSE_BYTES = 256 * 1024;
+const HEDERA_MIRROR_URLS = {
+  295: "https://mainnet.mirrornode.hedera.com",
+  296: "https://testnet.mirrornode.hedera.com",
+} as const;
+const LONG_ZERO_ADDRESS = /^0x0{24}([0-9a-f]{16})$/i;
 const ownerEvents = [
   getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
   getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
 ] as const;
 const ownerTopics: readonly Hex[] = ownerEvents.map((event) => toEventSelector(event));
 type SettingsReader = Pick<PublicClient, "getTransaction" | "getTransactionReceipt" | "getBlockNumber" | "getLogs" | "readContract">;
+type SettingsChainConfig = ChainConfig & { mirrorUrl?: string };
+type OwnerMatcher = (sender: Address, owner: Address) => Promise<boolean>;
 
 type Farmhand = FarmhandSettings["farmhand"];
 const currentFarmhands = HIRE_ROSTER.flatMap((entry) => entry.mode === "basket" ? [entry.id] : []);
@@ -31,7 +38,7 @@ export type CurrentFarmhandSettings<T> = {
   source: "indexer" | "chain";
 };
 export type ReadCurrentSettings<T> = {
-  config: ChainConfig;
+  config: SettingsChainConfig;
   vault: Address;
   /** Supply the confirmed hire or settings-update hash when available. */
   transactionHash?: Hex;
@@ -42,6 +49,27 @@ export type ReadCurrentSettings<T> = {
 };
 
 const isHash = (value: unknown): value is Hex => typeof value === "string" && isHex(value, { strict: true }) && size(value) === 32;
+
+function ownerMatcher(config: SettingsChainConfig, signal: AbortSignal): OwnerMatcher {
+  const mirrorUrl = config.id === 295 || config.id === 296 ? config.mirrorUrl ?? HEDERA_MIRROR_URLS[config.id] : undefined;
+  const aliases = new Map<string, Promise<string | undefined>>();
+  return async (sender, owner) => {
+    const ownerAddress = owner.toLowerCase();
+    if (sender.toLowerCase() === ownerAddress) return true;
+    const longZero = LONG_ZERO_ADDRESS.exec(sender);
+    if (!mirrorUrl || !longZero) return false;
+
+    const account = `0.0.${BigInt(`0x${longZero[1]}`)}`;
+    let alias = aliases.get(account);
+    if (!alias) {
+      alias = readIndexerJson(new URL(mirrorUrl), `/api/v1/accounts/${account}`, MAX_SETTINGS_RESPONSE_BYTES, signal)
+        .then((body) => object(body) && typeof body.evm_address === "string" ? body.evm_address.toLowerCase() : undefined)
+        .catch(() => undefined);
+      aliases.set(account, alias);
+    }
+    return await alias === ownerAddress;
+  };
+}
 
 /** Only take a lookup hint from the indexer. The app retrieves and verifies the actual calldata on chain. */
 async function readIndexerHints(config: ChainConfig, vault: Address, farmhand: Farmhand | undefined, signal: AbortSignal): Promise<IndexedHint[]> {
@@ -62,7 +90,7 @@ async function readIndexerHints(config: ChainConfig, vault: Address, farmhand: F
 }
 
 async function readCandidate<T>(
-  client: SettingsReader, vault: Address, hint: IndexedHint,
+  client: SettingsReader, vault: Address, hint: IndexedHint, matchesOwner: OwnerMatcher,
   source: CurrentFarmhandSettings<T>["source"], validate: (value: unknown) => T,
 ): Promise<CurrentFarmhandSettings<T> | undefined> {
   try {
@@ -79,7 +107,7 @@ async function readCandidate<T>(
     const owner = await client.readContract({
       address: vault, abi: frogVaultAbi, functionName: "owner", blockTag: "latest",
     });
-    if (tx.from.toLowerCase() !== owner.toLowerCase() || receipt.from.toLowerCase() !== owner.toLowerCase()) return undefined;
+    if (!await matchesOwner(tx.from, owner) || !await matchesOwner(receipt.from, owner)) return undefined;
     const decoded = decodeSettingsCalldata(tx.input);
     if (hint.settingsHash && hint.settingsHash.toLowerCase() !== decoded.settingsHash.toLowerCase()) return undefined;
     const farmhand = object(decoded.value) ? decoded.value.farmhand : undefined;
@@ -110,19 +138,20 @@ export async function readCurrentFarmhandSettings<T>(
   { config, vault, transactionHash, farmhand, activity = [], validate, signal }: ReadCurrentSettings<T>,
 ): Promise<CurrentFarmhandSettings<T> | null> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(HIRE_READ_TIMEOUT_MS)]);
+  const matchesOwner = ownerMatcher(config, deadline);
   let available: CurrentFarmhandSettings<T> | null = null;
   const fallback = () => available;
   const hints = new Set(activity.filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet")
     .flatMap(({ transactionHash }) => transactionHash ? [transactionHash] : []));
   const hashes = [...(transactionHash ? [transactionHash] : []), ...[...hints].slice(0, MAX_ACTIVITY_CANDIDATES)];
   const candidates = [...new Map(hashes.map((hash) => [hash.toLowerCase(), hash])).values()];
-  const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, "chain", validate)));
+  const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, matchesOwner, "chain", validate)));
   const newest = (found: readonly (CurrentFarmhandSettings<T> | undefined)[]) =>
     found.reduce<CurrentFarmhandSettings<T> | null>((best, current) =>
       current && (!best || current.blockNumber > best.blockNumber ||
         (current.blockNumber === best.blockNumber && current.transactionIndex > best.transactionIndex)) ? current : best, null);
   const indexer = withRouteDeadline(readIndexerHints(config, vault, farmhand, deadline)
-    .then(async (hints) => newest(await Promise.all(hints.map((hint) => readCandidate(client, vault, hint, "indexer", validate)))))
+    .then(async (hints) => newest(await Promise.all(hints.map((hint) => readCandidate(client, vault, hint, matchesOwner, "indexer", validate)))))
     .catch(() => null), () => null, 3_000);
   return withRouteDeadline(Promise.all([verify(candidates), indexer]).then(async ([found, indexed]) => {
     signal.throwIfAborted();
