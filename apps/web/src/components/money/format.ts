@@ -3,6 +3,8 @@ import type { StatusKind } from "@/components/ui";
 import type {
   PlanEndReason,
   PlanEndStateKind,
+  PlanKind,
+  PlanSettingsStatus,
   SummaryPlan,
   SummaryTokenBalance,
   VaultSummaryV1,
@@ -219,8 +221,19 @@ export function formatAgeRelative(unixSeconds: string | number, referenceUnixSec
   return `${Math.round(delta / 86_400)}d ago`;
 }
 
-export function formatFarmhandName(farmhand: string | null, kind?: "hosted" | "byo"): string {
-  if (kind === "byo" || farmhand === null) return "Your own agent";
+export function formatFarmhandName(
+  farmhand: string | null,
+  kind?: PlanKind,
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
+  if (kind === "byo") return "Your own agent";
+  if (kind === "hosted") {
+    if (settingsStatus === "missing" || settingsStatus === "invalid" || farmhand === null) {
+      return "Hosted plan";
+    }
+  } else if (farmhand === null) {
+    return "Your own agent";
+  }
   if (farmhand === "trench-digger") return "Trench Digger";
   if (farmhand === "weathervane") return "Weathervane";
   if (farmhand === "blue-chip") return "Blue Chip";
@@ -275,7 +288,13 @@ export function describeSummaryStatus(summary: VaultSummaryV1): { label: string;
   }
   const plan = summary.plan;
   if (!plan) return { label: "No active plan", kind: "neutral" };
-  const name = formatFarmhandName(plan.farmhand, plan.kind);
+  if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
+    return { label: "Hosted plan · Settings missing", kind: "warning" };
+  }
+  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") {
+    return { label: "Hosted plan · Settings invalid", kind: "danger" };
+  }
+  const name = formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus);
   if (plan.state === "starting") return { label: `${name} · Waiting for first check`, kind: "info" };
   if (plan.state === "parked") return { label: `${name} · Paused at loss stop`, kind: "danger" };
   if (plan.state === "finished") {

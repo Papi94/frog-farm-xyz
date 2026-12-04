@@ -136,15 +136,39 @@ export interface HeartbeatExecution {
   minAmountOut: string;
 }
 
+export type PlanKind = "hosted" | "byo";
+
+export type PlanSettingsStatus = "verified" | "missing" | "invalid";
+
 export interface HeartbeatResponse {
   chainId: number;
   vault: Address | string;
   planId: Hex | string | null;
+  planKind: PlanKind | null;
+  settingsStatus: PlanSettingsStatus | null;
+  settingsInvalidCode: string | null;
   settingsHash: Hex | string | null;
   indexedBlock: number;
   liveness: PlanLiveness | null;
   reports: readonly unknown[];
   latestExecution: HeartbeatExecution | null;
+}
+
+export interface ActivityHireItem {
+  id: string;
+  kind: "hire";
+  time: string;
+  block: number;
+  txHash: Hex | string;
+  planId: Hex | string;
+  planKind: PlanKind;
+  farmhand: string | null;
+  settingsStatus: PlanSettingsStatus | null;
+  settingsInvalidCode: string | null;
+  replacedPlanId: Hex | string | null;
+  grants: readonly string[];
+  settingsHash: Hex | string | null;
+  raw: readonly unknown[];
 }
 
 export type PlanState = "starting" | "running" | "parked" | "finished";
@@ -261,9 +285,11 @@ export interface PlanLatestReportRef {
 
 export interface VaultPlanSummary {
   planId: Hex | string;
-  kind: "hosted" | "byo";
+  kind: PlanKind;
   farmhand: string | null;
   operator: Address | string;
+  settingsStatus: PlanSettingsStatus | null;
+  settingsInvalidCode: string | null;
   settings: PlanSettingsSummary | null;
   hiredAt: PlanBlockTime;
   state: PlanState;

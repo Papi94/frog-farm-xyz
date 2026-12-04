@@ -71,7 +71,7 @@ export function buildEndStateView(
   const kind = stateOverride ?? deriveEndStateKind(plan);
   if (!kind) return null;
 
-  const farmhandName = plan ? formatFarmhandName(plan.farmhand, plan.kind) : "Your plan";
+  const farmhandName = plan ? formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus) : "Your plan";
   const primaryAsset = findPrimaryNonStableToken(summary);
   const primaryStable = findPrimaryStableToken(summary);
   const planAsset = plan?.assets[0];

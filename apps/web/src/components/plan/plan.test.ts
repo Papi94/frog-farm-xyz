@@ -18,9 +18,11 @@ import {
   PlanStory,
   ProofPill,
   renderCatalogReason,
+  renderPlanHowItEndsLine,
   settingsHashMatches,
   TakeProfitBar,
   WatchLine,
+  type ActivityHireItem,
   type DecisionPayloadV2,
   type HeartbeatResponse,
   type HoldPayloadV2,
@@ -29,11 +31,15 @@ import {
   type VaultPlanSummary,
 } from "./index";
 
+import activityHostedInvalidHire from "../../../../../schemas/examples/indexer/activity.v1/valid/hosted-settings-invalid-hire.json";
 import heartbeatByoQuiet from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/byo-quiet.json";
+import heartbeatHostedMissing from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/hosted-settings-missing.json";
 import heartbeatLivePlan from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/live-plan.json";
 import heartbeatStarting from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/starting.json";
 import summaryByoStarting from "../../../../../schemas/examples/indexer/summary.v1/valid/byo-starting.json";
 import summaryFinishedTookProfit from "../../../../../schemas/examples/indexer/summary.v1/valid/finished-took-profit.json";
+import summaryHostedInvalid from "../../../../../schemas/examples/indexer/summary.v1/valid/hosted-settings-invalid.json";
+import summaryHostedMissing from "../../../../../schemas/examples/indexer/summary.v1/valid/hosted-settings-missing.json";
 import summaryTrenchDiggerTp from "../../../../../schemas/examples/indexer/summary.v1/valid/trench-digger-take-profit.json";
 import summaryWeathervaneSellOnly from "../../../../../schemas/examples/indexer/summary.v1/valid/weathervane-sell-only.json";
 import decisionTdDipBuy from "../../../../../schemas/examples/reports/decision.v2/valid/trench-digger-dip-buy.json";
@@ -50,10 +56,14 @@ const tdPlan = summaryTrenchDiggerTp.plan as unknown as VaultPlanSummary;
 const wvSellOnlyPlan = summaryWeathervaneSellOnly.plan as unknown as VaultPlanSummary;
 const finishedTpPlan = summaryFinishedTookProfit.plan as unknown as VaultPlanSummary;
 const byoStartingPlan = summaryByoStarting.plan as unknown as VaultPlanSummary;
+const hostedMissingPlan = summaryHostedMissing.plan as unknown as VaultPlanSummary;
+const hostedInvalidPlan = summaryHostedInvalid.plan as unknown as VaultPlanSummary;
 
 const hbLive = heartbeatLivePlan as unknown as HeartbeatResponse;
 const hbStarting = heartbeatStarting as unknown as HeartbeatResponse;
 const hbByoQuiet = heartbeatByoQuiet as unknown as HeartbeatResponse;
+const hbHostedMissing = heartbeatHostedMissing as unknown as HeartbeatResponse;
+const hireHostedInvalid = activityHostedInvalidHire.items[0] as unknown as ActivityHireItem;
 
 const repTdWaiting = holdTdTpWaiting as unknown as HoldPayloadV2;
 const repWvInCash = holdWvInCash as unknown as HoldPayloadV2;
@@ -657,6 +667,131 @@ describe("PlanStory", () => {
         .length - 1,
     ).toBe(1);
     assertCopyRules(byoChainNoteHtml, "PlanStory:byo-starting");
+  });
+
+  it("uses plan-exit-* catalog codes for PlanPath 'How it ends' and plan-parked for parked fallback", () => {
+    // 1. plan-exit-take-profit (stop)
+    expect(renderPlanHowItEndsLine(tdPlan)).toBe(
+      "Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.",
+    );
+    // 2. plan-exit-take-profit-repeat
+    expect(
+      renderPlanHowItEndsLine({
+        ...tdPlan,
+        settings: tdPlan.settings
+          ? {
+              ...tdPlan.settings,
+              exit: { mode: "takeProfit", upPct: 20, sellSharePct: 25, after: "repeat" },
+            }
+          : null,
+      }),
+    ).toBe("Sells 25% of its tWBTC once it is up 20% on cost, then keeps buying dips with the budget left.");
+    // 3. plan-exit-on-park-hold
+    expect(renderPlanHowItEndsLine(wvSellOnlyPlan)).toBe(
+      "If Weathervane parks at your loss stop, it stops trading and your tWBTC stays in your vault.",
+    );
+    // 4. plan-exit-on-park-cash
+    expect(
+      renderPlanHowItEndsLine({
+        ...wvSellOnlyPlan,
+        settings: wvSellOnlyPlan.settings ? { ...wvSellOnlyPlan.settings, onPark: "exit-to-cash" } : null,
+      }),
+    ).toBe("If Weathervane parks at your loss stop, it sells your tWBTC for tUSDC, then stops trading.");
+    // 5. plan-exit-on-date
+    expect(renderPlanHowItEndsLine(byoStartingPlan)).toBe(
+      "The plan ends on Dec 7, 2026. Your tokens stay in your vault until you withdraw.",
+    );
+    // 6. plan-exit-until-stopped
+    expect(renderPlanHowItEndsLine({ ...byoStartingPlan, endsAt: null })).toBe(
+      "The plan runs until you stop it. Your tokens stay in your vault until you withdraw.",
+    );
+
+    // Verify PlanStory mounts plan-exit-take-profit in PlanPath.
+    const tdStoryHtml = renderToStaticMarkup(
+      createElement(PlanStory, { plan: tdPlan, latestReport: repLiveEmbedded, proof: TEST_VERIFIED_PROOF }),
+    );
+    expect(tdStoryHtml).toContain("Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.");
+
+    // Verify parked fallback uses plan-parked when latestReport is null (and does NOT print plan-starting).
+    const parkedPlan: VaultPlanSummary = {
+      ...wvSellOnlyPlan,
+      state: "parked",
+      activity: null,
+    };
+    const parkedHtml = renderToStaticMarkup(
+      createElement(PlanStory, { plan: parkedPlan, latestReport: null, nowSeconds: summaryWeathervaneSellOnly.asOf.time }),
+    );
+    expect(parkedHtml).toContain(
+      "Weathervane is parked. It makes no trades until you review it and let it trade again.",
+    );
+    expect(parkedHtml).not.toContain("Your permissions are live. Your money is in your vault.");
+    assertCopyRules(parkedHtml, "PlanStory:parked-fallback");
+  });
+
+  it("renders catalog settings-missing and settings-invalid lines for unverified hosted plans without ever naming a Farmhand", () => {
+    expect(hbHostedMissing.planKind).toBe("hosted");
+    expect(hbHostedMissing.settingsStatus).toBe("missing");
+    expect(hbHostedMissing.settingsInvalidCode).toBeNull();
+    expect(hbHostedMissing.settingsHash).toBeNull();
+
+    expect(hireHostedInvalid.planKind).toBe("hosted");
+    expect(hireHostedInvalid.farmhand).toBeNull();
+    expect(hireHostedInvalid.settingsStatus).toBe("invalid");
+    expect(hireHostedInvalid.settingsInvalidCode).toBe("buy-not-granted");
+    expect(hireHostedInvalid.settingsHash).toBeNull();
+
+    // Hosted + settings missing in PlanStory
+    const missingHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: hostedMissingPlan,
+        latestReport: null,
+        nowSeconds: summaryHostedMissing.asOf.time,
+      }),
+    );
+    const missingText = stripTags(missingHtml);
+    expect(missingText).toContain("This plan's settings aren't on-chain yet, so its Farmhand holds.");
+    expect(missingText).toContain("The plan ends on Jan 3, 2027. Your tokens stay in your vault until you withdraw.");
+    expect(missingText).not.toContain("Trench Digger");
+    expect(missingText).not.toContain("Weathervane");
+    expect(missingText).not.toContain("Blue Chip");
+    expect(missingText).not.toContain("Your own agent");
+    expect(missingText).not.toContain("Your permissions are live. Your money is in your vault.");
+    assertCopyRules(missingHtml, "PlanStory:hosted-missing");
+
+    // Hosted + settings invalid in PlanStory (catalog line + code description in fine print)
+    const invalidHtml = renderToStaticMarkup(
+      createElement(PlanStory, {
+        plan: hostedInvalidPlan,
+        latestReport: null,
+        nowSeconds: summaryHostedInvalid.asOf.time,
+      }),
+    );
+    const invalidText = stripTags(invalidHtml);
+    expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
+    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("buy-not-granted");
+    expect(invalidText).not.toContain("Trench Digger");
+    expect(invalidText).not.toContain("Weathervane");
+    expect(invalidText).not.toContain("Blue Chip");
+    expect(invalidText).not.toContain("Your own agent");
+    assertCopyRules(invalidHtml, "PlanStory:hosted-invalid");
+
+    // Standalone Heartbeat driven directly from heartbeat.v1/valid/hosted-settings-missing.json
+    const hbMissingHtml = renderToStaticMarkup(
+      createElement(Heartbeat, {
+        liveness: hbHostedMissing.liveness!,
+        kind: hbHostedMissing.planKind!,
+        settingsStatus: hbHostedMissing.settingsStatus,
+        settingsInvalidCode: hbHostedMissing.settingsInvalidCode,
+        report: null,
+      }),
+    );
+    const hbMissingText = stripTags(hbMissingHtml);
+    expect(hbMissingText).toContain("This plan's settings aren't on-chain yet, so its Farmhand holds.");
+    expect(hbMissingText).not.toContain("Trench Digger");
+    expect(hbMissingText).not.toContain("Weathervane");
+    expect(hbMissingText).not.toContain("Your own agent");
+    assertCopyRules(hbMissingHtml, "Heartbeat:hosted-missing");
   });
 });
 

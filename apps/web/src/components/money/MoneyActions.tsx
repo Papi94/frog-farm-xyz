@@ -45,7 +45,10 @@ export interface MoneyActionsProps {
  */
 export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[] {
   const plan = summary.plan;
-  const farmhandName = plan ? formatFarmhandName(plan.farmhand, plan.kind) : null;
+  const isHostedUnverified = Boolean(
+    plan && plan.kind === "hosted" && (plan.settingsStatus === "missing" || plan.settingsStatus === "invalid"),
+  );
+  const farmhandName = plan ? formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus) : null;
   const primaryAsset = findPrimaryNonStableToken(summary);
   const primaryStable = findPrimaryStableToken(summary);
   const heldBalances = describeHeldBalances(summary.money.byToken);
@@ -63,7 +66,7 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
       : [];
   const hasLiveBuy = liveBuyGrants.length > 0;
   const hasLiveSell = liveSellGrants.length > 0;
-  const isTrenchDigger = plan?.farmhand === "trench-digger";
+  const isTrenchDigger = !isHostedUnverified && plan?.farmhand === "trench-digger";
   const isByo = plan?.kind === "byo";
 
   const options: MoneyActionOption[] = [];
@@ -101,9 +104,11 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
   if (plan && plan.state !== "finished" && (hasLiveBuy || hasLiveSell)) {
     const stopLabel = isByo
       ? "Stop your agent"
-      : isTrenchDigger && hasLiveBuy
-        ? "Stop buying"
-        : `Stop ${farmhandName ?? "plan"}`;
+      : isHostedUnverified
+        ? "Stop this plan"
+        : isTrenchDigger && hasLiveBuy
+          ? "Stop buying"
+          : `Stop ${farmhandName ?? "plan"}`;
     const stopId: MoneyActionKind = isTrenchDigger && hasLiveBuy ? "stop-buying" : "stop-plan";
     const stopDescription = isTrenchDigger && hasLiveBuy
       ? hasLiveSell

@@ -4,6 +4,13 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { formatUnits } from "viem";
 import { art, type ArtAsset } from "@/art/manifest";
 import { Icon } from "@/components/icons";
+import {
+  isHostedSettingsUnverified,
+  renderHostedSettingsLine,
+  renderPlanCatalogLine,
+  renderPlanHowItEndsLine,
+  renderPlanParkedLine,
+} from "@/components/plan/catalogAdapter";
 import { SpotArt } from "@/components/SpotArt";
 import { Notice, Status, durationLabel } from "@/components/ui";
 import { Meter } from "@/components/ui/Meter";
@@ -54,29 +61,13 @@ export interface PlanResultsProps {
 
 function artworkForPlan(plan: SummaryPlan): ArtAsset {
   if (plan.kind === "byo") return art.customAgentFarmhand;
+  if (isHostedSettingsUnverified(plan.kind, plan.settingsStatus)) return art.restingFarmhand;
   if (plan.farmhand === "trench-digger") return art.trenchDigger;
   if (plan.farmhand === "weathervane") {
     return plan.state === "parked" ? art.weathervaneResting : art.weathervane;
   }
   if (plan.farmhand === "blue-chip") return art.blueChipPepe;
   return art.restingFarmhand;
-}
-
-function describeExitRule(plan: SummaryPlan, assetSymbol: string): string {
-  const exit = plan.settings?.exit;
-  if (plan.farmhand === "trench-digger") {
-    if (exit?.mode === "takeProfit") {
-      return `Sell ${exit.sellSharePct}% at +${exit.upPct}%, then ${exit.after}`;
-    }
-    return plan.endsAt
-      ? `Stops at budget or ${formatUtcShortDate(plan.endsAt)} · Holds ${assetSymbol}`
-      : `Stops when budget is spent · Holds ${assetSymbol}`;
-  }
-  if (plan.farmhand === "weathervane") {
-    const onPark = plan.settings?.onPark === "exit-to-cash" ? "moves to cash on stop" : "holds tokens on stop";
-    return plan.endsAt ? `${formatUtcShortDate(plan.endsAt)} or loss stop · ${onPark}` : `Loss stop · ${onPark}`;
-  }
-  return plan.endsAt ? `Ends ${formatUtcShortDate(plan.endsAt)}` : "Active until you stop it";
 }
 
 export type WeathervaneStance =
@@ -401,7 +392,11 @@ export function PlanResults({
     );
   }
 
-  const farmhandName = formatFarmhandName(plan.farmhand, plan.kind);
+  const unverifiedSettingsStatus = isHostedSettingsUnverified(plan.kind, plan.settingsStatus)
+    ? plan.settingsStatus
+    : null;
+  const hostedUnverified = unverifiedSettingsStatus !== null;
+  const farmhandName = formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus);
   const statusBadge = describeSummaryStatus(summary);
   const planAsset = plan.assets[0];
   const book = planAsset?.book ?? null;
@@ -409,9 +404,10 @@ export function PlanResults({
   const assetSymbol = planAsset?.asset.symbol ?? "asset";
   const stableSymbol = planAsset?.stable.symbol ?? "cash";
 
-  const isTrenchDigger = plan.farmhand === "trench-digger";
-  const isWeathervane = plan.farmhand === "weathervane";
+  const isTrenchDigger = !hostedUnverified && plan.farmhand === "trench-digger";
+  const isWeathervane = !hostedUnverified && plan.farmhand === "weathervane";
   const isByo = plan.kind === "byo";
+  const howItEndsLine = renderPlanHowItEndsLine(plan);
 
   const buyGrant = plan.grants.find((grant) => grant.role === "buy");
   const sellGrant = plan.grants.find((grant) => grant.role === "sell");
@@ -441,29 +437,37 @@ export function PlanResults({
         ? "Buy and sell limits"
         : "Scoped on-chain limits";
 
-  const rightNowValue = isTrenchDigger
-    ? book && book.upBps !== null && planAsset?.takeProfit
-      ? `${formatBpsPct(book.upBps)} toward +${planAsset.takeProfit.upPct}%`
-      : buyGrant && planAsset
-        ? `${formatTokenRaw(buyGrant.spentRaw, planAsset.stable.decimals, stableSymbol)} of ${formatTokenRaw(buyGrant.totalBudgetRaw, planAsset.stable.decimals, stableSymbol)} spent`
-        : statusBadge.label
-    : isWeathervane && stance
-      ? stance.status === "unavailable"
-        ? "Price unavailable right now"
-        : stance.status === "empty"
-          ? "No vault balance yet"
-          : stance.inMarket
-            ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
-            : `In cash · 100% ${stance.stableSymbol}`
-      : statusBadge.label;
+  const rightNowValue = hostedUnverified
+    ? plan.settingsStatus === "missing"
+      ? "Settings missing"
+      : "Settings invalid"
+    : plan.state === "parked"
+      ? renderPlanParkedLine(plan.farmhand, plan.kind, plan.settingsStatus)
+      : isTrenchDigger
+        ? book && book.upBps !== null && planAsset?.takeProfit
+          ? `${formatBpsPct(book.upBps)} toward +${planAsset.takeProfit.upPct}%`
+          : buyGrant && planAsset
+            ? `${formatTokenRaw(buyGrant.spentRaw, planAsset.stable.decimals, stableSymbol)} of ${formatTokenRaw(buyGrant.totalBudgetRaw, planAsset.stable.decimals, stableSymbol)} spent`
+            : statusBadge.label
+        : isWeathervane && stance
+          ? stance.status === "unavailable"
+            ? "Price unavailable right now"
+            : stance.status === "empty"
+              ? "No vault balance yet"
+              : stance.inMarket
+                ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
+                : `In cash · 100% ${stance.stableSymbol}`
+          : statusBadge.label;
 
-  const rightNowDetail = plan.activity === "sell-only"
-    ? "Buying is stopped."
-    : plan.liveness.lastCheckAt
-      ? `Last signed check at ${formatUtcTime(plan.liveness.lastCheckAt)}`
-      : plan.state === "starting"
-        ? "Waiting for the first signed check."
-        : undefined;
+  const rightNowDetail = hostedUnverified
+    ? undefined
+    : plan.activity === "sell-only"
+      ? "Buying is stopped."
+      : plan.liveness.lastCheckAt
+        ? `Last signed check at ${formatUtcTime(plan.liveness.lastCheckAt)}`
+        : plan.state === "starting"
+          ? "Waiting for the first signed check."
+          : undefined;
 
   const tpProgressPct =
     book && book.upBps !== null && planAsset?.takeProfit
@@ -614,7 +618,10 @@ export function PlanResults({
           <div className="money-overlap-row">
             <span>
               <strong>More than one plan has live permissions on this vault.</strong>{" "}
-              Active plans: {summary.overlap.plans.map((entry) => formatFarmhandName(entry.farmhand, entry.kind)).join(" and ")}.
+              Active plans:{" "}
+              {summary.overlap.plans
+                .map((entry) => formatFarmhandName(entry.farmhand, entry.kind, entry.settingsStatus))
+                .join(" and ")}.
             </span>
             {onStopOverlap && (
               <button type="button" className="btn btn-danger btn-small" onClick={onStopOverlap}>
@@ -634,11 +641,13 @@ export function PlanResults({
             <div>
               <h2>{farmhandName}</h2>
               <p className="small muted">
-                {isTrenchDigger
-                  ? `Dip-buying plan · Rules only · ${describeExitRule(plan, assetSymbol)}`
-                  : isWeathervane
-                    ? `50-day trend plan · Moves between ${assetSymbol} and ${stableSymbol}`
-                    : "Your own agent · Not run by Frog Farm"}
+                {hostedUnverified
+                  ? "Hosted plan · Scoped on-chain limits"
+                  : isTrenchDigger
+                    ? "Dip-buying plan · Rules only"
+                    : isWeathervane
+                      ? `50-day trend plan · Moves between ${assetSymbol} and ${stableSymbol}`
+                      : "Your own agent · Not run by Frog Farm"}
               </p>
             </div>
           </div>
@@ -658,7 +667,7 @@ export function PlanResults({
               detail: rightNowDetail,
             }}
             howItEnds={{
-              value: describeExitRule(plan, assetSymbol),
+              value: howItEndsLine,
             }}
             activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
           />
@@ -905,23 +914,42 @@ export function PlanResults({
             </>
           )}
 
-          {/* BYO / OTHER PLAN VIEW */}
+          {/* BYO / UNVERIFIED HOSTED / OTHER PLAN VIEW */}
           {!isTrenchDigger && !isWeathervane && (
             <>
               <div className="hire-contract-box">
                 <div className="money-tile-head">
                   <span className="fh-qa-kicker">
-                    {isByo ? "YOUR OWN AGENT · SCOPED ON-CHAIN LIMITS" : "PLAN STATUS"}
+                    {hostedUnverified
+                      ? plan.settingsStatus === "invalid"
+                        ? "HOSTED PLAN · SETTINGS CHECK"
+                        : "HOSTED PLAN · SETTINGS PENDING"
+                      : isByo
+                        ? "YOUR OWN AGENT · SCOPED ON-CHAIN LIMITS"
+                        : "PLAN STATUS"}
                   </span>
                   <span className="badge">On-chain block {summary.asOf.block}</span>
                 </div>
                 <p className="hire-contract-sentence">
-                  {plan.state === "starting"
-                    ? "Your permissions are live. Your money is in your vault. Waiting for the first signed check."
-                    : book
-                      ? `${formatDirectionUsdE6(book.resultSinceHireUsdE6)} across ${book.fills} on-chain ${book.fills === 1 ? "fill" : "fills"}`
-                      : statusBadge.label}
+                  {unverifiedSettingsStatus
+                    ? renderHostedSettingsLine(unverifiedSettingsStatus)
+                    : plan.state === "starting"
+                      ? renderPlanCatalogLine("plan-starting")
+                      : plan.state === "parked"
+                        ? renderPlanParkedLine(plan.farmhand, plan.kind, plan.settingsStatus)
+                        : book
+                          ? `${formatDirectionUsdE6(book.resultSinceHireUsdE6)} across ${book.fills} on-chain ${book.fills === 1 ? "fill" : "fills"}`
+                          : statusBadge.label}
                 </p>
+                {plan.kind === "hosted" && plan.settingsStatus === "invalid" && plan.settingsInvalidCode && (
+                  <details className="game-fine-print">
+                    <summary>Read the fine print</summary>
+                    <div className="game-fine-print-body">
+                      <p className="small">{renderPlanCatalogLine(plan.settingsInvalidCode)}</p>
+                      <p className="small muted mono">Code: {plan.settingsInvalidCode}</p>
+                    </div>
+                  </details>
+                )}
               </div>
 
               {(buyGrant || sellGrant) && planAsset && (
@@ -959,7 +987,7 @@ export function PlanResults({
                   {summary.previousPlans.map((prev) => (
                     <li key={prev.planId}>
                       <span>
-                        <strong>{formatFarmhandName(prev.farmhand, prev.farmhand ? "hosted" : "byo")}</strong> ·{" "}
+                        <strong>{formatFarmhandName(prev.farmhand, prev.kind, prev.settingsStatus)}</strong> ·{" "}
                         {formatEndReasonLabel(prev.endReason)} · {formatUtcDate(prev.hiredAt.time)} to{" "}
                         {formatUtcDate(prev.endedAt.time)}
                       </span>

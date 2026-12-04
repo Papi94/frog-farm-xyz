@@ -140,11 +140,17 @@ export interface PlanAsset {
   price: PlanAssetPrice | null;
 }
 
+export type PlanKind = "hosted" | "byo";
+
+export type PlanSettingsStatus = "verified" | "missing" | "invalid";
+
 export interface SummaryPlan {
   planId: string;
-  kind: "hosted" | "byo";
+  kind: PlanKind;
   farmhand: string | null;
   operator: string;
+  settingsStatus: PlanSettingsStatus | null;
+  settingsInvalidCode: string | null;
   settings: SummaryPlanSettings | null;
   hiredAt: BlockTime;
   state: PlanState;
@@ -167,7 +173,9 @@ export interface SummaryPlan {
 
 export interface PreviousPlan {
   planId: string;
+  kind: PlanKind;
   farmhand: string | null;
+  settingsStatus: PlanSettingsStatus | null;
   hiredAt: BlockTime;
   endedAt: BlockTime;
   endReason: PlanEndReason | "replaced";
@@ -176,8 +184,9 @@ export interface PreviousPlan {
 
 export interface OverlapPlanEntry {
   planId: string;
-  kind: "hosted" | "byo";
+  kind: PlanKind;
   farmhand: string | null;
+  settingsStatus: PlanSettingsStatus | null;
   operator: string;
   grants: readonly string[];
 }

@@ -107,6 +107,7 @@ describe("MoneyTiles", () => {
     expect(text).toContain("+1.04%");
     expect(text).toContain("Ahead $5.22");
     expect(text).toContain("Market move on deposits");
+    expect(text).toContain("$0.00");
     expect(text).toContain("+$5.22");
     expect(text).toContain("350.00 tUSDC");
     expect(text).toContain("0.00293 tWBTC");
@@ -141,7 +142,7 @@ describe("MoneyTiles", () => {
 });
 
 describe("ValueChart", () => {
-  it("renders a hand-rolled SVG with net deposited step line, stale gap band, and marker details from seven-days fixture", () => {
+  it("renders a hand-rolled SVG with net deposited step line, markers, and round provenance from seven-days fixture", () => {
     const summary = loadSummaryFixture("trench-digger-take-profit");
     const history = loadHistoryFixture("seven-days");
     const html = renderToStaticMarkup(
@@ -155,17 +156,19 @@ describe("ValueChart", () => {
 
     expect(html).toContain("<svg");
     expect(html).toContain("money-chart-line-deposited");
-    expect(html).toContain("money-chart-stale-band");
+    expect(html).toContain("money-chart-line-value");
+    expect(html).not.toContain("money-chart-stale-band");
     expect(html).toContain("money-chart-marker-deposit");
+    expect(html).toContain("money-chart-marker-withdraw");
     expect(html).toContain("money-chart-marker-buy");
 
     expect(text).toContain("Vault value over time");
     expect(text).toContain("On-chain balances · Chainlink rounds");
-    expect(text).toContain("Price feed stale");
+    expect(text).not.toContain("Price feed stale during shaded window");
     expect(text).toContain("tWBTC");
     expect(text).toContain("Bought 0.00097168 tWBTC with 50.00 tUSDC");
-    expect(text).toContain("Chainlink round 18446744073709562434");
-    expect(text).toContain("Chainlink $51,457.00");
+    expect(text).toContain("Chainlink round 18446744073709562402");
+    expect(text).toContain("Chainlink $51,400.00");
     expect(text).toContain("Testnet USD");
   });
 
@@ -226,6 +229,7 @@ describe("PlanResults", () => {
     const text = stripTags(html);
 
     expect(text).toContain("Trench Digger");
+    expect(text).toContain("Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.");
     expect(text).toContain("You've accumulated 0.00293 tWBTC at an average of $51,194.54");
     expect(text).toContain("Progress to take profit · +3.47% of +10%");
     expect(text).toContain("Sell 50% · then stop");
@@ -407,6 +411,29 @@ describe("PlanResults", () => {
     );
     expect(overlapText).toContain("More than one plan has live permissions on this vault.");
     expect(overlapText).toContain("Stop the older plan");
+  });
+
+  it("renders hosted-settings-missing and hosted-settings-invalid fixtures with catalog copy and never a Farmhand name", () => {
+    const missing = loadSummaryFixture("hosted-settings-missing");
+    const missingText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: missing })));
+    expect(missingText).toContain("Hosted plan");
+    expect(missingText).toContain("This plan's settings aren't on-chain yet, so its Farmhand holds.");
+    expect(missingText).toContain("The plan ends on Jan 3, 2027. Your tokens stay in your vault until you withdraw.");
+    expect(missingText).not.toContain("Trench Digger");
+    expect(missingText).not.toContain("Weathervane");
+    expect(missingText).not.toContain("Blue Chip");
+    expect(missingText).not.toContain("Your own agent");
+
+    const invalid = loadSummaryFixture("hosted-settings-invalid");
+    const invalidText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: invalid })));
+    expect(invalidText).toContain("Hosted plan");
+    expect(invalidText).toContain("This plan's settings didn't pass checks, so its Farmhand holds.");
+    expect(invalidText).toContain("The permit has no live grant to buy an asset in the settings.");
+    expect(invalidText).toContain("buy-not-granted");
+    expect(invalidText).not.toContain("Trench Digger");
+    expect(invalidText).not.toContain("Weathervane");
+    expect(invalidText).not.toContain("Blue Chip");
+    expect(invalidText).not.toContain("Your own agent");
   });
 });
 

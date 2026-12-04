@@ -1,6 +1,15 @@
 import catalogData from "../../../../../schemas/reports/catalog.json";
 import { formatTokenAmount } from "@/lib/format";
-import type { PlanLiveness, ReportField, ReportFieldKind, ReportReason } from "./types";
+import type {
+  PlanEndReason,
+  PlanKind,
+  PlanLiveness,
+  PlanSettingsStatus,
+  PlanState,
+  ReportField,
+  ReportFieldKind,
+  ReportReason,
+} from "./types";
 
 /**
  * Thin catalog render adapter over schemas/reports/catalog.json.
@@ -120,7 +129,7 @@ export function formatCatalogField(field: ReportField): string {
       return `${formatTokenAmount(BigInt(field.value), field.decimals)} ${field.symbol}`;
     }
     case "time":
-      return formatUtcClock(field.value);
+      return field.key === "endsAt" ? formatUtcDay(field.value) : formatUtcClock(field.value);
     case "seconds":
       return formatSecondsDuration(field.value);
     case "name":
@@ -131,11 +140,26 @@ export function formatCatalogField(field: ReportField): string {
   }
 }
 
-/** Resolves a strategy or farmhand slug through catalog.names with a plain fallback. */
-export function catalogDisplayName(slug: string | null | undefined, kind: "hosted" | "byo" = "hosted"): string {
-  if (slug && catalog.names[slug]) return catalog.names[slug];
+/** True when a hosted plan's settings are missing or failed verification (so no Farmhand name is verified). */
+export function isHostedSettingsUnverified(
+  kind: PlanKind,
+  settingsStatus?: PlanSettingsStatus | null,
+): settingsStatus is "missing" | "invalid" {
+  return kind === "hosted" && (settingsStatus === "missing" || settingsStatus === "invalid");
+}
+
+/**
+ * Resolves a verified Farmhand slug through catalog.names.
+ * Never returns a Farmhand name for BYO plans or for hosted plans with missing/invalid settings.
+ */
+export function catalogDisplayName(
+  slug: string | null | undefined,
+  kind: PlanKind = "hosted",
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
   if (kind === "byo") return "Your own agent";
-  return "Hosted Farmhand";
+  if (isHostedSettingsUnverified(kind, settingsStatus) || !slug) return "Hosted plan";
+  return catalog.names[slug] ?? "Hosted plan";
 }
 
 function lookupCatalogEntry(code: string, strategy?: string | null): CatalogEntry | undefined {
@@ -184,6 +208,107 @@ export function renderCatalogReason(reason: ReportReason, strategy?: string | nu
 /** Renders one plan-level catalog code (e.g. plan-starting, plan-sell-only, plan-ended-took-profit). */
 export function renderPlanCatalogLine(code: string, fields: readonly ReportField[] = []): string {
   return renderCatalogReason({ code, fields }, null);
+}
+
+/** Renders the canonical catalog sentence for hosted plans whose settings are missing or invalid. */
+export function renderHostedSettingsLine(settingsStatus: "missing" | "invalid"): string {
+  return renderPlanCatalogLine(settingsStatus === "missing" ? "settings-missing" : "settings-invalid");
+}
+
+/** Renders the canonical catalog sentence when a plan is parked without a latest report. */
+export function renderPlanParkedLine(
+  farmhand: string | null | undefined,
+  kind: PlanKind,
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
+  const farmhandValue = isHostedSettingsUnverified(kind, settingsStatus)
+    ? catalogDisplayName(null, kind, settingsStatus)
+    : farmhand ?? catalogDisplayName(null, kind, settingsStatus);
+  return renderPlanCatalogLine("plan-parked", [
+    { key: "farmhand", kind: "name", value: farmhandValue },
+  ]);
+}
+
+const PLAN_END_REASON_CODE: Record<Exclude<PlanEndReason, null>, string> = {
+  stopped: "plan-ended-stopped",
+  "took-profit": "plan-ended-took-profit",
+  "budget-used": "plan-ended-budget-used",
+  "ended-on-date": "plan-ended-on-date",
+};
+
+export interface PlanExitSummaryInput {
+  kind: PlanKind;
+  farmhand: string | null;
+  settingsStatus?: PlanSettingsStatus | null;
+  settings: {
+    exit?:
+      | { mode: "hold" }
+      | {
+          mode: "takeProfit";
+          upPct: number;
+          sellSharePct: 25 | 50 | 100;
+          after: "stop" | "repeat";
+        };
+    onPark?: "hold" | "exit-to-cash";
+  } | null;
+  state: PlanState;
+  endReason: PlanEndReason;
+  endsAt: string | null;
+  assets: readonly {
+    asset: { symbol: string };
+    stable: { symbol: string };
+  }[];
+}
+
+/**
+ * Renders PlanPath's "How it ends" sentence strictly through schemas/reports/catalog.json:
+ * - Finished plans -> plan-ended-{stopped,took-profit,budget-used,on-date}
+ * - Take profit -> plan-exit-take-profit / plan-exit-take-profit-repeat
+ * - Weathervane onPark -> plan-exit-on-park-cash / plan-exit-on-park-hold
+ * - End date -> plan-exit-on-date
+ * - Open-ended -> plan-exit-until-stopped
+ */
+export function renderPlanHowItEndsLine(plan: PlanExitSummaryInput): string {
+  const unverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
+  const farmhandValue = unverified
+    ? catalogDisplayName(null, plan.kind, plan.settingsStatus)
+    : plan.farmhand ?? catalogDisplayName(null, plan.kind, plan.settingsStatus);
+  const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
+  const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
+
+  if (plan.state === "finished" && plan.endReason) {
+    return renderPlanCatalogLine(PLAN_END_REASON_CODE[plan.endReason], [
+      { key: "farmhand", kind: "name", value: farmhandValue },
+    ]);
+  }
+  if (!unverified && plan.settings?.exit?.mode === "takeProfit") {
+    const exit = plan.settings.exit;
+    const code = exit.after === "repeat" ? "plan-exit-take-profit-repeat" : "plan-exit-take-profit";
+    return renderPlanCatalogLine(code, [
+      { key: "sellSharePct", kind: "count", value: String(exit.sellSharePct) },
+      { key: "asset", kind: "symbol", value: primaryAsset },
+      { key: "upPct", kind: "count", value: String(exit.upPct) },
+    ]);
+  }
+  if (!unverified && plan.settings?.onPark) {
+    if (plan.settings.onPark === "exit-to-cash") {
+      return renderPlanCatalogLine("plan-exit-on-park-cash", [
+        { key: "farmhand", kind: "name", value: farmhandValue },
+        { key: "asset", kind: "symbol", value: primaryAsset },
+        { key: "stable", kind: "symbol", value: primaryStable },
+      ]);
+    }
+    return renderPlanCatalogLine("plan-exit-on-park-hold", [
+      { key: "farmhand", kind: "name", value: farmhandValue },
+      { key: "asset", kind: "symbol", value: primaryAsset },
+    ]);
+  }
+  if (plan.endsAt) {
+    return renderPlanCatalogLine("plan-exit-on-date", [
+      { key: "endsAt", kind: "time", value: plan.endsAt },
+    ]);
+  }
+  return renderPlanCatalogLine("plan-exit-until-stopped");
 }
 
 /** Renders the canonical liveness sentence strictly from catalog.json plan templates. */
