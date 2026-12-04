@@ -43,8 +43,8 @@ Code, copy the verified files into `.claude/skills/frogfarm-agent/` in the proje
 ## 3. Build
 
 If `binary.source.commit` is null, no build is pinned. Follow the choice in `SKILL.md` section 3: stop, or, on
-testnet and only if the user says so, use a frogfarm-agent the user built and gives you the absolute path to.
-Never search for a binary, and never build from a branch or `@latest`.
+testnet and only if the user says so, use a frogfarm-agent the user built and gives you the absolute path to, in
+practice mode only. Never search for a binary, and never build from a branch or `@latest`.
 
 From a clone:
 
@@ -62,10 +62,14 @@ GOTOOLCHAIN=$toolchain CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags
 shasum -a 256 frogfarm-agent
 ```
 
-If the clone fails, for example because the repository is private, and the manifest has `binary.source.archive`,
-build from that archive instead. It is `git archive` of `backend/` at the pinned commit, served from the same site:
+If the clone fails, for example because the repository is private, tell the user and offer two choices: wait for
+the signed release, or ask the owner for source access. While the repository is private, the owner publishes a
+source archive only with approval. Only if the verified manifest pins `binary.source.archive`, build from it: it
+is `git archive` at the pinned commit of the build inputs of `cmd/frogfarm-agent`, listed in `archive.files`,
+served from the same site:
 
 ```sh
+toolchain=$(jq -r .binary.source.goToolchain manifest.json)
 url=$(jq -r .binary.source.archive.url manifest.json)
 want=$(jq -r .binary.source.archive.sha256 manifest.json)
 curl -fsS "https://<site>$url" -o frogfarm-agent-src.tar.gz
@@ -163,8 +167,10 @@ REPORTER_PASSWORD_FILE = "/abs/path/keys/reporter.pass"
 
 Omit `env` entirely to run key-free.
 
-**Going live.** Only after the user says so: ask the user to change `--practice` to `--live` in the MCP config and
-restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it still
+**Going live.** Only after the user says so, and only with a release binary: the manifest is signed and pins a
+commit, and the running binary's SHA-256 equals `binary.sha256` for this platform. Any other binary stays in
+practice mode. The manifest comparison in section 3 checks consistency, not a signature. Then ask the user to
+change `--practice` to `--live` in the MCP config and restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it still
 says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before sending any
 report.
 

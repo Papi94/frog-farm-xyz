@@ -100,8 +100,8 @@ offer two choices and wait:
 
 - a. stop until a signed release pins a commit, or
 - b. on testnet only, and only if the user says so in this conversation, use a frogfarm-agent the user built and
-  gives you the absolute path to. Run `<path> version`, `<path> manifest` and `shasum -a 256 <path>`, show the user
-  all three, do the manifest check below, and record the hash.
+  gives you the absolute path to, in practice mode only. Run `<path> version`, `<path> manifest` and
+  `shasum -a 256 <path>`, show the user all three, do the manifest check below, and record the hash.
 
 Never search for a binary, and never build from a branch or `@latest`.
 
@@ -118,9 +118,9 @@ GOTOOLCHAIN=$toolchain CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags
 ./frogfarm-agent version
 ```
 
-If the clone fails, for example because the repository is private, use `binary.source.archive` when the manifest
-has one: download `archive.url` from the same site, check that its SHA-256 equals `archive.sha256`, unpack it, and
-run the same two `go` commands in its `backend` directory. If the manifest has no archive, tell the user and stop.
+If the clone fails, for example because the repository is private, tell the user and offer two choices: wait for
+the signed release, or ask the owner for source access. Only if the manifest pins `binary.source.archive`, which
+the owner publishes only with approval, you may build from it instead, as `references/install.md` shows.
 
 - If `binary.sha256` has an entry for this platform, the SHA-256 of the built file must equal it.
 - The chains, factories, adapters, tokens, feeds and RPC URLs that the binary has compiled in must equal the
@@ -130,6 +130,11 @@ run the same two `go` commands in its `backend` directory. If the manifest has n
 ```sh
 diff <(jq -S -f assets/manifest-compare.jq manifest.json) <(./frogfarm-agent manifest | jq -S -f assets/manifest-compare.jq)
 ```
+
+**Which binary may go live.** A binary may trade live only if the manifest is signed, pins a commit, and the
+SHA-256 of the binary the server runs equals `binary.sha256` for this platform: the signed release build, or your
+own build of the pinned commit with the same hash. Any other binary, including one the user built from an unpinned
+or different commit, runs in practice mode only. The manifest comparison above checks consistency, not a signature.
 
 ## 4. Register it as a local MCP server
 
@@ -195,11 +200,19 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
 4. **Authorize the reporter.** When `grant_limits` shows the new permission, call `authorize_reporter`.
 5. **Practice.** For each tick: `grant_limits`, `quote_within_grant`, `simulate_trade`, then `execute_trade`. In
    practice mode it runs every check and answers `dryRun: true`, `broadcast: false`. Show the user the result.
-6. **Go live** only when the user says so. Ask the user to change `--practice` to `--live` in the MCP config and
-   restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it
-   still says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before you send
-   any report. Before every trade, run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault
-   balance, enforces the price floor, and simulates again before it sends.
+6. **Go live** only when the user says so, and only after this checklist passes. Otherwise stay in practice and
+   tell the user which item failed:
+   - the manifest's `signatureStatus` is `signed` and you verified it, and `binary.source.commit` is not null;
+   - the running binary's SHA-256 equals the manifest's `binary.sha256` for this platform. Take it from
+     `result.manifest.binary.sha256` in `vault_status` when present, otherwise ask the user to paste
+     `shasum -a 256 <path>`;
+   - the user asked to go live in this conversation.
+
+   Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
+   `vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call
+   `authorize_reporter` again and see `submission.status: accepted` before you send any report. Before every trade,
+   run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault balance,
+   enforces the price floor, and simulates again before it sends.
 7. **Check in.** After each tick, call `sign_report` and `submit_report` with typed reason codes, never prose. See
    `references/reporting.md` for the codes, such as `byo-waiting-signal` and `byo-cash-used`.
 8. **Review.** Call `activity` for fills, cost basis and check-ins. Quote only its numbers.
