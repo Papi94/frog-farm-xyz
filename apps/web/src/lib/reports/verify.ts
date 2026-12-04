@@ -16,10 +16,41 @@ export type ReportProof = {
   authorization?: SignatureProof;
   currentAuthorization?: SignatureProof;
   computedPayloadHash?: Hex;
+  signedSettingsHash?: Hex;
+  expectedSettingsHash?: Hex | null;
 };
-export type Failure = { status: "failed"; code: VerificationCode; proof: ReportProof };
-export type Verified = { status: "verified"; proof: ReportProof; payload: Payload };
-export type Verification = Failure | Verified;
+export type ProofEnvelopeMeta = {
+  sequence?: string;
+  grantId?: string;
+  reporter?: Address;
+  operator?: Address;
+  payloadHash?: Hex;
+  settingsHash?: Hex;
+};
+
+export type Failure = ProofEnvelopeMeta & {
+  status: "failed";
+  verified: false;
+  failureCode: VerificationCode;
+  eip712: ReportProof;
+  /** Compatibility with the report history view. */
+  code: VerificationCode;
+  proof: ReportProof;
+};
+export type Verified = ProofEnvelopeMeta & {
+  status: "verified";
+  verified: true;
+  eip712: ReportProof;
+  proof: ReportProof;
+  payload: Payload;
+};
+export type Pending = ProofEnvelopeMeta & { status: "pending"; verified: false };
+export type ProofResult = Verified | Failure | Pending;
+export type Verification = ProofResult;
+
+export function failedProof(code: VerificationCode, proof: ReportProof = {}, meta: ProofEnvelopeMeta = {}): Failure {
+  return { ...meta, status: "failed", verified: false, code, failureCode: code, eip712: proof, proof };
+}
 
 export type GrantEvidence = {
   chainId: number;
@@ -28,6 +59,8 @@ export type GrantEvidence = {
   operator: Address;
   /** undefined: grant is open; null: revoked but the chain timestamp could not be read. */
   revokedAt?: bigint | null;
+  /** Hash verified from the owner's plan. Null means the plan has no settings. Omit while evidence is pending. */
+  settingsHash?: Hex | null;
 };
 
 const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
@@ -75,22 +108,29 @@ export async function verifyAuthorization(input: unknown, operator?: Address) {
 }
 
 export async function verifyReport(
-  input: unknown, authorization: unknown, grant: GrantEvidence, now: bigint,
+  input: unknown, authorization: unknown, grant: GrantEvidence | undefined, now: bigint,
   current: unknown = null,
-): Promise<Verification> {
+): Promise<ProofResult> {
   const proof: ReportProof = {};
-  const fail = (code: VerificationCode): Failure => ({ status: "failed", code, proof });
+  const meta: ProofEnvelopeMeta = {};
+  const fail = (code: VerificationCode) => failedProof(code, proof, meta);
+  const pending = (): Pending => ({ ...meta, status: "pending", verified: false });
   if (!isReportRequest(input)) return fail("malformed");
+  const { report } = input;
+  meta.sequence = report.sequence;
+  meta.grantId = report.grantId;
   const bytes = decodePayloadBytes(input.payloadBase64);
   if (typeof bytes === "string") return fail(bytes);
-  const { report } = input;
   const signed = await signatureProof(input, report.reporter);
   proof.report = signed.proof;
   proof.computedPayloadHash = keccak256(bytes);
   if (signed.code) return fail(signed.code);
   if (proof.computedPayloadHash !== report.payloadHash) return fail("payload-hash-mismatch");
+  meta.reporter = signed.proof.signer;
+  meta.payloadHash = proof.computedPayloadHash;
   const payload = parsePayload(bytes, report.kind);
   if (!payload) return fail("payload-invalid");
+  if (!grant) return pending();
   if (input.chainId !== grant.chainId) return fail("unsupported-chain");
   if (!same(report.vault, grant.vault)) return fail("unknown-vault");
   if (BigInt(report.grantId) !== grant.grantId || !same(report.operator, grant.operator)) return fail("operator-mismatch");
@@ -103,6 +143,7 @@ export async function verifyReport(
     return fail("reporter-not-authorized");
   }
 
+  meta.operator = auth.proof.signer;
   const issuedAt = BigInt(report.issuedAt);
   if (issuedAt > BigInt(authorization.authorization.expiresAt)) return fail("authorization-expired");
   if (grant.revokedAt === null) return fail("unavailable");
@@ -120,8 +161,20 @@ export async function verifyReport(
       latest.reporter === zeroAddress || !same(latest.reporter, report.reporter)) return fail("reporter-not-authorized");
     if (BigInt(latest.nonce) < BigInt(authorization.authorization.nonce) ||
       (latest.nonce === authorization.authorization.nonce && checked.proof?.digest !== auth.proof?.digest)) return fail("stale-nonce");
+    if (issuedAt > BigInt(latest.expiresAt)) return fail("authorization-expired");
   } else {
     return fail("reporter-not-authorized");
   }
-  return { status: "verified", proof, payload };
+
+  if (payload.value.schemaVersion === "2") {
+    const signedHash = payload.value.settingsHash;
+    proof.signedSettingsHash = signedHash;
+    proof.expectedSettingsHash = grant.settingsHash;
+    if (grant.settingsHash === undefined) return pending();
+    if (grant.settingsHash === null ? signedHash !== undefined : !signedHash || !same(signedHash, grant.settingsHash)) {
+      return fail("payload-invalid");
+    }
+    meta.settingsHash = signedHash;
+  }
+  return { ...meta, status: "verified", verified: true, eip712: proof, proof, payload };
 }
