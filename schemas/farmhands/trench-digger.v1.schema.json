@@ -162,7 +162,7 @@
       ]
     },
     "maxSourceGapPct": {
-      "description": "The Farmhand holds while Coinbase and Chainlink differ by more than this many percent. The UI default is 2.",
+      "description": "The Farmhand holds while the gap between Coinbase and Chainlink is at or above this many percent. The UI default is 2.",
       "type": "number",
       "minimum": 0.1,
       "maximum": 10
