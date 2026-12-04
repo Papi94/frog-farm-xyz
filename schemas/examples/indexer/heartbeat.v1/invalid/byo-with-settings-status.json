@@ -1,0 +1,56 @@
+{
+  "chainId": 296,
+  "vault": "0xb100000000000000000000000000000000000006",
+  "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+  "planKind": "byo",
+  "settingsStatus": "verified",
+  "settingsInvalidCode": null,
+  "settingsHash": null,
+  "indexedBlock": 43922302,
+  "liveness": {
+    "status": "quiet",
+    "lastCheckAt": "1796380000",
+    "nextCheckAt": "1796381800"
+  },
+  "reports": [
+    {
+      "authorization": {
+        "authorization": {
+          "expiresAt": "1798949268",
+          "grantId": "9",
+          "nonce": "1",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "reporter": "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "signature": "0x8b31981ed69db6f48cbf012ee6b62a385314de2367ac798687c19a196c0c7df368ccf26aecd1d6eec947370e4de61921a8f62ca6157d859436ec12ce190ba7771b"
+      },
+      "chainId": 296,
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJteS1kaXAtYWdlbnQiLCJ2ZXJzaW9uIjoiMC4xLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImV4dGVybmFsIn0sImRyeVJ1biI6ZmFsc2UsInN0YXRlIjoid2FpdGluZyIsInJlYXNvbkNvZGUiOiJieW8td2FpdGluZy1zaWduYWwiLCJyZWFzb25zIjpbeyJjb2RlIjoiYnlvLXdhaXRpbmctc2lnbmFsIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6InRXQlRDIn1dfSx7ImNvZGUiOiJ4LXJzaS1oaWdoIiwiZmllbGRzIjpbeyJrZXkiOiJyc2kiLCJraW5kIjoiYnBzIiwidmFsdWUiOiI3MTAwIn1dfV0sIndhdGNoIjpbXSwiY2hlY2tlZEF0IjoiMTc5NjM4MDAwMCIsIm5leHRDaGVja0F0IjoiMTc5NjM4MTgwMCIsImNvYWxlc2NlIjp7ImNvdW50IjoiMSIsInNpbmNlQXQiOiIxNzk2MzgwMDAwIn0sImNoZWNrcyI6W119",
+      "receivedAt": 1796380001,
+      "report": {
+        "grantId": "9",
+        "issuedAt": "1796380000",
+        "kind": "hold",
+        "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+        "payloadHash": "0xddf88f96817826d38da6c1556745421768c6add94be1441145f75d8b66abd1a1",
+        "reporter": "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
+        "sequence": "4",
+        "vault": "0xb100000000000000000000000000000000000006"
+      },
+      "schemaVersion": "1",
+      "signature": "0x53332e3caba1cd92f29081f45ddc5346e971ab640090bfc6e34a03bbee3d349b284f5c962a51e7950cb9d124184ea7afed1084350648410e738a46613418c0fd1b"
+    }
+  ],
+  "latestExecution": {
+    "grantId": "9",
+    "txHash": "0x9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e",
+    "block": 43915000,
+    "blockTime": "1796370000",
+    "tokenIn": "0x600d000000000000000000000000000000000001",
+    "tokenOut": "0x9a65000000000000000000000000000000000002",
+    "amountIn": "10000000",
+    "amountOut": "19400",
+    "minAmountOut": "19300"
+  }
+}

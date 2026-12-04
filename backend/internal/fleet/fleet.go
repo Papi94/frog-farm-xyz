@@ -161,6 +161,10 @@ type Fleet struct {
 	modelOnce sync.Once
 	model     sdk.DecisionModel
 	modelErr  error
+
+	// hires is the hire watcher (watch.go), nil when off. trigger is the journal trigger while hires are served.
+	hires   *hireWatcher
+	trigger string
 }
 
 // New validates the configuration. verifier must read the chain for operator cfg.Operator.
@@ -258,11 +262,13 @@ type VaultReport struct {
 }
 
 // Run ticks every interval until ctx ends. A tick that overruns its interval is followed at once by the next; ticks
-// never overlap.
+// never overlap. With the hire watcher on (WatchHires), new hires are served between ticks on this goroutine.
 func (f *Fleet) Run(ctx context.Context, interval time.Duration) error {
+	hires, stopWatch := f.startHireWatch(ctx)
+	defer stopWatch()
 	for {
 		start := time.Now()
-		f.Tick(ctx)
+		f.ticked(f.Tick(ctx))
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -270,10 +276,18 @@ func (f *Fleet) Run(ctx context.Context, interval time.Duration) error {
 		if wait < 0 {
 			wait = 0
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(wait):
+		next := time.NewTimer(wait)
+	between:
+		for {
+			select {
+			case <-ctx.Done():
+				next.Stop()
+				return nil
+			case <-hires:
+				f.serveHires(ctx)
+			case <-next.C:
+				break between
+			}
 		}
 	}
 }
@@ -710,6 +724,8 @@ type JournalEntry struct {
 	State       string       `json:"state,omitempty"`
 	Watch       []sdk.Reason `json:"watch,omitempty"`
 	NextCheckAt int64        `json:"nextCheckAt,omitempty"`
+	// Trigger is what started the serve: tick, or hire from the hire watcher.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 const maxDetail = 512
@@ -721,6 +737,7 @@ func (f *Fleet) journal(v common.Address, e JournalEntry) JournalEntry {
 	e.Vault = strings.ToLower(v.Hex())
 	e.Operator = strings.ToLower(f.cfg.Operator.Hex())
 	e.DryRun = f.cfg.DryRun
+	e.Trigger = f.journalTrigger()
 	e.Detail = bound(f.cfg.Redactor.String(e.Detail))
 	e.Reason = bound(f.cfg.Redactor.String(e.Reason))
 	dir := vaultDir(f.cfg.StateDir, f.cfg.Chain.ChainID, v)
@@ -791,6 +808,7 @@ func (f *Fleet) journalFleet(e JournalEntry) {
 	e.ChainID = f.cfg.Chain.ChainID
 	e.Operator = strings.ToLower(f.cfg.Operator.Hex())
 	e.DryRun = f.cfg.DryRun
+	e.Trigger = f.journalTrigger()
 	e.Detail = bound(f.cfg.Redactor.String(e.Detail))
 	line, err := json.Marshal(e)
 	if err == nil {
