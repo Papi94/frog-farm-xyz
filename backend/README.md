@@ -58,7 +58,8 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
 | `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. `plugins.go` links in the SDK strategies. |
 | `farmhand/sdk`, `farmhand/sdk/sources`, `farmhand/sdk/guards`, `farmhand/sdk/sdktest` | The public Farmhand SDK: interfaces, the pure engine, Coinbase and Chainlink signal sources, reusable guards, and test helpers. See [farmhand/sdk/README.md](farmhand/sdk/README.md). |
-| `farmhands/trenchdigger`, `farmhands/schedulebuyer` | SDK Farmhands: Trench Digger, on the default roster, and the schedule buyer, Hopper's port and the smallest example. |
+| `farmhands/trenchdigger`, `farmhands/weathervane`, `farmhands/schedulebuyer` | SDK Farmhands: Trench Digger and Weathervane 2, the trend rider, on the default roster, and the schedule buyer, Hopper's port and the smallest example. |
+| `farmhands/newsgate` | The News Gate: a shared guard that holds buys, never sells, around FOMC and CPI releases, stablecoin depegs, and large CEX hacks. |
 | `examples/farmhand-template` | A minimal Farmhand to copy, with a walkthrough. See [examples/farmhand-template/README.md](examples/farmhand-template/README.md). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
@@ -253,7 +254,8 @@ Strategies built on the [Farmhand SDK](farmhand/sdk/README.md) are selected with
 
 | Name | Default roster | What it does |
 | --- | --- | --- |
-| `trench-digger` | yes | Buys when a 24-hour drop, a distance below the N-day high, or a distance below the N-day average reaches the owner's threshold, with optional deeper-dip tiers, a cooldown, and a daily limit. Coinbase price, cross-checked against Chainlink. Never sells. Settings: `trench-digger.v1`. |
+| `trench-digger` | yes | Buys when a 24-hour drop, a distance below the N-day high, or a distance below the N-day average reaches the owner's threshold, with optional deeper-dip tiers, a cooldown, and a daily limit. Coinbase price, cross-checked against Chainlink. Never sells. News Gate on unless `newsGate` is `off`. Settings: `trench-digger.v1`. |
+| `weathervane` | yes | The trend rider: 60% of the field in the asset while the daily close is more than 3% above its 50-day average, 0% after it falls more than 3% below, rebalanced in capped steps; buys and sells. Daily closes from the 23:00 UTC hourly bar, cross-checked against the daily candle. Parks latch until new owner settings; `onPark` holds or exits to cash. News Gate on by default. Settings: `weathervane.v2`. |
 | `schedule-buyer` | no | Hopper on the SDK: a fixed amount every `cadenceHours`, with Hopper's reference-price check. Never sells. Settings: `schedule-buyer.v1`. |
 
 ```sh
