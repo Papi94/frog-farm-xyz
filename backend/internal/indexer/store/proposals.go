@@ -152,11 +152,20 @@ type operatorKey struct {
 	operator common.Address
 }
 
+// nonceKey is one proposer's nonce stream on a vault for an operator. The operator's own proposals and each
+// reporter's have separate watermarks (Codex I7): a reporter that pushes its nonce ahead before it is revoked cannot
+// block the operator's or its replacement's proposals.
+type nonceKey struct {
+	vault    common.Address
+	operator common.Address
+	proposer common.Address
+}
+
 type proposalIndex struct {
 	byVault map[common.Address][]*proposalState
 	byID    map[common.Hash]*proposalState
-	// maxNonce is the highest stored nonce per vault and operator.
-	maxNonce map[operatorKey]uint64
+	// maxNonce is the highest stored nonce per vault, operator, and proposer.
+	maxNonce map[nonceKey]uint64
 	// received lists each operator's receive times in store order, for the daily quota.
 	received map[common.Address][]int64
 	// claimed holds the grants that executed a permit.grant or permit.change, per vault.
@@ -167,7 +176,7 @@ func (ix *proposalIndex) init() {
 	if ix.byVault == nil {
 		ix.byVault = map[common.Address][]*proposalState{}
 		ix.byID = map[common.Hash]*proposalState{}
-		ix.maxNonce = map[operatorKey]uint64{}
+		ix.maxNonce = map[nonceKey]uint64{}
 		ix.received = map[common.Address][]int64{}
 		ix.claimed = map[common.Address]map[string]bool{}
 	}
@@ -204,7 +213,7 @@ func (st *state) applyProposal(ps *proposalState) {
 	}
 	ix.byVault[ps.p.Vault] = append(list, ps)
 	ix.byID[ps.id] = ps
-	k := operatorKey{ps.p.Vault, ps.p.Operator}
+	k := nonceKey{ps.p.Vault, ps.p.Operator, ps.p.Proposer}
 	ix.maxNonce[k] = max(ix.maxNonce[k], ps.p.Nonce)
 	ix.received[ps.p.Operator] = append(ix.received[ps.p.Operator], ps.rec.ReceivedAt)
 	st.matchProposals(ps.p.Vault)
@@ -305,12 +314,29 @@ func (g *grantState) params() byo.GrantParams {
 	}
 }
 
+// ProposalContext is what a proposal check sees under the store lock: the indexed vault (nil when unknown) and the
+// operator's grants on it in creation order, each with its current authorization.
+type ProposalContext struct {
+	Vault  *Vault
+	Grants []GrantView
+}
+
+// ProposalCheck validates a proposal against stored state under the store lock, so a reporter rotation or a grant
+// revocation indexed while the request was being verified cannot be missed (Codex I3).
+type ProposalCheck func(ProposalContext) error
+
 // CommitProposal durably stores a verified proposal that passes the nonce rule and lim, supersedes the open older
 // proposals of its kind, and matches it against the indexed chain. A nonce above receivedAt + MaxNonceLead returns
 // ErrNonceTooHigh. Callers have verified the signature and the
 // proposer's standing; rec.ReceivedAt is the clock the quotas use. An identical resubmission of a stored proposal
-// returns ErrDuplicate without writing; another nonce at or below the stored one returns ErrStaleNonce.
+// returns ErrDuplicate without writing; another nonce at or below the proposer's stored one returns ErrStaleNonce.
 func (s *Store) CommitProposal(rec ProposalRecord, lim ProposalLimits) error {
+	return s.CommitProposalChecked(rec, lim, nil)
+}
+
+// CommitProposalChecked is CommitProposal with check, which runs under the store lock after the duplicate and nonce
+// rules and before the quotas and the append. Every proposal is subject to the storage high-water mark.
+func (s *Store) CommitProposalChecked(rec ProposalRecord, lim ProposalLimits, check ProposalCheck) error {
 	ps, err := parseProposal(rec)
 	if err != nil {
 		return err
@@ -322,16 +348,31 @@ func (s *Store) CommitProposal(rec ProposalRecord, lim ProposalLimits) error {
 	if prev := ix.byID[ps.id]; prev != nil && prev.rec.Request.Signature == rec.Request.Signature {
 		return ErrDuplicate
 	}
-	if n, ok := ix.maxNonce[operatorKey{ps.p.Vault, ps.p.Operator}]; ok && ps.p.Nonce <= n {
+	if n, ok := ix.maxNonce[nonceKey{ps.p.Vault, ps.p.Operator, ps.p.Proposer}]; ok && ps.p.Nonce <= n {
 		return ErrStaleNonce
 	}
 	now := uint64(max(rec.ReceivedAt, 0))
 	if ps.p.Nonce > now+MaxNonceLead {
 		return ErrNonceTooHigh
 	}
+	if check != nil {
+		ctx := ProposalContext{}
+		if v := s.st.vaults[ps.p.Vault]; v != nil {
+			vv := v.Vault
+			ctx.Vault = &vv
+			for _, id := range v.grantOrder {
+				if g := v.grants[id]; g.Operator == ps.p.Operator {
+					ctx.Grants = append(ctx.Grants, s.grantViewLocked(v, g))
+				}
+			}
+		}
+		if err := check(ctx); err != nil {
+			return err
+		}
+	}
 	agent, vault := 1, 1
 	for _, old := range ix.byVault[ps.p.Vault] {
-		if !old.open(now) || (old.p.Operator == ps.p.Operator && old.p.Kind == ps.p.Kind) {
+		if !old.open(now) || (old.p.Operator == ps.p.Operator && old.p.Kind == ps.p.Kind && old.p.Nonce < ps.p.Nonce) {
 			// Closed, or about to be superseded by this one.
 			continue
 		}
@@ -348,11 +389,33 @@ func (s *Store) CommitProposal(rec ProposalRecord, lim ProposalLimits) error {
 	if agent > lim.OpenPerAgent || vault > lim.OpenPerVault || day > lim.DailyPerAgent {
 		return ErrProposalQuota
 	}
-	if err := s.appendLocked(record{Type: recProposal, Proposal: &rec}); err != nil {
+	line, err := encodeLine(record{Type: recProposal, Proposal: &rec})
+	if err != nil {
+		return err
+	}
+	if err := s.checkHighWaterLocked(int64(len(line))); err != nil {
+		return err
+	}
+	if err := s.appendLineLocked(line); err != nil {
 		return err
 	}
 	s.st.applyProposal(ps)
 	return nil
+}
+
+// IsStoredProposal reports whether a proposal with rec's digest, signature, and payload is already stored. It does no
+// signature work: an exact copy of a stored request was verified when it was accepted.
+func (s *Store) IsStoredProposal(rec ProposalRecord) bool {
+	p, err := rec.Request.Proposal.Parse()
+	if err != nil {
+		return false
+	}
+	id := p.Digest(rec.Request.ChainID)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	prev := s.st.proposals.byID[id]
+	return prev != nil && prev.rec.Request.Signature == rec.Request.Signature &&
+		prev.rec.Request.PayloadBase64 == rec.Request.PayloadBase64 && prev.rec.Request.ChainID == rec.Request.ChainID
 }
 
 // ProposalStatus returns the status of the stored proposal with EIP-712 digest id, or false.

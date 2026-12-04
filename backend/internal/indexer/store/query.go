@@ -176,7 +176,9 @@ func (s *Store) Executions(addr common.Address, grantID string, p Page) ([]Execu
 		ev := ExecutionView{Execution: e, ContextReports: []uint64{},
 			GasView: gasView(e.Gas, s.planCfg.HouseOperators, s.st.gas.txExecutions(e.TxHash))}
 		if st := s.st.streams[StreamKey{Vault: addr, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
-			ev.ContextReports = append(ev.ContextReports, st.contexts[e.TxHash]...)
+			for _, k := range st.contexts[e.TxHash] {
+				ev.ContextReports = append(ev.ContextReports, k.Sequence)
+			}
 		}
 		out = append(out, ev)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"strconv"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -162,14 +163,23 @@ type StreamKey struct {
 type Authorization struct {
 	Record AuthorizationRecord
 	Parsed report.Authorization
+	// bytes is the size of the record's log line, counted against the agent byte quotas (usage.go).
+	bytes int64
 }
 
-// Report is a stored report with its parsed message. TxHash is set for execution-context reports.
+// Report is a stored report with its parsed message. TxHash is set for execution-context reports. Epoch is the nonce
+// of the authorization the report was accepted under (Record.Authorization).
 type Report struct {
 	Record ReportRecord
 	Parsed report.Report
 	TxHash common.Hash
+	Epoch  uint64
+	// bytes is the size of the record's log line, counted against the agent byte quotas (usage.go).
+	bytes int64
 }
+
+// Key returns the report's epoch and sequence.
+func (r *Report) Key() SeqKey { return SeqKey{Epoch: r.Epoch, Sequence: r.Parsed.Sequence} }
 
 type grantState struct {
 	Grant
@@ -192,9 +202,21 @@ type stream struct {
 	current *Authorization
 	history []*Authorization
 	reports []*Report
-	bySeq   map[uint64]*Report
-	// contexts maps a transaction hash to the sequences of execution-context reports that name it.
-	contexts map[common.Hash][]uint64
+	// bySeq indexes reports by authorization epoch and sequence. Sequences increase within an epoch only (Codex I7):
+	// a new operator-signed authorization starts a new epoch, so a reporter that pinned the sequence near 2^64-1
+	// cannot end the stream for its replacement.
+	bySeq map[SeqKey]*Report
+	// bySig indexes reports by signature, for the exact-duplicate check (Codex I5).
+	bySig map[string]*Report
+	// contexts maps a transaction hash to the epoch and sequence of the execution-context reports that name it.
+	contexts map[common.Hash][]SeqKey
+}
+
+// SeqKey is a report's place in its stream: the nonce of the authorization it was accepted under (its epoch) and its
+// sequence.
+type SeqKey struct {
+	Epoch    uint64
+	Sequence uint64
 }
 
 type grantRef struct {
@@ -218,6 +240,8 @@ type state struct {
 	proposals proposalIndex
 	// gas indexes the transactions with executions and their stored fees (gas.go).
 	gas gasState
+	// usage counts accepted agent bytes per vault and operator over the last day (usage.go).
+	usage usageIndex
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -227,6 +251,7 @@ func newState(chainID uint64, factory common.Address) *state {
 		vaults:       map[common.Address]*vaultState{},
 		streams:      map[StreamKey]*stream{},
 		grantStreams: map[grantRef][]StreamKey{},
+		usage:        newUsageIndex(),
 	}
 }
 
@@ -460,7 +485,7 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 func (st *state) stream(k StreamKey, create bool) *stream {
 	s := st.streams[k]
 	if s == nil && create {
-		s = &stream{bySeq: map[uint64]*Report{}, contexts: map[common.Hash][]uint64{}}
+		s = &stream{bySeq: map[SeqKey]*Report{}, bySig: map[string]*Report{}, contexts: map[common.Hash][]SeqKey{}}
 		st.streams[k] = s
 		ref := grantRef{k.Vault, k.GrantID}
 		st.grantStreams[ref] = append(st.grantStreams[ref], k)
@@ -492,6 +517,12 @@ func parseReport(rec ReportRecord) (*Report, error) {
 		return nil, err
 	}
 	out := &Report{Record: rec, Parsed: r}
+	if n := rec.Authorization.Authorization.Nonce; n != "" {
+		// Records always carry the authorization they were accepted under; an incoming record gets it in CommitReport.
+		if out.Epoch, err = strconv.ParseUint(n, 10, 64); err != nil {
+			return nil, fmt.Errorf("report authorization nonce: %w", err)
+		}
+	}
 	if r.Kind == report.KindExecutionContext {
 		payload, err := base64.StdEncoding.Strict().DecodeString(rec.PayloadBase64)
 		if err != nil {
@@ -525,14 +556,17 @@ func (st *state) applyAuthorization(a *Authorization) {
 	s := st.stream(KeyOfAuthorization(a.Parsed), true)
 	s.current = a
 	s.history = append(s.history, a)
+	st.usage.add(a.Parsed.Vault, a.Parsed.Operator, a.Record.ReceivedAt, a.bytes)
 }
 
 func (st *state) applyReport(r *Report) {
 	s := st.stream(KeyOfReport(r.Parsed), true)
 	s.reports = append(s.reports, r)
-	s.bySeq[r.Parsed.Sequence] = r
+	s.bySeq[r.Key()] = r
+	s.bySig[r.Record.Signature] = r
 	if r.Parsed.Kind == report.KindExecutionContext {
-		s.contexts[r.TxHash] = append(s.contexts[r.TxHash], r.Parsed.Sequence)
+		s.contexts[r.TxHash] = append(s.contexts[r.TxHash], r.Key())
 	}
+	st.usage.add(r.Parsed.Vault, r.Parsed.Operator, r.Record.ReceivedAt, r.bytes)
 	st.plan.onReport(r)
 }

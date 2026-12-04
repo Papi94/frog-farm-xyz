@@ -3,7 +3,10 @@ package ingest
 import (
 	"context"
 	"errors"
+	"math/big"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/byo"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
@@ -53,24 +56,27 @@ func (cfg *BYOConfig) proposalDefaults() {
 	}
 }
 
-// proposal serves POST /v1/byo/proposals with the BYO check order, refusing a stranger before its first lookup in
-// anything but the follower store, and never calling the chain. Before it runs, the body size, the content type, the
-// proposal bucket, and the global bucket are checked (serveLimited). Then:
+// proposal serves POST /v1/byo/proposals with the BYO check order (byo.go), refusing a stranger before its first
+// lookup in anything but the follower store, and never calling the chain. Before it runs, the source bucket, the
+// body size and type, and the proposal route bucket are checked (preflight). Then:
 //
-//  1. strict decoding (byo.DecodeProposalRequest) and the chain ID;
-//  2. byo verification: formats, kind, zero playbookHash, nonce >= 1, issuedAt < expiresAt <= issuedAt + 72 h,
-//     payloadHash, the kind's payload schema and rules, the proposer's signature, and for a reporter proposer the
-//     embedded operator-signed ReporterAuthorization naming it;
+//  1. strict decoding (byo.DecodeProposalRequest) and the chain ID; the claimed fields with no signature work
+//     (byo.ProposalRequest.Claims: formats, kind, zero playbookHash, nonce >= 1, issuedAt < expiresAt <= issuedAt +
+//     72 h);
+//  2. an exact copy of a stored proposal is a duplicate, before the clock and standing (Codex I5);
 //  3. a house operator as operator or proposer is refused (operator-mismatch); then the clock (clock-skew, expired);
-//  4. the follower store: the vault is indexed; the operator is not its owner or the vault, and holds an indexed
-//     grant on it that is unrevoked and unexpired, or else its newest grant is unrevoked and expired at most
-//     ProposalGrantGrace ago; a reporter proposer is the stored
-//     current reporter of the live grant its authorization names; every grant the proposal revokes or replaces is
-//     the operator's and not revoked;
-//  5. the per-signer bucket, keyed by the proposer;
-//  6. the durable append under the store lock: a resubmission is a duplicate, an older nonce is stale-nonce, and
-//     the quotas hold.
-func (b *BYO) proposal(_ context.Context, body []byte) outcome {
+//  4. the follower store, from the claimed fields: the vault is indexed; the operator is not its owner or the vault,
+//     and holds an indexed grant on it that is unrevoked and unexpired, or else its newest grant is unrevoked and
+//     expired at most ProposalGrantGrace ago; a reporter proposer's embedded authorization is exactly the grant's
+//     stored current one (same nonce, expiry, and signature) and unexpired now (Codex I3, Gemini I-3);
+//  5. with an empty route bucket, the proposer's reserved bucket; then the signatures, under the verify gate
+//     (byo.ProposalRequest.VerifySignatures: payloadHash, the proposer's signature, the embedded authorization);
+//  6. the global bucket and the per-signer bucket, keyed by the proposer;
+//  7. the kind's payload schema and rules (VerifiedProposal.CheckPayload);
+//  8. under the store lock: step 4 again with every grant the proposal revokes or replaces being the operator's and
+//     not revoked, so a reporter rotation or revocation indexed meanwhile cannot be missed; then the duplicate,
+//     nonce, and quota rules, the storage high-water mark, and the durable append.
+func (b *BYO) proposal(ctx context.Context, body []byte, adm admission) outcome {
 	req, err := byo.DecodeProposalRequest(body)
 	if err != nil {
 		return fromBYOError(err)
@@ -78,27 +84,64 @@ func (b *BYO) proposal(_ context.Context, body []byte) outcome {
 	if req.ChainID != b.core.cfg.ChainID {
 		return rejected(CodeUnsupportedChain)
 	}
-	vp, err := req.Verify(b.core.cfg.ChainID)
+	p, _, err := req.Claims(b.core.cfg.ChainID)
 	if err != nil {
 		return fromBYOError(err)
 	}
-	p := vp.Proposal
+	receivedAt := b.core.cfg.Now().Unix()
+	rec := store.ProposalRecord{Request: req, ReceivedAt: receivedAt}
+	if b.core.st.IsStoredProposal(rec) {
+		return accepted(CodeDuplicate)
+	}
 	if b.house[p.Operator] || b.house[p.Proposer] {
 		return rejected(CodeOperatorMismatch)
 	}
-	now := b.now()
-	if err := vp.CheckTime(now); err != nil {
+	now := uint64(max(receivedAt, 0))
+	if err := (byo.VerifiedProposal{Proposal: p}).CheckTime(now); err != nil {
 		return fromBYOError(err)
 	}
-	if o, ok := b.proposerStanding(vp, now); !ok {
+	vi, found := b.core.st.Vault(p.Vault)
+	var vp *store.Vault
+	if found {
+		vp = &vi
+	}
+	grants, _ := b.core.st.OperatorGrants(p.Vault, p.Operator)
+	if o, ok := b.standing(req, p, vp, grants, nil, now); !ok {
 		return o
 	}
-	if o, ok := b.allowSigner(p.Proposer); !ok {
+	if o, ok := b.reserved(adm, p.Proposer); !ok {
 		return o
 	}
-	rec := store.ProposalRecord{Request: req, ReceivedAt: b.core.cfg.Now().Unix()}
-	err = b.core.st.CommitProposal(rec, b.proposals)
+	var v byo.VerifiedProposal
+	if o, ok := b.core.verifySigMapped(ctx, func() (err error) {
+		v, err = req.VerifySignatures(b.core.cfg.ChainID)
+		return err
+	}, fromBYOError); !ok {
+		return o
+	}
+	if o, ok := b.allowVerified(p.Proposer); !ok {
+		return o
+	}
+	if err := v.CheckPayload(); err != nil {
+		return fromBYOError(err)
+	}
+	touched := v.Parsed.ReplaceGrantIDs
+	if v.Parsed.Kind == byo.KindPermitRevoke {
+		touched = v.Parsed.GrantIDs
+	}
+	if b.beforeProposalCommit != nil {
+		b.beforeProposalCommit()
+	}
+	err = b.core.st.CommitProposalChecked(rec, b.proposals, func(c store.ProposalContext) error {
+		if o, ok := b.standing(req, p, c.Vault, c.Grants, touched, now); !ok {
+			return outcomeError{o}
+		}
+		return nil
+	})
+	var oe outcomeError
 	switch {
+	case errors.As(err, &oe):
+		return oe.o
 	case errors.Is(err, store.ErrDuplicate):
 		return accepted(CodeDuplicate)
 	case errors.Is(err, store.ErrStaleNonce):
@@ -107,6 +150,8 @@ func (b *BYO) proposal(_ context.Context, body []byte) outcome {
 		return rejected(CodeQuotaExceeded)
 	case errors.Is(err, store.ErrNonceTooHigh):
 		return rejected(CodeNonceTooHigh)
+	case errors.Is(err, store.ErrStorageFull):
+		return fromStoreError(err)
 	case err != nil:
 		b.logger.Error("store commit failed for a proposal")
 		return retry(CodeUnavailable, unavailableRetry)
@@ -114,17 +159,16 @@ func (b *BYO) proposal(_ context.Context, body []byte) outcome {
 	return accepted(CodeAccepted)
 }
 
-// proposerStanding is step 4, from the follower store only.
-func (b *BYO) proposerStanding(vp byo.VerifiedProposal, now uint64) (outcome, bool) {
-	p := vp.Proposal
-	vi, ok := b.core.st.Vault(p.Vault)
-	if !ok {
+// standing is steps 4 and 8: the proposer's standing from vault (nil when not indexed) and the operator's grants in
+// creation order. touched are the grants the proposal revokes or replaces, nil before the payload is parsed.
+func (b *BYO) standing(req byo.ProposalRequest, p byo.Proposal, vault *store.Vault, grants []store.GrantView,
+	touched []*big.Int, now uint64) (outcome, bool) {
+	if vault == nil {
 		return rejected(CodeUnknownVault), false
 	}
-	if p.Operator == vi.Owner || p.Operator == vi.Address || p.Proposer == vi.Owner || p.Proposer == vi.Address {
+	if p.Operator == vault.Owner || p.Operator == vault.Address || p.Proposer == vault.Owner || p.Proposer == vault.Address {
 		return rejected(CodeOperatorMismatch), false
 	}
-	grants, _ := b.core.st.OperatorGrants(p.Vault, p.Operator)
 	grace := uint64(b.proposalGrace / time.Second)
 	// A grant gives standing while it is unrevoked and unexpired, or unrevoked and expired at most grace ago.
 	reachable := func(g store.GrantView) bool { return !g.Revoked && (g.Expiry > now || now-g.Expiry <= grace) }
@@ -143,16 +187,19 @@ func (b *BYO) proposerStanding(vp byo.VerifiedProposal, now uint64) (outcome, bo
 		return rejected(CodeOperatorMismatch), false
 	}
 	if p.Proposer != p.Operator {
-		// byo verification checked the embedded authorization; the indexer also requires that it is still the
-		// grant's current one, so a reporter the operator has replaced or revoked cannot propose.
-		g, found := byID[vp.Authorization.Authorization.GrantID.String()]
-		if !found || !reachable(g) || !currentReporter(g, p.Proposer) {
+		// The embedded authorization must be exactly the grant's current one, unexpired at receipt: a superseded
+		// lower-nonce authorization with a longer expiry, or a replaced or revoked reporter, cannot propose.
+		if req.Authorization == nil {
 			return rejected(report.CodeReporterNotAuthorized), false
 		}
-	}
-	touched := vp.Parsed.ReplaceGrantIDs
-	if vp.Parsed.Kind == byo.KindPermitRevoke {
-		touched = vp.Parsed.GrantIDs
+		a, err := req.Authorization.Authorization.Parse()
+		if err != nil {
+			return rejected(report.CodeReporterNotAuthorized), false
+		}
+		g, found := byID[a.GrantID.String()]
+		if !found || !reachable(g) || !exactCurrent(g, *req.Authorization, p.Proposer, now) {
+			return rejected(report.CodeReporterNotAuthorized), false
+		}
 	}
 	for _, id := range touched {
 		g, found := byID[id.String()]
@@ -164,6 +211,17 @@ func (b *BYO) proposerStanding(vp byo.VerifiedProposal, now uint64) (outcome, bo
 		}
 	}
 	return outcome{}, true
+}
+
+// exactCurrent reports whether ar is exactly the grant's stored current authorization, naming reporter, and not
+// expired at now.
+func exactCurrent(g store.GrantView, ar report.AuthorizationRequest, reporter common.Address, now uint64) bool {
+	cur := g.CurrentAuthorization
+	if cur == nil || cur.ChainID != ar.ChainID || cur.Authorization != ar.Authorization || cur.Signature != ar.Signature {
+		return false
+	}
+	a, err := cur.Authorization.Parse()
+	return err == nil && !a.IsRevocation() && a.Reporter == reporter && a.ExpiresAt > now
 }
 
 // fromBYOError maps a byo verification error to its code; byo and the house ingest share the code names.

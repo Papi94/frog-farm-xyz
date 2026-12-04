@@ -87,6 +87,28 @@ type File struct {
 	// ChainNote is a chain-level catalog code served as summary.chainNote, such as chain-no-trading, or empty for
 	// none. It must be one of ChainNotes: the UI renders it from catalog.json, never as prose.
 	ChainNote string `json:"chainNote,omitempty"`
+	// Storage is the high-water mark for agent records (reports, authorizations, proposals). Optional; the defaults
+	// always apply.
+	Storage Storage `json:"storage"`
+}
+
+// Storage is the store's high-water mark (store.StorageLimits). Above MaxLogBytes, or with less than MinFreeBytes
+// free on the data directory's file system, every ingest answers retry unavailable and writes nothing; chain batches
+// still commit. Defaults 32 GiB and 1 GiB.
+type Storage struct {
+	MaxLogBytes  int64 `json:"maxLogBytes"`
+	MinFreeBytes int64 `json:"minFreeBytes"`
+}
+
+// Storage defaults and bounds.
+const (
+	defaultMaxLogBytes  = 32 << 30
+	defaultMinFreeBytes = 1 << 30
+)
+
+// StorageLimits returns the store's high-water mark.
+func (f File) StorageLimits() store.StorageLimits {
+	return store.StorageLimits{MaxLogBytes: f.Storage.MaxLogBytes, MinFreeBytes: f.Storage.MinFreeBytes}
 }
 
 // ChainNotes are the chain-level codes of schemas/reports/catalog.json (plan entries in group chain).
@@ -237,6 +259,12 @@ func (f *File) applyDefaults() {
 	if f.MinTradeUsdE6 == "" {
 		f.MinTradeUsdE6 = "5000000"
 	}
+	if f.Storage.MaxLogBytes == 0 {
+		f.Storage.MaxLogBytes = defaultMaxLogBytes
+	}
+	if f.Storage.MinFreeBytes == 0 {
+		f.Storage.MinFreeBytes = defaultMinFreeBytes
+	}
 	in := &f.Ingest
 	if in.ReporterPerMinute == 0 {
 		in.ReporterPerMinute = 60
@@ -274,6 +302,10 @@ func (f File) Validate() error {
 	}
 	if strings.TrimSpace(f.DataDir) == "" {
 		return errors.New("dataDir is required")
+	}
+	if f.Storage.MaxLogBytes < 64<<20 || f.Storage.MaxLogBytes > 1<<40 || f.Storage.MinFreeBytes < 1 ||
+		f.Storage.MinFreeBytes > 1<<40 {
+		return errors.New("storage.maxLogBytes must be within [64 MiB, 1 TiB] and storage.minFreeBytes within [1, 1 TiB]")
 	}
 	if f.MirrorURL != "" {
 		if err := settings.CheckMirrorURL(f.ChainID, f.MirrorURL); err != nil {

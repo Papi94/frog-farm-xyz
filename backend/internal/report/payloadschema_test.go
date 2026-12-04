@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -82,6 +83,19 @@ func TestIsModel(t *testing.T) {
 	} {
 		if IsModel(s) {
 			t.Errorf("%q accepted", s)
+		}
+	}
+}
+
+func TestNumberBoundsBeforeExactParse(t *testing.T) {
+	for _, in := range []string{"1e9999999", "1E-9999999", "1e+401", strings.Repeat("1", 129)} {
+		if _, err := number(json.RawMessage(in)); err == nil {
+			t.Errorf("number(%.20q) accepted", in)
+		}
+	}
+	for _, in := range []string{"1", "0.5", "1e0", "1.0", "-2.5e-3", "1e400", "1E+10"} {
+		if _, err := number(json.RawMessage(in)); err != nil {
+			t.Errorf("number(%q): %v", in, err)
 		}
 	}
 }

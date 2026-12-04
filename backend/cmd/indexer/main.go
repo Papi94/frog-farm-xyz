@@ -47,6 +47,8 @@ const (
 	idleTimeout       = 60 * time.Second
 	handlerTimeout    = 15 * time.Second
 	maxHeaderBytes    = 16 << 10
+	// metricsLogInterval is how often the changed ingest outcome counters are logged at Info.
+	metricsLogInterval = 5 * time.Minute
 )
 
 func run() (err error) {
@@ -136,6 +138,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	// The storage high-water mark refuses agent records, never chain batches (design.md, "Backend hardening").
+	st.SetStorageLimits(cfg.StorageLimits())
+	// One set of outcome counters for the house and BYO listeners, served on the private house ingest listener.
+	metrics := ingest.NewMetrics()
 	ing, err := ingest.New(ingest.Config{
 		ChainID:           cfg.ChainID,
 		ReporterPerMinute: cfg.Ingest.ReporterPerMinute,
@@ -143,6 +149,7 @@ func run() (err error) {
 		GlobalPerMinute:   cfg.Ingest.GlobalPerMinute,
 		GlobalBurst:       cfg.Ingest.GlobalBurst,
 		ChainTimeout:      10 * time.Second,
+		Metrics:           metrics,
 	}, st, ingest.ChainGrants{Caller: eth}, logger)
 	if err != nil {
 		return err
@@ -180,6 +187,7 @@ func run() (err error) {
 	go func() { errc <- serve(ingestSrv, ingestLn, "ingest") }()
 	go func() { errc <- serve(readSrv, readLn, "read API") }()
 	go func() { errc <- fol.Run(ctx) }()
+	go metrics.LogEvery(ctx, logger, metricsLogInterval)
 	go func() {
 		if err := gasFetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			errc <- err
@@ -187,7 +195,7 @@ func run() (err error) {
 	}()
 	logger.Info("indexer started", "chainId", cfg.ChainID, "ingest", cfg.Ingest.Listen, "readApi", cfg.ReadAPI.Listen)
 	// BYO ingest (D2): the public bring-your-own-agent listener, off unless the config has byoIngest.
-	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, logger, errc)
+	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, metrics, logger, errc)
 	if err != nil {
 		return err
 	}
