@@ -222,9 +222,30 @@ ingress:
 
 Then run `cloudflared tunnel route dns <tunnel-name> indexer-hedera.<domain>`, and the same for each read API hostname. Route `ingest-hedera.<domain>` only when publishing the BYO ingest, after its WAF rules exist ([Publishing it](#publishing-it)). A dashboard-managed tunnel uses the same hostname and service pairs. The credentials file is a secret: keep it root-only and out of the repository.
 
-The read API only answers `GET`, `HEAD`, and CORS preflights. It never reads client addresses or forwarding headers. Its responses send `Cache-Control: no-cache`, so Cloudflare does not cache them by default.
+The read API only answers `GET`, `HEAD`, and CORS preflights, plus the two sign-in `POST`s when `auth` is configured. Apart from the sign-in rate limits, it never reads client addresses or forwarding headers. Its responses send `Cache-Control: no-cache` (owner views `private, no-store`), so Cloudflare does not cache them by default.
 
 The BYO ingest answers only `POST` on its three routes. It never reads client addresses or forwarding headers either, and its responses send `Cache-Control: no-store`. Signed reports from processes that cannot reach the VPS loopback go through the BYO ingest; the house ingest and `--allow-public-ingest` are not for that.
+
+## Wallet sign-in (off until configured)
+
+Sign-in ([design.md](../../../design.md#sign-in-with-your-wallet)) is off in every committed config. Turning it on, per chain:
+
+1. Add an `auth` section to the hosted config: `origins` with the app's exact production origin, which must also be in `readApi.corsOrigins`; `clientIpHeader: "CF-Connecting-IP"`, because behind the tunnel every connection comes from `cloudflared`; and `gate: []` at first. Leave `cookieDomain` empty for a host-only cookie on `indexer-<chain>.frogfarm.xyz`.
+2. Deploy and check sign-in from `https://frogfarm.xyz` while nothing is gated. Then set `gate` to `["reports"]`, and later `["reports", "proposals"]` once PR #67 and the UI states ship.
+3. The `ui-game-preview.frogfarm.pages.dev` preview is cross-site to the indexers, so browsers drop the cookie there. Serve the preview at a frogfarm.xyz subdomain, such as `preview.frogfarm.xyz` as a Pages custom domain, and add that origin to `origins` and `corsOrigins`. The DNS record is the lead's call. Until then the preview shows owner-only details as unavailable and everything public still works.
+4. Local development: run the app on `http://localhost:3000` and point it at `http://localhost:8787`, not `127.0.0.1`, because `localhost` and `127.0.0.1` are different sites and the cookie would not flow.
+
+**Cloudflare changes these need. They are not applied by this change.**
+
+- **Rate-limit rules** on the indexer hostnames, per IP, in front of the indexer's own limits:
+  - `GET /v1/auth/nonce`: about 20 a minute;
+  - `POST /v1/auth/verify`: about 10 a minute;
+  - `/v1/auth/*` as a whole: block for 10 minutes above about 60 a minute.
+- **Method allowlist.** If a WAF rule currently allows only `GET`/`HEAD`/`OPTIONS` on the read hostnames, add `POST` for exactly `/v1/auth/verify` and `/v1/auth/logout`, and keep every other `POST` blocked.
+- **Body size.** Block `POST /v1/auth/*` bodies over 8 KB. The indexer refuses them too.
+- **Caching.** Add a Cache Rule that bypasses cache for `/v1/*` on the indexer hostnames. This is defense in depth: the answers already send `no-cache`, `private, no-store` for owner views, and `Vary: Cookie`. Make sure no rule strips `Cookie` or `Set-Cookie` or caches `/v1/auth/*`.
+- **Headers.** Do not let a Transform Rule remove `Origin`, `X-Frogfarm-Auth`, or `X-Frogfarm-CSRF` on requests, or `Access-Control-Allow-Credentials`, `Access-Control-Expose-Headers`, or `X-Frogfarm-View` on responses. `CF-Connecting-IP` must stay as Cloudflare sets it. The listener must stay reachable only through the tunnel, which the config enforces for public addresses.
+- **Bot Fight Mode / challenges.** Do not apply JS challenges to `/v1/auth/*` or the read API: `fetch` cannot solve them, and the request fails as a CORS error.
 
 ## Health check
 
