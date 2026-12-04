@@ -157,14 +157,17 @@ func holdV2(state, code string, checkedAt uint64, count int) string {
 		strings.Repeat("5c", 32), state, code, code, checkedAt, checkedAt+300, count, checkedAt)
 }
 
-func commitReport(t testing.TB, st *store.Store, grant int64, seq uint64, kind, payload string, receivedAt int64) {
-	t.Helper()
-	rec := store.ReportRecord{SchemaVersion: "1", ChainID: it.VectorChainID, Signature: sig, ReceivedAt: receivedAt,
+func reportRecord(grant int64, seq uint64, kind, payload string, receivedAt int64) store.ReportRecord {
+	return store.ReportRecord{SchemaVersion: "1", ChainID: it.VectorChainID, Signature: sig, ReceivedAt: receivedAt,
 		PayloadBase64: base64.StdEncoding.EncodeToString([]byte(payload)),
 		Report: report.ReportMessage{Vault: planVlt.Hex(), GrantID: fmt.Sprint(grant), Operator: house.Hex(),
 			Reporter: reporter.Hex(), Sequence: fmt.Sprint(seq), IssuedAt: fmt.Sprint(receivedAt), Kind: kind,
 			PayloadHash: strings.ToLower(crypto.Keccak256Hash([]byte(payload)).Hex())}}
-	if err := st.CommitReport(rec, func(store.ReportContext) error { return nil }); err != nil {
+}
+
+func commitReport(t testing.TB, st *store.Store, grant int64, seq uint64, kind, payload string, receivedAt int64) {
+	t.Helper()
+	if err := st.CommitReport(reportRecord(grant, seq, kind, payload, receivedAt), func(store.ReportContext) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -346,7 +349,7 @@ func TestHeartbeatP95(t *testing.T) {
 	defer st2.Close()
 	// A balance source like B4's cached balanceOf, so no-cash is evaluated on every heartbeat.
 	st2.SetPlanConfig(store.PlanConfig{HouseOperators: []common.Address{house}, Stables: []store.Stable{{Address: stableT, Decimals: 0}},
-		Balances: func(common.Address, common.Address) (*big.Int, bool) { return big.NewInt(1_000_000), true }})
+		Balances: func(common.Address, common.Address, uint64) (*big.Int, bool) { return big.NewInt(1_000_000), true }})
 	if n, _ := st2.Reports(planVlt, "3", store.Page{Limit: 1}); len(n) != 1 {
 		t.Fatal("no reports after replay")
 	}
@@ -460,13 +463,49 @@ func TestNoCashFromBalanceFunc(t *testing.T) {
 		asked = nil
 		// No house operators: the plan is BYO, to which no-cash applies. minTrade is 5 raw units (0 decimals).
 		st.SetPlanConfig(store.PlanConfig{Stables: []store.Stable{{Address: stableT, Decimals: 0}},
-			Balances: func(v, token common.Address) (*big.Int, bool) {
+			Balances: func(v, token common.Address, _ uint64) (*big.Int, bool) {
 				asked = append(asked, token)
 				return big.NewInt(c.balance), v == planVlt
 			}})
 		plans, _ := st.Plans(planVlt, t0+1100)
 		if plans.Current.Kind != store.PlanBYO || plans.Current.Activity != c.want || len(asked) == 0 || asked[0] != stableT {
 			t.Errorf("balance %d: kind %s activity %s asked %v", c.balance, plans.Current.Kind, plans.Current.Activity, asked)
+		}
+	}
+}
+
+// TestActivityConcurrentWrites reads the feed while reports and chain batches commit. The feed is built outside the
+// store lock from a snapshot; -race checks that the snapshot shares nothing a writer mutates.
+func TestActivityConcurrentWrites(t *testing.T) {
+	st := planFixture(t)
+	done := make(chan error, 1)
+	go func() {
+		for i := uint64(1); i <= 40; i++ {
+			rec := reportRecord(3, i, report.KindHold, holdV2("waiting", "no-dip", t0+i*300, int(i)), int64(t0+i*300+1))
+			if err := st.CommitReport(rec, func(store.ReportContext) error { return nil }); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, _, err := st.Activity(planVlt, "", 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validate(t, compileSchema(t, "indexer/activity.v1.schema.json"), page)
+			return
+		default:
+			if _, _, err := st.Activity(planVlt, "", 5); err != nil {
+				t.Fatal(err)
+			}
+			st.Heartbeat(planVlt, t0+500)
 		}
 	}
 }

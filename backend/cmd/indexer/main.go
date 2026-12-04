@@ -99,12 +99,10 @@ func run() (err error) {
 		return err
 	}
 	defer st.Close()
-	// Plan reads (B3): the stable balance behind the no-cash state, read once per indexed block in the background.
+	// Plan reads (B3): the stable balance behind the no-cash state, read in the background at the plan snapshot's
+	// indexed block, at most once per block.
 	planCfg := cfg.PlanConfig()
-	planCfg.Balances = newPlanBalances(eth, func() (uint64, bool) {
-		c, ok := st.Cursor()
-		return c.Block, ok
-	}, logger).Balance
+	planCfg.Balances = newPlanBalances(eth, logger).Balance
 	st.SetPlanConfig(planCfg)
 
 	moneyCfg, walker := moneyFollowing(cfg, eth, st, red, logger)

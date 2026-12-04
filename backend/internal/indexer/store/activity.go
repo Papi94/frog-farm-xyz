@@ -426,13 +426,10 @@ func (s *Store) Activity(vaultAddr common.Address, cursor string, limit int) (Ac
 	if limit < 1 || limit > ActivityMaxLimit {
 		limit = ActivityDefaultLimit
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	v := s.st.vaults[vaultAddr]
-	if v == nil {
+	items, found := s.feed(vaultAddr)
+	if !found {
 		return ActivityPage{}, false, nil
 	}
-	items := s.feedLocked(v)
 	page := ActivityPage{Items: []any{}}
 	start := 0
 	if cursor != "" {
@@ -452,17 +449,28 @@ func (s *Store) Activity(vaultAddr common.Address, cursor string, limit int) (Ac
 	return page, true, nil
 }
 
-// feedLocked returns the vault's sorted feed from the cache, building it when the vault or the configuration
-// changed since. The caller holds the read lock, so the counters cannot move while the feed is built.
-func (s *Store) feedLocked(v *vaultState) []activityItem {
-	gen := s.st.plan.gen[v.Address]
+// feed returns the vault's sorted feed from the cache, or builds it when the vault or the configuration changed
+// since. Only the snapshot is taken under the store's read lock: the items are built, keyed, and sorted after it is
+// released, so a rebuild never holds up the follower's writes.
+func (s *Store) feed(vaultAddr common.Address) ([]activityItem, bool) {
+	s.mu.RLock()
+	v := s.st.vaults[vaultAddr]
+	if v == nil {
+		s.mu.RUnlock()
+		return nil, false
+	}
+	gen, cfgGen := s.st.plan.gen[vaultAddr], s.planCfgGen
 	s.feeds.mu.Lock()
-	if f := s.feeds.feeds[v.Address]; f != nil && f.gen == gen && f.cfgGen == s.planCfgGen {
+	if f := s.feeds.feeds[vaultAddr]; f != nil && f.gen == gen && f.cfgGen == cfgGen {
 		s.feeds.mu.Unlock()
-		return f.items
+		s.mu.RUnlock()
+		return f.items, true
 	}
 	s.feeds.mu.Unlock()
-	items := s.activityLocked(v)
+	snap := s.activitySnapshotLocked(v)
+	s.mu.RUnlock()
+
+	items := snap.build()
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].time != items[j].time {
 			return items[i].time > items[j].time
@@ -476,14 +484,85 @@ func (s *Store) feedLocked(v *vaultState) []activityItem {
 	if s.feeds.feeds == nil {
 		s.feeds.feeds = map[common.Address]*cachedFeed{}
 	}
-	s.feeds.feeds[v.Address] = &cachedFeed{gen: gen, cfgGen: s.planCfgGen, items: items}
+	// A slower build of an older snapshot never replaces a newer feed.
+	if f := s.feeds.feeds[vaultAddr]; f == nil || (f.gen <= gen && f.cfgGen <= cfgGen) {
+		s.feeds.feeds[vaultAddr] = &cachedFeed{gen: gen, cfgGen: cfgGen, items: items}
+	}
 	s.feeds.mu.Unlock()
-	return items
+	return items, true
 }
 
-func (s *Store) activityLocked(v *vaultState) []activityItem {
-	in := s.planInputLocked(v, 0)
-	plans := groupPlans(&in)
+// activitySnapshot is what the feed needs from the store, copied under the read lock. Reports, events, settings
+// records, and executions are immutable once applied, so the snapshot holds them by value or pointer.
+type activitySnapshot struct {
+	in       PlanInput
+	events   []txEvent
+	settings []settings.Record
+	trades   []tradeSnap
+	streams  []streamSnap
+}
+
+type tradeSnap struct {
+	Execution
+	reports []ReportRecord
+}
+
+type streamSnap struct {
+	grantID string
+	reports []snapReport
+}
+
+type snapReport struct {
+	r    *Report
+	info reportInfo
+}
+
+func (s *Store) activitySnapshotLocked(v *vaultState) *activitySnapshot {
+	snap := &activitySnapshot{
+		in:       s.planInputLocked(v, 0),
+		events:   s.st.plan.txEvents[v.Address],
+		settings: v.settings.history[:len(v.settings.history):len(v.settings.history)],
+	}
+	for _, e := range v.executions {
+		t := tradeSnap{Execution: e}
+		if st := s.st.streams[StreamKey{Vault: v.Address, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
+			for _, seq := range st.contexts[e.TxHash] {
+				ctx := st.bySeq[seq]
+				if ctx == nil {
+					continue
+				}
+				if ds := s.st.plan.info[ctx].DecisionSequence; ds != 0 {
+					if d := st.bySeq[ds]; d != nil && d.Parsed.Kind == report.KindDecision && len(t.reports) < maxTradeReports {
+						t.reports = append(t.reports, d.Record)
+					}
+				}
+				if len(t.reports) < maxTradeReports {
+					t.reports = append(t.reports, ctx.Record)
+				}
+			}
+		}
+		snap.trades = append(snap.trades, t)
+	}
+	for _, id := range v.grantOrder {
+		for _, k := range s.st.grantStreams[grantRef{v.Address, id}] {
+			st := s.st.streams[k]
+			ss := streamSnap{grantID: id, reports: make([]snapReport, len(st.reports))}
+			for i, r := range st.reports {
+				ss.reports[i] = snapReport{r: r, info: s.st.plan.info[r]}
+			}
+			snap.streams = append(snap.streams, ss)
+		}
+	}
+	return snap
+}
+
+// revokedBy reports whether g was revoked before block, or by the transaction tx itself.
+func revokedBy(g PlanGrant, block uint64, tx common.Hash) bool {
+	return g.Revoked && (g.RevokedBlock < block || (g.RevokedTx != nil && *g.RevokedTx == tx))
+}
+
+func (snap *activitySnapshot) build() []activityItem {
+	plans := groupPlans(&snap.in)
 	planOf := map[string]*Plan{}
 	for _, p := range plans {
 		for _, g := range p.Grants {
@@ -494,12 +573,11 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 	add := func(it activityItem) { items = append(items, it) }
 
 	// Chain items, grouped by transaction.
-	events := s.st.plan.txEvents[v.Address]
+	events := snap.events
 	settingsByTx := map[common.Hash]settings.Record{}
-	for _, rec := range v.settings.history {
+	for _, rec := range snap.settings {
 		settingsByTx[rec.TxHash] = rec
 	}
-	revokedAfter := map[string]uint64{} // grant -> revoke block
 	for i := 0; i < len(events); {
 		j := i
 		for j < len(events) && events[j].TxHash == events[i].TxHash && events[j].Block == events[i].Block {
@@ -521,7 +599,6 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 				created = append(created, e.Args["grantId"].(string))
 			case evGrantRevoked:
 				revoked = append(revoked, e.Args["grantId"].(string))
-				revokedAfter[e.Args["grantId"].(string)] = e.Block
 			case evAdapterSet:
 				hasAdapterSet = true
 			}
@@ -573,9 +650,11 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 				if len(ids) == 0 {
 					continue
 				}
+				// partial: a plan grant is still live after this transaction. Revocations come from the grants'
+				// own revocation block and transaction, not the event window, which MaxVaultEvents trims.
 				partial := false
 				for _, g := range p.Grants {
-					if _, gone := revokedAfter[g.GrantID]; !gone && g.Expiry > e0.BlockTime {
+					if !revokedBy(g, e0.Block, e0.TxHash) && g.Expiry > e0.BlockTime {
 						partial = true
 					}
 				}
@@ -613,7 +692,8 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 	}
 
 	// Trades.
-	for _, e := range v.executions {
+	for _, t := range snap.trades {
+		e := t.Execution
 		txHash := lowerHex(e.TxHash[:])
 		side := RoleBuy
 		if p := planOf[e.GrantID]; p != nil {
@@ -626,22 +706,7 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 		tr := &ActivityTrade{ID: "tx:" + txHash, Kind: "trade", Time: u64s(e.BlockTime), Block: e.Block, TxHash: txHash,
 			GrantID: e.GrantID, Side: side, TokenIn: lowerAddr(e.TokenIn), TokenOut: lowerAddr(e.TokenOut),
 			AmountIn: e.AmountIn, AmountOut: e.AmountOut, MinAmountOut: e.MinAmountOut, Reports: []ReportRecord{}}
-		if st := s.st.streams[StreamKey{Vault: v.Address, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
-			for _, seq := range st.contexts[e.TxHash] {
-				ctx := st.bySeq[seq]
-				if ctx == nil {
-					continue
-				}
-				if ds := s.st.plan.info[ctx].DecisionSequence; ds != 0 {
-					if d := st.bySeq[ds]; d != nil && d.Parsed.Kind == report.KindDecision && len(tr.Reports) < maxTradeReports {
-						tr.Reports = append(tr.Reports, d.Record)
-					}
-				}
-				if len(tr.Reports) < maxTradeReports {
-					tr.Reports = append(tr.Reports, ctx.Record)
-				}
-			}
-		}
+		tr.Reports = append(tr.Reports, t.reports...)
 		add(activityItem{time: e.BlockTime, tx: e.TxHash, logIndex: e.LogIndex, item: tr, setID: func(id string) { tr.ID = id }})
 	}
 
@@ -670,33 +735,29 @@ func (s *Store) activityLocked(v *vaultState) []activityItem {
 	}
 
 	// Checks: runs of holds with the same (reasonCode, state) on one grant, broken by any other report on it.
-	for _, id := range v.grantOrder {
-		for _, k := range s.st.grantStreams[grantRef{v.Address, id}] {
-			st := s.st.streams[k]
-			var run []*Report
-			flush := func() {
-				if len(run) == 0 {
-					return
-				}
-				items = append(items, s.checksItem(id, run))
-				run = nil
+	for _, st := range snap.streams {
+		var run []snapReport
+		flush := func() {
+			if len(run) == 0 {
+				return
 			}
-			for _, r := range st.reports {
-				info := s.st.plan.info[r]
-				if r.Parsed.Kind != report.KindHold || info.ReasonCode == "" {
-					flush()
-					continue
-				}
-				if len(run) > 0 {
-					prev := s.st.plan.info[run[0]]
-					if prev.ReasonCode != info.ReasonCode || prev.State != info.State || prev.SchemaVersion != info.SchemaVersion {
-						flush()
-					}
-				}
-				run = append(run, r)
-			}
-			flush()
+			items = append(items, checksItem(st.grantID, run))
+			run = nil
 		}
+		for _, r := range st.reports {
+			if r.r.Parsed.Kind != report.KindHold || r.info.ReasonCode == "" {
+				flush()
+				continue
+			}
+			if len(run) > 0 {
+				prev := run[0].info
+				if prev.ReasonCode != r.info.ReasonCode || prev.State != r.info.State || prev.SchemaVersion != r.info.SchemaVersion {
+					flush()
+				}
+			}
+			run = append(run, r)
+		}
+		flush()
 	}
 
 	for i := range items {
@@ -724,24 +785,23 @@ func itemID(it any) string {
 }
 
 // checkTime is a hold's check time: checkedAt for v2, the indexer's receipt time for v1, which has none.
-func (s *Store) checkTime(r *Report) uint64 {
-	if t := s.st.plan.info[r].CheckedAt; t != 0 {
-		return t
+func checkTime(r snapReport) uint64 {
+	if r.info.CheckedAt != 0 {
+		return r.info.CheckedAt
 	}
-	return uint64(max(r.Record.ReceivedAt, 0))
+	return uint64(max(r.r.Record.ReceivedAt, 0))
 }
 
-func (s *Store) checksItem(grantID string, run []*Report) activityItem {
+func checksItem(grantID string, run []snapReport) activityItem {
 	first, last := run[0], run[len(run)-1]
-	info := s.st.plan.info[last]
 	c := &ActivityChecks{
-		ID:   "checks:" + grantID + ":" + u64s(first.Parsed.Sequence) + "-" + u64s(last.Parsed.Sequence),
-		Kind: "checks", From: u64s(s.checkTime(first)), To: u64s(s.checkTime(last)), Count: strconv.Itoa(len(run)),
-		GrantID: grantID, ReasonCode: info.ReasonCode, Latest: last.Record,
+		ID:   "checks:" + grantID + ":" + u64s(first.r.Parsed.Sequence) + "-" + u64s(last.r.Parsed.Sequence),
+		Kind: "checks", From: u64s(checkTime(first)), To: u64s(checkTime(last)), Count: strconv.Itoa(len(run)),
+		GrantID: grantID, ReasonCode: last.info.ReasonCode, Latest: last.r.Record,
 	}
-	if info.SchemaVersion == "2" {
-		st := info.State
+	if last.info.SchemaVersion == "2" {
+		st := last.info.State
 		c.State = &st
 	}
-	return activityItem{time: s.checkTime(last), item: c, setID: func(id string) { c.ID = id }}
+	return activityItem{time: checkTime(last), item: c, setID: func(id string) { c.ID = id }}
 }

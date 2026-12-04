@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "status": "filled",
   "filledBy": "B3 (backend/internal/indexer/store/plan.go, TestPlanStateVectors). C2 and C3 consume it (lib/indexer/liveness.ts, planActions).",
-  "format": "Each case has input and want. input: now (unix seconds); minTradeUsdE6; houseOperators; stables [{address, decimals}]; grants[] in creation order {grantId, operator, tokenIn, tokenOut, maxAmountPerTrade, totalBudget, spent, expiry, revoked, revokedBlock, revokedAt, createdTx, createdBlock, createdAt}; settings[] the valid settings records in chain order {txHash, block, blockTime, farmhand, schema, settingsHash, stable}; reports[] {grantId, sequence, kind, schemaVersion, state, reasonCode, checkedAt, nextCheckAt, receivedAt}, where v1 reports have null state and times and never count; balances {token: raw}. want: the current plan {planId, kind, farmhand, settingsHash, state, activity, endReason, liveness, latest {grantId, sequence, reasonCode}, replacedPlanId} and previousPlans [{planId, endReason}] newest first; every member is null and previousPlans empty when there is no plan. Rules: grants group into plans by createdTx; a plan is hosted when a grant names a house operator, else byo, and a hosted plan's farmhand and settingsHash come from the valid settings of its tx (updated by later valid records for the same farmhand before the next hire). The stable is the settings stable, else the first configured stable a grant trades; a grant is a sell grant when its tokenOut is the stable, else a buy grant. Per asset the primary grant is the first live buy grant, else the first live sell grant, else the first buy grant. Reports are ordered by checkedAt, then receivedAt, then sequence, then grantId as a number; newest means greatest in that order, including between two reports on one grant. The asset's latest report is the newest of the v2 holds on its primary grant and the v2 decisions on any of its grants; the plan's latest is the newest of those. Liveness uses the newest v2 hold or decision on any plan grant. A hire replaces the previous plan when that plan had a grant not revoked before the hire block and not expired at the hire time. minTrade in raw units is minTradeUsdE6 x 10^decimals / 10^6, or 0 when the stable's decimals are not configured. no-cash needs a live buy grant, a byo or trench-digger plan, and a known stable balance below minTrade.",
+  "format": "Each case has input and want. input: now (unix seconds); minTradeUsdE6; houseOperators; stables [{address, decimals}]; grants[] in creation order {grantId, operator, tokenIn, tokenOut, maxAmountPerTrade, totalBudget, spent, expiry, revoked, revokedBlock, revokedAt, createdTx, createdBlock, createdAt}; settings[] the vault's settings records in chain order {status (valid or invalid), error (the verifier code when invalid), txHash, block, blockTime, farmhand, schema, settingsHash, stable}, where an invalid record has only status, error, txHash, block, and blockTime set; reports[] {grantId, sequence, kind, schemaVersion, state, reasonCode, checkedAt, nextCheckAt, receivedAt}, where v1 reports have null state and times and never count; balances {token: raw}. want: the current plan {planId, kind, farmhand, settingsHash, state, activity, endReason, liveness, latest {grantId, sequence, reasonCode}, replacedPlanId} plus settingsStatus and settingsInvalidCode, and previousPlans [{planId, endReason}] newest first; every member is null and previousPlans empty when there is no plan. Rules: grants group into plans by createdTx; a plan is hosted when a grant names a house operator, else byo. A hosted plan's settingsStatus comes from the settings record of its hire tx: missing without one, invalid (settingsInvalidCode = its error) when that record is invalid, else verified. Only a verified plan has a farmhand and settingsHash, from that record, updated by later valid records for the same farmhand before the next hire; a byo plan has all four null. The stable is the settings stable, else the first configured stable a grant trades; a grant is a sell grant when its tokenOut is the stable, else a buy grant. Per asset the primary grant is the first live buy grant, else the first live sell grant, else the first buy grant. Reports are ordered by checkedAt, then receivedAt, then sequence, then grantId as a number; newest means greatest in that order, including between two reports on one grant. The asset's latest report is the newest of the v2 holds on its primary grant and the v2 decisions on any of its grants; the plan's latest is the newest of those. Liveness uses the newest v2 hold or decision on any plan grant. A hire replaces the previous plan when that plan had a grant not revoked before the hire block and not expired at the hire time. minTrade in raw units is minTradeUsdE6 x 10^decimals / 10^6, or 0 when the stable's decimals are not configured. no-cash needs a live buy grant, a byo or trench-digger plan, and a known stable balance below minTrade.",
   "cases": [
     {
       "name": "no-plan",
@@ -29,6 +29,8 @@
         "kind": null,
         "farmhand": null,
         "settingsHash": null,
+        "settingsStatus": null,
+        "settingsInvalidCode": null,
         "state": null,
         "activity": null,
         "endReason": null,
@@ -73,6 +75,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -90,6 +94,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "starting",
         "activity": null,
         "endReason": null,
@@ -138,6 +144,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -167,6 +175,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "starting",
         "activity": null,
         "endReason": null,
@@ -247,6 +257,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
             "block": 43890000,
             "blockTime": "1796300000",
@@ -256,6 +268,8 @@
             "stable": "0x600d000000000000000000000000000000000001"
           },
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -285,6 +299,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "starting",
         "activity": null,
         "endReason": null,
@@ -338,6 +354,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -367,6 +385,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -419,6 +439,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -448,6 +470,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "holding",
         "endReason": null,
@@ -500,6 +524,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -529,6 +555,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "paused",
         "endReason": null,
@@ -581,6 +609,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -621,6 +651,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "buying",
         "endReason": null,
@@ -689,6 +721,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -729,6 +763,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "selling",
         "endReason": null,
@@ -797,6 +833,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -826,6 +864,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "sell-only",
         "endReason": null,
@@ -878,6 +918,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -909,6 +951,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "no-cash",
         "endReason": null,
@@ -977,6 +1021,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1008,6 +1054,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "holding",
         "endReason": null,
@@ -1076,6 +1124,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1105,6 +1155,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "parked",
         "activity": null,
         "endReason": null,
@@ -1173,6 +1225,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1202,6 +1256,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "parked",
         "activity": null,
         "endReason": null,
@@ -1270,6 +1326,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1299,6 +1357,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "parked",
         "activity": null,
         "endReason": null,
@@ -1367,6 +1427,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1396,6 +1458,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "stopped",
@@ -1464,6 +1528,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1481,6 +1547,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "stopped",
@@ -1545,6 +1613,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1585,6 +1655,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "took-profit",
@@ -1653,6 +1725,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1693,6 +1767,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -1745,6 +1821,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1774,6 +1852,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "budget-used",
@@ -1826,6 +1906,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1855,6 +1937,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -1907,6 +1991,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -1936,6 +2022,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "budget-used",
@@ -2004,6 +2092,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2033,6 +2123,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2085,6 +2177,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2114,6 +2208,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "ended-on-date",
@@ -2166,6 +2262,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2195,6 +2293,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2247,6 +2347,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2276,6 +2378,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "ended-on-date",
@@ -2344,6 +2448,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2373,6 +2479,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2473,6 +2581,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
             "block": 43890000,
             "blockTime": "1796300000",
@@ -2482,6 +2592,8 @@
             "stable": "0x600d000000000000000000000000000000000001"
           },
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2522,6 +2634,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2614,6 +2728,8 @@
         "kind": "byo",
         "farmhand": null,
         "settingsHash": null,
+        "settingsStatus": null,
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2682,6 +2798,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2699,6 +2817,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "starting",
         "activity": null,
         "endReason": null,
@@ -2763,6 +2883,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2803,6 +2925,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "sell-only",
         "endReason": null,
@@ -2871,6 +2995,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2911,6 +3037,8 @@
         "kind": "hosted",
         "farmhand": "weathervane",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -2963,6 +3091,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -2992,6 +3122,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -3044,6 +3176,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3073,6 +3207,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -3125,6 +3261,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3154,6 +3292,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -3206,6 +3346,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3235,6 +3377,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -3303,6 +3447,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3343,6 +3489,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "waiting",
         "endReason": null,
@@ -3395,6 +3543,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3424,6 +3574,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "finished",
         "activity": null,
         "endReason": "stopped",
@@ -3476,6 +3628,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3527,6 +3681,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "buying",
         "endReason": null,
@@ -3579,6 +3735,8 @@
         ],
         "settings": [
           {
+            "status": "valid",
+            "error": null,
             "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
             "block": 43905462,
             "blockTime": "1796357293",
@@ -3619,6 +3777,8 @@
         "kind": "hosted",
         "farmhand": "trench-digger",
         "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "settingsStatus": "verified",
+        "settingsInvalidCode": null,
         "state": "running",
         "activity": "paused",
         "endReason": null,
@@ -3631,6 +3791,196 @@
           "grantId": "7",
           "sequence": "8",
           "reasonCode": "cooldown"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "hosted-settings-missing",
+      "description": "House-operator grants whose hire carried no settings suffix: kind hosted, settingsStatus missing, farmhand and settingsHash null. The state machine still runs.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "missing",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "hosted-settings-invalid",
+      "description": "House-operator grants whose hire settings failed a check: settingsStatus invalid with the verifier code (buy-not-granted), farmhand and settingsHash null.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "invalid",
+            "error": "buy-not-granted",
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": null,
+            "schema": null,
+            "settingsHash": null,
+            "stable": null
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "invalid",
+        "settingsInvalidCode": "buy-not-granted",
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
         },
         "replacedPlanId": null,
         "previousPlans": []
