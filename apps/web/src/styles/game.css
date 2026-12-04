@@ -5308,28 +5308,19 @@ body {
   align-self: start;
 }
 
+.byo-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+}
+
 .byo-step-head {
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
   gap: var(--pf-space-3);
-}
-
-.byo-step-num {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 999px;
-  border: 2px solid var(--ff-ink);
-  background: var(--ff-gold);
-  color: var(--ff-ink);
-  font-family: var(--mono);
-  font-size: 0.82rem;
-  font-weight: 700;
-  line-height: 1;
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 
 .byo-step-copy {
@@ -5339,8 +5330,14 @@ body {
 }
 
 .byo-step-copy h3,
-.byo-step-copy p {
+.byo-step-copy p,
+.byo-notice-stack p {
   margin: 0;
+}
+
+.byo-notice-stack {
+  display: grid;
+  gap: var(--pf-space-2);
 }
 
 .byo-code-actions {

@@ -62,8 +62,9 @@ const (
 // RecommendedMaxSpreadBps is the recommended per-token spread, and the ceiling for default-roster Farmhands.
 const RecommendedMaxSpreadBps = 100
 
-// MaxSpreadBpsLimit is the vault contract's own per-token spread limit.
-const MaxSpreadBpsLimit = 2500
+// MaxSpreadBpsLimit is the vault contract's own per-token spread limit (FrogVault.MAX_TOKEN_SPREAD_BPS). The mainnet
+// hardening lowered it from 2,500 to 500 bps; the older testnet vaults accept more, but nothing here needs it.
+const MaxSpreadBpsLimit = 500
 
 // FieldKind is the type of a reason field. Each kind has one value slot and one rendering, so a reason never needs
 // free text.

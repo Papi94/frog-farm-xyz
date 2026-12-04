@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -28,7 +29,8 @@ type EthChain struct {
 	// Mirror resolves Hedera long-zero senders (see ResolveSender). Leave it nil on other chains; on Hedera a nil
 	// Mirror holds such senders as a transient not-owner.
 	Mirror *MirrorClient
-	// GuardedAdapters are the chain config's guarded adapters, passed to the permit for unbounded-price.
+	// GuardedAdapters are the chain config's guarded adapters. Permit reads each one's oracleRequired() profile at
+	// the permit block and lists only the oracle-optional ones, for unbounded-price.
 	GuardedAdapters []common.Address
 }
 
@@ -174,8 +176,14 @@ func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.
 	if !ok {
 		return nil, errors.New("decimals(): unexpected result")
 	}
-	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec, Tokens: []PermitToken{},
-		GuardedAdapters: append([]common.Address(nil), c.GuardedAdapters...)}
+	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec, Tokens: []PermitToken{}}
+	venue := &minout.Venue{Caller: pinned{c: ethclient.NewClient(c.RPC), block: block}}
+	for _, g := range c.GuardedAdapters {
+		// An unreadable profile counts as required, so the adapter is left out and the rule fails closed.
+		if required, _ := venue.OracleRequired(ctx, g); !required {
+			p.GuardedAdapters = append(p.GuardedAdapters, g)
+		}
+	}
 	caller := pinned{c: ethclient.NewClient(c.RPC), block: block}
 	vc := vault.NewClient(caller, v)
 	for _, t := range tokens {

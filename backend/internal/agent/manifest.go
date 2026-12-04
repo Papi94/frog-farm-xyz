@@ -159,20 +159,24 @@ func Pinned() Manifest {
 				ChainID:    84532,
 				Key:        "base-sepolia",
 				Name:       "Base Sepolia",
-				Status:     StatusLiveLimited,
+				Status:     StatusLive,
 				Testnet:    true,
 				RPCURLs:    []string{"https://sepolia.base.org"},
-				ReadAPIURL: "https://indexer-base-sepolia.frogfarm.xyz",
+				ReadAPIURL: "https://indexer-base.frogfarm.xyz",
 				// No BYO ingest listener runs for Base Sepolia.
 				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
 				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
 				NativeSymbol: "ETH",
 				Factory:      common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
-				// No hosted Farmhand operator is pinned on Base Sepolia.
-				HouseOperators:  []common.Address{},
+				HouseOperators: []common.Address{
+					common.HexToAddress("0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"),
+				},
 				FeeMode:         FeeModeEIP1559,
 				ExecuteGasLimit: 600_000,
 				QuoterV2:        common.HexToAddress("0xC5290058841028F1614F3A6F0F5816cAd0df5E27"),
+				// The public Base Sepolia pools do not track Chainlink, so the demo tokens trade through Frog Farm's own
+				// tUSDC/tWBTC 0.05 percent Uniswap v3 pool (deploy/records/84532/uniswap-pool-1796412046.json),
+				// initialized at the Chainlink price, via UniswapV3Adapter and SwapRouter02.
 				Adapters: []Adapter{{
 					Name:     "UniswapV3Adapter",
 					Address:  common.HexToAddress("0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1"),
@@ -180,17 +184,17 @@ func Pinned() Manifest {
 					Encoding: route.EncodingV3Path,
 					Quote:    QuoteUniswapV3,
 					Routes: []Route{
-						{common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), common.HexToAddress("0x4200000000000000000000000000000000000006"),
-							"0x036cbd53842c5426634e7929541ec2318f3dcf7e0000644200000000000000000000000000000000000006"},
-						{common.HexToAddress("0x4200000000000000000000000000000000000006"), common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
-							"0x4200000000000000000000000000000000000006000064036cbd53842c5426634e7929541ec2318f3dcf7e"},
+						{common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"),
+							"0x3d69fdcfe14ba14b977efacd3472aabac75272c40001f4a69ff65644c5c16de3b0295d6875f9e5ff7ef6b5"},
+						{common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"), common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"),
+							"0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b50001f43d69fdcfe14ba14b977efacd3472aabac75272c4"},
 					},
 				}},
 				Tokens: []Token{
-					{"USDC", common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), 6, common.HexToAddress("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165")},
-					{"WETH", common.HexToAddress("0x4200000000000000000000000000000000000006"), 18, common.HexToAddress("0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1")},
+					{"tUSDC", common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"), 6, common.HexToAddress("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165")},
+					{"tWBTC", common.HexToAddress("0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5"), 8, common.HexToAddress("0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298")},
 				},
-				Stable: common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+				Stable: common.HexToAddress("0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"),
 			},
 			{ChainID: 8453, Key: "base", Name: "Base", Status: StatusNotDeployed},
 			{ChainID: 295, Key: "hedera-mainnet", Name: "Hedera Mainnet", Status: StatusNotDeployed},

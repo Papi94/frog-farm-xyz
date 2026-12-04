@@ -1,0 +1,52 @@
+# Frog Farm testnet pool keeper, one per chain: frogfarm-poolkeeper@84532 (Base Sepolia). TESTNET ONLY.
+# Runs once per timer tick (frogfarm-poolkeeper@.timer, every minute). Non-secret settings are in
+# /etc/frogfarm/poolkeeper-%i.env; the keeper key arrives only as a systemd credential.
+[Unit]
+Description=Frog Farm testnet pool keeper (chain %i)
+After=network-online.target frogfarm-indexer@%i.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=frogfarm-keeper
+Group=frogfarm-keeper
+DynamicUser=no
+EnvironmentFile=/etc/frogfarm/poolkeeper-%i.env
+LoadCredential=chain.json:/etc/frogfarm/fleet-chain-%i.json
+LoadCredential=keeper.key:/etc/frogfarm/credentials/poolkeeper-%i.key
+Environment=KEEPER_KEY_FILE=%d/keeper.key
+ExecStart=/opt/frogfarm/bin/poolkeeper -chain-config %d/chain.json -pool ${KEEPER_POOL} -router ${KEEPER_ROUTER} \
+    -operator ${KEEPER_OPERATOR} -indexer ${KEEPER_INDEXER} -state /var/lib/frogfarm-keeper/poolkeeper-%i.json
+StateDirectory=frogfarm-keeper
+StateDirectoryMode=0750
+UMask=0077
+TimeoutStartSec=300
+MemoryMax=200M
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

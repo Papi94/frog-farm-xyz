@@ -226,16 +226,7 @@ export async function readCurrentFarmhandSettings<T>(
   if (current === "retry" || current?.source === "retry") throw new SettingsOwnerCheckRetryError();
   if (!current) return null;
   const { settings, settingsHash, transactionHash: hash, blockNumber, transactionIndex, source, grantIds, farmhand: resolvedFarmhand } = current;
-  return {
-    settings,
-    settingsHash,
-    transactionHash: hash,
-    blockNumber,
-    transactionIndex,
-    source,
-    ...(grantIds !== undefined ? { grantIds } : {}),
-    ...(resolvedFarmhand !== undefined ? { farmhand: resolvedFarmhand } : {}),
-  };
+  return { settings, settingsHash, transactionHash: hash, blockNumber, transactionIndex, source, grantIds, farmhand: resolvedFarmhand };
 }
 
 type HistoryHint = Required<IndexedHint> & { block: bigint; blockTime: bigint; txIndex: number; index: number };

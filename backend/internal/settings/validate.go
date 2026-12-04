@@ -199,7 +199,9 @@ type Permit struct {
 	StableDecimals *uint8
 	Grants         []PermitGrant
 	Tokens         []PermitToken
-	// GuardedAdapters are the chain's guarded adapters, which enforce a TWAP price bound on-chain (unbounded-price).
+	// GuardedAdapters are the chain's guarded adapters whose oracleRequired() profile is false: they enforce a TWAP
+	// price bound on-chain and accept swaps with a token's price check off (unbounded-price). A guarded adapter in
+	// its production profile refuses such swaps, so it is not listed.
 	GuardedAdapters []common.Address
 }
 

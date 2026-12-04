@@ -2,7 +2,7 @@ import { parseUnits, zeroAddress } from "viem";
 import manifest from "../../../public/agents/v1/manifest.json";
 import { DEFAULT_SPREAD_BPS, type ChainConfig } from "@/config/chains";
 import { PERMIT_PRESETS } from "../permit";
-import { isMainnet, priceBound, type PriceBound } from "../priceCheck";
+import { classifyCheckOff, isMainnet, oracleOptionalGuards, priceBound, type PriceBound } from "../priceCheck";
 import { encodeSingleHop, encodeTokenPair, routeHash, V3_FEE_TIERS } from "../route";
 import { same } from "../reports/envelopes";
 import { exceedsDefaultRate, type TokenSettingInput } from "../vaultCalls";
@@ -15,7 +15,8 @@ export type BlockCode = VerificationCode
   | "operator-is-owner" | "operator-is-vault" | "operator-is-house" | "operator-has-code"
   | "grant-operator-mismatch" | "replace-required" | "state-unavailable"
   | "adapter-not-reviewed" | "adapter-disabled" | "token-not-reviewed" | "oracle-policy"
-  | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed" | "unbounded-price";
+  | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed" | "unbounded-price"
+  | "oracle-check-required";
 
 export type Blocked = { risk: "Blocked"; code: BlockCode; activeGrantIds?: bigint[]; transaction?: never };
 export function blocked(code: BlockCode): Blocked {
@@ -86,7 +87,9 @@ export function grantSetup(
       } });
     }
   }
-  const bound = priceBound(!checkOff, grant.adapter, config.guardedAdapters);
+  // A production-profile guard (oracleRequired true) refuses every swap while a token's check is off: blocked on any chain.
+  if (checkOff && classifyCheckOff(grant.adapter, config.guardedAdapters) === "oracle-check-required") return blocked("oracle-check-required");
+  const bound = priceBound(!checkOff, grant.adapter, oracleOptionalGuards(config));
   if (bound === "unbounded" && isMainnet(config.id)) return blocked("unbounded-price");
   return { tokens, enableAdapter, adapter, priceBound: bound,
     input: { symbol: input[0], decimals: input[1].decimals },

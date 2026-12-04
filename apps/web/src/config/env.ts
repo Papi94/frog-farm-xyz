@@ -14,6 +14,8 @@ export const rawEnv = {
   baseSepoliaFactory: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS,
   baseSepoliaFactoryDeployBlock: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK,
   baseSepoliaUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS,
+  baseSepoliaTusdc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TUSDC_ADDRESS,
+  baseSepoliaTwbtc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TWBTC_ADDRESS,
   baseSepoliaFarmhandOperator: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS,
   baseSepoliaFaucet: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS,
   hederaRpcUrl: process.env.NEXT_PUBLIC_HEDERA_RPC_URL,

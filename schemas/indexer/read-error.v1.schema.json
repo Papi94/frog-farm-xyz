@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:read-error:v1",
+  "title": "Indexer read API error",
+  "description": "The JSON error body returned by the indexer read routes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "error"
+  ],
+  "properties": {
+    "error": {
+      "type": "string",
+      "enum": [
+        "bad-active",
+        "bad-address",
+        "bad-cursor",
+        "bad-fills",
+        "bad-grant-id",
+        "bad-grants",
+        "bad-limit",
+        "bad-offset",
+        "bad-range",
+        "bad-status",
+        "cors-not-allowed",
+        "internal",
+        "method-not-allowed",
+        "no-authorization",
+        "not-found",
+        "not-vault-owner",
+        "owner-check-unavailable",
+        "sign-in-required",
+        "summary-busy",
+        "summary-too-large",
+        "unknown-grant",
+        "unknown-vault"
+      ]
+    }
+  }
+}

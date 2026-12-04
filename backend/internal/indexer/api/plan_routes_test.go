@@ -81,6 +81,14 @@ func TestHeartbeatAndActivityRoutes(t *testing.T) {
 		if err := compileByID(t, c.schema).Validate(inst); err != nil {
 			t.Errorf("%s does not validate: %v\n%s", c.path, err, body)
 		}
+		var scope struct {
+			ChainID uint64 `json:"chainId"`
+			Vault   string `json:"vault"`
+		}
+		if err := json.Unmarshal(body, &scope); err != nil || scope.ChainID != indexertest.VectorChainID ||
+			scope.Vault != strings.ToLower(indexertest.VectorVault.Hex()) {
+			t.Fatalf("%s: unexpected response scope %+v (%v)", c.path, scope, err)
+		}
 
 		// An unchanged ETag gets 304 with no body; a different one gets the body again.
 		etag := rec.Header().Get("ETag")

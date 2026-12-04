@@ -1,10 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { Address, PublicClient } from "viem";
+import { ContractFunctionZeroDataError, type Address, type PublicClient } from "viem";
 import { baseSepoliaConfig } from "@/config/chains";
 import { fetchOwnedVaults, scanLogRanges, verifyVaultOrigin } from "./chainReads";
 import { readIndexerVaultCreatedBlock } from "./hooks";
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** A pre-hardening factory: isVault returns no data, so origin checks fall back to VaultCreated logs. */
+const legacyFactory = () => vi.fn().mockRejectedValue(new ContractFunctionZeroDataError({ functionName: "isVault" }));
 
 it("splits an RPC-rejected range without losing the first or last block", async () => {
   const read = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
@@ -72,7 +75,7 @@ it("checks only the newest configured origin window and verifies a recent factor
   const getLogs = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([
     { address: factory, args: { vault, owner }, blockNumber: 95n, transactionHash: null },
   ]);
-  const client = { getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber: vi.fn().mockResolvedValue(100n), getLogs } as unknown as PublicClient;
+  const client = { readContract: legacyFactory(), getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber: vi.fn().mockResolvedValue(100n), getLogs } as unknown as PublicClient;
   await expect(verifyVaultOrigin(client, boundedConfig, vault)).resolves.toMatchObject({
     status: "unverified", partial: true, reason: expect.stringContaining("Earlier blocks were outside the scan window"),
   });
@@ -87,7 +90,7 @@ it("checks only the newest configured origin window and verifies a recent factor
 
 it("fails closed when provider range splits use the configurable origin request budget", async () => {
   const getLogs = vi.fn().mockRejectedValue(new Error("eth_getLogs is limited to a 1 range"));
-  const client = { getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber: vi.fn().mockResolvedValue(100n), getLogs } as unknown as PublicClient;
+  const client = { readContract: legacyFactory(), getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber: vi.fn().mockResolvedValue(100n), getLogs } as unknown as PublicClient;
   const config = { ...boundedConfig, factoryScanLimits: { ...boundedConfig.factoryScanLimits, rpcRequests: 2 } };
   await expect(verifyVaultOrigin(client, config, vault)).resolves.toMatchObject({
     status: "unverified", partial: true, reason: expect.stringContaining("RPC request limit"),
@@ -103,7 +106,12 @@ it("verifies in one getLogs call when given a valid hintBlock and falls back cle
     return [];
   });
   const getBlockNumber = vi.fn().mockResolvedValue(200n);
-  const client = { getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber, getLogs } as unknown as PublicClient;
+  const client = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
+    getBlockNumber,
+    getLogs,
+  } as unknown as PublicClient;
   const multiConfig = {
     ...baseSepoliaConfig,
     factory,
@@ -137,6 +145,7 @@ it("stops scanning early once VaultCreated is found across many chunks (L1)", as
   });
   const client = {
     getCode: vi.fn().mockResolvedValue("0x6080"),
+    readContract: legacyFactory(),
     getBlockNumber: vi.fn().mockResolvedValue(300n),
     getLogs,
   } as unknown as PublicClient;
