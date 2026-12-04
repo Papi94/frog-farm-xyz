@@ -3,13 +3,13 @@ import { DocsHome } from "@/docs/DocsHome";
 import { DocsShell } from "@/docs/DocsShell";
 
 export const metadata: Metadata = {
-  title: "Field Guide · Frog Farm",
-  description: "Plain guides to Frog Farm vaults, Farmhands, signed permits, and Price Guard.",
+  title: "Docs · Frog Farm",
+  description: "How Frog Farm works: your vault, trading agents, signed permissions, and the price check.",
 };
 
 export default function DocsIndexPage() {
   return (
-    <DocsShell currentSlug={null} currentTitle="Field Guide cover">
+    <DocsShell currentSlug={null} currentTitle="Overview">
       <DocsHome />
     </DocsShell>
   );

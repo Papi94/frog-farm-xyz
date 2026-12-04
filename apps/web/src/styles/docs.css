@@ -460,10 +460,10 @@
   height: 16px;
 }
 
-/* Full almanac map */
+/* Full guide directory */
 .docs-map-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -488,6 +488,7 @@
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -2093,7 +2094,8 @@ a.docs-map-row:hover {
   }
 
   .docs-featured-grid,
-  .docs-map-grid {
+  .docs-map-grid,
+  .docs-map-list {
     grid-template-columns: minmax(0, 1fr);
   }
 

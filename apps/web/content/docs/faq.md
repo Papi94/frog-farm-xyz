@@ -1,42 +1,53 @@
 ---
 slug: faq
 title: FAQ
-eyebrow: Chapter 12 · Reference
-summary: Straight answers to common questions about keys, permits, losses, Farmhands, and testnets.
+eyebrow: Guide 8 of 8
+summary: One plain term guide matching the app, plus straight answers on keys, permissions, risks, and networks.
 readTime: 3 min read
-art: chapterStart
-ctaLabel: Open your farms
+art: pageIntro
+ctaLabel: Open app
 ctaHref: /
 ---
 
-## Can a Farmhand withdraw my funds?
+## Terms used in the app
 
-No. Only your owner wallet can withdraw tokens from your vault contract. A Farmhand can only swap approved token pairs inside your vault, and every swap output returns straight to your vault.
+Every page in these docs uses the same plain terms shown across the app.
 
-## Can a Farmhand lose money?
+:::viz terms-table
+:::
 
-Yes. **Farmhands can lose money. Your vault limits how much.** A permit caps how much a Farmhand can spend per trade and in total, and the price check blocks fills too far below Chainlink, yet market prices can still fall after a trade settles.
+## Can an agent withdraw my funds?
+
+No. Only your owner wallet can call **Withdraw funds**. Agents can only execute swaps within your signed permissions, and every swap output returns straight to your vault.
+
+## Can an agent lose money?
+
+Yes. **Farmhands can lose money. Your vault limits how much.** Permissions cap per-trade spend, total budget, and trade frequency, and the price check blocks bad fills relative to Chainlink, yet market prices can still fall after a trade settles.
 
 ## Does Frog Farm hold my keys?
 
-No. Frog Farm connects to your own browser wallet and never holds custody or keys. When Bring your own agent launches, you bring your agent's wallet too; Frog Farm never creates or holds keys for it.
+No. You connect your own browser wallet. When **Bring your own agent** launches, you bring your agent's wallet too. Frog Farm never creates or holds keys.
 
-## Do all Farmhands use a decision model?
+## Are my agent settings private?
 
-No. **Weathervane** pairs fixed rules and a published signal score with a decision model that can only confirm or veto. **Trench Digger** and other rules-only Farmhands use no decision model.
+No. Your agent settings travel with the hire transaction and are public on-chain. Do not put private or personal information in notes.
 
-## What does keep the same total mean when changing limits?
+## What does Keep the same total do?
 
-When you edit an active permit, choosing **keep the same total** carries over only your remaining unused budget instead of giving the Farmhand a fresh full budget from zero. For example, if 200 USDC was spent out of 500 USDC, the updated permit carries over 300 USDC remaining.
+When you change limits on an active permission, clicking **Keep the same total** carries over only your remaining unused budget instead of giving the agent a fresh full budget. For example, if 200 USDC was spent out of 500 USDC, the updated permission carries over 300 USDC remaining.
 
-## What happens when I revoke a permit?
+## What happens when I click Revoke permissions?
 
-Revoking cancels the permit on-chain immediately. Every later trade attempt under that permit reverts. Revoking cannot undo trades that already settled, and you can always sign a new permit later if you choose.
+Revoking cancels the permission on-chain immediately. Every later trade attempt under that permission reverts. Revoking does not undo trades that already settled, and your tokens remain in your vault.
+
+## What is the News Gate?
+
+The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Digger**. It pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. It never forces a trade.
 
 ## Why are buys blocked on Base Sepolia?
 
-The public Uniswap v3 test pool on Base Sepolia is mispriced relative to the Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain, proving the rule works. For full test swaps today, use **Hedera testnet** with `tUSDC` and `tWBTC`.
+The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain. For full test swaps today, use **Hedera testnet** with `tUSDC` and `tWBTC`.
 
-## Are Base and Hedera mainnet live yet?
+## When will Base and Hedera mainnet launch?
 
-Not yet. Both mainnets are supported in the app and tagged as not deployed yet. Today Frog Farm is live on **Base Sepolia** and **Hedera testnet**.
+Both mainnets are supported in the app and marked as not deployed yet. **Blue Chip**, the Base tokenized stocks agent, will also launch after Base mainnet goes live.

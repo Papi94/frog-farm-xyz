@@ -3,74 +3,76 @@
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/icons";
 
-type FarmhandMode = "weathervane" | "trench-digger";
-type ScenarioId = "pass" | "blocked-permit" | "blocked-price";
+type AgentMode = "weathervane" | "trench-digger";
+type ScenarioId = "pass" | "paused-news" | "blocked-permissions" | "blocked-price";
 
-interface GateDefinition {
+interface StepDefinition {
   id: string;
   step: number;
   shortLabel: string;
   title: string;
-  zone: "farmhand" | "vault";
+  zone: "agent" | "vault";
   zoneLabel: string;
   x: number;
   y: number;
   summary: string;
   passDetail: string;
   failDetail?: string;
-  bypassed?: boolean;
 }
 
-const FARMHAND_GATES: Record<FarmhandMode, readonly GateDefinition[]> = {
+const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
   weathervane: [
     {
-      id: "signal",
+      id: "rule",
       step: 1,
-      shortLabel: "Signal",
-      title: "Market signal proposes a direction",
-      zone: "farmhand",
-      zoneLabel: "Farmhand promise · Off-chain",
+      shortLabel: "50-day rule",
+      title: "Weathervane checks the 50-day trend",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 68,
       y: 128,
-      summary: "Weathervane scores trend, volatility, and market data, then proposes a 100 USDC buy.",
-      passDetail: "Published signal leans buy with enough strength to check fixed rules.",
+      summary:
+        "Weathervane compares market price to its 50-day average. More than 3% above targets 60% in the asset; more than 3% below moves to cash; in between holds steady.",
+      passDetail: "Price sits 4.2% above its 50-day average, so Weathervane prepares a 100 USDC buy.",
     },
     {
-      id: "rules",
+      id: "news-gate",
       step: 2,
-      shortLabel: "Rules",
-      title: "Fixed rules decide what is allowed",
-      zone: "farmhand",
-      zoneLabel: "Farmhand promise · Off-chain",
+      shortLabel: "News Gate",
+      title: "News Gate checks for scheduled or shock events",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 192,
       y: 108,
-      summary: "Fixed rules check trade sizing, quiet hours, news holds, and loss safeguards.",
-      passDetail: "No news hold active and loss safeguards are clear. Safe to continue.",
+      summary:
+        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Safe to continue.",
+      failDetail: "Paused off-chain. A CPI announcement window is open, so the agent skips the buy and sends no transaction.",
     },
     {
-      id: "model",
+      id: "simulate",
       step: 3,
-      shortLabel: "Model",
-      title: "Model check, Weathervane only",
-      zone: "farmhand",
-      zoneLabel: "Farmhand promise · Off-chain",
+      shortLabel: "Simulate",
+      title: "Agent simulates the swap before sending",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 316,
       y: 128,
-      summary: "Weathervane's decision model can confirm or veto a proposed trade. It never starts a trade alone.",
-      passDetail: "Model confirms the proposal and writes a signed plain-sentence journal entry.",
+      summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
+      passDetail: "Simulation succeeds. The runner submits the trade to your vault contract.",
     },
     {
-      id: "permit",
+      id: "permissions",
       step: 4,
-      shortLabel: "Permit",
-      title: "Vault checks your signed permit",
+      shortLabel: "Permissions",
+      title: "Vault checks your signed permissions",
       zone: "vault",
-      zoneLabel: "Vault hard limit · On-chain",
+      zoneLabel: "Vault limit · On-chain",
       x: 454,
       y: 108,
-      summary: "Your vault contract checks the token pair, per-trade cap, total budget, expiry, and 6-hour window.",
+      summary: "Your vault contract checks the token pair, per-trade cap, total budget, 6-hour trade window, and expiry.",
       passDetail: "100 USDC fits your 100 USDC cap, budget has room, and 3 of 4 window slots remain.",
-      failDetail: "Blocked on-chain. The requested 140 USDC trade exceeds your 100 USDC per-trade permit cap.",
+      failDetail: "Blocked on-chain. The requested 140 USDC trade exceeds your 100 USDC per-trade cap.",
     },
     {
       id: "price",
@@ -78,77 +80,79 @@ const FARMHAND_GATES: Record<FarmhandMode, readonly GateDefinition[]> = {
       shortLabel: "Price check",
       title: "The price check enforces the Chainlink floor",
       zone: "vault",
-      zoneLabel: "Vault hard limit · On-chain",
+      zoneLabel: "Vault limit · On-chain",
       x: 578,
       y: 128,
-      summary: "A rule built into the vault checks that output is no worse than Chainlink minus your allowed spread.",
+      summary: "A rule built into your vault checks that swap output is no worse than Chainlink minus your allowed spread.",
       passDetail: "Quoted fill sits inside your allowed 2.0% gap below Chainlink.",
       failDetail: "Blocked on-chain. The pool quote lands $30.00 below your minimum allowed price.",
     },
     {
       id: "outcome",
       step: 6,
-      shortLabel: "Result",
-      title: "Trade settles or stops at the fence",
+      shortLabel: "Vault",
+      title: "Swap settles inside your vault",
       zone: "vault",
       zoneLabel: "Vault outcome · On-chain",
       x: 706,
       y: 118,
-      summary: "Approved swaps settle straight into your vault. Blocked trades revert and leave funds untouched.",
-      passDetail: "Executed. The bought tokens land inside your vault under your sole withdrawal control.",
+      summary: "Approved swaps settle straight into your vault. Blocked trades revert and leave every token untouched.",
+      passDetail: "Executed. The bought tokens stay inside your vault, where only your wallet can withdraw.",
       failDetail: "Trade reverted. Your vault funds never leave.",
     },
   ],
   "trench-digger": [
     {
-      id: "signal",
+      id: "rule",
       step: 1,
       shortLabel: "Drop rule",
-      title: "Your drop trigger fires on a dip",
-      zone: "farmhand",
-      zoneLabel: "Farmhand promise · Off-chain",
+      title: "Trench Digger checks your drop triggers",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 68,
       y: 128,
-      summary: "Trench Digger checks if the market dropped your chosen percentage in 24 hours, below its recent high, or below its recent average.",
-      passDetail: "Market fell below your chosen 24-hour drop trigger. Proposing a 100 USDC buy. Never sells.",
+      summary:
+        "Checks your chosen dip triggers, default 5% in 24 hours, 15% below the 30-day high, or 7% below the 20-day average, with Coinbase prices cross-checked against Chainlink. Never sells.",
+      passDetail: "Price dropped 5.4% in 24 hours and Coinbase agrees with Chainlink within 0.3%. Prepares a 100 USDC buy.",
     },
     {
-      id: "rules",
+      id: "news-gate",
       step: 2,
-      shortLabel: "Feed check",
-      title: "Coinbase data cross-checked against Chainlink",
-      zone: "farmhand",
-      zoneLabel: "Farmhand promise · Off-chain",
+      shortLabel: "News Gate",
+      title: "News Gate checks for scheduled or shock events",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 192,
       y: 108,
-      summary: "Trench Digger compares free Coinbase market data against Chainlink. It holds if they disagree by more than about 2%.",
-      passDetail: "Coinbase and Chainlink agree within 0.3%. Safe to send the buy.",
+      summary:
+        "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Safe to continue.",
+      failDetail: "Paused off-chain. A major crypto shock occurred inside the last 72 hours, so Trench Digger holds back.",
     },
     {
-      id: "model",
+      id: "simulate",
       step: 3,
-      shortLabel: "No model",
-      title: "Rules only, no decision model",
-      zone: "farmhand",
-      zoneLabel: "Skipped · Rules-only Farmhand",
+      shortLabel: "Simulate",
+      title: "Agent simulates the buy before sending",
+      zone: "agent",
+      zoneLabel: "Agent check · Off-chain",
       x: 316,
       y: 128,
-      summary: "Trench Digger follows pure rules. No decision model runs here.",
-      passDetail: "Bypassed cleanly. Trench Digger sends the rule-triggered buy straight to your vault.",
-      bypassed: true,
+      summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
+      passDetail: "Simulation succeeds. The runner submits the buy to your vault contract.",
     },
     {
-      id: "permit",
+      id: "permissions",
       step: 4,
-      shortLabel: "Permit",
-      title: "Vault checks your signed permit",
+      shortLabel: "Permissions",
+      title: "Vault checks your signed permissions",
       zone: "vault",
-      zoneLabel: "Vault hard limit · On-chain",
+      zoneLabel: "Vault limit · On-chain",
       x: 454,
       y: 108,
-      summary: "Your vault enforces the exact same on-chain permit for every Farmhand: pair, cap, budget, window, and expiry.",
+      summary: "Your vault enforces the exact same on-chain permissions for every agent: pair, cap, budget, 6-hour window, and expiry.",
       passDetail: "100 USDC fits your 100 USDC cap, budget has room, and 3 of 4 window slots remain.",
-      failDetail: "Blocked on-chain. The requested 140 USDC trade exceeds your 100 USDC per-trade permit cap.",
+      failDetail: "Blocked on-chain. The requested 140 USDC buy exceeds your 100 USDC per-trade cap.",
     },
     {
       id: "price",
@@ -156,24 +160,24 @@ const FARMHAND_GATES: Record<FarmhandMode, readonly GateDefinition[]> = {
       shortLabel: "Price check",
       title: "The price check enforces the Chainlink floor",
       zone: "vault",
-      zoneLabel: "Vault hard limit · On-chain",
+      zoneLabel: "Vault limit · On-chain",
       x: 578,
       y: 128,
-      summary: "A rule built into the vault checks that swap output stays within your allowed spread below Chainlink.",
+      summary: "A rule built into your vault checks that swap output stays within your allowed spread below Chainlink.",
       passDetail: "Quoted fill sits inside your allowed 2.0% gap below Chainlink.",
       failDetail: "Blocked on-chain. The pool quote lands $30.00 below your minimum allowed price.",
     },
     {
       id: "outcome",
       step: 6,
-      shortLabel: "Result",
-      title: "Trade settles or stops at the fence",
+      shortLabel: "Vault",
+      title: "Swap settles inside your vault",
       zone: "vault",
       zoneLabel: "Vault outcome · On-chain",
       x: 706,
       y: 118,
-      summary: "Approved swaps settle straight into your vault. Blocked trades revert and leave funds untouched.",
-      passDetail: "Executed. The bought tokens land inside your vault under your sole withdrawal control.",
+      summary: "Approved buys settle straight into your vault. Blocked trades revert and leave every token untouched.",
+      passDetail: "Executed. The bought tokens stay inside your vault, where only your wallet can withdraw.",
       failDetail: "Trade reverted. Your vault funds never leave.",
     },
   ],
@@ -197,15 +201,24 @@ const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     stopIndex: 5,
     blocked: false,
     verdictTitle: "Trade executed inside your vault",
-    verdictCopy: "Every active gate opened. Proceeds returned directly to your vault and were logged on-chain.",
+    verdictCopy: "Every check passed. Output tokens stayed inside your vault and appeared in Activity.",
   },
-  "blocked-permit": {
-    id: "blocked-permit",
-    label: "Blocked by permit",
-    tradeExample: "Example: 140 USDC swap against a 100 USDC per-trade permit cap",
+  "paused-news": {
+    id: "paused-news",
+    label: "Paused by News Gate",
+    tradeExample: "Example: buy signal fires during a CPI window or within 72 hours of a major shock",
+    stopIndex: 1,
+    blocked: true,
+    verdictTitle: "Paused at Step 2 · News Gate",
+    verdictCopy: "The agent paused off-chain and sent no transaction. Your vault balances did not move.",
+  },
+  "blocked-permissions": {
+    id: "blocked-permissions",
+    label: "Blocked by permissions",
+    tradeExample: "Example: 140 USDC swap against a 100 USDC per-trade cap",
     stopIndex: 3,
     blocked: true,
-    verdictTitle: "Stopped at Gate 4 · Permit limits",
+    verdictTitle: "Blocked at Step 4 · Permissions",
     verdictCopy: "Your vault contract rejected the trade before any swap ran. Every token stayed inside your vault.",
   },
   "blocked-price": {
@@ -214,8 +227,8 @@ const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     tradeExample: "Example: 100 USDC swap on a pool quoted $30 below the minimum allowed price",
     stopIndex: 4,
     blocked: true,
-    verdictTitle: "Stopped at Gate 5 · The price check",
-    verdictCopy: "The permit allowed the size, then the price check blocked the bad fill on-chain. Nothing moved.",
+    verdictTitle: "Blocked at Step 5 · The price check",
+    verdictCopy: "Permissions allowed the size, then the price check blocked the bad fill on-chain. Nothing moved.",
   },
 };
 
@@ -228,14 +241,14 @@ function prefersReducedMotion(): boolean {
 }
 
 export function TradeJourneyViz() {
-  const [farmhand, setFarmhand] = useState<FarmhandMode>("weathervane");
+  const [agent, setAgent] = useState<AgentMode>("weathervane");
   const [scenarioId, setScenarioId] = useState<ScenarioId>("pass");
   const [activeIndex, setActiveIndex] = useState<number>(5);
   const [playing, setPlaying] = useState<boolean>(false);
 
-  const gates = FARMHAND_GATES[farmhand];
+  const steps = AGENT_STEPS[agent];
   const scenario = SCENARIOS[scenarioId];
-  const activeGate = gates[activeIndex] ?? gates[0];
+  const activeStep = steps[activeIndex] ?? steps[0];
 
   useEffect(() => {
     if (!playing) return;
@@ -261,8 +274,8 @@ export function TradeJourneyViz() {
     }
   };
 
-  const pickFarmhand = (next: FarmhandMode) => {
-    setFarmhand(next);
+  const pickAgent = (next: AgentMode) => {
+    setAgent(next);
     setPlaying(false);
     setActiveIndex(SCENARIOS[scenarioId].stopIndex);
   };
@@ -272,11 +285,7 @@ export function TradeJourneyViz() {
     setPlaying(true);
   };
 
-  const gateState = (index: number): "passed" | "blocked" | "active" | "pending" | "skipped" | "bypassed" => {
-    if (gates[index]?.bypassed) {
-      if (index === activeIndex) return "bypassed";
-      return index < activeIndex ? "bypassed" : "pending";
-    }
+  const stepState = (index: number): "passed" | "blocked" | "active" | "pending" | "skipped" => {
     if (scenario.blocked && index > scenario.stopIndex) return "skipped";
     if (scenario.blocked && index === scenario.stopIndex) {
       return activeIndex >= scenario.stopIndex ? "blocked" : "pending";
@@ -288,9 +297,9 @@ export function TradeJourneyViz() {
     return "pending";
   };
 
-  const activeState = gateState(activeIndex);
+  const activeState = stepState(activeIndex);
   const activeIsBlocked = activeState === "blocked";
-  const puckGate = gates[Math.min(activeIndex, scenario.stopIndex)] ?? gates[0];
+  const puckStep = steps[Math.min(activeIndex, scenario.stopIndex)] ?? steps[0];
 
   return (
     <figure className="docs-viz-plate" aria-labelledby="viz-trade-journey-title">
@@ -298,30 +307,30 @@ export function TradeJourneyViz() {
         <div>
           <span className="docs-viz-tag">Interactive illustration · Not live data</span>
           <h3 id="viz-trade-journey-title" className="docs-viz-title">
-            One trade&apos;s journey through the fence
+            How a trade moves from agent to vault
           </h3>
         </div>
         <div className="docs-viz-control-stack">
-          <div className="docs-viz-controls" role="group" aria-label="Farmhand type">
+          <div className="docs-viz-controls" role="group" aria-label="Agent">
             <button
               type="button"
-              className={`docs-seg-btn ${farmhand === "weathervane" ? "is-active" : ""}`}
-              aria-pressed={farmhand === "weathervane"}
-              onClick={() => pickFarmhand("weathervane")}
+              className={`docs-seg-btn ${agent === "weathervane" ? "is-active" : ""}`}
+              aria-pressed={agent === "weathervane"}
+              onClick={() => pickAgent("weathervane")}
             >
               Weathervane
             </button>
             <button
               type="button"
-              className={`docs-seg-btn ${farmhand === "trench-digger" ? "is-active" : ""}`}
-              aria-pressed={farmhand === "trench-digger"}
-              onClick={() => pickFarmhand("trench-digger")}
+              className={`docs-seg-btn ${agent === "trench-digger" ? "is-active" : ""}`}
+              aria-pressed={agent === "trench-digger"}
+              onClick={() => pickAgent("trench-digger")}
             >
-              Trench Digger · Rules only
+              Trench Digger
             </button>
           </div>
-          <div className="docs-viz-controls" role="group" aria-label="Trade journey scenario">
-            {(["pass", "blocked-permit", "blocked-price"] as const).map((id) => (
+          <div className="docs-viz-controls" role="group" aria-label="Trade scenario">
+            {(["pass", "paused-news", "blocked-permissions", "blocked-price"] as const).map((id) => (
               <button
                 key={id}
                 type="button"
@@ -344,11 +353,11 @@ export function TradeJourneyViz() {
           viewBox="0 0 774 228"
           role="img"
           aria-label={`Diagram showing a ${
-            farmhand === "weathervane" ? "Weathervane" : "Trench Digger"
-          } trade moving through checkpoints. Current scenario: ${scenario.label}.`}
+            agent === "weathervane" ? "Weathervane" : "Trench Digger"
+          } trade moving from off-chain checks into your on-chain vault. Current scenario: ${scenario.label}.`}
         >
           <defs>
-            <pattern id="ff-dots-meadow" width="10" height="10" patternUnits="userSpaceOnUse">
+            <pattern id="ff-dots-agent" width="10" height="10" patternUnits="userSpaceOnUse">
               <circle cx="2" cy="2" r="0.9" fill="#162e20" fillOpacity="0.08" />
             </pattern>
             <pattern id="ff-dots-vault" width="10" height="10" patternUnits="userSpaceOnUse">
@@ -356,15 +365,15 @@ export function TradeJourneyViz() {
             </pattern>
           </defs>
 
-          {/* Left side: Farmhand promise */}
+          {/* Left zone: Off-chain agent checks */}
           <rect x="10" y="12" width="368" height="204" rx="16" fill="#f7efda" stroke="#c8b68c" strokeWidth="1.5" />
-          <rect x="10" y="12" width="368" height="204" rx="16" fill="url(#ff-dots-meadow)" />
-          <rect x="24" y="24" width="218" height="24" rx="12" fill="#fbf5e6" stroke="#162e20" strokeWidth="1.5" />
-          <text x="133" y="40" textAnchor="middle" className="docs-svg-zone-label">
-            FARMHAND PROMISE · OFF-CHAIN
+          <rect x="10" y="12" width="368" height="204" rx="16" fill="url(#ff-dots-agent)" />
+          <rect x="24" y="24" width="204" height="24" rx="12" fill="#fbf5e6" stroke="#162e20" strokeWidth="1.5" />
+          <text x="126" y="40" textAnchor="middle" className="docs-svg-zone-label">
+            AGENT CHECKS · OFF-CHAIN
           </text>
 
-          {/* Right side: Vault hard limits */}
+          {/* Right zone: On-chain vault limits */}
           <rect x="394" y="12" width="370" height="204" rx="16" fill="#edf4e1" stroke="#5b8240" strokeWidth="2" />
           <rect x="394" y="12" width="370" height="204" rx="16" fill="url(#ff-dots-vault)" />
           <rect x="520" y="24" width="230" height="24" rx="12" fill="#1f4a32" stroke="#162e20" strokeWidth="1.5" />
@@ -372,7 +381,7 @@ export function TradeJourneyViz() {
             YOUR VAULT · ON-CHAIN LIMITS
           </text>
 
-          {/* Winding sandy farm footpath */}
+          {/* Path connecting steps */}
           <path
             d="M 68 128 C 122 128, 138 108, 192 108 C 246 108, 262 128, 316 128 C 374 128, 396 108, 454 108 C 510 108, 524 128, 578 128 C 632 128, 654 118, 706 118"
             fill="none"
@@ -396,18 +405,21 @@ export function TradeJourneyViz() {
             strokeLinecap="round"
           />
 
-          {/* Hand-inked wooden fence dividing Farmhand side from on-chain Vault */}
-          <g className="docs-svg-fence" aria-hidden="true">
-            <rect x="382" y="42" width="8" height="164" rx="3" fill="#c78b3c" stroke="#162e20" strokeWidth="2" />
-            <rect x="373" y="72" width="26" height="8" rx="3" fill="#e1b160" stroke="#162e20" strokeWidth="1.8" />
-            <rect x="373" y="156" width="26" height="8" rx="3" fill="#e1b160" stroke="#162e20" strokeWidth="1.8" />
+          {/* On-chain boundary divider */}
+          <g aria-hidden="true">
+            <line x1="386" y1="48" x2="386" y2="206" stroke="#162e20" strokeWidth="3" strokeDasharray="6 4" />
             <circle cx="386" cy="36" r="13" fill="#efc44f" stroke="#162e20" strokeWidth="2" />
-            <path d="M 386 29 L 392 32 V 37 C 392 40.5 389 42.8 386 44 C 383 42.8 380 40.5 380 37 V 32 Z" fill="#1f4a32" stroke="#162e20" strokeWidth="1.2" />
+            <path
+              d="M 386 29 L 392 32 V 37 C 392 40.5 389 42.8 386 44 C 383 42.8 380 40.5 380 37 V 32 Z"
+              fill="#1f4a32"
+              stroke="#162e20"
+              strokeWidth="1.2"
+            />
           </g>
 
-          {/* Gate stations */}
-          {gates.map((gate, index) => {
-            const state = gateState(index);
+          {/* Step stations */}
+          {steps.map((step, index) => {
+            const state = stepState(index);
             const isSelected = index === activeIndex;
             const fill =
               state === "passed"
@@ -416,18 +428,16 @@ export function TradeJourneyViz() {
                   ? "#b04334"
                   : state === "active"
                     ? "#efc44f"
-                    : state === "bypassed"
-                      ? "#e8e1cc"
-                      : state === "skipped"
-                        ? "#e6dfc9"
-                        : "#fbf5e6";
+                    : state === "skipped"
+                      ? "#e6dfc9"
+                      : "#fbf5e6";
             const textColor = state === "passed" || state === "blocked" ? "#fffdf5" : "#162e20";
             return (
-              <g key={gate.id} className={`docs-svg-node is-${state}`}>
+              <g key={step.id} className={`docs-svg-node is-${state}`}>
                 {isSelected && (
                   <circle
-                    cx={gate.x}
-                    cy={gate.y}
+                    cx={step.x}
+                    cy={step.y}
                     r="31"
                     fill="none"
                     stroke={state === "blocked" ? "#b04334" : "#162e20"}
@@ -436,8 +446,8 @@ export function TradeJourneyViz() {
                   />
                 )}
                 <rect
-                  x={gate.x - 4}
-                  y={gate.y + 20}
+                  x={step.x - 4}
+                  y={step.y + 20}
                   width="8"
                   height="22"
                   rx="2"
@@ -447,8 +457,8 @@ export function TradeJourneyViz() {
                 />
                 {state === "blocked" && (
                   <rect
-                    x={gate.x - 32}
-                    y={gate.y - 36}
+                    x={step.x - 32}
+                    y={step.y - 36}
                     width="64"
                     height="9"
                     rx="4"
@@ -457,18 +467,10 @@ export function TradeJourneyViz() {
                     strokeWidth="1.8"
                   />
                 )}
-                <circle
-                  cx={gate.x}
-                  cy={gate.y}
-                  r="23"
-                  fill={fill}
-                  stroke={state === "bypassed" ? "#8c8269" : "#162e20"}
-                  strokeWidth={state === "bypassed" ? "2" : "2.4"}
-                  strokeDasharray={state === "bypassed" ? "4 3" : undefined}
-                />
+                <circle cx={step.x} cy={step.y} r="23" fill={fill} stroke="#162e20" strokeWidth="2.4" />
                 {state === "passed" ? (
                   <path
-                    d={`M ${gate.x - 8} ${gate.y + 1} L ${gate.x - 2} ${gate.y + 7} L ${gate.x + 9} ${gate.y - 7}`}
+                    d={`M ${step.x - 8} ${step.y + 1} L ${step.x - 2} ${step.y + 7} L ${step.x + 9} ${step.y - 7}`}
                     fill="none"
                     stroke="#fffdf5"
                     strokeWidth="3.2"
@@ -477,62 +479,52 @@ export function TradeJourneyViz() {
                   />
                 ) : state === "blocked" ? (
                   <path
-                    d={`M ${gate.x - 7} ${gate.y - 7} L ${gate.x + 7} ${gate.y + 7} M ${gate.x + 7} ${gate.y - 7} L ${gate.x - 7} ${gate.y + 7}`}
+                    d={`M ${step.x - 7} ${step.y - 7} L ${step.x + 7} ${step.y + 7} M ${step.x + 7} ${step.y - 7} L ${step.x - 7} ${step.y + 7}`}
                     fill="none"
                     stroke="#fffdf5"
                     strokeWidth="3.2"
                     strokeLinecap="round"
                   />
-                ) : state === "bypassed" ? (
-                  <line
-                    x1={gate.x - 9}
-                    y1={gate.y}
-                    x2={gate.x + 9}
-                    y2={gate.y}
-                    stroke="#6c6552"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                  />
                 ) : (
                   <text
-                    x={gate.x}
-                    y={gate.y + 5}
+                    x={step.x}
+                    y={step.y + 5}
                     textAnchor="middle"
                     fill={textColor}
                     className="docs-svg-step-num"
                   >
-                    {gate.step}
+                    {step.step}
                   </text>
                 )}
                 <rect
-                  x={gate.x - 45}
-                  y={gate.y + 39}
+                  x={step.x - 45}
+                  y={step.y + 39}
                   width="90"
                   height="24"
                   rx="8"
                   fill={isSelected ? "#162e20" : "#fbf5e6"}
-                  stroke={state === "bypassed" && !isSelected ? "#9b8f74" : "#162e20"}
+                  stroke="#162e20"
                   strokeWidth="1.6"
                 />
                 <text
-                  x={gate.x}
-                  y={gate.y + 55}
+                  x={step.x}
+                  y={step.y + 55}
                   textAnchor="middle"
-                  fill={isSelected ? "#fbf5e6" : state === "bypassed" ? "#5c6652" : "#162e20"}
+                  fill={isSelected ? "#fbf5e6" : "#162e20"}
                   className="docs-svg-node-label"
                 >
-                  {gate.shortLabel}
+                  {step.shortLabel}
                 </text>
               </g>
             );
           })}
 
-          {/* Traveling trade token marker */}
+          {/* Traveling trade marker */}
           <g
             className="docs-svg-puck"
             style={{
-              transform: `translate(${puckGate.x}px, ${
-                scenario.blocked && activeIndex >= scenario.stopIndex ? puckGate.y - 50 : puckGate.y - 38
+              transform: `translate(${puckStep.x}px, ${
+                scenario.blocked && activeIndex >= scenario.stopIndex ? puckStep.y - 50 : puckStep.y - 38
               }px)`,
             }}
             aria-hidden="true"
@@ -550,14 +542,14 @@ export function TradeJourneyViz() {
         </svg>
       </div>
 
-      {/* Keyboard-accessible gate selector strip */}
-      <div className="docs-journey-steps" role="group" aria-label="Inspect each checkpoint">
-        {gates.map((gate, index) => {
-          const state = gateState(index);
+      {/* Keyboard-accessible step selector */}
+      <div className="docs-journey-steps" role="group" aria-label="Inspect each step">
+        {steps.map((step, index) => {
+          const state = stepState(index);
           const disabled = state === "skipped";
           return (
             <button
-              key={gate.id}
+              key={step.id}
               type="button"
               disabled={disabled}
               className={`docs-step-chip is-${state} ${activeIndex === index ? "is-selected" : ""}`}
@@ -568,18 +560,20 @@ export function TradeJourneyViz() {
               }}
             >
               <span className="docs-step-peg" aria-hidden="true">
-                {state === "passed" ? "✓" : state === "blocked" ? "✕" : state === "bypassed" ? "–" : gate.step}
+                {state === "passed" ? "✓" : state === "blocked" ? "✕" : step.step}
               </span>
-              <span>{gate.shortLabel}</span>
+              <span>{step.shortLabel}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Live inspector card for the highlighted gate */}
+      {/* Live inspector card */}
       <div className={`docs-viz-inspector ${activeIsBlocked ? "is-blocked" : ""}`} aria-live="polite">
         <div className="docs-viz-inspector-top">
-          <span className={`docs-zone-badge is-${activeGate.zone}`}>{activeGate.zoneLabel}</span>
+          <span className={`docs-zone-badge is-${activeStep.zone === "vault" ? "vault" : "farmhand"}`}>
+            {activeStep.zoneLabel}
+          </span>
           <div className="docs-viz-transport">
             <button
               type="button"
@@ -615,12 +609,12 @@ export function TradeJourneyViz() {
         </div>
 
         <h4 className="docs-viz-inspector-title">
-          Gate {activeGate.step}: {activeGate.title}
+          Step {activeStep.step}: {activeStep.title}
         </h4>
-        <p className="docs-viz-inspector-copy">{activeGate.summary}</p>
+        <p className="docs-viz-inspector-copy">{activeStep.summary}</p>
         <p className={`docs-viz-verdict ${activeIsBlocked ? "is-blocked" : "is-pass"}`}>
           <Icon name={activeIsBlocked ? "alert" : "shield"} />
-          <span>{activeIsBlocked ? activeGate.failDetail : activeGate.passDetail}</span>
+          <span>{activeIsBlocked ? activeStep.failDetail : activeStep.passDetail}</span>
         </p>
 
         {activeIndex === scenario.stopIndex && !playing && (
@@ -631,8 +625,8 @@ export function TradeJourneyViz() {
       </div>
 
       <figcaption className="docs-viz-caption">
-        Illustrative walkthrough. Switch between Weathervane and rules-only Trench Digger to see where off-chain steps
-        differ while your on-chain vault limits stay identical.
+        Illustrative walkthrough. Switch between Weathervane and Trench Digger or pick a scenario to see where off-chain
+        checks end and on-chain vault limits take over.
       </figcaption>
     </figure>
   );

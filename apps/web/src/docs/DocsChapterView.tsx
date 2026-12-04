@@ -49,31 +49,31 @@ export function DocsChapterView({ chapter }: { chapter: DocChapter }) {
       <MarkdownBody blocks={chapter.blocks} />
 
       <footer className="docs-chapter-footer">
-        <div className="docs-pager" aria-label="Chapter navigation">
+        <div className="docs-pager" aria-label="Guide navigation">
           {prev ? (
             <Link href={`/docs/${prev.slug}`} className="docs-pager-card">
-              <small>Previous chapter</small>
+              <small>Previous</small>
               <strong>{prev.title}</strong>
             </Link>
           ) : (
             <Link href="/docs" className="docs-pager-card">
-              <small>Back to index</small>
-              <strong>Field Guide cover</strong>
+              <small>Docs home</small>
+              <strong>Overview</strong>
             </Link>
           )}
 
           {next ? (
             <Link href={`/docs/${next.slug}`} className="docs-pager-card is-next">
-              <small>Next chapter</small>
+              <small>Next</small>
               <strong>
                 {next.title} <Icon name="arrow" />
               </strong>
             </Link>
           ) : (
             <Link href="/docs" className="docs-pager-card is-next">
-              <small>All chapters</small>
+              <small>All guides</small>
               <strong>
-                Field Guide cover <Icon name="arrow" />
+                Overview <Icon name="arrow" />
               </strong>
             </Link>
           )}
@@ -81,7 +81,7 @@ export function DocsChapterView({ chapter }: { chapter: DocChapter }) {
 
         {chapter.ctaHref && chapter.ctaLabel && (
           <div className="docs-try-strip">
-            <p>Want to see it live on a testnet?</p>
+            <p>Want to try it on a testnet?</p>
             <Link href={chapter.ctaHref} className="game-btn game-btn-gold game-btn-sm">
               {chapter.ctaLabel} <Icon name="arrow" />
             </Link>

@@ -8,6 +8,7 @@ import { DocsHome } from "./DocsHome";
 import { DocsShell } from "./DocsShell";
 import { blocksToPlainText, type DocBlock } from "./markdown";
 import { DOCS_ROSTER, formatRosterNames } from "./roster";
+import { DOCS_TERMS } from "./terms";
 import { isKnownVizId, VIZ_IDS } from "./viz";
 
 function collectVizIds(blocks: readonly DocBlock[]): string[] {
@@ -21,10 +22,13 @@ function collectVizIds(blocks: readonly DocBlock[]): string[] {
   return ids;
 }
 
-describe("Field Guide content and copy guardrails", () => {
-  it("loads all 12 live chapters cleanly and embeds every registered visualization", () => {
+const BANNED_METAPHORS_AND_RETIRED =
+  /\bbarn\b|\bfield\b|\bfields\b|\bcrew\b|\bharvest\b|\bfence\b|\balmanac\b|work permit|work contract|stock the barn|field guide|tool shed|stop-work gate|plant a farm|crew and ledger|\bledger\b|\bmeadow\b|\bplot\b|price guard|scarecrow|\bpermit\b|\bpermits\b|Steady Buyer|Balancer|Pulse Reader|range order|liquidity band|accumulate toward 40%/i;
+
+describe("Docs content, unified vocabulary, and copy guardrails", () => {
+  it("loads all 8 live pages cleanly and embeds every registered visualization", () => {
     const chapters = loadAllLiveChapters();
-    expect(chapters.length).toBe(12);
+    expect(chapters.length).toBe(8);
     expect(chapters.length).toBe(LIVE_CHAPTERS.length);
 
     const embeddedViz = new Set<string>();
@@ -41,15 +45,24 @@ describe("Field Guide content and copy guardrails", () => {
     }
   });
 
-  it("drives Meet the Farmhands and the catalog from one roster list with Balancer marked removable", () => {
-    const balancer = DOCS_ROSTER.find((entry) => entry.id === "balancer");
-    expect(balancer?.removable).toBe(true);
+  it("drives The agents and the catalog from one roster list containing Weathervane, Trench Digger, and Blue Chip", () => {
+    expect(DOCS_ROSTER.map((entry) => entry.id)).toEqual(["weathervane", "trench-digger", "blue-chip"]);
 
-    const crewCatalog = getCatalogItem("meet-the-farmhands");
-    expect(crewCatalog?.summary).toContain(formatRosterNames(DOCS_ROSTER));
+    const agentsCatalog = getCatalogItem("the-agents");
+    expect(agentsCatalog?.summary).toContain(formatRosterNames(DOCS_ROSTER));
+
+    const faq = loadDocChapter("faq");
+    expect(faq).not.toBeNull();
+    const faqHtml = renderToStaticMarkup(
+      createElement(DocsShell, { currentSlug: "faq", currentTitle: faq?.title }, faq ? createElement(DocsChapterView, { chapter: faq }) : null),
+    );
+    const faqText = faqHtml.replace(/&amp;/g, "&");
+    for (const item of DOCS_TERMS) {
+      expect(faqText).toContain(item.term);
+    }
   });
 
-  it("enforces strict copy rules: zero parentheses, zero em dashes, no scarecrow, no hype, and AI at most once plain", () => {
+  it("enforces strict copy rules: zero parentheses, zero em dashes, zero farm metaphors, no retired items, and AI at most once plain", () => {
     const stripTags = (html: string) => html.replace(/<[^>]+>/g, " ");
     const extractTagText = (html: string, tagPattern: string) => {
       const re = new RegExp(`<(${tagPattern})\\b[^>]*>([\\s\\S]*?)<\\/\\1>`, "gi");
@@ -61,19 +74,22 @@ describe("Field Guide content and copy guardrails", () => {
     for (const section of DOCS_SECTIONS) {
       expect(section.title).not.toMatch(/[()—]/);
       expect(section.title).not.toMatch(/\bAI\b/);
+      expect(section.title).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
     }
 
     for (const item of DOCS_CATALOG) {
       const meta = `${item.title} ${item.summary} ${item.vizLabel ?? ""}`;
       expect(meta, `Catalog item ${item.slug}`).not.toMatch(/[()—]/);
-      expect(meta, `Retired name or scarecrow in ${item.slug}`).not.toMatch(/Steady Buyer|scarecrow|range order|liquidity band/i);
+      expect(meta, `Farm metaphor or retired term in ${item.slug}`).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
       expect(meta, `AI in catalog item ${item.slug}`).not.toMatch(/\bAI\b/);
     }
 
     const coverHtml = renderToStaticMarkup(createElement(DocsShell, { currentSlug: null }, createElement(DocsHome)));
-    expect(stripTags(coverHtml)).not.toMatch(/[()—]/);
-    expect(coverHtml).not.toMatch(/price-scarecrow|scarecrow|range-orders|range order|liquidity band/i);
-    expect(stripTags(coverHtml)).not.toMatch(/\bAI\b/);
+    const coverText = stripTags(coverHtml);
+    expect(coverText).not.toMatch(/[()—]/);
+    expect(coverText).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
+    expect(coverHtml).not.toMatch(/price-scarecrow|range-orders/i);
+    expect(coverText).not.toMatch(/\bAI\b/);
 
     let totalAiCount = 0;
 
@@ -81,9 +97,7 @@ describe("Field Guide content and copy guardrails", () => {
       const prose = `${chapter.title}\n${chapter.eyebrow}\n${chapter.summary}\n${blocksToPlainText(chapter.blocks)}`;
       expect(prose, `Parentheses or em dash in ${chapter.slug}`).not.toMatch(/[()—]/);
       expect(prose, `Hype wording in ${chapter.slug}`).not.toMatch(/\bAPY\b|guaranteed profit|risk-free|AI-powered/i);
-      expect(prose, `Retired name or held feature in ${chapter.slug}`).not.toMatch(
-        /Steady Buyer|scarecrow|range order|liquidity band/i,
-      );
+      expect(prose, `Farm metaphor or retired term in ${chapter.slug}`).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
 
       const html = renderToStaticMarkup(
         createElement(
@@ -94,9 +108,10 @@ describe("Field Guide content and copy guardrails", () => {
       );
       const visible = stripTags(html);
       expect(visible, `Visible copy in ${chapter.slug}`).not.toMatch(/[()—]/);
-      expect(html, `Scarecrow or held feature reference in ${chapter.slug}`).not.toMatch(
-        /price-scarecrow|scarecrow|range-orders|range order|liquidity band/i,
+      expect(visible, `Visible farm metaphor or retired term in ${chapter.slug}`).not.toMatch(
+        BANNED_METAPHORS_AND_RETIRED,
       );
+      expect(html, `Scarecrow or removed slug in ${chapter.slug}`).not.toMatch(/price-scarecrow|range-orders/i);
 
       for (const forbidden of extractTagText(html, "h1|h2|h3|h4|strong|button")) {
         expect(forbidden, `AI forbidden inside heading/bold/button in ${chapter.slug}`).not.toMatch(/\bAI\b/);
@@ -106,11 +121,12 @@ describe("Field Guide content and copy guardrails", () => {
       totalAiCount += aiMatches ? aiMatches.length : 0;
     }
 
-    expect(totalAiCount).toBe(1);
+    expect(totalAiCount).toBeLessThanOrEqual(1);
   });
 
-  it("returns null for unknown slugs", () => {
+  it("returns null for unknown or removed slugs", () => {
     expect(loadDocChapter("non-existent-chapter")).toBeNull();
     expect(loadDocChapter("range-orders")).toBeNull();
+    expect(loadDocChapter("glossary")).toBeNull();
   });
 });

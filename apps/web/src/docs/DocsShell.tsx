@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { DOCS_CATALOG, DOCS_SECTIONS } from "./catalog";
 
-function ChapterNavList({
+function GuideNavList({
   currentSlug,
   onNavigate,
 }: {
@@ -21,7 +21,7 @@ function ChapterNavList({
         aria-current={currentSlug === null ? "page" : undefined}
       >
         <Icon name="journal" />
-        <span>Field Guide cover</span>
+        <span>Overview</span>
       </Link>
 
       {DOCS_SECTIONS.map((section) => {
@@ -73,10 +73,10 @@ function ChapterNavList({
   );
 }
 
-/** Bound-almanac layout inside the game folio sheet, with collapsible mobile index. */
+/** Two-column docs layout inside the app sheet, with a collapsible mobile menu. */
 export function DocsShell({
   currentSlug,
-  currentTitle = "Field Guide cover",
+  currentTitle = "Overview",
   children,
 }: {
   currentSlug: string | null;
@@ -87,7 +87,7 @@ export function DocsShell({
 
   return (
     <div className="docs-layout">
-      {/* Mobile collapsible chapter bar */}
+      {/* Mobile collapsible navigation bar */}
       <div className="docs-mobile-bar">
         <button
           type="button"
@@ -99,49 +99,49 @@ export function DocsShell({
           <span className="docs-mobile-toggle-left">
             <Icon name="journal" />
             <span>
-              <small>Field Guide</small>
+              <small>Docs</small>
               <strong>{currentTitle}</strong>
             </span>
           </span>
           <span className="docs-mobile-toggle-pill">
-            {mobileOpen ? "Hide chapters" : "Chapters"}
+            {mobileOpen ? "Hide menu" : "All guides"}
             <Icon name={mobileOpen ? "close" : "chevron"} />
           </span>
         </button>
 
         {mobileOpen && (
-          <nav id="docs-mobile-drawer" className="docs-mobile-drawer" aria-label="Field Guide chapters">
-            <ChapterNavList currentSlug={currentSlug} onNavigate={() => setMobileOpen(false)} />
+          <nav id="docs-mobile-drawer" className="docs-mobile-drawer" aria-label="Docs navigation">
+            <GuideNavList currentSlug={currentSlug} onNavigate={() => setMobileOpen(false)} />
           </nav>
         )}
       </div>
 
-      {/* Desktop left almanac index */}
-      <aside className="docs-index-rail" aria-label="Field Guide index">
+      {/* Desktop left docs navigation */}
+      <aside className="docs-index-rail" aria-label="Docs navigation">
         <div className="docs-bookplate">
           <div className="docs-bookplate-head">
             <span className="docs-bookplate-seal" aria-hidden="true">
               <Icon name="sprout" />
             </span>
             <div>
-              <p className="docs-bookplate-kicker">Frog Farm Almanac</p>
-              <strong className="docs-bookplate-title">Field Guide</strong>
+              <p className="docs-bookplate-kicker">Frog Farm</p>
+              <strong className="docs-bookplate-title">Docs</strong>
             </div>
           </div>
 
-          <nav aria-label="Field Guide chapters">
-            <ChapterNavList currentSlug={currentSlug} />
+          <nav aria-label="Docs pages">
+            <GuideNavList currentSlug={currentSlug} />
           </nav>
 
           <div className="docs-bookplate-foot">
             <Link href="/" className="game-btn game-btn-wood game-btn-sm game-btn-block">
-              <Icon name="field" /> Back to your farms
+              <Icon name="arrow" /> Back to app
             </Link>
           </div>
         </div>
       </aside>
 
-      {/* Reading page column */}
+      {/* Main reading column */}
       <div className="docs-page-col">{children}</div>
     </div>
   );

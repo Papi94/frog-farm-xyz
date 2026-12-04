@@ -12,34 +12,35 @@ export function DocsHome() {
       <header className="docs-cover-hero">
         <div className="docs-cover-copy">
           <p className="docs-kicker">
-            <Icon name="journal" /> Frog Farm Field Guide
+            <Icon name="journal" /> Frog Farm Docs
           </p>
-          <h1>How your farm works</h1>
+          <h1>How Frog Farm works</h1>
           <p className="docs-cover-lead">
-            Plain guides to vaults, Farmhands, signed permits, and the price check. Every rule is written in plain words and shown with interactive diagrams.
+            Plain guides to your vault, trading agents, signed permissions, and the price check. Every rule is written
+            in plain words and paired with interactive diagrams.
           </p>
           <p className="docs-cover-risk">
             <Icon name="shield" /> Farmhands can lose money. Your vault limits how much.
           </p>
           <div className="docs-cover-actions">
-            <Link href="/docs/start-here" className="game-btn game-btn-gold">
-              Start the 60-second tour <Icon name="arrow" />
+            <Link href="/docs/what-frog-farm-is" className="game-btn game-btn-gold">
+              What Frog Farm is <Icon name="arrow" />
             </Link>
-            <Link href="/docs/hiring-a-farmhand" className="game-btn game-btn-wood">
-              Hiring a Farmhand
+            <Link href="/docs/hiring-an-agent" className="game-btn game-btn-wood">
+              Hiring an agent
             </Link>
           </div>
         </div>
 
         <figure className="docs-cover-art-wrap">
-          <SpotArt asset={docsArt.almanacCover} className="docs-cover-art" />
+          <SpotArt asset={docsArt.docsCover} className="docs-cover-art" />
         </figure>
       </header>
 
       <section className="docs-cover-section" aria-labelledby="docs-ready-heading">
         <div className="docs-section-head">
-          <h2 id="docs-ready-heading">Start reading</h2>
-          <p>Four key chapters with live interactive explainers.</p>
+          <h2 id="docs-ready-heading">Start here</h2>
+          <p>Four core guides with interactive explainers.</p>
         </div>
 
         <div className="docs-featured-grid">
@@ -48,7 +49,7 @@ export function DocsHome() {
             return (
               <Link key={item.slug} href={`/docs/${item.slug}`} className="docs-featured-card">
                 <div className="docs-featured-top">
-                  <span className="docs-chapter-badge">Chapter {item.order}</span>
+                  <span className="docs-chapter-badge">Guide {item.order}</span>
                   {item.vizLabel && <span className="docs-viz-pill">{item.vizLabel}</span>}
                 </div>
                 <div className="docs-featured-body">
@@ -59,7 +60,7 @@ export function DocsHome() {
                   {artAsset && <SpotArt asset={artAsset} className="docs-featured-art" />}
                 </div>
                 <span className="docs-featured-cta">
-                  Read chapter <Icon name="arrow" />
+                  Read guide <Icon name="arrow" />
                 </span>
               </Link>
             );
@@ -69,8 +70,8 @@ export function DocsHome() {
 
       <section className="docs-cover-section" aria-labelledby="docs-map-heading">
         <div className="docs-section-head">
-          <h2 id="docs-map-heading">Full almanac map</h2>
-          <p>Every chapter in the Field Guide, from your first vault to testnets, glossary, and FAQ.</p>
+          <h2 id="docs-map-heading">All guides</h2>
+          <p>Every topic from creating your vault to networks, terms, and FAQ.</p>
         </div>
 
         <div className="docs-map-grid">

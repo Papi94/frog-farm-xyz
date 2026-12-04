@@ -5,7 +5,7 @@ import type { CalloutTone, DocBlock, InlineNode } from "./markdown";
 import { DocViz } from "./viz";
 
 const CALLOUT_META: Record<CalloutTone, { label: string; icon: string }> = {
-  note: { label: "Field note", icon: "journal" },
+  note: { label: "Note", icon: "journal" },
   rule: { label: "On-chain rule", icon: "shield" },
   warning: { label: "Honest risk", icon: "alert" },
   soon: { label: "Coming soon", icon: "clock" },

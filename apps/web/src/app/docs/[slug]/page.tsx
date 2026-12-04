@@ -16,10 +16,10 @@ export async function generateMetadata({
   const { slug } = await params;
   const chapter = loadDocChapter(slug);
   if (!chapter) {
-    return { title: "Field Guide · Frog Farm" };
+    return { title: "Docs · Frog Farm" };
   }
   return {
-    title: `${chapter.title} · Field Guide · Frog Farm`,
+    title: `${chapter.title} · Docs · Frog Farm`,
     description: chapter.summary,
   };
 }

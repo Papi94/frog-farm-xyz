@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { DOCS_ROSTER } from "../roster";
+import { DOCS_TERMS } from "../terms";
 
-/** Full roster comparison table and detailed profiles driven from DOCS_ROSTER. */
+/** Full agent comparison table and detailed profiles driven from DOCS_ROSTER. */
 export function RosterFullView() {
   return (
     <div className="docs-roster-stack">
@@ -9,10 +10,10 @@ export function RosterFullView() {
         <table className="docs-table">
           <thead>
             <tr>
-              <th>Farmhand</th>
-              <th>How it decides</th>
+              <th>Agent</th>
+              <th>How it works</th>
               <th>Sells?</th>
-              <th>Status</th>
+              <th>Availability</th>
             </tr>
           </thead>
           <tbody>
@@ -21,17 +22,17 @@ export function RosterFullView() {
                 <td>
                   <strong>{entry.name}</strong>
                 </td>
-                <td>{entry.howItDecides}</td>
+                <td>{entry.howItWorks}</td>
                 <td>{entry.sells}</td>
-                <td>{entry.status}</td>
+                <td>{entry.availability}</td>
               </tr>
             ))}
             <tr>
               <td>
                 <strong>Bring your own agent</strong>
               </td>
-              <td>Your own coding agent pointed at our hosted skill</td>
-              <td>Per permit</td>
+              <td>Your own coding agent connected to our hosted skill</td>
+              <td>Per permissions</td>
               <td>Coming soon</td>
             </tr>
           </tbody>
@@ -49,14 +50,14 @@ export function RosterFullView() {
               </li>
             ))}
           </ul>
-          {entry.note && <p className="docs-roster-note">{entry.note}</p>}
+          {entry.riskNote && <p className="docs-roster-note">{entry.riskNote}</p>}
         </section>
       ))}
     </div>
   );
 }
 
-/** Compact crew summary list for Start here, driven from DOCS_ROSTER. */
+/** Compact agent summary list for What Frog Farm is, driven from DOCS_ROSTER. */
 export function RosterBriefView() {
   return (
     <ul className="docs-list">
@@ -66,13 +67,41 @@ export function RosterBriefView() {
         </li>
       ))}
       <li>
-        <strong>Bring your own agent</strong>, coming soon, lets you point your own coding agent at our hosted skill
-        using a wallet you bring yourself. Developers will also be able to{" "}
-        <Link href="/docs/build-your-own-farmhand" className="docs-link">
-          build their own Farmhand
-        </Link>{" "}
-        on the upcoming public SDK.
+        <strong>Bring your own agent</strong>, coming soon, lets you connect your own agent using a wallet you bring
+        yourself. Read full details in{" "}
+        <Link href="/docs/the-agents" className="docs-link">
+          The agents
+        </Link>
+        .
       </li>
     </ul>
+  );
+}
+
+/** Unified plain term glossary driven from DOCS_TERMS. */
+export function TermsTableView() {
+  return (
+    <div className="docs-table-wrap">
+      <table className="docs-table">
+        <thead>
+          <tr>
+            <th>Term</th>
+            <th>Where you see it</th>
+            <th>Plain meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          {DOCS_TERMS.map((item) => (
+            <tr key={item.term}>
+              <td>
+                <strong>{item.term}</strong>
+              </td>
+              <td>{item.whereInApp}</td>
+              <td>{item.meaning}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

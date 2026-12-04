@@ -334,8 +334,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link role="menuitem" href="/docs" onClick={closeShed} className="game-shed-link">
                   <Icon name="journal" />
                   <span>
-                    <strong>Field guide</strong>
-                    <small>How vaults, permits, and Farmhands work</small>
+                    <strong>Docs</strong>
+                    <small>How vaults, agents, and permissions work</small>
                   </span>
                 </Link>
                 <Link role="menuitem" href="/settings" onClick={closeShed} className="game-shed-link">

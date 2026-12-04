@@ -1,134 +1,51 @@
-# Frog Farm Docs Design · The Farmer's Field Guide
+# Frog Farm Docs Design
 
 ## 1. Concept
 
-The Frog Farm docs live inside the same storybook countryside world as the app. They feel like an illustrated, linen-bound **Farmer's Field Guide** laid open on the parchment folio tabletop, never a generic developer portal or wall of SaaS cards.
+The Frog Farm docs live inside the same warm, illustrated visual world as the web app, using its existing colour tokens, hand-inked spot illustrations, and `TeX Gyre Bonum` headings, while keeping the language 100% plain and free of farm metaphors.
 
 Core principles:
 
-- **One shared world.** Reuse the app's existing game shell, countryside backdrop, carved-wood HUD, bottom dock, colour tokens (`--ff-ink`, `--ff-parchment`, `--ff-linen`, `--ff-wood`, `--ff-gold`, `--ff-moss`, `--ff-wax`, `--ff-pond`), and `TeX Gyre Bonum` display serif.
-- **Plain words first, farm words as flavour.** Every chapter title, heading, and label is clear to someone who has never used DeFi or Frog Farm. Warm farm art and tactile surfaces carry the charm.
-- **Short sentences, zero clutter.** One idea per line, scannable callouts, tables, and interactive explainers right where a concept needs seeing rather than reading.
-- **Strict copy rules.** Zero parentheses and zero em dashes across all docs copy and UI labels. Use "AI" at most once subtly across the entire guide, never in headings or buttons. No hype, no APY, no profit promises. Always honest about risk: "Farmhands can lose money. Your vault limits how much."
-- **Honest separation of illustration and chain state.** Every diagram and interactive slider is explicitly labelled as an explanatory illustration, never live chain data or performance.
-- **Easy to edit in Markdown.** Chapter text lives in `apps/web/content/docs/*.md`, rendered at build time by a small, zero-dependency, safe Markdown renderer.
+- **One plain vocabulary unified with the app:** Vault, Farmhand (defined once as an automated trading agent, then "the agent" or the agent's name), Permissions, Deposit, Withdraw funds, the price check, News Gate, Keep the same total, Revoke permissions, Activity, and Settings & networks.
+- **No farm jargon:** Zero barn, field, crew, harvest, fence, almanac, work permit, work contract, Field Guide, Tool Shed, Stop-Work Gate, or Price Guard phrasing in docs copy or UI labels.
+- **Short sentences, zero clutter:** One idea per line, scannable tables, callouts, and three focused interactive explainers.
+- **Strict copy rules:** Zero parentheses and zero em dashes across all docs copy and UI labels. "AI" appears at most once across the entire guide, never bold or in headings/buttons. Honest about risk: "Farmhands can lose money. Your vault limits how much."
+- **Easy to edit in Markdown:** All eight guides live in `apps/web/content/docs/*.md`, parsed at build time with zero third-party dependencies.
 
 ---
 
 ## 2. Information Architecture
 
-The Field Guide lives under `/docs` with static export routes (`/docs/` for the cover and map, `/docs/[slug]/` for each chapter via `generateStaticParams` with `trailingSlash: true`). Docs routes bypass the undeployed-network gate in `AppShell` so owners can read the guide regardless of which network is selected.
+Eight plain guides under `/docs` with static export (`output: "export"`, `trailingSlash: true`):
 
-### Full 12-Chapter Map
+| Order | Group | Slug | Title | Embedded Viz |
+| --- | --- | --- | --- | --- |
+| 1 | How it works | `what-frog-farm-is` | What Frog Farm is | `trade-journey`, `roster-brief` |
+| 2 | How it works | `your-vault` | Your vault | — |
+| 3 | How it works | `hiring-an-agent` | Hiring an agent | `permission-card` |
+| 4 | How it works | `the-agents` | The agents | `roster-full` |
+| 5 | How it works | `safety-and-price-check` | Safety and the price check | `price-check` |
+| 6 | How it works | `activity-and-results` | Activity and results | — |
+| 7 | Reference | `networks` | Networks | — |
+| 8 | Reference | `faq` | FAQ | `terms-table` |
 
-| Order | Group | Slug | Title | Status | Embedded Viz |
-| --- | --- | --- | --- | --- | --- |
-| 1 | First steps | `start-here` | Start here | **Live** | `trade-journey` |
-| 2 | First steps | `your-vault` | Your vault | **Live** | — |
-| 3 | First steps | `hiring-a-farmhand` | Hiring a Farmhand | **Live** | `permit-card`, `rate-window` |
-| 4 | Safety and rules | `the-price-check` | The price check | **Live** | `price-check` |
-| 5 | Safety and rules | `safety-and-risks` | Safety and what can go wrong | **Live** | — |
-| 6 | Crew and ledger | `meet-the-farmhands` | Meet the Farmhands | **Live** | — |
-| 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | **Live** | `results-vs-holding` |
-| 8 | Coming soon | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
-| 9 | Coming soon | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
-| 10 | Reference | `networks-and-test-tokens` | Networks and test tokens | **Live** | — |
-| 11 | Reference | `glossary` | Glossary | **Live** | — |
-| 12 | Reference | `faq` | FAQ | **Live** | — |
+### Shared Data Sources
 
-### Navigation & Discoverability
-
-- **Minimal shared app touchpoints** (to stay conflict-free with `feat/ui-game`):
-  - One `⌘K` Farm Compass entry in `src/config/routes.ts` pointing to `/docs`.
-  - One menu item in the `Settings & tools` ("Tool Shed") popover in `src/components/AppShell.tsx` pointing to `/docs`.
-  - `/docs` and `/docs/*` added to open routes in `AppShell.tsx` so docs always render even when viewing an undeployed mainnet.
-  - Dedicated stylesheet `src/styles/docs.css` imported only inside `src/app/docs/layout.tsx` (no edit to `src/app/layout.tsx`).
-- **Inside the Field Guide shell (`src/docs/DocsShell.tsx`):**
-  - **Desktop:** Two-column bound almanac spread inside `.game-folio-sheet`. Left column is a linen chapter index with section dividers, active bookmark ribbon, and quiet labels for chapters still being drafted (non-clickable so there are zero dead links). Right column is the parchment reading page with chapter header art, quick "On this page" section links, prose + interactive visualizations, and previous/next wooden page-turn navigation.
-  - **Mobile (`390×844`):** Collapsible top chapter bar showing the active chapter title and index toggle, keeping the reading flow front and center without scrolling past a tall sidebar.
+- `src/docs/roster.ts` (`DOCS_ROSTER`) is the single source of truth for **Weathervane**, **Trench Digger**, and **Blue Chip**.
+- `src/docs/terms.ts` (`DOCS_TERMS`) is the single source of truth for the unified term table rendered in `FAQ`.
 
 ---
 
-## 3. How Markdown Maps to Game-Style Components
+## 3. Interactive Visualizations
 
-All docs prose lives in `apps/web/content/docs/<slug>.md` with a simple YAML-lite frontmatter header:
+Three focused interactive explainers built strictly with React, SVG, and CSS, respecting `prefers-reduced-motion` and `.reduce-motion`, each labelled as an interactive illustration rather than live data:
 
-```markdown
----
-slug: start-here
-title: Start here
-eyebrow: Chapter 1 · First steps
-summary: A 60-second tour of vaults, Farmhands, and on-chain limits.
-readTime: 1 min read
-art: docsChapterStart
-ctaLabel: Open your farms
-ctaHref: /
----
-```
-
-### Block & Inline Mapping
-
-| Markdown construct | Game-style component / CSS class |
-| --- | --- |
-| Frontmatter `title`, `eyebrow`, `summary`, `art` | Illustrated parchment chapter header card (`.docs-chapter-hero`) with bespoke Pepe-farmer spot art and `TeX Gyre Bonum` heading |
-| `## Heading` / `### Heading` | Serif display headings with deterministic anchor `id`s and stitched divider beneath `##` |
-| Paragraphs | Calm 16–17px body text (`max-width: 64ch`, generous `1.62` leading) |
-| `- item` / `1. item` | Styled lists with meadow-moss or wood-peg markers (`.docs-list`, `.docs-list-ordered`) |
-| `**bold**`, `*italic*` | Deep ink emphasis |
-| `` `inline code` `` | Warm linen monospace chip (`.docs-inline-code`) |
-| Fenced code block (` ``` `) | Stitched ledger preformatted box with optional language tab (`.docs-code-block`) |
-| GFM pipe table | Scrollable wooden-header ledger table (`.docs-table-wrap`) |
-| `> blockquote` | Farmer's margin note card with pine vertical rail (`.docs-quote`) |
-| `:::callout <tone> \| <title>` | Tactile callout plaque (`.docs-callout`) with icon and tone: `note` (pond), `rule` (on-chain pine shield), `warning` (amber honey), `soon` (linen ribbon) |
-| `:::viz <id>` | Allowlisted interactive React + SVG visualization framed in a parchment specimen plate (`.docs-viz-plate`) |
-| `---` | Dashed parchment stitch divider |
+1. **`trade-journey`** (`what-frog-farm-is`): Switch between Weathervane and Trench Digger and test Passing trade, Paused by News Gate, Blocked by permissions, and Blocked by price check.
+2. **`permission-card`** (`hiring-an-agent`): Inspect every on-chain limit (token pair, per-trade cap, total budget, trades per 6-hour window, expiry, and the price check) plus an interactive toggle for **Keep the same total**.
+3. **`price-check`** (`safety-and-price-check`): Draggable fill-price slider, 1.0% / 1.5% / 2.0% spread presets, neutral balance-scale emblem, and exact dollar distance from the minimum allowed fill.
 
 ---
 
-## 4. Safe Markdown Renderer Rules
+## 4. Safe Zero-Dependency Markdown Renderer
 
-Because zero third-party dependencies are allowed, `src/docs/markdown.ts` implements a focused, auditable, linear-time parser that outputs a typed AST (`DocBlock[]` and `InlineNode[]`). `src/docs/MarkdownBody.tsx` renders React elements directly from that AST.
-
-### Security Invariants
-
-1. **Zero raw HTML execution.** The renderer never uses `dangerouslySetInnerHTML`, `innerHTML`, or HTML string concatenation. Any raw HTML tag written in Markdown (such as `<script>`, `<img onerror=...>`, `<svg onload=...>`, `<iframe>`) is kept as plain text and escaped by React.
-2. **Strict link protocol allowlist.** `sanitizeHref` trims control characters and whitespace, rejects protocol-relative URLs (`//...`), and allows only:
-   - internal root paths starting with `/` (single slash),
-   - relative paths starting with `./` or `../`,
-   - fragment anchors starting with `#`,
-   - `https://`, `http://`, and `mailto:`.
-   All other schemes (`javascript:`, `data:`, `vbscript:`, `file:`, `blob:`, mixed-case or control-character obfuscated variants, HTML-entity-obfuscated schemes) are rejected and rendered as plain text with no `<a>` tag.
-3. **Safe external links.** External `http://` and `https://` links always render with `target="_blank"` and `rel="noopener noreferrer"`.
-4. **Allowlisted directives only.** `:::viz <id>` checks an explicit registry map. Unknown visualization IDs never resolve dynamically and render nothing. `:::callout <tone>` falls back strictly to `"note"` for unknown tones.
-5. **Bounded linear parsing.** No catastrophic-backtracking regexes; inline scanning walks character indices left to right so hostile malformed Markdown cannot stall builds.
-6. **Build-time parsing.** Server Components read and parse `content/docs/*.md` during `next build` static export. The browser receives pre-parsed structured content and never parses untrusted Markdown strings at runtime.
-7. **Automated verification.** `src/docs/markdown.test.ts` tests every supported construct plus a hostile input suite (XSS tags, protocol smuggling, entity tricks, malformed syntax). `src/docs/content.test.ts` validates every Markdown file in `content/docs/`, checks frontmatter and viz IDs, and enforces the owner's copy rules (zero parentheses, zero em dashes, at most one subtle "AI" mention, zero hype claims).
-
----
-
-## 5. Interactive Visualizations
-
-All five visualizations are live, built strictly with SVG, CSS, and React, using the app's exact ink-and-parchment palette, `prefers-reduced-motion` + `.reduce-motion` support, full keyboard navigation, and explicit **"Interactive illustration · Not live data"** plates:
-
-1. **`trade-journey` — One trade's journey** (`start-here`): Farmhand switch (`Weathervane` vs rules-only `Trench Digger`), scenario switcher (`Passing trade`, `Blocked by permit`, `Blocked by price check`), wooden fence separating off-chain Farmhand promise from on-chain vault hard limits, Play/Pause and step controls.
-2. **`permit-card` — Interactive work permit** (`hiring-a-farmhand`): Wax-sealed contract card where hovering, focusing, or clicking each clause highlights what your vault checks on-chain, plus a carry-over toggle for "keep the same total".
-3. **`rate-window` — The 6-hour trade clock** (`hiring-a-farmhand`): Hand-inked 6-hour clock dial paired with 4 trade slots filling up, blocking a 5th attempt while waiting for reset, and clearing at hour 6.
-4. **`price-check` — The price check slider** (`the-price-check`): Interactive fill-price slider and spread preset toggle (`1.0%`, `1.5%`, `2.0%`) with a neutral fair-price scale vault-seal emblem and exact dollar distance from the minimum allowed fill.
-5. **`results-vs-holding` — Vault vs just holding** (`journal-and-results`): Illustrative dual-line comparison chart with both an ahead example and a losing/behind example, explicitly labelled as made-up illustration numbers.
-
-Note: The Farmhand roster lives in one single data list (`src/docs/roster.ts`) shared by `Meet the Farmhands`, `Start here`, and `src/docs/catalog.ts`, with Balancer marked removable so final launch roster updates are a single-file edit.
-
----
-
-## 6. Generated Art Assets
-
-New spot illustrations follow the established Frog Farm Pepe-farmer style (`#162e20` hand-inked contours, flat warm matte fills, subtle vintage print stippling, genuine alpha transparency, zero text):
-
-- `public/art/docs-almanac-cover.webp` — Pepe farmer reading a linen-bound field almanac on a wooden bench (`/docs`).
-- `public/art/docs-chapter-start.webp` — Open field notebook, brass compass, wooden signpost, and seedling sprout (`start-here`, `faq`).
-- `public/art/docs-chapter-permit.webp` — Pepe farmer stamping a parchment permit scroll with a crimson wax seal beside a wooden hourglass (`hiring-a-farmhand`).
-- `public/art/docs-chapter-scale.webp` — Neutral antique brass two-pan balance scale on a wooden plinth beside a wrought-iron sprout vault seal (`the-price-check`).
-- `public/art/docs-chapter-crew.webp` — Brass frog weathervane, honey-wood digging shovel, wooden balance scale, and straw hat (`meet-the-farmhands`).
-- `public/art/docs-chapter-journal.webp` — Open stitched cream ledger with green checkmarks, dip pen in green inkwell, and magnifying glass (`journal-and-results`, `glossary`).
-
-All full-size raw renders stay outside the repository; only lightweight WebP exports are committed and logged in `apps/web/public/art/ASSETS.md`.
+`src/docs/markdown.ts` parses a safe Markdown subset into a typed AST at build time, and `src/docs/MarkdownBody.tsx` renders React nodes with zero `dangerouslySetInnerHTML`, strict URL protocol allowlisting, and allowlisted `:::viz` mounts. Automated tests in `src/docs/markdown.test.ts` and `src/docs/content.test.ts` verify XSS safety, zero parentheses/em dashes, zero farm metaphors, and single-source roster/terms integrity.

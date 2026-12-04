@@ -1,60 +1,54 @@
 import { art, type ArtAsset } from "@/art/manifest";
 
-/** Spot illustrations dedicated to the Field Guide (/docs), logged in public/art/ASSETS.md. */
+/** Spot illustrations used across Docs (/docs), logged in public/art/ASSETS.md. */
 export const docsArt = {
-  almanacCover: {
+  docsCover: {
     src: "/art/docs-almanac-cover.webp",
     width: 417,
     height: 580,
-    alt: "Pepe frog farmer sitting on a wooden bench reading a green field almanac beside a small tree frog.",
+    alt: "Illustrated frog character sitting on a wooden bench reading a green guidebook beside a small tree frog.",
   },
-  chapterStart: {
+  pageIntro: {
     src: "/art/docs-chapter-start.webp",
     width: 560,
     height: 405,
-    alt: "Open stitched field notebook beside a brass compass, wooden signpost arrow, and potted green sprout.",
+    alt: "Open notebook beside a brass compass, wooden signpost, and potted sprout.",
   },
-  chapterPermit: {
+  pagePermissions: {
     src: "/art/docs-chapter-permit.webp",
     width: 484,
     height: 580,
-    alt: "Pepe frog farmer at a wooden desk sealing a parchment permit scroll beside a small hourglass.",
+    alt: "Illustrated frog character at a wooden desk sealing a permission document beside an hourglass.",
   },
-  chapterScale: {
+  pagePriceCheck: {
     src: "/art/docs-chapter-scale.webp",
     width: 519,
     height: 560,
-    alt: "Antique brass two-pan balance scale on a wooden plinth beside a wrought-iron sprout vault seal.",
+    alt: "Brass two-pan balance scale on a wooden plinth beside a vault seal.",
   },
-  chapterCrew: {
+  pageAgents: {
     src: "/art/docs-chapter-crew.webp",
     width: 560,
     height: 540,
-    alt: "Frog weathervane, wooden digging shovel, balance scale, and woven straw hat.",
+    alt: "Weathervane, digging shovel, balance scale, and straw hat representing the Frog Farm agents.",
   },
-  chapterJournal: {
+  pageActivity: {
     src: "/art/docs-chapter-journal.webp",
     width: 560,
     height: 407,
-    alt: "Open stitched farm ledger book with green checkmarks beside a dip pen, inkwell, and magnifying glass.",
+    alt: "Open activity notebook with green checkmarks beside a pen, inkwell, and magnifying glass.",
   },
-  chapterVault: {
+  pageVault: {
     src: art.vaultBarnChest.src,
     width: art.vaultBarnChest.width,
     height: art.vaultBarnChest.height,
-    alt: art.vaultBarnChest.alt,
+    alt: "Locked oak chest with iron straps and golden padlock representing a personal smart-contract vault.",
   },
-  chapterGate: {
-    src: art.permissionGate.src,
-    width: art.permissionGate.width,
-    height: art.permissionGate.height,
-    alt: "Closed wooden farm gate representing owner-set on-chain permission boundaries.",
-  },
-  chapterBuild: {
+  pageCustom: {
     src: art.customAgentFarmhand.src,
     width: art.customAgentFarmhand.width,
     height: art.customAgentFarmhand.height,
-    alt: "Pepe farm mechanic in a canvas cap holding a spanner and a potted green sprout.",
+    alt: "Illustrated mechanic character holding a wrench and a small potted sprout.",
   },
 } as const satisfies Record<string, ArtAsset>;
 

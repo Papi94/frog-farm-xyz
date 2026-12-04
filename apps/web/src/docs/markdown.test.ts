@@ -111,8 +111,8 @@ describe("safe Markdown parser", () => {
   });
 
   it("allows only safe link protocols and classifies internal vs external links", () => {
-    expect(sanitizeHref("/docs/hiring-a-farmhand")).toEqual({
-      href: "/docs/hiring-a-farmhand",
+    expect(sanitizeHref("/docs/hiring-an-agent")).toEqual({
+      href: "/docs/hiring-an-agent",
       external: false,
     });
     expect(sanitizeHref("#price-guard")).toEqual({ href: "#price-guard", external: false });

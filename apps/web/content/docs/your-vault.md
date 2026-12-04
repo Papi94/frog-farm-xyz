@@ -1,50 +1,53 @@
 ---
 slug: your-vault
 title: Your vault
-eyebrow: Chapter 2 · First steps
-summary: Your farm is a smart contract owned only by your wallet. Only you can withdraw funds or change permissions.
+eyebrow: Guide 2 of 8
+summary: Your own smart contract, deposits, owner-only withdrawals, and owner-only transactions.
 readTime: 2 min read
-art: chapterVault
-ctaLabel: Open your vault
+art: pageVault
+ctaLabel: Open Vault
 ctaHref: /vault
 ---
 
-## One personal contract per farm
+## One personal smart contract
 
-When you create a farm on Frog Farm, the factory deploys a personal vault smart contract with your wallet set as its sole owner.
+When you click **Create vault**, Frog Farm deploys a dedicated smart contract owned solely by your wallet address.
 
-Frog Farm does not pool your funds with anyone else. Your tokens sit inside your own contract address on-chain.
+Your tokens sit in your own vault contract. They are never pooled with other users or sent to a hosted account.
 
-:::callout rule | Only your wallet holds the keys
-Only your wallet can withdraw tokens, enable swap adapters, whitelist tokens, sign a Farmhand permit, revoke access, or run owner-only transactions.
+:::callout rule | Only your wallet can withdraw
+No agent, operator, or backend service can call withdraw. Every approved swap returns its output tokens directly to your vault.
 :::
 
-## Deposit and withdraw
+## What you can do as the owner
 
-- **Deposit**, also called stocking the barn, sends tokens from your wallet into your vault address so an approved Farmhand has a balance to trade.
-- **Withdraw**, also called harvesting, moves tokens out of your vault back to your wallet at any time. No Farmhand can block or delay a withdrawal.
-- **Owner-only transactions** let you call custom on-chain actions directly from your vault using your own signature. Agents never hold owner keys and never call owner execution on their own.
+| Action | Where in the app | Who can sign |
+| --- | --- | --- |
+| **Create vault** | Settings menu, Create vault | Your owner wallet |
+| **Deposit** | Vault, Balances tab | Your owner wallet |
+| **Withdraw funds** | Settings menu, Withdraw funds | Your owner wallet |
+| **Set trading permissions** | Permissions | Your owner wallet |
+| **Revoke permissions** | Permissions, Revoke permissions | Your owner wallet |
+| **Owner-only transactions** | Withdraw funds, Owner only | Your owner wallet |
 
-## What a new vault starts with
+## Deposits and withdrawals
 
-Every freshly deployed vault begins completely locked down:
+- **Deposit** transfers tokens from your browser wallet to your vault contract so an agent has balances to trade.
+- **Withdraw funds** moves tokens back from your vault to your wallet at any time.
+- Withdrawing does not cancel active permissions automatically. If you want an agent to stop trading completely, use **Revoke permissions**.
 
-| Setting | Starting state |
-| --- | --- |
-| **Token balance** | Empty until you deposit |
-| **Farmhand permits** | None active |
-| **Swap adapters** | None enabled |
-| **Withdrawal access** | Your owner wallet only |
+## Owner-only transactions
 
-## Live networks and upcoming mainnets
+Your vault supports custom owner-only calls directly from your wallet for advanced recovery or token actions.
 
-You can create real vaults today on two testnets:
+Agents never hold owner keys and can never invoke owner-only execution. Any future agent suggestion can only reach owner execution if you review and sign it with your own wallet.
 
-- **Base Sepolia** for testing vaults and watching the price check reject a mispriced test pool.
-- **Hedera testnet** for running end-to-end vault permits and test swaps with `tUSDC` and `tWBTC`.
+## Live networks
 
-**Base** mainnet and **Hedera** mainnet are already supported in the app, and are not deployed yet. See [Networks and test tokens](/docs/networks-and-test-tokens) for the full breakdown.
+Vaults are live today on **Base Sepolia** and **Hedera testnet**.
+
+**Base** and **Hedera** mainnet are supported in the app and are not deployed yet. See [Networks](/docs/networks) for details.
 
 ## Next step
 
-Once your vault is funded, learn how to set bounded trading limits in [Hiring a Farmhand](/docs/hiring-a-farmhand).
+Learn how signed permissions bound every trade in [Hiring an agent](/docs/hiring-an-agent).

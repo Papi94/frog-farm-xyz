@@ -19,15 +19,15 @@ const CLAUSES: readonly ClauseInfo[] = [
     id: "pair",
     label: "Token pair",
     exampleValue: "USDC to tWBTC",
-    vaultCheck: "Vault verifies the exact input token, output token, swap adapter, and route hash.",
-    passesExample: "A USDC-to-tWBTC swap on the approved route matches the permit.",
+    vaultCheck: "Your vault verifies the exact input token, output token, swap adapter, and route.",
+    passesExample: "A USDC-to-tWBTC swap on the approved route matches your permission.",
     blocksExample: "Any other token, unknown router, or unapproved pool reverts on-chain.",
   },
   {
     id: "per-trade",
     label: "Most per trade",
     exampleValue: "100 USDC",
-    vaultCheck: "Vault checks that the single swap spends at most your per-trade cap.",
+    vaultCheck: "Your vault checks that a single swap spends at most your per-trade cap.",
     passesExample: "An 80 USDC buy is inside the 100 USDC cap and may proceed.",
     blocksExample: "A 125 USDC buy breaks the cap and reverts before any tokens move.",
   },
@@ -35,7 +35,7 @@ const CLAUSES: readonly ClauseInfo[] = [
     id: "budget",
     label: "Total budget",
     exampleValue: "500 USDC",
-    vaultCheck: "Vault tracks cumulative input spend across the permit's entire lifetime.",
+    vaultCheck: "Your vault tracks cumulative spend across the permission's entire lifetime.",
     passesExample: "After 200 USDC spent, 300 USDC remains available for later buys.",
     blocksExample: "Once cumulative spend reaches 500 USDC, every further buy reverts.",
   },
@@ -43,7 +43,7 @@ const CLAUSES: readonly ClauseInfo[] = [
     id: "window",
     label: "Trades per window",
     exampleValue: "4 every 6 hours",
-    vaultCheck: "Vault counts trades inside the open 6-hour rolling window.",
+    vaultCheck: "Your vault counts trades inside the current 6-hour window.",
     passesExample: "Trade 3 of 4 in the open window proceeds normally.",
     blocksExample: "A 5th trade in the same 6-hour window reverts until the window resets.",
   },
@@ -51,47 +51,47 @@ const CLAUSES: readonly ClauseInfo[] = [
     id: "expiry",
     label: "Expiry",
     exampleValue: "30 days · exact UTC",
-    vaultCheck: "Vault compares the current block timestamp against the permit expiry.",
-    passesExample: "Before the UTC deadline, the permit stays active.",
+    vaultCheck: "Your vault compares the current block timestamp against the permission expiry.",
+    passesExample: "Before the UTC deadline, the permission stays active.",
     blocksExample: "One second after expiry, all trades stop automatically with no extra click.",
   },
   {
     id: "price-check",
     label: "The price check",
     exampleValue: "Chainlink minus 2.0%",
-    vaultCheck: "Vault compares swap output against the Chainlink USD feeds minus your allowed spread.",
+    vaultCheck: "Your vault compares swap output against Chainlink USD feeds minus your allowed spread.",
     passesExample: "A fill within 2.0% of Chainlink settles directly into your vault.",
     blocksExample: "A mispriced fill below the floor reverts and leaves every token untouched.",
   },
 ];
 
-export function PermitCardViz() {
+export function PermissionCardViz() {
   const [selectedId, setSelectedId] = useState<ClauseId>("per-trade");
   const [carryOver, setCarryOver] = useState<boolean>(true);
   const selected = CLAUSES.find((c) => c.id === selectedId) ?? CLAUSES[0];
 
   return (
-    <figure className="docs-viz-plate" aria-labelledby="viz-permit-card-title">
+    <figure className="docs-viz-plate" aria-labelledby="viz-permission-card-title">
       <div className="docs-viz-head">
         <div>
-          <span className="docs-viz-tag">Interactive illustration · Example permit, not live data</span>
-          <h3 id="viz-permit-card-title" className="docs-viz-title">
-            Inspect every clause on a work permit
+          <span className="docs-viz-tag">Interactive illustration · Example permissions, not live data</span>
+          <h3 id="viz-permission-card-title" className="docs-viz-title">
+            Inspect every limit in a signed permission
           </h3>
         </div>
       </div>
 
       <p className="docs-viz-example">
-        Hover, focus, or select any clause on the scroll to see what your vault enforces on-chain.
+        Hover, focus, or select any rule on the card to see what your vault checks on-chain.
       </p>
 
       <div className="docs-permit-grid">
-        {/* Interactive contract scroll card */}
-        <div className="docs-permit-scroll" role="group" aria-label="Example work permit clauses">
+        {/* Interactive permission summary card */}
+        <div className="docs-permit-scroll" role="group" aria-label="Example permission rules">
           <div className="docs-permit-scroll-head">
-            <span>WORK PERMIT · EXAMPLE</span>
+            <span>PERMISSIONS · EXAMPLE</span>
             <span className="docs-permit-wax" aria-hidden="true">
-              <Icon name="permit" />
+              <Icon name="shield" />
             </span>
           </div>
 
@@ -209,19 +209,19 @@ export function PermitCardViz() {
           {/* Carry-over explainer for changing limits */}
           <div className="docs-permit-carry">
             <div className="docs-permit-carry-head">
-              <strong>Changing limits mid-permit</strong>
+              <strong>Changing limits later</strong>
               <button
                 type="button"
                 className="docs-mini-btn"
                 aria-pressed={carryOver}
                 onClick={() => setCarryOver((v) => !v)}
               >
-                {carryOver ? "Mode: Keep same total" : "Mode: Fresh budget"}
+                {carryOver ? "Mode: Keep the same total" : "Mode: Fresh budget"}
               </button>
             </div>
             <p className="docs-permit-carry-copy">
               {carryOver
-                ? "Example: 200 USDC already spent out of 500 USDC. Choosing keep the same total carries over only the remaining 300 USDC into the updated permit."
+                ? "Example: 200 USDC already spent out of 500 USDC. Clicking Keep the same total carries over only the remaining 300 USDC into the updated permission."
                 : "Example: 200 USDC already spent out of 500 USDC. Setting a fresh 500 USDC budget starts a new 500 USDC spend cap from zero."}
             </p>
           </div>
@@ -229,7 +229,7 @@ export function PermitCardViz() {
       </div>
 
       <figcaption className="docs-viz-caption">
-        Illustrative permit card. Your vault smart contract enforces every highlighted clause before any swap executes.
+        Illustrative permission card. Your vault smart contract enforces every highlighted limit before any swap runs.
       </figcaption>
     </figure>
   );

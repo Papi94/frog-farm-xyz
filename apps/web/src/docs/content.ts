@@ -41,7 +41,7 @@ export function getLiveDocSlugs(): string[] {
   return LIVE_CHAPTERS.map((item) => item.slug);
 }
 
-/** Reads and parses a live Markdown chapter at build time. */
+/** Reads and parses a live Markdown doc page at build time. */
 export function loadDocChapter(slug: string): DocChapter | null {
   const entry = getCatalogItem(slug);
   if (!entry || entry.status !== "live") return null;
@@ -54,9 +54,9 @@ export function loadDocChapter(slug: string): DocChapter | null {
   const fm = parsed.frontmatter;
   const artKey = isDocsArtKey(fm.art) ? fm.art : entry.art;
 
-  // Keep Meet the Farmhands jump links and summary synced automatically with DOCS_ROSTER.
+  // Keep The agents jump links and summary synced automatically with DOCS_ROSTER.
   const headings: DocHeading[] =
-    entry.slug === "meet-the-farmhands"
+    entry.slug === "the-agents"
       ? [
           ...parsed.headings.slice(0, 1),
           ...DOCS_ROSTER.map((r) => ({ level: 2 as const, id: r.id, text: r.name })),
@@ -65,15 +65,15 @@ export function loadDocChapter(slug: string): DocChapter | null {
       : parsed.headings;
 
   const summary =
-    entry.slug === "meet-the-farmhands"
-      ? `Compare ${formatRosterNames(DOCS_ROSTER)}, plus bringing or building your own agent.`
+    entry.slug === "the-agents"
+      ? `How ${formatRosterNames(DOCS_ROSTER)}, the News Gate, and bringing your own agent work.`
       : fm.summary || entry.summary;
 
   return {
     slug: entry.slug,
     order: entry.order,
     title: fm.title || entry.title,
-    eyebrow: fm.eyebrow || `Chapter ${entry.order}`,
+    eyebrow: fm.eyebrow || `Guide ${entry.order} of ${LIVE_CHAPTERS.length}`,
     summary,
     readTime: fm.readTime || "2 min read",
     art: artKey,
