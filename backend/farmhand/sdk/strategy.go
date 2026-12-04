@@ -100,6 +100,9 @@ type Parts struct {
 	Guards []Guard
 	// Sizer is optional; nil uses RequestSizer.
 	Sizer Sizer
+	// Signals are signals the built parts read beyond Spec.Signals, such as a guard the settings turn on. The runner
+	// fetches them only for engines whose parts list them.
+	Signals []SignalNeed
 }
 
 // Spec describes a registered strategy.
@@ -126,6 +129,9 @@ type Spec struct {
 	// template for each (see Render). The engine's own codes have built-in templates.
 	Codes   []Code
 	Journal map[Code]string
+	// Parks lists the codes that park the Farmhand: once an outcome's hold code or first reason is one of them, the
+	// runner sets Book.Parked until the owner sends new settings. Each must be in Codes.
+	Parks []Code
 	// Build makes the strategy and its guards and sizer from the decoded settings value.
 	Build func(settings any) (Parts, error)
 }
@@ -162,15 +168,8 @@ func (s Spec) Validate() error {
 	default:
 		return fmt.Errorf("%s: unknown over-cap policy %q", s.Name, s.OverCap)
 	}
-	seen := map[string]bool{}
-	for _, n := range s.Signals {
-		if !rolePattern.MatchString(n.Role) || len(n.Role) > 48 {
-			return fmt.Errorf("%s: invalid signal role %q", s.Name, n.Role)
-		}
-		if seen[n.Role] {
-			return fmt.Errorf("%s: signal role %q listed twice", s.Name, n.Role)
-		}
-		seen[n.Role] = true
+	if err := checkNeeds(s.Name, s.Signals); err != nil {
+		return err
 	}
 	for _, c := range s.Codes {
 		if !c.Valid() {
@@ -187,10 +186,30 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("%s: template for %s: %w", s.Name, c, err)
 		}
 	}
+	for _, c := range s.Parks {
+		if !s.declares(c) {
+			return fmt.Errorf("%s: park code %s is not declared", s.Name, c)
+		}
+	}
 	for c := range s.Journal {
 		if !s.declares(c) {
 			return fmt.Errorf("%s: journal template for undeclared code %s", s.Name, c)
 		}
+	}
+	return nil
+}
+
+// checkNeeds checks signal roles: each valid and listed once.
+func checkNeeds(name string, needs []SignalNeed) error {
+	seen := map[string]bool{}
+	for _, n := range needs {
+		if !rolePattern.MatchString(n.Role) || len(n.Role) > 48 {
+			return fmt.Errorf("%s: invalid signal role %q", name, n.Role)
+		}
+		if seen[n.Role] {
+			return fmt.Errorf("%s: signal role %q listed twice", name, n.Role)
+		}
+		seen[n.Role] = true
 	}
 	return nil
 }

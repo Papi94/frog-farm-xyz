@@ -27,6 +27,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/guards"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate"
 )
 
 // Registry key, version, and rulebook.
@@ -82,7 +83,7 @@ func Spec() sdk.Spec {
 	for c := range journal {
 		codes = append(codes, c)
 	}
-	return sdk.Spec{
+	spec := sdk.Spec{
 		Name: Name, Title: "Trench Digger", Version: Version, Rulebook: Rulebook,
 		Settings: sdk.CodecFunc(SettingsSchema, DecodeSettings),
 		Signals:  signals,
@@ -96,16 +97,22 @@ func Spec() sdk.Spec {
 			if !ok {
 				return sdk.Parts{}, errors.New("settings are not trench-digger.v1")
 			}
-			return sdk.Parts{
+			parts := sdk.Parts{
 				Strategy: &Strategy{s: s},
 				Guards: []sdk.Guard{
 					guards.BookReadable{Code: CodeBookUnread},
 					guards.Cooldown{Side: sdk.ActionBuy, Every: time.Duration(s.CooldownHours) * time.Hour, Code: CodeCooldown},
 					guards.DailyLimit{Side: sdk.ActionBuy, Max: s.MaxBuysPerDay, Code: CodeMaxBuys},
 				},
-			}, nil
+			}
+			if s.NewsGate {
+				newsgate.Enable(&parts)
+			}
+			return parts, nil
 		},
 	}
+	newsgate.AddTo(&spec)
+	return spec
 }
 
 func init() { sdk.Register(Spec()) }

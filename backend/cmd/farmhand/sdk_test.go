@@ -31,7 +31,7 @@ func TestSDKFlags(t *testing.T) {
 	if !strings.Contains(strings.Join(sdk.Names(), ","), "trench-digger") || !strings.Contains(strings.Join(sdk.Names(), ","), "schedule-buyer") {
 		t.Fatalf("plugins not linked: %v", sdk.Names())
 	}
-	if r := sdk.Roster(); len(r) != 1 || r[0] != "trench-digger" {
+	if r := sdk.Roster(); len(r) != 2 || r[0] != "trench-digger" || r[1] != "weathervane" {
 		t.Fatalf("default roster = %v", r)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

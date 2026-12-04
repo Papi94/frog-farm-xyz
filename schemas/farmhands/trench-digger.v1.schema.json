@@ -166,6 +166,13 @@
       "type": "number",
       "minimum": 0.1,
       "maximum": 10
+    },
+    "newsGate": {
+      "description": "The News Gate. on, or absent: hold buys while the stable is off its peg, within 4 hours of an FOMC statement or CPI release, and for 72 hours after a CEX hack of at least 25M dollars, a USDT depeg, or a broad crypto news panic, and while a required news source is down. off: no news checks. It can only hold a buy.",
+      "enum": [
+        "on",
+        "off"
+      ]
     }
   },
   "$defs": {
