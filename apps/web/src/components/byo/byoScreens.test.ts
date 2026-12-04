@@ -22,13 +22,17 @@ import {
   ByoBadge,
   ByoCard,
   ByoPanel,
+  PAIR_FRAGMENT_SESSION_KEY,
   buildByoSetupSnippets,
   checkPreSignPairingDrift,
   checkPreSignProposalDrift,
+  clearByoFragment,
   describeOperatorGasBalance,
   draftFromGrant,
   formatReplacedPlanSentence,
+  readInitialByoFragment,
   resolveScopedValue,
+  saveByoFragment,
   validateTightenDraft,
   type ByoAssetSummary,
 } from "./index";
@@ -497,13 +501,14 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
           notice: "Connect the wallet that owns this vault to finish checking on-chain state and sign.",
           assets: SAMPLE_ASSETS,
           proposedGrant: verifiedPairing.initial!.payload.kind === "permit.grant" ? verifiedPairing.initial!.payload.grant : undefined,
+          hasRunningPlan: true,
           nowSeconds: verifiedPairing.pairing.issuedAt,
         },
         txState: { status: "idle" },
         txCancelled: false,
         onApplyTightening: noop,
         onSign: noop,
-        gasAmount: "2.5",
+        gasAmount: "",
         onGasAmountChange: noop,
         gasTxState: { status: "idle" },
         gasTxCancelled: false,
@@ -512,8 +517,27 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       }),
     );
     expect(pairPreviewHtml).toContain("<button");
-    expect(stripTags(pairPreviewHtml)).toContain("Connect owner wallet");
+    const pairPreviewText = stripTags(pairPreviewHtml);
+    expect(pairPreviewText).toContain("This vault has a running plan. Pairing will replace it.");
+    expect(pairPreviewText).toContain("Connect owner wallet");
+    expect(pairPreviewText.indexOf("This vault has a running plan. Pairing will replace it.")).toBeLessThan(
+      pairPreviewText.indexOf("Connect owner wallet"),
+    );
     expect(pairPreviewHtml).not.toContain('href="/connect"');
+
+    // Belt-and-braces sessionStorage persistence restores the pairing fragment when location.hash is empty
+    const mem = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => { mem.set(k, v); },
+      removeItem: (k: string) => { mem.delete(k); },
+    };
+    expect(readInitialByoFragment(PAIR_FRAGMENT_SESSION_KEY, pairHash, fakeStorage)).toBe(pairHash);
+    expect(readInitialByoFragment(PAIR_FRAGMENT_SESSION_KEY, "", fakeStorage)).toBe(pairHash);
+    saveByoFragment(PAIR_FRAGMENT_SESSION_KEY, "#updated-fragment", fakeStorage);
+    expect(readInitialByoFragment(PAIR_FRAGMENT_SESSION_KEY, "", fakeStorage)).toBe("#updated-fragment");
+    clearByoFragment(PAIR_FRAGMENT_SESSION_KEY, fakeStorage);
+    expect(readInitialByoFragment(PAIR_FRAGMENT_SESSION_KEY, "", fakeStorage)).toBe("");
 
     const propVec = vectorCase("proposal-permit-change-by-reporter");
     const propHash = new URL(propVec.link!).hash;

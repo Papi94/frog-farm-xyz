@@ -830,3 +830,56 @@ export function describeOperatorGasBalance(
     thresholdLabel,
   };
 }
+
+export const PAIR_FRAGMENT_SESSION_KEY = "frogfarm:byo-pair-fragment";
+export const INBOX_FRAGMENT_SESSION_KEY = "frogfarm:byo-inbox-fragment";
+
+type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/** Persist a BYO link fragment in sessionStorage so connecting or switching pages never loses it. */
+export function saveByoFragment(
+  storageKey: string,
+  fragment: string,
+  storage?: Pick<SessionStorageLike, "setItem">,
+): void {
+  if (!fragment.startsWith("#") || fragment.length <= 1) return;
+  try {
+    storage?.setItem(storageKey, fragment);
+  } catch {
+    // sessionStorage may be unavailable in restricted contexts.
+  }
+}
+
+/** Clear a persisted BYO link fragment from sessionStorage after signing or explicit reset. */
+export function clearByoFragment(
+  storageKey: string,
+  storage?: Pick<SessionStorageLike, "removeItem">,
+): void {
+  try {
+    storage?.removeItem(storageKey);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/**
+ * Resolve the initial BYO fragment from location.hash, falling back to sessionStorage
+ * when location.hash is empty (for example after returning from a separate connect screen).
+ */
+export function readInitialByoFragment(
+  storageKey: string,
+  locationHash: string,
+  storage?: Pick<SessionStorageLike, "getItem" | "setItem">,
+): string {
+  if (locationHash.startsWith("#") && locationHash.length > 1) {
+    saveByoFragment(storageKey, locationHash, storage);
+    return locationHash;
+  }
+  try {
+    const stored = storage?.getItem(storageKey) ?? "";
+    if (stored.startsWith("#") && stored.length > 1) return stored;
+  } catch {
+    // Ignore storage errors.
+  }
+  return "";
+}

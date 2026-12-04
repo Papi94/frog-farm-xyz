@@ -3,25 +3,30 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isAddress, parseUnits, type Address, type Hex } from "viem";
+import { isAddress, parseUnits, type Address, type Hex, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
+import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import {
   BYO_NO_LIABILITY_PARTS,
   BYO_WORST_CASE_LINE,
   ByoBadge,
+  PAIR_FRAGMENT_SESSION_KEY,
   TightenLimitsForm,
   checkPreSignPairingDrift,
+  clearByoFragment,
   describeBlockCode,
   describeOperatorGasBalance,
   extractFragmentInput,
   formatByoGrantDetails,
   formatReplacedPlanSentence,
   isWalletRejectionError,
+  readInitialByoFragment,
   renderProposalReasonView,
   resolveScopedValue,
   riskStatusKind,
+  saveByoFragment,
   type ByoAssetSummary,
   type ScopedState,
 } from "@/components/byo";
@@ -48,6 +53,7 @@ import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import { reviewPairingFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyPairingBundle, type VerifiedPairing } from "@/lib/byo/verify";
+import { GRANT_PAGE_SIZE, fetchGrant } from "@/lib/chainReads";
 import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { shortAddress } from "@/lib/format";
 import { useActivity, useTx, useVaultState } from "@/lib/hooks";
@@ -66,6 +72,8 @@ export type PairReviewState =
       notice: string;
       assets?: ByoAssetSummary;
       proposedGrant?: GrantFields;
+      /** True when read-only on-chain inspection finds live active permissions on the vault before connecting. */
+      hasRunningPlan?: boolean;
       nowSeconds: bigint;
     }
   | {
@@ -131,6 +139,32 @@ function resolveAssetsFromManifest(chainId: number, grant: GrantFields): ByoAsse
 
 function gasPresetsFor(symbol: string): readonly string[] {
   return symbol === "HBAR" ? ["1", "2.5", "5"] : ["0.005", "0.01", "0.02"];
+}
+
+/** Read-only check for live vault grants before a wallet is connected so owners see replace warnings upfront. */
+async function readVaultHasRunningPlan(
+  client: Pick<PublicClient, "readContract" | "getBlock">,
+  vault: Address,
+): Promise<boolean> {
+  try {
+    const [nextGrantId, block] = await Promise.all([
+      client.readContract({ address: vault, abi: frogVaultAbi, functionName: "nextGrantId" }),
+      client.getBlock(),
+    ]);
+    for (let id = 1n; id < nextGrantId; id += BigInt(GRANT_PAGE_SIZE)) {
+      const page: bigint[] = [];
+      for (let cursor = id; cursor < nextGrantId && page.length < GRANT_PAGE_SIZE; cursor++) {
+        page.push(cursor);
+      }
+      const grants = await Promise.all(page.map((grantId) => fetchGrant(client, vault, grantId)));
+      if (grants.some((g) => g && !g.revoked && g.expiry >= block.timestamp)) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 function FingerprintPlaque({
@@ -561,7 +595,10 @@ export function PairAgentView({
             <section className="barn-hero-card" data-byo-state={`preview-${review.reason}`}>
               <header className="barn-hero-rail">
                 <ByoBadge showArt compact />
-                <Status label="Check carefully" kind="warning" />
+                <div className="actions">
+                  {review.hasRunningPlan && <Status label="Replaces current plan" kind="warning" />}
+                  <Status label="Check carefully" kind="warning" />
+                </div>
               </header>
               <div className="byo-section-body">
                 <Notice kind="warning">{review.notice}</Notice>
@@ -595,6 +632,12 @@ export function PairAgentView({
                       </section>
                     );
                   })()
+                )}
+
+                {review.hasRunningPlan && (
+                  <Notice kind="warning">
+                    <strong>This vault has a running plan. Pairing will replace it.</strong>
+                  </Notice>
                 )}
 
                 <div className="actions">
@@ -1081,7 +1124,9 @@ export function PairAgentScreen() {
   const { reset: resetGasTx } = gasTx;
 
   const [fragmentInput, setFragmentInput] = useState(() =>
-    typeof window !== "undefined" && window.location.hash.length > 1 ? window.location.hash : "",
+    typeof window !== "undefined"
+      ? readInitialByoFragment(PAIR_FRAGMENT_SESSION_KEY, window.location.hash, window.sessionStorage)
+      : "",
   );
   const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
@@ -1097,7 +1142,13 @@ export function PairAgentScreen() {
   useEffect(() => {
     const onHashChange = () => {
       const raw = window.location.hash;
-      setFragmentInput(raw && raw.length > 1 ? raw : "");
+      const next = raw && raw.length > 1 ? raw : "";
+      if (next) {
+        saveByoFragment(PAIR_FRAGMENT_SESSION_KEY, next, window.sessionStorage);
+      } else {
+        clearByoFragment(PAIR_FRAGMENT_SESSION_KEY, window.sessionStorage);
+      }
+      setFragmentInput(next);
       setTighten(undefined);
       setGasAmount("");
       setTxCancelled(false);
@@ -1110,6 +1161,21 @@ export function PairAgentScreen() {
   }, [resetPairTx, resetGasTx]);
 
   const extractedFragment = extractFragmentInput(fragmentInput);
+
+  // Belt-and-braces persistence: keep fragment in sessionStorage and restore location.hash if dropped after connecting.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (pairTx.state.status === "confirmed") {
+      clearByoFragment(PAIR_FRAGMENT_SESSION_KEY, window.sessionStorage);
+      return;
+    }
+    if (extractedFragment.startsWith("#") && extractedFragment.length > 1) {
+      saveByoFragment(PAIR_FRAGMENT_SESSION_KEY, extractedFragment, window.sessionStorage);
+      if (window.location.hash !== extractedFragment) {
+        window.history.replaceState(null, "", extractedFragment);
+      }
+    }
+  }, [extractedFragment, pairTx.state.status]);
   const urlVaultParam = params.get("vault")?.trim();
   const explicitUrlVault =
     urlVaultParam && isAddress(urlVaultParam, { strict: false }) ? (urlVaultParam.toLowerCase() as Address) : undefined;
@@ -1207,7 +1273,10 @@ export function PairAgentScreen() {
       const manifestAssets = initialGrant ? resolveAssetsFromManifest(config.id, initialGrant) : undefined;
 
       if (!account || !canSign || !client) {
-        if (!active) return;
+        const hasRunningPlan = client
+          ? await readVaultHasRunningPlan(client, verified.pairing.vault)
+          : false;
+        if (!active || controller.signal.aborted) return;
         const targetChainName = getChainConfig(verified.chainId)?.name ?? "the link's network";
         setReviewRecord({
           key: reviewKey,
@@ -1220,6 +1289,7 @@ export function PairAgentScreen() {
               : `Use ${targetChainName} in your wallet to verify vault state and sign.`,
             assets: manifestAssets,
             proposedGrant: initialGrant,
+            hasRunningPlan,
             nowSeconds,
           },
         });

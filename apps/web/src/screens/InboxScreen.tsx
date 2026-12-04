@@ -10,8 +10,10 @@ import { art } from "@/art/manifest";
 import {
   BYO_WORST_CASE_LINE,
   ByoBadge,
+  INBOX_FRAGMENT_SESSION_KEY,
   TightenLimitsForm,
   checkPreSignProposalDrift,
+  clearByoFragment,
   describeBlockCode,
   dismissedStorageKey,
   extractFragmentInput,
@@ -22,9 +24,11 @@ import {
   isWalletRejectionError,
   parseDismissedIds,
   proposalDismissId,
+  readInitialByoFragment,
   renderProposalReasonView,
   resolveScopedValue,
   riskStatusKind,
+  saveByoFragment,
   type ByoAssetSummary,
   type ScopedState,
 } from "@/components/byo";
@@ -759,7 +763,9 @@ export function InboxScreen() {
   const { reset: resetTx } = tx;
 
   const [fragmentInput, setFragmentInput] = useState(() =>
-    typeof window !== "undefined" && window.location.hash.length > 1 ? window.location.hash : "",
+    typeof window !== "undefined"
+      ? readInitialByoFragment(INBOX_FRAGMENT_SESSION_KEY, window.location.hash, window.sessionStorage)
+      : "",
   );
   const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
@@ -770,7 +776,13 @@ export function InboxScreen() {
   useEffect(() => {
     const onHashChange = () => {
       const raw = window.location.hash;
-      setFragmentInput(raw && raw.length > 1 ? raw : "");
+      const next = raw && raw.length > 1 ? raw : "";
+      if (next) {
+        saveByoFragment(INBOX_FRAGMENT_SESSION_KEY, next, window.sessionStorage);
+      } else {
+        clearByoFragment(INBOX_FRAGMENT_SESSION_KEY, window.sessionStorage);
+      }
+      setFragmentInput(next);
       setTighten(undefined);
       setTxCancelled(false);
       resetTx();
@@ -780,6 +792,20 @@ export function InboxScreen() {
   }, [resetTx]);
 
   const extractedFragment = extractFragmentInput(fragmentInput);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (tx.state.status === "confirmed") {
+      clearByoFragment(INBOX_FRAGMENT_SESSION_KEY, window.sessionStorage);
+      return;
+    }
+    if (extractedFragment.startsWith("#") && extractedFragment.length > 1) {
+      saveByoFragment(INBOX_FRAGMENT_SESSION_KEY, extractedFragment, window.sessionStorage);
+      if (window.location.hash !== extractedFragment) {
+        window.history.replaceState(null, "", extractedFragment);
+      }
+    }
+  }, [extractedFragment, tx.state.status]);
   const urlVaultParam = params.get("vault")?.trim();
   const explicitUrlVault =
     urlVaultParam && isAddress(urlVaultParam, { strict: false }) ? (urlVaultParam.toLowerCase() as Address) : undefined;
