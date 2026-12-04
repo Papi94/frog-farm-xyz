@@ -97,7 +97,7 @@ it("rebuilds a plan book from its grants' fills and compares its basis and finge
   summary.plan = plan;
   const proof = verifyMoney(summary);
   expect(proof.fields.filter((field) => field.status !== "match")).toEqual([]);
-  expect(proof.status).toBe("match");
+  expect(proof).toMatchObject({ status: "match", badgeLabel: "Matches the indexer's inputs" });
   expect(verifyMoney({ ...summary, plan: null }).status).toBe("mismatch");
   expect(verifyMoney({ ...summary, plan: { ...plan, assets: [] } }).status).toBe("mismatch");
   expect(verifyMoney({

@@ -11,7 +11,10 @@ export type MoneySummary = Pick<VaultSummaryV1, "vault" | "asOf" | "money"> & {
 type Status = "match" | "mismatch" | "unavailable";
 type Value = string | number | boolean | null;
 export type MoneyVerificationField = { field: string; status: Status; expected?: Value; reported?: Value };
-export type MoneyVerification = { status: Status; fields: readonly MoneyVerificationField[] };
+export const MONEY_MATCH_BADGE = "Matches the indexer's inputs";
+export type MoneyVerification =
+  | { status: "match"; fields: readonly MoneyVerificationField[]; badgeLabel: typeof MONEY_MATCH_BADGE }
+  | { status: Exclude<Status, "match">; fields: readonly MoneyVerificationField[]; badgeLabel?: never };
 export type MoneyVerificationProps = { verification: MoneyVerification };
 
 type Token = { address: Hex; decimals: number; symbol: string; feed: Hex | null; maxStaleness: bigint };
@@ -306,7 +309,7 @@ function compareBook(compare: Compare, path: string, row: PlanAsset, grants: rea
   return assetPrice.status === "fresh" && stablePrice.status === "fresh";
 }
 
-/** Independently recalculate amounts from the indexer's raw snapshot. Partial evidence never earns a full match. */
+/** Check the summary arithmetic against the indexer's raw inputs. Partial evidence leaves the check unavailable. */
 export function verifyMoney(summary?: MoneySummary | null): MoneyVerification {
   const fields: MoneyVerificationField[] = [];
   if (!summary?.verification) return { status: "unavailable", fields };
@@ -354,7 +357,8 @@ export function verifyMoney(summary?: MoneySummary | null): MoneyVerification {
         }
       }
     }
-    return { status: fields.some((field) => field.status === "mismatch") ? "mismatch" : complete ? "match" : "unavailable", fields };
+    if (fields.some((field) => field.status === "mismatch")) return { status: "mismatch", fields };
+    return complete ? { status: "match", fields, badgeLabel: MONEY_MATCH_BADGE } : { status: "unavailable", fields };
   } catch {
     return { status: fields.some((field) => field.status === "mismatch") ? "mismatch" : "unavailable", fields };
   }
