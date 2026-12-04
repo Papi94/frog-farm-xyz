@@ -98,8 +98,8 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
   );
 }
 
-export function FarmhandReports({ query, rows, state, config, demo, grant, onGrant, changePage, onProof }: {
-  query: ReturnType<typeof useReports>; rows: ReportRow[]; state: VaultState; config: ChainConfig; demo: boolean;
+export function FarmhandReports({ query, rows, state, config, grant, onGrant, changePage, onProof }: {
+  query: ReturnType<typeof useReports>; rows: ReportRow[]; state: VaultState; config: ChainConfig;
   grant: bigint | undefined; onGrant?: (id: bigint) => void; changePage: (page?: PageRequest) => void; onProof: (row: ReportRow) => void;
 }) {
   const id = useId();
@@ -109,16 +109,14 @@ export function FarmhandReports({ query, rows, state, config, demo, grant, onGra
     changePage(page);
   };
   const data = query.data;
-  const connected = demo || reportsIndexer;
   const missing = data?.missing;
   const sorted = [...rows].reverse().filter((row) => row.result.status === "failed" || row.result.payload.kind !== "execution-context");
   return (
     <section id="farmhand-reports" className="vault-ledger farmhand-report-slot" aria-labelledby={id}>
       <header className="vault-ledger-rail">
         <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Farmhand reports (signed)</h2>
-        {demo && <span>Demo signatures</span>}
       </header>
-      {!connected ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
+      {!reportsIndexer ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
         <>
           <div className="report-toolbar">
             <p>Farmhand claims. The on-chain ledger is the record of trades.</p>

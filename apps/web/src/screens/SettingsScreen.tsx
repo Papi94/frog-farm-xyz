@@ -12,7 +12,7 @@ import { useLocalStorage } from "@/lib/hooks";
 import { DEFAULT_MAX_EXECUTIONS_PER_WINDOW, DEFAULT_WINDOW_SECONDS } from "@/lib/vaultCalls";
 
 export function SettingsScreen() {
-  const { account, demo } = useFarm();
+  const { account } = useFarm();
   const [compact, setCompact] = useLocalStorage("frogfarm:pref:compact");
   const [motion, setMotion] = useLocalStorage("frogfarm:pref:motion");
   return (
@@ -31,14 +31,12 @@ export function SettingsScreen() {
         <section className="vault-ledger ledger-form">
           <header className="vault-ledger-rail"><h2><Icon name="wallet" /> Wallet and flags</h2></header>
           <div className="ledger-form-body">
-            <Status label={demo ? "Demo data" : account ? "Wallet connected" : "No wallet connected"} kind={demo ? "info" : account ? "success" : "neutral"} />
+            <Status label={account ? "Wallet connected" : "No wallet connected"} kind={account ? "success" : "neutral"} />
             <Kv
               rows={[
                 ["Owner", account ? <AddressText key="a" address={account} /> : "—"],
-                ["Wallet integration", demo ? "None in demo mode" : "Injected browser wallets (EIP-6963)"],
-                ["Demo mode", features.demoMode ? "On (NEXT_PUBLIC_DEMO_MODE)" : "Off"],
+                ["Wallet integration", "Injected browser wallets (EIP-6963)"],
                 ["Agent proposals", features.agentProposals ? "Flag on, renders nothing until its guardrails exist" : "Off"],
-                ["Design routes", features.showDesignRoutes ? "On" : "Off"],
                 ["Recommended rate limit", `${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} executions per ${formatDuration(DEFAULT_WINDOW_SECONDS)}`],
               ]}
             />
@@ -78,7 +76,7 @@ function ChainCard({ config }: { config: ChainConfig }) {
             ["Log scan", `${config.logChunkBlocks} blocks per request, at most ${config.maxScanBlocks} per refresh`],
           ]}
         />
-        <p className="small muted">Deployment addresses come from NEXT_PUBLIC_* variables. Empty means not deployed; the UI says so instead of guessing.</p>
+        <p className="small muted">Testnet deployment addresses come from the checked-in deployment records.</p>
       </div>
     </section>
   );

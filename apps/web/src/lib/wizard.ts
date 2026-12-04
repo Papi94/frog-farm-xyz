@@ -280,7 +280,7 @@ export function buildWizardSetup(
   if (known && known.routeEncoding !== g.routeEncoding) {
     errors.push(`Route: ${known.label} expects ${known.routeEncoding} routes, not ${g.routeEncoding}.`);
   }
-  if (known?.demoOnly) warnings.push(`${known.label} is a testnet demo adapter. Never enable it in a production vault.`);
+  if (known?.demoOnly) warnings.push(`${known.label} is a testnet adapter. Never enable it in a production vault.`);
 
   if (errors.length > 0 || !stable || !stock || expiry === undefined || "error" in route) return { grants: [], errors, warnings };
 

@@ -10,6 +10,14 @@ export const rawEnv = {
   baseUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRESS,
   baseUniswapV4Adapter: process.env.NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS,
   baseFarmhandOperator: process.env.NEXT_PUBLIC_BASE_FARMHAND_OPERATOR_ADDRESS,
+  baseSepoliaRpcUrl: process.env.NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL,
+  baseSepoliaFactory: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS,
+  baseSepoliaFactoryDeployBlock: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK,
+  baseSepoliaUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS,
+  baseSepoliaFarmhandOperator: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS,
+  hederaRpcUrl: process.env.NEXT_PUBLIC_HEDERA_RPC_URL,
+  hederaFactory: process.env.NEXT_PUBLIC_HEDERA_FACTORY_ADDRESS,
+  hederaFactoryDeployBlock: process.env.NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK,
   hederaTestnetRpcUrl: process.env.NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL,
   hederaTestnetFactory: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_ADDRESS,
   hederaTestnetFactoryDeployBlock: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK,
@@ -19,9 +27,6 @@ export const rawEnv = {
   hederaTestnetFarmhandOperator: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS,
   featureAgentProposals: process.env.NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS,
   indexerUrl: process.env.NEXT_PUBLIC_INDEXER_URL,
-  featureFarmhandReports: process.env.NEXT_PUBLIC_FEATURE_FARMHAND_REPORTS,
-  demoMode: process.env.NEXT_PUBLIC_DEMO_MODE,
-  showDesignRoutes: process.env.NEXT_PUBLIC_SHOW_DESIGN_ROUTES,
 } as const;
 
 /** Problems found while reading public configuration, shown in the UI instead of failing silently. */

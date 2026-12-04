@@ -17,12 +17,12 @@ export function useVaultScope() {
   const selected = useSelectedVault();
   const state = useVaultState(farm.config, selected.vault);
   const origin = useVaultOrigin(farm.config, selected.vault, selected.fromFactoryScan);
-  const [name, setName] = useFieldName(farm.config.id, selected.vault);
+  const [name] = useFieldName(farm.config.id, selected.vault);
   const verified = origin.data?.status === "verified";
   const isOwner = Boolean(state.data && farm.account && same(state.data.owner, farm.account));
   /** Owner transactions are offered only for a factory-verified vault, owned by the connected live wallet. */
   const ownerActions = verified && isOwner && farm.canSign;
-  return { ...farm, ...selected, state, origin, name, setName, verified, isOwner, ownerActions };
+  return { ...farm, ...selected, state, origin, name, verified, isOwner, ownerActions };
 }
 
 export type VaultScope = ReturnType<typeof useVaultScope>;
@@ -31,12 +31,11 @@ export type VaultScope = ReturnType<typeof useVaultScope>;
 export function OwnerActionNote({ scope }: { scope: VaultScope }) {
   if (scope.ownerActions) return null;
   let text: string;
-  if (scope.demo) text = "Demo data: previews work, but nothing is signed or sent.";
-  else if (!scope.account) text = "Connect the owner wallet to sign owner transactions.";
+  if (!scope.account) text = "Connect the owner wallet to sign owner transactions.";
   else if (!scope.canSign) text = `Switch your wallet to ${scope.config.name} to sign.`;
   else if (!scope.verified) text = "Owner actions stay off until the vault's factory origin is verified.";
   else text = "The connected account is not this vault's owner. Owner actions are disabled.";
-  return <Notice kind={scope.demo ? "info" : "warning"}>{text}</Notice>;
+  return <Notice kind="warning">{text}</Notice>;
 }
 
 /** Renders loading, empty, unverified, and error states; otherwise the screen with the loaded vault state. */
@@ -52,7 +51,7 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
     return (
       <EmptyState
         eyebrow="A field of your own"
-        title={scope.account ? "No fields yet." : "Connect to see your fields."}
+        title={scope.account ? "Plant your first farm" : "Connect to see your farms"}
         description={
           scope.account
             ? "Create a vault through the factory, or add a vault the factory created for you."
@@ -60,7 +59,7 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
         }
         actions={
           <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-            {scope.account ? "Create or add a vault" : "Connect wallet"}
+            {scope.account ? "Plant your first farm" : "Connect wallet"}
           </Link>
         }
       />

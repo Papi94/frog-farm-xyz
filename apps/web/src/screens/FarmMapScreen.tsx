@@ -10,7 +10,7 @@ import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
 import { PermitStamp } from "@/components/PermitStamp";
-import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
+import { Avatar, ChainLabel, EmptyState, OwnerNote, Status, TokenPair } from "@/components/ui";
 import { FieldLoading, ReadError, Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import type { ChainConfig } from "@/config/chains";
@@ -21,8 +21,8 @@ import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
 import { describeActivity } from "@/lib/activityText";
 
 export function FarmMapScreen() {
-  const { config, account, demo } = useFarm();
-  const { list, owned } = useFarmVaults();
+  const { config, account } = useFarm();
+  const { list, owned, checkingRemembered } = useFarmVaults();
   const states = useVaultStates(config, list.map((entry) => entry.vault));
   const [view, setView] = useState<"map" | "list">("map");
   const [selectedVault, setSelectedVault] = useState<Address>();
@@ -34,7 +34,9 @@ export function FarmMapScreen() {
   const loaded = states.flatMap(({ data }) => data ? [data] : []);
   const values = loaded.map(totalUsd);
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
-  const priced = values.some((value) => value.value !== undefined);
+  const statusPending = owned.isFetching || checkingRemembered || states.some((result) => result.isPending);
+  const complete = owned.isSuccess && !checkingRemembered && states.every((result) => result.isSuccess);
+  const priced = complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
   const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
 
   const openList = () => {
@@ -65,18 +67,17 @@ export function FarmMapScreen() {
             <dd>{priced ? formatUsd(total) : "—"}</dd>
           </div>
           <div>
-            <dt>Vaults</dt>
-            <dd>{list.length}</dd>
+            <dt>Vaults found</dt>
+            <dd>{owned.isSuccess && !checkingRemembered ? list.length : "—"}</dd>
           </div>
           <div>
             <dt title="Fields with an active grant and enabled adapter">Permitted fields</dt>
-            <dd>{permitted}</dd>
+            <dd>{complete ? permitted : "—"}</dd>
           </div>
         </dl>
         {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
       </div>
       {owned.error && <ReadError title="Vault scan failed" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>}
-      {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
 
       <div className="farm-workspace" data-view={view}>
         <section className="farm-map-pane" aria-labelledby="farm-map-title">
@@ -97,13 +98,13 @@ export function FarmMapScreen() {
               ))}
             </div>
           </header>
-          {list.length === 0 ? owned.isFetching ? (
+          {list.length === 0 ? owned.isFetching || checkingRemembered ? (
             !owned.error && <Skeleton label="Scanning the farm for vaults" />
           ) : !owned.error && (
             <EmptyState
-              title="Your first field starts here."
+              title="Plant your first farm"
               description="A vault holds your funds. You choose which Farmhand can request which actions."
-              actions={<Link className="btn btn-primary" href="/deploy">Create your field</Link>}
+              actions={<Link className="btn btn-primary" href="/deploy">Plant your first farm</Link>}
             />
           ) : view === "list" ? (
             <div className="ws-board-list">
@@ -149,7 +150,7 @@ export function FarmMapScreen() {
       </div>
       {list.length > 0 && (
         <aside className="farm-overview-notes" aria-label="Notices and activity">
-          <Noticeboard entries={list} states={loaded} />
+          <Noticeboard entries={list} states={loaded} complete={complete} pending={statusPending} />
           <Journal vault={selected?.vault} />
           <OwnerNote />
         </aside>
@@ -192,10 +193,9 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
   entry: FarmVault; state?: VaultState; error: unknown; selected: boolean; onSelect: () => void;
 }) {
   const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
-  const worker = config.farmhand === "hash" ? art.hashAtWork : art.blueChipAtWork;
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const plotArt: Record<typeof scene, ArtAsset> = {
-    active: worker,
+    active: art.seedSatchel,
     "rate-limited": art.restingFarmhand,
     unassigned: art.seedSatchel,
     paused: art.permissionGate,
@@ -210,6 +210,7 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
       type="button"
       className="farm-plot"
       data-scene={scene}
+      aria-label={`${name} on ${config.name}, ${info.label}`}
       aria-pressed={selected}
       aria-controls="selected-field"
       onClick={onSelect}
@@ -241,6 +242,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
   const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
+  const knownFarmhand = operators.some((operator) => operator.toLowerCase() === config.farmhandOperator?.toLowerCase());
   const vault = vaultHref("/vault", entry.vault);
 
   return (
@@ -248,7 +250,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
       <header className="farm-workspace-rail farm-inspector-rail">
         <Icon name="clover" />
         <div className="farm-inspector-title" aria-live="polite" aria-atomic="true">
-          <small>Selected</small>
+          <small>Selected · {config.name}</small>
           <h2>{name}</h2>
         </div>
         <Status {...info} />
@@ -261,10 +263,10 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
         {verified && state ? (
           <>
             <div className="farm-inspector-identity">
-              {operators.length > 0 && <Avatar farmhand={config.farmhand} size="sm" />}
+              {knownFarmhand && <Avatar farmhand={config.farmhand} size="sm" />}
               <div>
-                <strong>{operators.length ? farmhands[config.farmhand].name : "No Farmhand yet"}</strong>
-                {operators.length > 0 && <small>{operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}</small>}
+                <strong>{knownFarmhand ? farmhands[config.farmhand].name : operators.length ? "Custom operator" : "No Farmhand yet"}</strong>
+                {operators.length > 0 && <small>{knownFarmhand && "Not working yet · "}{operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}</small>}
               </div>
               {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
             </div>
@@ -334,6 +336,7 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
+  const knownFarmhand = operators.some((operator) => operator.toLowerCase() === config.farmhandOperator?.toLowerCase());
   const pair = active[0] ?? state?.grants[0];
   const note = unverified
     ? "Not created by the configured factory. Owner actions are off."
@@ -342,7 +345,7 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
         ? `Unreadable vault: ${errorMessage(error)}`
         : "Reading the vault…"
       : status === "active" && pair
-        ? `Tending the ${symbolOf(state, pair.tokenIn, config)} / ${symbolOf(state, pair.tokenOut, config)} rows`
+        ? `Permit for ${symbolOf(state, pair.tokenIn, config)} / ${symbolOf(state, pair.tokenOut, config)}`
         : status === "rate-limited"
           ? "The rate-limit windows for enabled grants are used up."
           : status === "unassigned"
@@ -370,16 +373,16 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
         <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</span>
       </div>
       <div className="ws-worker">
-        {operators.length === 0 ? (
+        {!knownFarmhand ? (
           <span className="ws-worker-empty">
             <Icon name="plus" />
           </span>
         ) : (
-          <Avatar farmhand={config.farmhand} size="sm" status={info} />
+          <Avatar farmhand={config.farmhand} size="sm" />
         )}
         <div>
-          <strong>{operators.length === 0 ? "No Farmhand yet" : farmhands[config.farmhand].name}</strong>
-          <span>{operators.length === 0 ? "Choose a strategy template" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
+          <strong>{knownFarmhand ? farmhands[config.farmhand].name : operators.length ? "Custom operator" : "No Farmhand yet"}</strong>
+          <span>{operators.length === 0 ? "Choose a strategy template" : `${knownFarmhand ? "Not working yet · " : ""}Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
         </div>
       </div>
       {!state && !unverified ? (
@@ -425,14 +428,16 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
 
 function tokenSummary(state: VaultState): string {
   const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
-  if (held.length === 0) return "Empty";
+  if (held.length === 0) return state.tokens.some((token) => token.balance === undefined) ? "Balances unavailable" : "Empty";
   return held
     .slice(0, 2)
     .map((token) => amountText(token.balance ?? 0n, token))
     .join(" · ");
 }
 
-function Noticeboard({ entries, states }: { entries: FarmVault[]; states: VaultState[] }) {
+function Noticeboard({ entries, states, complete, pending }: {
+  entries: FarmVault[]; states: VaultState[]; complete: boolean; pending: boolean;
+}) {
   const items = states
     .map((s) => ({ s, status: fieldStatus(s) }))
     .filter(({ status }) => status !== "active")
@@ -441,7 +446,8 @@ function Noticeboard({ entries, states }: { entries: FarmVault[]; states: VaultS
   return (
     <section className="card ws-bulletin">
       <div className="eyebrow">THE NOTICEBOARD</div>
-      <h3>{items.length || local ? "A little attention here." : "Fences in good order."}</h3>
+      <h3>{items.length || local ? "A little attention here." : complete ? "Fences in good order." : "Farm status"}</h3>
+      {!complete && (pending ? <FieldLoading label="Checking farm status" /> : <p className="small muted">Some farms could not be checked.</p>)}
       {items.map(({ s, status }) => (
         <NoticeItem key={s.address} vault={s.address} status={status} />
       ))}
@@ -452,7 +458,7 @@ function Noticeboard({ entries, states }: { entries: FarmVault[]; states: VaultS
           <p>Each one is checked against the factory&apos;s VaultCreated events before owner actions appear.</p>
         </div>
       )}
-      {items.length === 0 && local === 0 && (
+      {complete && items.length === 0 && local === 0 && (
         <div className="ws-notice-item">
           <Status label="All set" kind="success" />
           <strong>Your fields are ready.</strong>

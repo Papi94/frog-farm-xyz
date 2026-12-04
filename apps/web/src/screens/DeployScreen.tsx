@@ -6,7 +6,7 @@ import { useState } from "react";
 import { getAddress, isAddress, parseEventLogs, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
-import { frogVaultFactoryAbi } from "@/abi";
+import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { useFarm, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, Stepper, TxStatus } from "@/components/ui";
@@ -14,26 +14,20 @@ import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { useTx, useWatchedVaults } from "@/lib/hooks";
 
-const NAME_KEY = (chainId: number, vault: Address) => `frogfarm:name:${chainId}:${vault.toLowerCase()}`;
-
 export function DeployScreen() {
-  const { config, account, canSign, demo } = useFarm();
+  const { config, account, canSign } = useFarm();
   const router = useRouter();
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
   const watched = useWatchedVaults(config.id, account);
-  const [name, setName] = useState("Meadow Field");
   const [manual, setManual] = useState("");
   const [checking, setChecking] = useState(false);
   const [addError, setAddError] = useState<string>();
   const [createdField, setCreatedField] = useState<{ address: Address; chainId: number; owner: Address }>();
   const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField.address : undefined;
 
-  const open = (vault: Address, fieldName?: string) => {
-    if (fieldName?.trim()) window.localStorage.setItem(NAME_KEY(config.id, vault), fieldName.trim().slice(0, 40));
-    router.push(vaultHref("/vault", vault));
-  };
+  const open = (vault: Address) => router.push(vaultHref("/vault", vault));
 
   const create = async () => {
     if (!config.factory || !account || !canSign || createdHere) return;
@@ -48,7 +42,6 @@ export function DeployScreen() {
     );
     if (created) {
       watched.add(created.args.vault);
-      if (name.trim()) window.localStorage.setItem(NAME_KEY(config.id, created.args.vault), name.trim().slice(0, 40));
       setCreatedField({ address: created.args.vault, chainId: config.id, owner: account });
     }
   };
@@ -59,11 +52,13 @@ export function DeployScreen() {
     const text = manual.trim();
     if (!isAddress(text, { strict: false })) return setAddError("Enter a vault address.");
     const vault = getAddress(text);
-    if (!client) return;
+    if (!client || !account || !config.factory) return;
     setChecking(true);
     try {
       const origin = await verifyVaultOrigin(client, config, vault);
       if (origin.status !== "verified") return setAddError(origin.reason);
+      const owner = await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "owner" });
+      if (owner.toLowerCase() !== account.toLowerCase()) return setAddError("This vault belongs to another wallet.");
       watched.add(vault);
       setManual("");
       open(vault);
@@ -76,7 +71,7 @@ export function DeployScreen() {
 
   return (
     <>
-      <PageHeading eyebrow="Plant a new field" title="Create your field" description="A field on the map. A vault you own on-chain." />
+      <PageHeading eyebrow="Plant a new field" title="Create a farm" description="A field on the map. A vault you own on-chain." />
       <Stepper current={0} labels={["Configure", "Review", "Sign & create"]} />
       <div className="flow-two-columns">
         <section className="vault-ledger ledger-form">
@@ -85,11 +80,6 @@ export function DeployScreen() {
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
           <div className="stack ledger-form-body">
-            <label className="field">
-              <span>Field name</span>
-              <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-              <small>A display name for your farm map, kept in this browser. Vaults have no on-chain name.</small>
-            </label>
             <label className="field">
               <span>Vault owner</span>
               <input className="mono" value={account ?? "Connect a wallet"} readOnly />
@@ -113,8 +103,6 @@ export function DeployScreen() {
                 />
               </div>
             </details>
-            {demo && <Notice kind="info">Demo data: no vault is deployed. The sample farm already has four fields.</Notice>}
-            {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
             <div className="flow-form-submit">
               <p>
                 <Icon name="eye" /> Your wallet shows the exact factory call before signing.
@@ -138,14 +126,13 @@ export function DeployScreen() {
             <header className="vault-ledger-rail"><h2><Icon name="search" /> Add an existing vault</h2></header>
             <div className="ledger-form-body">
               <p className="small muted">
-                Vaults outside the scan window can be added by address. The app checks the configured factory&apos;s VaultCreated event first, so
-                look-alike contracts are refused.
+                Vaults outside the scan window can be added by address. The app checks the factory&apos;s VaultCreated event and verifies that your wallet owns the vault.
               </p>
               <label className="field">
                 <span>Vault address</span>
                 <input value={manual} placeholder="0x…" onChange={(e) => setManual(e.target.value)} />
               </label>
-              <button type="button" className="btn btn-secondary" onClick={add} disabled={checking || demo || !account}>
+              <button type="button" className="btn btn-secondary" onClick={add} disabled={checking || !config.factory || !account}>
                 {checking ? "Checking the factory…" : "Verify and add"}
               </button>
               {addError && <Notice kind="danger">{addError}</Notice>}

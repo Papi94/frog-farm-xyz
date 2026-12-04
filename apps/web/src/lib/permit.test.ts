@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { baseConfig, DEFAULT_MAX_FEED_AGE_SECONDS } from "@/config/chains";
 import { applyPermitPreset, editPermitLimits, permitProtection, permitSentence, protectionText, readPermitLimits } from "./permit";
 import { buildWizardSetup, initialWizardForm } from "./wizard";
-import { DEMO_OPERATOR, DEMO_V3_ADAPTER } from "../demo/fixture";
+const TEST_OPERATOR = "0x1111111111111111111111111111111111111111";
+const TEST_ADAPTER = "0x2222222222222222222222222222222222222222";
 
 describe("plain-language permits", () => {
   it("round-trips raw amounts and a non-preset window without dropping precision", () => {
@@ -13,8 +14,8 @@ describe("plain-language permits", () => {
 
   it("reads the exact built grant and distinguishes a disabled oracle check", () => {
     const form = initialWizardForm(baseConfig);
-    form.adapter = DEMO_V3_ADAPTER;
-    form.grant.operator = DEMO_OPERATOR;
+    form.adapter = TEST_ADAPTER;
+    form.grant.operator = TEST_OPERATOR;
     applyPermitPreset(form, "Standard");
     const build = buildWizardSetup(form, { config: baseConfig, nowSeconds: 1_796_381_400n });
     expect(build.errors).toEqual([]);

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
-import { chainConfigs } from "@/config/chains";
+import { chainConfigs, getChainConfig } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
 import { configWarnings } from "@/config/env";
 import { findScreens, NAV_GROUPS } from "@/config/routes";
 import { shortAddress } from "@/lib/format";
@@ -12,7 +13,7 @@ import { useLocalStorage } from "@/lib/hooks";
 import { Brand } from "./Brand";
 import { useFarm } from "./FarmContext";
 import { Icon } from "./icons";
-import { AddressText, Kv, Modal, Notice } from "./ui";
+import { AddressText, EmptyState, Kv, Modal, Notice } from "./ui";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -21,7 +22,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [boundary, setBoundary] = useState(false);
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
-  const { demo, config, walletChainId, account } = useFarm();
+  const { config, walletChainId, account } = useFarm();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,6 +41,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const closeNav = useCallback(() => setNavOpen(false), []);
   const closeSearch = useCallback(() => setSearch(false), []);
+  const showScreen = config.factory || ["/connect", "/settings", "/farmhands"].includes(pathname);
   const isActive = (path: string, also: string[] = []) => pathname === path || also.includes(pathname);
 
   return (
@@ -66,22 +68,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>Find a screen</span>
             <kbd>⌘ / Ctrl K</kbd>
           </button>
-          {demo && (
-            <span className="demo-tag ff-demo-tag" title="Every value on these screens is sample data. Nothing is read from or sent to a chain.">
-              DEMO DATA
-            </span>
-          )}
           <ChainPicker />
           <WalletButton />
         </div>
       </header>
       <div className="app-layout">
         <aside className="sidebar" aria-label="App navigation">
+          {navOpen && <ChainPicker />}
           {NAV_GROUPS.map((group) => (
             <div key={group.title}>
               <p className="nav-group-label">{group.title}</p>
               <nav aria-label={group.title}>
-                {group.items.map((item) => (
+                {group.items.filter((item) => config.factory || ["/farm", "/farmhands", "/settings"].includes(item.path)).map((item) => (
                   <Link
                     key={item.path}
                     href={item.path}
@@ -114,19 +112,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               <strong>Configuration.</strong> {configWarnings.join(" ")}
             </Notice>
           )}
-          {!demo && account && walletChainId !== undefined && walletChainId !== config.id && (
-            <Notice kind="warning">Your wallet is on an unsupported network. Showing {config.name}; switch networks before signing.</Notice>
+          {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
+            <Notice kind="info">Your wallet is on another network. Switch it to {config.name} before signing.</Notice>
           )}
-          {demo && (
-            <Notice kind="info">
-              <strong>Demo data.</strong>{" "}
-              {pathname !== "/farm" && <>These vaults, balances, grants and events are examples on fake <span className="mono">0xde30…</span> addresses. </>}
-              No wallet connects and nothing is signed.
-            </Notice>
+          {showScreen ? <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense> : (
+            <EmptyState title={`Not deployed on ${config.name} yet`} description="Choose a testnet to use Frog Farm." />
           )}
-          <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
           <footer className="app-footer">
-            <span>{demo ? "DEMO DATA · ALL VALUES AND EVENTS ARE SAMPLE DATA" : `LIVE CHAIN DATA · ${config.name.toUpperCase()} (${config.id})`}</span>
+            <span>{config.name} · Chain {config.id}</span>
             <span>Frog Farm · UI v0.2</span>
           </footer>
         </main>
@@ -159,22 +152,22 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 function ChainPicker() {
-  const { config, pickChain, demo } = useFarm();
+  const { config, pickChain } = useFarm();
   const { isConnected } = useConnection();
   const { mutate: switchChain, isPending } = useSwitchChain();
   return (
     <label className="chain-label ff-chain-picker">
       <span className="sr-only">Network</span>
-      <span className={`pf-chain-symbol ${config.id === 8453 ? "pf-chain-base" : ""}`} aria-hidden="true">
-        {config.id === 8453 ? "−" : "H"}
+      <span className={`pf-chain-symbol ${(config.id === 8453 || config.id === 84532) ? "pf-chain-base" : ""}`} aria-hidden="true">
+        {(config.id === 8453 || config.id === 84532) ? "−" : "H"}
       </span>
       <select
         value={config.id}
-        disabled={isPending || demo}
+        disabled={isPending}
         onChange={(e) => {
           const id = Number(e.target.value);
           pickChain(id);
-          if (isConnected && !demo) switchChain({ chainId: id as 8453 | 296 });
+          if (isConnected && chainConfigs.find((chain) => chain.id === id)?.factory) switchChain({ chainId: id as SupportedChainId });
         }}
       >
         {chainConfigs.map((c) => (
@@ -188,8 +181,9 @@ function ChainPicker() {
 }
 
 function WalletButton() {
-  const { demo, account, config } = useFarm();
+  const { account, config } = useFarm();
   const { chainId } = useConnection();
+  const walletConfig = getChainConfig(chainId);
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain } = useSwitchChain();
   const [open, setOpen] = useState(false);
@@ -203,26 +197,24 @@ function WalletButton() {
   return (
     <>
       <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)}>
-        <Icon name="wallet" /> {demo ? `Demo ${shortAddress(account)}` : shortAddress(account)}
+        <Icon name="wallet" /> {shortAddress(account)}
       </button>
       {open && (
         <Modal
-          title={demo ? "Your demo owner" : "Your owner wallet"}
+          title="Your owner wallet"
           onClose={() => setOpen(false)}
           footer={
             <>
-              {!demo && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    disconnect();
-                    setOpen(false);
-                  }}
-                >
-                  Disconnect
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  disconnect();
+                  setOpen(false);
+                }}
+              >
+                Disconnect
+              </button>
               <button type="button" className="btn btn-primary" onClick={() => setOpen(false)}>
                 Done
               </button>
@@ -231,13 +223,13 @@ function WalletButton() {
         >
           <Kv
             rows={[
-              ["Owner", <AddressText key="a" config={demo ? undefined : config} address={account} />],
-              ["Network", `${config.name} · chain ${config.id}`],
-              ["Connection", demo ? "Demo data only: no wallet, no signing" : "Injected browser wallet"],
+              ["Owner", <AddressText key="a" config={walletConfig} address={account} />],
+              ["Network", walletConfig ? `${walletConfig.name} · chain ${walletConfig.id}` : `Chain ${chainId ?? "unknown"}`],
+              ["Connection", "Injected browser wallet"],
             ]}
           />
-          {!demo && chainId !== config.id && (
-            <button type="button" className="btn btn-secondary" onClick={() => switchChain({ chainId: config.id as 8453 | 296 })}>
+          {config.factory && chainId !== config.id && (
+            <button type="button" className="btn btn-secondary" onClick={() => switchChain({ chainId: config.id as SupportedChainId })}>
               Switch wallet to {config.name}
             </button>
           )}

@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import type { ChainConfig } from "@/config/chains";
-import { features } from "@/config/features";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { readGrantEvidence } from "./chain";
 import { reportClient, reportsIndexer, REPORTS_PAGE_SIZE, type Missing, type PageRequest } from "./indexer";
@@ -14,21 +13,16 @@ type Results =
   | { rows: ReportRow[]; offset: number; nextOffset: number | null; missing?: never };
 
 export function useReports(
-  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], demo: boolean, grantId: bigint | undefined, requested?: PageRequest,
+  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest,
 ) {
   const client = usePublicClient({ chainId: config.id });
   return useQuery<Results>({
-    queryKey: ["signed-reports", demo, config.id, state.address, grantId?.toString(), requested],
-    enabled: features.farmhandReports && grantId !== undefined && (demo || Boolean(client && reportsIndexer)),
+    queryKey: ["signed-reports", config.id, state.address, grantId?.toString(), requested],
+    enabled: grantId !== undefined && Boolean(client && reportsIndexer),
     retry: false,
     staleTime: 30_000,
-    refetchInterval: demo ? false : 60_000,
+    refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
-      if (demo) {
-        const { demoReports } = await import("./demo");
-        return { rows: grantId === 1n ? await demoReports() : [], offset: 0, nextOffset: null };
-      }
-
       const indexer = reportClient(reportsIndexer!, state.address, grantId!);
       const found = requested ? await indexer.page(signal, requested.offset, requested.limit) : await indexer.latest(signal);
       if ("missing" in found) return { missing: found.missing };

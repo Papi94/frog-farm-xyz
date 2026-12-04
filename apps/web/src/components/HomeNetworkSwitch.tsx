@@ -16,10 +16,13 @@ export function HomeNetworkSwitch() {
             className="sr-only"
             type="radio"
             name="home-network"
+            aria-label={chain.name}
             checked={selected.id === chain.id}
             onChange={() => setStoredChain(String(chain.id))}
           />
-          <span>{chain.testnet ? "Testnet" : "Mainnet"} <small>{chain.testnet ? "Hedera" : chain.name}</small></span>
+          <span>{chain.id === 8453 || chain.id === 84532 ? "Base" : "Hedera"}
+            {chain.testnet && <small>{chain.id === 84532 ? "Sepolia" : "test"}</small>}
+          </span>
         </label>
       ))}
     </fieldset>

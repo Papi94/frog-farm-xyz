@@ -6,7 +6,7 @@ export { uniswapV3AdapterAbi } from "./generated/UniswapV3Adapter";
 export { uniswapV4AdapterAbi } from "./generated/UniswapV4Adapter";
 
 /**
- * Custom errors of OracleSwapAdapter, the Hedera testnet demo adapter. Its source is contracts/src/demo/
+ * Custom errors of OracleSwapAdapter, the Hedera testnet adapter. Its source is contracts/src/demo/
  * OracleSwapAdapter.sol on the feat/deploy-tooling branch, which this branch does not build, so the errors are listed
  * by hand. misc.test.ts checks every selector against `cast sig`. Replace this with a generated ABI once the adapter
  * is merged.

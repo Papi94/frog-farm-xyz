@@ -25,7 +25,6 @@ import {
 } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
-import { DEMO_OPERATOR } from "@/demo/fixture";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
@@ -87,21 +86,13 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
   const farmhand = farmhands[config.farmhand];
-  const operatorAddress = scope.demo ? DEMO_OPERATOR : config.farmhandOperator;
+  const operatorAddress = config.farmhandOperator;
   const knownOperator = operatorAddress?.toLowerCase() === scope.account?.toLowerCase() || operatorAddress?.toLowerCase() === state.address.toLowerCase()
     ? undefined : operatorAddress;
   const [operatorMode, setOperatorMode] = useState<"known" | "custom">(customOperator || !knownOperator ? "custom" : "known");
   const [form, setForm] = useState<WizardForm>(() => {
     const initial = initialWizardForm(config);
     applyPermitPreset(initial, "Standard");
-    if (scope.demo) {
-      // Demo data: prefill the demo adapter and operator so the exact preview can be built without a chain.
-      const adapter = knownAdapters(config)[0];
-      if (adapter && !initial.adapter) {
-        initial.adapter = adapter.address;
-        initial.grant.routeEncoding = adapter.routeEncoding;
-      }
-    }
     if (!customOperator && knownOperator) initial.grant.operator = knownOperator;
     return initial;
   });
@@ -195,13 +186,11 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
     // A rebuilt preview can differ (expiry, grant ids, floors), so it needs a fresh acknowledgement.
     setAcknowledged(false);
     try {
-      const live = !scope.demo && client;
-      const [nowSeconds, nextGrantId] = live
-        ? await Promise.all([
-            client.getBlock().then((b) => b.timestamp),
-            client.readContract({ address: state.address, abi: frogVaultAbi, functionName: "nextGrantId" }),
-          ])
-        : [state.nowSeconds, state.nextGrantId];
+      if (!client) throw new Error("Could not connect to the chain RPC.");
+      const [nowSeconds, nextGrantId] = await Promise.all([
+        client.getBlock().then((b) => b.timestamp),
+        client.readContract({ address: state.address, abi: frogVaultAbi, functionName: "nextGrantId" }),
+      ]);
       const build = buildWizardSetup(form, {
         nowSeconds,
         config,
@@ -219,8 +208,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
 
       let simulation: Review["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
-      if (!live || !scope.account) {
-        simulation = { skipped: scope.demo ? "Demo data: the batch is not simulated." : "Connect the owner wallet to simulate." };
+      if (!scope.account) {
+        simulation = { skipped: "Connect the owner wallet to simulate." };
       } else {
         // 1. The exact batch, simulated from the connected account against current state.
         try {
@@ -299,7 +288,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
 
   return (
     <>
-      {!scope.demo && <OwnerActionNote scope={scope} />}
+      <OwnerActionNote scope={scope} />
+      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
       <section className="permit-slip" aria-labelledby="permit-title">
         <div className="permit-slip-head">
           <div>
@@ -483,7 +473,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
               </label>
             </div>
             {knownAdapters(config).length === 0 && <Notice kind="warning">No adapter is configured for {config.name}. Set it in the environment or paste it.</Notice>}
-            {adapter?.demoOnly && <Notice kind="warning">{adapter.label} is a testnet demo adapter that fills from its own inventory. Never enable it in a production vault.</Notice>}
+            {adapter?.demoOnly && <Notice kind="warning">{adapter.label} is a testnet adapter that fills from its own inventory. Never enable it in a production vault.</Notice>}
             <div className="form-grid">
               {form.grant.routeEncoding === "uniswap-v3-path" && (
                 <label className="field">
@@ -590,7 +580,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                   title="Setup transaction"
                   rows={[
                     ["Signer", scope.account ? <AddressText key="s" address={scope.account} full /> : "Not connected"],
-                    ["Vault", <AddressText key="v" config={scope.demo ? undefined : config} address={state.address} full />],
+                    ["Vault", <AddressText key="v" config={config} address={state.address} full />],
                     ["Owner functions granted", "None"],
                   ]}
                   footer="Review builds the exact calldata, simulates it from your account, and computes the oracle floor for one max-size trade per grant."

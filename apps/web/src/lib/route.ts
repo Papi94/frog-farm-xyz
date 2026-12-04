@@ -106,7 +106,7 @@ export function formatV3Path(path: Hex, label: (token: Address) => string = (t) 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Uniswap v4 PoolKey routes (UniswapV4Adapter) and token-pair routes (OracleSwapAdapter, Hedera testnet demo)
+// Uniswap v4 PoolKey routes (UniswapV4Adapter) and token-pair routes (OracleSwapAdapter, Hedera testnet)
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** How an adapter expects its `route` bytes. The vault only checks keccak256(route) against the grant. */

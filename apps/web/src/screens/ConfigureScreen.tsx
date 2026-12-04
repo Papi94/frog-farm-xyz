@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useSelectedVault, useFarm, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { FieldPlaque, Notice, PageHeading, Passport, Status, Stepper, TokenPair } from "@/components/ui";
+import { farmhands } from "@/art/manifest";
 import { findToken } from "@/config/chains";
 import {
   defaultParams,
@@ -41,6 +42,7 @@ export function ConfigureScreen() {
   const [stored, setStored] = useLocalStorage(storageKey);
   const defaults = defaultParams(template.schema, {
     ...(config.stockTrader ? { stableToken: config.stockTrader.stableToken, stockToken: config.stockTrader.stockToken } : {}),
+    ...(config.testnet ? { marketHoursOnly: false } : {}),
   });
   const [draft, setDraft] = useState<ParamValues | undefined>(undefined);
   const [saved, setSaved] = useState(false);
@@ -65,10 +67,11 @@ export function ConfigureScreen() {
       <PageHeading
         eyebrow="Give your Farmhand a job"
         title="Set the working instructions."
-        description="Operating parameters tell the Farmhand how to work. Permissions separately define what the vault allows."
+        description="Save operating parameters for your Farmhand. The service is not running yet."
       />
       <Stepper current={0} labels={["Parameters", "Permissions", "Review & sign"]} />
       {vault && <FieldPlaque name={name} config={config} />}
+      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
       <div className="flow-two-columns">
         <section className="card flow-form-sheet">
           <div className="card-head">
@@ -76,14 +79,13 @@ export function ConfigureScreen() {
               <span className="flow-form-kicker">
                 <Icon name="tools" /> WORKING INSTRUCTIONS
               </span>
-              <h2>{template.name}</h2>
+              <h2>{farmhands[config.farmhand].template}</h2>
             </div>
             <span className="flow-version-tab">v{template.version}</span>
           </div>
           <p className="muted">
-            A form from the versioned template <code>{template.schema.$id}</code>. These choices guide the work; they do not grant authority.
+            {config.testnet ? "These settings are for test-token trades. You set the vault’s limits separately." : template.schema.description}
           </p>
-          {template.schema.description && <p className="small muted">{template.schema.description}</p>}
           <fieldset className="flow-param-group">
             <legend>
               <span>THE MARKET</span>
@@ -98,7 +100,11 @@ export function ConfigureScreen() {
                 <ParamInput
                   key={key}
                   name={key}
-                  prop={prop}
+                  prop={config.testnet ? {
+                    ...prop,
+                    title: prop.title?.replace(/stock/gi, "asset"),
+                    description: prop.description?.replace(/stock token/gi, "test token"),
+                  } : prop}
                   value={values[key]}
                   error={errors[key]}
                   required={template.schema.required.includes(key)}
@@ -128,7 +134,7 @@ export function ConfigureScreen() {
         </section>
         <aside className="stack">
           <section className="flow-config-passport">
-            <Passport farmhand={config.farmhand} status={{ label: "Proposed", kind: "info" }} compact />
+            <Passport farmhand={config.farmhand} chain={config} status={{ label: "Not working yet", kind: "neutral" }} compact />
           </section>
           <section className="flow-gate-note flow-permission-outline">
             {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
