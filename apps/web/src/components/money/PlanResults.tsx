@@ -64,6 +64,8 @@ export interface PlanResultsProps {
   showPlanPath?: boolean;
   /** Set to false when MoneyTiles already renders the partial pricing notice on the same page. */
   showPartialPricingNotice?: boolean;
+  /** Set to false when MoneyTiles already renders the plan status badge in the vault header on the same page. */
+  showStatusBadge?: boolean;
 }
 
 function artworkForPlan(plan: SummaryPlan): ArtAsset {
@@ -386,6 +388,7 @@ export function PlanResults({
   showTakeProfit = true,
   showPlanPath = true,
   showPartialPricingNotice = true,
+  showStatusBadge = true,
 }: PlanResultsProps) {
   const plan = summary.plan;
   const referenceTime = nowSeconds ?? summary.asOf.time;
@@ -748,10 +751,12 @@ export function PlanResults({
               </p>
             </div>
           </div>
-          <div className="actions">
-            {isByo && <Status label="Not run by Frog Farm" kind="info" />}
-            <Status {...statusBadge} />
-          </div>
+          {(isByo || showStatusBadge) && (
+            <div className="actions">
+              {isByo && <Status label="Not run by Frog Farm" kind="info" />}
+              {showStatusBadge && <Status {...statusBadge} />}
+            </div>
+          )}
         </header>
 
         <div className="money-plan-body">

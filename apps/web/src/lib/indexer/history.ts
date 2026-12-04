@@ -23,5 +23,5 @@ export function readVaultHistory(config: IndexerConfig, vault: Address, range: H
 }
 
 export function useHistory(config: IndexerConfig, vault: Address | undefined, range: HistoryRange) {
-  return useIndexerView(config, vault, "history", new URLSearchParams({ range }), historyParser(range));
+  return useIndexerView(config, vault, "history", new URLSearchParams({ range }), historyParser(range), () => 60_000);
 }

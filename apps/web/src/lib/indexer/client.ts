@@ -18,6 +18,8 @@ export type IndexerSnapshot<T> = { status: "available"; data: T; etag?: string; 
 
 export const NOT_AVAILABLE = "This indexer view is not available yet.";
 export const NOT_CONFIGURED = "The indexer is not connected on this network.";
+/** Temporary 404 retry cadence: endpoints returning not-available or unknown-vault retry while the tab is visible. */
+export const INDEXER_UNAVAILABLE_RETRY_MS = 15_000;
 const REQUEST_TIMEOUT = 8_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const references = { [reportRecord.$id]: reportRecord };
@@ -114,6 +116,19 @@ export function useTabVisible() {
   return useSyncExternalStore(subscribeVisibility, () => document.visibilityState !== "hidden", () => true);
 }
 
+export function indexerRefetchInterval<T>(
+  visible: boolean,
+  indexerUrl: string | undefined,
+  snapshot: IndexerSnapshot<T> | undefined,
+  poll?: () => number,
+): number | false {
+  if (!visible || !indexerUrl) return false;
+  if (snapshot && (snapshot.status === "not-available" || snapshot.status === "unknown-vault")) {
+    return INDEXER_UNAVAILABLE_RETRY_MS;
+  }
+  return poll ? poll() : false;
+}
+
 export function useIndexerView<T>(config: IndexerConfig, vault: Address | undefined, endpoint: Endpoint, params: URLSearchParams,
   parse: IndexerParser<T>, poll?: () => number) {
   const cache = useQueryClient();
@@ -122,7 +137,9 @@ export function useIndexerView<T>(config: IndexerConfig, vault: Address | undefi
   const query = useQuery({ queryKey, enabled: Boolean(vault && visible),
     queryFn: ({ signal }) => readVaultIndexer(config, vault!, endpoint, params, parse, signal,
       cache.getQueryData<IndexerSnapshot<T>>(queryKey)),
-    retry: false, refetchInterval: () => visible && config.indexerUrl && poll ? poll() : false, refetchIntervalInBackground: false,
+    retry: false,
+    refetchInterval: (current) => indexerRefetchInterval(visible, config.indexerUrl, current.state.data, poll),
+    refetchIntervalInBackground: false,
   });
   return { ...query, data: query.isError || query.data?.status !== "available" ? undefined : query.data.data,
     indexedBlock: query.data?.status === "available" ? query.data.indexedBlock : undefined,

@@ -48,10 +48,11 @@ import {
   VaultMoneyHeader,
   VaultOverviewContent,
   type FillsViewProps,
+  type OriginStatusView,
   type ViewStatus,
 } from "@/components/vault/VaultDashboard";
 import { verifyActivityReports } from "@/components/vault/verifyActivityReports";
-import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
+import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
@@ -67,6 +68,7 @@ import {
   useCompleteHostedGrants,
   useCustomDepositToken,
   useWalletTokenBalances,
+  useWatchedVaults,
 } from "@/lib/hooks";
 import {
   readActivity,
@@ -147,27 +149,71 @@ export function VaultScreen() {
       <Link className="ws-back text-link" href="/farm">
         ← Back to your vaults
       </Link>
-      {!scope.vault && <h1>Your vault</h1>}
-      <VaultGate scope={scope}>
-        {(state) => (
-          <VaultBody
-            key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}:${initialDepositAmount ?? ""}:${initialDepositToken ?? ""}`}
-            scope={scope}
-            state={state}
-            initialTab={requestedTab}
-            requestedPermit={requestedPermit}
-            action={action}
-            initialDepositAmount={initialDepositAmount}
-            initialDepositToken={initialDepositToken}
-          />
-        )}
-      </VaultGate>
+      {!scope.vault ? (
+        <>
+          <h1>Your vault</h1>
+          <VaultDiscoveryEmpty scope={scope} />
+        </>
+      ) : (
+        <VaultBody
+          key={`${scope.config.id}:${scope.vault}:${requestedTab}:${requestedPermit}:${action}:${initialDepositAmount ?? ""}:${initialDepositToken ?? ""}`}
+          scope={scope}
+          vault={scope.vault}
+          state={scope.state.data}
+          initialTab={requestedTab}
+          requestedPermit={requestedPermit}
+          action={action}
+          initialDepositAmount={initialDepositAmount}
+          initialDepositToken={initialDepositToken}
+        />
+      )}
     </>
+  );
+}
+
+function VaultDiscoveryEmpty({ scope }: { scope: VaultScope }) {
+  if (scope.account && scope.discovery.isLoading) return <Skeleton label="Finding your vaults" />;
+  if (scope.account && scope.discovery.error) {
+    return (
+      <ReadError
+        title="Could not find your vaults"
+        retrying={scope.discovery.isFetching}
+        onRetry={() => void scope.discovery.refetch()}
+      >
+        {errorMessage(scope.discovery.error)}
+      </ReadError>
+    );
+  }
+  const partial = scope.discovery.data?.partial === true;
+  return (
+    <EmptyState
+      eyebrow="Your vault"
+      title={
+        partial
+          ? "No vaults found in the scanned blocks"
+          : scope.account
+            ? "Create your first vault"
+            : "Connect to see your vaults"
+      }
+      description={
+        partial
+          ? "Vault discovery covered recent blocks. Older vaults may be missing."
+          : scope.account
+            ? "Create a vault through the factory, or add a vault the factory created for you."
+            : "Connect the owner wallet. Your vaults come from the factory's VaultCreated events."
+      }
+      actions={
+        <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
+          {partial ? "Create a vault" : scope.account ? "Create your first vault" : "Connect wallet"}
+        </Link>
+      }
+    />
   );
 }
 
 function VaultBody({
   scope,
+  vault,
   state,
   initialTab,
   requestedPermit,
@@ -176,7 +222,8 @@ function VaultBody({
   initialDepositToken,
 }: {
   scope: VaultScope;
-  state: VaultState;
+  vault: Address;
+  state: VaultState | undefined;
   initialTab: Tab;
   requestedPermit: string | null;
   action?: PermitAction;
@@ -185,6 +232,7 @@ function VaultBody({
 }) {
   const router = useRouter();
   const publicClient = usePublicClient({ chainId: scope.config.id });
+  const watched = useWatchedVaults(scope.config.id, scope.account);
   const [tab, setTab] = useState<Tab>(initialTab);
   const [directLink, setDirectLink] = useState(true);
   const [historyRange, setHistoryRange] = useState<HistoryRange>("7d");
@@ -207,7 +255,7 @@ function VaultBody({
     return () => cancelAnimationFrame(frame);
   }, [initialDepositAmount, tab]);
 
-  const summaryQuery = useVaultSummary(scope.config, state.address);
+  const summaryQuery = useVaultSummary(scope.config, vault);
   const summaryData = summaryQuery.data;
   const completeHosted = useCompleteHostedGrants(scope.config, state);
   const liveHostedGrantIds = useMemo(() => {
@@ -219,21 +267,21 @@ function VaultBody({
   }, [scope.config.farmhandOperator, completeHosted.grants, completeHosted.nowSeconds]);
   const activeHostedPlanId =
     summaryData?.plan?.kind === "hosted" ? summaryData.plan.planId : undefined;
-  const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, state.address, {
+  const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, vault, {
     transactionHash: activeHostedPlanId,
     liveGrantIds: liveHostedGrantIds,
     enabled: liveHostedGrantIds.length > 0 || Boolean(activeHostedPlanId),
   });
   const verifiedSettingsHash = currentSettingsQuery.data?.settingsHash;
 
-  const heartbeatQuery = useHeartbeat(scope.config, state.address, { verifiedSettingsHash });
-  const historyQuery = useHistory(scope.config, state.address, historyRange);
+  const heartbeatQuery = useHeartbeat(scope.config, vault, { verifiedSettingsHash });
+  const historyQuery = useHistory(scope.config, vault, historyRange);
   const fillGrantIds = useMemo(
     () => planGrantIdsForFills(summaryData?.plan ?? null),
     [summaryData?.plan],
   );
-  const fillsQuery = useFills(scope.config, state.address, fillGrantIds);
-  const activityQuery = useGroupedActivity(scope.config, state.address, { limit: 30 });
+  const fillsQuery = useFills(scope.config, vault, fillGrantIds);
+  const activityQuery = useGroupedActivity(scope.config, vault, { limit: 30 });
 
   const lastSeenExecutionRef = useRef<string | null>(null);
   const latestExecutionTxHash = heartbeatQuery.data?.latestExecution?.txHash?.toLowerCase() ?? null;
@@ -250,6 +298,7 @@ function VaultBody({
     lastSeenExecutionRef.current = latestExecutionTxHash;
     if (!isNewTx && !aheadOfSummary) return;
     void summaryQuery.refetch();
+    void historyQuery.refetch();
     void activityQuery.refetch();
     void scope.state.refetch();
     if (fillGrantIds.length > 0) void fillsQuery.refetch();
@@ -258,6 +307,7 @@ function VaultBody({
     latestExecutionBlock,
     summaryAsOfBlock,
     summaryQuery,
+    historyQuery,
     activityQuery,
     scope.state,
     fillsQuery,
@@ -303,7 +353,7 @@ function VaultBody({
       "vault-activity-proofs",
       scope.config.id,
       scope.config.indexerUrl,
-      state.address.toLowerCase(),
+      vault.toLowerCase(),
       verifiedSettingsHash,
       summaryData?.plan?.planId,
       activityProofFingerprint,
@@ -320,7 +370,7 @@ function VaultBody({
       verifyActivityReports(
         publicClient!,
         scope.config,
-        state.address,
+        vault,
         mergedActivityItems,
         signal,
         BigInt(Math.floor(Date.now() / 1000)),
@@ -381,7 +431,9 @@ function VaultBody({
 
   const permit =
     directLink && requestedPermit !== null && /^\d{1,78}$/.test(requestedPermit)
-      ? parseGrantId(requestedPermit, state.nextGrantId).id
+      ? state
+        ? parseGrantId(requestedPermit, state.nextGrantId).id
+        : BigInt(requestedPermit)
       : undefined;
 
   const selectTab = useCallback((id: Tab) => {
@@ -407,7 +459,7 @@ function VaultBody({
     try {
       const snapshot = await readActivity(
         scope.config,
-        state.address,
+        vault,
         { limit: 30, cursor: nextActivityCursor },
         controller.signal,
       );
@@ -429,9 +481,9 @@ function VaultBody({
         setLoadingMoreActivity(false);
       }
     }
-  }, [nextActivityCursor, loadingMoreActivity, scope.config, state.address]);
+  }, [nextActivityCursor, loadingMoreActivity, scope.config, vault]);
 
-  const hireBaseHref = vaultHref("/permissions", state.address);
+  const hireBaseHref = vaultHref("/permissions", vault);
   const planFarmhandParam =
     summaryData?.plan?.kind === "hosted" &&
     summaryData.plan.settingsStatus === "verified" &&
@@ -439,25 +491,55 @@ function VaultBody({
       ? `&farmhand=${summaryData.plan.farmhand}`
       : "";
   const permissionsPlanHref = `${hireBaseHref}${planFarmhandParam}`;
-  const withdrawHref = vaultHref("/withdraw", state.address);
+  const withdrawHref = vaultHref("/withdraw", vault);
   const pairAgentHref = `${hireBaseHref}&operator=custom`;
-  const fullActivityHref = `${vaultHref("/vault", state.address)}&tab=activity`;
+  const fullActivityHref = `${vaultHref("/vault", vault)}&tab=activity`;
 
-  const grantPool = completeHosted.complete ? completeHosted.grants : state.grants;
-  const grantPoolNow = completeHosted.complete ? completeHosted.nowSeconds : state.nowSeconds;
+  const isUnverifiedOrigin = scope.origin.data?.status === "unverified";
+  const originView = useMemo<OriginStatusView>(() => {
+    if (scope.origin.isLoading) return { status: "checking" };
+    if (scope.origin.error) {
+      return {
+        status: "error",
+        message: errorMessage(scope.origin.error),
+        retrying: scope.origin.isFetching,
+        onRetry: () => void scope.origin.refetch(),
+      };
+    }
+    if (scope.origin.data?.status === "unverified") {
+      const remembered = watched.vaults.some((entry) => entry.toLowerCase() === vault.toLowerCase());
+      return {
+        status: "unverified",
+        partial: scope.origin.data.partial,
+        reason: scope.origin.data.reason,
+        vault,
+        remembered,
+        onForget: () => watched.remove(vault),
+      };
+    }
+    if (scope.origin.data?.status === "verified") return { status: "verified" };
+    return { status: "checking" };
+  }, [scope.origin, watched, vault]);
+
+  const grantPool = useMemo(
+    () => (completeHosted.complete ? completeHosted.grants : (state?.grants ?? [])),
+    [completeHosted.complete, completeHosted.grants, state?.grants],
+  );
+  const grantPoolNow = completeHosted.complete ? completeHosted.nowSeconds : (state?.nowSeconds ?? 0n);
 
   const handleStopOverlap = useCallback(() => {
-    if (!summaryData) return;
+    if (!summaryData || isUnverifiedOrigin) return;
     const grants = resolveOlderOverlapGrants(summaryData, grantPool, grantPoolNow);
-    if (grants.length > 0) {
+    if (scope.verified && grants.length > 0) {
       stopRevoke.open(grants);
       return;
     }
-    router.push(vaultHref("/revoke", state.address));
-  }, [summaryData, grantPool, grantPoolNow, stopRevoke, router, state.address]);
+    router.push(vaultHref("/revoke", vault));
+  }, [summaryData, isUnverifiedOrigin, scope.verified, grantPool, grantPoolNow, stopRevoke, router, vault]);
 
   const handleMoneyAction = useCallback(
     (moneyAction: MoneyActionKind) => {
+      if (isUnverifiedOrigin) return;
       switch (moneyAction) {
         case "deposit":
           openStock();
@@ -474,10 +556,10 @@ function VaultBody({
             grantPoolNow,
             "buy",
           );
-          if (buyGrants.length > 0) {
+          if (scope.verified && buyGrants.length > 0) {
             stopRevoke.open(buyGrants);
           } else {
-            router.push(vaultHref("/revoke", state.address));
+            router.push(vaultHref("/revoke", vault));
           }
           return;
         }
@@ -487,10 +569,10 @@ function VaultBody({
             grantPool,
             grantPoolNow,
           );
-          if (planGrants.length > 0) {
+          if (scope.verified && planGrants.length > 0) {
             stopRevoke.open(planGrants);
           } else {
-            router.push(vaultHref("/revoke", state.address));
+            router.push(vaultHref("/revoke", vault));
           }
           return;
         }
@@ -504,6 +586,8 @@ function VaultBody({
       }
     },
     [
+      isUnverifiedOrigin,
+      scope.verified,
       openStock,
       router,
       withdrawHref,
@@ -511,10 +595,12 @@ function VaultBody({
       grantPool,
       grantPoolNow,
       stopRevoke,
-      state.address,
+      vault,
       permissionsPlanHref,
     ],
   );
+
+  const nowSeconds = state?.nowSeconds ?? (summaryData ? BigInt(summaryData.asOf.time) : 0n);
 
   const summaryStatus = indexerViewStatus(summaryQuery);
   const heartbeatStatus = indexerViewStatus(heartbeatQuery);
@@ -538,19 +624,25 @@ function VaultBody({
   const staleCheck = useMemo(
     () =>
       summaryData
-        ? detectStaleSummary(summaryData, state.nowSeconds, summaryQuery.indexedBlock)
+        ? detectStaleSummary(summaryData, nowSeconds, summaryQuery.indexedBlock)
         : null,
-    [summaryData, state.nowSeconds, summaryQuery.indexedBlock],
+    [summaryData, nowSeconds, summaryQuery.indexedBlock],
   );
 
   const stateTokenMeta = useMemo<ActivityTokenMeta[]>(
     () =>
-      state.tokens.map((token) => ({
-        address: token.address,
-        symbol: token.symbol,
-        decimals: token.decimals,
-      })),
-    [state.tokens],
+      state
+        ? state.tokens.map((token) => ({
+            address: token.address,
+            symbol: token.symbol,
+            decimals: token.decimals,
+          }))
+        : scope.config.tokens.map((token) => ({
+            address: token.address,
+            symbol: token.symbol,
+            decimals: token.decimals,
+          })),
+    [state, scope.config.tokens],
   );
 
   const expectedSettingsHash = useMemo(
@@ -624,12 +716,13 @@ function VaultBody({
       <VaultMoneyHeader
         config={scope.config}
         vaultName={scope.name}
-        nowSeconds={state.nowSeconds}
+        nowSeconds={nowSeconds}
         summary={summaryView}
-        onDeposit={openStock}
-        withdrawHref={withdrawHref}
+        origin={originView}
+        onDeposit={isUnverifiedOrigin ? undefined : openStock}
+        withdrawHref={isUnverifiedOrigin ? undefined : withdrawHref}
         onRefreshAll={refreshAll}
-        fallbackHero={<Summary scope={scope} state={state} onStock={openStock} />}
+        fallbackHero={state ? <Summary scope={scope} state={state} onStock={openStock} /> : undefined}
       />
 
       {staleCheck?.hasStalePrice && summaryStatus !== "ready" && (
@@ -676,35 +769,58 @@ function VaultBody({
           <VaultOverviewContent
             config={scope.config}
             vaultName={scope.name}
-            nowSeconds={state.nowSeconds}
+            nowSeconds={nowSeconds}
             summary={summaryView}
             heartbeat={heartbeatView}
             history={historyView}
             fills={fillsView}
             activity={activityView}
+            originStatus={originView.status}
             tokens={stateTokenMeta}
             verifiedActivityReports={mergedVerifiedReports}
-            onMoneyAction={handleMoneyAction}
-            onStopOverlap={handleStopOverlap}
+            onMoneyAction={isUnverifiedOrigin ? undefined : handleMoneyAction}
+            onStopOverlap={isUnverifiedOrigin ? undefined : handleStopOverlap}
             hireHref={hireBaseHref}
             pairAgentHref={pairAgentHref}
-            onOpenBalances={openStock}
+            onOpenBalances={isUnverifiedOrigin ? undefined : openStock}
             onOpenFullActivity={() => selectTab("activity")}
             fullActivityHref={fullActivityHref}
           />
         )}
-        {tab === "balances" && (
-          <Balances
-            scope={scope}
-            state={state}
-            stockRef={stockSection}
-            initialDepositAmount={initialDepositAmount}
-            initialDepositToken={initialDepositToken}
-          />
-        )}
-        {tab === "permissions" && (
-          <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />
-        )}
+        {tab === "balances" &&
+          (state ? (
+            <Balances
+              scope={scope}
+              state={state}
+              stockRef={stockSection}
+              initialDepositAmount={initialDepositAmount}
+              initialDepositToken={initialDepositToken}
+            />
+          ) : scope.state.error ? (
+            <ReadError
+              title="Could not read the vault"
+              retrying={scope.state.isFetching}
+              onRetry={() => void scope.state.refetch()}
+            >
+              {errorMessage(scope.state.error)}
+            </ReadError>
+          ) : (
+            <Skeleton label="Loading on-chain vault balances" />
+          ))}
+        {tab === "permissions" &&
+          (state ? (
+            <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />
+          ) : scope.state.error ? (
+            <ReadError
+              title="Could not read the vault"
+              retrying={scope.state.isFetching}
+              onRetry={() => void scope.state.refetch()}
+            >
+              {errorMessage(scope.state.error)}
+            </ReadError>
+          ) : (
+            <Skeleton label="Loading on-chain permissions" />
+          ))}
         {tab === "activity" && (
           <VaultActivityFeed
             items={mergedActivityItems}
@@ -718,6 +834,8 @@ function VaultBody({
             verifiedReports={mergedVerifiedReports}
             expectedSettingsHash={expectedSettingsHash}
             signerLabel={activeFarmhandLabel ?? "your Farmhand"}
+            activePlanGrantIds={activePlanGrantIdSet}
+            currentPlanKind={summaryData?.plan?.kind ?? null}
             permit={permit}
             clearPermitHref={fullActivityHref}
             nextCursor={nextActivityCursor}

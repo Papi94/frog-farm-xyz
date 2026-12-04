@@ -793,6 +793,16 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       const expectedBuyBudget = formatTokenAmount(buyGrant.params.totalBudget, multiStable.decimals, multiStable.symbol);
       const expectedSellCap = formatTokenAmount(sellGrant.params.maxAmountPerTrade, coin.decimals, coin.symbol);
       const expectedSellBudget = formatTokenAmount(sellGrant.params.totalBudget, coin.decimals, coin.symbol);
+      const expectedDisplaySellCap = formatDisplayTokenAmount(
+        sellGrant.params.maxAmountPerTrade,
+        coin.decimals,
+        coin.symbol,
+      );
+      const expectedDisplaySellBudget = formatDisplayTokenAmount(
+        sellGrant.params.totalBudget,
+        coin.decimals,
+        coin.symbol,
+      );
 
       const view = extractSignedPlanView(plan, multiRegistry);
       expect(view).not.toBeNull();
@@ -822,7 +832,10 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       );
       expect(agreement).toContain(`Up to ${expectedBuyCap} per buy`);
       expect(agreement).toContain(`${expectedBuyBudget} total buy budget`);
-      expect(agreement).toContain(`Sell up to ${expectedSellCap} per trade, ${expectedSellBudget} total`);
+      expect(agreement).toContain(`Sell up to ${expectedDisplaySellCap} per trade, ${expectedDisplaySellBudget} total`);
+      // Exact full-precision caps remain inside Read the fine print.
+      expect(text).toContain(expectedSellCap);
+      expect(text).toContain(expectedSellBudget);
     }
   });
 

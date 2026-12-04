@@ -1,6 +1,7 @@
 import type { Address } from "viem";
 import { afterEach, expect, it, vi } from "vitest";
 import sampleHeartbeat from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/no-plan.json";
+import { INDEXER_UNAVAILABLE_RETRY_MS, indexerRefetchInterval, NOT_AVAILABLE } from "./client";
 import { readHeartbeat } from "./heartbeat";
 
 const config = { id: 296, indexerUrl: "https://indexer.example" };
@@ -52,4 +53,27 @@ it("exposes the real availability states and rejects a wrong-chain endpoint befo
   await expect(readHeartbeat(config, vault, signal)).resolves.toMatchObject({ status: "unknown-vault" });
   await expect(readHeartbeat(config, vault, signal)).rejects.toThrow("serves chain 84532");
   expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+it("retries temporary 404 not-available and unknown-vault snapshots while visible instead of getting stuck (L2)", () => {
+  const notAvailable = { status: "not-available" as const, message: NOT_AVAILABLE };
+  const unknownVault = { status: "unknown-vault" as const, message: "The indexer has not found this vault yet." };
+  const notConfigured = { status: "not-configured" as const, message: "not configured" };
+  const available = {
+    status: "available" as const,
+    data: sampleHeartbeat,
+    requestKey: "296:https://indexer.example/v1/vaults/0x/history",
+    indexedBlock: 43922302,
+  };
+
+  // Retries temporary 404 states even if the caller did not supply a steady-state poll interval.
+  expect(indexerRefetchInterval(true, config.indexerUrl, notAvailable)).toBe(INDEXER_UNAVAILABLE_RETRY_MS);
+  expect(indexerRefetchInterval(true, config.indexerUrl, unknownVault)).toBe(INDEXER_UNAVAILABLE_RETRY_MS);
+  expect(indexerRefetchInterval(true, config.indexerUrl, notAvailable, () => 60_000)).toBe(INDEXER_UNAVAILABLE_RETRY_MS);
+
+  // Switches to the steady-state poll cadence once available, and stops when hidden or unconfigured.
+  expect(indexerRefetchInterval(true, config.indexerUrl, available, () => 60_000)).toBe(60_000);
+  expect(indexerRefetchInterval(true, config.indexerUrl, available)).toBe(false);
+  expect(indexerRefetchInterval(false, config.indexerUrl, notAvailable, () => 60_000)).toBe(false);
+  expect(indexerRefetchInterval(true, undefined, notConfigured, () => 60_000)).toBe(false);
 });

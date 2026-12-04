@@ -564,5 +564,212 @@ describe("Live hook wiring and security invariants", () => {
     ]) {
       expect(stripComments(src)).not.toMatch(/verified\s*:\s*true/);
     }
+
+    // L1: VaultScreen renders VaultBody in parallel with origin verification instead of blocking behind VaultGate
+    expect(vaultScreenSrc).not.toContain("<VaultGate");
+    expect(vaultScreenSrc).toContain("origin={originView}");
+  });
+});
+
+describe("Live preview fixes L1, L2, L4, L5", () => {
+  it("L1: renders checking, verified, failed, and unverified origin states without blocking the money header or claiming unverified data is verified", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const baseProps = {
+      config: hederaTestnetConfig,
+      vaultName: "Treasury Vault",
+      nowSeconds: BigInt(summary.asOf.time),
+      summary: { status: "ready" as const, data: summary, indexedBlock: summary.asOf.block },
+      heartbeat: { status: "ready" as const, verifiedReports: [], verifiedLiveness: null },
+      history: { status: "not-available" as const, range: "7d" as const, onRetry: () => undefined },
+      fills: { status: "idle" as const },
+      activity: { status: "ready" as const, items: [] },
+      onDeposit: () => undefined,
+      withdrawHref: `/withdraw?vault=${summary.vault}`,
+      onMoneyAction: () => undefined,
+      hireHref: `/permissions?vault=${summary.vault}`,
+    };
+
+    const checkingText = stripTags(
+      renderToStaticMarkup(createElement(VaultDashboard, { ...baseProps, origin: { status: "checking" } })),
+    );
+    expect(checkingText).toContain("Worth today");
+    expect(checkingText).toContain("Checking origin…");
+    expect(checkingText).not.toContain("Origin verified");
+
+    const verifiedText = stripTags(
+      renderToStaticMarkup(createElement(VaultDashboard, { ...baseProps, origin: { status: "verified" } })),
+    );
+    expect(verifiedText).toContain("Origin verified");
+    expect(verifiedText).toContain("What can I do with my money right now?");
+
+    const failedText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          ...baseProps,
+          origin: { status: "error", message: "RPC timeout", onRetry: () => undefined },
+        }),
+      ),
+    );
+    expect(failedText).toContain("Origin check failed");
+    expect(failedText).toContain("Owner actions stay off until origin verification succeeds.");
+    expect(failedText).not.toContain("Origin verified");
+
+    const unverifiedText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          ...baseProps,
+          origin: {
+            status: "unverified",
+            reason: "No VaultCreated event found.",
+            vault: summary.vault,
+          },
+        }),
+      ),
+    );
+    expect(unverifiedText).toContain("Unverified vault");
+    expect(unverifiedText).toContain("Not a Frog Farm vault from the configured factory.");
+    expect(unverifiedText).not.toContain("Origin verified");
+    expect(unverifiedText).not.toContain("What can I do with my money right now?");
+  });
+
+  it("L2: offers a Check again retry button on temporary /history 404 and hides it when indexer is not configured", () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const retryableText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "Treasury Vault",
+          nowSeconds: BigInt(summary.asOf.time),
+          summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+          heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+          history: { status: "not-available", range: "7d", onRetry: () => undefined },
+          fills: { status: "idle" },
+          activity: { status: "ready", items: [] },
+          hireHref: `/permissions?vault=${summary.vault}`,
+        }),
+      ),
+    );
+    expect(retryableText).toContain("Value chart is not available yet.");
+    expect(retryableText).toContain("Check again");
+
+    const unconfiguredText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: hederaTestnetConfig,
+          vaultName: "Treasury Vault",
+          nowSeconds: BigInt(summary.asOf.time),
+          summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+          heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+          history: { status: "not-configured", range: "7d", onRetry: () => undefined },
+          fills: { status: "idle" },
+          activity: { status: "ready", items: [] },
+          hireHref: `/permissions?vault=${summary.vault}`,
+        }),
+      ),
+    );
+    expect(unconfiguredText).toContain("Value chart is not available yet.");
+    expect(unconfiguredText).not.toContain("Check again");
+  });
+
+  it("L4: renders BYO status pill 'Your own agent · Waiting for first check' ONCE across the dashboard while keeping Not run by Frog Farm", () => {
+    const byoSummary = loadSummary("byo-starting");
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "BYO Vault",
+        nowSeconds: BigInt(byoSummary.asOf.time),
+        summary: { status: "ready", data: byoSummary, indexedBlock: byoSummary.asOf.block },
+        heartbeat: { status: "ready", verifiedReports: [], verifiedLiveness: null },
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [] },
+        hireHref: `/permissions?vault=${byoSummary.vault}`,
+      }),
+    );
+    const text = stripTags(html);
+    expect(countOccurrences(text, "Your own agent · Waiting for first check")).toBe(1);
+    expect(text).toContain("Not run by Frog Farm");
+  });
+
+  it("L5: words prior-plan house checks before a BYO switch plainly without showing '2 checks · paused' or 'Not verified yet'", () => {
+    const everyKind = loadActivity("every-kind");
+    const summary = loadSummary("byo-starting");
+    const baseChecks = everyKind.items.find((item) => item.kind === "checks")!;
+    const baseTrade = everyKind.items.find((item) => item.kind === "trade" && item.reports.length > 0)!;
+    const baseHire = everyKind.items.find((item) => item.kind === "hire")!;
+    expect(baseChecks.kind).toBe("checks");
+    expect(baseTrade.kind).toBe("trade");
+    expect(baseHire.kind).toBe("hire");
+
+    const priorGrantId = "6";
+    const byoGrantId = summary.plan!.grants[0].grantId;
+
+    const items: ActivityPage["items"] = [
+      {
+        ...(baseTrade as Extract<ActivityPage["items"][number], { kind: "trade" }>),
+        id: "byo-trade-1",
+        grantId: byoGrantId,
+        reports: [],
+        block: 43930643,
+        time: "1796408940",
+      },
+      {
+        ...(baseHire as Extract<ActivityPage["items"][number], { kind: "hire" }>),
+        id: "byo-hire-1",
+        planKind: "byo",
+        farmhand: null,
+        settingsStatus: null,
+        settingsInvalidCode: null,
+        settingsHash: null,
+        grants: [byoGrantId],
+        replacedPlanId: "0x150d00000000000000000000000000000000000000000000000000000000cecc",
+        block: 43930441,
+        time: "1796408520",
+      },
+      {
+        ...(baseChecks as Extract<ActivityPage["items"][number], { kind: "checks" }>),
+        id: "house-checks-prior",
+        grantId: priorGrantId,
+        count: "2",
+        state: "paused",
+      },
+      {
+        ...(baseTrade as Extract<ActivityPage["items"][number], { kind: "trade" }>),
+        id: "house-trade-prior",
+        grantId: priorGrantId,
+        block: 43930070,
+        time: "1796407740",
+      },
+      {
+        ...(baseHire as Extract<ActivityPage["items"][number], { kind: "hire" }>),
+        id: "house-hire-prior",
+        planKind: "hosted",
+        farmhand: "trench-digger",
+        settingsStatus: "verified",
+        grants: [priorGrantId, "7"],
+        replacedPlanId: null,
+        block: 43930048,
+        time: "1796407700",
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(VaultActivityFeed, {
+        items,
+        status: "ready",
+        config: hederaTestnetConfig,
+        activePlanGrantIds: new Set([byoGrantId]),
+        currentPlanKind: "byo",
+        signerLabel: "Your own agent",
+      }),
+    );
+    const text = stripTags(html);
+
+    expect(text).toContain("Checked 2 times, then you switched to your own agent.");
+    expect(text).toContain("Previous plan");
+    expect(text).not.toContain("2 checks · paused");
+    expect(text).not.toContain("Not verified yet");
+    expect(text).not.toContain("Signed by");
+    expect(text).not.toContain("Matches your signed settings");
   });
 });

@@ -21,15 +21,15 @@ const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
 
 /**
- * Shell clearance contract (P1): keeps the top bar in normal flow so pills never overlap scrolled text,
- * reserves bottom space inside main, and docks the navigation bar sticky below main so bottom cards,
- * warnings, and error messages stay reachable without being covered.
+ * Shell clearance contract (P1 + L3): keeps the top bar and primary navigation in normal flow
+ * directly above main so navigation never floats over tabs, cards, warnings, or error messages
+ * at any viewport height or scroll position.
  */
 export const SHELL_CLEARANCE = {
-  scrollPaddingBottom: "112px",
+  scrollPaddingBottom: "48px",
   hud: { position: "relative" as const },
-  main: { paddingBottom: "40px" },
-  dock: { position: "sticky" as const, bottom: 0, marginTop: "auto" },
+  dock: { position: "relative" as const },
+  main: { paddingBottom: "48px" },
 };
 
 /** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
@@ -217,60 +217,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
-      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1} style={SHELL_CLEARANCE.main}>
-        {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
-          <div className="game-alerts">
-            {configWarnings.length > 0 && (
-              <Notice kind="warning">
-                <strong>Configuration.</strong> {configWarnings.join(" ")}
-              </Notice>
-            )}
-            {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
-              <Notice kind="info">
-                <div className="game-alert-row">
-                  <span>Your wallet is on another network. Switch it to {config.name} before signing.</span>
-                  <button
-                    type="button"
-                    className="game-btn game-btn-wood game-btn-sm"
-                    onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
-                  >
-                    Switch wallet to {config.name}
-                  </button>
-                </div>
-              </Notice>
-            )}
-          </div>
-        )}
-
-        <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
-          {showScreen ? (
-            <Suspense fallback={<p className="muted">Loading Frog Farm…</p>}>{children}</Suspense>
-          ) : (
-            <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
-              <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
-              <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
-              <p className="muted">
-                Frog Farm is not live on {config.name} yet. Switch to a live testnet to create a vault and try real on-chain permissions.
-              </p>
-              <div className="game-inline-switches">
-                {liveChains.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className="game-btn game-btn-gold"
-                    onClick={() => switchToChain(c.id)}
-                  >
-                    Use {c.name}
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
-      </main>
-
-      {/* Bottom carved-timber Farm Dock pinned sticky below main so it clears bottom content */}
+      {/* Primary carved-timber navigation in normal flow directly below the top HUD so it never overlaps page content */}
       <nav className="game-dock-wrap" aria-label="Primary navigation" style={SHELL_CLEARANCE.dock}>
         <div className="game-dock">
           {dockItems.map((item) => (
@@ -381,6 +328,59 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </nav>
+
+      {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
+      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1} style={SHELL_CLEARANCE.main}>
+        {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
+          <div className="game-alerts">
+            {configWarnings.length > 0 && (
+              <Notice kind="warning">
+                <strong>Configuration.</strong> {configWarnings.join(" ")}
+              </Notice>
+            )}
+            {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
+              <Notice kind="info">
+                <div className="game-alert-row">
+                  <span>Your wallet is on another network. Switch it to {config.name} before signing.</span>
+                  <button
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
+                  >
+                    Switch wallet to {config.name}
+                  </button>
+                </div>
+              </Notice>
+            )}
+          </div>
+        )}
+
+        <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
+          {showScreen ? (
+            <Suspense fallback={<p className="muted">Loading Frog Farm…</p>}>{children}</Suspense>
+          ) : (
+            <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
+              <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
+              <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
+              <p className="muted">
+                Frog Farm is not live on {config.name} yet. Switch to a live testnet to create a vault and try real on-chain permissions.
+              </p>
+              <div className="game-inline-switches">
+                {liveChains.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="game-btn game-btn-gold"
+                    onClick={() => switchToChain(c.id)}
+                  >
+                    Use {c.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </main>
 
       {search && <ScreenSearch onClose={closeSearch} />}
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}

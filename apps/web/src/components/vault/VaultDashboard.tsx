@@ -11,7 +11,7 @@ import { PlanResults } from "@/components/money/PlanResults";
 import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money/types";
 import { ValueChart } from "@/components/money/ValueChart";
 import { PlanStory } from "@/components/plan/PlanStory";
-import { EmptyState, explorerUrl, Notice } from "@/components/ui";
+import { EmptyState, explorerUrl, Notice, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
 import { formatTokenAmount, shortAddress } from "@/lib/format";
@@ -95,11 +95,25 @@ export interface ActivityViewProps {
   onRetry?: () => void;
 }
 
+export type OriginStatusView =
+  | { status: "checking" }
+  | { status: "verified" }
+  | { status: "error"; message: string; retrying?: boolean; onRetry?: () => void }
+  | {
+      status: "unverified";
+      partial?: boolean;
+      reason: string;
+      vault: string;
+      remembered?: boolean;
+      onForget?: () => void;
+    };
+
 export interface VaultMoneyHeaderProps {
   config: ChainConfig;
   vaultName: string;
   nowSeconds: bigint;
   summary: SummaryViewProps;
+  origin?: OriginStatusView;
   onDeposit?: () => void;
   depositHref?: string;
   withdrawHref?: string;
@@ -117,6 +131,7 @@ export interface VaultOverviewContentProps {
   history: HistoryViewProps;
   fills: FillsViewProps;
   activity: ActivityViewProps;
+  originStatus?: OriginStatusView["status"];
   tokens?: readonly ActivityTokenMeta[];
   verifiedActivityReports?: ReadonlyMap<string, HeartbeatReport>;
   onMoneyAction?: (action: MoneyActionKind) => void;
@@ -132,6 +147,7 @@ export interface VaultOverviewContentProps {
 }
 
 export interface VaultDashboardProps extends VaultOverviewContentProps {
+  origin?: OriginStatusView;
   onDeposit?: () => void;
   depositHref?: string;
   withdrawHref?: string;
@@ -140,6 +156,75 @@ export interface VaultDashboardProps extends VaultOverviewContentProps {
 }
 
 const CHART_RANGES: readonly HistoryRange[] = ["24h", "7d", "30d", "all"];
+
+function renderOriginBadge(origin?: OriginStatusView): ReactNode {
+  if (!origin) return null;
+  switch (origin.status) {
+    case "checking":
+      return <Status label="Checking origin…" kind="info" />;
+    case "verified":
+      return <Status label="Origin verified" kind="success" />;
+    case "error":
+      return <Status label="Origin check failed" kind="warning" />;
+    case "unverified":
+      return <Status label="Unverified vault" kind="danger" />;
+  }
+}
+
+function renderOriginAlert(origin?: OriginStatusView): ReactNode {
+  if (!origin) return null;
+  if (origin.status === "error") {
+    return (
+      <Notice kind="warning">
+        <div className="vault-dash-notice-row">
+          <p>
+            <strong>Could not check the vault&apos;s factory origin.</strong> {origin.message}{" "}
+            Owner actions stay off until origin verification succeeds.
+          </p>
+          {origin.onRetry && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              disabled={origin.retrying}
+              onClick={origin.onRetry}
+            >
+              {origin.retrying ? "Retrying…" : "Retry"}
+            </button>
+          )}
+        </div>
+      </Notice>
+    );
+  }
+  if (origin.status === "unverified") {
+    return (
+      <Notice kind={origin.partial ? "warning" : "danger"}>
+        <div className="stack">
+          <p>
+            <strong>
+              {origin.partial
+                ? "Could not verify the vault's factory origin."
+                : "Not a Frog Farm vault from the configured factory."}
+            </strong>{" "}
+            <span className="mono break">{origin.vault}</span>
+          </p>
+          <p>{origin.reason}</p>
+          <p>Owner actions stay off until a VaultCreated event from the configured factory is found.</p>
+          <div className="actions">
+            {origin.remembered && origin.onForget && (
+              <button type="button" className="btn btn-danger btn-small" onClick={origin.onForget}>
+                Forget this address
+              </button>
+            )}
+            <Link className="btn btn-secondary btn-small" href="/">
+              Back to your vaults
+            </Link>
+          </div>
+        </div>
+      </Notice>
+    );
+  }
+  return null;
+}
 
 /**
  * Money-first top summary for a vault: renders MoneyTiles when /summary is available,
@@ -150,6 +235,7 @@ export function VaultMoneyHeader({
   vaultName,
   nowSeconds,
   summary,
+  origin,
   onDeposit,
   depositHref,
   withdrawHref,
@@ -167,19 +253,29 @@ export function VaultMoneyHeader({
         : null,
     [summary.data, nowSeconds, summary.indexedBlock],
   );
+  const originBadge = renderOriginBadge(origin);
+  const originAlert = renderOriginAlert(origin);
+  const actionsDisabledByOrigin = origin?.status === "unverified";
 
   if (summary.status === "ready" && summaryV1 && summary.data) {
     return (
-      <div className="stack vault-dash-header" data-summary-status="ready">
+      <div
+        className="stack vault-dash-header"
+        data-summary-status="ready"
+        data-origin-status={origin?.status ?? "unspecified"}
+      >
         <MoneyTiles
           summary={summaryV1}
           vaultName={vaultName}
           nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summary.data.asOf.time}
-          onDeposit={onDeposit}
-          depositHref={depositHref}
-          withdrawHref={withdrawHref}
+          onDeposit={actionsDisabledByOrigin ? undefined : onDeposit}
+          depositHref={actionsDisabledByOrigin ? undefined : depositHref}
+          withdrawHref={actionsDisabledByOrigin ? undefined : withdrawHref}
           explorerBaseUrl={config.chain.blockExplorers?.default.url}
+          originBadge={originBadge}
         />
+
+        {originAlert}
 
         {stale?.isIndexerStale && stale.detail && (
           <Notice kind="warning">
@@ -226,8 +322,28 @@ export function VaultMoneyHeader({
   }
 
   return (
-    <div className="stack vault-dash-header" data-summary-status={summary.status}>
-      {fallbackHero}
+    <div
+      className="stack vault-dash-header"
+      data-summary-status={summary.status}
+      data-origin-status={origin?.status ?? "unspecified"}
+    >
+      {fallbackHero ? (
+        <>
+          {fallbackHero}
+          {originBadge && (
+            <div className="vault-dash-origin-bar" aria-label="Factory origin verification status">
+              {originBadge}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="vault-dash-origin-bar" aria-label="Vault header">
+          <h1>{vaultName}</h1>
+          {originBadge}
+        </div>
+      )}
+
+      {originAlert}
 
       {summary.status === "loading" && (
         <Skeleton label="Loading vault summary and money totals" />
@@ -247,12 +363,24 @@ export function VaultMoneyHeader({
         summary.status === "not-configured" ||
         summary.status === "unknown-vault") && (
         <Notice kind="info">
-          <p>
-            <strong>Vault summary is not available yet.</strong>{" "}
-            {summary.unavailableMessage ??
-              "This indexer view is not available yet."}{" "}
-            Live on-chain token balances, permissions, and owner controls remain ready below.
-          </p>
+          <div className="vault-dash-notice-row">
+            <p>
+              <strong>Vault summary is not available yet.</strong>{" "}
+              {summary.unavailableMessage ??
+                "This indexer view is not available yet."}{" "}
+              Live on-chain token balances, permissions, and owner controls remain ready below.
+            </p>
+            {summary.status !== "not-configured" && summary.onRetry && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                disabled={summary.retrying}
+                onClick={summary.onRetry}
+              >
+                {summary.retrying ? "Checking…" : "Check again"}
+              </button>
+            )}
+          </div>
         </Notice>
       )}
     </div>
@@ -271,6 +399,7 @@ export function VaultOverviewContent({
   history,
   fills,
   activity,
+  originStatus,
   tokens,
   verifiedActivityReports,
   onMoneyAction,
@@ -307,6 +436,7 @@ export function VaultOverviewContent({
     () => (plan ? plan.grants.map((grant) => grant.grantId) : []),
     [plan],
   );
+  const activePlanGrantIdSet = useMemo(() => new Set(activePlanGrantIds), [activePlanGrantIds]);
 
   const verifiedSelection = useMemo(
     () =>
@@ -518,9 +648,9 @@ export function VaultOverviewContent({
         <EndStateCard
           summary={summaryV1}
           state={endStateKind}
-          allowedActions={allowedActions}
-          onAction={onMoneyAction ? handleAction : undefined}
-          actionHrefs={actionHrefs}
+          allowedActions={originStatus === "unverified" ? [] : allowedActions}
+          onAction={originStatus !== "unverified" && onMoneyAction ? handleAction : undefined}
+          actionHrefs={originStatus === "unverified" ? undefined : actionHrefs}
         />
       )}
 
@@ -568,11 +698,23 @@ export function VaultOverviewContent({
             heartbeat.status === "not-configured" ||
             heartbeat.status === "unknown-vault") && (
             <Notice kind="info">
-              <p>
-                <strong>Live signed checks are not available yet.</strong>{" "}
-                {heartbeat.unavailableMessage ??
-                  "Signed check proofs will appear here once the heartbeat endpoint is live."}
-              </p>
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>Live signed checks are not available yet.</strong>{" "}
+                  {heartbeat.unavailableMessage ??
+                    "Signed check proofs will appear here once the heartbeat endpoint is live."}
+                </p>
+                {heartbeat.status !== "not-configured" && heartbeat.onRetry && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    disabled={heartbeat.retrying}
+                    onClick={heartbeat.onRetry}
+                  >
+                    {heartbeat.retrying ? "Checking…" : "Check again"}
+                  </button>
+                )}
+              </div>
             </Notice>
           )}
         </div>
@@ -633,11 +775,23 @@ export function VaultOverviewContent({
           </header>
           <div className="vault-dash-section-body">
             <Notice kind="info">
-              <p>
-                <strong>Value chart is not available yet.</strong>{" "}
-                {history.unavailableMessage ??
-                  "Historical vault values will appear here once the history endpoint is live."}
-              </p>
+              <div className="vault-dash-notice-row">
+                <p>
+                  <strong>Value chart is not available yet.</strong>{" "}
+                  {history.unavailableMessage ??
+                    "Historical vault values will appear here once the history endpoint is live."}
+                </p>
+                {history.status !== "not-configured" && history.onRetry && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    disabled={history.retrying}
+                    onClick={history.onRetry}
+                  >
+                    {history.retrying ? "Checking…" : "Check again"}
+                  </button>
+                )}
+              </div>
             </Notice>
           </div>
         </section>
@@ -654,6 +808,7 @@ export function VaultOverviewContent({
             showTakeProfit={false}
             showPlanPath={false}
             showPartialPricingNotice={false}
+            showStatusBadge={false}
           />
           {fills.status === "error" && (
             <Notice kind="warning">
@@ -678,14 +833,16 @@ export function VaultOverviewContent({
         </div>
       )}
 
-      <MoneyActions
-        summary={summaryV1}
-        allowedActions={allowedActions}
-        onAction={onMoneyAction ? handleAction : undefined}
-        actionHrefs={actionHrefs}
-        chainName={config.name}
-        cancelled={walletCancelled}
-      />
+      {originStatus !== "unverified" && (
+        <MoneyActions
+          summary={summaryV1}
+          allowedActions={allowedActions}
+          onAction={onMoneyAction ? handleAction : undefined}
+          actionHrefs={actionHrefs}
+          chainName={config.name}
+          cancelled={walletCancelled}
+        />
+      )}
 
       <VaultActivityFeed
         items={activity.items}
@@ -699,6 +856,8 @@ export function VaultOverviewContent({
         verifiedReports={mergedVerifiedReports}
         expectedSettingsHash={expectedSettingsHash}
         signerLabel={signerLabel}
+        activePlanGrantIds={activePlanGrantIdSet}
+        currentPlanKind={plan?.kind ?? null}
         compact
         maxItems={5}
         onOpenFullActivity={onOpenFullActivity}
@@ -712,6 +871,7 @@ export function VaultOverviewContent({
  * Full money-first vault dashboard combining VaultMoneyHeader and VaultOverviewContent.
  */
 export function VaultDashboard({
+  origin,
   onDeposit,
   depositHref,
   withdrawHref,
@@ -726,13 +886,14 @@ export function VaultDashboard({
         vaultName={overview.vaultName}
         nowSeconds={overview.nowSeconds}
         summary={overview.summary}
+        origin={origin}
         onDeposit={onDeposit}
         depositHref={depositHref}
         withdrawHref={withdrawHref}
         onRefreshAll={onRefreshAll}
         fallbackHero={fallbackHero}
       />
-      <VaultOverviewContent {...overview} />
+      <VaultOverviewContent {...overview} originStatus={overview.originStatus ?? origin?.status} />
     </div>
   );
 }

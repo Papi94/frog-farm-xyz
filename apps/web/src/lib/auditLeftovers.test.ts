@@ -19,21 +19,21 @@ function readSource(relPath: string): string {
 }
 
 describe("U4 audit leftovers", () => {
-  it("keeps the HUD in normal flow and pins the dock sticky below main for bottom clearance (P1)", () => {
+  it("keeps the HUD and primary navigation dock in normal flow above main so nothing overlaps tabs or bottom content (P1 + L3)", () => {
     expect(SHELL_CLEARANCE.hud.position).toBe("relative");
     expect(SHELL_CLEARANCE.dock).toEqual({
-      position: "sticky",
-      bottom: 0,
-      marginTop: "auto",
+      position: "relative",
     });
-    expect(SHELL_CLEARANCE.main.paddingBottom).toBe("40px");
-    expect(SHELL_CLEARANCE.scrollPaddingBottom).toBe("112px");
+    expect(SHELL_CLEARANCE.main.paddingBottom).toBe("48px");
+    expect(SHELL_CLEARANCE.scrollPaddingBottom).toBe("48px");
 
     const shellSrc = readSource("components/AppShell.tsx");
     expect(shellSrc).toContain("style={SHELL_CLEARANCE.hud}");
     expect(shellSrc).toContain("style={SHELL_CLEARANCE.main}");
     expect(shellSrc).toContain("style={SHELL_CLEARANCE.dock}");
     expect(shellSrc).toContain("document.documentElement.style.scrollPaddingBottom = SHELL_CLEARANCE.scrollPaddingBottom");
+    // Primary nav must render before <main> in normal flow so it never floats over tabs or content.
+    expect(shellSrc.indexOf('aria-label="Primary navigation"')).toBeLessThan(shellSrc.indexOf('<main id="main"'));
   });
 
   it("shows only EIP-6963 named wallets without duplicate Injected/MetaMask and uses one step list (C7)", () => {

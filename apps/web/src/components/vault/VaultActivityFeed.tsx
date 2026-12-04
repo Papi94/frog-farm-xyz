@@ -57,6 +57,10 @@ export interface VaultActivityFeedProps {
   verifiedReports?: ReadonlyMap<string, HeartbeatReport>;
   expectedSettingsHash?: string | null;
   signerLabel?: string;
+  /** Grant ids belonging to the vault's currently active plan, used to distinguish archived prior-plan checks. */
+  activePlanGrantIds?: ReadonlySet<string>;
+  /** Kind of the vault's currently active plan, used to explain transitions after switching plans. */
+  currentPlanKind?: "hosted" | "byo" | null;
   permit?: bigint;
   clearPermitHref?: string;
   nextCursor?: string | null;
@@ -120,6 +124,72 @@ function TxLink({
   );
 }
 
+interface PriorPlanContext {
+  isPriorPlan: boolean;
+  switchedToKind: "hosted" | "byo" | null;
+  switchedToLabel: string | null;
+}
+
+/**
+ * Determines whether a checks or trade entry belongs to a superseded prior plan (for example,
+ * house Farmhand checks recorded before the owner switched to their own agent) using the
+ * chronological activity list and optional active-plan metadata. Never fabricates proof verification.
+ */
+function buildPriorPlanLookup(
+  items: readonly GroupedActivityItem[],
+  activePlanGrantIds?: ReadonlySet<string>,
+  currentPlanKind?: "hosted" | "byo" | null,
+): Map<string, PriorPlanContext> {
+  const map = new Map<string, PriorPlanContext>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== "checks" && item.kind !== "trade") continue;
+    if (activePlanGrantIds && activePlanGrantIds.size > 0 && activePlanGrantIds.has(item.grantId)) {
+      map.set(item.id, { isPriorPlan: false, switchedToKind: null, switchedToLabel: null });
+      continue;
+    }
+
+    // Items are ordered newest-first, so the closest newer hire sits at the largest index < i.
+    let nextHire: Extract<GroupedActivityItem, { kind: "hire" }> | null = null;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const candidate = items[j];
+      if (candidate.kind === "hire" && !candidate.grants.includes(item.grantId)) {
+        nextHire = candidate;
+        break;
+      }
+    }
+
+    if (nextHire) {
+      map.set(item.id, {
+        isPriorPlan: true,
+        switchedToKind: nextHire.planKind,
+        switchedToLabel:
+          nextHire.planKind === "byo"
+            ? "your own agent"
+            : catalogDisplayName(nextHire.farmhand, nextHire.planKind, nextHire.settingsStatus),
+      });
+    } else if (activePlanGrantIds && activePlanGrantIds.size > 0 && !activePlanGrantIds.has(item.grantId)) {
+      map.set(item.id, {
+        isPriorPlan: true,
+        switchedToKind: currentPlanKind ?? null,
+        switchedToLabel: currentPlanKind === "byo" ? "your own agent" : null,
+      });
+    }
+  }
+  return map;
+}
+
+function formatPriorChecksHeadline(count: string, prior: PriorPlanContext): string {
+  const times = count === "1" ? "1 time" : `${count} times`;
+  if (prior.switchedToKind === "byo") {
+    return `Checked ${times}, then you switched to your own agent.`;
+  }
+  if (prior.switchedToKind === "hosted" && prior.switchedToLabel) {
+    return `Checked ${times}, then you switched to ${prior.switchedToLabel}.`;
+  }
+  return `Checked ${times} under a previous plan.`;
+}
+
 function ActivityRow({
   item,
   config,
@@ -127,6 +197,7 @@ function ActivityRow({
   verifiedReports,
   expectedSettingsHash,
   signerLabel,
+  priorPlan,
 }: {
   item: GroupedActivityItem;
   config: ChainConfig;
@@ -134,6 +205,7 @@ function ActivityRow({
   verifiedReports?: ReadonlyMap<string, HeartbeatReport>;
   expectedSettingsHash?: string | null;
   signerLabel: string;
+  priorPlan?: PriorPlanContext;
 }) {
   switch (item.kind) {
     case "checks": {
@@ -149,28 +221,36 @@ function ActivityRow({
         item.from === item.to
           ? formatUtcDateTime(item.to)
           : `${formatUtcCompact(item.from)} to ${formatUtcTime(item.to)}`;
-      const fallbackHeadline = item.state
-        ? `${countText} · ${item.state}`
-        : `${countText} recorded`;
+      const isPriorUnverified = Boolean(priorPlan?.isPriorPlan && !verifiedPayload);
+      const fallbackHeadline =
+        priorPlan?.isPriorPlan
+          ? formatPriorChecksHeadline(item.count, priorPlan)
+          : item.state
+            ? `${countText} · ${item.state}`
+            : `${countText} recorded`;
 
       return (
         <li className="vault-feed-item" data-activity-kind="checks">
           <div className="vault-feed-item-head">
             <div className="vault-feed-badges">
-              <Status label="Checks" kind="info" />
+              <Status label="Checks" kind={isPriorUnverified ? "neutral" : "info"} />
               <span className="badge">{countText}</span>
             </div>
             <span className="small muted mono">{rangeText}</span>
           </div>
           <p className="vault-feed-headline">{verifiedReason ?? fallbackHeadline}</p>
           <div className="vault-feed-meta">
-            <ProofPill
-              proof={checked?.result ?? null}
-              expectedSettingsHash={expectedSettingsHash ?? null}
-              reportSettingsHash={verifiedPayload?.settingsHash ?? null}
-              config={config}
-              signerLabel={signerLabel}
-            />
+            {isPriorUnverified ? (
+              <span className="badge">Previous plan</span>
+            ) : (
+              <ProofPill
+                proof={checked?.result ?? null}
+                expectedSettingsHash={expectedSettingsHash ?? null}
+                reportSettingsHash={verifiedPayload?.settingsHash ?? null}
+                config={config}
+                signerLabel={signerLabel}
+              />
+            )}
           </div>
         </li>
       );
@@ -201,6 +281,7 @@ function ActivityRow({
           ? renderCatalogReason(verifiedPayload.reasons[0], verifiedPayload.strategy.name)
           : null;
       const fallbackProof = checkedRecords[0]?.result ?? null;
+      const isPriorUnverifiedTrade = Boolean(priorPlan?.isPriorPlan && !verifiedDecision);
 
       return (
         <li className="vault-feed-item" data-activity-kind="trade">
@@ -219,13 +300,17 @@ function ActivityRow({
           </p>
           {item.reports.length > 0 && (
             <div className="vault-feed-meta">
-              <ProofPill
-                proof={verifiedDecision?.result ?? fallbackProof}
-                expectedSettingsHash={expectedSettingsHash ?? null}
-                reportSettingsHash={verifiedPayload?.settingsHash ?? null}
-                config={config}
-                signerLabel={signerLabel}
-              />
+              {isPriorUnverifiedTrade ? (
+                <span className="badge">Previous plan</span>
+              ) : (
+                <ProofPill
+                  proof={verifiedDecision?.result ?? fallbackProof}
+                  expectedSettingsHash={expectedSettingsHash ?? null}
+                  reportSettingsHash={verifiedPayload?.settingsHash ?? null}
+                  config={config}
+                  signerLabel={signerLabel}
+                />
+              )}
             </div>
           )}
         </li>
@@ -430,6 +515,8 @@ export function VaultActivityFeed({
   verifiedReports,
   expectedSettingsHash = null,
   signerLabel = "your Farmhand",
+  activePlanGrantIds,
+  currentPlanKind = null,
   permit,
   clearPermitHref,
   nextCursor = null,
@@ -442,6 +529,10 @@ export function VaultActivityFeed({
   fullActivityHref,
 }: VaultActivityFeedProps) {
   const lookup = useMemo(() => buildTokenLookup(config, tokens), [config, tokens]);
+  const priorPlanLookup = useMemo(
+    () => buildPriorPlanLookup(items, activePlanGrantIds, currentPlanKind),
+    [items, activePlanGrantIds, currentPlanKind],
+  );
   const filtered = useMemo(() => filterActivityByPermit(items, permit), [items, permit]);
   const visible = maxItems !== undefined ? filtered.slice(0, maxItems) : filtered;
 
@@ -502,11 +593,23 @@ export function VaultActivityFeed({
           status === "not-configured" ||
           status === "unknown-vault") && (
           <Notice kind="info">
-            <p>
-              <strong>Activity view is not available yet.</strong>{" "}
-              {unavailableMessage ??
-                "Grouped vault activity will appear here once the indexer endpoint is live for this vault."}
-            </p>
+            <div className="vault-dash-notice-row">
+              <p>
+                <strong>Activity view is not available yet.</strong>{" "}
+                {unavailableMessage ??
+                  "Grouped vault activity will appear here once the indexer endpoint is live for this vault."}
+              </p>
+              {status !== "not-configured" && onRetry && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={retrying}
+                  onClick={onRetry}
+                >
+                  {retrying ? "Checking…" : "Check again"}
+                </button>
+              )}
+            </div>
           </Notice>
         )}
 
@@ -534,6 +637,7 @@ export function VaultActivityFeed({
                   verifiedReports={verifiedReports}
                   expectedSettingsHash={expectedSettingsHash}
                   signerLabel={signerLabel}
+                  priorPlan={priorPlanLookup.get(item.id)}
                 />
               ))}
             </ol>

@@ -91,3 +91,63 @@ it("fails closed when provider range splits use the configurable origin request 
   });
   expect(getLogs).toHaveBeenCalledTimes(2);
 });
+
+it("verifies in one getLogs call when given a valid hintBlock and falls back cleanly on a stale hint (L1)", async () => {
+  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+    if (fromBlock <= 142n && toBlock >= 142n) {
+      return [{ address: factory, args: { vault, owner }, blockNumber: 142n, transactionHash: "0xabc" }];
+    }
+    return [];
+  });
+  const getBlockNumber = vi.fn().mockResolvedValue(200n);
+  const client = { getCode: vi.fn().mockResolvedValue("0x6080"), getBlockNumber, getLogs } as unknown as PublicClient;
+  const multiConfig = {
+    ...baseSepoliaConfig,
+    factory,
+    factoryDeployBlock: 50n,
+    logChunkBlocks: 10n,
+    factoryScanLimits: { originChunks: 40, discoveryChunks: 40, rpcRequests: 40 },
+  };
+
+  // Exact hintBlock verifies directly on-chain in 1 getLogs call without scanning or fetching latest block.
+  await expect(verifyVaultOrigin(client, multiConfig, vault, { hintBlock: 142n })).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 142n,
+  });
+  expect(getLogs).toHaveBeenCalledTimes(1);
+  expect(getBlockNumber).not.toHaveBeenCalled();
+
+  // A stale/wrong hintBlock falls through to the bounded scan and still verifies.
+  getLogs.mockClear();
+  getBlockNumber.mockClear();
+  await expect(verifyVaultOrigin(client, multiConfig, vault, { hintBlock: 80n })).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 142n,
+  });
+  expect(getBlockNumber).toHaveBeenCalledTimes(1);
+});
+
+it("stops scanning early once VaultCreated is found across many chunks (L1)", async () => {
+  const getLogs = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+    if (fromBlock <= 298n && toBlock >= 298n) {
+      return [{ address: factory, args: { vault, owner }, blockNumber: 298n, transactionHash: "0xdef" }];
+    }
+    return [];
+  });
+  const client = {
+    getCode: vi.fn().mockResolvedValue("0x6080"),
+    getBlockNumber: vi.fn().mockResolvedValue(300n),
+    getLogs,
+  } as unknown as PublicClient;
+  const largeConfig = {
+    ...baseSepoliaConfig,
+    factory,
+    factoryDeployBlock: 1n,
+    logChunkBlocks: 10n,
+    factoryScanLimits: { originChunks: 50, discoveryChunks: 50, rpcRequests: 50 },
+  };
+
+  // 30 chunks exist (1..300), but newest-first interleaved early-exit matches in the first concurrent wave (<= 6 calls).
+  await expect(verifyVaultOrigin(client, largeConfig, vault)).resolves.toMatchObject({
+    status: "verified", factory, createdFor: owner, blockNumber: 298n,
+  });
+  expect(getLogs.mock.calls.length).toBeLessThanOrEqual(6);
+});
