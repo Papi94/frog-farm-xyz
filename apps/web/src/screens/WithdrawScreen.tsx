@@ -113,7 +113,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const closeReview = useCallback(() => {
     setReview(undefined);
     setConfirmedBalance(undefined);
-  }, []);
+  }, [setReview, setConfirmedBalance]);
   const currentReview = review?.vault === state.address && review.chainId === scope.config.id ? review : undefined;
 
   const selected = tokens.find((t) => t.address === token);

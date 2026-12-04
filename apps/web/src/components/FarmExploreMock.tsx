@@ -59,8 +59,8 @@ const WORLD_CALLOUTS = [
   {
     id: "weathervane",
     label: "Weathervane",
-    kicker: "TRADING FARMHAND",
-    summary: "Reads a published signal score and a decision model to trade within your limits. Some agents use AI, some follow simple rules.",
+    kicker: "50-DAY TREND FARMHAND",
+    summary: "Rides the 50-day trend. In the market when the trend is up, in cash when it breaks.",
     art: art.weathervane,
     positionClass: "explore-pin-weathervane",
   },
@@ -75,8 +75,8 @@ const WORLD_CALLOUTS = [
   {
     id: "crew",
     label: "Field-edge crew",
-    kicker: "RULES OR YOUR OWN AGENT",
-    summary: "Add Trench Digger, Balancer, or grant permissions to your own outside operator address.",
+    kicker: "DIP BUYER, STOCKS, OR YOUR OWN",
+    summary: "Hire Trench Digger, watch for Blue Chip on Base mainnet, or grant permissions to your own agent.",
     art: art.trenchDigger,
     positionClass: "explore-pin-crew",
   },
@@ -103,8 +103,8 @@ function strategyArt(id: StrategyId, activePose: boolean): ArtAsset {
       return activePose ? art.weathervane : art.weathervaneResting;
     case "trench-digger":
       return art.trenchDigger;
-    case "balancer":
-      return art.balancer;
+    case "blue-chip":
+      return art.blueChipPepe;
     case "custom":
       return art.customAgentFarmhand;
   }
@@ -173,7 +173,7 @@ export function FarmExploreMock({
           <div className="explore-sandbox-id">
             <span className="explore-sandbox-pill">MOCK EXPLORATION · LIVE CHAIN DATA</span>
             <p className="small muted">
-              Comparing Farmhand characters, calm animations, and Price Guard infrastructure without the scarecrow. Default home stays untouched.
+              Comparing Farmhand characters, calm animations, and Price Guard infrastructure. Default home stays untouched.
             </p>
           </div>
           <div className="explore-mode-links" role="navigation" aria-label="Exploration directions">
@@ -601,7 +601,7 @@ function CharacterMotionAura({ status }: { status: FarmhandLiveStatusCode }) {
   return null;
 }
 
-/** Farm infrastructure Price Guard without the scarecrow; expands to show real live Chainlink token specs. */
+/** Farm infrastructure Price Guard; expands to show real live Chainlink token specs. */
 function ExplorePriceGuard({
   mode,
   config,
@@ -839,7 +839,7 @@ function ExploreWelcome({
               <SpotArt asset={art.weathervane} className="home-beat-art" />
               <div className="home-beat-copy">
                 <strong><span className="home-beat-num">2</span> Your Farmhands</strong>
-                <span>Automated agents trade for you. Some use AI, some follow rules, or bring your own.</span>
+                <span>Some follow simple rules, some use a decision model, or bring your own.</span>
               </div>
             </li>
             <li className="home-beat-card">
@@ -858,7 +858,7 @@ function ExploreWelcome({
           <span className="pg-scale-wrap">
             <SpotArt asset={art.priceGuardScale} className="pg-scale-art" />
           </span>
-          <span className="meadow-scarecrow-tag">
+          <span className="meadow-guard-tag">
             <strong>Fair-Price Scale</strong>
             <small>Chainlink floor on-chain</small>
           </span>

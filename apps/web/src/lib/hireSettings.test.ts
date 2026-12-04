@@ -91,18 +91,16 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(validateHireSettings(capIssue!.fix!.apply(tooLarge))).toEqual([]);
   });
 
-  it("validates Balancer (balancer.v1) 100% total and band fit with one-click fixes", () => {
+  it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {
     const draft = createInitialHireDraft({
-      farmhand: "balancer",
+      farmhand: "blue-chip",
       stable: STABLE,
       initialAssets: TEST_BASE_TEN_ASSET_TOKENS.slice(0, 2),
     });
-    expect(validateHireSettings(draft)).toEqual([]);
-
-    const unbalanced = { ...draft, stableTargetPct: 50 };
-    const sumIssue = validateHireSettings(unbalanced).find((i) => i.id === "bal-sum-100");
-    expect(sumIssue?.fix?.label).toBe("Set cash share to 20%");
-    expect(validateHireSettings(sumIssue!.fix!.apply(unbalanced))).toEqual([]);
+    expect(buildCanonicalSettings(draft, 8453)).toBeUndefined();
+    const issue = validateHireSettings(draft).find((i) => i.id === "bc-coming-later");
+    expect(issue?.fix?.label).toBe("Switch to Weathervane");
+    expect(validateHireSettings(issue!.fix!.apply(draft))).toEqual([]);
   });
 
   it("computes plain combined basket totals and auto-splits caps by target without overriding manual rows", () => {

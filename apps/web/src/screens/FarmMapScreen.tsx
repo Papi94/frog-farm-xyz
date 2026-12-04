@@ -117,10 +117,23 @@ export function FarmMapScreen() {
       )}
 
       {isScanning ? (
-        <section className="meadow-clearing meadow-scanning" aria-label="Scanning for farms">
+        <section className="meadow-clearing meadow-clearing-home" aria-label="Scanning for farms">
+          <figure className="meadow-farmer-figure">
+            {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
+            <img
+              src={art.farmerWelcome.src}
+              alt={art.farmerWelcome.alt}
+              width={art.farmerWelcome.width}
+              height={art.farmerWelcome.height}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
+            />
+          </figure>
           <div className="meadow-signpost">
             <FieldLoading label={`Walking the fence line on ${config.name}`} />
           </div>
+          <div className="meadow-vista-spacer" aria-hidden="true" />
         </section>
       ) : exploreMode ? (
         <FarmExploreMock
@@ -257,10 +270,10 @@ export function FarmMapScreen() {
                 )}
 
                 <div className="meadow-guardian-bar">
-                  <button type="button" className="meadow-scarecrow-mini" onClick={() => setFenceOpen(true)}>
-                    <SpotArt asset={art.priceScarecrow} className="meadow-scarecrow-mini-art" />
+                  <button type="button" className="meadow-guard-mini" onClick={() => setFenceOpen(true)}>
+                    <SpotArt asset={art.priceGuardScale} className="meadow-guard-mini-art" />
                     <span>
-                      <strong>Price-Guard Scarecrow on watch</strong>
+                      <strong>Price Guard on watch</strong>
                       <small>Every Farmhand trade clears your on-chain Chainlink floor and spend cap.</small>
                     </span>
                   </button>
@@ -417,7 +430,7 @@ function EmptyMeadowStage({
     {
       step: "2",
       title: "Your Farmhands",
-      text: "Automated agents trade for you. Some use AI, some follow rules, or bring your own.",
+      text: "Some follow simple rules, some use a decision model, or bring your own.",
       asset: art.weathervane,
     },
     {
@@ -429,8 +442,8 @@ function EmptyMeadowStage({
   ] as const;
 
   return (
-    <section className="meadow-clearing" aria-labelledby="farm-home-title">
-      {/* Left foreground: Classic Pepe Frog Farmer with single straw hat, spade & potted sprout */}
+    <section className="meadow-clearing meadow-clearing-home" aria-labelledby="farm-home-title">
+      {/* Left foreground: Classic Pepe Frog Farmer in straw hat, red plaid shirt & overalls */}
       <figure className="meadow-farmer-figure">
         {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
         <img
@@ -438,11 +451,13 @@ function EmptyMeadowStage({
           alt={art.farmerWelcome.alt}
           width={art.farmerWelcome.width}
           height={art.farmerWelcome.height}
+          loading="eager"
+          decoding="sync"
           fetchPriority="high"
         />
       </figure>
 
-      {/* Center: Staked clearing parchment signpost with three illustrated beats and ONE primary action */}
+      {/* Center: Refined parchment signpost floating cleanly between the main farmer and background Farmhands */}
       <div className="meadow-signpost">
         <div className="meadow-signpost-ribbon">
           <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
@@ -460,7 +475,9 @@ function EmptyMeadowStage({
         <ol className="home-beats-strip" aria-label="How Frog Farm works">
           {beats.map((beat) => (
             <li key={beat.step} className="home-beat-card">
-              <SpotArt asset={beat.asset} className="home-beat-art" />
+              <div className="home-beat-stage">
+                <SpotArt asset={beat.asset} className="home-beat-art" priority />
+              </div>
               <div className="home-beat-copy">
                 <strong>
                   <span className="home-beat-num">{beat.step}</span> {beat.title}
@@ -493,29 +510,16 @@ function EmptyMeadowStage({
             </button>
           )}
         </div>
+
+        <div className="meadow-trust-strip">
+          <button type="button" className="meadow-guard-link" onClick={onFence}>
+            <Icon name="shield" /> Price Guard · Chainlink fair-price floor on-chain
+          </button>
+        </div>
       </div>
 
-      {/* Right fence watch: Friendly Price-Guard Scarecrow */}
-      <div className="meadow-guardian">
-        <button
-          type="button"
-          className="meadow-scarecrow-btn"
-          onClick={onFence}
-          aria-label="Meet the Price-Guard Scarecrow: learn how the Chainlink price floor protects your farm"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP */}
-          <img
-            src={art.priceScarecrow.src}
-            alt={art.priceScarecrow.alt}
-            width={art.priceScarecrow.width}
-            height={art.priceScarecrow.height}
-          />
-          <span className="meadow-scarecrow-tag">
-            <strong>Price Guard</strong>
-            <small>Chainlink floor</small>
-          </span>
-        </button>
-      </div>
+      {/* Right visual breathing window keeping Weathervane by the barn & Trench Digger unobstructed */}
+      <div className="meadow-vista-spacer" aria-hidden="true" />
     </section>
   );
 }

@@ -65,7 +65,7 @@ interface BuiltReview extends HireReviewSnapshot {
 
 function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
   if (customOperator || !hasKnownOperator) return "custom";
-  if (rawFarmhand === "weathervane" || rawFarmhand === "trench-digger" || rawFarmhand === "balancer" || rawFarmhand === "custom") {
+  if (rawFarmhand === "weathervane" || rawFarmhand === "trench-digger" || rawFarmhand === "blue-chip" || rawFarmhand === "custom") {
     return rawFarmhand;
   }
   return "weathervane";

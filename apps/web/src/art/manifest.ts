@@ -36,17 +36,17 @@ export const art = {
     height: 768,
     alt: "Sunny hand-illustrated Frog Farm countryside meadow with a red vault barn, silo, wooden fence, curving footpath, and frog pond.",
   },
+  farmWorldBgHome: {
+    src: "/art/farm-world-bg-home.webp",
+    width: 1376,
+    height: 768,
+    alt: "Sunny hand-illustrated Frog Farm homestead with Weathervane reading the wind beside the solar-roofed red barn, Trench Digger digging at the right field edge, and subtle farm markers along the wooden fence.",
+  },
   farmerWelcome: {
     src: "/art/farmer-welcome.webp",
     width: 474,
     height: 680,
     alt: "Pepe frog farmer in a single straw hat, red plaid shirt, and blue denim overalls holding a garden spade and a potted seedling.",
-  },
-  priceScarecrow: {
-    src: "/art/price-scarecrow.webp",
-    width: 535,
-    height: 640,
-    alt: "Friendly smiling farm scarecrow wearing a straw hat, carrying a brass lantern with a tiny green frog perched on its wooden arm.",
   },
   vaultBarnChest: {
     src: "/art/vault-barn-chest.webp",
@@ -62,8 +62,8 @@ export const art = {
   },
   weathervane: {
     src: "/art/farmhand-weathervane.webp",
-    width: 457,
-    height: 560,
+    width: 472,
+    height: 620,
     alt: "Weathervane, a classic Pepe farmer in a single woven straw hat and field vest holding a brass weathervane staff and leather notebook.",
   },
   weathervaneResting: {
@@ -74,15 +74,15 @@ export const art = {
   },
   trenchDigger: {
     src: "/art/farmhand-trench-digger.webp",
-    width: 488,
-    height: 560,
-    alt: "Trench Digger, a classic Pepe in a single khaki cap and muddy denim overalls standing in a dug farm trench holding a digging shovel.",
+    width: 340,
+    height: 620,
+    alt: "Trench Digger, a classic Pepe dip buyer in a single khaki cap and blue denim overalls holding a digging shovel.",
   },
-  balancer: {
-    src: "/art/farmhand-balancer.webp",
-    width: 492,
-    height: 560,
-    alt: "Balancer, a classic Pepe farmer in a single straw hat and green apron carrying a level wooden yoke with two equal burlap seed sacks.",
+  blueChipPepe: {
+    src: "/art/farmhand-blue-chip.webp",
+    width: 367,
+    height: 620,
+    alt: "Blue Chip, a classic Pepe stocks specialist in a single navy newsboy cap and denim overalls holding a brass-clasped ledger and carpenter pencil.",
   },
   priceGuardScale: {
     src: "/art/price-guard-scale.webp",

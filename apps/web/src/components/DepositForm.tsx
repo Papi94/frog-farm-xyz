@@ -105,7 +105,7 @@ export function DepositForm({
     vaultBalanceBefore?: bigint;
   }>();
   // Latest simulation result for the open review: set by the submit path and by every re-simulation in the dialog.
-  const simulationOk = useRef(false);
+  const [simulationOk, setSimulationOk] = useState(false);
   const doneRef = useRef<HTMLDivElement>(null);
   const amountId = `${fieldId}-amount`;
   const amountHintId = `${fieldId}-amount-hint`;
@@ -149,9 +149,9 @@ export function DepositForm({
     if (!review) throw new Error("Review the deposit again.");
     try {
       await simulate(review.preview);
-      simulationOk.current = true;
+      setSimulationOk(true);
     } catch (error) {
-      simulationOk.current = false;
+      setSimulationOk(false);
       throw error;
     }
   }, [review, simulate]);
@@ -174,7 +174,7 @@ export function DepositForm({
         tokenAddress: selectedToken.address,
         amount,
       });
-      simulationOk.current = submission.simulation.ok;
+      setSimulationOk(submission.simulation.ok);
       setReview(submission);
     } catch (cause) {
       setPrepError(errorMessage(cause));
@@ -472,7 +472,7 @@ export function DepositForm({
           signReady={callMatchesVault}
           simulate={runSimulation}
           initialSimulation={review.simulation}
-          send={() => sendReviewedDeposit({ preview: review.preview, simulationOk: simulationOk.current && callMatchesVault }, send)}
+          send={() => sendReviewedDeposit({ preview: review.preview, simulationOk: simulationOk && callMatchesVault }, send)}
           onClose={() => setReview(undefined)}
           onCheckAgain={() => onRefresh?.()}
           unconfirmedFallback={nextLinks.secondary}

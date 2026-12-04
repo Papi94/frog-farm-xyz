@@ -118,9 +118,9 @@ export function FarmhandsScreen() {
       <section className="stack" aria-label="Farmhand roster">
         <div className="fh-section-head">
           <div>
-            <h2>Strategy family</h2>
+            <h2>Meet the Farmhands</h2>
             <p className="muted">
-              Weathervane is the main trading Farmhand. Trench Digger and Balancer cover dip buying and steady mixes, and you can also bring your own agent.
+              Weathervane rides the 50-day trend, Trench Digger buys dips, Blue Chip brings Base stocks later, and you can also bring your own agent.
             </p>
           </div>
           <Link className="text-link" href={vaultHref("/configure", vault)}>
@@ -135,7 +135,10 @@ export function FarmhandsScreen() {
                 <div className="fh-roster-top">
                   <SpotArt asset={strategy.activeArt} className="fh-roster-art" />
                   <div>
-                    <Status label={strategy.badge} kind={strategy.id === "weathervane" ? "success" : "neutral"} />
+                    <Status
+                      label={strategy.badge}
+                      kind={strategy.id === "weathervane" ? "success" : strategy.comingLater ? "info" : "neutral"}
+                    />
                     <h3>{strategy.name}</h3>
                     <p className="small">{strategy.tagline}</p>
                   </div>
@@ -145,7 +148,7 @@ export function FarmhandsScreen() {
                   <strong>Markets:</strong> {strategy.markets}
                 </p>
                 <p className="muted small">{strategy.availability}</p>
-                {config.factory && (
+                {config.factory && !strategy.comingLater && (
                   <div className="fh-roster-footer">
                     <Link
                       className="game-btn game-btn-wood game-btn-sm"

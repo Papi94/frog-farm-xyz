@@ -4,7 +4,7 @@ import type { VaultState } from "./chainReads";
 import type { PermitPreset } from "./permit";
 import type { RouteAvailability } from "./routeAvailability";
 
-export type HireFarmhandId = "weathervane" | "trench-digger" | "balancer" | "custom";
+export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
 export type DecisionModelMode = "on" | "rules-only";
 export type NewsCautionMode = "standard" | "strict";
@@ -52,27 +52,9 @@ export interface TrenchDiggerSettingsV1 {
   maxSourceGapPct: number;
 }
 
-export interface BalancerBasketItem {
-  asset: string;
-  targetPct: number;
-}
-
-export interface BalancerSettingsV1 {
-  schemaVersion: "1";
-  farmhand: "balancer";
-  rulebook: "band-1.1.0";
-  chainId: number;
-  stable: string;
-  stableTargetPct: number;
-  basket: BalancerBasketItem[];
-  bandPts: number;
-  stepUsd: string;
-}
-
 export type FarmhandSettingsPayload =
   | WeathervaneSettingsV1
-  | TrenchDiggerSettingsV1
-  | BalancerSettingsV1;
+  | TrenchDiggerSettingsV1;
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
 
@@ -123,10 +105,6 @@ export interface HireSettingsDraft {
   maxBuysPerDay: number;
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
-  // Balancer-specific
-  stableTargetPct: number;
-  bandPts: number;
-  stepUsd: string;
 }
 
 export interface HireValidationFix {
@@ -154,7 +132,7 @@ export interface HireBasketTotals {
 }
 
 export interface CanonicalSettingsBundle {
-  schemaId: "weathervane.v1" | "trench-digger.v1" | "balancer.v1";
+  schemaId: "weathervane.v1" | "trench-digger.v1";
   payload: FarmhandSettingsPayload;
   canonicalJson: string;
   hash: Hex;
@@ -276,9 +254,7 @@ export function createInitialHireDraft(input: {
   const comfort = input.comfort ?? "standard";
   const tier = COMFORT_DEFAULTS[comfort];
   const count = Math.max(1, input.initialAssets.length);
-  const perTarget = input.farmhand === "balancer"
-    ? Math.max(5, Math.floor(80 / count))
-    : Math.max(5, Math.min(40, Math.floor(80 / count)));
+  const perTarget = Math.max(5, Math.min(40, Math.floor(80 / count)));
 
   const rawBasket: HireBasketRow[] = input.initialAssets.map((t) => ({
     address: t.address,
@@ -293,7 +269,6 @@ export function createInitialHireDraft(input: {
   }));
 
   const basket = splitBasketByTarget(rawBasket, tier.totalPerTradeUsd, tier.totalBudgetUsd);
-  const balancerTotal = basket.reduce((s, r) => s + r.targetPct, 0);
 
   return {
     farmhand: input.farmhand,
@@ -321,9 +296,6 @@ export function createInitialHireDraft(input: {
     maxBuysPerDay: 2,
     priceSource: "coinbase",
     maxSourceGapPct: 2,
-    stableTargetPct: Math.max(0, 100 - balancerTotal),
-    bandPts: 5,
-    stepUsd: tier.stepUsd,
   };
 }
 
@@ -341,7 +313,7 @@ export function buildCanonicalSettings(
   draft: HireSettingsDraft,
   chainId: number,
 ): CanonicalSettingsBundle | undefined {
-  if (draft.farmhand === "custom" || !draft.stableAddress || draft.basket.length === 0) return undefined;
+  if (draft.farmhand === "custom" || draft.farmhand === "blue-chip" || !draft.stableAddress || draft.basket.length === 0) return undefined;
   const stable = draft.stableAddress.toLowerCase();
 
   if (draft.farmhand === "weathervane") {
@@ -367,42 +339,23 @@ export function buildCanonicalSettings(
     return { schemaId: "weathervane.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
   }
 
-  if (draft.farmhand === "trench-digger") {
-    const payload: TrenchDiggerSettingsV1 = {
-      schemaVersion: "1",
-      farmhand: "trench-digger",
-      rulebook: "trench-digger-1.0.0",
-      chainId,
-      stable,
-      assets: draft.basket.map((row) => row.address.toLowerCase()),
-      triggers: draft.triggers.map((t) => ({ ...t })),
-      buySize: normalizeDecimalAmount(draft.buySize),
-      ...(draft.useDeeperDip ? { deeperDipMultiplier: draft.deeperDipMultiplier } : {}),
-      cooldownHours: Math.round(draft.cooldownHours),
-      maxBuysPerDay: Math.round(draft.maxBuysPerDay),
-      priceSource: draft.priceSource,
-      maxSourceGapPct: draft.maxSourceGapPct,
-    };
-    const canonicalJson = canonicalJsonString(payload);
-    return { schemaId: "trench-digger.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
-  }
-
-  const payload: BalancerSettingsV1 = {
+  const payload: TrenchDiggerSettingsV1 = {
     schemaVersion: "1",
-    farmhand: "balancer",
-    rulebook: "band-1.1.0",
+    farmhand: "trench-digger",
+    rulebook: "trench-digger-1.0.0",
     chainId,
     stable,
-    stableTargetPct: Math.round(draft.stableTargetPct),
-    basket: draft.basket.map((row) => ({
-      asset: row.address.toLowerCase(),
-      targetPct: Math.round(row.targetPct),
-    })),
-    bandPts: Math.round(draft.bandPts),
-    stepUsd: normalizeDecimalAmount(draft.stepUsd),
+    assets: draft.basket.map((row) => row.address.toLowerCase()),
+    triggers: draft.triggers.map((t) => ({ ...t })),
+    buySize: normalizeDecimalAmount(draft.buySize),
+    ...(draft.useDeeperDip ? { deeperDipMultiplier: draft.deeperDipMultiplier } : {}),
+    cooldownHours: Math.round(draft.cooldownHours),
+    maxBuysPerDay: Math.round(draft.maxBuysPerDay),
+    priceSource: draft.priceSource,
+    maxSourceGapPct: draft.maxSourceGapPct,
   };
   const canonicalJson = canonicalJsonString(payload);
-  return { schemaId: "balancer.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
+  return { schemaId: "trench-digger.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
 }
 
 /**
@@ -739,92 +692,17 @@ export function validateHireSettings(draft: HireSettingsDraft): HireValidationIs
     }
   }
 
-  if (draft.farmhand === "balancer") {
-    const assetSum = draft.basket.reduce((s, r) => s + Math.round(r.targetPct), 0);
-    const total = assetSum + Math.round(draft.stableTargetPct);
-    if (total !== 100) {
-      const neededStable = 100 - assetSum;
-      issues.push({
-        id: "bal-sum-100",
-        field: "basket",
-        severity: "error",
-        message: `Asset targets plus cash share equal ${total}%. Balancer targets must add up to 100%.`,
-        fix:
-          neededStable >= 0 && neededStable <= 99
-            ? {
-                label: `Set cash share to ${neededStable}%`,
-                apply: (d) => ({ ...d, stableTargetPct: neededStable }),
-              }
-            : {
-                label: "Rebalance targets to 100%",
-                apply: (d) => {
-                  const per = Math.max(5, Math.floor(80 / d.basket.length));
-                  const next = d.basket.map((r) => ({ ...r, targetPct: per }));
-                  const sum = next.reduce((s, r) => s + r.targetPct, 0);
-                  return { ...d, basket: next, stableTargetPct: Math.max(0, 100 - sum) };
-                },
-              },
-      });
-    }
-
-    const band = Math.round(draft.bandPts);
-    if (band < 3 || band > 15) {
-      const clamped = Math.min(15, Math.max(3, band));
-      issues.push({
-        id: "bal-band-bounds",
-        field: "bandPts",
-        severity: "error",
-        message: "Rebalance band must sit between 3 and 15 percentage points.",
-        fix: { label: `Set band to ${clamped} pts`, apply: (d) => ({ ...d, bandPts: clamped }) },
-      });
-    } else {
-      for (const row of draft.basket) {
-        const t = Math.round(row.targetPct);
-        if (t - band < 1 || t + band > 99) {
-          const maxSafe = Math.max(3, Math.min(15, t - 1, 99 - t));
-          issues.push({
-            id: `bal-band-fit-${row.address}`,
-            field: "bandPts",
-            assetAddress: row.address,
-            severity: "error",
-            message: `${row.symbol} target ${t}% with a ${band}-point band crosses the 1% to 99% guardrail.`,
-            fix:
-              t >= 4 && t <= 96
-                ? {
-                    label: `Tighten band to ${maxSafe} pts`,
-                    apply: (d) => ({ ...d, bandPts: maxSafe }),
-                  }
-                : {
-                    label: `Raise ${row.symbol} target to 10%`,
-                    apply: (d) => ({
-                      ...d,
-                      basket: d.basket.map((r) => (r.address === row.address ? { ...r, targetPct: 10 } : r)),
-                    }),
-                  },
-          });
-        }
-      }
-    }
-
-    const stepNum = Number(draft.stepUsd);
-    const minCap = Math.min(...draft.basket.map((r) => Number(r.buyCap) || 0));
-    if (!isValidCanonicalAmount(draft.stepUsd) || !Number.isFinite(stepNum) || stepNum <= 0) {
-      issues.push({
-        id: "bal-step-invalid",
-        field: "stepUsd",
-        severity: "error",
-        message: `Enter a positive ${draft.stableSymbol} rebalance step.`,
-        fix: { label: `Set step to 50 ${draft.stableSymbol}`, apply: (d) => ({ ...d, stepUsd: "50" }) },
-      });
-    } else if (minCap > 0 && stepNum > minCap) {
-      issues.push({
-        id: "bal-step-cap",
-        field: "stepUsd",
-        severity: "error",
-        message: `Rebalance step of ${stepNum} ${draft.stableSymbol} exceeds the ${minCap} ${draft.stableSymbol} per-trade cap.`,
-        fix: { label: `Match cap at ${minCap} ${draft.stableSymbol}`, apply: (d) => ({ ...d, stepUsd: String(minCap) }) },
-      });
-    }
+  if (draft.farmhand === "blue-chip") {
+    issues.push({
+      id: "bc-coming-later",
+      field: "farmhand",
+      severity: "error",
+      message: "Blue Chip is a Base mainnet stocks specialist coming later.",
+      fix: {
+        label: "Switch to Weathervane",
+        apply: (d) => ({ ...d, farmhand: "weathervane" }),
+      },
+    });
   }
 
   return issues;
@@ -947,8 +825,8 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
     return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, never selling, cross-checked against Chainlink within ${draft.maxSourceGapPct}%.`;
   }
 
-  if (draft.farmhand === "balancer") {
-    return `Keep ${marketText} within ${draft.bandPts} percentage points of your target mix, moving ${draft.stepUsd || "0"} ${draft.stableSymbol} per step with ${draft.stableTargetPct}% kept in ${draft.stableSymbol}.`;
+  if (draft.farmhand === "blue-chip") {
+    return "Blue Chip is a Base mainnet stocks specialist coming later.";
   }
 
   if (draft.farmhand === "custom") {
@@ -956,5 +834,5 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   }
 
   const modelText = draft.decisionModel === "on" ? "with the decision model double-checking trades" : "using fixed rules only";
-  return `Build ${marketText} toward your targets and trim above your trim lines ${modelText}, with ${draft.newsCaution} news caution.`;
+  return `Ride the 50-day trend on ${marketText}, staying in the market when the trend is up and in ${draft.stableSymbol} when it breaks ${modelText}, with ${draft.newsCaution} news caution.`;
 }

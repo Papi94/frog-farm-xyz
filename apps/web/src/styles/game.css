@@ -807,6 +807,18 @@ body {
   padding: 16px 8px 8px;
 }
 
+/* Balanced onboarding clearing: bold main Pepe farmer left, card center, open right vista for Weathervane & Trench Digger */
+.meadow-clearing-home {
+  max-width: 1320px;
+  grid-template-columns: minmax(235px, 310px) minmax(0, 650px) minmax(195px, 260px);
+  align-items: end;
+  padding: 10px 8px 6px;
+}
+
+.meadow-vista-spacer {
+  min-height: 1px;
+}
+
 .meadow-scanning {
   grid-template-columns: minmax(0, 520px);
   align-items: center;
@@ -815,7 +827,7 @@ body {
 /* Pepe Frog Farmer standing in the meadow */
 .meadow-farmer-figure {
   position: relative;
-  margin: 0 0 38px;
+  margin: 0 20px 88px 0;
   display: flex;
   justify-content: center;
   align-items: flex-end;
@@ -825,8 +837,8 @@ body {
   content: "";
   position: absolute;
   bottom: 4px;
-  width: 64%;
-  height: 18px;
+  width: 66%;
+  height: 20px;
   border-radius: 50%;
   background: rgba(22, 46, 32, 0.22);
   z-index: 0;
@@ -836,7 +848,7 @@ body {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 248px;
+  max-width: 296px;
   height: auto;
   filter: drop-shadow(0 6px 8px rgba(22, 46, 32, 0.16));
 }
@@ -994,8 +1006,8 @@ body {
 
 .meadow-trust-strip {
   list-style: none;
-  margin: 0;
-  padding: 14px 0 0;
+  margin: 14px 0 0;
+  padding: 12px 0 0;
   border-top: 1.5px dashed #c7b58c;
   display: flex;
   flex-wrap: wrap;
@@ -1004,6 +1016,32 @@ body {
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--ff-sage-ink);
+}
+
+.meadow-guard-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ff-sage-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.meadow-guard-link:hover,
+.meadow-guard-link:focus-visible {
+  color: var(--ff-ink);
+  background: rgba(22, 46, 32, 0.06);
+}
+
+.meadow-guard-link .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--ff-pine);
 }
 
 .meadow-trust-strip li {
@@ -1019,41 +1057,7 @@ body {
   color: var(--ff-pine);
 }
 
-/* Friendly Price-Guard Scarecrow perched by the fence */
-.meadow-guardian {
-  display: flex;
-  justify-content: center;
-  align-items: flex-end;
-  margin-bottom: 18px;
-}
-
-.meadow-scarecrow-btn {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
-  border: 0;
-  background: transparent;
-  color: var(--ff-ink);
-  cursor: pointer;
-  transition: transform 180ms cubic-bezier(0.22, 0.7, 0.22, 1);
-}
-
-.meadow-scarecrow-btn:hover,
-.meadow-scarecrow-btn:focus-visible {
-  transform: translateY(-5px);
-}
-
-.meadow-scarecrow-btn img {
-  width: 100%;
-  max-width: 215px;
-  height: auto;
-  filter: drop-shadow(0 6px 8px rgba(22, 46, 32, 0.18));
-}
-
-.meadow-scarecrow-tag {
+.meadow-guard-tag {
   display: grid;
   gap: 1px;
   padding: 7px 14px;
@@ -1064,13 +1068,13 @@ body {
   text-align: center;
 }
 
-.meadow-scarecrow-tag strong {
+.meadow-guard-tag strong {
   font-family: var(--display);
   font-size: 0.94rem;
   line-height: 1.15;
 }
 
-.meadow-scarecrow-tag small {
+.meadow-guard-tag small {
   font-size: 0.73rem;
   color: var(--ff-sage-ink);
   font-weight: 700;
@@ -1276,7 +1280,7 @@ body {
   display: flex;
 }
 
-.meadow-scarecrow-mini {
+.meadow-guard-mini {
   width: 100%;
   display: flex;
   align-items: center;
@@ -1290,22 +1294,22 @@ body {
   color: var(--ff-ink);
 }
 
-.meadow-scarecrow-mini:hover {
+.meadow-guard-mini:hover {
   background: #fffdf5;
 }
 
-.meadow-scarecrow-mini-art {
-  width: 48px;
+.meadow-guard-mini-art {
+  width: 56px;
   height: auto;
   flex-shrink: 0;
 }
 
-.meadow-scarecrow-mini strong {
+.meadow-guard-mini strong {
   display: block;
   font-size: 0.9rem;
 }
 
-.meadow-scarecrow-mini small {
+.meadow-guard-mini small {
   display: block;
   font-size: 0.78rem;
   color: var(--ff-sage-ink);
@@ -1669,42 +1673,50 @@ body {
   }
 }
 
+@media (max-width: 1080px) {
+  .meadow-clearing-home {
+    grid-template-columns: minmax(150px, 195px) minmax(0, 640px);
+    max-width: 880px;
+  }
+
+  .meadow-vista-spacer {
+    display: none;
+  }
+}
+
 @media (max-width: 820px) {
-  .meadow-clearing {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .meadow-clearing,
+  .meadow-clearing-home {
+    grid-template-columns: 1fr;
     grid-template-rows: auto auto;
-    align-items: end;
-    gap: 10px 12px;
+    align-items: center;
+    justify-items: center;
+    gap: 10px;
     padding-top: 4px;
   }
 
   .meadow-farmer-figure {
     grid-column: 1;
     grid-row: 1;
-    margin-bottom: 0;
-  }
-
-  .meadow-guardian {
-    grid-column: 2;
-    grid-row: 1;
-    margin-bottom: 0;
+    margin: 0;
   }
 
   .meadow-signpost {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 2;
+    width: 100%;
   }
 
   .meadow-farmer-figure img {
-    max-width: 150px;
+    max-width: 148px;
   }
 
-  .meadow-scarecrow-btn img {
-    max-width: 126px;
-  }
-
-  .meadow-scarecrow-tag {
+  .meadow-guard-tag {
     padding: 5px 10px;
+  }
+
+  .meadow-vista-spacer {
+    display: none;
   }
 }
 
@@ -1821,44 +1833,35 @@ body {
   }
 
   .meadow-farmer-figure img {
-    max-width: 118px;
+    max-width: 126px;
   }
 
-  .meadow-scarecrow-btn {
-    padding: 2px;
-    gap: 4px;
-  }
-
-  .meadow-scarecrow-btn img {
-    max-width: 100px;
-  }
-
-  .meadow-scarecrow-tag {
+  .meadow-guard-tag {
     padding: 5px 10px;
   }
 
-  .meadow-scarecrow-tag strong {
+  .meadow-guard-tag strong {
     font-size: 0.82rem;
   }
 
-  .meadow-scarecrow-tag small {
+  .meadow-guard-tag small {
     font-size: 0.7rem;
   }
 
   .meadow-signpost {
-    padding: 18px 15px 14px;
+    padding: 14px 13px 12px;
     border-radius: 18px;
   }
 
   .meadow-signpost-ribbon {
-    margin-bottom: 10px;
-    padding: 4px 10px;
-    font-size: 0.76rem;
+    margin-bottom: 7px;
+    padding: 3px 10px;
+    font-size: 0.74rem;
   }
 
   .meadow-signpost h1 {
-    font-size: 1.58rem;
-    margin-bottom: 8px;
+    font-size: 1.52rem;
+    margin-bottom: 4px;
   }
 
   .meadow-signpost-copy {
@@ -2296,8 +2299,8 @@ body {
   color: #644512;
 }
 
-/* Friendly Price-Guard Scarecrow Caveat (Base Sepolia & route notes) */
-.scarecrow-caveat {
+/* Price Guard Caveat (Base Sepolia & route notes) */
+.price-guard-caveat {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2309,8 +2312,8 @@ body {
   box-shadow: 0 4px 0 rgba(22, 46, 32, 0.16);
 }
 
-.scarecrow-caveat-art {
-  width: 64px;
+.price-guard-caveat-art {
+  width: 68px;
   height: auto;
   flex-shrink: 0;
 }
@@ -2343,21 +2346,21 @@ body {
   object-position: 50% 22%;
 }
 
-.scarecrow-caveat strong {
+.price-guard-caveat strong {
   display: block;
   font-family: var(--display);
   font-size: 1.05rem;
   margin-bottom: 4px;
 }
 
-.scarecrow-caveat p {
+.price-guard-caveat p {
   margin: 0 0 6px;
   font-size: 0.92rem;
   line-height: 1.5;
   color: var(--ff-ink);
 }
 
-.scarecrow-caveat small {
+.price-guard-caveat small {
   display: block;
   font-size: 0.78rem;
   line-height: 1.4;
@@ -2710,7 +2713,7 @@ body {
 }
 
 .flow-stage-art {
-  width: 96px;
+  width: 104px;
   height: auto;
   filter: drop-shadow(0 5px 6px rgba(22, 46, 32, 0.18));
 }
@@ -2720,7 +2723,7 @@ body {
 }
 
 .flow-stage-companion {
-  width: 88px;
+  width: 124px;
 }
 
 @keyframes ff-wax-stamp {
@@ -2907,7 +2910,7 @@ body {
     width: 54px;
   }
 
-  .scarecrow-caveat,
+  .price-guard-caveat,
   .game-resting-banner {
     flex-direction: column;
     align-items: flex-start;
@@ -2915,7 +2918,7 @@ body {
     padding: 14px;
   }
 
-  .scarecrow-caveat-art,
+  .price-guard-caveat-art,
   .game-resting-art {
     width: 64px;
   }
@@ -3055,20 +3058,20 @@ body {
    ============================================================================ */
 
 .meadow-signpost-lead {
-  margin: 0 0 18px;
-  font-size: 1.04rem;
+  margin: 0 0 16px;
+  font-size: 1.02rem;
   font-weight: 600;
   color: var(--ff-sage-ink);
-  line-height: 1.45;
+  line-height: 1.42;
 }
 
 .home-beats-strip {
   list-style: none;
-  margin: 0 0 22px;
+  margin: 0 0 20px;
   padding: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
   text-align: left;
 }
 
@@ -3076,40 +3079,52 @@ body {
   margin: 0;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px 12px 13px;
-  border: 2px solid #cbba91;
-  border-radius: 14px;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px 10px 14px;
+  border: 2px solid #c9b68c;
+  border-radius: 16px;
   background: #fffdf6;
   box-shadow: 0 3px 0 rgba(22, 46, 32, 0.12);
 }
 
+.home-beat-stage {
+  display: grid;
+  place-items: center;
+  height: 132px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1.5px solid #dfd1af;
+  background: linear-gradient(180deg, #f3f7e8 0%, #f7edd4 100%);
+}
+
 .home-beat-art {
-  width: 54px;
-  height: 54px;
+  width: 116px;
+  height: 116px;
   object-fit: contain;
   display: block;
+  filter: drop-shadow(0 4px 6px rgba(22, 46, 32, 0.16));
 }
 
 .home-beat-copy {
   display: grid;
-  gap: 3px;
+  gap: 4px;
+  padding: 0 4px;
 }
 
 .home-beat-copy strong {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.9rem;
+  font-size: 0.94rem;
   color: var(--ff-ink);
 }
 
 .home-beat-num {
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 21px;
+  height: 21px;
   border-radius: 999px;
   background: var(--ff-gold);
   border: 1.5px solid var(--ff-ink);
@@ -3121,8 +3136,8 @@ body {
 }
 
 .home-beat-copy span {
-  font-size: 0.8rem;
-  line-height: 1.4;
+  font-size: 0.81rem;
+  line-height: 1.42;
   color: var(--ff-sage-ink);
 }
 
@@ -3228,8 +3243,8 @@ body {
 }
 
 .fh-roster-art {
-  width: 66px;
-  height: 78px;
+  width: 88px;
+  height: 102px;
   object-fit: contain;
   flex-shrink: 0;
 }
@@ -4267,8 +4282,8 @@ body {
 
   .home-beats-strip {
     grid-template-columns: 1fr;
-    gap: 7px;
-    margin-bottom: 14px;
+    gap: 6px;
+    margin-bottom: 10px;
   }
 
   .fh-glance-grid,
@@ -4282,13 +4297,20 @@ body {
   .home-beat-card {
     flex-direction: row;
     align-items: center;
-    padding: 8px 10px;
+    padding: 6px 9px;
     gap: 9px;
   }
 
+  .home-beat-stage {
+    width: 66px;
+    height: 66px;
+    padding: 4px;
+    flex-shrink: 0;
+  }
+
   .home-beat-art {
-    width: 38px;
-    height: 38px;
+    width: 56px;
+    height: 56px;
     flex-shrink: 0;
   }
 
@@ -4434,8 +4456,8 @@ body {
 }
 
 .hire-fh-art {
-  width: 68px;
-  height: 78px;
+  width: 96px;
+  height: 108px;
   object-fit: contain;
   display: block;
   filter: drop-shadow(0 4px 5px rgba(22, 46, 32, 0.16));
@@ -4903,7 +4925,6 @@ body {
   .game-status-pill,
   .game-compass-btn,
   .game-dock-item,
-  .meadow-scarecrow-btn,
   .meadow-plot,
   .meadow-plot[data-scene="active"] .meadow-plot-sprite,
   .flow-stage-seal,
@@ -4937,7 +4958,6 @@ body {
 .reduce-motion .game-status-pill,
 .reduce-motion .game-compass-btn,
 .reduce-motion .game-dock-item,
-.reduce-motion .meadow-scarecrow-btn,
 .reduce-motion .meadow-plot,
 .reduce-motion .meadow-plot[data-scene="active"] .meadow-plot-sprite,
 .reduce-motion .flow-stage-seal,

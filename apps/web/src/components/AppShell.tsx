@@ -42,6 +42,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const shedRef = useRef<HTMLDivElement>(null);
 
   const isWorldStage = WORLD_ROUTES.has(route);
+  const worldBackdrop = isWorldStage ? art.farmWorldBgHome : art.farmWorldBg;
   const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route);
   const activeVault = list[0]?.vault;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
@@ -75,8 +76,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.body.classList.toggle("reduce-motion", reduceMotion === "true");
   }, [compact, reduceMotion]);
 
-  const closeSearch = useCallback(() => setSearch(false), []);
-  const closeShed = useCallback(() => setShedOpen(false), []);
+  const closeSearch = useCallback(() => setSearch(false), [setSearch]);
+  const closeShed = useCallback(() => setShedOpen(false), [setShedOpen]);
 
   const switchToChain = (id: number) => {
     pickChain(id);
@@ -129,10 +130,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
 
-      {/* Living illustrated farmstead backdrop behind the entire game world */}
+      {/* Illustrated farmstead backdrop: shows Farmhand scene on Home, calm meadow on secondary screens */}
       <div className="game-world-backdrop" aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised full-bleed world backdrop */}
-        <img src={art.farmWorldBg.src} alt="" width={art.farmWorldBg.width} height={art.farmWorldBg.height} fetchPriority="high" />
+        <img src={worldBackdrop.src} alt="" width={worldBackdrop.width} height={worldBackdrop.height} fetchPriority="high" />
         <div className="game-world-wash" />
       </div>
 

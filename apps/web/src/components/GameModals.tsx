@@ -123,7 +123,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Friendly explanation of the on-chain fence & Chainlink Price-Guard Scarecrow. */
+/** Friendly explanation of the on-chain fence & Chainlink Price Guard. */
 export function FenceRulesModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
@@ -136,7 +136,7 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="game-modal-intro">
-        <SpotArt asset={art.priceScarecrow} className="game-modal-character" />
+        <SpotArt asset={art.priceGuardScale} className="game-modal-character" />
         <div>
           <p className="game-modal-lead">
             Every rule lives inside your own vault contract on-chain. Your Farmhand can only trade inside the fence you build.

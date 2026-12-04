@@ -37,11 +37,11 @@ export function AdaptersScreen() {
       {vault && scope.verified && scope.state.error && <ReadError title="Could not read enabled adapters" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>{errorMessage(scope.state.error)}</ReadError>}
       {vault && scope.origin.data?.status === "unverified" && <Notice kind="danger">{scope.origin.data.reason} Adapter changes are not offered.</Notice>}
       {config.routeUnavailable && (
-        <aside className="scarecrow-caveat" aria-label="Price Guard heads-up">
-          <SpotArt asset={art.priceScarecrow} className="scarecrow-caveat-art" />
+        <aside className="price-guard-caveat" aria-label="Price Guard heads-up">
+          <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
             <strong>Price Guard heads-up on {config.name}</strong>
-            <p>&ldquo;This test pool&apos;s price is far from Chainlink&apos;s real price, so I&apos;d block buy trades here to keep your vault safe.&rdquo;</p>
+            <p>This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe.</p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>
         </aside>

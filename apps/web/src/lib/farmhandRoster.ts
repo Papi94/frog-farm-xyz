@@ -9,7 +9,7 @@ import { formatDuration, formatRelative } from "./format";
 import { grantStatus } from "./policy";
 import { amountText, tokenMeta } from "./tokens";
 
-export type StrategyId = "weathervane" | "trench-digger" | "balancer" | "custom";
+export type StrategyId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 
 export interface StrategyProfile {
   id: StrategyId;
@@ -23,6 +23,7 @@ export interface StrategyProfile {
   activeArt: ArtAsset;
   restingArt: ArtAsset;
   isOutsideAgent?: boolean;
+  comingLater?: boolean;
 }
 
 export const WEATHERVANE_STEPS = [
@@ -33,8 +34,8 @@ export const WEATHERVANE_STEPS = [
   },
   {
     step: "2",
-    title: "Published signal score",
-    body: "Trend, volatility, exchange data, and news propose a direction. News can only make it hold back, never trade.",
+    title: "50-day trend and News Gate",
+    body: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. News Gate pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks.",
   },
   {
     step: "3",
@@ -53,10 +54,10 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     id: "weathervane",
     schemaId: "weathervane.v1",
     name: "Weathervane",
-    badge: "Main strategy",
-    tagline: "Reads market signals, builds on pullbacks, and trims when heavy.",
-    howItDecides: "Fixed rules lead. A published signal score proposes moves, news can only hold back, and a decision model confirms or vetoes.",
-    markets: "Hedera: BTC and ETH. Base: BTC, ETH, and about 10 tokenized stocks later.",
+    badge: "50-day trend",
+    tagline: "Holds 60% above its 50-day average plus 3%, moves to cash below minus 3%, and holds steady in between.",
+    howItDecides: "Fixed rules lead. Rides the 50-day trend, pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks, and checks your on-chain Chainlink floor.",
+    markets: "Hedera: BTC and ETH. Base: BTC and ETH.",
     availability: "Permissions ready on live testnets. Hosted runner not active yet.",
     activeArt: art.weathervane,
     restingArt: art.weathervaneResting,
@@ -66,33 +67,33 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "trench-digger.v1",
     name: "Trench Digger",
     badge: "Dip buyer",
-    tagline: "Buys when the market drops past your trigger and never sells.",
-    howItDecides: "Watches 24-hour drops, pullback from recent high, and dip below recent average using Coinbase data cross-checked against Chainlink. Holds if the two disagree by more than 2%.",
+    tagline: "Buys dips by amounts you set and never sells.",
+    howItDecides: "Watches your dip triggers cross-checked against Chainlink and pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
     markets: "Works on any whitelisted pair your vault permits.",
     availability: "Configurable on the hire page using schema trench-digger.v1.",
     activeArt: art.trenchDigger,
     restingArt: art.trenchDigger,
   },
   {
-    id: "balancer",
-    schemaId: "balancer.v1",
-    name: "Balancer",
-    badge: "50/50 mix",
-    tagline: "Keeps a steady target mix across your basket and rarely trades.",
-    howItDecides: "Rules only. Trims or adds only when holdings drift past your band, subject to your Chainlink floor.",
-    markets: "Multi-asset baskets on Hedera and Base.",
-    availability: "Configurable on the hire page using schema balancer.v1.",
-    activeArt: art.balancer,
-    restingArt: art.balancer,
+    id: "blue-chip",
+    name: "Blue Chip",
+    badge: "Coming later",
+    tagline: "Stocks agent on Base mainnet, coming later.",
+    howItDecides: "Built for tokenized stocks on Base mainnet with market-hours awareness and strict Chainlink price-floor protection.",
+    markets: "Tokenized stocks on Base mainnet, coming later.",
+    availability: "Coming later on Base mainnet.",
+    activeArt: art.blueChipPepe,
+    restingArt: art.blueChipPepe,
+    comingLater: true,
   },
   {
     id: "custom",
     name: "Bring your own agent",
-    badge: "Outside agent",
+    badge: "Coming soon",
     tagline: "Grant a scoped permit to your own bot or trading agent.",
     howItDecides: "Not run by Frog Farm. Your vault still enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
-    availability: "Ready today. Paste your operator address when setting permissions.",
+    availability: "Coming soon. Paste your operator address when setting permissions.",
     activeArt: art.customAgentFarmhand,
     restingArt: art.customAgentFarmhand,
     isOutsideAgent: true,

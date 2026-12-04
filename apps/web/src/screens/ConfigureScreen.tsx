@@ -90,7 +90,7 @@ export function ConfigureScreen() {
             <SpotArt asset={art.weathervane} className="strategy-art-hero" />
             <h3>Weathervane</h3>
             <p className="muted small">
-              Builds BTC or ETH on pullbacks and trims when heavy. News can only make it hold back, never force a trade.
+              Rides the 50-day trend. In the market when the trend is up, in cash when it breaks. News can only make it hold back, never force a trade.
             </p>
           </section>
         </aside>

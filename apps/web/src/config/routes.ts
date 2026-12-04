@@ -11,7 +11,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/vault", title: "Vault · your funds", description: "The Barn: deposit, balances, trading permissions, Farmhand, and activity.", icon: "layers" },
   { path: "/deploy", title: "Create vault", description: "Deploy a new personal FrogVault, or add an existing factory-verified vault.", icon: "plus" },
   { path: "/withdraw", title: "Withdraw funds", description: "Move tokens back to your wallet, plus advanced owner calls.", icon: "wallet" },
-  { path: "/farmhands", title: "Farmhands · trading agents", description: "Weathervane, Trench Digger, Balancer, or bring your own operator.", icon: "seed" },
+  { path: "/farmhands", title: "Farmhands · trading agents", description: "Weathervane, Trench Digger, Blue Chip, or bring your own agent.", icon: "seed" },
   { path: "/permissions", title: "Permissions", description: "Hire a Farmhand with per-trade caps, budgets, rate limits, and expiry.", icon: "shield" },
   { path: "/revoke", title: "Revoke permissions", description: "Permanently revoke active permissions or look up older IDs.", icon: "lock" },
   { path: "/activity", title: "Activity · trade history", description: "Verified on-chain trades, deposits, withdrawals, and permission changes.", icon: "book" },

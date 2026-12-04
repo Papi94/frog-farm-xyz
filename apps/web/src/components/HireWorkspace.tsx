@@ -248,11 +248,9 @@ export function HireWorkspace({
         ];
       }
       const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd);
-      const sumTargets = split.reduce((s, r) => s + r.targetPct, 0);
       return {
         ...prev,
         basket: split,
-        stableTargetPct: prev.farmhand === "balancer" ? Math.max(0, 100 - sumTargets) : prev.stableTargetPct,
       };
     });
   };
@@ -268,7 +266,6 @@ export function HireWorkspace({
       windowHours: preset.windowHours,
       expiryDays: preset.expiryDays,
       buySize: preset.buySize,
-      stepUsd: preset.stepUsd,
       basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd),
     }));
   };
@@ -419,7 +416,7 @@ export function HireWorkspace({
   const canSign = !signDisabledReason && !txBusy && !reviewing;
 
   const totalTargetPct = draft.basket.reduce((s, r) => s + Math.round(r.targetPct), 0);
-  const cashSharePct = draft.farmhand === "balancer" ? Math.round(draft.stableTargetPct) : Math.max(0, 100 - totalTargetPct);
+  const cashSharePct = Math.max(0, 100 - totalTargetPct);
 
   return (
     <div className="hire-workspace">
@@ -432,8 +429,8 @@ export function HireWorkspace({
       {ownerNote}
 
       {config.routeUnavailable && (
-        <aside className="scarecrow-caveat" aria-label="Price check heads-up">
-          <SpotArt asset={art.priceGuardScale} className="scarecrow-caveat-art" />
+        <aside className="price-guard-caveat" aria-label="Price check heads-up">
+          <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
             <strong>Fair-price heads-up on {config.name}</strong>
             <p>
@@ -469,7 +466,7 @@ export function HireWorkspace({
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  className={`hire-fh-option ${selected ? "is-selected" : ""}`}
+                  className={`hire-fh-option ${selected ? "is-selected" : ""} ${item.comingLater ? "is-coming-later" : ""}`}
                   onClick={() => selectFarmhand(item.id)}
                 >
                   <SpotArt asset={item.activeArt} className="hire-fh-art" />
@@ -497,6 +494,10 @@ export function HireWorkspace({
               )}
               <small className="muted">Not run by Frog Farm. Your vault enforces every cap and price floor on-chain.</small>
             </label>
+          ) : draft.farmhand === "blue-chip" ? (
+            <p className="small muted hire-op-line">
+              Blue Chip is our Base mainnet stocks specialist, coming later. Choose Weathervane, Trench Digger, or your own agent to hire today.
+            </p>
           ) : (
             <p className="small muted hire-op-line">
               {knownOperator ? (
@@ -564,8 +565,8 @@ export function HireWorkspace({
             })}
           </div>
 
-          {/* Live visual mix bar for Weathervane & Balancer */}
-          {draft.basket.length > 0 && (draft.farmhand === "weathervane" || draft.farmhand === "balancer") && (
+          {/* Live visual mix bar for Weathervane */}
+          {draft.basket.length > 0 && draft.farmhand === "weathervane" && (
             <div className="hire-mix-wrap" aria-label="Target basket mix">
               <div className="hire-mix-bar">
                 {draft.basket.map((row, idx) => (
@@ -620,11 +621,9 @@ export function HireWorkspace({
                         <span className="hire-row-summary">
                           {draft.farmhand === "weathervane"
                             ? `Target ${row.targetPct}% · Trim ${row.trimAbovePct}% · Cap ${row.buyCap} ${draft.stableSymbol}`
-                            : draft.farmhand === "balancer"
-                              ? `Target ${row.targetPct}% · Band ±${draft.bandPts} pts · Cap ${row.buyCap} ${draft.stableSymbol}`
-                              : draft.farmhand === "trench-digger"
-                                ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
-                                : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
+                            : draft.farmhand === "trench-digger"
+                              ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
+                              : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
                         </span>
                         <span className="hire-row-trail">
                           {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
@@ -669,30 +668,28 @@ export function HireWorkspace({
                     {isOpen && (
                       <div className="hire-basket-row-detail">
                         {check && <p className="small muted">{check.detail}</p>}
-                        {(draft.farmhand === "weathervane" || draft.farmhand === "balancer") && (
+                        {draft.farmhand === "weathervane" && (
                           <div className="hire-slider-pair">
                             <label className="field">
                               <span>Target share: {row.targetPct}%</span>
                               <input
                                 type="range"
-                                min={draft.farmhand === "weathervane" ? 5 : 1}
-                                max={draft.farmhand === "weathervane" ? 60 : 95}
+                                min={5}
+                                max={60}
                                 value={row.targetPct}
                                 onChange={(e) => updateRow(row.address, { targetPct: Number(e.target.value) })}
                               />
                             </label>
-                            {draft.farmhand === "weathervane" && (
-                              <label className="field">
-                                <span>Trim above: {row.trimAbovePct}%</span>
-                                <input
-                                  type="range"
-                                  min={6}
-                                  max={80}
-                                  value={row.trimAbovePct}
-                                  onChange={(e) => updateRow(row.address, { trimAbovePct: Number(e.target.value) })}
-                                />
-                              </label>
-                            )}
+                            <label className="field">
+                              <span>Trim above: {row.trimAbovePct}%</span>
+                              <input
+                                type="range"
+                                min={6}
+                                max={80}
+                                value={row.trimAbovePct}
+                                onChange={(e) => updateRow(row.address, { trimAbovePct: Number(e.target.value) })}
+                              />
+                            </label>
                           </div>
                         )}
 
@@ -949,42 +946,6 @@ export function HireWorkspace({
                     max={10}
                     value={draft.maxSourceGapPct}
                     onChange={(e) => onDraftChange((prev) => ({ ...prev, maxSourceGapPct: Number(e.target.value) }))}
-                  />
-                </label>
-              </div>
-            </section>
-          )}
-
-          {draft.farmhand === "balancer" && (
-            <section className="hire-adjust-group">
-              <h3>Balancer targets, band, and step</h3>
-              <div className="form-grid">
-                <label className="field">
-                  <span>Cash target share · {draft.stableSymbol} %</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={99}
-                    value={draft.stableTargetPct}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, stableTargetPct: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className="field">
-                  <span>Drift band · percentage points</span>
-                  <input
-                    type="number"
-                    min={3}
-                    max={15}
-                    value={draft.bandPts}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, bandPts: Number(e.target.value) }))}
-                  />
-                </label>
-                <label className="field">
-                  <span>Step size per rebalance · {draft.stableSymbol}</span>
-                  <input
-                    inputMode="decimal"
-                    value={draft.stepUsd}
-                    onChange={(e) => onDraftChange((prev) => ({ ...prev, stepUsd: e.target.value }))}
                   />
                 </label>
               </div>
