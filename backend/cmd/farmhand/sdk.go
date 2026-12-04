@@ -59,7 +59,8 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if err != nil {
 		return fmt.Errorf("--settings: %w", err)
 	}
-	eng, err := sdk.NewEngine(spec, raw, sdk.Options{})
+	skew := sdkSkew(cfg.Chain.Execution.FeedFutureSkew())
+	eng, err := sdk.NewEngine(spec, raw, sdk.Options{FutureSkew: skew})
 	if err != nil {
 		return err
 	}
@@ -75,6 +76,7 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	}
 	srcs, err := sources.ForNeeds(spec.Signals, []string{mkt}, sources.Env{
 		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
+		ClockSkew: skew,
 	})
 	if err != nil {
 		return err
@@ -98,6 +100,15 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
 		"parked", hist.Parked != nil)
 	return nil
+}
+
+// sdkSkew maps the chain config's feed future skew, where zero is strict, to the SDK's, where zero is the default and
+// a negative value is strict.
+func sdkSkew(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }
 
 func readSettings(path string) ([]byte, error) {

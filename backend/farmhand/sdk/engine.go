@@ -49,6 +49,10 @@ type Options struct {
 	// MaxSpreadBps is the highest per-token spread the engine trades through. Zero means RecommendedMaxSpreadBps. A
 	// default-roster strategy never gets more than RecommendedMaxSpreadBps, whatever is set here.
 	MaxSpreadBps int64
+	// FutureSkew is how far after the tick time a signal's time may be and still count as fresh, for clock skew. Zero
+	// means FutureSkew (30 seconds), a negative value none, and it is capped at MaxFutureSkew. Signals further ahead
+	// are stale.
+	FutureSkew time.Duration
 }
 
 // NewEngine decodes the settings with the spec's codec and builds the strategy, guards, and sizer.
@@ -215,6 +219,7 @@ type Outcome struct {
 func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	snap = snap.Clone()
 	snap.Settings = e.Settings()
+	snap.FutureSkew = e.opts.FutureSkew
 	o := Outcome{
 		Strategy: e.spec.Name, Version: e.spec.Version, Rulebook: e.spec.Rulebook,
 		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
@@ -270,7 +275,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		}
 		st := SignalState{Key: n.Key(snap.Asset.Market)}
 		if sig, ok := snap.Signals[st.Key]; ok {
-			st.Present, st.Fresh = true, sig.Fresh(now)
+			st.Present, st.Fresh = true, sig.FreshWithin(now, snap.Skew())
 			st.AgeSeconds = int64(now.Sub(sig.At) / time.Second)
 		}
 		o.Signals = append(o.Signals, st)

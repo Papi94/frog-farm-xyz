@@ -264,7 +264,7 @@ func run(args []string) (err error) {
 			SequencerFeed: cfg.Chain.SequencerUptimeFeed,
 			BuyGrant:      prm.GrantIDs.Buy, SellGrant: prm.GrantIDs.Sell,
 		},
-		Snapshots:       market.NewReader(client),
+		Snapshots:       market.NewReader(client).WithFutureSkew(cfg.Chain.Execution.FeedFutureSkew()),
 		Provider:        prov,
 		ProviderTimeout: time.Duration(exe.ProviderTimeoutSecs) * time.Second,
 		Policy:          pol,

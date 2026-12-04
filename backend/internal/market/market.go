@@ -66,7 +66,9 @@ type Price struct {
 	Answer    *big.Int       `json:"answer"`
 	Decimals  uint8          `json:"decimals"`
 	UpdatedAt int64          `json:"updatedAt"`
-	Age       int64          `json:"ageSeconds"`
+	// Age is how old the round is at the snapshot's block time. A round up to the reader's future skew ahead of that
+	// time counts as age 0; one further ahead keeps its negative age and is unusable.
+	Age int64 `json:"ageSeconds"`
 	// Usable is true when the answer is positive, the round is complete, and the age is within the vault's limit.
 	Usable bool `json:"usable"`
 }
@@ -151,13 +153,31 @@ type Request struct {
 	SellGrant     *big.Int
 }
 
+// DefaultFutureSkew is how far ahead of the snapshot's block time a Chainlink round may be stamped and still count as
+// current. Clocks drift: on Hedera a round stamped 2 seconds after the latest block made the feed unusable for a tick.
+// A round further ahead is rejected as from the future. The vault's own check at execution stays authoritative.
+const DefaultFutureSkew = 30 * time.Second
+
+// MaxFutureSkew bounds the configurable skew.
+const MaxFutureSkew = 2 * time.Minute
+
 // Reader builds snapshots.
 type Reader struct {
-	chain Chain
+	chain      Chain
+	futureSkew int64 // seconds
 }
 
-// NewReader returns a snapshot reader.
-func NewReader(chain Chain) *Reader { return &Reader{chain: chain} }
+// NewReader returns a snapshot reader that tolerates DefaultFutureSkew.
+func NewReader(chain Chain) *Reader {
+	return &Reader{chain: chain, futureSkew: int64(DefaultFutureSkew / time.Second)}
+}
+
+// WithFutureSkew sets how far ahead of the block time a round may be stamped, clamped to [0, MaxFutureSkew], and
+// returns the reader.
+func (r *Reader) WithFutureSkew(d time.Duration) *Reader {
+	r.futureSkew = int64(min(max(d, 0), MaxFutureSkew) / time.Second)
+	return r
+}
 
 // Read reads all state at the latest block.
 func (r *Reader) Read(ctx context.Context, req Request) (Snapshot, error) {
@@ -269,6 +289,10 @@ func (r *Reader) price(ctx context.Context, feed common.Address, maxAge uint32, 
 	if updatedAt.IsInt64() {
 		p.UpdatedAt = updatedAt.Int64()
 		p.Age = now - p.UpdatedAt
+		if p.Age < 0 && -p.Age <= r.futureSkew {
+			// Slightly ahead of the block time: clock skew, not a round from the future.
+			p.Age = 0
+		}
 	}
 	p.Usable = answer.Sign() > 0 && roundID.Sign() > 0 && answeredIn.Cmp(roundID) >= 0 &&
 		p.UpdatedAt > 0 && p.Age >= 0 && maxAge > 0 && p.Age <= int64(maxAge)

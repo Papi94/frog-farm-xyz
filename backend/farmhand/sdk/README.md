@@ -79,7 +79,7 @@ Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink
 
 Coinbase's public market data needs no key. Coinbase allows 10 requests per second per IP on public endpoints, with bursts to 15, and at most 300 candles per request; the client pages at 300 and makes at most 10 pages. Responses must be `application/json`, at most 1 MiB, and parse strictly. Transport errors, 429, and 5xx are retried twice with backoff, honouring `Retry-After` up to 5 seconds; other statuses fail at once. Redirects are never followed, and only allowlisted hosts are called.
 
-Chainlink rounds are accepted only with a positive answer, a non-zero round, `answeredInRound` at or after the round, and an update time that is set and not in the future. Return data must be exactly the expected length.
+Chainlink rounds are accepted only with a positive answer, a non-zero round, `answeredInRound` at or after the round, and an update time that is set and at most 30 seconds ahead of the local clock. That tolerance, `FutureSkew`, also applies to Coinbase ticker times and to every freshness check; set it per engine with `Options.FutureSkew` and per source with `Env.ClockSkew`. Anything further ahead is rejected as from the future. Return data must be exactly the expected length.
 
 Tests use responses recorded from the live endpoints. To read the live sources once:
 
