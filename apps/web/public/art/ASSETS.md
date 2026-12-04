@@ -25,6 +25,8 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `farm-world-bg.webp` | 1376 × 768 · 130,076 B | Full-bleed illustrated Frog Farm homestead world backdrop with sunny sky band, barn, silo, frog pond, wooden fence, and open central meadow |
 | `farmer-welcome.webp` | 474 × 680 · 83,682 B · alpha | Classic Pepe farmer with a single woven straw hat, plaid shirt, denim overalls, garden spade and potted seedling, greeting owners on the Farm Home |
 | `price-scarecrow.webp` | 535 × 640 · 74,984 B · alpha | Friendly Price-Guard Scarecrow with stitched burlap smile, brass lantern, and perched tree frog, representing the Chainlink price-floor guardian |
+| `vault-barn-chest.webp` | 560 × 496 · 102,862 B · alpha | Closed honey-oak vault chest with wrought-iron straps, golden padlock, two tied seed pouches, and a sprout for the Barn and Harvest screens |
+| `contract-scroll-seal.webp` | 516 × 560 · 55,278 B · alpha | Rolled cream parchment work contract with terracotta-crimson leaf wax seal and carpenter pencil for Permits and Revoke |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -92,6 +94,8 @@ Three new illustrations extend the same dark forest-ink, flat matte storybook, v
 - **`farm-world-bg.webp`:** Full-bleed 16:9 countryside meadow beneath an uncluttered dusty-blue sky and cream clouds (leaving room for the floating Top HUD), with rolling sage hills, a terracotta-red Vault Barn and ribbed silo on the upper right, a slate-teal frog pond with lily pads in the lower left, leafy framing trees, a honey-wood perimeter fence, and an open sunny meadow with curving sandy path for live HTML farm plots. No characters, text, or UI.
 - **`farmer-welcome.webp`:** Full-body classic Pepe farmer with one clean single woven straw hat (replacing the double-hat hero), red plaid flannel shirt, denim overalls, leather boots, wooden planting spade, and a potted green seedling sprout. Isolated on genuine alpha transparency with crisp ink contours and zero halo.
 - **`price-scarecrow.webp`:** Friendly stitched-burlap Price-Guard Scarecrow in a single straw hat and patched sage-and-denim coat on a honey-wood stake, holding a warm brass lantern with a smiling green tree frog perched on his arm. Represents the protective Chainlink price floor without text or crypto logos. Isolated on genuine alpha transparency.
+- **`vault-barn-chest.webp`:** Chunky honey-oak farm vault chest with dark wrought-iron straps, brass corner rivets, closed golden padlock, two tied cream seed pouches, and a tiny two-leaf sprout. Used on the Barn (`/vault`) and Harvest (`/withdraw`) screens. Genuine alpha transparency.
+- **`contract-scroll-seal.webp`:** Curled cream parchment permit scroll with blank hand-inked ruling lines, terracotta-crimson wax seal embossed with a simple two-leaf sprout, sage ribbon tails, and a yellow carpenter pencil. Used on the Permits (`/permissions`) and Stop-work Gate (`/revoke`) screens. Genuine alpha transparency.
 
 ## Replacing or extending artwork
 

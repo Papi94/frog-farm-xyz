@@ -48,6 +48,18 @@ export const art = {
     height: 640,
     alt: "Friendly smiling farm scarecrow wearing a straw hat, carrying a brass lantern with a tiny green frog perched on its wooden arm.",
   },
+  vaultBarnChest: {
+    src: "/art/vault-barn-chest.webp",
+    width: 560,
+    height: 496,
+    alt: "Sturdy honey-oak vault chest locked with a brass padlock beside two tied linen seed pouches and a young green sprout.",
+  },
+  contractScrollSeal: {
+    src: "/art/contract-scroll-seal.webp",
+    width: 516,
+    height: 560,
+    alt: "Rolled parchment work permit scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
+  },
 } as const satisfies Record<string, ArtAsset>;
 
 export type FarmhandId = "blue-chip" | "hash";
