@@ -150,7 +150,7 @@ it("refuses the wallet write if the head keeps changing after simulation", async
   const { client, call, newBlock } = renewalRPC();
   call.mockImplementation(async () => { newBlock(buy.spent); });
   const send = vi.fn();
-  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("chain kept advancing");
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("Try signing again in a moment.");
   expect(call).toHaveBeenCalledTimes(3);
   expect(send).not.toHaveBeenCalled();
 });

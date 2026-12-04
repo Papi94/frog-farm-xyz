@@ -245,5 +245,5 @@ export async function signMoneyRenewal<T>(client: PublicClient, review: MoneyRen
     }
     head = latest;
   }
-  throw new Error("The chain kept advancing during the renewal check. Try signing again.");
+  throw new Error("Try signing again in a moment.");
 }
