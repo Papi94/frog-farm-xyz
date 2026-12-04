@@ -312,6 +312,15 @@ func TestGuardsG3G4G5G8(t *testing.T) {
 	if out := EvaluateGuards(p, base, gi, "0xp"); out.WaitBy != "G5" || out.State.State != GuardOK || len(out.Trips) != 0 {
 		t.Fatalf("G5 unknown: %+v", out)
 	}
+	// Unknown prices: wait, never park, even on a book that would park.
+	for _, zero := range []func(*GuardInputs){func(g *GuardInputs) { g.PriceNowE8 = 0 }, func(g *GuardInputs) { g.PriceBaselineE8 = 0 },
+		func(g *GuardInputs) { g.PriceDayAgoE8 = 0 }} {
+		gi := guardIn(testBook(fs...), p50k, p50k)
+		zero(&gi)
+		if out := EvaluateGuards(p, base, gi, "0xp"); out.WaitBy != "S1.prices" || out.State.State != GuardOK || len(out.Trips) != 0 {
+			t.Fatalf("unknown price: %+v", out)
+		}
+	}
 	// G8: Hedera's fixed 50 bps spread never trips the 125 bps limit.
 	if out := EvaluateGuards(p, base, guardIn(testBook(fs[:5]...), p50k, p50k), "0xp"); out.State.State != GuardOK {
 		t.Fatalf("G8 on Hedera: %+v", out)

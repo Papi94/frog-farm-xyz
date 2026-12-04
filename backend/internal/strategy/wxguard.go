@@ -416,6 +416,11 @@ func EvaluateGuards(p WxGuardParams, st WxGuardState, in GuardInputs, paramsHash
 		}
 	}
 
+	// Unknown prices must never trip a sticky park: the tick waits instead.
+	if in.PriceNowE8 <= 0 || in.PriceBaselineE8 <= 0 || in.PriceDayAgoE8 <= 0 || b.HirePriceE8 <= 0 {
+		out.WaitBy = "S1.prices"
+		return out
+	}
 	sinceBaseline := b.Window(st.Baseline, now, in.PriceBaselineE8, in.PriceNowE8)
 	out.TimingE6 = sinceBaseline.TimingE6
 	dayAgo := now.Add(-24 * time.Hour)
