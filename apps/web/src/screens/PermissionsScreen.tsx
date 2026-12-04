@@ -5,12 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { getAbiItem, getAddress, isAddress, toFunctionSelector, toFunctionSignature, type Address } from "viem";
-import { useConfig, usePublicClient } from "wagmi";
-import { writeContract } from "wagmi/actions";
+import { usePublicClient } from "wagmi";
 import { erc20Abi, frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { useFarmVaults, vaultHref } from "@/components/FarmContext";
-import { HireWorkspace, type HireCompletionState, type HireReviewSnapshot } from "@/components/HireWorkspace";
+import { HireWorkspace, type HireCompletionState } from "@/components/HireWorkspace";
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
 import { SpotArt } from "@/components/SpotArt";
@@ -20,7 +19,6 @@ import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS,
 import { findHireAsset } from "@/config/hireRegistry";
 import { hireReadClient, readHireSnapshot } from "@/farmhands/settings/chainFacts";
 import { useCurrentFarmhandSettings, useHireFarmhand } from "@/farmhands/settings/hooks";
-import type { HireReview } from "@/farmhands/settings/prepare";
 import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
@@ -37,14 +35,13 @@ import {
   type HireSettingsDraft,
   type HostedHireAdvanced,
 } from "@/lib/hireSettings";
-import { useActivity, useCompleteHostedGrants, useTx } from "@/lib/hooks";
+import { useActivity, useCompleteHostedGrants } from "@/lib/hooks";
 import { extractConfirmedGrants, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { buildSetupPreview, type PreviewCall } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { checkSetupRouteAvailability, type RouteAvailability } from "@/lib/routeAvailability";
-import { wasSubmitted, type TxOutcome } from "@/lib/tx";
 import {
   buildFloorSimulation,
   buildSetupCalls,
@@ -52,7 +49,6 @@ import {
   encodeMulticall,
   type FloorResult,
   type SetupInput,
-  type VaultCall,
 } from "@/lib/vaultCalls";
 import {
   buildWizardSetup,
@@ -61,17 +57,18 @@ import {
   type WizardForm,
   type WizardTokenRow,
 } from "@/lib/wizard";
+import {
+  buildCustomBuiltReview,
+  buildHostedBuiltReview,
+  executeHireSign,
+  type BuiltHireReview,
+} from "./hireSignFlow";
 
 const ENCODING_LABEL: Record<RouteEncoding, string> = {
   "uniswap-v3-path": "Uniswap v3 packed path · tokenIn | fee | tokenOut",
   "uniswap-v4-poolkey": "Uniswap v4 exact PoolKey · 160 bytes",
   "token-pair": "OracleSwapAdapter pair · tokenIn + tokenOut",
 };
-
-interface BuiltReview extends HireReviewSnapshot {
-  calls?: VaultCall[];
-  hireReview?: HireReview;
-}
 
 function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
   if (customOperator || !hasKnownOperator) return "custom";
@@ -136,9 +133,7 @@ function HireController({
   rawFarmhand: string | null;
 }) {
   const { config } = scope;
-  const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
-  const tx = useTx();
   const hire = useHireFarmhand({
     config,
     vault: state.address,
@@ -163,8 +158,10 @@ function HireController({
     farmhandLabel: activeHostedName,
     onConfirmed: () => {
       hire.clearReview();
+      hire.tx.reset();
       setReview(null);
       setAcknowledged(false);
+      setWalletCancelled(false);
       void completeHosted.refetch();
       void currentSettingsQuery.refetch();
       void activity.refetch();
@@ -192,10 +189,11 @@ function HireController({
   const [customOperatorAddress, setCustomOperatorAddress] = useState("");
   const [advancedForm, setAdvancedForm] = useState<WizardForm>(() => initialWizardForm(config));
   const [advancedConfirmed, setAdvancedConfirmed] = useState(false);
-  const [review, setReview] = useState<BuiltReview | null>(null);
+  const [review, setReview] = useState<BuiltHireReview | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const [acknowledged, setAcknowledged] = useState(false);
+  const [walletCancelled, setWalletCancelled] = useState(false);
   const [completion, setCompletion] = useState<HireCompletionState>(null);
   const [checkingAgain, setCheckingAgain] = useState(false);
 
@@ -301,7 +299,9 @@ function HireController({
   const updateDraft = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
     setDraft((prev) => updater(prev));
     hire.clearReview();
+    hire.tx.reset();
     setAcknowledged(false);
+    setWalletCancelled(false);
   };
 
   const updateAdvanced = (patch: (f: WizardForm) => void) => {
@@ -311,7 +311,9 @@ function HireController({
       return next;
     });
     hire.clearReview();
+    hire.tx.reset();
     setAcknowledged(false);
+    setWalletCancelled(false);
   };
 
   const resolveOperator = (): Address | undefined => {
@@ -339,6 +341,8 @@ function HireController({
     setReview(null);
     setReviewError(undefined);
     setAcknowledged(false);
+    setWalletCancelled(false);
+    hire.tx.reset();
     try {
       const effectiveOperator = resolveOperator();
       const guard = checkHostedHireGuard({
@@ -364,23 +368,9 @@ function HireController({
           advanced: hostedAdvanced,
           replaceGrantIds: activeHostedGrantIds,
         });
-        const blockingErrors = hireReview.checks
-          .filter((c) => c.severity === "blocking" && c.code !== "simulation-failed")
-          .map((c) => c.text);
-        const warnings = hireReview.checks.filter((c) => c.severity === "warning").map((c) => c.text);
-        const simFailedCheck = hireReview.checks.find((c) => c.code === "simulation-failed");
-        const simulation: BuiltReview["simulation"] =
-          hireReview.simulation === "passed"
-            ? { ok: true }
-            : hireReview.simulation === "failed"
-              ? { ok: false, error: simFailedCheck?.text ?? "Transaction simulation failed." }
-              : !scope.ownerActions
-                ? { skipped: "Connect the vault owner wallet on this network to simulate." }
-                : undefined;
-
         const signedPlan = hireReview.plan;
         const permit = signedPlan ?? hireReview.permit;
-        let preview: BuiltReview["preview"];
+        let preview: BuiltHireReview["preview"];
         if (permit && hireReview.transaction && hire.registry.adapter) {
           const setupInput: SetupInput = {
             adapter: hire.registry.adapter.address,
@@ -443,7 +433,7 @@ function HireController({
         }
 
         const fee =
-          client && scope.account && hireReview.transaction && simulation && "ok" in simulation && simulation.ok
+          client && scope.account && hireReview.transaction && hireReview.simulation === "passed"
             ? await estimateNetworkFee(
                 client,
                 { account: scope.account, to: state.address, data: hireReview.transaction.data },
@@ -451,21 +441,15 @@ function HireController({
               )
             : undefined;
 
-        setReview({
-          key: draftKey,
-          errors: blockingErrors,
-          warnings,
-          calls: hireReview.transaction?.calls,
-          preview,
-          simulation,
-          checks: hireReview.checks,
-          limitsStatement: permit?.limits.statement,
-          plan: signedPlan,
-          transaction: hireReview.transaction,
-          canSign: hireReview.canSign,
-          estimatedFee: fee?.label,
-          hireReview,
-        });
+        setReview(
+          buildHostedBuiltReview({
+            key: draftKey,
+            hireReview,
+            ownerActions: scope.ownerActions,
+            preview,
+            estimatedFee: fee?.label,
+          }),
+        );
         return;
       }
 
@@ -481,21 +465,13 @@ function HireController({
       }
       const input = built.input;
       const calls = buildSetupCalls(input);
+      const hireReview = await hire.prepareCustomHire(calls);
 
-      let simulation: BuiltReview["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
       let routeChecks: RouteAvailability[] | undefined;
 
-      if (!scope.account) {
-        simulation = { skipped: "Connect the owner wallet to simulate." };
-      } else {
-        try {
-          await client.call({ account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) });
-          simulation = { ok: true };
-        } catch (e) {
-          simulation = { ok: false, error: describeRevert(e) };
-        }
-        if (simulation.ok && draft.basket.length === 1 && draft.stableAddress) {
+      if (scope.account) {
+        if (hireReview.simulation === "passed" && draft.basket.length === 1 && draft.stableAddress) {
           const single = buildWizardSetup(
             (() => {
               const s = structuredClone(advancedForm);
@@ -561,7 +537,7 @@ function HireController({
       });
 
       const fee =
-        client && scope.account && simulation && "ok" in simulation && simulation.ok
+        client && scope.account && hireReview.simulation === "passed"
           ? await estimateNetworkFee(
               client,
               { account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) },
@@ -569,16 +545,18 @@ function HireController({
             )
           : undefined;
 
-      setReview({
-        key: draftKey,
-        errors: built.errors,
-        warnings: built.warnings,
-        calls,
-        preview,
-        simulation,
-        routeChecks,
-        estimatedFee: fee?.label,
-      });
+      setReview(
+        buildCustomBuiltReview({
+          key: draftKey,
+          errors: built.errors,
+          warnings: built.warnings,
+          hireReview,
+          ownerActions: scope.ownerActions,
+          preview,
+          routeChecks,
+          estimatedFee: fee?.label,
+        }),
+      );
     } catch (e) {
       setReviewError(errorMessage(e));
     } finally {
@@ -587,7 +565,6 @@ function HireController({
   };
 
   const sign = async () => {
-    if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
     const effectiveOperator = resolveOperator();
     const guard = checkHostedHireGuard({
       farmhand: draft.farmhand,
@@ -598,95 +575,77 @@ function HireController({
       hostedGrantsError: completeHosted.error,
       hostedFarmhand,
     });
-      const canAtomicReplace =
-        isHostedBasket &&
-        completeHosted.complete &&
-        hostedFarmhand.status === "active" &&
-        activeHostedGrantIds.length > 0;
-      if (guard.blocked && !(guard.kind === "already-hired" && canAtomicReplace)) {
-        setReviewError(guard.reason);
-        return;
-      }
-      if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
-        setReviewError("Build and simulate a fresh transaction for this vault before signing.");
-        return;
-      }
-      if (currentReview.hireReview && !currentReview.hireReview.canSign) return;
-      setReviewError(undefined);
-      const expectedFirstId = state.nextGrantId;
-      const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
-      const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
-      const farmhandSlug =
-        draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? draft.farmhand : undefined;
-      const isKnownFarmhand = draft.farmhand !== "custom";
-      const bundle = buildCanonicalSettings(draft, config.id);
-      const replacedName = canAtomicReplace ? activeHostedName : undefined;
+    const canAtomicReplace =
+      isHostedBasket &&
+      completeHosted.complete &&
+      hostedFarmhand.status === "active" &&
+      activeHostedGrantIds.length > 0;
 
-      let outcome: TxOutcome;
-      try {
-        outcome = isHostedBasket
-          ? await hire.sign(currentReview.hireReview!)
-          : await tx.run(config.id, () =>
-              writeContract(wagmiConfig, {
-                chainId: config.id,
-                address: state.address,
-                abi: frogVaultAbi,
-                functionName: "multicall",
-                args: [currentReview.calls!.map((c) => c.data)],
-              }),
-            );
-      } catch (e) {
-        setReviewError(errorMessage(e));
-        setReview(null);
-        setAcknowledged(false);
-        return;
-      }
-      if (wasSubmitted(outcome)) {
-        const reviewedTx = currentReview.transaction;
-        setReview(null);
-        setAcknowledged(false);
-        if (outcome.kind === "confirmed") {
-          const grants = extractConfirmedGrants(outcome.receipt, state.address);
-          let settingsBound = false;
-          if (reviewedTx) {
-            try {
-              const decoded = decodeSettingsTransaction(reviewedTx.data);
-              settingsBound = decoded.settingsHash === reviewedTx.settingsHash;
-            } catch {
-              settingsBound = false;
-            }
-          }
-          setCompletion({
-            kind: "confirmed",
-            hash: outcome.hash,
-            grants,
-            operatorName,
-            farmhandSlug,
-            isKnownFarmhand,
-            replacedName,
-            settingsSchemaId: bundle?.schemaId,
-            settingsHash: reviewedTx?.settingsHash ?? bundle?.hash,
-            settingsBound,
-            assetCount: draft.basket.length,
-          });
-          void scope.state.refetch();
-          void completeHosted.refetch();
-          void currentSettingsQuery.refetch();
-          void activity.refetch();
-          void hireSnapshotQuery.refetch();
-        } else if (outcome.kind === "unconfirmed") {
-          setCompletion({
-            kind: "unconfirmed",
-            hash: outcome.hash,
-            expectedFirstId,
-            operatorName,
-            isKnownFarmhand,
-            error: outcome.error,
-          });
-        } else if (outcome.kind === "reverted") {
-          setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
+    const expectedFirstId = state.nextGrantId;
+    const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
+    const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
+    const farmhandSlug =
+      draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? draft.farmhand : undefined;
+    const isKnownFarmhand = draft.farmhand !== "custom";
+    const bundle = buildCanonicalSettings(draft, config.id);
+    const replacedName = canAtomicReplace ? activeHostedName : undefined;
+    const reviewedTx = currentReview?.transaction;
+
+    const result = await executeHireSign({
+      currentReview,
+      guard,
+      canAtomicReplace,
+      signReview: hire.sign,
+      setReview,
+      setReviewError,
+      setAcknowledged,
+      setWalletCancelled,
+      resetTx: hire.tx.reset,
+    });
+
+    if (result.status !== "submitted") return;
+    const { outcome } = result;
+    if (outcome.kind === "confirmed") {
+      const grants = extractConfirmedGrants(outcome.receipt, state.address);
+      let settingsBound = false;
+      if (reviewedTx) {
+        try {
+          const decoded = decodeSettingsTransaction(reviewedTx.data);
+          settingsBound = decoded.settingsHash === reviewedTx.settingsHash;
+        } catch {
+          settingsBound = false;
         }
       }
+      setCompletion({
+        kind: "confirmed",
+        hash: outcome.hash,
+        grants,
+        operatorName,
+        farmhandSlug,
+        isKnownFarmhand,
+        replacedName,
+        settingsSchemaId: bundle?.schemaId,
+        settingsHash: reviewedTx?.settingsHash ?? bundle?.hash,
+        settingsBound,
+        assetCount: draft.basket.length,
+      });
+      void scope.state.refetch();
+      void completeHosted.refetch();
+      void currentSettingsQuery.refetch();
+      void activity.refetch();
+      void hireSnapshotQuery.refetch();
+    } else if (outcome.kind === "unconfirmed") {
+      setCompletion({
+        kind: "unconfirmed",
+        hash: outcome.hash,
+        expectedFirstId,
+        operatorName,
+        isKnownFarmhand,
+        error: outcome.error,
+      });
+    } else if (outcome.kind === "reverted") {
+      setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
+    }
   };
 
   const checkUnconfirmed = async () => {
@@ -732,14 +691,14 @@ function HireController({
     setCompletion(null);
     setReview(null);
     setAcknowledged(false);
+    setWalletCancelled(false);
     hire.clearReview();
     hire.tx.reset();
-    tx.reset();
   };
 
   const adapter = adapterInfo(config, advancedForm.adapter);
   const v4Pool = config.uniswapV4?.pools[advancedForm.grant.v4Pool];
-  const activeTx = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? hire.tx : tx;
+  const activeTx = hire.tx;
   const phase = txFlowPhase(activeTx.state);
   const hasHighSpread = advancedForm.tokens.some((row) => Number(row.spreadBps || DEFAULT_SPREAD_BPS) > DEFAULT_SPREAD_BPS);
 
@@ -859,7 +818,9 @@ function HireController({
                 onChange={(e) => {
                   setAdvancedConfirmed(e.target.checked);
                   hire.clearReview();
+                  hire.tx.reset();
                   setAcknowledged(false);
+                  setWalletCancelled(false);
                 }}
               />
               <span>Confirm spreads above {DEFAULT_SPREAD_BPS} bps for this permission batch.</span>
@@ -890,7 +851,9 @@ function HireController({
         onCustomOperatorChange={(next) => {
           setCustomOperatorAddress(next);
           hire.clearReview();
+          hire.tx.reset();
           setAcknowledged(false);
+          setWalletCancelled(false);
         }}
         draft={draft}
         onDraftChange={updateDraft}
@@ -936,6 +899,7 @@ function HireController({
         onSign={() => void sign()}
         txState={activeTx.state}
         txBusy={activeTx.busy}
+        walletCancelled={walletCancelled}
         inFlightPhase={phase === "in-flight"}
         inFlightHash={txHashOf(activeTx.state)}
         completion={completion}

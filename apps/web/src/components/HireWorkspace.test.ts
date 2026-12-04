@@ -4,11 +4,13 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import type { Address, Hex } from "viem";
-import { describe, expect, it } from "vitest";
-import { hederaTestnetConfig } from "@/config/chains";
+import type { Address, Hex, TransactionReceipt } from "viem";
+import { describe, expect, it, vi } from "vitest";
+import { hederaTestnetConfig, type ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
+import type { HireReview, HireScope } from "@/farmhands/settings/prepare";
+import { captureHireSigningApproval, requireHireSigningReview } from "@/farmhands/settings/signing";
 import { TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { formatTokenAmount } from "@/lib/format";
@@ -20,7 +22,14 @@ import {
   type SignedHirePlan,
 } from "@/lib/hireSettings";
 import { buildSetupPreview } from "@/lib/preview";
+import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
 import { routesByHash } from "@/lib/wizard";
+import {
+  buildCustomBuiltReview,
+  buildHostedBuiltReview,
+  executeHireSign,
+  type BuiltHireReview,
+} from "@/screens/hireSignFlow";
 import {
   extractSignedPlanView,
   HireWorkspace,
@@ -249,6 +258,12 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).toContain(view!.howItEndsLine);
     expect(text).toContain("Before MetaMask opens");
     expect(text).toContain("Funds leaving your vault right now: none");
+    expect(text).toContain("Major-news pause · On");
+    expect(text).toContain("Pauses new buys around major news.");
+    expect(text).not.toMatch(/News Gate/i);
+    expect(html).not.toContain("Expiry · days from now");
+    expect(html).toContain('aria-readonly="true"');
+    expect(html).toContain('value="30 days"');
   });
 
   it("renders Trench Digger Take profit (+10%, 50%, stop and +20%, 25%, repeat) matching exact signed grants and catalog endings", () => {
@@ -521,6 +536,433 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(doneText).toContain("Open your vault");
     expect(doneText).not.toMatch(/hire another farmhand/i);
   });
+
+  it("renders per-asset exact limits for multi-asset Trench Digger plans without summing sell budgets across different tokens", () => {
+    const tWethToken = {
+      address: "0x2222222222222222222222222222222222222222" as Address,
+      symbol: "tWETH",
+      name: "Test Wrapped Ether",
+      decimals: 18,
+      kind: "test" as const,
+      feed: {
+        address: "0x3333333333333333333333333333333333333333" as Address,
+        description: "Chainlink ETH / USD",
+        decimals: 8,
+        heartbeatSeconds: 86_400,
+      },
+    };
+    const multiConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      tokens: [...hederaTestnetConfig.tokens, tWethToken],
+    };
+    const multiRegistry = getHireRegistry(multiConfig);
+    const multiStable = multiRegistry.settlement!;
+    const tWbtc = multiRegistry.assets.find((asset) => asset.symbol === "tWBTC")!;
+    const tWeth = multiRegistry.assets.find((asset) => asset.symbol === "tWETH")!;
+    expect(tWbtc.decimals).toBe(8);
+    expect(tWeth.decimals).toBe(18);
+
+    const multiDraft: HireSettingsDraft = {
+      ...createInitialHireDraft({
+        farmhand: "trench-digger",
+        stable: multiStable,
+        initialAssets: [tWbtc, tWeth],
+      }),
+      expiryDays: 60,
+      exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+    };
+    const multiSnapshot: HireSnapshot = {
+      blockNumber: 43_922_302n,
+      nowSeconds: NOW_SECONDS,
+      owner: OWNER,
+      vault: VAULT,
+      operator,
+      firstGrantId: 1n,
+      prices: new Map([
+        [multiStable.address.toLowerCase(), { answer: 100_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+        [tWbtc.address.toLowerCase(), { answer: 5_297_610_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+        [tWeth.address.toLowerCase(), { answer: 250_000_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+      ]),
+      stableBalance: 1_000_000_000n,
+      operatorGasBalance: 10_000_000_000_000_000_000n,
+      checks: [],
+    };
+    const multiPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: multiDraft,
+      registry: multiRegistry,
+      snapshot: multiSnapshot,
+      liveGrantIds: [],
+    });
+    expect(multiPlan.grants).toHaveLength(4);
+
+    const view = extractSignedPlanView(multiPlan, multiRegistry);
+    expect(view).not.toBeNull();
+    expect(view!.assets).toHaveLength(2);
+    // Multi-asset sell totals must NEVER sum raw amounts across distinct token decimals.
+    expect(view!.sellCapFormatted).toBeNull();
+    expect(view!.sellBudgetFormatted).toBeNull();
+
+    const btcBuy = multiPlan.grants.find((g) => g.side === "buy" && g.params.tokenOut.toLowerCase() === tWbtc.address.toLowerCase())!;
+    const btcSell = multiPlan.grants.find((g) => g.side === "sell" && g.params.tokenIn.toLowerCase() === tWbtc.address.toLowerCase())!;
+    const ethBuy = multiPlan.grants.find((g) => g.side === "buy" && g.params.tokenOut.toLowerCase() === tWeth.address.toLowerCase())!;
+    const ethSell = multiPlan.grants.find((g) => g.side === "sell" && g.params.tokenIn.toLowerCase() === tWeth.address.toLowerCase())!;
+
+    const html = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(multiDraft, {
+          config: multiConfig,
+          signedPlan: multiPlan,
+        }),
+      ),
+    );
+    const text = stripTags(html);
+
+    expect(html).toContain('aria-label="Signed limits per asset"');
+    expect(html).toContain('value="60 days"');
+    expect(text).toContain("tWBTC and tWETH");
+    expect(text).toContain(formatTokenAmount(btcBuy.params.totalBudget, multiStable.decimals, multiStable.symbol));
+    expect(text).toContain(formatTokenAmount(btcSell.params.totalBudget, tWbtc.decimals, tWbtc.symbol));
+    expect(text).toContain(formatTokenAmount(ethBuy.params.totalBudget, multiStable.decimals, multiStable.symbol));
+    expect(text).toContain(formatTokenAmount(ethSell.params.totalBudget, tWeth.decimals, tWeth.symbol));
+    // Confirm the bogus raw cross-token sum (tWBTC 8-dec + tWETH 18-dec formatted as 8-dec tWBTC) never appears.
+    const bogusCrossSum = formatTokenAmount(
+      btcSell.params.totalBudget + ethSell.params.totalBudget,
+      tWbtc.decimals,
+      tWbtc.symbol,
+    );
+    expect(text).not.toContain(bogusCrossSum);
+  });
+
+  it("keeps the selected How careful? card aligned with signed settings and clears selection after manual edits", () => {
+    const tdBase = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable,
+      initialAssets: [wbtc],
+    });
+    const tdDefaultPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: tdBase,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const tdDefaultHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdBase, { signedPlan: tdDefaultPlan })),
+    );
+    const defaultCarefulGroup = tdDefaultHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(defaultCarefulGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(stripTags(defaultCarefulGroup)).not.toContain("Custom settings active:");
+
+    // Edit total budget without switching comfort tier: no preset card stays falsely selected.
+    const tdEditedDraft: HireSettingsDraft = {
+      ...tdBase,
+      totalBudgetUsd: 300,
+      basket: tdBase.basket.map((row) => ({ ...row, buyBudget: "300" })),
+    };
+    const tdEditedPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: tdEditedDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const tdEditedHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdEditedDraft, { signedPlan: tdEditedPlan })),
+    );
+    const tdEditedGroup = tdEditedHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(tdEditedGroup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(stripTags(tdEditedGroup)).toContain("Custom settings active: 50 tUSDC per dip · 300 tUSDC budget.");
+
+    // Edit Weathervane target share and loss stop in Adjust: Standard must unselect and show signed custom values.
+    const wvBase = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable,
+      initialAssets: [wbtc],
+    });
+    const wvEditedDraft: HireSettingsDraft = {
+      ...wvBase,
+      riskOnSharePct: 55,
+      lossParkPct: 10,
+      basket: wvBase.basket.map((row) => ({ ...row, targetPct: 55 })),
+    };
+    const wvEditedPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: wvEditedDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const wvEditedHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(wvEditedDraft, { signedPlan: wvEditedPlan })),
+    );
+    const wvEditedGroup = wvEditedHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(wvEditedGroup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(stripTags(wvEditedGroup)).toContain("Custom settings active: 55% tWBTC target · 10% loss stop.");
+  });
+});
+
+describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard, cancel retention)", () => {
+  const scope: HireScope = {
+    config: hederaTestnetConfig,
+    vault: VAULT,
+    account: OWNER,
+    ownerActions: true,
+  };
+  const txHash = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" as Hex;
+  const fakeReceipt = { status: "success", logs: [] } as unknown as TransactionReceipt;
+
+  it("populates currentReview.calls for hosted reviews and executes hosted sign() through requireHireSigningReview", async () => {
+    const draft = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable,
+      initialAssets: [wbtc],
+    });
+    const plan = buildSignedHirePlan({
+      mode: "hire",
+      draft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const hireReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "hire",
+      settings: plan.settings,
+      permit: plan,
+      plan,
+      transaction: plan.transaction,
+      simulation: "passed",
+      checks: [],
+      canSign: true,
+    };
+    const approval = captureHireSigningApproval(hireReview);
+    const built = buildHostedBuiltReview({
+      key: "hosted-key",
+      hireReview,
+      ownerActions: true,
+    });
+
+    // Item 4: hosted review MUST populate calls from hireReview.transaction.calls so sign() never early-returns.
+    expect(built.calls).toBeDefined();
+    expect(built.calls!.length).toBeGreaterThan(0);
+    expect(built.calls).toEqual(plan.transaction.calls);
+
+    let reviewState: BuiltHireReview | null = built;
+    let reviewError: string | undefined;
+    let acknowledged = true;
+    let walletCancelled = false;
+    const resetTx = vi.fn();
+    const signReview = vi.fn(async (rev: HireReview) => {
+      const verified = requireHireSigningReview(scope, approval, rev);
+      expect(verified.data).toBe(plan.transaction.data);
+      return { kind: "confirmed" as const, hash: txHash, receipt: fakeReceipt };
+    });
+
+    const result = await executeHireSign({
+      currentReview: reviewState,
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview,
+      setReview: (next) => { reviewState = next; },
+      setReviewError: (msg) => { reviewError = msg; },
+      setAcknowledged: (v) => { acknowledged = v; },
+      setWalletCancelled: (v) => { walletCancelled = v; },
+      resetTx,
+    });
+
+    expect(signReview).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("submitted");
+    expect(reviewState).toBeNull();
+    expect(acknowledged).toBe(false);
+    expect(walletCancelled).toBe(false);
+    expect(reviewError).toBeUndefined();
+
+    // Missing calls must skip before signing.
+    const noCallsSign = vi.fn();
+    const skipped = await executeHireSign({
+      currentReview: { ...built, calls: undefined },
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview: noCallsSign,
+      setReview: () => {},
+      setReviewError: () => {},
+      setAcknowledged: () => {},
+      setWalletCancelled: () => {},
+      resetTx,
+    });
+    expect(skipped.status).toBe("skipped");
+    expect(noCallsSign).not.toHaveBeenCalled();
+  });
+
+  it("routes custom/BYO sign() through requireHireSigningReview and rejects tampered reviews", async () => {
+    const calls = buildSetupCalls({
+      adapter: registry.adapter!.address,
+      adapterEnabled: true,
+      tokens: [],
+      grants: [],
+    });
+    const inner = calls.map((c) => c.data);
+    const customHireReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "custom",
+      customTransaction: {
+        vault: VAULT,
+        calls,
+        inner,
+        data: encodeMulticall(inner),
+      },
+      simulation: "passed",
+      checks: [],
+      canSign: true,
+    };
+    const approval = captureHireSigningApproval(customHireReview);
+    const built = buildCustomBuiltReview({
+      key: "custom-key",
+      errors: [],
+      warnings: [],
+      hireReview: customHireReview,
+      ownerActions: true,
+    });
+
+    expect(built.calls).toEqual(calls);
+    const signReview = vi.fn(async (rev: HireReview) => {
+      const verified = requireHireSigningReview(scope, approval, rev);
+      expect(verified.dataSuffix).toBeUndefined();
+      expect(verified.inner).toEqual(inner);
+      return { kind: "confirmed" as const, hash: txHash, receipt: fakeReceipt };
+    });
+
+    const ok = await executeHireSign({
+      currentReview: built,
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview,
+      setReview: () => {},
+      setReviewError: () => {},
+      setAcknowledged: () => {},
+      setWalletCancelled: () => {},
+      resetTx: () => {},
+    });
+    expect(ok.status).toBe("submitted");
+    expect(signReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains review on MetaMask rejection (returned or thrown) and clears cancel state on non-cancel errors", async () => {
+    const draft = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable,
+      initialAssets: [wbtc],
+    });
+    const plan = buildSignedHirePlan({
+      mode: "hire",
+      draft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const hireReview: HireReview = {
+      chainId: hederaTestnetConfig.id,
+      account: OWNER,
+      mode: "hire",
+      settings: plan.settings,
+      permit: plan,
+      plan,
+      transaction: plan.transaction,
+      simulation: "passed",
+      checks: [],
+      canSign: true,
+    };
+    const built = buildHostedBuiltReview({
+      key: "cancel-key",
+      hireReview,
+      ownerActions: true,
+      preview: buildReviewFromPlan(plan).preview,
+    });
+
+    // Case A: signReview throws MetaMask rejection => review stays intact, walletCancelled = true, no reviewError.
+    let reviewState: BuiltHireReview | null = built;
+    let reviewError: string | undefined;
+    let acknowledged = true;
+    let walletCancelled = false;
+    const resetTx = vi.fn();
+
+    const thrownCancel = await executeHireSign({
+      currentReview: reviewState,
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview: async () => {
+        throw new Error("User rejected the request.");
+      },
+      setReview: (next) => { reviewState = next; },
+      setReviewError: (msg) => { reviewError = msg; },
+      setAcknowledged: (v) => { acknowledged = v; },
+      setWalletCancelled: (v) => { walletCancelled = v; },
+      resetTx,
+    });
+
+    expect(thrownCancel.status).toBe("cancelled");
+    expect(reviewState).toBe(built);
+    expect(acknowledged).toBe(true);
+    expect(walletCancelled).toBe(true);
+    expect(reviewError).toBeUndefined();
+
+    const renderedAfterCancel = stripTags(
+      renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps(draft, {
+            signedPlan: plan,
+            review: reviewState,
+            acknowledged,
+            walletCancelled,
+            txState: { status: "idle" },
+          }),
+        ),
+      ),
+    );
+    expect(renderedAfterCancel.match(/You cancelled in MetaMask\. Nothing was sent\./g)).toHaveLength(1);
+
+    // Case B: signReview returns not-sent (useTx catch path) => review & acknowledged stay intact.
+    const notSent = await executeHireSign({
+      currentReview: reviewState,
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview: async () => ({ kind: "not-sent" }),
+      setReview: (next) => { reviewState = next; },
+      setReviewError: (msg) => { reviewError = msg; },
+      setAcknowledged: (v) => { acknowledged = v; },
+      setWalletCancelled: (v) => { walletCancelled = v; },
+      resetTx,
+    });
+    expect(notSent.status).toBe("not-sent");
+    expect(reviewState).toBe(built);
+    expect(acknowledged).toBe(true);
+
+    // Case C: non-cancel error clears review, acknowledged, walletCancelled, and resets tx state.
+    const nonCancel = await executeHireSign({
+      currentReview: reviewState,
+      guard: { blocked: false },
+      canAtomicReplace: false,
+      signReview: async () => {
+        throw new Error("The transaction preview changed. Build a fresh review.");
+      },
+      setReview: (next) => { reviewState = next; },
+      setReviewError: (msg) => { reviewError = msg; },
+      setAcknowledged: (v) => { acknowledged = v; },
+      setWalletCancelled: (v) => { walletCancelled = v; },
+      resetTx,
+    });
+    expect(nonCancel.status).toBe("error");
+    expect(reviewState).toBeNull();
+    expect(acknowledged).toBe(false);
+    expect(walletCancelled).toBe(false);
+    expect(reviewError).toBe("The transaction preview changed. Build a fresh review.");
+    expect(resetTx).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
@@ -530,7 +972,7 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     "apps/web/src/screens/FarmhandsScreen.tsx",
   ] as const;
 
-  it("keeps every hosted hire routed through prepareSignedHire and requireHireSigningReview", () => {
+  it("routes EVERY hire path (hosted and custom/BYO) through prepareSignedHire / prepareCustomHire and requireHireSigningReview with zero direct writeContract bypass", () => {
     const permissionsSrc = readFileSync(
       path.join(REPO_ROOT, "apps/web/src/screens/PermissionsScreen.tsx"),
       "utf8",
@@ -544,8 +986,12 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
       "utf8",
     );
     expect(permissionsSrc).toContain("hire.prepareSignedHire(");
-    expect(permissionsSrc).toContain("hire.sign(");
+    expect(permissionsSrc).toContain("hire.prepareCustomHire(");
+    expect(permissionsSrc).toContain("executeHireSign(");
+    expect(permissionsSrc).toContain("signReview: hire.sign");
     expect(permissionsSrc).not.toContain("hire.prepareHire(");
+    expect(permissionsSrc).not.toContain("writeContract");
+    expect(permissionsSrc).not.toContain("tx.run(");
     expect(hooksSrc).toContain("requireHireSigningReview(");
     expect(farmhandsSrc).toContain('@/components/byo/ByoPanel');
   });
