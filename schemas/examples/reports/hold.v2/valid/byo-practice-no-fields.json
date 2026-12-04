@@ -1,0 +1,27 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "my-dip-agent",
+    "version": "0.1.0"
+  },
+  "provider": {
+    "name": "external"
+  },
+  "dryRun": true,
+  "state": "waiting",
+  "reasonCode": "byo-practice",
+  "reasons": [
+    {
+      "code": "byo-practice",
+      "fields": []
+    }
+  ],
+  "watch": [],
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796390400",
+  "coalesce": {
+    "count": "1",
+    "sinceAt": "1796388600"
+  },
+  "checks": []
+}
