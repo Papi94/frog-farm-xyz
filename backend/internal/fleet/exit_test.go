@@ -15,9 +15,11 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/trenchdigger"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // tdExitDoc is a trench-digger.v2 document for one asset with a 12-hour cooldown and the given exit.
@@ -40,17 +42,23 @@ func (n *noLogs) FilterLogs(context.Context, ethereum.FilterQuery) ([]types.Log,
 }
 
 // exitWorld hires Trench Digger with a take-profit exit on tWBTC: a buy grant of 20 tUSDC per trade and 200 in total,
-// and the sell grant the hire sizes for it, 110% of what the buy budget buys at the hire-time price, as both the
-// per-trade cap and the budget.
+// and the sell grant the hire sizes for it (costbasis.SellGrantLimits): a per-trade cap of 110% and a total budget of
+// 200% of what the buy budget buys at the hire-time price.
 func exitWorld(t *testing.T, exit string) (*world, *Fleet, *time.Time, *noLogs, common.Address) {
+	per, total, err := costbasis.SellGrantLimits(usdc(200), costbasis.Prices{AssetE8: btcE8, StableE8: 1e8, AssetDecimals: 8, StableDecimals: 6})
+	if err != nil || per.Int64() != 440000 || total.Int64() != 800000 {
+		t.Fatalf("sell grant limits %v %v %v", per, total, err)
+	}
+	return exitWorldWith(t, exit, per, total)
+}
+
+// exitWorldWith is exitWorld with the sell grant's per-trade cap and total budget.
+func exitWorldWith(t *testing.T, exit string, per, total *big.Int) (*world, *Fleet, *time.Time, *noLogs, common.Address) {
 	w := newWorld(t)
 	w.indexFills = true
+	w.chain.Execution.ReceiptTimeoutSeconds = 1
 	v := vaultAddr(1)
-	size, err := costbasis.SellGrantSize(usdc(200), costbasis.Prices{AssetE8: btcE8, StableE8: 1e8, AssetDecimals: 8, StableDecimals: 6})
-	if err != nil || size.Int64() != 440000 {
-		t.Fatalf("sell grant size %v %v", size, err)
-	}
-	w.hire(v, tdExitDoc(tWBTC, exit), buyGrant(1, tWBTC), grant{id: 2, in: tWBTC, out: tUSDC, maxPer: size, budget: size})
+	w.hire(v, tdExitDoc(tWBTC, exit), buyGrant(1, tWBTC), grant{id: 2, in: tWBTC, out: tUSDC, maxPer: per, budget: total})
 	clock := now
 	logs := &noLogs{}
 	cfg := w.fleetConfig()
@@ -285,4 +293,126 @@ func TestFleetTakeProfitTamperedBook(t *testing.T) {
 	if e := tickUnit(t, f, v); e.Status != StatusTraded || e.Basis.Outcome != fills.OutcomeMatch || logs.calls != calls {
 		t.Fatalf("after rebuild: %+v %+v, calls %d -> %d", e, e.Basis, calls, logs.calls)
 	}
+}
+
+// A 100% take-profit that the sell grant's per-trade cap clamps is not finished while part of the position is unsold:
+// it reports take-profit-partial, keeps selling on later ticks while the line holds, and holds with
+// sell-permission-too-small, with its numbers, once the grant's budget cannot cover the rest.
+func TestFleetTakeProfitClampedExitCompletes(t *testing.T) {
+	w, f, clock, _, v := exitWorldWith(t, `,"exit":{"mode":"takeProfit","upPct":10,"sellSharePct":100,"after":"stop"}`,
+		big.NewInt(8000), big.NewInt(1_000_000))
+	w.market(clock, now, btcE8, 6)
+	if e := tickUnit(t, f, v); e.Status != StatusTraded {
+		t.Fatalf("buy: %+v", e)
+	}
+	sale := func(h time.Duration, price int64) JournalEntry {
+		w.market(clock, now.Add(h), price, 0)
+		return tickUnit(t, f, v)
+	}
+	// 19900 to sell, 8000 per trade.
+	if e := sale(time.Hour, 56_000e8); e.Status != StatusTraded {
+		t.Fatalf("first sale: %+v", e)
+	}
+	// The price falls below the line: the rest waits, and it is not finished.
+	e := sale(2*time.Hour, 52_000e8)
+	r, ok := reason(e, trenchdigger.CodeTPPartial)
+	if e.Status != StatusHeld || e.Reason != string(trenchdigger.CodeTPPartial) || !ok {
+		t.Fatalf("partial: %+v", e)
+	}
+	if f, _ := r.Field("remaining"); f.Raw.Int64() != 11900 {
+		t.Fatalf("remaining = %v", f.Raw)
+	}
+	if !strings.HasPrefix(e.Journal, "Took part of the profit on tWBTC: sold 0.00008 tWBTC of 0.000199 tWBTC.") {
+		t.Fatalf("journal = %q", e.Journal)
+	}
+	// Back above the line: the next two sales finish the exit.
+	if e := sale(3*time.Hour, 56_000e8); e.Status != StatusTraded {
+		t.Fatalf("second sale: %+v", e)
+	}
+	if e := sale(4*time.Hour, 56_000e8); e.Status != StatusTraded {
+		t.Fatalf("third sale: %+v", e)
+	}
+	if e := sale(5*time.Hour, 56_000e8); e.Status != StatusHeld || e.Reason != string(trenchdigger.CodeFinished) || len(w.c.Sent) != 4 {
+		t.Fatalf("finished: %+v, %d sent", e, len(w.c.Sent))
+	}
+	recs := auditRecords(t, filepath.Join(UnitDir(f.cfg.StateDir, 296, v, "trench-digger", tWBTC), "audit.jsonl"))
+	var sold int64
+	for _, r := range recs {
+		for _, x := range execs(r) {
+			if x.GrantID.Int64() == 2 {
+				sold += x.AmountIn.Int64()
+			}
+		}
+	}
+	if sold != 19900 {
+		t.Fatalf("sold %d, want the whole 19900", sold)
+	}
+}
+
+func TestFleetTakeProfitSellPermissionTooSmall(t *testing.T) {
+	w, f, clock, _, v := exitWorldWith(t, `,"exit":{"mode":"takeProfit","upPct":10,"sellSharePct":100,"after":"stop"}`,
+		big.NewInt(8000), big.NewInt(8000))
+	w.market(clock, now, btcE8, 6)
+	tickUnit(t, f, v)
+	w.market(clock, now.Add(time.Hour), 56_000e8, 0)
+	if e := tickUnit(t, f, v); e.Status != StatusTraded {
+		t.Fatalf("first sale: %+v", e)
+	}
+	w.market(clock, now.Add(2*time.Hour), 56_000e8, 0)
+	e := tickUnit(t, f, v)
+	r, ok := reason(e, trenchdigger.CodeSellTooLow)
+	if e.Status != StatusHeld || e.Reason != string(trenchdigger.CodeSellTooLow) || !ok || len(w.c.Sent) != 2 {
+		t.Fatalf("too small: %+v", e)
+	}
+	need, _ := r.Field("need")
+	allowed, _ := r.Field("allowed")
+	if need.Raw.Int64() != 11900 || allowed.Raw.Sign() != 0 ||
+		e.Journal != "Held the take-profit sale. The sell permission for tWBTC has 0 tWBTC left, less than the 0.000119 tWBTC still to sell. Raise the sell limit to finish." {
+		t.Fatalf("numbers: need %v allowed %v journal %q", need.Raw, allowed.Raw, e.Journal)
+	}
+}
+
+// A sale whose receipt did not arrive in time, which then lands while the indexer lags: the runner reads its receipt
+// before deciding, adds it to the book, and never sells again on a book that misses it.
+func TestFleetPendingSaleNeverSellsTwice(t *testing.T) {
+	w, f, clock, _, v := exitWorld(t, `,"exit":{"mode":"takeProfit","upPct":10,"sellSharePct":50,"after":"stop"}`)
+	w.market(clock, now, btcE8, 6)
+	tickUnit(t, f, v)
+	w.pendNext = true
+	w.market(clock, now.Add(time.Hour), 56_000e8, 0)
+	if e := tickUnit(t, f, v); e.Status != StatusTraded || e.Reason != string(exec.StatusPending) {
+		t.Fatalf("pending sale: %+v", e)
+	}
+	// Its outcome is unknown: hold, whatever the price says, for as long as it takes.
+	w.market(clock, now.Add(5*time.Hour), 56_000e8, 0)
+	if e := tickUnit(t, f, v); e.Reason != string(trenchdigger.CodeTPPending) || len(w.c.Sent) != 2 {
+		t.Fatalf("unknown outcome: %+v", e)
+	}
+	// It lands; the indexer has not seen it.
+	h := w.land()
+	w.market(clock, now.Add(6*time.Hour), 56_000e8, 0)
+	e := tickUnit(t, f, v)
+	if e.Reason != string(trenchdigger.CodeFinished) || len(w.c.Sent) != 2 {
+		t.Fatalf("after landing: %+v, %d sent", e, len(w.c.Sent))
+	}
+	if e.Basis == nil || e.Basis.Outcome != fills.OutcomeIndexerBehind {
+		t.Fatalf("lagging indexer: %+v", e.Basis)
+	}
+	if e.Position == nil || len(e.Position.List) != 2 || e.Position.List[1].TxHash != h.Hex() {
+		t.Fatalf("position: %+v", e.Position)
+	}
+	// The indexer catches up and agrees.
+	w.indexStashed()
+	w.market(clock, now.Add(7*time.Hour), 56_000e8, 0)
+	if e := tickUnit(t, f, v); e.Basis == nil || e.Basis.Outcome != fills.OutcomeMatch || len(w.c.Sent) != 2 {
+		t.Fatalf("after catch-up: %+v", e.Basis)
+	}
+}
+
+// execs returns a record's Executed events.
+func execs(r audit.Record) []vault.Executed {
+	if r.Execution == nil {
+		return nil
+	}
+	return r.Execution.Executed
 }

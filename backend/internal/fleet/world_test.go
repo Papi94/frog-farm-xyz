@@ -119,6 +119,43 @@ type world struct {
 	// indexFills mines each execute in its own block, commits its Executed event to the indexer, and moves the
 	// vault's token balances, as the chain and the indexer would.
 	indexFills bool
+	// pendNext makes the next execute's receipt unavailable, as if it had not landed within the receipt timeout; land
+	// then makes it available on the chain, and indexStashed commits it to the indexer.
+	pendNext bool
+	stashed  *stash
+}
+
+type stash struct {
+	hash    common.Hash
+	receipt *types.Receipt
+	raw     store.RawLog
+	v       common.Address
+	in, out common.Address
+	amtIn   *big.Int
+	amtOut  *big.Int
+}
+
+// land puts the stashed receipt on the chain and moves the balances; the indexer does not see it yet.
+func (w *world) land() common.Hash {
+	st := w.stashed
+	w.c.Receipts[st.hash] = st.receipt
+	w.mu.Lock()
+	bal := w.balances[st.v]
+	for _, t := range []common.Address{st.in, st.out} {
+		if bal[t] == nil {
+			bal[t] = new(big.Int)
+		}
+	}
+	bal[st.in] = new(big.Int).Sub(bal[st.in], st.amtIn)
+	bal[st.out] = new(big.Int).Add(bal[st.out], st.amtOut)
+	w.mu.Unlock()
+	return st.hash
+}
+
+// indexStashed commits the stashed fill to the indexer.
+func (w *world) indexStashed() {
+	w.commit(nil, []store.RawLog{w.stashed.raw})
+	w.stashed = nil
 }
 
 func newWorld(t *testing.T) *world {
@@ -276,6 +313,17 @@ func (w *world) receipt(tx *types.Transaction) *types.Receipt {
 	data, _ := ev.Inputs.NonIndexed().Pack(g.TokenIn, g.TokenOut, in, out, args[2].(*big.Int), vault.RouteHash(args[3].([]byte)))
 	topics := []common.Hash{ev.ID, common.BigToHash(id), common.BytesToHash(w.op.Bytes())}
 	block := big.NewInt(101)
+	if w.pendNext {
+		w.pendNext = false
+		w.txi++
+		b := w.block + 1
+		w.stashed = &stash{hash: tx.Hash(), v: v, in: g.TokenIn, out: g.TokenOut, amtIn: in, amtOut: out,
+			raw: store.RawLog{Address: v, Topics: topics, Data: data, Block: b, BlockHash: indexertest.BlockHash(b),
+				BlockTime: uint64(now.Unix()), TxHash: tx.Hash(), TxIndex: w.txi},
+			receipt: &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: new(big.Int).SetUint64(b), GasUsed: 239_765,
+				Logs: []*types.Log{{Address: v, Data: data, Topics: topics, TxHash: tx.Hash(), BlockNumber: b}}}}
+		return nil
+	}
 	if w.indexFills {
 		w.block++
 		w.txi++
@@ -291,6 +339,7 @@ func (w *world) receipt(tx *types.Transaction) *types.Receipt {
 		}
 		bal[g.TokenIn] = new(big.Int).Sub(bal[g.TokenIn], in)
 		bal[g.TokenOut] = new(big.Int).Add(bal[g.TokenOut], out)
+		g.Spent = new(big.Int).Add(g.Spent, in)
 		w.mu.Unlock()
 	}
 	return &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: block, GasUsed: 239_765, Logs: []*types.Log{{

@@ -47,8 +47,18 @@ type world struct {
 	// indexerDrop hides the indexer's newest fills, as a lagging or broken indexer would.
 	indexerDrop int
 
-	ledgerCalls, headerCalls int
-	queries                  []ethereum.FilterQuery
+	ledgerCalls, listCalls, headerCalls, receiptCalls int
+	queries                                           []ethereum.FilterQuery
+	// receipts are the receipts the chain can serve, by transaction.
+	receipts map[common.Hash]*types.Receipt
+}
+
+func (w *world) TransactionReceipt(_ context.Context, h common.Hash) (*types.Receipt, error) {
+	w.receiptCalls++
+	if rc, ok := w.receipts[h]; ok {
+		return rc, nil
+	}
+	return nil, ethereum.NotFound
 }
 
 func (w *world) add(side sdk.Action, in, out int64, block uint64) chainFill {
@@ -63,8 +73,11 @@ func (w *world) add(side sdk.Action, in, out int64, block uint64) chainFill {
 	return f
 }
 
-func (w *world) Ledger(_ context.Context, v common.Address, grants []*big.Int) (costbasis.Ledger, error) {
+func (w *world) Ledger(_ context.Context, v common.Address, grants []*big.Int, withFills bool) (costbasis.Ledger, error) {
 	w.ledgerCalls++
+	if withFills {
+		w.listCalls++
+	}
 	if w.indexerErr != nil {
 		return costbasis.Ledger{}, w.indexerErr
 	}
@@ -80,6 +93,9 @@ func (w *world) Ledger(_ context.Context, v common.Address, grants []*big.Int) (
 	}
 	t := costbasis.TotalsOf(gf)
 	l.Count, l.Fingerprint, l.LastBlock = t.Count, t.Fingerprint, t.LastBlock
+	if !withFills {
+		l.Fills = []costbasis.LedgerFill{}
+	}
 	for _, g := range grants {
 		in, out := t.In[g.String()], t.Out[g.String()]
 		if in == nil {
@@ -115,7 +131,7 @@ func (w *world) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]types.L
 	return out, nil
 }
 
-func (w *world) rpcCalls() int { return w.headerCalls + len(w.queries) }
+func (w *world) rpcCalls() int { return w.headerCalls + len(w.queries) + w.receiptCalls }
 
 // book is the runner's book of the fills, as its receipts recorded them.
 func (w *world) book() []sdk.Trade {
@@ -128,7 +144,7 @@ func (w *world) book() []sdk.Trade {
 }
 
 func (w *world) reconciler(state string) *Reconciler {
-	return &Reconciler{Vault: vaultA, Asset: "tWBTC", BuyGrant: buyID, SellGrant: sellID, Ledgers: w, Logs: w, MaxRange: 10,
+	return &Reconciler{Vault: vaultA, Asset: "tWBTC", BuyGrant: buyID, SellGrant: sellID, Ledgers: w, Logs: w, Receipts: w, MaxRange: 10,
 		StatePath: state, Now: func() time.Time { return now }}
 }
 
@@ -143,15 +159,21 @@ func TestMatchMakesNoChainCalls(t *testing.T) {
 	w := twoBuys()
 	state := filepath.Join(t.TempDir(), "cp.json")
 	r := w.reconciler(state)
-	res := r.Verify(context.Background(), w.book(), "pre-sell")
+	res := r.Verify(context.Background(), w.book(), "pre-sell", 0)
 	if !res.OK || res.Record.Outcome != OutcomeMatch || res.Rebuilt != nil {
 		t.Fatalf("result = %+v", res.Record)
 	}
-	if w.rpcCalls() != 0 || w.ledgerCalls != 1 {
-		t.Fatalf("rpc calls %d, indexer reads %d; a match must read the indexer once and the chain never", w.rpcCalls(), w.ledgerCalls)
+	if w.rpcCalls() != 0 || w.ledgerCalls != 1 || w.listCalls != 0 {
+		t.Fatalf("rpc calls %d, indexer reads %d (%d lists); a match must read the indexer's totals once and the chain never",
+			w.rpcCalls(), w.ledgerCalls, w.listCalls)
 	}
-	if cp := r.Checkpoint(); cp == nil || cp.Block != w.indexed || cp.Count != 2 {
+	// The checkpoint is the newest agreed fill's block, 70, not the indexer's processed block.
+	if cp := r.Checkpoint(); cp == nil || cp.Block != 70 || cp.Count != 2 {
 		t.Fatalf("checkpoint = %+v", cp)
+	}
+	// Capped by the runner's head when the runner is behind.
+	if res := r.Verify(context.Background(), w.book(), "pre-sell", 65); !res.OK || r.Checkpoint().Block != 65 {
+		t.Fatalf("capped checkpoint = %+v", r.Checkpoint())
 	}
 }
 
@@ -161,7 +183,7 @@ func TestTamperedBookRebuildsFromCheckpoint(t *testing.T) {
 	w := twoBuys()
 	r := w.reconciler(filepath.Join(t.TempDir(), "cp.json"))
 	r.MaxRange = 1000
-	if res := r.Verify(context.Background(), w.book(), "new-fill"); !res.OK {
+	if res := r.Verify(context.Background(), w.book(), "new-fill", 0); !res.OK {
 		t.Fatalf("first check: %+v", res.Record)
 	}
 	cpBlock := r.Checkpoint().Block
@@ -169,7 +191,7 @@ func TestTamperedBookRebuildsFromCheckpoint(t *testing.T) {
 	book := w.book()
 	book[2].Out = big.NewInt(12001) // one raw unit off
 
-	res := r.Verify(context.Background(), book, "pre-sell")
+	res := r.Verify(context.Background(), book, "pre-sell", 0)
 	if res.OK || res.Record.Outcome != OutcomeRebuilt || res.Record.Chain == nil {
 		t.Fatalf("tampered book passed: %+v", res.Record)
 	}
@@ -188,7 +210,7 @@ func TestTamperedBookRebuildsFromCheckpoint(t *testing.T) {
 		t.Fatalf("rebuilt = %+v", res.Rebuilt[2])
 	}
 	calls := w.rpcCalls()
-	again := r.Verify(context.Background(), res.Rebuilt, "pre-sell")
+	again := r.Verify(context.Background(), res.Rebuilt, "pre-sell", 0)
 	if !again.OK || w.rpcCalls() != calls {
 		t.Fatalf("rebuilt book: %+v, rpc calls %d -> %d", again.Record, calls, w.rpcCalls())
 	}
@@ -199,7 +221,7 @@ func TestScanIsChunkedAndNeverFromGenesis(t *testing.T) {
 	r := w.reconciler("")
 	book := w.book()
 	book[0].Amount = big.NewInt(1)
-	res := r.Verify(context.Background(), book, "pre-sell")
+	res := r.Verify(context.Background(), book, "pre-sell", 0)
 	// No checkpoint: the scan starts at the grants' creation block, 50, and runs to the head, 75, in 10-block chunks.
 	if res.OK || res.Record.ScanFrom != 50 || len(w.queries) != 3 {
 		t.Fatalf("record %+v, %d queries", res.Record, len(w.queries))
@@ -213,15 +235,15 @@ func TestScanIsChunkedAndNeverFromGenesis(t *testing.T) {
 	w2 := twoBuys()
 	r2 := w2.reconciler("")
 	r2.Ledgers = noFrom{w2}
-	if res := r2.Verify(context.Background(), book, "pre-sell"); res.OK || res.Record.Outcome != OutcomeNoStart || w2.rpcCalls() != 0 {
+	if res := r2.Verify(context.Background(), book, "pre-sell", 0); res.OK || res.Record.Outcome != OutcomeNoStart || w2.rpcCalls() != 0 {
 		t.Fatalf("no start: %+v, %d calls", res.Record, w2.rpcCalls())
 	}
 }
 
 type noFrom struct{ w *world }
 
-func (n noFrom) Ledger(ctx context.Context, v common.Address, g []*big.Int) (costbasis.Ledger, error) {
-	l, err := n.w.Ledger(ctx, v, g)
+func (n noFrom) Ledger(ctx context.Context, v common.Address, g []*big.Int, all bool) (costbasis.Ledger, error) {
+	l, err := n.w.Ledger(ctx, v, g, all)
 	l.FromBlock = 0
 	return l, err
 }
@@ -229,7 +251,7 @@ func (n noFrom) Ledger(ctx context.Context, v common.Address, g []*big.Int) (cos
 func TestUnreachableIndexerHolds(t *testing.T) {
 	w := twoBuys()
 	w.indexerErr = errors.New("connection refused")
-	res := w.reconciler("").Verify(context.Background(), w.book(), "pre-sell")
+	res := w.reconciler("").Verify(context.Background(), w.book(), "pre-sell", 0)
 	if res.OK || res.Record.Outcome != OutcomeIndexerDown || w.rpcCalls() != 0 {
 		t.Fatalf("result %+v, %d rpc calls", res.Record, w.rpcCalls())
 	}
@@ -240,7 +262,7 @@ func TestIndexerBehindHoldsWithoutRPC(t *testing.T) {
 	w := twoBuys()
 	f := w.add(sdk.ActionSell, 22500, 11_000000, 90)
 	w.indexed = f.block - 1
-	res := w.reconciler("").Verify(context.Background(), w.book(), "new-fill")
+	res := w.reconciler("").Verify(context.Background(), w.book(), "new-fill", 0)
 	if res.OK || res.Record.Outcome != OutcomeIndexerBehind || w.rpcCalls() != 0 {
 		t.Fatalf("result %+v, %d rpc calls", res.Record, w.rpcCalls())
 	}
@@ -249,10 +271,10 @@ func TestIndexerBehindHoldsWithoutRPC(t *testing.T) {
 func TestRestartUsesSavedCheckpoint(t *testing.T) {
 	w := twoBuys()
 	state := filepath.Join(t.TempDir(), "cp.json")
-	if res := w.reconciler(state).Verify(context.Background(), w.book(), "new-fill"); !res.OK {
+	if res := w.reconciler(state).Verify(context.Background(), w.book(), "new-fill", 0); !res.OK {
 		t.Fatal(res.Record)
 	}
-	saved := w.indexed
+	saved := uint64(70)
 	w.add(sdk.ActionBuy, 5_000000, 12000, 100)
 	// After a restart the book lost the newest fill, as a crash before the audit write would: the new reconciler
 	// reads the saved checkpoint and scans only after it.
@@ -260,7 +282,7 @@ func TestRestartUsesSavedCheckpoint(t *testing.T) {
 	if cp := r.Checkpoint(); cp == nil || cp.Block != saved {
 		t.Fatalf("checkpoint not restored: %+v", cp)
 	}
-	res := r.Verify(context.Background(), w.book()[:2], "pre-sell")
+	res := r.Verify(context.Background(), w.book()[:2], "pre-sell", 0)
 	if res.OK || len(w.queries) == 0 || w.queries[0].FromBlock.Uint64() != saved+1 {
 		t.Fatalf("result %+v, queries %+v", res.Record, w.queries)
 	}
@@ -272,5 +294,78 @@ func TestRestartUsesSavedCheckpoint(t *testing.T) {
 	other.SellGrant = big.NewInt(99)
 	if other.Checkpoint() != nil {
 		t.Fatal("another grant set's checkpoint was used")
+	}
+}
+
+// pendingSale adds a sale that landed on chain in block, whose receipt the runner did not read in time: its book entry
+// is pending, with the order's amount and no output.
+func (w *world) pendingSale(q, out int64, block uint64) (chainFill, sdk.Trade) {
+	f := w.add(sdk.ActionSell, q, out, block)
+	ev := vault.ABI.Events["Executed"]
+	data, _ := ev.Inputs.NonIndexed().Pack(assetT, stableT, big.NewInt(q), big.NewInt(out), big.NewInt(1), [32]byte{})
+	if w.receipts == nil {
+		w.receipts = map[common.Hash]*types.Receipt{}
+	}
+	w.receipts[f.tx] = &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: new(big.Int).SetUint64(block), Logs: []*types.Log{{
+		Address: vaultA, Topics: []common.Hash{ev.ID, common.BigToHash(sellID), common.BytesToHash(operator.Bytes())}, Data: data,
+		BlockNumber: block, TxHash: f.tx}}}
+	return f, sdk.Trade{Time: f.bookTime, Side: sdk.ActionSell, Asset: "tWBTC", Amount: big.NewInt(q), Pending: true, TxHash: f.tx.Hex()}
+}
+
+// A sale that landed while the indexer lags: the pre-sale check never passes with a pending trade, and one targeted
+// receipt read turns it into a fill. The indexer, still behind, then holds with no further chain calls, so a second
+// sale can never go out on a book that misses the first.
+func TestPendingSaleLandedWhileIndexerLags(t *testing.T) {
+	w := twoBuys()
+	r := w.reconciler("")
+	if res := r.Verify(context.Background(), w.book(), "new-fill", 0); !res.OK {
+		t.Fatal(res.Record)
+	}
+	f, pend := w.pendingSale(22500, 11_000000, 90)
+	w.indexed = 80 // the indexer has not processed block 90
+	book := append(w.book()[:2], pend)
+
+	res := r.Verify(context.Background(), book, "pre-sell", 0)
+	if res.OK || res.Record.Outcome != OutcomePending || w.ledgerCalls != 1 {
+		t.Fatalf("pending sale passed: %+v", res.Record)
+	}
+	resolved, pc := r.Resolve(context.Background(), book)
+	if pc.Checked != 1 || pc.Landed != 1 || w.receiptCalls != 1 {
+		t.Fatalf("resolve = %+v, %d receipt calls", pc, w.receiptCalls)
+	}
+	got := resolved[2]
+	if !got.Filled || got.Pending || got.Out.Int64() != 11_000000 || got.Amount.Int64() != 22500 || got.Block != 90 || got.TxHash != f.tx.Hex() {
+		t.Fatalf("resolved = %+v", got)
+	}
+	before := w.rpcCalls()
+	res = r.Verify(context.Background(), resolved, "pre-sell", 0)
+	if res.OK || res.Record.Outcome != OutcomeIndexerBehind || w.rpcCalls() != before {
+		t.Fatalf("lagging indexer: %+v, rpc %d -> %d", res.Record, before, w.rpcCalls())
+	}
+	// Once the indexer catches up, the three sides agree.
+	w.indexed = 95
+	if res := r.Verify(context.Background(), resolved, "pre-sell", 0); !res.OK {
+		t.Fatalf("after catch-up: %+v", res.Record)
+	}
+}
+
+// A sale with no receipt anywhere stays pending: every sale holds until its outcome is known.
+func TestPendingSaleUnknownStaysPending(t *testing.T) {
+	w := twoBuys()
+	r := w.reconciler("")
+	unknown := sdk.Trade{Time: now, Side: sdk.ActionSell, Asset: "tWBTC", Amount: big.NewInt(1), Pending: true,
+		TxHash: common.BigToHash(big.NewInt(777)).Hex()}
+	book, pc := r.Resolve(context.Background(), append(w.book(), unknown))
+	if pc.Unknown != 1 || !r.Pending(book) {
+		t.Fatalf("resolve = %+v", pc)
+	}
+	if res := r.Verify(context.Background(), book, "pre-sell", 0); res.OK || res.Record.Outcome != OutcomePending {
+		t.Fatalf("verify = %+v", res.Record)
+	}
+	// A reverted sale is settled as no fill.
+	w.receipts = map[common.Hash]*types.Receipt{common.HexToHash(unknown.TxHash): {Status: types.ReceiptStatusFailed, BlockNumber: big.NewInt(99)}}
+	book, pc = r.Resolve(context.Background(), book)
+	if pc.Failed != 1 || r.Pending(book) || book[len(book)-1].Filled {
+		t.Fatalf("reverted = %+v %+v", pc, book[len(book)-1])
 	}
 }

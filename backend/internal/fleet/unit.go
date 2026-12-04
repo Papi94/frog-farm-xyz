@@ -261,7 +261,7 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	var basis farmhand.BasisChecker
 	if spec.VerifyBasis && eng.Sells() && cfg.Fills != nil {
 		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
-			Logs: cfg.Logs, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
+			Logs: cfg.Logs, Receipts: f.backend, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
 	}
 	fh := &farmhand.Farmhand{
 		Params: prm,

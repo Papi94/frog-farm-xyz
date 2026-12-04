@@ -19,7 +19,7 @@ func BookFills(trades []sdk.Trade, asset string) []Fill {
 		default:
 			continue
 		}
-		out = append(out, Fill{Side: side, Paid: t.Amount, Got: t.Out, TxHash: t.TxHash, Block: t.Block})
+		out = append(out, Fill{Side: side, Paid: t.Amount, Got: t.Out, TxHash: t.TxHash, Block: t.Block, At: t.Time})
 	}
 	return out
 }

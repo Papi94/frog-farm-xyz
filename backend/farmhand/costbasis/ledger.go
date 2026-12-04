@@ -48,8 +48,9 @@ type LedgerFill struct {
 	LogIndex  uint           `json:"logIndex"`
 }
 
-// Ledger is the indexer's view of a grant set's fills on one vault: GET /v1/vaults/{vault}/fills?grants=1,2. Fills
-// are in chain order (block, then log index), and Fingerprint covers all of them.
+// Ledger is the indexer's view of a grant set's fills on one vault: GET /v1/vaults/{vault}/fills?grants=1,2, with
+// fills=none for the totals alone or offset and limit for a page of the list. Fills are in chain order (block, then
+// log index), and Fingerprint covers all of them.
 type Ledger struct {
 	Vault  common.Address `json:"vault"`
 	Grants []string       `json:"grants"`
@@ -62,7 +63,10 @@ type Ledger struct {
 	LastBlock   uint64        `json:"lastBlock"`
 	Fingerprint common.Hash   `json:"fingerprint"`
 	ByGrant     []GrantTotals `json:"byGrant"`
-	Fills       []LedgerFill  `json:"fills"`
+	// Fills is one page of the fills (offset and limit, at most 200), or empty with fills=none. Count and the totals
+	// always cover all of them. NextOffset is the next page's offset, or null on the last page.
+	Fills      []LedgerFill `json:"fills"`
+	NextOffset *int         `json:"nextOffset"`
 }
 
 // Totals are one side of a reconciliation: the fill count, the raw sums per grant, the fingerprint, and the newest

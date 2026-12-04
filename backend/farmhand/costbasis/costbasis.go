@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 )
 
 // Side is a fill's direction against the stable token.
@@ -44,6 +45,8 @@ type Fill struct {
 	// TxHash and Block locate the event. They do not change the arithmetic.
 	TxHash string `json:"txHash,omitempty"`
 	Block  uint64 `json:"block,omitempty"`
+	// At is when the fill's order was decided, when known.
+	At time.Time `json:"at,omitzero"`
 }
 
 // Position is the result of a run of fills, oldest first. Every amount is in raw units: asset amounts in the asset's,
@@ -197,35 +200,91 @@ func SellAmount(units *big.Int, sharePct int64) *big.Int {
 	return out.Quo(out, big.NewInt(100))
 }
 
-// SellGrantHeadroomPct is the headroom the hire adds to the sell grant over the largest position the buy budget can
-// acquire at the hire-time price.
-const SellGrantHeadroomPct = 10
+// Sell grant sizing. The hire values the whole buy budget in the asset at the hire-time Chainlink prices,
+//
+//	atHire = buyBudget × stableE8 × 10^assetDecimals / (assetE8 × 10^stableDecimals)
+//
+// and sets the sell grant's per-trade cap to atHire × 110% and its total budget to atHire × 200%, each rounded up.
+//
+// A dip buyer buys below the hire price, so its position routinely outgrows atHire. The total budget covers every
+// unit the buy budget can buy at an average price down to half the hire price, across every sale of the hire, and
+// the per-trade cap is separate and smaller, so a large exit completes in several sales within the grant's rate
+// window instead of one sale spending the whole budget. Below half the hire price the strategy sells what the grant
+// allows and then holds with sell-permission-too-small until the owner raises the sell limit.
+const (
+	SellGrantPerTradePct = 110
+	SellGrantTotalPct    = 200
+)
 
-// SellGrantSize is the sell grant a take-profit hire creates for one asset, in raw asset units: the asset the whole
-// buy budget buys at the hire-time Chainlink prices, plus 10%, rounded up:
+// SellGrantLimits returns the sell grant a take-profit hire creates for one asset, in raw asset units:
 //
-//	size = ceil(budget × stableE8 × 10^assetDecimals × 110 / (assetE8 × 10^stableDecimals × 100))
-//
-// It is both the grant's total budget and its per-trade cap, so a 100% sale fits one trade. Dips buy more units than
-// this price implies; the headroom covers an average buy price down to 1/1.1, about 9.1% below the hire-time price.
-// Beyond that the grant, not the position, bounds the sale, and the owner can top the grant up.
-func SellGrantSize(buyBudget *big.Int, pr Prices) (*big.Int, error) {
+//	maxAmountPerTrade = ceil(buyBudget × stableE8 × 10^assetDecimals × 110 / (assetE8 × 10^stableDecimals × 100))
+//	totalBudget       = ceil(buyBudget × stableE8 × 10^assetDecimals × 200 / (assetE8 × 10^stableDecimals × 100))
+func SellGrantLimits(buyBudget *big.Int, pr Prices) (maxPerTrade, total *big.Int, err error) {
 	if pr.AssetE8 <= 0 || pr.StableE8 <= 0 || pr.AssetDecimals > 36 || pr.StableDecimals > 36 {
-		return nil, ErrPrice
+		return nil, nil, ErrPrice
 	}
 	if buyBudget == nil || buyBudget.Sign() < 0 {
-		return nil, errors.New("costbasis: invalid buy budget")
+		return nil, nil, errors.New("costbasis: invalid buy budget")
 	}
-	num := new(big.Int).Mul(buyBudget, big.NewInt(pr.StableE8))
-	num.Mul(num, pow10(pr.AssetDecimals))
-	num.Mul(num, big.NewInt(100+SellGrantHeadroomPct))
-	den := new(big.Int).Mul(big.NewInt(pr.AssetE8), pow10(pr.StableDecimals))
-	den.Mul(den, big.NewInt(100))
-	q, m := new(big.Int).QuoRem(num, den, new(big.Int))
-	if m.Sign() > 0 {
-		q.Add(q, big.NewInt(1))
+	at := func(pct int64) *big.Int {
+		num := new(big.Int).Mul(buyBudget, big.NewInt(pr.StableE8))
+		num.Mul(num, pow10(pr.AssetDecimals))
+		num.Mul(num, big.NewInt(pct))
+		den := new(big.Int).Mul(big.NewInt(pr.AssetE8), pow10(pr.StableDecimals))
+		den.Mul(den, big.NewInt(100))
+		q, m := new(big.Int).QuoRem(num, den, new(big.Int))
+		if m.Sign() > 0 {
+			q.Add(q, big.NewInt(1))
+		}
+		return q
 	}
-	return q, nil
+	return at(SellGrantPerTradePct), at(SellGrantTotalPct), nil
+}
+
+// Exit is the state of a take-profit exit on a position: the sale in progress, if any. A sale in progress is the run
+// of sells at the end of the fills, with no buy after them; its target is sharePct percent of the units held just
+// before its first sell (all of them at 100), and it is done once the run has sold the target.
+type Exit struct {
+	// Open is true when the fills end in a run of sells.
+	Open bool `json:"open"`
+	// Target, Sold, and Remaining are the run's target, what it sold, and what is left, in raw asset units.
+	// Remaining is never above the units still held.
+	Target    *big.Int `json:"target"`
+	Sold      *big.Int `json:"sold"`
+	Remaining *big.Int `json:"remaining"`
+	// Start is the index in the fills of the run's first sell.
+	Start int `json:"start"`
+}
+
+// ExitOf finds the sale in progress at the end of fills for a take-profit of sharePct. Fills must Compute.
+func ExitOf(fills []Fill, sharePct int64) (Exit, error) {
+	e := Exit{Target: new(big.Int), Sold: new(big.Int), Remaining: new(big.Int), Start: -1}
+	i := len(fills)
+	for i > 0 && fills[i-1].Side == Sell {
+		i--
+	}
+	if i == len(fills) {
+		return e, nil
+	}
+	before, err := Compute(fills[:i])
+	if err != nil {
+		return Exit{}, err
+	}
+	after, err := Compute(fills)
+	if err != nil {
+		return Exit{}, err
+	}
+	e.Open, e.Start = true, i
+	e.Target = SellAmount(before.Units, sharePct)
+	e.Sold = new(big.Int).Sub(after.Sold, before.Sold)
+	if e.Sold.Cmp(e.Target) < 0 {
+		e.Remaining.Sub(e.Target, e.Sold)
+	}
+	if e.Remaining.Cmp(after.Units) > 0 {
+		e.Remaining.Set(after.Units)
+	}
+	return e, nil
 }
 
 // scale is v raw units at priceE8 in USD with 8 decimals, rounded down.

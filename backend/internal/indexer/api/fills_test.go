@@ -154,3 +154,39 @@ func TestFillsBadRequests(t *testing.T) {
 		t.Fatalf("bad address: HTTP %d %s", rec.Code, rec.Body)
 	}
 }
+
+// fills=none answers the totals alone, and offset and limit page the list; the totals always cover every fill.
+func TestFillsTotalsOnlyAndPages(t *testing.T) {
+	h := fillsServer(t)
+	decode := func(path string) costbasis.Ledger {
+		t.Helper()
+		rec := getFills(t, h, path)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", path, rec.Code, rec.Body)
+		}
+		var l costbasis.Ledger
+		if err := json.Unmarshal(rec.Body.Bytes(), &l); err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	full := decode(vaultPath + "/fills?grants=1,2,3")
+	none := decode(vaultPath + "/fills?grants=1,2,3&fills=none")
+	if len(none.Fills) != 0 || none.NextOffset != nil || none.Count != full.Count || none.Fingerprint != full.Fingerprint ||
+		!reflect.DeepEqual(none.ByGrant, full.ByGrant) {
+		t.Fatalf("totals only = %+v", none)
+	}
+	p1 := decode(vaultPath + "/fills?grants=1,2,3&limit=2")
+	if len(p1.Fills) != 2 || p1.NextOffset == nil || *p1.NextOffset != 2 || p1.Count != 3 || p1.Fingerprint != full.Fingerprint {
+		t.Fatalf("page 1 = %+v", p1)
+	}
+	p2 := decode(vaultPath + "/fills?grants=1,2,3&limit=2&offset=2")
+	if len(p2.Fills) != 1 || p2.NextOffset != nil || p2.Fills[0] != full.Fills[2] {
+		t.Fatalf("page 2 = %+v", p2)
+	}
+	for _, q := range []string{"&fills=all", "&fills=none&fills=none", "&fills=none&limit=2", "&limit=0", "&offset=-1"} {
+		if rec := getFills(t, h, vaultPath+"/fills?grants=1"+q); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: HTTP %d", q, rec.Code)
+		}
+	}
+}

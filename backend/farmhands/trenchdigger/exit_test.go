@@ -283,3 +283,43 @@ func TestTakeProfitDecideIsPure(t *testing.T) {
 		t.Fatal("Decide is not deterministic")
 	}
 }
+
+// A clamped 100% sale leaves part of its target: never finished while any of it is unsold. The rest sells while the
+// line holds, waits as take-profit-partial below it, and holds with sell-permission-too-small when the grant is spent.
+func TestTakeProfitPartialExit(t *testing.T) {
+	set := settingsV2(takeProfit(10, 100, AfterStop))
+	clamped := func() *sdktest.Builder {
+		return bought(calm()).Edit(func(s *sdk.Snapshot) {
+			s.Book.Trades = append(s.Book.Trades, fill(time.Hour, sdk.ActionSell, 10000, 5_000000))
+		})
+	}
+	o := eval(t, set, clamped())
+	if o.Action != sdk.ActionSell || o.Order.AmountIn.Int64() != 35000 || o.Reasons[0].Code != CodeTPSold {
+		t.Fatalf("rest of the exit = %s %+v %+v", o.Action, o.Order, o.Hold)
+	}
+	// Below the line: partial, not finished, and no buys with stop even on a dip.
+	below := dropped24h(clamped().Ticker(48_000_00000000, time.Minute).Round(48_000_00000000, time.Minute), 53_000_00000000)
+	o = eval(t, set, below)
+	wantHold(t, o, CodeTPPartial, "Took part of the profit on tWBTC: sold 0.0001 tWBTC of 0.00045 tWBTC. 0.00035 tWBTC is left to sell while it is up +10%, now up 7.99%.")
+	// The sell grant has nothing left: hold with the numbers the owner needs to raise it.
+	spent := clamped().SellGrant(big.NewInt(1_000_000), big.NewInt(0))
+	o = eval(t, set, spent)
+	wantHold(t, o, CodeSellTooLow, "")
+	if need, _ := o.Hold.Field("need"); need.Raw.Int64() != 35000 {
+		t.Fatalf("need = %v", need.Raw)
+	}
+	// Once the target is sold, it is finished.
+	done := clamped().Edit(func(s *sdk.Snapshot) {
+		s.Book.Trades = append(s.Book.Trades, fill(30*time.Minute, sdk.ActionSell, 35000, 17_000000))
+	})
+	wantHold(t, eval(t, set, done), CodeFinished, "")
+}
+
+// A sale whose outcome is unknown holds every later sale, however old it is.
+func TestTakeProfitOldPendingSaleStillHolds(t *testing.T) {
+	old := bought(calm()).Edit(func(s *sdk.Snapshot) {
+		s.Book.Trades = append(s.Book.Trades, sdk.Trade{Time: now.Add(-30 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol,
+			Amount: big.NewInt(22500), Pending: true, TxHash: "0x03"})
+	})
+	wantHold(t, eval(t, settingsV2(takeProfit(10, 50, AfterRepeat)), old), CodeTPPending, "")
+}

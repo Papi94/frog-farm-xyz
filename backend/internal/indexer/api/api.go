@@ -18,6 +18,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 )
 
@@ -336,12 +337,46 @@ func (h *Handler) fills(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad-grants")
 		return
 	}
+	q := r.URL.Query()
+	list := q.Get("fills")
+	if len(q["fills"]) > 1 || (q.Has("fills") && list != "none" && list != "page") {
+		fail(w, http.StatusBadRequest, "bad-fills")
+		return
+	}
+	var p store.Page
+	if list != "none" {
+		if p, good = pagination(w, r); !good {
+			return
+		}
+	} else if q.Has("offset") || q.Has("limit") {
+		fail(w, http.StatusBadRequest, "bad-fills")
+		return
+	}
 	l, found := h.st.Fills(v, ids)
 	if !found {
 		fail(w, http.StatusNotFound, "unknown-vault")
 		return
 	}
+	// The totals always cover every fill. The list is one page (fills=page, the default) or empty (fills=none), so a
+	// long history never makes the answer unbounded.
+	if list == "none" {
+		l.Fills = []costbasis.LedgerFill{}
+	} else {
+		l.Fills, _ = window(l.Fills, p)
+		if next := p.Offset + len(l.Fills); next < l.Count && len(l.Fills) > 0 {
+			l.NextOffset = &next
+		}
+	}
 	ok(w, l)
+}
+
+// window returns the page p of items.
+func window[T any](items []T, p store.Page) ([]T, int) {
+	if p.Offset >= len(items) {
+		return []T{}, len(items)
+	}
+	end := min(p.Offset+p.Limit, len(items))
+	return items[p.Offset:end], len(items)
 }
 
 var canonicalUint = regexp.MustCompile(`^(0|[1-9][0-9]{0,77})$`)

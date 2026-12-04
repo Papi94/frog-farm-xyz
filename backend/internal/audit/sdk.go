@@ -9,6 +9,8 @@ type SDKTick struct {
 	Fetches []sdk.FetchStatus `json:"fetches,omitempty"`
 	// Basis is the reconciliation of the book's fills that ran on this tick, if any.
 	Basis *BasisCheck `json:"basis,omitempty"`
+	// Pending records the receipts read for trades whose outcome was not known, if any.
+	Pending *PendingCheck `json:"pending,omitempty"`
 	// Position is the cost basis behind a VerifyBasis strategy's numbers.
 	Position *Position `json:"position,omitempty"`
 }

@@ -53,12 +53,30 @@ type vecFile struct {
 			SellAmount                                          string
 		} `json:"expect"`
 	} `json:"cases"`
-	SellGrant []struct {
+	SellGrantRule string `json:"sellGrantRule"`
+	SellGrant     []struct {
 		Name      string    `json:"name"`
 		BuyBudget string    `json:"buyBudget"`
 		Prices    vecPrices `json:"prices"`
-		Expect    string    `json:"expect"`
+		Expect    struct {
+			MaxAmountPerTrade string `json:"maxAmountPerTrade"`
+			TotalBudget       string `json:"totalBudget"`
+		} `json:"expect"`
 	} `json:"sellGrant"`
+	ExitRule string `json:"exitRule"`
+	Exit     []struct {
+		Name         string `json:"name"`
+		SellSharePct int64  `json:"sellSharePct"`
+		Fills        []struct {
+			Side string `json:"side"`
+			Paid string `json:"paid"`
+			Got  string `json:"got"`
+		} `json:"fills"`
+		Expect struct {
+			Open                    bool
+			Target, Sold, Remaining string
+		} `json:"expect"`
+	} `json:"exit"`
 	Fingerprint []struct {
 		Name     string        `json:"name"`
 		TxHashes []common.Hash `json:"txHashes"`
@@ -147,9 +165,28 @@ func TestGoldenVectors(t *testing.T) {
 	}
 	for _, c := range f.SellGrant {
 		t.Run("sell-grant/"+c.Name, func(t *testing.T) {
-			got, err := SellGrantSize(bigOf(t, c.BuyBudget), c.Prices.prices(t))
-			if err != nil || got.String() != c.Expect {
-				t.Fatalf("SellGrantSize = %v, %v; want %s", got, err, c.Expect)
+			per, total, err := SellGrantLimits(bigOf(t, c.BuyBudget), c.Prices.prices(t))
+			if err != nil || per.String() != c.Expect.MaxAmountPerTrade || total.String() != c.Expect.TotalBudget {
+				t.Fatalf("SellGrantLimits = %v %v %v; want %+v", per, total, err, c.Expect)
+			}
+		})
+	}
+	if len(f.Exit) < 5 {
+		t.Fatal("exit vectors missing")
+	}
+	for _, c := range f.Exit {
+		t.Run("exit/"+c.Name, func(t *testing.T) {
+			var fills []Fill
+			for _, x := range c.Fills {
+				fills = append(fills, Fill{Side: Side(x.Side), Paid: bigOf(t, x.Paid), Got: bigOf(t, x.Got)})
+			}
+			e, err := ExitOf(fills, c.SellSharePct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.Open != c.Expect.Open || e.Target.String() != c.Expect.Target || e.Sold.String() != c.Expect.Sold ||
+				e.Remaining.String() != c.Expect.Remaining {
+				t.Fatalf("ExitOf = %v %v %v %v, want %+v", e.Open, e.Target, e.Sold, e.Remaining, c.Expect)
 			}
 		})
 	}
