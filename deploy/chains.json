@@ -63,6 +63,10 @@
       "uniswap": {
         "v3SwapRouter02": "0x2626664c2603336E57B271c5C0b26F421741e481",
         "v3Factory": "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+        "v3SwapRouter02CodeHash": "0x38bd640f47df62b2fd5a6755a63f4976ad847dc9b946ae0d145d21d16bb124e4",
+        "v3FactoryCodeHash": "0x95707a4ac71f20181a63ef7d180e3c625be5d20fc8f6f980befa966bad568132",
+        "v3PoolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
+        "codeHashNotes": "Runtime code keccak256 of the router and factory (eth_getCode, 2026-12-05) and the canonical pool init code hash. DeployGuardedAdapter.s.sol refuses to deploy on any mismatch.",
         "v3QuoterV2": "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
         "v4PoolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
         "v4StateView": "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
@@ -122,7 +126,11 @@
       },
       "uniswap": {
         "v3SwapRouter02": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
-        "v3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24"
+        "v3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+        "v3SwapRouter02CodeHash": "0x60e9352f5af4eee63b41456f85bf80c63044e98123ad599d41d87f2d068de0be",
+        "v3FactoryCodeHash": "0x02ee6e36873eea6fbb674a23d53b735646f12dc84efa08eac17872fe2fad9d06",
+        "v3PoolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
+        "codeHashNotes": "Runtime code keccak256 of the router and factory (eth_getCode, 2026-12-05) and the canonical pool init code hash, which reproduces the factory's USDC/WETH pools. DeployGuardedAdapter.s.sol refuses to deploy on any mismatch."
       },
       "verification": {
         "checkedAt": "2026-12-04",
