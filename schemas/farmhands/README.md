@@ -1,0 +1,129 @@
+# Farmhand settings
+
+A Farmhand's **settings** are the owner's routine for it: what to buy, the targets, the pace, and the notes. They are a typed JSON document, validated against `<farmhand>.v1.schema.json`, and they travel inside the owner's hire transaction. They can only make the Farmhand do less than the on-chain permit (the vault's token settings and grants) allows, never more. The design and its rationale are in [design.md](../../design.md), under "Farmhand settings".
+
+| Schema | Farmhand | Rulebook |
+| --- | --- | --- |
+| [trench-digger.v1.schema.json](trench-digger.v1.schema.json) | Trench Digger: buys one or more assets when the price dips by owner-set amounts, never sells. It replaces the earlier Steady Buyer. | `trench-digger-1.0.0` |
+| [balancer.v1.schema.json](balancer.v1.schema.json) | Balancer: target shares per asset plus the stable, a band, a step size | `band-1.1.0` |
+| [weathervane.v1.schema.json](weathervane.v1.schema.json) | Weathervane: a basket with target and trim lines, comfort, decision model, news caution, execution, public notes | `weathervane-btc-1.1.0` |
+| [stock-trader.v1.schema.json](stock-trader.v1.schema.json) | Stock Trader operating parameters. **Superseded** by the settings schemas above: it predates settings binding and carries the vault and grant IDs, which settings never do. Kept unchanged for the existing orchestrator. | — |
+
+Every settings document carries `schemaVersion` (`"1"`), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the v1 settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
+
+Value conventions keep one spelling per meaning, so one meaning has one settings hash:
+
+- Addresses are lowercase hex (`^0x[0-9a-f]{40}$`).
+- Amounts are decimal strings in stable units, with no sign, exponent, leading zeros, or trailing fractional zeros (`"10"`, `"12.5"`; not `"10.0"` or `"1e1"`).
+- Counts, days, hours, and the Balancer and Weathervane percentages are JSON integers. The Trench Digger's trigger percentages, `maxSourceGapPct`, and `deeperDipMultiplier` are JSON numbers; their canonical spelling is the JCS one (`7.5`, `2`, not `2.0`).
+- `notes` (Weathervane only) is 1 to 280 Unicode code points, not UTF-16 units. It excludes C0 and C1 controls, DEL, soft hyphen, zero-width and bidirectional formatting characters, line and paragraph separators, the BOM, and interlinear annotation characters, and it does not start or end with a space. Notes are public on-chain and display-only: they never reach the decision model or a signed report.
+
+## Fixtures
+
+The fixtures under [../examples/farmhands/](../examples/farmhands/) are the single source for both the Go and the TypeScript validators. For each `<farmhand>.v1`:
+
+- `valid/*.json`: settings documents that pass the schema and every context-free rule.
+- `invalid/*.json`: settings documents that fail the schema.
+- `rules/*.json`: cross-field cases. Each settings document passes the schema. A case is:
+
+  ```json
+  {
+    "description": "...",
+    "settings": { "...": "a settings document" },
+    "permit": { "...": "optional permit context, below" },
+    "expect": [ { "code": "amount-above-cap", "path": "/amountPerBuy" } ]
+  }
+  ```
+
+  `expect` is the complete, ordered list of rule issues; `[]` means the settings are valid. A validator must produce exactly this list.
+
+`backend/internal/schemas` checks every fixture against the schema, and `backend/internal/settings` checks that the Go validator agrees with every fixture.
+
+### Permit context
+
+Rules that compare settings with the permit run only when a permit is given. The permit is what the caller read from the chain:
+
+```json
+{
+  "chainId": 296,
+  "now": 1798761600,
+  "stableDecimals": 6,
+  "grants": [
+    {
+      "grantId": "1", "in": "0x...", "out": "0x...",
+      "maxAmountPerTrade": "10000000", "totalBudget": "200000000",
+      "expiry": 1799971200, "revoked": false,
+      "maxExecutionsPerWindow": 1, "windowSeconds": 21600
+    }
+  ]
+}
+```
+
+Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
+
+### Rule issues
+
+Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Issues are listed in this rule order, and within one rule in document order (basket index ascending). Context-free rules always run; permit rules run only with a permit.
+
+| Order | Code | Applies to | Meaning | Path |
+| --- | --- | --- | --- | --- |
+| 1 | `asset-is-stable` | all | An asset equals `stable`. | `/assets/i` or `/basket/i/asset` |
+| 2 | `basket-duplicate-asset` | all | An asset already appeared earlier in the list. | `/assets/i` or `/basket/i/asset` (the later one) |
+| 3 | `trigger-duplicate` | trench-digger | A trigger has the same `kind` and `days` as an earlier one (`drop24hPct` has no `days`). The smaller percentage always fires first, so the other is dead. | `/triggers/i` (the later one) |
+| 4 | `basket-sum` | balancer | The basket targets plus `stableTargetPct` are not 100. | `/basket` |
+| 5 | `basket-target-total` | weathervane | The basket targets sum to more than 90. | `/basket` |
+| 6 | `trim-not-above-target` | weathervane | `trimAbovePct` ≤ `targetPct`. | `/basket/i/trimAbovePct` |
+| 7 | `band-outside-range` | balancer | `targetPct − bandPts < 1` or `targetPct + bandPts > 99`. | `/basket/i/targetPct` |
+| 8 | `execution-unavailable` | weathervane | `execution` is `orders`, which needs vault v2. | `/execution` |
+| 9 | `chain-mismatch` | all, permit | `chainId` differs from the permit's chain. | `/chainId` |
+| 10 | `buy-not-granted` | all, permit | No live grant `stable → asset`. | `/assets/i` or `/basket/i/asset` |
+| 11 | `sell-not-granted` | balancer, weathervane, permit | No live grant `asset → stable`. | `/basket/i/asset` |
+| 12 | `amount-precision` | trench-digger, balancer, permit | `buySize` or `stepUsd` has more fractional digits than `stableDecimals`. Reported once. | `/buySize` or `/stepUsd` |
+| 13 | `amount-above-cap` | trench-digger, balancer, permit | For each asset with a live buy grant, in order: the amount in raw units is above the grant's `maxAmountPerTrade` (`/buySize` or `/stepUsd`); then, for the Trench Digger with `deeperDipMultiplier` m, `floor(buySize_raw × m × m)` is above it (`/deeperDipMultiplier`). The multiplication is exact, using the decimal value of m's canonical spelling. Skipped when `amount-precision` failed. | see meaning |
+| 14 | `max-buys-above-rate` | trench-digger, permit | For each asset with a live buy grant: `maxBuysPerDay` is above `maxExecutionsPerWindow × ceil(86400 / windowSeconds)`, the buys the grant's rate limit allows in a day. | `/maxBuysPerDay` |
+
+`maxBuysPerDay` and `cooldownHours` apply per asset, because each asset has its own buy grant and rate limit. Context-free rules do not check `cooldownHours` against `maxBuysPerDay`; the tighter of the two applies.
+
+A document that fails the schema has the single code `schema-invalid`; the cross-field rules do not run on it.
+
+## Binding: the FFS1 suffix
+
+The settings travel as a suffix appended to the owner's transaction calldata, normally `vault.multicall(calls)`. Solidity's ABI decoder ignores trailing calldata, so the vault behaves exactly as without it.
+
+```
+suffix = "FFS1" (4 bytes, 0x46465331) || length (uint32, big-endian) || canonical JSON (length bytes)
+settingsHash = keccak256(canonical JSON)
+```
+
+- The canonical JSON is the RFC 8785 (JCS) serialization of the settings document, at most **4096 bytes**. Decoders reject anything else byte for byte: they parse strictly, re-canonicalize, and compare.
+- The suffix starts right after the call's canonical ABI encoding. Readers find it by decoding the call with the vault ABI, re-encoding the arguments, checking that the calldata begins with exactly that encoding, and taking the rest.
+
+Decoders check in this order and stop at the first failure:
+
+| Code | Condition |
+| --- | --- |
+| `calldata-malformed` | The selector is not a vault function, or the calldata does not start with the canonical ABI encoding of its own arguments. |
+| `suffix-missing` | Nothing follows the ABI encoding. |
+| `bad-magic` | The suffix is shorter than 4 bytes or does not start with `FFS1`. |
+| `truncated` | The suffix is shorter than 8 bytes, or shorter than 8 + length. |
+| `too-large` | length > 4096. Checked before the payload, so a huge length never allocates. |
+| `trailing-bytes` | The suffix is longer than 8 + length. |
+| `bad-json` | The payload is not one strict I-JSON value: invalid UTF-8, a lone surrogate escape, a syntax error, or nesting deeper than 32. Empty payloads are `bad-json`. |
+| `duplicate-key` | An object repeats a member name. |
+| `not-canonical` | The payload is valid JSON but differs from its JCS form, for example whitespace, key order, escapes, or number spelling. |
+
+After decoding, the document is validated (`schema-invalid` or the rule codes above).
+
+### Vectors
+
+[vectors.json](vectors.json) holds byte-exact vectors, including hostile inputs:
+
+- `jcs`: input bytes (`inputHex`) and the canonical output or the error code (`bad-json`, `duplicate-key`).
+- `settings`: every `valid/` fixture with its canonical JSON, `settingsHash`, and suffix.
+- `suffix`: suffix bytes and the result of decoding then validating them without a permit: an `error` code, or `canonical`, `settingsHash`, and any rule `issues`.
+- `calldata`: complete vault calldata (`multicall([setAdapter(...)])`, a direct `revoke`, and malformed calls), the length of the canonical call before the suffix, and the same result shape. `backend/internal/settings/vectorsgen` writes it; run it from `backend/`:
+
+```sh
+go run ./internal/settings/vectorsgen          # rewrite ../schemas/farmhands/vectors.json
+go run ./internal/settings/vectorsgen -check   # fail if the file is out of date
+```

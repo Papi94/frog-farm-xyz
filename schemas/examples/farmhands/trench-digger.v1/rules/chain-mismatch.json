@@ -1,0 +1,48 @@
+{
+  "description": "Settings for chain 296 under a permit on another chain.",
+  "settings": {
+    "schemaVersion": "1",
+    "farmhand": "trench-digger",
+    "rulebook": "trench-digger-1.0.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "assets": [
+      "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"
+    ],
+    "triggers": [
+      {
+        "kind": "drop24hPct",
+        "pct": 5
+      }
+    ],
+    "buySize": "10",
+    "cooldownHours": 6,
+    "maxBuysPerDay": 4,
+    "priceSource": "coinbase",
+    "maxSourceGapPct": 2
+  },
+  "permit": {
+    "chainId": 84532,
+    "now": 1798761600,
+    "stableDecimals": 6,
+    "grants": [
+      {
+        "grantId": "1",
+        "in": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "out": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "maxAmountPerTrade": "10000000",
+        "totalBudget": "200000000",
+        "expiry": 1799971200,
+        "revoked": false,
+        "maxExecutionsPerWindow": 1,
+        "windowSeconds": 21600
+      }
+    ]
+  },
+  "expect": [
+    {
+      "code": "chain-mismatch",
+      "path": "/chainId"
+    }
+  ]
+}
