@@ -61,7 +61,7 @@ forge script script/Deploy.s.sol:Deploy --rpc-url https://sepolia.base.org --acc
 
 Use `https://mainnet.base.org` for Base and `https://testnet.hashio.io/api` for Hedera testnet (add `--slow` on Hedera; see the gotchas below). `--private-key` also works for throwaway keys, but never paste a funded key into a command line.
 
-A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
+A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record (see [records/](records/README.md); `scripts/record-transactions.mjs` does it for the testnet scripts) and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
 
 ## Hedera testnet permission demo
 
