@@ -62,6 +62,8 @@ type fakeChain struct {
 	hideReceipts bool
 	// lagNonce, when set, is what the nonce reads return instead of the real mined nonce.
 	lagNonce *uint64
+	// estimateFailFrom, when non-zero, fails every gas estimate from that call on (1-based).
+	estimateFailFrom int
 }
 
 func newFakeChain(hot common.Address) *fakeChain {
@@ -121,6 +123,9 @@ func (c *fakeChain) EstimateGas(_ context.Context, msg ethereum.CallMsg) (uint64
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.estimates++
+	if c.estimateFailFrom > 0 && c.estimates >= c.estimateFailFrom {
+		return 0, errors.New("estimate unavailable")
+	}
 	if len(msg.Data) == 0 {
 		if c.balances[*msg.To] == nil {
 			return 697_279, nil // Hedera: a transfer that creates a hollow account
@@ -830,23 +835,68 @@ func TestDroppedTransactionIsSignedAgainOnce(t *testing.T) {
 	}
 }
 
+// A drip none of whose transfers was ever broadcast is failed: it paid nothing and does not count.
 func TestFailedDripDoesNotCount(t *testing.T) {
-	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1; c.MaxAttempts = 1 })
-	h.chain.hold = true
+	h := newHarness(t, func(c *Config) { c.MaxAttempts = 1 })
+	h.chain.estimateFailFrom = 4 // admission's three estimates pass; every worker estimate fails
 	to := freshAddr(t)
-	if r := h.drip(to.Hex(), "good", "203.0.113.7"); r.code != 202 {
-		t.Fatalf("pending: %d %s", r.code, r.raw)
+	r := h.drip(to.Hex(), "good", "203.0.113.7")
+	wantErr(t, r, 502, "drip-failed")
+	if h.chain.sentCount() != 0 {
+		t.Fatal("broadcast something")
 	}
-	// Each transfer is dropped after the window, with one attempt allowed: nothing is paid.
-	waitFor(t, func() bool {
-		h.clk.add(241 * time.Second)
-		return h.status(to)["lastDrip"].(map[string]any)["status"] == StatusFailed
-	})
-	h.chain.mu.Lock()
-	h.chain.hold = false
-	h.chain.mu.Unlock()
+	h.chain.set(func() { h.chain.estimateFailFrom = 0 })
 	if r := h.drip(to.Hex(), "good", "203.0.113.7"); r.code != 200 {
 		t.Fatalf("retry after failure: %d %s", r.code, r.raw)
+	}
+}
+
+// Transfers that were broadcast but never seen executing, through the whole attempt budget, are unknown (possibly
+// paid), never failed: the drip counts toward the cooldown and is replayed, so lagging reads cannot cause a second
+// payment. When the receipt finally shows, the reconciler records it.
+func TestLaggingReadsForWholeBudgetNeverRepay(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	retryID := "lag-0001-abcdef"
+	first := h.drip(to.Hex(), "good", "203.0.113.7", retryID)
+	if first.code != 202 {
+		t.Fatalf("pending: %d %s", first.code, first.raw)
+	}
+	zero := uint64(0)
+	h.chain.set(func() {
+		// The native transfer executes, but no read shows it.
+		h.chain.hold, h.chain.hideReceipts, h.chain.lagNonce = false, true, &zero
+		_ = h.chain.mineLocked(h.chain.sent[0])
+	})
+	waitFor(t, func() bool {
+		h.clk.add(241 * time.Second)
+		return h.lastStatus(to) == StatusUnknown
+	})
+	for _, tx := range h.chain.nativeSent() {
+		if tx.Nonce() != 0 {
+			t.Fatalf("native transfer re-signed at nonce %d", tx.Nonce())
+		}
+	}
+	if n := len(h.chain.nativeSent()); n != 3 {
+		t.Fatalf("native signatures %d, want maxAttempts 3", n)
+	}
+	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.8"), 429, "address-cooldown")
+	if again := h.drip(to.Hex(), "x", "203.0.113.7", retryID); again.code != 502 || again.body["error"] != "drip-unknown" {
+		t.Fatalf("replay: %d %s", again.code, again.raw)
+	}
+	sent := h.chain.sentCount()
+	h.chain.set(func() { h.chain.hideReceipts, h.chain.lagNonce = false, nil })
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusPartial })
+	d := h.status(to)["lastDrip"].(map[string]any)
+	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegConfirmed || tr["txHash"] != h.chain.sent[0].Hash().Hex() {
+		t.Fatalf("reconciled native %v", tr)
+	}
+	h.chain.mu.Lock()
+	paid := new(big.Int).Set(h.chain.balances[to])
+	h.chain.mu.Unlock()
+	if paid.Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 || h.chain.sentCount() != sent {
+		t.Fatalf("paid %s, sent %d -> %d", paid, sent, h.chain.sentCount())
 	}
 }
 
@@ -1050,15 +1100,30 @@ func TestNonceUsedWithoutReceiptBecomesUnknown(t *testing.T) {
 		_ = h.chain.mineLocked(h.chain.sent[0])
 		delete(h.chain.receipts, h.chain.sent[0].Hash()) // the receipt never shows
 	})
+	start := h.clk.now()
 	waitFor(t, func() bool {
-		h.clk.add(5 * time.Minute)
+		h.clk.add(30 * time.Second)
 		return h.lastStatus(to) == StatusPartial
 	})
+	// The queue is held for about the drop window, not 30 minutes; the tokens then go out at the next nonces.
+	if took := h.clk.now().Sub(start); took > 6*time.Minute {
+		t.Fatalf("held the queue for %s", took)
+	}
+	other := freshAddr(t)
+	if r := h.drip(other.Hex(), "good", "203.0.113.9"); r.code != 200 || r.body["status"] != StatusConfirmed {
+		t.Fatalf("next drip: %d %s", r.code, r.raw)
+	}
 	d := h.status(to)["lastDrip"].(map[string]any)
 	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegUnknown {
 		t.Fatalf("native transfer %v", tr)
 	}
-	if n := len(h.chain.nativeSent()); n != 1 {
+	n := 0
+	for _, tx := range h.chain.nativeSent() {
+		if *tx.To() == to {
+			n++
+		}
+	}
+	if n != 1 {
 		t.Fatalf("native transfer signed %d times", n)
 	}
 	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.8"), 429, "address-cooldown")
@@ -1150,33 +1215,80 @@ func TestPauseStopsQueuedWork(t *testing.T) {
 // A failed drip is not replayed: a retry with the same key is a new attempt, and once that one exists the key replays
 // it. One key never pays twice.
 func TestReplayAfterFailure(t *testing.T) {
-	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1; c.MaxAttempts = 1 })
-	h.chain.hold = true
+	h := newHarness(t, func(c *Config) { c.MaxAttempts = 1 })
+	h.chain.estimateFailFrom = 4
 	to := freshAddr(t)
 	retryID := "retry-0001-abcdef"
 	first := h.drip(to.Hex(), "good", "203.0.113.7", retryID)
-	if first.code != 202 {
-		t.Fatalf("pending: %d %s", first.code, first.raw)
-	}
-	waitFor(t, func() bool {
-		h.clk.add(241 * time.Second)
-		return h.lastStatus(to) == StatusFailed
-	})
-	h.chain.set(func() { h.chain.hold = false })
+	wantErr(t, first, 502, "drip-failed")
+	firstID := first.body["drip"].(map[string]any)["id"]
+	// The key still belongs to its address after a failure.
+	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.9", retryID), 409, "idempotency-mismatch")
+	h.chain.set(func() { h.chain.estimateFailFrom = 0 })
 	calls := h.ver.calls
 	again := h.drip(to.Hex(), "good", "203.0.113.7", retryID)
-	if again.code != 200 || again.body["id"] == first.body["id"] || h.ver.calls != calls+1 {
+	if again.code != 200 || again.body["id"] == firstID || h.ver.calls != calls+1 {
 		t.Fatalf("retry after failure: %d %s (turnstile calls %d)", again.code, again.raw, h.ver.calls-calls)
 	}
 	third := h.drip(to.Hex(), "spent", "203.0.113.7", retryID)
 	if third.code != 200 || third.body["id"] != again.body["id"] || third.hdr.Get("Idempotent-Replay") != "true" {
 		t.Fatalf("replay: %d %s", third.code, third.raw)
 	}
+	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.9", retryID), 409, "idempotency-mismatch")
 	h.chain.mu.Lock()
 	paid := new(big.Int).Set(h.chain.balances[to])
 	h.chain.mu.Unlock()
-	if paid.Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 {
-		t.Fatalf("paid %s", paid)
+	if paid.Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 || h.chain.sentCount() != 3 {
+		t.Fatalf("paid %s, sent %d", paid, h.chain.sentCount())
+	}
+}
+
+// Records written before nonces were pinned are migrated on load: a recorded signature pins its own nonce, and a
+// dropped transfer whose earlier nonce was lost becomes unknown instead of being signed again.
+func TestMigratesUnpinnedRecords(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	a, b := freshAddr(t), freshAddr(t)
+	h.drip(a.Hex(), "good", "203.0.113.7")
+	h.stop()
+	h.chain.set(func() { h.chain.hold = false })
+	path := filepath.Join(h.dir, logName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var recA Record
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &recA); err != nil {
+		t.Fatal(err)
+	}
+	recA.Legs[0].PinnedNonce = nil // as written before the fix: a sent transfer with no pin
+	// A second, older-format drip whose native transfer was dropped and is waiting to be signed again.
+	recB := *recA.clone()
+	recB.ID, recB.Address, recB.IPHash = "drip_legacy_b", b, "other"
+	recB.Legs[0].Dropped = []string{recB.Legs[0].TxHash}
+	recB.Legs[0].Status, recB.Legs[0].Nonce, recB.Legs[0].TxHash, recB.Legs[0].RawTx = LegPlanned, nil, "", ""
+	recB.Legs[0].PinnedNonce = nil
+	var buf bytes.Buffer
+	for _, r := range []*Record{&recA, &recB} {
+		j, _ := json.Marshal(r)
+		buf.Write(j)
+		buf.WriteByte('\n')
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Enabled = false // load and migrate without the worker signing anything
+	h.start()
+	h.svc.mu.Lock()
+	gotA, gotB := h.svc.store.Get(recA.ID).Legs[0], h.svc.store.Get("drip_legacy_b").Legs[0]
+	pinA, statusB := gotA.PinnedNonce, gotB.Status
+	h.svc.mu.Unlock()
+	if pinA == nil || *pinA != 0 || statusB != LegUnknown {
+		t.Fatalf("migration: pinA=%v statusB=%s", pinA, statusB)
+	}
+	if n := len(h.chain.nativeSent()); n != 1 {
+		t.Fatalf("native signatures %d", n)
 	}
 }
 

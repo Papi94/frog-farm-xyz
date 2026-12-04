@@ -152,6 +152,10 @@ func (h *Handler) drip(w http.ResponseWriter, r *http.Request) {
 		v := h.s.view(rec)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "drip-failed", "message": "the transfers could not be sent; nothing was paid, so you can try again", "drip": v})
 		return
+	case StatusUnknown:
+		v := h.s.view(rec)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "drip-unknown", "message": "the transfers could not be confirmed and may still have arrived; check the links. This address can try again after the cooldown", "drip": v, "nextEligibleAt": v.NextEligibleAt})
+		return
 	case StatusReverted:
 		v := h.s.view(rec)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "drip-reverted", "message": "the transfers reverted on chain; nothing was paid. This address can try again after the cooldown", "drip": v, "nextEligibleAt": v.NextEligibleAt})
@@ -251,7 +255,7 @@ func (s *Service) view(rec *Record) DripView {
 	v := DripView{ID: rec.ID, Status: rec.Status, Address: rec.Address.Hex(), NewAccount: rec.NewAccount,
 		CreatedAt: rec.CreatedAt.UTC().Truncate(time.Second), NextEligibleAt: rec.CreatedAt.Add(s.cfg.AddressCooldown).UTC().Truncate(time.Second),
 		Transfers: []TransferView{}}
-	if rec.Status == StatusFailed {
+	if !rec.counts() {
 		v.NextEligibleAt = v.CreatedAt
 	}
 	for _, l := range rec.Legs {

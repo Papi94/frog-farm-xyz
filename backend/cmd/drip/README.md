@@ -35,30 +35,44 @@ Drips run on one worker, one transfer at a time, so the hot wallet's nonces are 
 written to `drips.jsonl` and fsynced **before** it is broadcast. After a crash, the worker waits for that exact
 transaction.
 
-**A transfer is signed again only when all of these hold:**
-1. no receipt exists `dropAfterSeconds` after its broadcast. The default is 240 and the minimum 210, which is past
-   Hedera's 180 s validity window plus a margin, so the old signature can no longer execute;
-2. on two consecutive polls, the hot wallet's mined nonce has not passed the transfer's nonce, so nothing used it.
+**What happens past the drop window.** Once `dropAfterSeconds` has passed with no receipt, the worker reads the hot
+wallet's mined nonce on two consecutive polls. The default window is 240 s and the minimum 210 s: past Hedera's 180 s
+validity window plus a margin, so the old signature can no longer execute.
+- **Nonce still at or below the transfer's nonce:** nothing used it. The transfer is signed again at **the same
+  nonce** as its first signature (`pinnedNonce`). Even if the receipt and nonce reads both lag and the old signature
+  did execute, the new one cannot, so at most one signature of a transfer can ever land. A transfer is signed at most
+  `maxAttempts` (3) times.
+- **Nonce above it:** the nonce was used, by this transfer (receipt lagging) or by another signer. This transfer can
+  never execute again, so it is marked `unknown` at once and never signed again, and the worker moves on. Later
+  transfers sign at the chain's next nonce, which cannot conflict with it. One transfer therefore holds the queue for
+  at most the drop window plus a few polls per signature.
 
-The new signature reuses **the same nonce** as the first one (`pinnedNonce`). Even if the receipt and nonce reads both
-lag and the old signature did execute, the new one cannot, so at most one signature of a transfer can ever land. A
-transfer is signed at most `maxAttempts` (3) times.
+**A broadcast transfer never ends as `failed`.** A transfer that was ever recorded for broadcast and never seen
+executing ends as `unknown` (possibly paid), even after its whole attempt budget. Only a transfer that never got that
+far (gas estimate, gas price or nonce reads failing) can be `failed`.
 
-If the nonce was used but no receipt for the transfer appears, the transfer is **never** signed again. After 30
-minutes it is marked `unknown`, which is treated as possibly paid, and an error is logged.
+**Reconciliation:** every 15 s, the worker looks up every hash ever signed for an `unknown` transfer, for 48 h. If one
+has a receipt, the transfer takes that outcome and the drip is classified again. It only reads; it never signs.
 
 **What counts:**
-- A drip with a transfer that was mined counts toward the cooldowns and caps. That covers `confirmed`, `partial`,
+- A drip counts toward the cooldowns and caps if any of its transfers was ever broadcast: `confirmed`, `partial`,
   `unknown` and `reverted` (a reverted transfer still spent gas).
-- Only a `failed` drip, whose transfers never reached the chain, does not count, so the tester can try again.
+- Only a `failed` drip, none of whose transfers was ever broadcast, does not count, so the tester can try again.
+
+**Migration:** records written before nonces were pinned are fixed on load. A recorded signature pins its own nonce.
+A dropped transfer that was waiting to be signed again has lost its earlier nonce, so it becomes `unknown` and is never
+signed again.
 
 **Kill switch timing:** pausing (the pause file or `enabled: false`) stops new requests at once. It also stops the
 worker from signing any further transfer of drips already accepted. Those stay `pending` and continue within about
 15 s of switching back on. A transfer already broadcast is still followed to its receipt.
 
-**Idempotency:** a client retry with the same `idempotencyKey` returns the original drip without a new Turnstile token.
-A `failed` drip is not replayed: a retry with its key is a new attempt and needs a new token. A key therefore has at
-most one drip that is not `failed`, so **one key never pays twice**.
+**Idempotency:**
+- A client retry with the same `idempotencyKey` returns the original drip without a new Turnstile token.
+- A key belongs to one address forever. Reusing it for another address is always 409 `idempotency-mismatch`, even
+  after a failure.
+- A `failed` drip (nothing broadcast) is not replayed: a retry with its key is a new attempt and needs a new Turnstile
+  token. Every other drip is replayed, so a key has at most one drip that could have paid.
 
 ## API contract
 
@@ -133,14 +147,17 @@ Success: **200** (every transfer confirmed or reverted) or **202** (still pendin
 **Drip status** values:
 - `pending`;
 - `confirmed`;
-- `partial`: some transfers confirmed, others reverted, failed or `unknown`; this counts toward the cooldown;
-- `reverted`: every mined transfer reverted, so nothing was paid; it counts toward the cooldown. Answered as 502
+- `partial`: some transfers confirmed, others reverted, failed or `unknown`; counts toward the cooldown;
+- `unknown`: nothing confirmed, but a broadcast transfer may have executed (possibly paid); counts toward the cooldown.
+  Answered as 502 `drip-unknown`, with the drip under `drip` and `nextEligibleAt`. It may later become `partial` or
+  `confirmed` through reconciliation; status `lastDrip` shows the update;
+- `reverted`: every mined transfer reverted, so nothing was paid; counts toward the cooldown. Answered as 502
   `drip-reverted`, with the drip under `drip` and `nextEligibleAt`;
-- `failed`: nothing reached the chain, so nothing was paid; answered as 502 `drip-failed`, with the drip under
+- `failed`: no transfer was ever broadcast, so nothing was paid; answered as 502 `drip-failed`, with the drip under
   `drip`. Retrying is safe, with a new Turnstile token; the same `idempotencyKey` may be reused.
 
-**Transfer status** values: `planned`, `sent`, `confirmed`, `reverted`, `failed`, `unknown` (its nonce was used but no
-receipt appeared; treated as possibly paid).
+**Transfer status** values: `planned`, `sent`, `confirmed`, `reverted`, `failed`, `unknown` (broadcast but no
+receipt seen; treated as possibly paid; never signed again; reconciled for 48 h).
 
 **Errors** look like `{"error": "<code>", "message": "<human text>", "retryAfterSeconds": n?, "nextEligibleAt": "…"?, "drip": {…}?}`.
 When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
@@ -160,6 +177,7 @@ When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
 | 429 | `ip-cooldown` | the caller's IP had a drip in the last 24 h |
 | 429 | `cap-reached` | the hourly or daily budget is used up |
 | 502 | `drip-failed` | nothing could be sent; safe to retry |
+| 502 | `drip-unknown` | nothing confirmed, but a transfer may have arrived; the address is in cooldown |
 | 502 | `drip-reverted` | the transfers reverted on chain; nothing paid; the address is in cooldown |
 | 503 | `disabled`, `paused`, `low-balance`, `pool-empty`, `busy`, `chain-unavailable`, `gas-price-high`, `gas-too-high`, `turnstile-unavailable`, `unavailable` | temporarily off; retry later |
 

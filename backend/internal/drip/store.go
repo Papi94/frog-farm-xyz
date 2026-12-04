@@ -24,7 +24,8 @@ const (
 	StatusConfirmed = "confirmed" // every transfer confirmed
 	StatusPartial   = "partial"   // some confirmed, some reverted or failed
 	StatusReverted  = "reverted"  // transfers were mined but reverted: gas spent, nothing paid
-	StatusFailed    = "failed"    // nothing reached the chain: nothing paid, no gas spent
+	StatusUnknown   = "unknown"   // nothing confirmed, but a broadcast transfer may have executed: possibly paid
+	StatusFailed    = "failed"    // no transfer was ever broadcast: nothing paid, no gas spent
 )
 
 // Transfer (leg) statuses.
@@ -33,8 +34,8 @@ const (
 	LegSent      = "sent"      // signed and recorded; broadcast attempted; awaiting a receipt
 	LegConfirmed = "confirmed" // receipt status 1
 	LegReverted  = "reverted"  // receipt status 0
-	LegFailed    = "failed"    // never executed, after MaxAttempts signatures
-	LegUnknown   = "unknown"   // its nonce was used but no receipt appeared; treated as possibly paid, never re-signed
+	LegFailed    = "failed"    // never broadcast: every attempt failed before signing or recording
+	LegUnknown   = "unknown"   // broadcast at least once, no receipt seen: possibly paid; never signed again, reconciled later
 )
 
 // Record is one drip, persisted as a JSON line on every change. The last line for an ID wins.
@@ -92,9 +93,33 @@ func (r *Record) clone() *Record {
 	return &c
 }
 
+// everBroadcast reports whether any signature of the transfer was recorded for broadcast. Such a transfer may have
+// executed even when every read says otherwise, so it can never end as failed.
+func (l *Leg) everBroadcast() bool { return l.TxHash != "" || len(l.Dropped) > 0 }
+
+// hashes returns every transaction hash ever signed for the transfer.
+func (l *Leg) hashes() []string {
+	out := append([]string{}, l.Dropped...)
+	if l.TxHash != "" {
+		out = append(out, l.TxHash)
+	}
+	return out
+}
+
 // counts reports whether a drip counts toward the cooldowns, caps, and reservations: anything that paid, may still pay,
-// or spent gas on mined transactions (reverted). Only a failed drip, which never reached the chain, does not count.
-func (r *Record) counts() bool { return r.Status != StatusFailed }
+// or spent gas on mined transactions (reverted). Only a failed drip, none of whose transfers was ever broadcast, does
+// not count.
+func (r *Record) counts() bool {
+	if r.Status != StatusFailed {
+		return true
+	}
+	for _, l := range r.Legs {
+		if l.everBroadcast() {
+			return true
+		}
+	}
+	return false
+}
 
 // Store is the append-only drip log in the state directory. It is not safe for concurrent use; the Service guards it.
 type Store struct {

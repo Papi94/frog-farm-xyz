@@ -143,6 +143,12 @@ func New(ctx context.Context, cfg Settings, chain Chain, signer exec.Signer, ver
 		return nil, err
 	}
 	for _, rec := range st.All() {
+		if migrateLegs(rec, log) {
+			if err := st.Put(rec); err != nil {
+				st.Close()
+				return nil, fmt.Errorf("drip store migration: %w", err)
+			}
+		}
 		for _, l := range rec.Legs {
 			if (l.Status == LegConfirmed || l.Status == LegReverted || l.Status == LegUnknown) && l.Nonce != nil && *l.Nonce+1 > s.nextNonce {
 				s.nextNonce = *l.Nonce + 1
@@ -153,6 +159,36 @@ func New(ctx context.Context, cfg Settings, chain Chain, signer exec.Signer, ver
 		}
 	}
 	return s, nil
+}
+
+// migrateLegs upgrades records written before nonces were pinned. A recorded signature pins its own nonce. A transfer
+// that was dropped and is waiting to be signed again has lost its earlier nonce, so it cannot be re-signed safely: it
+// becomes unknown (possibly paid) and the reconciler watches its hashes.
+func migrateLegs(rec *Record, log *slog.Logger) bool {
+	changed := false
+	for _, l := range rec.Legs {
+		switch {
+		case l.PinnedNonce != nil:
+		case l.Status == LegSent && l.Nonce != nil:
+			n := *l.Nonce
+			l.PinnedNonce = &n
+			changed = true
+		case l.Status == LegPlanned && len(l.Dropped) > 0:
+			l.Status, l.Error = LegUnknown, "dropped before nonces were pinned; possibly paid, never signed again"
+			changed = true
+			log.Warn("drip migration: unpinned dropped transfer marked unknown", "id", rec.ID, "asset", l.Asset)
+		}
+	}
+	if changed && rec.Status == StatusPending {
+		done := true
+		for _, l := range rec.Legs {
+			done = done && l.terminal()
+		}
+		if done {
+			rec.Status = finalStatus(rec.Legs)
+		}
+	}
+	return changed
 }
 
 // Close closes the store. Call it after Run returns.
@@ -320,17 +356,22 @@ func (s *Service) replayLocked(idem string, addr common.Address) (*Record, *Refu
 	if idem == "" {
 		return nil, nil
 	}
+	var found *Record
 	for _, rec := range s.store.All() {
-		// A failed drip paid nothing and is not replayed: a retry with its key is a new attempt (with a new Turnstile
-		// token). A key therefore has at most one drip that is not failed, so one key can never pay twice.
-		if rec.IdemHash == idem && rec.Status != StatusFailed {
-			if rec.Address != addr {
-				return nil, refuse(409, "idempotency-mismatch", "this idempotencyKey was used for another address")
-			}
-			return rec, nil
+		if rec.IdemHash != idem {
+			continue
+		}
+		// A key belongs to one address forever, whatever became of its drips.
+		if rec.Address != addr {
+			return nil, refuse(409, "idempotency-mismatch", "this idempotencyKey was used for another address")
+		}
+		// A failed drip never broadcast anything and is not replayed: a retry with its key is a new attempt (with a new
+		// Turnstile token). Every other drip is replayed, so a key has at most one drip that could have paid.
+		if rec.counts() {
+			found = rec
 		}
 	}
-	return nil, nil
+	return found, nil
 }
 
 // availabilityLocked is the kill switch: config, the pause file.
@@ -616,6 +657,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.process(ctx, id)
 		case <-t.C:
 			s.resumePending(ctx, false)
+			s.reconcile(ctx)
 		}
 	}
 }
@@ -697,13 +739,13 @@ func (s *Service) process(ctx context.Context, id string) {
 
 // finalStatus classifies a drip whose transfers are all terminal.
 func finalStatus(legs []*Leg) string {
-	var confirmed, paidMaybe, reverted int
+	var confirmed, unknown, reverted int
 	for _, l := range legs {
 		switch l.Status {
 		case LegConfirmed:
 			confirmed++
 		case LegUnknown:
-			paidMaybe++
+			unknown++
 		case LegReverted:
 			reverted++
 		}
@@ -711,12 +753,14 @@ func finalStatus(legs []*Leg) string {
 	switch {
 	case confirmed == len(legs):
 		return StatusConfirmed
-	case confirmed+paidMaybe == 0 && reverted == 0:
-		return StatusFailed // nothing reached the chain
-	case confirmed+paidMaybe == 0:
+	case confirmed > 0:
+		return StatusPartial
+	case unknown > 0:
+		return StatusUnknown // nothing confirmed, but something may have executed
+	case reverted > 0:
 		return StatusReverted // mined, cost gas, paid nothing
 	default:
-		return StatusPartial
+		return StatusFailed // nothing was ever broadcast
 	}
 }
 
@@ -734,10 +778,10 @@ func (s *Service) legError(ctx context.Context, rec *Record, i int, msg string) 
 	l.Attempts++
 	l.Error = s.clean(msg)
 	if l.Attempts >= s.cfg.MaxAttempts {
-		l.Status = LegFailed
+		s.giveUpLocked(l)
 	}
 	s.persistLocked(rec)
-	failed := l.Status == LegFailed
+	failed := l.terminal()
 	s.mu.Unlock()
 	s.log.Warn("drip transfer error", "id", rec.ID, "asset", l.Asset, "attempt", l.Attempts, "failed", failed, "err", l.Error)
 	if !failed {
@@ -829,35 +873,29 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 	}
 }
 
-// consumedGiveUp is how long a transfer whose nonce was used, but whose receipt never appeared, is waited for before
-// it is marked unknown. It is never signed again.
-const consumedGiveUp = 30 * time.Minute
-
-// awaitLeg polls for the transfer's receipt. It signs a transfer again only when all of these hold: no receipt
-// DropAfter after the broadcast (past Hedera's validity window, so that signature can no longer execute), and on two
-// consecutive polls the hot wallet's mined nonce has not passed the transfer's nonce, so no transaction used it. The new
-// signature reuses that same nonce: even if the reads lag and the old one executed, the new one cannot. When the
-// nonce was used but no receipt appears, the transfer is never signed again.
+// awaitLeg polls for the transfer's receipt. Past DropAfter after the broadcast with no receipt (past Hedera's validity
+// window, so that signature can no longer execute), it reads the hot wallet's mined nonce on two consecutive polls:
+//
+//   - still at or below the transfer's nonce: nothing used it, so the transfer is signed again at that same nonce. If
+//     the reads lag and the old signature did execute, the new one cannot.
+//   - above it: the nonce was used, by this transfer (its receipt lagging) or by another signer. This transfer can
+//     never execute again, so it is marked unknown (possibly paid) and never signed again, and the worker moves on.
+//     Later transfers sign at the chain's next nonce, which cannot conflict with it. The reconciler upgrades it if a
+//     receipt appears.
+//
+// One transfer therefore holds the queue for at most DropAfter plus a few polls per signature.
 func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 	s.mu.Lock()
 	l := rec.Legs[i]
 	hash := common.HexToHash(l.TxHash)
 	nonce := *l.Nonce
 	s.mu.Unlock()
-	freeSeen := 0
+	freeSeen, usedSeen := 0, 0
 	for ctx.Err() == nil {
 		rc, err := s.chain.TransactionReceipt(ctx, hash)
 		if err == nil && rc != nil {
 			s.mu.Lock()
-			l.GasUsed = rc.GasUsed
-			if rc.BlockNumber != nil {
-				l.Block = rc.BlockNumber.Uint64()
-			}
-			if rc.Status == types.ReceiptStatusSuccessful {
-				l.Status, l.Error = LegConfirmed, ""
-			} else {
-				l.Status, l.Error = LegReverted, "transaction reverted"
-			}
+			applyReceipt(l, rc)
 			s.bumpNonceLocked(nonce)
 			s.persistLocked(rec)
 			s.mu.Unlock()
@@ -865,44 +903,110 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 		}
 		notFound := err == nil || errors.Is(err, ethereum.NotFound)
 		if !notFound {
-			freeSeen = 0
-		} else if age := s.now().Sub(l.BroadcastAt); age >= s.cfg.DropAfter {
+			freeSeen, usedSeen = 0, 0
+		} else if s.now().Sub(l.BroadcastAt) >= s.cfg.DropAfter {
 			mined, nerr := s.chain.NonceAt(ctx, s.signer.Address(), nil)
 			switch {
 			case nerr != nil:
-				freeSeen = 0
+				freeSeen, usedSeen = 0, 0
 			case mined > nonce:
-				// The nonce was used, by this transfer (its receipt lagging) or by something else. Never sign it again.
 				freeSeen = 0
-				if age >= consumedGiveUp {
+				if usedSeen++; usedSeen >= 2 {
 					s.mu.Lock()
-					l.Status, l.Error = LegUnknown, fmt.Sprintf("nonce %d was used but no receipt for this transaction appeared; not signed again", nonce)
+					l.Status, l.Error = LegUnknown, fmt.Sprintf("nonce %d was used but no receipt for this transaction appeared; never signed again", nonce)
 					s.bumpNonceLocked(nonce)
 					s.persistLocked(rec)
 					s.mu.Unlock()
-					s.log.Error("drip transfer unknown: nonce used without a receipt; check the explorer", "id", rec.ID, "asset", l.Asset, "tx", l.TxHash, "nonce", nonce)
+					s.log.Error("drip transfer unknown: nonce used without a receipt; possibly paid", "id", rec.ID, "asset", l.Asset, "tx", l.TxHash, "nonce", nonce, "minedNonce", mined)
 					return
 				}
 			default:
-				freeSeen++
-				if freeSeen >= 2 {
+				usedSeen = 0
+				if freeSeen++; freeSeen >= 2 {
 					s.mu.Lock()
 					l.Dropped = append(l.Dropped, l.TxHash)
 					l.Nonce, l.TxHash, l.RawTx = nil, "", ""
 					l.Status = LegPlanned
 					if l.Attempts >= s.cfg.MaxAttempts {
-						l.Status = LegFailed
-						l.Error = "never executed after " + fmt.Sprint(l.Attempts) + " attempts"
+						s.giveUpLocked(l)
 					}
 					s.persistLocked(rec)
 					s.mu.Unlock()
 					s.log.Warn("drip transfer dropped", "id", rec.ID, "asset", l.Asset, "tx", l.Dropped[len(l.Dropped)-1],
-						"nonce", nonce, "minedNonce", mined, "attempts", l.Attempts)
+						"nonce", nonce, "minedNonce", mined, "attempts", l.Attempts, "status", l.Status)
 					return
 				}
 			}
 		}
 		sleep(ctx, s.cfg.PollInterval)
+	}
+}
+
+// giveUpLocked ends a transfer out of attempts. One that was ever broadcast may have executed although every read says
+// otherwise, so it is unknown (possibly paid), never failed.
+func (s *Service) giveUpLocked(l *Leg) {
+	if l.everBroadcast() {
+		l.Status = LegUnknown
+		l.Error = fmt.Sprintf("no receipt after %d attempts; possibly paid, never signed again", l.Attempts)
+		return
+	}
+	l.Status = LegFailed
+}
+
+func applyReceipt(l *Leg, rc *types.Receipt) {
+	l.GasUsed = rc.GasUsed
+	if rc.BlockNumber != nil {
+		l.Block = rc.BlockNumber.Uint64()
+	}
+	if rc.Status == types.ReceiptStatusSuccessful {
+		l.Status, l.Error = LegConfirmed, ""
+	} else {
+		l.Status, l.Error = LegReverted, "transaction reverted"
+	}
+}
+
+// reconcileWindow is how long after a drip the reconciler keeps looking for receipts of its unknown transfers.
+const reconcileWindow = 48 * time.Hour
+
+// reconcile looks up every hash ever signed for unknown transfers. When one has a receipt, the transfer takes that
+// outcome and the drip is classified again. It only reads; it never signs.
+func (s *Service) reconcile(ctx context.Context) {
+	type item struct {
+		rec *Record
+		leg *Leg
+		hs  []string
+	}
+	var todo []item
+	s.mu.Lock()
+	now := s.now()
+	for _, rec := range s.store.All() {
+		if rec.Status == StatusPending || now.Sub(rec.CreatedAt) > reconcileWindow {
+			continue
+		}
+		for _, l := range rec.Legs {
+			if l.Status == LegUnknown {
+				todo = append(todo, item{rec, l, l.hashes()})
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, it := range todo {
+		for _, h := range it.hs {
+			rc, err := s.chain.TransactionReceipt(ctx, common.HexToHash(h))
+			if err != nil || rc == nil {
+				continue
+			}
+			s.mu.Lock()
+			if it.leg.Status == LegUnknown {
+				applyReceipt(it.leg, rc)
+				it.leg.TxHash = h
+				it.rec.Status = finalStatus(it.rec.Legs)
+				s.persistLocked(it.rec)
+			}
+			s.mu.Unlock()
+			s.log.Info("drip transfer reconciled", "id", it.rec.ID, "asset", it.leg.Asset, "tx", h, "status", it.leg.Status, "drip", it.rec.Status)
+			break
+		}
 	}
 }
 
