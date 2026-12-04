@@ -62,9 +62,10 @@ describe("guard settings constants", () => {
 
 describe("guard settings writes", () => {
   const config: GuardConfig = { ...DEFAULT_GUARD_CONFIG, maxSlippageBps: 30, twapWindow: 600 };
+  const optional = { oracleRequired: false };
 
   it("encodes the owner's direct setGuardConfig and resetGuardConfig", () => {
-    const tx = setGuardConfigTx(adapter, vault, config);
+    const tx = setGuardConfigTx(adapter, vault, config, optional);
     expect(tx.to).toBe(adapter);
     const decoded = decodeFunctionData({ abi: guardedUniswapV3AdapterAbi, data: tx.data });
     expect(decoded.functionName).toBe("setGuardConfig");
@@ -74,17 +75,24 @@ describe("guard settings writes", () => {
   });
 
   it("wraps setGuardConfig in ownerExecute for a vault multicall", () => {
-    const decoded = decodeFunctionData({ abi: frogVaultAbi, data: setGuardConfigVaultCall(adapter, vault, config) });
+    const decoded = decodeFunctionData({ abi: frogVaultAbi, data: setGuardConfigVaultCall(adapter, vault, config, optional) });
     expect(decoded.functionName).toBe("ownerExecute");
     const [calls] = decoded.args as unknown as [readonly { target: Address; value: bigint; data: `0x${string}` }[]];
     expect(calls).toHaveLength(1);
     expect(calls[0].target).toBe(adapter);
     expect(calls[0].value).toBe(0n);
-    expect(calls[0].data).toBe(setGuardConfigTx(adapter, vault, config).data);
+    expect(calls[0].data).toBe(setGuardConfigTx(adapter, vault, config, optional).data);
+  });
+
+  it("refuses a Chainlink opt-out on a production-profile adapter", () => {
+    const optOut = { ...config, oracleCheckDisabled: true };
+    expect(() => setGuardConfigTx(adapter, vault, optOut, { oracleRequired: true })).toThrow(/oracleCheckDisabled/);
+    expect(() => setGuardConfigVaultCall(adapter, vault, optOut, { oracleRequired: true })).toThrow(/oracleCheckDisabled/);
+    expect(setGuardConfigTx(adapter, vault, optOut, optional).to).toBe(adapter);
   });
 
   it("refuses values the adapter would reject", () => {
-    expect(() => setGuardConfigTx(adapter, vault, { ...config, maxSlippageBps: 0 })).toThrow(/maxSlippageBps/);
+    expect(() => setGuardConfigTx(adapter, vault, { ...config, maxSlippageBps: 0 }, optional)).toThrow(/maxSlippageBps/);
   });
 });
 

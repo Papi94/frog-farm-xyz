@@ -91,12 +91,16 @@ var runnerEntries = map[string]Entry{
 // simulationEntries are the shared lines of the simulation error codes a decision may carry in simulation.errorCode
 // (vault.SimulationCodes): reverts with a precise cause, chiefly the guarded Uniswap adapter's owner-set pool checks.
 var simulationEntries = map[string]Entry{
-	"pool-spot-twap-deviation": entry(GroupReason, "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade."),
-	"pool-oracle-deviation":    entry(GroupReason, "Held. The pool price was too far from the Chainlink price, so your vault's pool check refused the trade."),
-	"pool-history-short":       entry(GroupReason, "Held. The pool does not keep enough price history yet for your vault's pool check."),
-	"pool-not-found":           entry(GroupReason, "Held. The trade route names a pool that does not exist."),
-	"output-below-floor":       entry(GroupReason, "Held. The trade would have returned less than the minimum your settings allow."),
-	"oracle-check-required":    entry(GroupReason, "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade."),
+	"pool-spot-twap-deviation":   entry(GroupReason, "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade."),
+	"pool-oracle-deviation":      entry(GroupReason, "Held. The pool price was too far from the Chainlink price, so your vault's pool check refused the trade."),
+	"pool-history-short":         entry(GroupReason, "Held. The pool does not keep enough price history yet for your vault's pool check."),
+	"pool-not-found":             entry(GroupReason, "Held. The trade route names a pool that does not exist."),
+	"output-below-floor":         entry(GroupReason, "Held. The trade would have returned less than the minimum your settings allow."),
+	"oracle-check-required":      entry(GroupReason, "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade."),
+	"input-not-received":         entry(GroupReason, "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer."),
+	"token-decimals-unsupported": entry(GroupReason, "Held. A token in this trade uses more decimals than your vault's pool check supports."),
+	"feed-decimals-unsupported":  entry(GroupReason, "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports."),
+	"pool-quote-overflow":        entry(GroupReason, "Held. A pool price on this route is too extreme for your vault's pool check to quote."),
 }
 
 // names render name fields: a name value with an entry renders as the entry.

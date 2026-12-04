@@ -221,6 +221,22 @@ func TestDecodeGuardedAdapterErrors(t *testing.T) {
 	if code, ok := SimulationCode(wrapped); !ok || code != CodePoolHistoryShort {
 		t.Fatalf("code %q %v", code, ok)
 	}
+	for name, want := range map[string]string{"InputNotReceived": CodeInputNotReceived, "QuoteOverflow": CodePoolQuoteOverflow,
+		"UnsupportedTokenDecimals": CodeTokenDecimals, "UnsupportedFeedDecimals": CodeFeedDecimals} {
+		e := GuardedAdapterABI.Errors[name]
+		var packed []byte
+		switch name {
+		case "InputNotReceived":
+			packed, _ = e.Inputs.Pack(big.NewInt(99), big.NewInt(100))
+		case "QuoteOverflow":
+		default:
+			packed, _ = e.Inputs.Pack(pool, uint8(37))
+		}
+		data := append(append([]byte{}, e.ID[:4]...), packed...)
+		if code, ok := SimulationCode(WrapRevert(&dataErr{hexutil.Encode(data)})); !ok || code != want {
+			t.Errorf("%s: code %q %v, want %s", name, code, ok, want)
+		}
+	}
 	reason := "0x08c379a0" +
 		"0000000000000000000000000000000000000000000000000000000000000020" +
 		"0000000000000000000000000000000000000000000000000000000000000013" +
