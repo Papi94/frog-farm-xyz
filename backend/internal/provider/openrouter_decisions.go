@@ -111,8 +111,11 @@ type Reading struct {
 	GenerationIDs []string                    `json:"generationIds,omitempty"`
 	Forward       map[decision.Choice]float64 `json:"forward"`
 	Reverse       map[decision.Choice]float64 `json:"reverse"`
-	// Checks are the yes/no criteria, averaged over both asks.
+	// Checks are the yes/no criteria, averaged over both asks. They are empty when a rubric was asked.
 	Checks map[string]float64 `json:"checks,omitempty"`
+	// Rubric names the question mode, and Criteria are the rubric readings (levels 1..5) averaged over both asks.
+	Rubric   Rubric             `json:"rubric,omitempty"`
+	Criteria []CriterionReading `json:"criteria,omitempty"`
 	// HoldReason is set when the model's answer was turned into a hold, such as model-orders-disagree.
 	HoldReason string  `json:"holdReason,omitempty"`
 	CostUSD    float64 `json:"costUsd"`
@@ -127,6 +130,8 @@ type OpenRouterOptions struct {
 	MaxResponseBytes int64
 	HTTPClient       *http.Client
 	Now              func() time.Time
+	// Rubric selects the questions asked next to the action. Empty means RubricChecks.
+	Rubric Rubric
 }
 
 // OpenRouter calls OpenRouter's alpha Decisions API with the pinned Liquid decision model. Each Decide asks the same
@@ -138,6 +143,7 @@ type OpenRouter struct {
 	client   *http.Client
 	maxBytes int64
 	now      func() time.Time
+	rubric   Rubric
 
 	mu        sync.Mutex
 	notBefore time.Time
@@ -180,6 +186,12 @@ func NewOpenRouter(o OpenRouterOptions) (*OpenRouter, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	if !o.Rubric.Valid() {
+		return nil, fmt.Errorf("unknown OpenRouter rubric %q", o.Rubric)
+	}
+	if o.Rubric == "" {
+		o.Rubric = RubricChecks
+	}
 	c := o.HTTPClient
 	if c == nil {
 		c = &http.Client{
@@ -201,7 +213,7 @@ func NewOpenRouter(o OpenRouterOptions) (*OpenRouter, error) {
 	red.Add(o.APIKey.Value())
 	return &OpenRouter{
 		endpoint: u.String(), apiKey: o.APIKey, red: red, client: &cc, maxBytes: o.MaxResponseBytes,
-		now: o.Now, cache: map[string]cacheEntry{},
+		now: o.Now, cache: map[string]cacheEntry{}, rubric: o.Rubric,
 	}, nil
 }
 
@@ -283,6 +295,8 @@ type orQuestion struct {
 	Type         string
 	Instructions string
 	Criteria     orCriteria
+	// Levels are a score question's ordered criteria, lowest first. A JSON array keeps the order.
+	Levels []string
 }
 
 type orQuestions []orQuestion
@@ -294,11 +308,18 @@ func (qs orQuestions) MarshalJSON() ([]byte, error) {
 		if i > 0 {
 			b.WriteByte(',')
 		}
-		body := struct {
+		var body any = struct {
 			Type         string     `json:"type"`
 			Instructions string     `json:"instructions"`
 			Criteria     orCriteria `json:"criteria,omitempty"`
 		}{q.Type, q.Instructions, q.Criteria}
+		if q.Levels != nil {
+			body = struct {
+				Type         string   `json:"type"`
+				Instructions string   `json:"instructions"`
+				Criteria     []string `json:"criteria"`
+			}{q.Type, q.Instructions, q.Levels}
+		}
 		if err := writeKV(&b, q.Key, body); err != nil {
 			return nil, err
 		}
@@ -349,15 +370,36 @@ func buildState(in Input) (orState, error) {
 	return st, nil
 }
 
-// buildRequest encodes one ask with the action options in the given order.
+// questionSet says which questions accompany the action: the yes/no checks, or a rubric asked as score questions.
+type questionSet struct {
+	mode   Rubric
+	rubric []Criterion
+}
+
+func (q questionSet) count() int {
+	if q.rubric == nil {
+		return len(Checks)
+	}
+	return len(q.rubric)
+}
+
+// buildRequest encodes one ask with the action options in the given order and the checks.
 func buildRequest(st orState, options []decision.Choice) ([]byte, error) {
+	return buildRequestQ(st, options, questionSet{})
+}
+
+func buildRequestQ(st orState, options []decision.Choice, qset questionSet) ([]byte, error) {
 	crit := make(orCriteria, len(options))
 	for i, c := range options {
 		crit[i] = orCriterion{Key: string(c), Text: optionText[c]}
 	}
 	qs := orQuestions{{Key: QuestionAction, Type: "choice", Instructions: actionInstructions, Criteria: crit}}
-	for _, c := range Checks {
-		qs = append(qs, orQuestion{Key: c.Key, Type: "noul", Instructions: c.Text + notesClause})
+	if qset.rubric != nil {
+		qs = append(qs, rubricQuestions(qset.rubric)...)
+	} else {
+		for _, c := range Checks {
+			qs = append(qs, orQuestion{Key: c.Key, Type: "noul", Instructions: c.Text + notesClause})
+		}
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
@@ -472,11 +514,12 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 		a := Answer{Provider: NameOpenRouter, Model: OpenRouterModel, Choice: decision.ChoiceHold, Confidence: 1}
 		return a, a.Validate()
 	}
-	fwd, err := buildRequest(st, options)
+	qset := questionSet{mode: o.rubric, rubric: rubricFor(o.rubric, in.Strategy.Name)}
+	fwd, err := buildRequestQ(st, options, qset)
 	if err != nil {
 		return Answer{}, err
 	}
-	rev, err := buildRequest(st, reversed(options))
+	rev, err := buildRequestQ(st, reversed(options), qset)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -505,7 +548,7 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r, err := o.post(ctx, body)
+			r, err := o.post(ctx, body, qset)
 			if err != nil {
 				cancel()
 			}
@@ -524,7 +567,7 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 			return Answer{}, r.err
 		}
 	}
-	a, err := combine(res[0].r, res[1].r, options, hash)
+	a, err := combine(res[0].r, res[1].r, options, hash, qset)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -591,10 +634,13 @@ func cloneAnswer(a Answer) Answer {
 	if a.Reading != nil {
 		r := *a.Reading
 		r.Forward, r.Reverse = cp(r.Forward), cp(r.Reverse)
-		r.Checks = make(map[string]float64, len(a.Reading.Checks))
-		for k, v := range a.Reading.Checks {
-			r.Checks[k] = v
+		if a.Reading.Checks != nil {
+			r.Checks = make(map[string]float64, len(a.Reading.Checks))
+			for k, v := range a.Reading.Checks {
+				r.Checks[k] = v
+			}
 		}
+		r.Criteria = append([]CriterionReading(nil), a.Reading.Criteria...)
 		r.GenerationIDs = append([]string(nil), a.Reading.GenerationIDs...)
 		a.Reading = &r
 	}
@@ -627,7 +673,7 @@ func (o *OpenRouter) scrub(err error) error {
 	return &scrubbedError{msg: msg, kinds: kinds}
 }
 
-func (o *OpenRouter) post(ctx context.Context, body []byte) (orResponse, error) {
+func (o *OpenRouter) post(ctx context.Context, body []byte, qset questionSet) (orResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return orResponse{}, fmt.Errorf("%w: build request", ErrTransport)
@@ -676,7 +722,7 @@ func (o *OpenRouter) post(ctx context.Context, body []byte) (orResponse, error) 
 	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return orResponse{}, fmt.Errorf("%w: content type is not application/json", ErrBadResponse)
 	}
-	return decodeOpenRouter(raw)
+	return decodeOpenRouterQ(raw, qset)
 }
 
 type orCostDetails struct {
@@ -705,8 +751,9 @@ type orResponse struct {
 	Annotations []json.RawMessage          `json:"annotations"`
 	Usage       *orUsage                   `json:"usage"`
 
-	choice orChoiceAnswer
-	checks map[string]float64
+	choice   orChoiceAnswer
+	checks   map[string]float64
+	criteria map[string][5]float64
 }
 
 type orChoiceAnswer struct {
@@ -739,7 +786,9 @@ func strictDecode(raw []byte, v any) error {
 
 // decodeOpenRouter strictly decodes one response. It tolerates exactly the documented envelope fields, requires the
 // pinned model and the Liquid upstream, rejects annotations, and requires exactly the asked questions.
-func decodeOpenRouter(raw []byte) (orResponse, error) {
+func decodeOpenRouter(raw []byte) (orResponse, error) { return decodeOpenRouterQ(raw, questionSet{}) }
+
+func decodeOpenRouterQ(raw []byte, qset questionSet) (orResponse, error) {
 	bad := func(msg string) (orResponse, error) {
 		return orResponse{}, fmt.Errorf("%w: %s", ErrBadResponse, msg)
 	}
@@ -765,7 +814,7 @@ func decodeOpenRouter(raw []byte) (orResponse, error) {
 	if c := r.Usage.Cost; c != nil && (math.IsNaN(*c) || *c < 0 || *c > 1) {
 		return bad("implausible cost")
 	}
-	if len(r.Answers) != 1+len(Checks) {
+	if len(r.Answers) != 1+qset.count() {
 		return bad("unexpected number of answers")
 	}
 	// Refusals first: any refusal holds, whatever the other answers say.
@@ -790,20 +839,42 @@ func decodeOpenRouter(raw []byte) (orResponse, error) {
 	if r.choice.Type != "choice" {
 		return bad("action answer type is not choice")
 	}
-	r.checks = make(map[string]float64, len(Checks))
-	for _, c := range Checks {
-		rawCheck, ok := r.Answers[c.Key]
+	noul := func(key string) (float64, error) {
+		rawCheck, ok := r.Answers[key]
 		if !ok {
-			return bad("missing answer " + c.Key)
+			return 0, fmt.Errorf("missing answer %s", key)
 		}
 		var n orNoulAnswer
 		if err := strictDecode(rawCheck, &n); err != nil {
-			return bad(c.Key + ": " + err.Error())
+			return 0, fmt.Errorf("%s: %s", key, err)
 		}
 		if n.Type != "noul" || n.Noul == nil || !unit(*n.Noul) {
-			return bad(c.Key + ": invalid noul answer")
+			return 0, fmt.Errorf("%s: invalid noul answer", key)
 		}
-		r.checks[c.Key] = *n.Noul
+		return *n.Noul, nil
+	}
+	if qset.rubric == nil {
+		r.checks = make(map[string]float64, len(Checks))
+		for _, c := range Checks {
+			v, err := noul(c.Key)
+			if err != nil {
+				return bad(err.Error())
+			}
+			r.checks[c.Key] = v
+		}
+		return r, nil
+	}
+	r.criteria = make(map[string][5]float64, len(qset.rubric))
+	for _, c := range qset.rubric {
+		rawScore, ok := r.Answers[c.ID]
+		if !ok {
+			return bad("missing answer " + c.ID)
+		}
+		lv, err := decodeScore(rawScore)
+		if err != nil {
+			return bad(c.ID + ": " + err.Error())
+		}
+		r.criteria[c.ID] = lv
 	}
 	return r, nil
 }
@@ -854,7 +925,7 @@ func probabilities(c orChoiceAnswer, options []decision.Choice) (map[decision.Ch
 
 // combine merges the forward and reverse answers. Probabilities are averaged; the confidence is the chosen option's
 // lower probability across the two orders. Different top choices, or a tie, give a hold.
-func combine(fwd, rev orResponse, options []decision.Choice, hash string) (Answer, error) {
+func combine(fwd, rev orResponse, options []decision.Choice, hash string, qset questionSet) (Answer, error) {
 	pf, bf, err := probabilities(fwd.choice, options)
 	if err != nil {
 		return Answer{}, err
@@ -867,9 +938,21 @@ func combine(fwd, rev orResponse, options []decision.Choice, hash string) (Answe
 	for _, opt := range options {
 		avg[opt] = (pf[opt] + pr[opt]) / 2
 	}
-	checks := make(map[string]float64, len(Checks))
-	for _, c := range Checks {
-		checks[c.Key] = (fwd.checks[c.Key] + rev.checks[c.Key]) / 2
+	var checks map[string]float64
+	if qset.rubric == nil {
+		checks = make(map[string]float64, len(Checks))
+		for _, c := range Checks {
+			checks[c.Key] = (fwd.checks[c.Key] + rev.checks[c.Key]) / 2
+		}
+	}
+	var criteria []CriterionReading
+	for _, c := range qset.rubric {
+		cr := CriterionReading{ID: c.ID}
+		f, r := fwd.criteria[c.ID], rev.criteria[c.ID]
+		for i := range cr.Levels {
+			cr.Levels[i] = (f[i] + r[i]) / 2
+		}
+		criteria = append(criteria, cr)
 	}
 	cost := 0.0
 	for _, r := range []orResponse{fwd, rev} {
@@ -881,7 +964,7 @@ func combine(fwd, rev orResponse, options []decision.Choice, hash string) (Answe
 		Provider: NameOpenRouter, Model: OpenRouterModel, Probabilities: avg,
 		Reading: &Reading{
 			RequestHash: hash, ServedBy: fwd.Provider, GenerationIDs: []string{fwd.ID, rev.ID},
-			Forward: pf, Reverse: pr, Checks: checks, CostUSD: cost,
+			Forward: pf, Reverse: pr, Checks: checks, Criteria: criteria, Rubric: qset.mode, CostUSD: cost,
 		},
 	}
 	switch {

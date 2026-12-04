@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 )
 
@@ -98,5 +99,66 @@ func TestOpenRouterLive(t *testing.T) {
 	t.Logf("forward %v", r.Forward)
 	t.Logf("reverse %v", r.Reverse)
 	t.Logf("checks (averaged) %v", r.Checks)
+	t.Logf("cost $%.8f for 2 requests", r.CostUSD)
+}
+
+// TestOpenRouterLiveScore is the opt-in smoke test of the score question type through OpenRouter, with Weathervane's
+// rubric C1-C4 asked as 1-5 score questions next to the action, in both option orders (two requests):
+//
+//	OPENROUTER_LIVE_TEST=1 go test -run TestOpenRouterLiveScore -v ./internal/provider/
+//
+// It passes only when every score answer decodes strictly: five levels keyed "0".."4" summing to 1 within 2 bps, and a
+// reported score within 0.02 of the expected level. It must cost under $0.01.
+func TestOpenRouterLiveScore(t *testing.T) {
+	if os.Getenv("OPENROUTER_LIVE_TEST") != "1" {
+		t.Skip("set OPENROUTER_LIVE_TEST=1 to call the live OpenRouter API")
+	}
+	key := liveKey(t)
+	o, err := NewOpenRouter(OpenRouterOptions{APIKey: key, Rubric: RubricScore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := Input{
+		Strategy: Strategy{Name: "weathervane-btc", Version: "1.1.0", Notes: "Add a little on dips while the trend is rising; trim only when heavy."},
+		Situation: &Situation{
+			Market:   MarketBuckets{Trend: "rising", Vs7dAvg: "below", DayMove: "drop", Weather: "normal", Crowding: "neutral", RefGap: "in line"},
+			Position: PositionBuckets{Share: "under target", Band: "inside", LastTrade: "over 48h"},
+		},
+		Allowed: []decision.Choice{decision.ChoiceHold, decision.ChoiceBuy},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	a, err := o.Decide(ctx, in)
+	elapsed := time.Since(start)
+	if err != nil {
+		if strings.Contains(err.Error(), key.Value()) {
+			t.Fatal("error contains the API key")
+		}
+		var se *StatusError
+		if errors.As(err, &se) {
+			t.Fatalf("live score ask failed with HTTP %d (%s)", se.Status, HoldCode(err))
+		}
+		t.Fatalf("live score ask failed: %v (%s)", err, HoldCode(err))
+	}
+	r := a.Reading
+	if a.Model != OpenRouterModel || r == nil || r.ServedBy != OpenRouterServedBy || r.Cached || r.Rubric != RubricScore ||
+		len(r.Criteria) != len(Rubrics["weathervane-btc"]) || len(r.Checks) != 0 {
+		t.Fatalf("unexpected answer %+v", a)
+	}
+	if r.CostUSD >= 0.01 {
+		t.Fatalf("cost $%.6f is not under $0.01", r.CostUSD)
+	}
+	t.Logf("model %s served by %s in %s", a.Model, r.ServedBy, elapsed.Round(time.Millisecond))
+	t.Logf("choice %s confidence %.4f holdReason %q", a.Choice, a.Confidence, r.HoldReason)
+	t.Logf("forward %v", r.Forward)
+	t.Logf("reverse %v", r.Reverse)
+	for _, c := range r.Criteria {
+		e := 0.0
+		for i, p := range c.Levels {
+			e += float64(i+1) * p
+		}
+		t.Logf("%s levels %.4f expected level %.3f", c.ID, c.Levels, e)
+	}
 	t.Logf("cost $%.8f for 2 requests", r.CostUSD)
 }
