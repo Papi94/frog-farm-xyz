@@ -676,6 +676,104 @@ body {
   height: 14px;
 }
 
+.quest-trail-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.quest-step-item {
+  margin: 0;
+  display: flex;
+}
+
+.quest-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ff-sage-ink);
+  font-weight: 700;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.quest-step-btn:hover,
+.quest-step-btn:focus-visible {
+  background: rgba(236, 223, 190, 0.7);
+  color: var(--ff-ink);
+}
+
+.quest-step-btn.is-current {
+  color: var(--ff-ink);
+  background: rgba(246, 226, 165, 0.55);
+}
+
+.quest-step-btn.is-current .quest-peg {
+  background: var(--ff-gold);
+  border-color: var(--ff-ink);
+  color: var(--ff-ink);
+  box-shadow: 0 2px 0 var(--ff-ink);
+}
+
+.quest-step-btn.is-done {
+  color: var(--ff-pine);
+}
+
+.quest-step-btn.is-done .quest-peg {
+  background: var(--ff-moss);
+  border-color: var(--ff-ink);
+  color: #fffdf5;
+}
+
+.quest-complete-bar {
+  display: flex;
+  justify-content: center;
+}
+
+.quest-complete-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 16px 7px 10px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #eef6df 0%, #dfecc9 100%);
+  box-shadow: 0 3px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  cursor: pointer;
+  font-size: 0.86rem;
+}
+
+.quest-complete-badge:hover {
+  background: linear-gradient(180deg, #f4fae9 0%, #e5f1d0 100%);
+}
+
+.quest-complete-badge .quest-peg {
+  background: var(--ff-moss);
+  border-color: var(--ff-ink);
+  color: #fffdf5;
+}
+
+.quest-complete-badge small {
+  color: var(--ff-pine);
+  font-weight: 700;
+}
+
+.quest-collapse-btn {
+  background: rgba(251, 245, 230, 0.88);
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid #c3b28c;
+}
+
 .quest-step.is-current {
   color: var(--ff-ink);
 }
@@ -2569,6 +2667,206 @@ body {
   color: var(--ff-sage-ink);
 }
 
+/* ============================================================================
+   Signed Flow States: Calm In-Flight, Celebratory Done, Unconfirmed & Reverted
+   ============================================================================ */
+
+.flow-stage-card {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 24px 26px;
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fffdf6 0%, #f6ebd1 100%);
+  box-shadow: 0 6px 0 var(--ff-ink);
+}
+
+.flow-stage-done {
+  border-top: 6px solid var(--ff-moss);
+  background: linear-gradient(180deg, #fdfcf6 0%, #eef5df 100%);
+}
+
+.flow-stage-flight {
+  border-top: 6px solid var(--ff-gold);
+}
+
+.flow-stage-unconfirmed {
+  border-top: 6px solid #c88d40;
+  background: linear-gradient(180deg, #fffdf6 0%, #f8ebd0 100%);
+}
+
+.flow-stage-reverted {
+  border-top: 6px solid var(--ff-wax);
+  background: linear-gradient(180deg, #fffaf8 0%, #fae4dc 100%);
+}
+
+.flow-stage-art-wrap,
+.flow-stage-visuals {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.flow-stage-art {
+  width: 96px;
+  height: auto;
+  filter: drop-shadow(0 5px 6px rgba(22, 46, 32, 0.18));
+}
+
+.flow-stage-seal {
+  animation: ff-wax-stamp 360ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.flow-stage-companion {
+  width: 88px;
+}
+
+@keyframes ff-wax-stamp {
+  0% {
+    opacity: 0.25;
+    transform: scale(1.16) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.flow-stage-copy {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.flow-stage-copy h2,
+.flow-stage-copy h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  line-height: 1.15;
+  color: var(--ff-ink);
+}
+
+.flow-stage-copy p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.flow-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-ink);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.flow-stage-pill .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.flow-stage-pill-done {
+  background: #dff0ca;
+  color: #1f4820;
+  border-color: var(--ff-pine);
+}
+
+.flow-stage-pill-wait {
+  background: #f9ebc0;
+  color: #63420e;
+  border-color: #a67b26;
+}
+
+.flow-stage-pill-warn {
+  background: #f6e1b2;
+  color: #6b430e;
+  border-color: #ad7926;
+}
+
+.flow-stage-pill-danger {
+  background: #f8ddd3;
+  color: #7d291e;
+  border-color: var(--ff-wax);
+}
+
+.flow-stage-summary {
+  font-size: 0.96rem;
+  color: var(--ff-ink);
+}
+
+.flow-done-list {
+  margin: 0;
+  padding: 12px 14px 12px 28px;
+  border: 1.5px solid #c4d1b1;
+  border-radius: 12px;
+  background: rgba(255, 253, 246, 0.85);
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.flow-stage-details {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 253, 246, 0.72);
+  border: 1px dashed #b9c5a8;
+}
+
+.flow-stage-tx {
+  font-size: 0.82rem;
+  color: var(--ff-sage-ink);
+}
+
+.flow-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 4px;
+}
+
+.flow-stage-again {
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .flow-stage-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 18px 16px;
+    gap: 14px;
+  }
+
+  .flow-stage-art {
+    width: 72px;
+  }
+
+  .flow-stage-companion {
+    width: 68px;
+  }
+
+  .quest-step-btn {
+    padding: 4px 6px;
+    font-size: 0.74rem;
+    gap: 6px;
+  }
+
+  .quest-complete-badge {
+    font-size: 0.78rem;
+    padding: 6px 12px 6px 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 640px) {
   .barn-hero-body {
     padding: 16px;
@@ -2679,7 +2977,9 @@ body {
   .game-dock-item,
   .meadow-scarecrow-btn,
   .meadow-plot,
-  .meadow-plot[data-scene="active"] .meadow-plot-sprite {
+  .meadow-plot[data-scene="active"] .meadow-plot-sprite,
+  .flow-stage-seal,
+  .quest-step-btn {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -2693,7 +2993,9 @@ body {
 .reduce-motion .game-dock-item,
 .reduce-motion .meadow-scarecrow-btn,
 .reduce-motion .meadow-plot,
-.reduce-motion .meadow-plot[data-scene="active"] .meadow-plot-sprite {
+.reduce-motion .meadow-plot[data-scene="active"] .meadow-plot-sprite,
+.reduce-motion .flow-stage-seal,
+.reduce-motion .quest-step-btn {
   animation: none !important;
   transition: none !important;
   transform: none !important;

@@ -2,16 +2,18 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { Hex } from "viem";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { vaultHref } from "@/components/FarmContext";
-import { DepositAction } from "@/components/DepositAction";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
 import { GrantReplacement } from "@/components/GrantReplacement";
 import { Icon } from "@/components/icons";
 import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
+import { OwnerTxDialog } from "@/components/OwnerTxDialog";
+import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
 import {
   AddressText,
@@ -28,11 +30,14 @@ import { OwnerActionNote, ReadError, Skeleton, useVaultScope, VaultGate, type Va
 import { findFeed, findToken } from "@/config/chains";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
+import type { DepositPreview } from "@/lib/deposit";
 import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
-import { formatBps, formatDuration, parseAmount, shortAddress } from "@/lib/format";
+import { formatBps, formatDuration, shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useLocalStorage } from "@/lib/hooks";
+import { nextStepAfter } from "@/lib/journey";
 import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
+import { useDeposit } from "@/lib/useDeposit";
 
 const TABS = [
   ["balances", "Balances"],
@@ -268,13 +273,86 @@ function StockBarnCard({
   state: VaultState;
   sectionRef: React.RefObject<HTMLElement | null>;
 }) {
-  const depositable = state.tokens.filter((t) => t.decimals !== undefined);
-  const [selectedAddress, setSelectedAddress] = useState<string>(depositable[0]?.address ?? "");
+  const { config, account, ownerActions } = scope;
+  const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
+  const whitelisted = state.tokens.filter((t) => t.config.allowed && t.decimals !== undefined);
+  const [selection, setSelection] = useState<string>(whitelisted[0]?.address ?? (state.tokens[0]?.address ?? "native"));
+  const [custom, setCustom] = useState("");
   const [amount, setAmount] = useState("");
-  const token = depositable.find((t) => t.address === selectedAddress) ?? depositable[0];
-  const raw = token?.decimals !== undefined ? parseAmount(amount, token.decimals) : undefined;
-  const validAmount = Boolean(token && raw !== undefined && raw > 0n);
-  const quickPresets = token?.symbol.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
+  const [preparing, setPreparing] = useState(false);
+  const [prepError, setPrepError] = useState<string>();
+  const [preview, setPreview] = useState<DepositPreview>();
+  const [deposited, setDeposited] = useState<{ hash: Hex; amountLabel: string; assetSymbol: string; assetAddress?: string }>();
+
+  const selectedToken = state.tokens.find((t) => t.address === selection);
+  const symbolLabel =
+    selection === "native"
+      ? config.nativeSymbol
+      : selection === "custom"
+        ? "tokens"
+        : selectedToken?.symbol ?? "tokens";
+  const quickPresets = symbolLabel.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
+  const nextLinks = nextStepAfter("deposit", state.address);
+
+  const runSimulation = useCallback(
+    () => (preview ? simulate(preview) : Promise.reject(new Error("Review the deposit again."))),
+    [preview, simulate],
+  );
+
+  const reviewDeposit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (preparing || !selection || !amount.trim()) return;
+    setPrepError(undefined);
+    setPreparing(true);
+    try {
+      const next = await prepare(
+        selection === "native" ? { kind: "native" } : { kind: "erc20", address: selection === "custom" ? custom : selection },
+        amount,
+      );
+      setPreview(next);
+    } catch (cause) {
+      setPrepError(errorMessage(cause));
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  if (deposited && !preview) {
+    const refreshedToken = deposited.assetAddress
+      ? state.tokens.find((t) => t.address.toLowerCase() === deposited.assetAddress!.toLowerCase())
+      : undefined;
+    const balanceLine = refreshedToken && refreshedToken.balance !== undefined
+      ? `Current vault balance: ${amountText(refreshedToken.balance, refreshedToken)}.`
+      : state.nativeBalance !== undefined && !deposited.assetAddress
+        ? `Current native vault balance: ${amountText(state.nativeBalance, config.chain.nativeCurrency)}.`
+        : undefined;
+    return (
+      <section id="deposit-funds" ref={sectionRef} aria-label="Deposit funds">
+        <FlowDoneScene
+          config={config}
+          hash={deposited.hash}
+          eyebrow="Deposit confirmed"
+          title="Funds deposited!"
+          artwork={art.vaultBarnChest}
+          summary={
+            <p>
+              Deposited <strong>{deposited.amountLabel}</strong> into vault <strong>{scope.name}</strong> on {config.name}.
+            </p>
+          }
+          details={balanceLine ? <p className="small muted">{balanceLine}</p> : undefined}
+          primary={nextLinks.primary}
+          secondary={nextLinks.secondary}
+          onAgain={{
+            label: "Deposit more",
+            onClick: () => {
+              setDeposited(undefined);
+              setAmount("");
+            },
+          }}
+        />
+      </section>
+    );
+  }
 
   return (
     <section id="deposit-funds" ref={sectionRef} className="barn-stock-card" aria-label="Deposit funds">
@@ -285,90 +363,197 @@ function StockBarnCard({
           </span>
           <h2>Deposit tokens into your vault</h2>
           <p className="muted small">
-            Deposits are a plain ERC-20 <code>transfer</code> straight into your own vault contract on <strong>{scope.config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
+            Deposits are a plain ERC-20 <code>transfer</code> (or native transfer) straight into your own vault contract on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
           </p>
         </div>
         <div className="barn-deposit-address">
           <small>Your vault address</small>
-          <AddressText config={scope.config} address={state.address} />
+          <AddressText config={config} address={state.address} />
         </div>
       </div>
 
-      {token && (
-        <div className="barn-stock-form">
-          <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose token to deposit">
-            {depositable.map((t) => {
-              const active = t.address === token.address;
-              return (
-                <button
-                  key={t.address}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className={`barn-stock-packet ${active ? "is-selected" : ""}`}
-                  onClick={() => {
-                    setSelectedAddress(t.address);
-                    setAmount("");
-                  }}
-                >
-                  <TokenChip symbol={t.symbol} size="sm" />
-                  <small>In vault: {t.balance !== undefined ? amountText(t.balance, t) : "?"}</small>
-                </button>
-              );
-            })}
-          </div>
+      <form className="barn-stock-form" onSubmit={reviewDeposit}>
+        <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose asset to deposit">
+          {whitelisted.map((t) => {
+            const active = t.address === selection;
+            return (
+              <button
+                key={t.address}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`barn-stock-packet ${active ? "is-selected" : ""}`}
+                onClick={() => {
+                  setSelection(t.address);
+                  setAmount("");
+                  setPrepError(undefined);
+                }}
+              >
+                <TokenChip symbol={t.symbol} size="sm" />
+                <small>In vault: {t.balance !== undefined ? amountText(t.balance, t) : "?"}</small>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selection === "native"}
+            className={`barn-stock-packet ${selection === "native" ? "is-selected" : ""}`}
+            onClick={() => {
+              setSelection("native");
+              setAmount("");
+              setPrepError(undefined);
+            }}
+          >
+            <TokenChip symbol={config.nativeSymbol} size="sm" />
+            <small>Native currency</small>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={selection === "custom"}
+            className={`barn-stock-packet ${selection === "custom" ? "is-selected" : ""}`}
+            onClick={() => {
+              setSelection("custom");
+              setAmount("");
+              setPrepError(undefined);
+            }}
+          >
+            <strong>Other token</strong>
+            <small>Whitelisted ERC-20</small>
+          </button>
+        </div>
 
-          <div className="barn-stock-amount-row">
-            <label className="field">
-              <span>Amount ({token.symbol})</span>
-              <input
-                inputMode="decimal"
-                value={amount}
-                placeholder="0.00"
-                onChange={(e) => setAmount(e.target.value)}
-              />
-            </label>
+        {selection === "custom" && (
+          <label className="field">
+            <span>Token contract address</span>
+            <input value={custom} onChange={(e) => setCustom(e.target.value)} disabled={preparing} placeholder="0x…" required />
+          </label>
+        )}
+
+        {selection === "native" && (
+          <Notice kind="info">
+            Native {config.nativeSymbol} can only be withdrawn through <strong>Advanced owner call</strong>. For Farmhand trading, deposit whitelisted ERC-20 tokens.
+          </Notice>
+        )}
+
+        <div className="barn-stock-amount-row">
+          <label className="field">
+            <span>Amount ({symbolLabel})</span>
+            <input
+              inputMode="decimal"
+              value={amount}
+              placeholder="0.00"
+              disabled={preparing}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setPrepError(undefined);
+              }}
+              required
+            />
+          </label>
+          {selection !== "custom" && (
             <div className="barn-stock-presets" aria-label="Quick deposit amounts">
               {quickPresets.map((preset) => (
                 <button
                   key={preset}
                   type="button"
                   className="game-btn game-btn-wood game-btn-sm"
-                  onClick={() => setAmount(preset)}
+                  disabled={preparing}
+                  onClick={() => {
+                    setAmount(preset);
+                    setPrepError(undefined);
+                  }}
                 >
-                  {preset} {token.symbol}
+                  {preset} {symbolLabel}
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="barn-stock-preview">
-            <p>
-              {validAmount
-                ? <>Transfer <strong>{amountText(raw!, token)}</strong> from your wallet into vault <strong>{scope.name}</strong>.</>
-                : <>Pick a token and enter an amount to preview the exact ERC-20 transfer to vault <strong>{scope.name}</strong>.</>}
-            </p>
-            <details className="game-fine-print">
-              <summary>
-                <Icon name="eye" /> Read the fine print (ERC-20 transfer details)
-              </summary>
-              <div className="game-fine-print-body">
-                <Kv
-                  rows={[
-                    ["Call", "transfer(address to, uint256 value)"],
-                    ["Token contract", <AddressText key="tok" config={scope.config} address={token.address} />],
-                    ["To (your vault)", <AddressText key="to" config={scope.config} address={state.address} />],
-                    ["Amount", validAmount ? `${raw!.toString()} raw = ${amountText(raw!, token)}` : "Enter an amount above"],
-                    ["Custody", "Vault contract owned solely by your wallet; no approvals needed"],
-                  ]}
-                />
-              </div>
-            </details>
-            <p className="small muted">
-              One-click deposit signing &amp; simulation plugs into this form next—until then, send {token.symbol} on {scope.config.name} directly to your vault address above from your wallet.
-            </p>
-          </div>
+          )}
         </div>
+
+        {prepError && <Notice kind="danger">{prepError}</Notice>}
+
+        <div className="flow-form-submit">
+          <p>
+            <Icon name="eye" />{" "}
+            {ownerActions
+              ? "Next, review the exact transfer calldata and eth_call simulation before signing."
+              : `Connect the owner wallet on ${config.name} to sign a deposit directly, or send tokens to the vault address above.`}
+          </p>
+          <button
+            type="submit"
+            className="game-btn game-btn-gold"
+            disabled={!ownerActions || preparing || !selection || !amount.trim() || (selection === "custom" && !custom.trim())}
+          >
+            <Icon name="sprout" /> {preparing ? "Checking asset…" : "Review deposit"}
+          </button>
+        </div>
+      </form>
+
+      {preview && (
+        <OwnerTxDialog
+          title="Review deposit"
+          receiptTitle="Deposit into your vault"
+          artwork={art.vaultBarnChest}
+          rows={[
+            ["Vault recipient", <span key="vault" className="mono break">{preview.vault}</span>],
+            ["Asset", preview.asset.symbol],
+            ["Amount", amountText(preview.amount, preview.asset)],
+            ["Amount (raw)", preview.amount.toString()],
+            ["Call", preview.asset.kind === "erc20" ? "transfer(vault, amount)" : "Native value transfer"],
+          ]}
+          config={config}
+          account={preview.account}
+          to={preview.to}
+          data={preview.data}
+          value={preview.value}
+          canSign={ownerActions}
+          simulate={runSimulation}
+          send={() => send(preview)}
+          onClose={() => setPreview(undefined)}
+          onCheckAgain={() => void scope.state.refetch()}
+          unconfirmedFallback={nextLinks.secondary}
+          onSubmitted={(outcome) => {
+            setAmount("");
+            if (outcome.kind === "confirmed") {
+              setDeposited({
+                hash: outcome.hash,
+                amountLabel: amountText(preview.amount, preview.asset),
+                assetSymbol: preview.asset.symbol,
+                assetAddress: preview.asset.kind === "erc20" ? preview.asset.address : undefined,
+              });
+              void scope.state.refetch();
+            }
+          }}
+          renderConfirmed={(outcome) => (
+            <FlowDoneScene
+              config={config}
+              hash={outcome.hash}
+              eyebrow="Deposit confirmed"
+              title="Funds deposited!"
+              artwork={art.vaultBarnChest}
+              summary={
+                <p>
+                  Deposited <strong>{amountText(preview.amount, preview.asset)}</strong> into vault <strong>{scope.name}</strong> on {config.name}.
+                </p>
+              }
+              details={<p className="small muted">Only your wallet can withdraw these funds. Next, hire a Farmhand with strict trading limits.</p>}
+              primary={nextLinks.primary}
+              secondary={nextLinks.secondary}
+              onNavigate={() => setPreview(undefined)}
+              onAgain={{
+                label: "Deposit more",
+                onClick: () => {
+                  setPreview(undefined);
+                  setDeposited(undefined);
+                  setAmount("");
+                },
+              }}
+            />
+          )}
+          keepOpenWhileBusy
+        />
       )}
     </section>
   );
@@ -395,7 +580,6 @@ function Balances({
           </h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
         </header>
-        <DepositAction key={`${scope.config.id}:${state.address}:${scope.account}`} scope={scope} state={state} />
         <table className="vault-balance-table">
           <thead>
             <tr>

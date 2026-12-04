@@ -1,17 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { getAddress, isAddress, parseEventLogs, type Address } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, useConnection, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { art } from "@/art/manifest";
-import { useFarm, vaultHref } from "@/components/FarmContext";
+import { useFarm, useFarmVaults, vaultHref } from "@/components/FarmContext";
 import { ConnectWalletModal, PlantProgressStepper } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
+import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
 import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
@@ -19,11 +19,14 @@ import type { SupportedChainId } from "@/config/wagmi";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { createVaultRequest } from "@/lib/createVault";
+import { shortAddress } from "@/lib/format";
+import { extractConfirmedVault, nextStepAfter } from "@/lib/journey";
 import type { TxOutcome } from "@/lib/tx";
 import { useWatchedVaults } from "@/lib/hooks";
 
 export function DeployScreen() {
   const { config, account, canSign, pickChain } = useFarm();
+  const { owned } = useFarmVaults();
   const { isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
   const router = useRouter();
@@ -36,8 +39,8 @@ export function DeployScreen() {
   const [checking, setChecking] = useState(false);
   const [addError, setAddError] = useState<string>();
   const [connectOpen, setConnectOpen] = useState(false);
-  const [createdField, setCreatedField] = useState<{ address: Address; chainId: number; owner: Address }>();
-  const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField.address : undefined;
+  const [createdField, setCreatedField] = useState<{ address: Address; hash: Hex; chainId: number; owner: Address }>();
+  const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField : undefined;
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
@@ -48,12 +51,11 @@ export function DeployScreen() {
   };
   const recordCreation = (outcome: TxOutcome, factory: Address, owner: Address, chainId: number) => {
     if (outcome.kind !== "confirmed") return;
-    const [created] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: outcome.receipt.logs }).filter(
-      (l) => l.address.toLowerCase() === factory.toLowerCase() && l.args.owner.toLowerCase() === owner.toLowerCase(),
-    );
-    if (created) {
-      watched.add(created.args.vault);
-      setCreatedField({ address: created.args.vault, chainId, owner });
+    const vault = extractConfirmedVault(outcome.receipt, factory, owner);
+    if (vault) {
+      watched.add(vault);
+      setCreatedField({ address: vault, hash: outcome.hash, chainId, owner });
+      void owned.refetch();
     }
   };
 
@@ -178,6 +180,7 @@ export function DeployScreen() {
               <OwnerTxDialog
                 title="Review vault creation"
                 receiptTitle="Create vault"
+                artwork={art.seedSatchel}
                 rows={[
                   ["Factory", <AddressText key="factory" config={config} address={review.request.to} full />],
                   ["Function", "createVault(owner)"],
@@ -193,33 +196,55 @@ export function DeployScreen() {
                   abi: frogVaultFactoryAbi, functionName: "createVault", args: [review.request.account],
                 })}
                 onClose={() => setReview(undefined)}
+                onCheckAgain={() => void owned.refetch()}
+                unconfirmedFallback={{ label: "See your farms", href: "/" }}
                 onSubmitted={(outcome) => recordCreation(outcome, review.request.to, review.request.account, review.chain)}
+                renderConfirmed={(outcome) => {
+                  const vault = extractConfirmedVault(outcome.receipt, review.request.to, review.request.account);
+                  const links = vault ? nextStepAfter("create-vault", vault) : { primary: { label: "See your farms", href: "/" } };
+                  return (
+                    <FlowDoneScene
+                      config={config}
+                      hash={outcome.hash}
+                      eyebrow="Vault deployed on-chain"
+                      title="Your vault is created"
+                      artwork={art.farmerWelcome}
+                      summary={
+                        <p>
+                          Your vault is created:{" "}
+                          <strong>{vault ? shortAddress(vault) : "new FrogVault"}</strong> on {config.name}.
+                        </p>
+                      }
+                      details={
+                        <p className="small muted">
+                          It starts completely empty and owned solely by your wallet. Next, deposit funds so your Farmhands have tokens to trade.
+                        </p>
+                      }
+                      primary={links.primary}
+                      secondary={"secondary" in links ? links.secondary : undefined}
+                      onNavigate={() => setReview(undefined)}
+                    />
+                  );
+                }}
                 keepOpenWhileBusy
               />
             )}
-            {createdHere && (
-              <div className="plant-confirmed-card">
-                <div className="game-key-badge">
-                  <Icon name="check" />
-                  <div>
-                    <small>Your new vault is live on {config.name}</small>
-                    <strong>
-                      <AddressText config={config} address={createdHere} />
-                    </strong>
-                  </div>
-                </div>
-                <div className="actions">
-                  <Link className="game-btn game-btn-gold" href={`/?vault=${createdHere}`}>
-                    View in your farms <Icon name="arrow" />
-                  </Link>
-                  <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#deposit-funds`}>
-                    Deposit funds
-                  </Link>
-                  <Link className="game-btn game-btn-wood" href={vaultHref("/permissions", createdHere)}>
-                    Set permissions
-                  </Link>
-                </div>
-              </div>
+            {createdHere && !review && (
+              <FlowDoneScene
+                config={config}
+                hash={createdHere.hash}
+                eyebrow="Vault deployed on-chain"
+                title="Your vault is created"
+                artwork={art.farmerWelcome}
+                summary={
+                  <p>
+                    Your vault is created: <strong>{shortAddress(createdHere.address)}</strong> on {config.name}.
+                  </p>
+                }
+                primary={nextStepAfter("create-vault", createdHere.address).primary}
+                secondary={nextStepAfter("create-vault", createdHere.address).secondary}
+                onAgain={{ label: "Create another vault", onClick: () => setCreatedField(undefined) }}
+              />
             )}
           </div>
         </section>

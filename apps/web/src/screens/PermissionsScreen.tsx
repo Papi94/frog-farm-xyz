@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useId, useRef, useState } from "react";
-import { getAddress, isAddress, type Address } from "viem";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
@@ -12,6 +12,7 @@ import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { PreviewView } from "@/components/PreviewView";
 import { PermitSideEditor } from "@/components/PermitSideEditor";
+import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
 import { PermitStamp } from "@/components/PermitStamp";
 import {
@@ -28,11 +29,19 @@ import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS,
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
+import { formatDuration, formatUtc } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
-import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, type PermitPreset } from "@/lib/permit";
+import {
+  extractConfirmedGrants,
+  nextStepAfter,
+  txFlowPhase,
+  txHashOf,
+  type ConfirmedGrantEvent,
+} from "@/lib/journey";
+import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, storedPermitSentence, type PermitPreset } from "@/lib/permit";
 import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
-import { tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
 import { checkSetupRouteAvailability, routeAvailabilityText, type RouteAvailability } from "@/lib/routeAvailability";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { wasSubmitted } from "@/lib/tx";
@@ -120,6 +129,13 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const [acknowledged, setAcknowledged] = useState(false);
+  const [completion, setCompletion] = useState<
+    | { kind: "confirmed"; hash: Hex; grants: ConfirmedGrantEvent[]; operatorName: string; isKnownFarmhand: boolean }
+    | { kind: "unconfirmed"; hash: Hex; expectedFirstId: bigint; operatorName: string; isKnownFarmhand: boolean; error: string }
+    | { kind: "reverted"; hash?: Hex; error: string }
+    | null
+  >(null);
+  const [checkingAgain, setCheckingAgain] = useState(false);
 
   const formKey = JSON.stringify(form);
   const current = review?.formKey === formKey ? review : null;
@@ -282,17 +298,185 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   const sign = async () => {
     if (!current?.calls || !current.simulation || !("ok" in current.simulation) || !current.simulation.ok) return;
     transactionStatus.current?.focus();
+    const expectedFirstId = state.nextGrantId;
+    const operatorName = name;
+    const isKnownFarmhand = operatorMode === "known";
     const data = current.calls.map((c) => c.data);
     const outcome = await tx.run(config.id, () =>
       writeContract(wagmiConfig, { chainId: config.id, address: state.address, abi: frogVaultAbi, functionName: "multicall", args: [data] }),
     );
     if (wasSubmitted(outcome)) {
       // A submitted batch is spent, even when its receipt was not seen: re-signing it could create duplicate grants
-      // with a second, independent budget. Require a fresh preview against the new chain state.
+      // with a second, independent budget. Require an explicit fresh draft instead of silently reopening the form.
       setReview(null);
       setAcknowledged(false);
+      if (outcome.kind === "confirmed") {
+        const grants = extractConfirmedGrants(outcome.receipt, state.address);
+        setCompletion({ kind: "confirmed", hash: outcome.hash, grants, operatorName, isKnownFarmhand });
+        void scope.state.refetch();
+      } else if (outcome.kind === "unconfirmed") {
+        setCompletion({
+          kind: "unconfirmed",
+          hash: outcome.hash,
+          expectedFirstId,
+          operatorName,
+          isKnownFarmhand,
+          error: outcome.error,
+        });
+      } else if (outcome.kind === "reverted") {
+        setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
+      }
     }
   };
+
+  const phase = txFlowPhase(tx.state);
+  const inFlightHash = txHashOf(tx.state);
+  const nextLinks = nextStepAfter("hire", state.address);
+  const companionArt = config.testnet
+    ? art.restingFarmhand
+    : config.farmhand === "hash"
+      ? art.hashAtWork
+      : art.blueChipAtWork;
+
+  const resetForAnother = () => {
+    setCompletion(null);
+    setReview(null);
+    setAcknowledged(false);
+    tx.reset();
+  };
+
+  const checkUnconfirmed = async () => {
+    if (completion?.kind !== "unconfirmed") return;
+    setCheckingAgain(true);
+    try {
+      const refreshed = await scope.state.refetch();
+      const landed = (refreshed.data?.grants ?? []).filter((g) => g.id >= completion.expectedFirstId);
+      if (landed.length > 0) {
+        setCompletion({
+          kind: "confirmed",
+          hash: completion.hash,
+          grants: landed.map((g) => ({
+            grantId: g.id,
+            operator: g.operator,
+            tokenIn: g.tokenIn,
+            tokenOut: g.tokenOut,
+            maxAmountPerTrade: g.maxAmountPerTrade,
+            totalBudget: g.totalBudget,
+            expiry: g.expiry,
+            windowSeconds: g.windowSeconds,
+            maxExecutionsPerWindow: g.maxExecutionsPerWindow,
+          })),
+          operatorName: completion.operatorName,
+          isKnownFarmhand: completion.isKnownFarmhand,
+        });
+      }
+    } finally {
+      setCheckingAgain(false);
+    }
+  };
+
+  if (phase === "in-flight") {
+    return (
+      <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+        <FlowInFlightCard
+          config={config}
+          status={tx.state.status === "pending" ? "pending" : "signing"}
+          hash={inFlightHash}
+          artwork={art.contractScrollSeal}
+        />
+      </div>
+    );
+  }
+
+  if (completion?.kind === "confirmed") {
+    const readbackLines = completion.grants.map((ev) => {
+      const onChain = state.grants.find((g) => g.id === ev.grantId);
+      if (onChain) {
+        return {
+          id: ev.grantId.toString(),
+          text: storedPermitSentence(completion.operatorName, onChain, state, config),
+        };
+      }
+      const inMeta = reportTokenMeta(state, ev.tokenIn, config);
+      const outMeta = reportTokenMeta(state, ev.tokenOut, config);
+      const ratePart =
+        ev.maxExecutionsPerWindow && ev.windowSeconds
+          ? `, ${ev.maxExecutionsPerWindow} trades every ${formatDuration(ev.windowSeconds)}`
+          : "";
+      return {
+        id: ev.grantId.toString(),
+        text: `${completion.operatorName} may trade ${inMeta.symbol} → ${outMeta.symbol}: up to ${amountText(ev.maxAmountPerTrade, inMeta)} a trade, ${amountText(ev.totalBudget, inMeta)} total${ratePart}, until ${formatUtc(ev.expiry).replace("T", " ").replace(/Z$/, " UTC")}.`,
+      };
+    });
+
+    return (
+      <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+        <FlowDoneScene
+          config={config}
+          hash={completion.hash}
+          eyebrow="Permissions sealed on-chain"
+          title={`${completion.operatorName} is hired!`}
+          artwork={art.contractScrollSeal}
+          companionArt={companionArt}
+          summary={
+            readbackLines.length > 0 ? (
+              <ul className="flow-done-list">
+                {readbackLines.map((line) => (
+                  <li key={line.id}>
+                    <strong>Grant #{line.id}:</strong> {line.text}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>
+                Your trading permissions for <strong>{completion.operatorName}</strong> are now enforced on-chain by vault{" "}
+                <strong>{scope.name}</strong>.
+              </p>
+            )
+          }
+          details={
+            config.testnet && completion.isKnownFarmhand ? (
+              <p className="small muted">
+                {completion.operatorName} is now on your plot (Not working yet until the hosted testnet runner starts). Your vault enforces every limit on-chain.
+              </p>
+            ) : undefined
+          }
+          primary={nextLinks.primary}
+          secondary={nextLinks.secondary}
+          onAgain={{ label: "Add another permit", onClick: resetForAnother }}
+        />
+      </div>
+    );
+  }
+
+  if (completion?.kind === "unconfirmed") {
+    return (
+      <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+        <FlowUnconfirmedCard
+          config={config}
+          hash={completion.hash}
+          detail={completion.error}
+          checking={checkingAgain}
+          onCheckAgain={() => void checkUnconfirmed()}
+          fallback={nextLinks.secondary}
+        />
+      </div>
+    );
+  }
+
+  if (completion?.kind === "reverted") {
+    return (
+      <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
+        <FlowRevertedCard
+          config={config}
+          hash={completion.hash}
+          error={completion.error}
+          onReset={resetForAnother}
+          resetLabel="Build a fresh contract"
+        />
+      </div>
+    );
+  }
 
   const simulationOk = current?.simulation !== undefined && "ok" in current.simulation && current.simulation.ok;
   const reviewMessage = reviewing ? "Building the exact transaction preview."

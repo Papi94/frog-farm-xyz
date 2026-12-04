@@ -58,14 +58,17 @@ export function useActivity(config: ChainConfig, vault: Address | undefined) {
  */
 export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, fromFactoryScan: boolean) {
   const client = usePublicClient({ chainId: config.id });
+  const scanned: VaultOrigin | undefined =
+    fromFactoryScan && config.factory
+      ? { status: "verified", factory: config.factory, blockNumber: null, transactionHash: null }
+      : undefined;
   return useQuery<VaultOrigin>({
     queryKey: ["origin", config.id, config.factory, vault, fromFactoryScan],
     enabled: Boolean(vault && (fromFactoryScan || client)),
     staleTime: Infinity,
+    initialData: scanned,
     queryFn: async () => {
-      if (fromFactoryScan && config.factory) {
-        return { status: "verified", factory: config.factory, blockNumber: null, transactionHash: null };
-      }
+      if (scanned) return scanned;
       return verifyVaultOrigin(client!, config, vault!);
     },
   });

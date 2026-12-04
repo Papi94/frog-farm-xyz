@@ -12,12 +12,14 @@ import { AgentProposals } from "@/components/AgentProposals";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
+import { FlowDoneScene } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
 import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, FieldPlaque, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { TokenView, VaultState } from "@/lib/chainReads";
-import { formatTokenAmount, parseAmount } from "@/lib/format";
+import { formatTokenAmount, parseAmount, shortAddress } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
+import { nextStepAfter } from "@/lib/journey";
 import { analyzeOwnerCall, encodeOwnerExecute, parseOwnerCalls, totalValue, type OwnerCallRow } from "@/lib/ownerCall";
 import { describeRevert } from "@/lib/revert";
 import { amountText, groupedUnits } from "@/lib/tokens";
@@ -212,6 +214,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
         <OwnerTxDialog
           title="Review your withdrawal"
           receiptTitle={amountText(currentReview.amount, currentReview.token)}
+          artwork={art.vaultBarnChest}
           rows={[
             ["From vault", <span key="v" className="mono break">{currentReview.vault}</span>],
             ["Function", "withdraw(address,address,uint256)"],
@@ -238,7 +241,40 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
             })
           }
           onClose={closeReview}
-          onSubmitted={() => setAmount("")}
+          onCheckAgain={() => void scope.state.refetch()}
+          unconfirmedFallback={nextStepAfter("withdraw", currentReview.vault).primary}
+          onSubmitted={(outcome) => {
+            setAmount("");
+            if (outcome.kind === "confirmed") void scope.state.refetch();
+          }}
+          renderConfirmed={(outcome) => {
+            const links = nextStepAfter("withdraw", currentReview.vault);
+            const liveToken = state.tokens.find((t) => t.address.toLowerCase() === currentReview.token.address.toLowerCase());
+            return (
+              <FlowDoneScene
+                config={scope.config}
+                hash={outcome.hash}
+                eyebrow="Withdrawal confirmed"
+                title="Funds withdrawn!"
+                artwork={art.vaultBarnChest}
+                summary={
+                  <p>
+                    Sent <strong>{amountText(currentReview.amount, currentReview.token)}</strong> to{" "}
+                    <strong>{shortAddress(currentReview.recipient)}</strong>.
+                  </p>
+                }
+                details={
+                  liveToken && liveToken.balance !== undefined ? (
+                    <p className="small muted">Updated vault balance: {amountText(liveToken.balance, liveToken)}.</p>
+                  ) : undefined
+                }
+                primary={links.primary}
+                secondary={links.secondary}
+                onNavigate={closeReview}
+                onAgain={{ label: "Withdraw more", onClick: closeReview }}
+              />
+            );
+          }}
         />
       )}
     </section>
