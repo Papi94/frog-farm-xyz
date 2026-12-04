@@ -40,7 +40,9 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | Package | Responsibility |
 | --- | --- |
 | `internal/config` | Chain config JSON, Farmhand parameters, and environment. Secrets are wrapped so they never print. |
-| `internal/params` | Strict loader for `schemas/farmhands/stock-trader.v1`. |
+| `internal/params` | Strict loader for `schemas/farmhands/stock-trader.v1` (superseded by the settings schemas; kept for the current orchestrator). |
+| `internal/settings/jcs` | Strict I-JSON parser (no duplicate names, lone surrogates, invalid UTF-8, out-of-range numbers, or deep nesting) and RFC 8785 canonical serialization. |
+| `internal/settings` | Farmhand settings ([schemas/farmhands](../schemas/farmhands/README.md)): canonical form and `settingsHash`, the `FFS1` calldata suffix codec, validation against the embedded schemas and the ordered cross-field rules, the owner binding check, and `LoadAndVerify`, which a runner calls before each tick to re-verify the indexer's current settings against the chain and hold with `settings-unverified` on any mismatch. Shared with the indexer. Not yet wired into `cmd/farmhand`. |
 | `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
 | `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
 | `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
@@ -53,6 +55,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
 | `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. |
+| `cmd/settings` | Settings tool that never signs: `calldata` builds a settings-only update (`multicall([setAdapter(adapter, true)])` plus the suffix), `check-tx` checks a mined transaction's binding and suffix and compares its input with the signed calldata byte for byte, and `verify` runs `LoadAndVerify` against a live indexer and RPC. |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
 ## Usage
@@ -300,8 +303,11 @@ gofmt -l . ../schemas/reports/gen
 go vet ./... && go vet ../schemas/reports/gen/main.go
 go test ./...
 go run ../schemas/reports/gen/main.go -check   # report vectors are up to date
+go run ./internal/settings/vectorsgen -check   # settings vectors are up to date
 ```
 
 The `internal/schemas` tests compile `../schemas/*.schema.json` (JSON Schema 2020-12). They validate every fixture in `../schemas/examples/` and require the Go decoders to agree with the schema on each one.
+
+The `internal/settings` tests run every fixture in `../schemas/examples/farmhands/` through the Go validator, including the expected rule issues, and replay `../schemas/farmhands/vectors.json`. `TestEmbeddedSchemasMatchSpec` fails when the embedded copies of the settings schemas drift.
 
 The `internal/report` tests reproduce `../schemas/reports/vectors.json` exactly. See [schemas/reports](../schemas/reports/README.md) for regenerating the vectors and cross-checking them with `cast`.
