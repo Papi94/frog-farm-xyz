@@ -31,7 +31,8 @@
 #                                                      under agents/v1/src/ as a fallback while the repo is private
 #   scripts/agent-manifest.sh --check                  fail if manifest.json or SHA256SUMS is out of date
 #
-# Options: --version <skill version> (0.1.0), --app-url, --read-api-url, --ingest-url, --mirror-url,
+# Options: --version <skill version> (0.1.0), --app-url (the origin links use; must be one of --app-urls),
+#          --app-urls '<origin> <origin>' (every origin the binary pins), --read-api-url, --ingest-url, --mirror-url,
 #          --house-operator <address> (repeatable; default: the operator of the 296 demo record).
 set -eu
 
@@ -42,7 +43,9 @@ build=0
 archive=0
 sign=0
 check=0
-app_url=https://frogfarm.xyz
+# Links use the preview origin until frogfarm.xyz resolves; both are pinned in frogfarm-agent's manifest.go.
+app_url=https://ui-game-preview.frogfarm.pages.dev
+app_urls='https://ui-game-preview.frogfarm.pages.dev https://frogfarm.xyz'
 read_api=https://indexer-hedera.frogfarm.xyz
 ingest=https://ingest-hedera.frogfarm.xyz
 mirror=https://testnet.mirrornode.hedera.com
@@ -66,6 +69,7 @@ while [ $# -gt 0 ]; do
 	--archive) archive=1; shift ;;
 	--check) check=1; shift ;;
 	--app-url) app_url=$2; shift 2 ;;
+	--app-urls) app_urls=$2; shift 2 ;;
 	--read-api-url) read_api=$2; shift 2 ;;
 	--ingest-url) ingest=$2; shift 2 ;;
 	--mirror-url) mirror=$2; shift 2 ;;
@@ -76,6 +80,7 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || die "jq is required"
+case " $app_urls " in *" $app_url "*) ;; *) die "--app-url $app_url is not one of --app-urls" ;; esac
 if command -v sha256sum >/dev/null 2>&1; then
 	sha256() { sha256sum "$@"; }
 else
@@ -262,6 +267,7 @@ jq -n --sort-keys \
 	--slurpfile sha "$tmp/sha.json" \
 	--slurpfile house "$tmp/house.json" \
 	--arg version "$version" --arg commit "$commit" --arg toolchain "$toolchain" --arg build "$build_cmd" \
+	--argjson apps "$(printf '%s\n' $app_urls | jq -R . | jq -s .)" \
 	--arg repository "$repository" --arg app "$app_url" --arg readApi "$read_api" --arg ingest "$ingest" \
 	--arg mirror "$mirror" --arg bsReadApi "$base_sepolia_read_api" \
 	--arg archiveUrl "$archive_url" --arg archiveSha "$archive_sha" '
@@ -318,7 +324,7 @@ $chains[0].chains as $c
   chains: {
     "296": {
       chainId: 296, name: $h.name, key: $h.key, status: "live", testnet: true,
-      rpcUrls: $h.rpcUrls, mirrorUrl: $mirror, readApiUrl: $readApi, byoIngestUrl: $ingest, appBaseUrl: $app,
+      rpcUrls: $h.rpcUrls, mirrorUrl: $mirror, readApiUrl: $readApi, byoIngestUrl: $ingest, appBaseUrl: $app, appBaseUrls: $apps,
       explorer: $h.explorer, feeMode: "legacy-gasprice", executeGasLimit: 320000,
       houseOperators: $houseOps,
       factory: confirmed($rh; "FrogVaultFactory"; $factories[0]),
@@ -335,7 +341,7 @@ $chains[0].chains as $c
     "84532": ($c["84532"] as $b | ([ $rb[].data.frogVaultFactory // empty ] | first) as $bf | {
       chainId: 84532, name: $b.name, key: $b.key, status: "live-limited", testnet: true,
       note: "pool-price-below-floor",
-      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, explorer: $b.explorer,
+      rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, appBaseUrls: $apps, explorer: $b.explorer,
       feeMode: "eip1559", executeGasLimit: 600000, houseOperators: [],
       factory: confirmed($rb; "FrogVaultFactory"; $bf),
       adapters: [ confirmed($rb; "UniswapV3Adapter"; ([ $rb[].data.uniswapV3Adapter // empty ] | first))

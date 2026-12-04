@@ -36,7 +36,11 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://frogfarm.xyz",
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
       "byoIngestUrl": "https://ingest-hedera.frogfarm.xyz",
       "chainId": 296,
       "executeGasLimit": 320000,
@@ -132,7 +136,11 @@
           "tier": 0
         }
       ],
-      "appBaseUrl": "https://frogfarm.xyz",
+      "appBaseUrl": "https://ui-game-preview.frogfarm.pages.dev",
+      "appBaseUrls": [
+        "https://ui-game-preview.frogfarm.pages.dev",
+        "https://frogfarm.xyz"
+      ],
       "chainId": 84532,
       "executeGasLimit": 600000,
       "explorer": {
@@ -199,7 +207,7 @@
       "SKILL.md": "8989730005e08c08b85931895d07e6ac59161e558d15c4dca0f02f49e7fe3b79",
       "assets/FrogVault.abi.json": "b26d8269ffe01a6b872a6acea0394cdb952863aecc73b9b39e965d7b37f01802",
       "assets/eip712-all.json": "275e98fb3fe8308250c9bc12519acb7c5ae965c2313070a95907d37eb1cc1548",
-      "assets/manifest-compare.jq": "fa04129bacbd1ff8a66f497e1d08d00243c8b6e70b39cbb4ad3e0865c978d5bb",
+      "assets/manifest-compare.jq": "1b2057d436ad4ec6f1d1a71c2ac4ffd0802bcd1b7f603e7890e146e8cbe10ff8",
       "assets/report-payloads.v2.schema.json": "d506f68bbdfeffaccb2d3990e31fb2cf326cf414e3f9be5e5b07b1487d5348af",
       "references/chains.md": "60b25e8fdd4573100af201e1db0c71d47e0b8e54b7a735caecacd576b1435fe0",
       "references/install.md": "d3987cb4dc66379ce470e5ab8af0f05a33c06c1ba74d64ddc74d894ba3d2ada2",
