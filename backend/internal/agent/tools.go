@@ -62,7 +62,7 @@ const (
 	vaultProp       = `"vault": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Optional. Must equal the vault the server was started with."}`
 	grantProp       = `"grantId": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
 	amountProp      = `"amountIn": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenIn base units."}`
-	minOutProp      = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor."}`
+	minOutProp      = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor or the venue quote less the slippage limit."}`
 	deadline        = `"deadlineSeconds": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180}`
 	addressProp     = `{"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}`
 	uintProp        = `{"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
@@ -144,7 +144,7 @@ var toolDefs = []toolDef{
 	{
 		name:        ToolExecuteTrade,
 		title:       "Execute trade",
-		description: "Swap within a live grant of the agent's own operator: clamp to min(requested, cap, budget left, vault balance), use the vault's priceFloor as the least minAmountOut, simulate with eth_call, then sign with the local operator key. Holds in the grant's last 10 minutes, while another call holds the operator lock, and after two consecutive reverts. In practice mode it never broadcasts." + dataNote,
+		description: "Swap within a live grant of the agent's own operator: clamp to min(requested, cap, budget left, vault balance), use the larger of the vault's priceFloor and the venue quote less 50 bps as the least minAmountOut (the quote bound alone when the vault's price check is off, holding with quote-unavailable without a quote), simulate with eth_call, then sign with the local operator key. Holds in the grant's last 10 minutes, while another call holds the operator lock, and after two consecutive reverts. In practice mode it never broadcasts." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "required": ["grantId", "amountIn"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + amountProp +
 			`, ` + minOutProp + `, ` + deadline + `, "reasonCode": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}}}`,
 		key: keyOperator,

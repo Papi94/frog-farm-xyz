@@ -11,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -62,7 +63,8 @@ func mergePayload(raw json.RawMessage, filled map[string]any, defaults map[strin
 
 // decisionFromQuote fills a decision.v2 payload from a quote_within_grant or execute_trade result. Only grantId and
 // effectiveAmountIn are taken from it; every trade field is read again from the chain at the latest block: the
-// grant's tokens, the pinned route hash, FrogVault.priceFloor as minAmountOut, the adapter quote, and an eth_call
+// grant's tokens, the pinned route hash, minAmountOut as execute_trade sets it (minout: the oracle floor raised to the
+// venue quote less the slippage limit, or with the price check off that quote bound alone), the adapter quote, and an eth_call
 // simulation from the grant's operator. The agent's payload supplies the rest (strategy, provider, state, reasons,
 // watch, nextCheckAt).
 func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Grant, rawQuote, rawPayload json.RawMessage) ([]byte, *ToolError) {
@@ -84,27 +86,30 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 	if st.route == nil || st.out.RouteHash == nil {
 		return nil, &ToolError{Code: CodeRouteNotPinned, Field: "/fromQuote"}
 	}
-	vc := a.vault()
-	checked, floor, err := vc.PriceFloor(ctx, id, amountIn)
-	if err != nil {
-		if _, isRevert := revertCode(err); !isRevert {
-			return nil, fail(CodeRPCUnavailable)
-		}
+	_, outPinned := a.o.Chain.Token(g.TokenOut)
+	m, terr := a.minOut(ctx, id, g, st.adapter, outPinned, st.route, amountIn)
+	if terr != nil {
+		return nil, terr
+	}
+	switch {
+	case !m.floorRead || m.res.Hold == minout.HoldOracleFloor:
 		return nil, &ToolError{Code: BlockPriceUnavailable, Field: "/fromQuote"}
+	case m.res.Hold == minout.HoldQuoteUnavailable:
+		return nil, &ToolError{Code: BlockQuoteUnavailable, Field: "/fromQuote"}
 	}
-	if !checked {
-		return nil, &ToolError{Code: CodeOracleUnchecked, Field: "/fromQuote"}
-	}
-	minOut := new(big.Int).Set(floor)
-	if minOut.Sign() == 0 {
-		minOut.SetInt64(1)
-	}
+	minOut := new(big.Int).Set(m.res.MinOut)
 	deadline := st.head.Time + DefaultDeadlineSeconds
+	// The check names the bound that set the minimum: the vault's oracle floor, or with the price check off the venue
+	// quote less the slippage limit.
+	check := "oracle-floor"
+	if !m.checked {
+		check = "min-out"
+	}
 	filled := map[string]any{
 		"assetIn": hexAddr(g.TokenIn), "assetOut": hexAddr(g.TokenOut), "amountIn": amountIn.String(),
 		"minAmountOut": minOut.String(), "routeHash": *st.out.RouteHash, "routeSource": "static",
 		"deadline": deadline, "expiresAt": deadline,
-		"checks": []map[string]any{{"name": "oracle-floor", "ok": true}, {"name": "route-allowed", "ok": st.out.RouteAllowed}},
+		"checks": []map[string]any{{"name": check, "ok": true}, {"name": "route-allowed", "ok": st.out.RouteAllowed}},
 	}
 	if st.adapter != nil && st.adapter.Quote == QuoteOracleSwap {
 		if vals, err := a.call(ctx, oracleSwap, g.Adapter, "quote", g.TokenIn, g.TokenOut, amountIn); err == nil {

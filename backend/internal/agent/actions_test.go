@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -213,8 +214,9 @@ func TestExecuteTradeClampsOverCap(t *testing.T) {
 	if tr.EffectiveAmountIn != "10000000" || str(tr.ClampedBy) != agent.ClampCap || tr.RequestedAmountIn != "15000000" {
 		t.Fatalf("clamp: %+v", tr)
 	}
-	if tr.OracleFloorOut == nil || str(tr.EffectiveMinAmountOut) != str(tr.OracleFloorOut) {
-		t.Fatalf("minOut must be the vault's priceFloor: %+v", tr)
+	// The adapter quotes 16579 for 10 tUSDC; less 50 bps, rounded up, that is 16497, above the vault floor of 16496.
+	if str(tr.OracleFloorOut) != "16496" || str(tr.EffectiveMinAmountOut) != "16497" || str(tr.MinOutBasis) != "venue-quote" || tr.MaxSlippageBps != 50 {
+		t.Fatalf("minOut must be the larger of the vault floor and the quote bound: %+v", tr)
 	}
 	if tr.SimulatedAmountOut == nil || tr.GasLimit != "320000" || tr.FeeMode != agent.FeeModeLegacy || str(tr.GasPriceWei) != "1830000000000" {
 		t.Fatalf("simulation and gas: %+v", tr)
@@ -397,7 +399,7 @@ func TestLiveTradeBroadcastsLegacyTx(t *testing.T) {
 		t.Fatal("not an execute")
 	}
 	args, _ := m.Inputs.Unpack(tx.Data()[4:])
-	if args[1].(*big.Int).String() != "10000000" || args[2].(*big.Int).String() != str(tr.OracleFloorOut) {
+	if args[1].(*big.Int).String() != "10000000" || args[2].(*big.Int).String() != str(tr.EffectiveMinAmountOut) {
 		t.Fatalf("calldata amount %s minOut %s", args[1], args[2])
 	}
 }
@@ -757,5 +759,65 @@ func TestActionOutputsCarryNoKeys(t *testing.T) {
 		if e.Error == nil || e.Error.Code != agent.CodeInvalidArguments || e.Error.Field != "/privateKey" {
 			t.Fatalf("%s accepted a privateKey argument", tool)
 		}
+	}
+}
+
+// With the vault's price check off, execute_trade trades with the venue quote less 50 bps as its minimum, never zero,
+// and holds with quote-unavailable when the adapter cannot quote, before any simulation.
+func TestExecuteTradeWithPriceCheckOff(t *testing.T) {
+	off := func(c *agenttest.Chain) {
+		c.PriceCheckOff = map[common.Address]bool{agenttest.TWBTC: true}
+	}
+	r := newRig(t, rigOptions{mutate: off})
+	tr := r.trade(`{"grantId":"2","amountIn":"10000000"}`)
+	if tr.Status != agent.TradeDryRunOK || tr.OracleFloorOut != nil || str(tr.EffectiveMinAmountOut) != "16497" ||
+		str(tr.MinOutBasis) != "venue-quote" || tr.MaxSlippageBps != 50 {
+		t.Fatalf("price check off: %+v", tr)
+	}
+	// A caller's higher minimum is kept.
+	tr = r.trade(`{"grantId":"2","amountIn":"10000000","minAmountOut":"16500"}`)
+	if str(tr.EffectiveMinAmountOut) != "16500" || str(tr.MinOutBasis) != "caller" {
+		t.Fatalf("caller minimum: %+v", tr)
+	}
+
+	r = newRig(t, rigOptions{mutate: func(c *agenttest.Chain) { off(c); c.QuoteReverts = true }})
+	before := r.chain.Calls["execute"]
+	tr = r.trade(`{"grantId":"2","amountIn":"10000000"}`)
+	if tr.Status != agent.TradeHeld || str(tr.HoldReason) != agent.BlockQuoteUnavailable || r.chain.Calls["execute"] != before {
+		t.Fatalf("no quote: %+v", tr)
+	}
+}
+
+// A decision report from a quote with the vault's price check off carries the venue quote bound as its minimum and
+// names the min-out check; with no quote it is refused with quote-unavailable.
+func TestDecisionFromQuoteWithPriceCheckOff(t *testing.T) {
+	r := newRig(t, rigOptions{live: true, mutate: func(c *agenttest.Chain) {
+		c.PriceCheckOff = map[common.Address]bool{agenttest.TWBTC: true}
+	}})
+	agentPart := `{"strategy":{"name":"my-dca","version":"1.0.0"},"provider":{"name":"external"},"state":"buying",` +
+		`"reasons":[{"code":"byo-buy-signal","fields":[{"key":"asset","kind":"symbol","value":"tWBTC"},{"key":"price","kind":"price-e8","value":"6000000000000"}]}],` +
+		`"watch":[],"nextCheckAt":"1796388900"}`
+	quote := `{"grantId":"2","effectiveAmountIn":"10000000"}`
+	e, res := r.call(agent.ToolSignReport, `{"grantId":"2","kind":"decision","payload":`+agentPart+`,"fromQuote":`+quote+`}`)
+	if e.Error != nil {
+		t.Fatalf("%s", res.Text)
+	}
+	var s agent.SignedReport
+	_ = json.Unmarshal(e.Result, &s)
+	vr, err := s.SignedRequest.Verify()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d map[string]any
+	_ = json.Unmarshal(vr.Payload, &d)
+	checks, _ := d["checks"].([]any)
+	first, _ := checks[0].(map[string]any)
+	if d["minAmountOut"] != "16497" || first["name"] != "min-out" {
+		t.Fatalf("%s", vr.Payload)
+	}
+	r.chain.QuoteReverts = true
+	if e, _ := r.call(agent.ToolSignReport, `{"grantId":"2","kind":"decision","payload":`+agentPart+`,"fromQuote":`+quote+`}`); e.Error == nil ||
+		e.Error.Code != agent.BlockQuoteUnavailable {
+		t.Fatalf("no quote: %+v", e.Error)
 	}
 }
