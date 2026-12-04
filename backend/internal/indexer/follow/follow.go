@@ -13,6 +13,10 @@
 // For every transaction in which a followed vault emitted GrantCreated or AdapterSet, the follower also fetches the
 // transaction and its receipt and records the calldata after the vault call (the Farmhand settings suffix), with the
 // sender, target, and status. The store evaluates the settings when it applies the batch.
+//
+// With Config.Money set, the follower also reads the ERC-20 Transfer logs of the tracked tokens into and out of every
+// vault in the same ranges, backfills the history of tokens tracked later, and reads token metadata (transfers.go).
+// RoundWalker caches Chainlink rounds for the priced tokens (rounds.go).
 package follow
 
 import (
@@ -123,6 +127,8 @@ type Config struct {
 	// Accounts resolves Hedera long-zero senders of settings transactions through the mirror node. Used only when
 	// the store's chain is Hedera; there it is required.
 	Accounts settings.AccountResolver
+	// Money enables the money facts: transfer logs, their backfill, and token metadata. Nil leaves them out.
+	Money *MoneyConfig
 }
 
 // ErrDeepReorg means a block the follower already processed is no longer canonical: a reorg went deeper than the
@@ -140,6 +146,8 @@ type Follower struct {
 	rangeSize   uint64
 	lastPersist time.Time
 	now         func() time.Time
+	// perVault is set once an OR-list of vault topics was rejected and a single-vault transfer query worked.
+	perVault bool
 }
 
 // New returns a follower. The store's meta must match cfg.Factory and cfg.StartBlock.
@@ -156,6 +164,19 @@ func New(r RPC, st *store.Store, cfg Config, logger *slog.Logger) (*Follower, er
 	}
 	if cfg.RedactError == nil {
 		cfg.RedactError = func(error) string { return "rpc error" }
+	}
+	if cfg.Money != nil {
+		mc := *cfg.Money
+		if mc.MaxTrackedTokens == 0 {
+			mc.MaxTrackedTokens = DefaultMaxTrackedTokens
+		}
+		if mc.MetaPerStep == 0 {
+			mc.MetaPerStep = 8
+		}
+		if mc.MaxTrackedTokens < len(mc.Tokens) || mc.MetaPerStep < 0 {
+			return nil, errors.New("follow: money maxTrackedTokens is below the configured tokens")
+		}
+		cfg.Money = &mc
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -206,6 +227,16 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	if hasCursor && head < cur.Block {
 		return false, ErrDeepReorg
 	}
+	if f.cfg.Money != nil {
+		f.readTokenMeta(ctx)
+		// Backfill money history below the cursor before going further, one range per step.
+		if did, err := f.backfill(ctx, cur, hasCursor); did || err != nil {
+			if err != nil {
+				f.rangeSize = max(1, f.rangeSize/2)
+			}
+			return did, err
+		}
+	}
 	if head < f.cfg.Confirmations {
 		return false, f.checkCursor(ctx, cur, hasCursor)
 	}
@@ -228,7 +259,7 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	if err := f.checkCursor(ctx, cur, hasCursor); err != nil {
 		return false, err
 	}
-	logs, err := f.fetch(ctx, next, to)
+	logs, tokens, err := f.fetch(ctx, next, to)
 	if err != nil {
 		// Providers cap ranges and response sizes; retry with a smaller range.
 		f.rangeSize = max(1, f.rangeSize/2)
@@ -237,6 +268,9 @@ func (f *Follower) Step(ctx context.Context) (bool, error) {
 	batch, err := f.batch(ctx, next, to, logs)
 	if err != nil {
 		return false, err
+	}
+	if f.cfg.Money != nil {
+		batch.CoversTokens, batch.CoversWithdrawn = tokens, true
 	}
 	if batch.ToHash != anchor.Hash {
 		return false, errInconsistent
@@ -275,7 +309,7 @@ func (f *Follower) checkCursor(ctx context.Context, cur store.Cursor, hasCursor 
 	return nil
 }
 
-func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, error) {
+func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, []common.Address, error) {
 	q := ethereum.FilterQuery{
 		FromBlock: new(big.Int).SetUint64(from),
 		ToBlock:   new(big.Int).SetUint64(to),
@@ -284,7 +318,7 @@ func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, err
 	}
 	created, err := f.rpc.FilterLogs(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	known := map[common.Address]bool{}
 	vaults := f.st.VaultAddresses()
@@ -314,7 +348,7 @@ func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, err
 		}
 		logs, err := f.rpc.FilterLogs(ctx, q)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, l := range logs {
 			if known[l.Address] {
@@ -322,7 +356,19 @@ func (f *Follower) fetch(ctx context.Context, from, to uint64) ([]types.Log, err
 			}
 		}
 	}
-	return out, nil
+	if f.cfg.Money == nil {
+		return out, nil, nil
+	}
+	// With no vaults yet, no transfer involves one, so the range is covered without a query.
+	tokens := f.trackedTokens(out)
+	if len(vaults) == 0 {
+		return out, tokens, nil
+	}
+	transfers, err := f.fetchTransfers(ctx, from, to, vaults, tokens)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(out, transfers...), tokens, nil
 }
 
 func (f *Follower) batch(ctx context.Context, from, to uint64, logs []types.Log) (store.ChainBatch, error) {
