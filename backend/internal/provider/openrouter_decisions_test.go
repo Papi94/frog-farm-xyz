@@ -752,3 +752,41 @@ func TestAnswerValidateProviders(t *testing.T) {
 		t.Error("unknown provider accepted")
 	}
 }
+
+// Every action answer combine returns carries a Reading, holds included, so a cached action answer always has one:
+// a tie and an order disagreement are served from the cache with their reading and hold reason.
+func TestOpenRouterCachesEveryActionReading(t *testing.T) {
+	tie := func(m map[string]any) {
+		a := action(m)
+		a["choice"] = "buy"
+		a["probabilities"] = map[string]any{"hold": 0.45, "buy": 0.45, "sell": 0.10}
+	}
+	disagree := func(m map[string]any) {
+		a := action(m)
+		a["choice"] = "hold"
+		a["probabilities"] = map[string]any{"sell": 0.01, "buy": 0.44, "hold": 0.55}
+	}
+	for _, c := range []struct {
+		name     string
+		fwd, rev func(map[string]any)
+		reason   string
+	}{{"agree", nil, nil, ""}, {"tie", tie, tie, HoldModelTie}, {"disagree", nil, disagree, HoldModelOrdersDisagree}} {
+		s := buyServer(t)
+		if c.fwd != nil {
+			s.fwd = edit(t, s.fwd, c.fwd)
+		}
+		if c.rev != nil {
+			s.rev = edit(t, s.rev, c.rev)
+		}
+		o, clk := newOR(t, s)
+		first, err := o.Decide(context.Background(), wxInput)
+		if err != nil || first.Reading == nil || first.Reading.HoldReason != c.reason {
+			t.Fatalf("%s: first %+v %v", c.name, first, err)
+		}
+		clk.add(time.Minute)
+		second, err := o.Decide(context.Background(), wxInput)
+		if err != nil || second.Reading == nil || !second.Reading.Cached || second.Reading.HoldReason != c.reason || s.calls.Load() != 2 {
+			t.Fatalf("%s: cached %+v %v, calls %d", c.name, second, err, s.calls.Load())
+		}
+	}
+}

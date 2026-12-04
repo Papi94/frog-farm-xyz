@@ -559,7 +559,13 @@ func RequestHash(fwd, rev []byte) string {
 
 func (o *OpenRouter) cached(hash string, now time.Time) (Answer, bool) {
 	e, ok := o.cachedEntry(hash, now)
-	if !ok || e.buy != nil || e.answer.Reading == nil {
+	// A buy check's entry holds no action answer. Action entries are stored only from combine, which sets Reading
+	// on every answer it returns, holds included (TestOpenRouterCachesEveryActionReading), so an action entry always
+	// carries one; the nil check only keeps a broken invariant from panicking on the trade path.
+	if !ok || e.buy != nil {
+		return Answer{}, false
+	}
+	if e.answer.Reading == nil {
 		return Answer{}, false
 	}
 	a := cloneAnswer(e.answer)
