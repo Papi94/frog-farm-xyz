@@ -1,6 +1,6 @@
 # Deployment records
 
-`forge script --broadcast` runs of `contracts/script/Deploy.s.sol` and `contracts/script/HederaDemo.s.sol` write one JSON record per run to `<chainId>/<script>-<block timestamp>.json`. Dry runs write nothing.
+`forge script --broadcast` runs of `contracts/script/Deploy.s.sol`, `contracts/script/HederaDemo.s.sol`, `contracts/script/HederaBasketTokens.s.sol` and `contracts/script/DeployFaucet.s.sol` write one JSON record per run to `<chainId>/<script>-<block timestamp>.json`. Dry runs write nothing.
 
 A record lists the chain, deployer, block, deployed addresses, and the configuration used. Forge keeps transaction hashes in `contracts/broadcast/<script>/<chainId>/run-latest.json`, which is gitignored. Copy the hashes into the record before committing it:
 

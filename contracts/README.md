@@ -36,11 +36,14 @@ A v4 route hash pins the whole `PoolKey`, including the fee and the hooks contra
 
 `src/demo/` holds testnet-only contracts for the Hedera permission demo: `DemoToken` (owner-mintable ERC20), `DemoPriceFeed` (owner-set feed for local anvil runs) and `OracleSwapAdapter`. Hedera testnet has no BTC/ETH liquidity we control, so `OracleSwapAdapter` fills swaps from its own inventory. Never enable these in a production vault.
 
+`src/TestnetFaucet.sol` is a testnet-only token faucet: anyone may claim fixed amounts of two pre-minted demo tokens (tUSDC and tWBTC on Hedera testnet) once per address per 24 hours. Its constructor reverts on any chain other than Hedera testnet (296) and Base Sepolia (84532). Never deploy it on a mainnet.
+
 ## Scripts
 
 | Script | Purpose |
 | --- | --- |
 | `script/Deploy.s.sol` | Deploys `FrogVaultFactory` and `UniswapV3Adapter` from `deploy/chains.json` |
 | `script/HederaDemo.s.sol` | Hedera testnet (or local anvil) grant, swap, over-limit and revocation demo |
+| `script/DeployFaucet.s.sol` | Deploys `TestnetFaucet` on Hedera testnet and mints its tUSDC and tWBTC |
 
 Signers come only from forge flags (`--account <keystore>`). Broadcast runs write records to `deploy/records/<chainId>/`; `foundry.toml` limits script file access to `deploy/chains.json` and `deploy/records`. See [deploy/README.md](../deploy/README.md) for commands and Hedera notes. The default `evm_version = "cancun"` also runs on Hedera.

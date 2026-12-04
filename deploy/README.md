@@ -170,6 +170,23 @@ forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https:
   --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys a new set
 ```
 
+### Hedera testnet token faucet
+
+`contracts/src/TestnetFaucet.sol` lets a visitor get demo tokens with one transaction: `claim()` sends the caller 1,000 tUSDC and 0.01 tWBTC, at most once per address per 24 hours, and the caller pays its own gas. The owner can change the amounts (`setAmounts`), `pause`/`unpause` claims, and `sweep` any token balance. The constructor reverts on every chain except Hedera testnet (296) and Base Sepolia (84532). Never deploy it on a mainnet.
+
+`contracts/script/DeployFaucet.s.sol` reads tUSDC and tWBTC from `chains.json`, requires the broadcaster to own both DemoTokens, deploys the faucet owned by the broadcaster, and mints 1,000,000 tUSDC and 10 tWBTC to it. It takes three transactions. A forked dry run on 2026-12-05 set gas limits of about 0.85 million (faucet creation) plus 0.07 and 0.08 million (mints), about 1.0 million in total, which at the quoted 1,880 gwei costs about 1.5–1.9 HBAR. Forge checks the balance against the doubled max fee, about 3.8 HBAR.
+
+```sh
+cd contracts
+forge test --match-contract 'TestnetFaucetTest|DeployFaucetTest'
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER                       # simulation
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys and funds a faucet
+```
+
+The broadcast writes `records/296/testnet-faucet-<timestamp>.json`. Copy the transaction hashes into it as for the other records, then add its `faucet` address to `apps/web/src/config/deployments.json` under `296`; `deployments.test.ts` checks that the web app ships the latest record's faucet.
+
 ### Hedera gas and EVM notes
 
 - **EVM version.** Hedera supports Cancun opcodes since release v0.50 (HIP-865: `TSTORE`, `TLOAD`, `MCOPY`) and now runs the Prague EVM with EIP-7702 disabled. It has no EIP-4844 blobs and rejects type 3 and type 4 transactions ([Hedera docs](https://docs.hedera.com/evm/development/deploying), [HIP-865](https://hips.hedera.com/hip/hip-865)). On 2026-12-04, read-only `eth_call` contract-creation probes on testnet confirmed that `PUSH0`, `MCOPY`, `TSTORE`/`TLOAD` and `BLOBBASEFEE` execute, while an undefined opcode fails. The contracts' `evm_version = "cancun"` therefore works on Hedera unchanged and no separate Foundry profile is needed. A forked dry run of both scripts against testnet also succeeded. If a network ever lacks Cancun, build with `FOUNDRY_EVM_VERSION=shanghai`, which keeps solc from emitting `MCOPY`.

@@ -4,6 +4,7 @@ export { frogVaultAbi } from "./generated/FrogVault";
 export { frogVaultFactoryAbi } from "./generated/FrogVaultFactory";
 export { uniswapV3AdapterAbi } from "./generated/UniswapV3Adapter";
 export { uniswapV4AdapterAbi } from "./generated/UniswapV4Adapter";
+export { testnetFaucetAbi } from "./generated/TestnetFaucet";
 
 /**
  * Custom errors of OracleSwapAdapter, the Hedera testnet adapter. Its source is contracts/src/demo/
