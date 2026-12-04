@@ -16,6 +16,7 @@
     }
   ],
   "uniswap": {
+    "quoterV2": "0xC5290058841028F1614F3A6F0F5816cAd0df5E27",
     "staticRoutes": [
       {
         "from": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",

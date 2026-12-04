@@ -31,6 +31,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
@@ -180,7 +181,9 @@ func run(args []string) (err error) {
 
 	feeds := map[common.Address]common.Address{}
 	for _, t := range cfg.Chain.Tokens {
-		feeds[t.Address] = t.Feed
+		if t.Feed != (common.Address{}) {
+			feeds[t.Address] = t.Feed
+		}
 	}
 	exe := cfg.Chain.Execution
 	var maxFee *big.Int
@@ -220,6 +223,8 @@ func run(args []string) (err error) {
 		DecisionTTL:   time.Duration(exe.DecisionTTLSeconds) * time.Second,
 		Deadline:      time.Duration(exe.DeadlineSeconds) * time.Second,
 		Preflight:     checker,
+		Quotes: &minout.Venue{Caller: client, Vault: prm.Vault, QuoterV2: cfg.Chain.Uniswap.QuoterV2,
+			V4Quoter: cfg.Chain.Uniswap.V4Quoter, Guarded: cfg.Chain.Uniswap.GuardedAdapters},
 	}, vc, resolver)
 	if err != nil {
 		return err

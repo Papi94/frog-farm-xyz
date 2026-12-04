@@ -41,3 +41,11 @@ func (p *Policy) ForStrategy(s decision.Strategy) *Policy {
 	q.name = &s
 	return &q
 }
+
+// WithSlippage returns a copy of the policy that bounds minimum outputs with the owner's slippage limit bps, as read
+// from the signed settings (sdk.Engine.MaxSlippageBps).
+func (p *Policy) WithSlippage(bps int64) *Policy {
+	q := *p
+	q.cfg.MaxSlippageBps = bps
+	return &q
+}
