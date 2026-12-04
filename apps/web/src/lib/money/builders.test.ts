@@ -1,4 +1,4 @@
-import { decodeFunctionData, zeroAddress, type Address } from "viem";
+import { decodeFunctionData, numberToHex, zeroAddress, type Address, type PublicClient } from "viem";
 import { expect, it, vi } from "vitest";
 import { frogVaultAbi } from "@/abi";
 import { hederaTestnetConfig as config } from "@/config/chains";
@@ -8,7 +8,7 @@ import vectors from "../../../../../schemas/farmhands/hire-plan-vectors.json";
 import type { GrantView } from "../chainReads";
 import { buildCanonicalSettings, createInitialHireDraft } from "../hireSettings";
 import { encodeTokenPair, routeHash } from "../route";
-import { buildExtendPlan, buildResumePlan, buildSetPlanEndDate, buildStopBuying, buildStopPlan, buildWithdrawEverything, simulateMoneyAction,
+import { buildExtendPlan, buildResumePlan, buildSetPlanEndDate, buildStopBuying, buildStopPlan, buildWithdrawEverything, signMoneyRenewal, simulateMoneyAction,
   type MoneyPlanContext } from "./builders";
 
 const registry = getHireRegistry(config);
@@ -75,6 +75,70 @@ it("renews an expired term with an explicit future date and does not restore rev
   expect(() => buildSetPlanEndDate({ ...context, grants: [{ ...context.grants[0],
     grant: { ...buy, spent: buy.totalBudget } }, context.grants[1]] }, expiry + 1n)).toThrow("Per-trade cap");
   expect(() => buildExtendPlan({ ...context, liveGrantIds: [7n, 8n, 9n] }, new Map([[7n, 1n]]))).toThrow("Other hosted permissions");
+});
+
+function renewalRPC(initialBuy = buy) {
+  let currentBuy = initialBuy;
+  let block = 100n;
+  const getBlock = vi.fn(async () => ({ number: block, hash: numberToHex(block, { size: 32 }), timestamp: nowSeconds + block - 100n }));
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint] }) => {
+    if (functionName === "owner") return owner;
+    if (functionName === "nextGrantId") return 9n;
+    if (functionName === "getGrant") return args?.[0] === buy.id ? currentBuy : args?.[0] === sell.id ? sell : { ...buy, operator: owner };
+    throw new Error(`Unexpected read ${functionName}`);
+  });
+  const call = vi.fn().mockResolvedValue({});
+  const rpc = { call, getBlock, readContract, getChainId: vi.fn().mockResolvedValue(config.id) };
+  function newBlock(spent: bigint) {
+    currentBuy = { ...buy, spent };
+    block++;
+  }
+  return { client: rpc as unknown as PublicClient, call, readContract, getBlock, newBlock };
+}
+
+it.each([
+  ["Extend", () => buildExtendPlan(context, new Map([[buy.id, 10_000_000n]]))],
+  ["Set a new end date", () => buildSetPlanEndDate(context, expiry + 60n)],
+] as const)("%s refuses the wallet write when a grant spent more since review", async (_name, build) => {
+  const reviewed = build();
+  const { client, call } = renewalRPC({ ...buy, spent: buy.spent + 1n });
+  const send = vi.fn();
+  await expect(signMoneyRenewal(client, reviewed, send)).rejects.toThrow("grant usage changed");
+  expect(call).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("rechecks a block mined during simulation and refuses replenishing the newly spent amount", async () => {
+  const review = buildExtendPlan(context, new Map([[buy.id, 10_000_000n]]));
+  const { client, call, newBlock } = renewalRPC();
+  call.mockImplementationOnce(async () => { newBlock(buy.spent + 1n); });
+  const send = vi.fn();
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("grant usage changed");
+  expect(call).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("does not request a wallet signature when the sign-time simulation fails", async () => {
+  const review = buildSetPlanEndDate(context, expiry + 60n);
+  const { client, call } = renewalRPC();
+  call.mockRejectedValueOnce(new Error("Vault simulation reverted"));
+  const send = vi.fn();
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("Vault simulation reverted");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("simulates and sends only the unchanged reviewed bytes, including the settings suffix", async () => {
+  const review = buildSetPlanEndDate(context, expiry + 60n);
+  const { client, call, getBlock } = renewalRPC();
+  const send = vi.fn().mockResolvedValue("submitted");
+  await expect(signMoneyRenewal(client, review, send)).resolves.toBe("submitted");
+  expect(call).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, data: review.data, value: 0n });
+  expect(getBlock).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, chainId: config.id, data: review.data, value: 0n });
+
+  review.data = "0x1234";
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("money action changed");
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("resumes Weathervane by signing only a nonce increment and reaffirming the enabled adapter", () => {
