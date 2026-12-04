@@ -22,6 +22,7 @@ import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
+import { deriveJourney, type JourneySummary } from "@/lib/journey";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" }> = {
@@ -73,7 +74,6 @@ export function FarmMapScreen() {
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
   const complete = owned.isSuccess && !checkingRemembered && states.every((result) => result.isSuccess);
   const priced = complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
-  const hasBalance = loaded.some((s) => s.tokens.some((t) => (t.balance ?? 0n) > 0n));
   const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
@@ -82,21 +82,27 @@ export function FarmMapScreen() {
     listButton.current?.focus();
   };
 
-  // Real live progress for the guided Farm Journey strip
-  const stepDone = {
-    connect: Boolean(account),
-    plant: list.length > 0,
-    stock: hasBalance,
-    hire: permitted > 0,
-  };
-  const showJourney = Boolean(config.factory) && !stepDone.hire;
+  // Pure on-chain journey state: highlights the next real step and collapses to a badge when complete.
+  const journey = deriveJourney({
+    deployed: Boolean(config.factory),
+    connected: Boolean(account),
+    vaults: list.map((entry) => entry.vault),
+    selectedVault: selected?.vault,
+    states: states.map((result) => result.data),
+  });
 
   const isScanning = Boolean(account && config.factory && list.length === 0 && (owned.isFetching || checkingRemembered) && !owned.error);
   const isEmptyState = !config.factory || !account || (list.length === 0 && !isScanning && !owned.error);
 
   return (
     <div className="farm-home">
-      {showJourney && <FarmJourney steps={stepDone} />}
+      {Boolean(config.factory) && (
+        <FarmJourney
+          journey={journey}
+          onConnect={() => setConnectOpen(true)}
+          onCreate={() => setPlantOpen(true)}
+        />
+      )}
 
       {owned.error && (
         <div className="farm-home-error">
@@ -274,34 +280,77 @@ export function FarmMapScreen() {
   );
 }
 
-function FarmJourney({ steps }: { steps: { connect: boolean; plant: boolean; stock: boolean; hire: boolean } }) {
-  const items = [
-    { key: "connect", num: 1, label: "Connect wallet", title: "Connect your browser wallet (your keys own the vault)", done: steps.connect },
-    { key: "plant", num: 2, label: "Create vault", title: "Plant your farm — deploys your personal smart-contract vault", done: steps.plant },
-    { key: "stock", num: 3, label: "Deposit funds", title: "Stock the barn — transfer tokens into your vault", done: steps.stock },
-    { key: "hire", num: 4, label: "Hire a Farmhand", title: "Set trading permissions with strict on-chain limits", done: steps.hire },
-  ];
-  const currentIndex = items.findIndex((i) => !i.done);
+function FarmJourney({
+  journey,
+  onConnect,
+  onCreate,
+}: {
+  journey: JourneySummary;
+  onConnect: () => void;
+  onCreate: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (journey.complete && !expanded) {
+    return (
+      <div className="quest-complete-bar">
+        <button
+          type="button"
+          className="quest-complete-badge"
+          onClick={() => setExpanded(true)}
+          title="All 4 setup steps are complete on-chain. Click to review."
+        >
+          <span className="quest-peg" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+          <strong>Your farm is set up</strong>
+          <small>Vault funded &amp; Farmhand permitted</small>
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <ol className="quest-trail" aria-label="Getting started steps">
-      {items.map((item, idx) => {
-        const isCurrent = idx === currentIndex;
-        return (
-          <li
-            key={item.key}
-            title={item.title}
-            className={`quest-step ${item.done ? "is-done" : ""} ${isCurrent ? "is-current" : ""}`}
-            aria-current={isCurrent ? "step" : undefined}
-          >
-            <span className="quest-peg" aria-hidden="true">
-              {item.done ? <Icon name="check" /> : item.num}
-            </span>
-            <span className="quest-label">{item.label}</span>
-          </li>
-        );
-      })}
-    </ol>
+    <div className="quest-trail-wrap">
+      <ol className="quest-trail" aria-label="Getting started steps">
+        {journey.steps.map((item) => {
+          const isDone = item.status === "done";
+          const isCurrent = item.status === "current";
+          const cls = `quest-step-btn ${isDone ? "is-done" : ""} ${isCurrent ? "is-current" : ""}`;
+          const content = (
+            <>
+              <span className="quest-peg" aria-hidden="true">
+                {isDone ? <Icon name="check" /> : item.number}
+              </span>
+              <span className="quest-label">{item.label}</span>
+            </>
+          );
+          return (
+            <li key={item.id} className="quest-step-item" aria-current={isCurrent ? "step" : undefined}>
+              {item.action.kind === "href" ? (
+                <Link href={item.action.href} className={cls} title={item.description}>
+                  {content}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className={cls}
+                  title={item.description}
+                  onClick={item.action.kind === "connect" ? onConnect : onCreate}
+                >
+                  {content}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {journey.complete && (
+        <button type="button" className="text-link small quest-collapse-btn" onClick={() => setExpanded(false)}>
+          Collapse
+        </button>
+      )}
+    </div>
   );
 }
 
