@@ -623,9 +623,13 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(html).toContain('aria-label="Signed limits per asset"');
     expect(html).toContain('value="60 days"');
     expect(text).toContain("tWBTC and tWETH");
+    expect(text).toContain(formatTokenAmount(btcBuy.params.maxAmountPerTrade, multiStable.decimals, multiStable.symbol));
     expect(text).toContain(formatTokenAmount(btcBuy.params.totalBudget, multiStable.decimals, multiStable.symbol));
+    expect(text).toContain(formatTokenAmount(btcSell.params.maxAmountPerTrade, tWbtc.decimals, tWbtc.symbol));
     expect(text).toContain(formatTokenAmount(btcSell.params.totalBudget, tWbtc.decimals, tWbtc.symbol));
+    expect(text).toContain(formatTokenAmount(ethBuy.params.maxAmountPerTrade, multiStable.decimals, multiStable.symbol));
     expect(text).toContain(formatTokenAmount(ethBuy.params.totalBudget, multiStable.decimals, multiStable.symbol));
+    expect(text).toContain(formatTokenAmount(ethSell.params.maxAmountPerTrade, tWeth.decimals, tWeth.symbol));
     expect(text).toContain(formatTokenAmount(ethSell.params.totalBudget, tWeth.decimals, tWeth.symbol));
     // Confirm the bogus raw cross-token sum (tWBTC 8-dec + tWETH 18-dec formatted as 8-dec tWBTC) never appears.
     const bogusCrossSum = formatTokenAmount(
@@ -665,7 +669,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(spreadText).not.toContain("within 0.50% spread.");
   });
 
-  it("renders multi-asset Weathervane plans across PlanPath, rule strip, How should it end cards, and exact agreement", () => {
+  it("restricts Weathervane to one market coin and matches real buildSignedHirePlan sell caps across 8-decimal and 18-decimal assets", () => {
     const tWethToken = {
       address: "0x2222222222222222222222222222222222222222" as Address,
       symbol: "tWETH",
@@ -688,29 +692,15 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const tWbtc = multiRegistry.assets.find((asset) => asset.symbol === "tWBTC")!;
     const tWeth = multiRegistry.assets.find((asset) => asset.symbol === "tWETH")!;
 
-    const baseWvDraft = createInitialHireDraft({
+    // createInitialHireDraft keeps Weathervane strictly to one coin even when multiple assets exist on the chain.
+    const seededWvDraft = createInitialHireDraft({
       farmhand: "weathervane",
       stable: multiStable,
-      initialAssets: [tWbtc],
+      initialAssets: [tWbtc, tWeth],
     });
-    const wvDraft: HireSettingsDraft = {
-      ...baseWvDraft,
-      onPark: "exit-to-cash",
-      basket: [
-        { ...baseWvDraft.basket[0], buyCap: "50", buyBudget: "250", sellCap: "50", sellBudget: "250" },
-        {
-          address: tWeth.address,
-          symbol: tWeth.symbol,
-          decimals: tWeth.decimals,
-          targetPct: 60,
-          trimAbovePct: 75,
-          buyCap: "50",
-          buyBudget: "250",
-          sellCap: "50",
-          sellBudget: "250",
-        },
-      ],
-    };
+    expect(seededWvDraft.basket).toHaveLength(1);
+    expect(seededWvDraft.basket[0].symbol).toBe("tWBTC");
+
     const baseSnapshot: HireSnapshot = {
       blockNumber: 43_922_302n,
       nowSeconds: NOW_SECONDS,
@@ -727,77 +717,90 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       operatorGasBalance: 10_000_000_000_000_000_000n,
       checks: [],
     };
-    const singleWvPlan = buildSignedHirePlan({
-      mode: "hire",
-      draft: { ...baseWvDraft, onPark: "exit-to-cash" },
-      registry: multiRegistry,
-      snapshot: baseSnapshot,
-      liveGrantIds: [],
-    });
-    const baseBuy = singleWvPlan.grants.find((g) => g.side === "buy")!;
-    const baseSell = singleWvPlan.grants.find((g) => g.side === "sell")!;
-    const multiWvPlan: SignedHirePlan = {
-      ...singleWvPlan,
-      grants: [
-        baseBuy,
-        baseSell,
+
+    // buildSignedHirePlan strictly rejects a 2-asset Weathervane draft (weathervane.v2 supports one asset).
+    const invalidTwoAssetDraft: HireSettingsDraft = {
+      ...seededWvDraft,
+      basket: [
+        seededWvDraft.basket[0],
         {
-          ...baseBuy,
-          params: {
-            ...baseBuy.params,
-            tokenOut: tWeth.address,
-            maxAmountPerTrade: 50_000_000n,
-            totalBudget: 250_000_000n,
-          },
-        },
-        {
-          ...baseSell,
-          params: {
-            ...baseSell.params,
-            tokenIn: tWeth.address,
-            maxAmountPerTrade: 20_000_000_000_000_000n,
-            totalBudget: 100_000_000_000_000_000n,
-          },
+          address: tWeth.address,
+          symbol: tWeth.symbol,
+          decimals: tWeth.decimals,
+          targetPct: 60,
+          trimAbovePct: 75,
+          buyCap: "100",
+          buyBudget: "500",
+          sellCap: "100",
+          sellBudget: "500",
         },
       ],
     };
+    expect(() =>
+      buildSignedHirePlan({
+        mode: "hire",
+        draft: invalidTwoAssetDraft,
+        registry: multiRegistry,
+        snapshot: baseSnapshot,
+        liveGrantIds: [],
+      }),
+    ).toThrow(/Choose exactly one asset for Weathervane/);
 
-    const view = extractSignedPlanView(multiWvPlan, multiRegistry);
-    expect(view).not.toBeNull();
-    expect(view!.assets).toHaveLength(2);
-    expect(view!.assetListLabel).toBe("tWBTC and tWETH");
-    // Multi-asset Weathervane preserves park outcome for EVERY asset and never collapses to endDateLine.
-    expect(view!.howItEndsLine).not.toBe(view!.endDateLine);
-    expect(view!.howItEndsLine).toContain("tWBTC");
-    expect(view!.howItEndsLine).toContain("tWETH");
-    expect(view!.onParkOutcomeLine).toContain("tWBTC");
-    expect(view!.onParkOutcomeLine).toContain("tWETH");
-
-    const html = renderToStaticMarkup(
-      createElement(
-        HireWorkspace,
-        makeProps(wvDraft, {
-          config: multiConfig,
-          signedPlan: multiWvPlan,
+    // Real single-asset Weathervane plans built through buildSignedHirePlan for both 8-decimal tWBTC and 18-decimal tWETH.
+    for (const coin of [tWbtc, tWeth]) {
+      const draft: HireSettingsDraft = {
+        ...createInitialHireDraft({
+          farmhand: "weathervane",
+          stable: multiStable,
+          initialAssets: [coin],
         }),
-      ),
-    );
-    const text = stripTags(html);
+        onPark: "exit-to-cash",
+      };
+      const plan = buildSignedHirePlan({
+        mode: "hire",
+        draft,
+        registry: multiRegistry,
+        snapshot: baseSnapshot,
+        liveGrantIds: [],
+      });
+      expect(plan.grants).toHaveLength(2);
+      const buyGrant = plan.grants.find((g) => g.side === "buy")!;
+      const sellGrant = plan.grants.find((g) => g.side === "sell")!;
+      const expectedBuyCap = formatTokenAmount(buyGrant.params.maxAmountPerTrade, multiStable.decimals, multiStable.symbol);
+      const expectedBuyBudget = formatTokenAmount(buyGrant.params.totalBudget, multiStable.decimals, multiStable.symbol);
+      const expectedSellCap = formatTokenAmount(sellGrant.params.maxAmountPerTrade, coin.decimals, coin.symbol);
+      const expectedSellBudget = formatTokenAmount(sellGrant.params.totalBudget, coin.decimals, coin.symbol);
 
-    // Desk title, PlanPath, Weathervane rule strip, How should it end cards, and EXACT AGREEMENT all cover both coins.
-    expect(text).toContain("Stay in tWBTC and tWETH during uptrends");
-    expect(text).toContain("Holds up to 60% across tWBTC and tWETH when trend is up");
-    expect(text).toContain("Holds 60% tWBTC and tWETH");
-    expect(html).toContain('aria-label="Signed limits per asset"');
-    const endingGroup = stripTags(
-      html.match(/aria-label="Weathervane loss-stop outcome"[\s\S]*?<\/fieldset>/)![0],
-    );
-    expect(endingGroup).toContain("tWBTC");
-    expect(endingGroup).toContain("tWETH");
-    const agreement = stripTags(html.match(/aria-label="Exact agreement"[\s\S]*?<\/div>\s*<div class="permit-simple-controls"/)![0]);
-    expect(agreement).toContain("tWBTC");
-    expect(agreement).toContain("tWETH");
-    expect(agreement).toContain("0.1 tWETH");
+      const view = extractSignedPlanView(plan, multiRegistry);
+      expect(view).not.toBeNull();
+      expect(view!.assets).toHaveLength(1);
+      expect(view!.sellCapFormatted).toBe(expectedSellCap);
+      expect(view!.sellBudgetFormatted).toBe(expectedSellBudget);
+      expect(view!.howItEndsLine).toContain(coin.symbol);
+
+      const html = renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps(draft, {
+            config: multiConfig,
+            signedPlan: plan,
+          }),
+        ),
+      );
+      const text = stripTags(html);
+      expect(text).toContain(`Stay in ${coin.symbol} during uptrends`);
+      expect(text).toContain(`Holds 60% ${coin.symbol} when trend is up`);
+      const endingGroup = stripTags(
+        html.match(/aria-label="Weathervane loss-stop outcome"[\s\S]*?<\/fieldset>/)![0],
+      );
+      expect(endingGroup).toContain(coin.symbol);
+      const agreement = stripTags(
+        html.match(/aria-label="Exact agreement"[\s\S]*?<\/div>\s*<div class="permit-simple-controls"/)![0],
+      );
+      expect(agreement).toContain(`Up to ${expectedBuyCap} per buy`);
+      expect(agreement).toContain(`${expectedBuyBudget} total buy budget`);
+      expect(agreement).toContain(`Sell up to ${expectedSellCap} per trade, ${expectedSellBudget} total`);
+    }
   });
 
   it("keeps the selected How careful? card aligned with signed settings and clears selection after manual edits", () => {
