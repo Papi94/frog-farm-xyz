@@ -148,8 +148,10 @@ export type DepositFormProps = {
   onConfirmed?: () => void;
   onRefresh?: () => void;
   onSwitchChain?: () => void;
-  /** Optional testnet faucet card rendered inline when the connected wallet has no deposit tokens. */
+  /** Optional testnet faucet card rendered inline when the connected wallet needs deposit tokens or gas. */
   faucetSlot?: ReactNode;
+  /** Force-show `faucetSlot` inline (for example when a Hedera testnet wallet has low HBAR for gas). */
+  forceFaucetSlot?: boolean;
   sectionRef?: RefObject<HTMLElement | null>;
   initialSelection?: string;
   initialAmount?: string;
@@ -186,6 +188,7 @@ export function DepositForm({
   onRefresh,
   onSwitchChain,
   faucetSlot,
+  forceFaucetSlot = false,
   sectionRef,
   initialSelection,
   initialAmount = "",
@@ -449,7 +452,7 @@ export function DepositForm({
           )}
         </div>
 
-        {walletNeedsTokens && faucetSlot}
+        {(walletNeedsTokens || forceFaucetSlot) && faucetSlot}
 
         {selectedToken && !selectedToken.allowed && (
           allowPlan ? (

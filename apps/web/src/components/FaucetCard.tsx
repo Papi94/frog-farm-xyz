@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { zeroAddress, type Address, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
@@ -10,23 +10,31 @@ import { art } from "@/art/manifest";
 import { useFarm } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { TurnstileWidget } from "@/components/TurnstileWidget";
+import { TURNSTILE_DRIP_ACTION, TurnstileWidget } from "@/components/TurnstileWidget";
 import { explorerUrl, FieldError, fieldErrorProps, Notice, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import {
   BASE_SEPOLIA_GAS_FAUCET_URL,
   dripConfig,
+  dripErrorMessage,
   fetchDripStatus,
   formatDripAmountLabel,
   formatDripOffer,
+  formatDripTime,
   formatNativeBalance,
+  generateIdempotencyKey,
+  isCooldownReason,
+  isDripServiceOff,
+  isRetryableDripError,
   needsVaultCreationFunds,
   parseRecipientAddress,
   requestDrip,
   type DripConfig,
-  type DripResult,
+  type DripPostResult,
+  type DripRecord,
   type DripStatus,
+  type DripTransfer,
 } from "@/lib/drip";
 import { errorMessage } from "@/lib/errors";
 import {
@@ -42,8 +50,8 @@ import { formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
 import { useTx, useWalletTokenBalances } from "@/lib/hooks";
 import type { TxState } from "@/lib/tx";
 
-const UTC_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const BASE_SEPOLIA_CHAIN_ID = 84532;
+const PENDING_POLL_INTERVAL_MS = 5_000;
 
 function isWalletRejection(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
@@ -99,16 +107,7 @@ export function formatFaucetOffer(payouts: readonly FaucetPayout[], cooldownSeco
 
 /** Formats unix seconds into a plain UTC time string without parentheses or dashes. */
 export function formatCooldownTime(unixSeconds: bigint): string {
-  const ms = Number(unixSeconds) * 1000;
-  if (!Number.isFinite(ms)) return "later";
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return "later";
-  const month = UTC_MONTHS[d.getUTCMonth()];
-  const day = d.getUTCDate();
-  const year = d.getUTCFullYear();
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${month} ${day}, ${year} · ${hh}:${mm} UTC`;
+  return formatDripTime(unixSeconds);
 }
 
 /**
@@ -175,6 +174,27 @@ function formatWalletSummary(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
+function transferStatusText(transfer: DripTransfer): string {
+  switch (transfer.status) {
+    case "confirmed":
+      return "arrived";
+    case "sent":
+      return "sent, confirming";
+    case "planned":
+      return "queued";
+    case "reverted":
+      return "reverted";
+    case "failed":
+      return "did not arrive";
+  }
+}
+
+function transferLinkUrl(config: ChainConfig, transfer: DripTransfer): string | undefined {
+  if (transfer.hashscanUrl) return transfer.hashscanUrl;
+  if (transfer.txHash) return explorerUrl(config, "tx", transfer.txHash);
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Primary Drip API mode (address input, no wallet connection or signature required, Cloudflare Turnstile)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -191,7 +211,11 @@ export interface DripCardViewProps {
   loading?: boolean;
   readError?: string;
   submitting?: boolean;
-  result?: DripResult;
+  /** Latest POST /v1/drip outcome for the current recipient address, if submitted in this session. */
+  postResult?: DripPostResult;
+  /** Active drip record (from POST 200/202 or polled status.lastDrip when pending/settled). */
+  activeDrip?: DripRecord;
+  /** Network-level submit error when POST could not reach the drip service. */
   submitError?: string;
   /** True when Turnstile is active and the user must complete the widget before submitting. */
   requiresTurnstile?: boolean;
@@ -199,7 +223,7 @@ export interface DripCardViewProps {
   turnstileSlot?: ReactNode;
   /** Live recipient wallet balances summary shown after funds arrive. */
   walletBalanceSummary?: string;
-  /** Optional contextual lead, e.g. low HBAR notice in the create-vault flow. */
+  /** Optional contextual lead, e.g. low HBAR notice in the create-vault or deposit flow. */
   contextNote?: string;
   onRequestDrip: () => void;
   onRetry?: () => void;
@@ -207,7 +231,7 @@ export interface DripCardViewProps {
 }
 
 /**
- * Primary testnet funding card for chains with a configured drip API.
+ * Primary testnet funding card for chains with a configured drip API (`backend/cmd/drip`, PR #70).
  * Type or paste any 0x wallet address (no wallet connection or signature needed) and press "Send test funds".
  * Client-side validation is checksum-tolerant; the drip server is the authority.
  * Renders nothing unless `dripConfig(config)` is active (never on mainnets).
@@ -222,7 +246,8 @@ export function DripCardView({
   loading = false,
   readError,
   submitting = false,
-  result,
+  postResult,
+  activeDrip,
   submitError,
   requiresTurnstile = false,
   turnstileReady = false,
@@ -239,87 +264,129 @@ export function DripCardView({
   if (!dripConfig(config)) return null;
 
   const parsed = parseRecipientAddress(addressInput);
-  const effectiveStatus =
-    result?.status === "paused"
-      ? "paused"
-      : result?.status === "cooldown"
-        ? "cooldown"
-        : status?.status;
-  const nextEligibleAt = result?.nextEligibleAt ?? status?.nextEligibleAt;
-  const dailyCooldown = (status?.cooldownSeconds ?? 86_400n) === 86_400n;
-  const cooldownLabel = dailyCooldown ? "Claimed today" : "Limit reached";
   const explorerName = explorerLabel(config);
-  const receivedFunds = result?.status === "sent" || result?.status === "partial";
-  const onCooldown = parsed.valid && effectiveStatus === "cooldown";
+
+  const postError = postResult && !postResult.ok ? postResult : undefined;
+  const dripRecord = activeDrip ?? (postResult?.ok ? postResult.drip : undefined);
+
+  const serviceOffCode =
+    status && !status.enabled
+      ? status.reason ?? "disabled"
+      : postError && isDripServiceOff(postError.error)
+        ? postError.error
+        : undefined;
+
+  const ineligibilityCode =
+    parsed.valid && status?.eligible === false
+      ? status.eligibleReason
+      : postError &&
+          (isCooldownReason(postError.error) ||
+            postError.error === "refused-address" ||
+            postError.error === "contract-address")
+        ? postError.error
+        : undefined;
+
+  const isPendingDrip = dripRecord?.status === "pending";
+  const isConfirmedDrip = dripRecord?.status === "confirmed";
+  const isPartialDrip = dripRecord?.status === "partial";
+  const isSettledDrip = isConfirmedDrip || isPartialDrip;
+  const isOnCooldown = Boolean(!serviceOffCode && !isPendingDrip && !isSettledDrip && isCooldownReason(ineligibilityCode));
+  const isAddressRefused = Boolean(
+    !serviceOffCode &&
+      !isPendingDrip &&
+      !isSettledDrip &&
+      (ineligibilityCode === "refused-address" || ineligibilityCode === "contract-address"),
+  );
+
+  const nextEligibleAt = postError?.nextEligibleAt ?? status?.nextEligibleAt ?? dripRecord?.nextEligibleAt;
+  const dailyCooldown = (status?.cooldownSeconds ?? 86_400n) === 86_400n;
+  const cooldownLabel =
+    ineligibilityCode === "cap-reached"
+      ? "Limit reached"
+      : dailyCooldown
+        ? "Claimed today"
+        : "Limit reached";
 
   const badge: { label: string; kind: "success" | "info" | "warning" | "neutral" } = submitting
     ? { label: "Sending", kind: "info" }
-    : result?.status === "sent"
-      ? { label: "Sent", kind: "success" }
-      : result?.status === "partial"
-        ? { label: "Partially sent", kind: "warning" }
-        : effectiveStatus === "paused"
-          ? { label: "Paused", kind: "neutral" }
-          : onCooldown
-            ? { label: cooldownLabel, kind: "info" }
-            : loading && !status
-              ? { label: "Checking…", kind: "neutral" }
-              : effectiveStatus === "eligible" || !status
-                ? { label: "Ready", kind: "success" }
-                : { label: "Testnet", kind: "info" };
+    : isPendingDrip
+      ? { label: "Pending", kind: "info" }
+      : isConfirmedDrip
+        ? { label: "Sent", kind: "success" }
+        : isPartialDrip
+          ? { label: "Partially sent", kind: "warning" }
+          : serviceOffCode
+            ? serviceOffCode === "paused" || serviceOffCode === "disabled"
+              ? { label: "Paused", kind: "neutral" }
+              : { label: "Unavailable", kind: "warning" }
+            : isOnCooldown
+              ? { label: cooldownLabel, kind: "info" }
+              : isAddressRefused
+                ? { label: "Not eligible", kind: "warning" }
+                : loading && !status
+                  ? { label: "Checking…", kind: "neutral" }
+                  : { label: "Ready", kind: "success" };
 
   const offerLine =
     status && status.amounts.length > 0
       ? formatDripOffer(status.amounts, status.cooldownSeconds)
       : `Send test funds to any ${config.name} wallet address. No wallet connection or signature needed.`;
 
-  const cooldownLine = nextEligibleAt
-    ? `Come back after ${formatCooldownTime(nextEligibleAt)}.`
-    : "This address already received test funds recently.";
-
-  const pausedLine =
-    result?.status === "paused" && result.message
-      ? result.message
-      : status?.status === "paused" && status.message
-        ? status.message
-        : "The test funds drip is paused right now. Try again later.";
+  const statusReasonLine = serviceOffCode
+    ? dripErrorMessage(serviceOffCode)
+    : isOnCooldown
+      ? dripErrorMessage(ineligibilityCode, {
+          nextEligibleAt,
+          retryAfterSeconds: postError?.retryAfterSeconds,
+        })
+      : isAddressRefused
+        ? dripErrorMessage(ineligibilityCode)
+        : undefined;
 
   const canSubmit = Boolean(
     parsed.valid &&
       !loading &&
-      effectiveStatus !== "paused" &&
-      !onCooldown &&
+      !serviceOffCode &&
+      !isOnCooldown &&
+      !isAddressRefused &&
       !submitting &&
-      !receivedFunds &&
+      !isPendingDrip &&
+      !isSettledDrip &&
       (!requiresTurnstile || turnstileReady),
   );
 
   const buttonLabel = submitting
     ? "Sending test funds…"
-    : result?.status === "sent"
-      ? "Test funds sent"
-      : result?.status === "partial"
-        ? "Partially sent"
-        : effectiveStatus === "paused"
-          ? "Drip paused"
-          : onCooldown
-            ? cooldownLabel
-            : "Send test funds";
+    : isPendingDrip
+      ? "Checking transfers…"
+      : isConfirmedDrip
+        ? "Test funds sent"
+        : isPartialDrip
+          ? "Partially sent"
+          : serviceOffCode
+            ? serviceOffCode === "paused" || serviceOffCode === "disabled"
+              ? "Drip paused"
+              : "Unavailable"
+            : isOnCooldown
+              ? cooldownLabel
+              : "Send test funds";
 
   const addressError = !parsed.valid && !parsed.empty ? parsed.error : undefined;
 
   const disabledReason =
-    effectiveStatus === "paused" || onCooldown || receivedFunds
+    serviceOffCode || isOnCooldown || isPendingDrip || isSettledDrip
       ? undefined
-      : !parsed.valid
-        ? parsed.empty
-          ? "Enter a 0x wallet address to receive test funds."
-          : undefined
-        : loading && !status
-          ? "Checking eligibility for this address…"
-          : requiresTurnstile && !turnstileReady
-            ? "Complete the quick check below to send test funds."
-            : undefined;
+      : isAddressRefused
+        ? "Enter a different personal wallet address."
+        : !parsed.valid
+          ? parsed.empty
+            ? "Enter a 0x wallet address to receive test funds."
+            : undefined
+          : loading && !status
+            ? "Checking eligibility for this address…"
+            : requiresTurnstile && !turnstileReady
+              ? "Complete the quick check below to send test funds."
+              : undefined;
 
   const showPrefillButton = Boolean(
     connectedAccount &&
@@ -329,23 +396,38 @@ export function DripCardView({
 
   const dataState = submitting
     ? "submitting"
-    : result?.status === "sent"
-      ? "sent"
-      : result?.status === "partial"
-        ? "partial"
-        : effectiveStatus === "paused"
-          ? "paused"
-          : onCooldown
-            ? "cooldown"
-            : !parsed.valid
-              ? parsed.empty
-                ? "needs-address"
-                : "invalid-address"
-              : effectiveStatus ?? (loading ? "loading" : readError ? "error" : "idle");
+    : isPendingDrip
+      ? "pending"
+      : isConfirmedDrip
+        ? "confirmed"
+        : isPartialDrip
+          ? "partial"
+          : serviceOffCode
+            ? "paused"
+            : isOnCooldown
+              ? "cooldown"
+              : isAddressRefused
+                ? "refused"
+                : !parsed.valid
+                  ? parsed.empty
+                    ? "needs-address"
+                    : "invalid-address"
+                  : loading && !status
+                    ? "loading"
+                    : readError && !status
+                      ? "error"
+                      : "eligible";
 
   const rootClass = variant === "inline" ? "barn-allow-step faucet-card faucet-card--inline" : "barn-hero-card faucet-card";
+
+  // Show error notice for failures not already displayed as the primary status card state
   const failureMessage =
-    submitError ?? (result?.status === "failed" ? result.message ?? "Could not send test funds right now." : undefined);
+    submitError ??
+    (postError && !serviceOffCode && !isOnCooldown && !isAddressRefused
+      ? postError.message
+      : dripRecord?.status === "failed"
+        ? dripErrorMessage("drip-failed")
+        : undefined);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -372,12 +454,12 @@ export function DripCardView({
             <p className="small muted">Checking test funds drip on {config.name}…</p>
           ) : readError && !status ? (
             <p className="small muted">Could not reach the test funds drip right now.</p>
-          ) : effectiveStatus === "paused" ? (
-            <p className="small">{pausedLine}</p>
-          ) : onCooldown ? (
+          ) : serviceOffCode ? (
+            <p className="small">{statusReasonLine}</p>
+          ) : isOnCooldown || isAddressRefused ? (
             <>
               <p className="small">
-                <strong>{cooldownLine}</strong>
+                <strong>{statusReasonLine}</strong>
               </p>
               <p className="small muted">{offerLine}</p>
             </>
@@ -437,28 +519,27 @@ export function DripCardView({
 
       {turnstileSlot}
 
-      {(result?.status === "sent" || result?.status === "partial") && (
-        <Notice kind={result.status === "sent" ? "success" : "warning"}>
+      {dripRecord && (isPendingDrip || isConfirmedDrip || isPartialDrip) && (
+        <Notice kind={isConfirmedDrip ? "success" : isPartialDrip ? "warning" : "info"}>
           <div className="faucet-result-body">
             <strong>
-              {result.status === "sent"
+              {isConfirmedDrip
                 ? "Test funds sent."
-                : "Some test funds arrived, and one or more transfers did not finish."}
+                : isPartialDrip
+                  ? "Some test funds arrived, and one or more transfers did not finish."
+                  : `Transfers are settling on ${config.name}. Checking status…`}
             </strong>
-            {result.transfers.length > 0 && (
+            {dripRecord.transfers.length > 0 && (
               <ul className="faucet-transfer-list">
-                {result.transfers.map((transfer, index) => {
-                  const txUrl = transfer.txHash ? explorerUrl(config, "tx", transfer.txHash) : undefined;
+                {dripRecord.transfers.map((transfer, index) => {
+                  const txUrl = transferLinkUrl(config, transfer);
                   return (
-                    <li key={`${transfer.symbol}-${index}`} className="faucet-transfer-item">
+                    <li key={`${transfer.asset}-${index}`} className="faucet-transfer-item">
                       <span>
-                        <strong>{formatDripAmountLabel(transfer)}</strong>{" "}
-                        {transfer.status === "sent"
-                          ? "arrived"
-                          : transfer.status === "skipped"
-                            ? "skipped"
-                            : "did not arrive"}
-                        {transfer.status === "failed" && transfer.error ? ` · ${transfer.error}` : ""}
+                        <strong>{formatDripAmountLabel(transfer)}</strong> {transferStatusText(transfer)}
+                        {(transfer.status === "failed" || transfer.status === "reverted") && transfer.error
+                          ? ` · ${transfer.error}`
+                          : ""}
                       </span>
                       {txUrl ? (
                         <a className="text-link" href={txUrl} target="_blank" rel="noopener noreferrer">
@@ -472,7 +553,7 @@ export function DripCardView({
                 })}
               </ul>
             )}
-            {walletBalanceSummary && (
+            {walletBalanceSummary && !isPendingDrip && (
               <p className="small muted faucet-balance-line">Wallet balance now: {walletBalanceSummary}</p>
             )}
           </div>
@@ -503,52 +584,124 @@ function DripCardSession({
   const queryClient = useQueryClient();
   const [customAddress, setCustomAddress] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<{ recipient: Address; outcome: DripResult }>();
+  const [postState, setPostState] = useState<{ recipient: Address; result: DripPostResult }>();
   const [submitError, setSubmitError] = useState<string>();
   const [turnstileToken, setTurnstileToken] = useState<string>();
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+  const retryKeyRef = useRef<{ address: Address; key: string } | null>(null);
+  const notifiedSettleRef = useRef<string | undefined>(undefined);
 
   const addressInput = customAddress ?? account ?? "";
   const parsed = parseRecipientAddress(addressInput);
   const recipientAddress = parsed.valid ? parsed.address : undefined;
 
-  const activeResult =
-    result && recipientAddress && result.recipient.toLowerCase() === recipientAddress.toLowerCase()
-      ? result.outcome
+  const sessionPost =
+    postState && recipientAddress && postState.recipient.toLowerCase() === recipientAddress.toLowerCase()
+      ? postState.result
       : undefined;
+
+  const sessionPendingId =
+    sessionPost?.ok && sessionPost.drip.status === "pending" ? sessionPost.drip.id : undefined;
+  const sessionHasPending = Boolean(sessionPost?.ok && sessionPost.drip.status === "pending");
 
   const statusQuery = useQuery<DripStatus>({
     queryKey: ["dripStatus", config.id, drip.url, recipientAddress?.toLowerCase() ?? "anonymous"],
     queryFn: ({ signal }) => fetchDripStatus(config, recipientAddress, { signal }),
+    refetchInterval: (query) => {
+      if (!recipientAddress) return false;
+      const last = query.state.data?.lastDrip;
+      if (last?.status === "pending") return PENDING_POLL_INTERVAL_MS;
+      if (sessionHasPending) {
+        // Keep polling after HTTP 202 until status.lastDrip reflects the settled drip.
+        if (!last) return PENDING_POLL_INTERVAL_MS;
+        if (sessionPendingId && last.id && last.id !== sessionPendingId) return PENDING_POLL_INTERVAL_MS;
+      }
+      return false;
+    },
   });
 
-  const tokenAddresses = useMemo(() => config.tokens.map((t) => t.address), [config.tokens]);
-  const receivedFunds = activeResult?.status === "sent" || activeResult?.status === "partial";
-  const walletBalances = useWalletTokenBalances(config, receivedFunds ? recipientAddress : undefined, tokenAddresses);
+  // Resolve the active drip record: prefer polled status.lastDrip once it catches up to a 202 pending drip.
+  const activeDrip: DripRecord | undefined = useMemo(() => {
+    const polledLast = statusQuery.data?.lastDrip;
+    if (sessionPost?.ok) {
+      if (sessionPost.drip.status !== "pending") return sessionPost.drip;
+      if (polledLast && (!sessionPost.drip.id || !polledLast.id || polledLast.id === sessionPost.drip.id)) {
+        return polledLast;
+      }
+      return sessionPost.drip;
+    }
+    if (recipientAddress && polledLast?.status === "pending") {
+      return polledLast;
+    }
+    return undefined;
+  }, [sessionPost, statusQuery.data?.lastDrip, recipientAddress]);
+
+  const settledDrip = activeDrip && (activeDrip.status === "confirmed" || activeDrip.status === "partial") ? activeDrip : undefined;
+
+  const tokenAddresses = useMemo(() => {
+    const seen = new Set<string>();
+    const addrs: Address[] = [];
+    for (const t of config.tokens) {
+      const k = t.address.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    for (const a of statusQuery.data?.amounts ?? []) {
+      if (a.contract) {
+        const k = a.contract.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          addrs.push(a.contract);
+        }
+      }
+    }
+    return addrs;
+  }, [config.tokens, statusQuery.data?.amounts]);
+
+  const walletBalances = useWalletTokenBalances(config, settledDrip ? recipientAddress : undefined, tokenAddresses);
   const nativeBalanceQuery = useQuery<bigint>({
     queryKey: ["dripNativeBalance", config.id, recipientAddress?.toLowerCase()],
-    enabled: Boolean(client && recipientAddress && receivedFunds),
+    enabled: Boolean(client && recipientAddress && settledDrip),
     queryFn: () => client!.getBalance({ address: recipientAddress! }),
   });
 
-  const effectiveSiteKey = drip.turnstileSiteKey ?? statusQuery.data?.turnstileSiteKey;
-  const effectiveStatus =
-    activeResult?.status === "paused"
-      ? "paused"
-      : activeResult?.status === "cooldown"
-        ? "cooldown"
-        : statusQuery.data?.status;
-  const onCooldown = Boolean(recipientAddress && effectiveStatus === "cooldown");
-  const showTurnstile = Boolean(effectiveSiteKey && effectiveStatus !== "paused" && !onCooldown && !receivedFunds);
+  // Refresh balances and notify parent once when a 202 pending drip finishes settling via polling.
+  const settledKey = settledDrip ? `${recipientAddress?.toLowerCase()}:${settledDrip.id ?? settledDrip.status}` : undefined;
+  useEffect(() => {
+    if (!settledKey || notifiedSettleRef.current === settledKey) return;
+    notifiedSettleRef.current = settledKey;
+    void queryClient.invalidateQueries();
+    onClaimed?.();
+  }, [settledKey, queryClient, onClaimed]);
+
+  const effectiveSiteKey = statusQuery.data?.turnstileSiteKey ?? drip.turnstileSiteKey;
+  const serviceOff = Boolean(
+    (statusQuery.data && !statusQuery.data.enabled) ||
+      (sessionPost && !sessionPost.ok && isDripServiceOff(sessionPost.error)),
+  );
+  const ineligible = Boolean(
+    recipientAddress && statusQuery.data?.eligible === false,
+  );
+  const showTurnstile = Boolean(
+    effectiveSiteKey &&
+      !serviceOff &&
+      !ineligible &&
+      activeDrip?.status !== "pending" &&
+      !settledDrip,
+  );
 
   const handleAddressChange = useCallback((next: string) => {
     setCustomAddress(next);
     setSubmitError(undefined);
+    retryKeyRef.current = null;
   }, []);
 
   const handleUseConnectedWallet = useCallback(() => {
     setCustomAddress(null);
     setSubmitError(undefined);
+    retryKeyRef.current = null;
   }, []);
 
   const handleRequestDrip = useCallback(async () => {
@@ -556,25 +709,45 @@ function DripCardSession({
     if (effectiveSiteKey && !turnstileToken) return;
     setSubmitting(true);
     setSubmitError(undefined);
-    setResult(undefined);
+    setPostState(undefined);
+
+    const idempotencyKey =
+      retryKeyRef.current && retryKeyRef.current.address.toLowerCase() === recipientAddress.toLowerCase()
+        ? retryKeyRef.current.key
+        : generateIdempotencyKey();
+    retryKeyRef.current = { address: recipientAddress, key: idempotencyKey };
+
     try {
       const outcome = await requestDrip(config, {
         address: recipientAddress,
         turnstileToken: turnstileToken ?? "",
+        idempotencyKey,
       });
-      setResult({ recipient: recipientAddress, outcome });
-      if (outcome.status === "sent" || outcome.status === "partial") {
-        void queryClient.invalidateQueries();
-        await Promise.all([
-          statusQuery.refetch(),
-          nativeBalanceQuery.refetch(),
-          walletBalances.refetch(),
-        ]);
-        onClaimed?.();
-      } else if (outcome.status === "cooldown" || outcome.status === "paused") {
-        await statusQuery.refetch();
+      setPostState({ recipient: recipientAddress, result: outcome });
+
+      if (outcome.ok) {
+        retryKeyRef.current = null;
+        if (outcome.drip.status === "confirmed" || outcome.drip.status === "partial") {
+          void queryClient.invalidateQueries();
+          await Promise.all([
+            statusQuery.refetch(),
+            nativeBalanceQuery.refetch(),
+            walletBalances.refetch(),
+          ]);
+        } else {
+          // HTTP 202 pending: refetch status immediately and let refetchInterval poll until settled.
+          await statusQuery.refetch();
+        }
+      } else {
+        if (!isRetryableDripError(outcome.error)) {
+          retryKeyRef.current = null;
+        }
+        if (isCooldownReason(outcome.error) || isDripServiceOff(outcome.error)) {
+          await statusQuery.refetch();
+        }
       }
     } catch (err) {
+      // Preserve retryKeyRef on network failures so retrying reuses the exact idempotencyKey.
       setSubmitError(errorMessage(err));
     } finally {
       setSubmitting(false);
@@ -591,10 +764,9 @@ function DripCardSession({
     statusQuery,
     nativeBalanceQuery,
     walletBalances,
-    onClaimed,
   ]);
 
-  const walletBalanceSummary = receivedFunds
+  const walletBalanceSummary = settledDrip
     ? formatWalletSummary(config, nativeBalanceQuery.data, walletBalances.data)
     : undefined;
 
@@ -609,7 +781,8 @@ function DripCardSession({
       loading={statusQuery.isLoading}
       readError={statusQuery.error ? errorMessage(statusQuery.error) : undefined}
       submitting={submitting}
-      result={activeResult}
+      postResult={sessionPost}
+      activeDrip={activeDrip}
       submitError={submitError}
       requiresTurnstile={Boolean(effectiveSiteKey)}
       turnstileReady={Boolean(turnstileToken)}
@@ -617,6 +790,7 @@ function DripCardSession({
         showTurnstile && effectiveSiteKey ? (
           <TurnstileWidget
             siteKey={effectiveSiteKey}
+            action={TURNSTILE_DRIP_ACTION}
             resetNonce={turnstileResetNonce}
             onToken={setTurnstileToken}
           />
@@ -632,7 +806,7 @@ function DripCardSession({
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Secondary on-chain TestnetFaucet fallback (only on chains where no drip exists)
+// Secondary on-chain TestnetFaucet fallback (only on chains where no drip exists, e.g. Base Sepolia)
 // ---------------------------------------------------------------------------------------------------------------------
 
 export interface FaucetCardViewProps {
@@ -1027,7 +1201,7 @@ function FaucetCardSession({
 /**
  * Connected or pre-connect testnet funding card.
  * Uses the address-input drip API ("Send test funds", no wallet connection or signature required) when
- * `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured, and falls back to the secondary on-chain `TestnetFaucet.claim()`
+ * a drip API is configured for the chain, and falls back to the secondary on-chain `TestnetFaucet.claim()`
  * path only on chains where no drip exists. Renders nothing on mainnets.
  */
 export function FaucetCard({
@@ -1075,36 +1249,41 @@ export function FaucetCard({
 }
 
 /**
+ * Shared low-HBAR check hook for create-vault and deposit flows on Hedera testnet.
+ * Returns undefined unless the drip API is active, the chain uses HBAR, and the wallet holds under 6 HBAR.
+ */
+export function useLowGasContext(config: ChainConfig, account?: Address): {
+  lowGas: boolean;
+  balanceLabel?: string;
+  refetch: () => void;
+} {
+  const drip = dripConfig(config);
+  const enabled = Boolean(drip && account && config.nativeSymbol === "HBAR");
+  const client = usePublicClient({ chainId: config.id });
+  const balanceQuery = useQuery<bigint>({
+    queryKey: ["walletNativeBalance", config.id, account?.toLowerCase() ?? "none"],
+    enabled: Boolean(enabled && client && account),
+    queryFn: () => client!.getBalance({ address: account! }),
+  });
+
+  const lowGas = enabled && needsVaultCreationFunds(config, balanceQuery.data);
+  const balanceLabel = lowGas && balanceQuery.data !== undefined ? formatNativeBalance(balanceQuery.data, config) : undefined;
+  const refetch = useCallback(() => {
+    void balanceQuery.refetch();
+  }, [balanceQuery]);
+
+  return { lowGas, balanceLabel, refetch };
+}
+
+/**
  * Create-vault helper: when Hedera testnet's drip API is enabled and the connected wallet holds
  * under 6 HBAR (vault creation costs about 5 HBAR), shows the inline "Send test funds" drip card.
  */
 export function VaultCreationDripCard({ onFunded }: { onFunded?: () => void }) {
   const { config, account } = useFarm();
-  const drip = dripConfig(config);
-  if (!drip || !account || config.nativeSymbol !== "HBAR") return null;
+  const { lowGas, balanceLabel, refetch } = useLowGasContext(config, account);
+  if (!lowGas || !balanceLabel) return null;
 
-  return <VaultCreationDripBalanceCheck config={config} account={account} onFunded={onFunded} />;
-}
-
-function VaultCreationDripBalanceCheck({
-  config,
-  account,
-  onFunded,
-}: {
-  config: ChainConfig;
-  account: Address;
-  onFunded?: () => void;
-}) {
-  const client = usePublicClient({ chainId: config.id });
-  const balanceQuery = useQuery<bigint>({
-    queryKey: ["walletNativeBalance", config.id, account.toLowerCase()],
-    enabled: Boolean(client),
-    queryFn: () => client!.getBalance({ address: account }),
-  });
-
-  if (!needsVaultCreationFunds(config, balanceQuery.data)) return null;
-
-  const balanceLabel = formatNativeBalance(balanceQuery.data!, config);
   const contextNote = `Creating a vault uses about 5 HBAR. Your wallet has ${balanceLabel}.`;
 
   return (
@@ -1112,7 +1291,7 @@ function VaultCreationDripBalanceCheck({
       variant="inline"
       contextNote={contextNote}
       onClaimed={() => {
-        void balanceQuery.refetch();
+        refetch();
         onFunded?.();
       }}
     />

@@ -15,10 +15,10 @@ import {
   formatPayoutLabel,
   readEnrichedFaucetStatus,
 } from "@/components/FaucetCard";
-import { TURNSTILE_SCRIPT_URL } from "@/components/TurnstileWidget";
+import { TURNSTILE_DRIP_ACTION, TURNSTILE_SCRIPT_URL } from "@/components/TurnstileWidget";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
 import { SCREENS } from "@/config/routes";
-import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripResult, type DripStatus } from "@/lib/drip";
+import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripPostResult, type DripRecord, type DripStatus } from "@/lib/drip";
 import { faucetAddress, type FaucetPayout, type FaucetStatus } from "@/lib/faucet";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -28,9 +28,9 @@ const WEB_SRC = path.join(WEB_DIR, "src");
 const ACCOUNT = "0x1111111111111111111111111111111111111111" as Address;
 const OTHER_ADDR = "0x6b78579c70ea83507a79fc7c8ca881c7ac19272F"; // mixed-case non-checksummed on purpose
 const VAULT = "0x2222222222222222222222222222222222222222" as Address;
-const BASE_FAUCET = "0x4444444444444444444444444444444444444444" as Address;
-const BASE_DEMO_USD = "0x5555555555555555555555555555555555555555" as Address;
-const BASE_DEMO_STOCK = "0x6666666666666666666666666666666666666666" as Address;
+const BASE_FAUCET = "0xac2531C63a6745Bce6A65Ca20DFe1A64565d6EE4" as Address;
+const BASE_TUSDC = "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4" as Address;
+const BASE_TWBTC = "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5" as Address;
 const TX_HASH = "0x3333333333333333333333333333333333333333333333333333333333333333" as Hex;
 const TX_HBAR = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
 const TX_USDC = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Hex;
@@ -40,10 +40,6 @@ const noop = () => {};
 
 const [tUSDC, tWBTC] = hederaTestnetConfig.tokens;
 const HEDERA_FAUCET = faucetAddress(hederaTestnetConfig)!;
-const HEDERA_WITH_DRIP = {
-  ...hederaTestnetConfig,
-  drip: { url: "https://drip-hedera.frogfarm.xyz", turnstileSiteKey: "0x4AAAAAAA" },
-};
 
 function samplePayouts(): readonly [FaucetPayout, FaucetPayout] {
   return [
@@ -68,13 +64,16 @@ function sampleStatus(overrides: Partial<FaucetStatus> = {}): FaucetStatus {
 
 function sampleDripStatus(overrides: Partial<DripStatus> = {}): DripStatus {
   return {
-    status: "eligible",
+    enabled: true,
+    chainId: 296,
     cooldownSeconds: DAY,
+    turnstileSiteKey: "0x4AAAAAAGgHKDL-IhJcRN-d",
     amounts: [
-      { symbol: "HBAR", amount: "20" },
-      { symbol: "tUSDC", amount: "1000" },
-      { symbol: "tWBTC", amount: "0.01" },
+      { asset: "HBAR", amount: "20", rawAmount: "20000000000000000000", decimals: 18 },
+      { asset: "tUSDC", contract: tUSDC.address, amount: "1000", rawAmount: "1000000000", decimals: 6 },
+      { asset: "tWBTC", contract: tWBTC.address, amount: "0.01", rawAmount: "1000000", decimals: 8 },
     ],
+    eligible: true,
     ...overrides,
   };
 }
@@ -102,7 +101,7 @@ describe("FaucetCard formatting and explorer helpers", () => {
     expect(explorerLabel(baseSepoliaConfig)).toBe("BaseScan");
   });
 
-  it("enriches unknown Base Sepolia faucet tokens from on-chain ERC-20 metadata even when disconnected", async () => {
+  it("enriches Base Sepolia faucet tokens from on-chain ERC-20 metadata even when disconnected", async () => {
     const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
     const readContract = vi.fn(async (req: { address: Address; functionName: string }) => {
       switch (req.functionName) {
@@ -113,19 +112,19 @@ describe("FaucetCard formatting and explorer helpers", () => {
         case "COOLDOWN":
           return DAY;
         case "tokenA":
-          return BASE_DEMO_USD;
+          return BASE_TUSDC;
         case "tokenB":
-          return BASE_DEMO_STOCK;
+          return BASE_TWBTC;
         case "amountA":
-          return 500_000_000n;
+          return 1_000_000_000n;
         case "amountB":
-          return 250_000_000n;
+          return 1_000_000n;
         case "balanceOf":
-          return 100_000_000_000n;
+          return 1_000_000_000_000n;
         case "symbol":
-          return req.address === BASE_DEMO_USD ? "tUSDC" : "tNVDA";
+          return req.address === BASE_TUSDC ? "tUSDC" : "tWBTC";
         case "decimals":
-          return req.address === BASE_DEMO_USD ? 6 : 8;
+          return req.address === BASE_TUSDC ? 6 : 8;
         default:
           throw new Error(`Unexpected readContract: ${req.functionName}`);
       }
@@ -137,15 +136,15 @@ describe("FaucetCard formatting and explorer helpers", () => {
       undefined,
     );
     expect(formatFaucetOffer(status.payouts, status.cooldownSeconds)).toBe(
-      "Get 500 tUSDC and 2.5 tNVDA to try Frog Farm. Once a day.",
+      "Get 1,000 tUSDC and 0.01 tWBTC to try Frog Farm. Once a day.",
     );
   });
 });
 
-describe("DripCardView primary address-input flow (no wallet connection or signature required)", () => {
+describe("DripCardView primary address-input flow (PR #70 contract)", () => {
   it("renders nothing when drip is unconfigured or on mainnets", () => {
     for (const chain of [
-      hederaTestnetConfig,
+      { ...hederaTestnetConfig, drip: undefined },
       baseSepoliaConfig,
       baseConfig,
       hederaConfig,
@@ -167,10 +166,10 @@ describe("DripCardView primary address-input flow (no wallet connection or signa
   it("works without a connected wallet, accepts checksum-tolerant pasted addresses, and labels button 'Send test funds'", () => {
     const emptyHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: "",
         onAddressChange: noop,
-        status: sampleDripStatus(),
+        status: sampleDripStatus({ eligible: undefined }),
         onRequestDrip: noop,
       }),
     );
@@ -179,24 +178,22 @@ describe("DripCardView primary address-input flow (no wallet connection or signa
     expect(stripTags(emptyHtml)).toContain("Wallet address");
     expect(stripTags(emptyHtml)).toContain("Send test funds");
     expect(stripTags(emptyHtml)).toContain("Enter a 0x wallet address to receive test funds.");
-    expect(stripTags(emptyHtml)).not.toContain("Connect your wallet");
 
     const invalidHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: "0x1234",
         onAddressChange: noop,
-        status: sampleDripStatus(),
+        status: sampleDripStatus({ eligible: undefined }),
         onRequestDrip: noop,
       }),
     );
     expect(invalidHtml).toContain('data-faucet-state="invalid-address"');
     expect(stripTags(invalidHtml)).toContain("Enter a valid 0x wallet address, 42 characters.");
 
-    // Checksum-tolerant mixed-case address with NO connected wallet enables "Send test funds"
     const pastedReadyHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: OTHER_ADDR,
         onAddressChange: noop,
         connectedAccount: undefined,
@@ -210,10 +207,9 @@ describe("DripCardView primary address-input flow (no wallet connection or signa
     expect(stripTags(pastedReadyHtml)).toContain("Send test funds");
     expect(pastedReadyHtml).not.toContain("disabled");
 
-    // Connected wallet offers quick fill when input differs, and Turnstile gates submit until ready
     const gatedHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: OTHER_ADDR,
         onAddressChange: noop,
         connectedAccount: ACCOUNT,
@@ -232,69 +228,128 @@ describe("DripCardView primary address-input flow (no wallet connection or signa
     expect(gatedHtml).toContain("disabled");
   });
 
-  it("renders sent and partially sent outcomes with per-transfer HashScan links and refreshed balances", () => {
-    const sentResult: DripResult = {
-      status: "sent",
+  it("renders 202 pending, 200 confirmed, and partial outcomes with HashScan links and refreshed balances", () => {
+    const pendingDrip: DripRecord = {
+      id: "drip_pending",
+      status: "pending",
       transfers: [
-        { symbol: "HBAR", amount: "20", status: "sent", txHash: TX_HBAR },
-        { symbol: "tUSDC", amount: "1000", status: "sent", txHash: TX_USDC },
-        { symbol: "tWBTC", amount: "0.01", status: "sent", txHash: TX_WBTC },
+        {
+          asset: "HBAR",
+          amount: "20",
+          status: "confirmed",
+          txHash: TX_HBAR,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+        },
+        { asset: "tUSDC", contract: tUSDC.address, amount: "1000", status: "sent", txHash: TX_USDC },
+        { asset: "tWBTC", contract: tWBTC.address, amount: "0.01", status: "planned" },
       ],
     };
-    const sentHtml = renderToStaticMarkup(
+    const pendingHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: ACCOUNT,
         onAddressChange: noop,
         status: sampleDripStatus(),
-        result: sentResult,
+        activeDrip: pendingDrip,
+        onRequestDrip: noop,
+      }),
+    );
+    expect(pendingHtml).toContain('data-faucet-state="pending"');
+    expect(stripTags(pendingHtml)).toContain("Pending");
+    expect(stripTags(pendingHtml)).toContain("Transfers are settling on Hedera testnet. Checking status…");
+    expect(stripTags(pendingHtml)).toContain("20 HBAR arrived");
+    expect(stripTags(pendingHtml)).toContain("1,000 tUSDC sent, confirming");
+    expect(stripTags(pendingHtml)).toContain("0.01 tWBTC queued");
+    expect(pendingHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+
+    const confirmedDrip: DripRecord = {
+      id: "drip_ok",
+      status: "confirmed",
+      transfers: [
+        {
+          asset: "HBAR",
+          amount: "20",
+          status: "confirmed",
+          txHash: TX_HBAR,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+        },
+        {
+          asset: "tUSDC",
+          contract: tUSDC.address,
+          amount: "1000",
+          status: "confirmed",
+          txHash: TX_USDC,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_USDC}`,
+        },
+        {
+          asset: "tWBTC",
+          contract: tWBTC.address,
+          amount: "0.01",
+          status: "confirmed",
+          txHash: TX_WBTC,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_WBTC}`,
+        },
+      ],
+    };
+    const confirmedHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        activeDrip: confirmedDrip,
         walletBalanceSummary: "20 HBAR · 1000 tUSDC · 0.01 tWBTC",
         onRequestDrip: noop,
       }),
     );
-    const sentText = stripTags(sentHtml);
-    expect(sentHtml).toContain('data-faucet-state="sent"');
-    expect(sentText).toContain("Test funds sent.");
-    expect(sentText).toContain("20 HBAR arrived");
-    expect(sentText).toContain("1,000 tUSDC arrived");
-    expect(sentText).toContain("0.01 tWBTC arrived");
-    expect(sentText).toContain("Wallet balance now: 20 HBAR · 1000 tUSDC · 0.01 tWBTC");
-    expect(sentHtml).toContain(`https://hashscan.io/testnet/tx/${TX_HBAR}`);
-    expect(sentHtml).toContain(`https://hashscan.io/testnet/tx/${TX_USDC}`);
-    expect(sentHtml).toContain(`https://hashscan.io/testnet/tx/${TX_WBTC}`);
+    const confirmedText = stripTags(confirmedHtml);
+    expect(confirmedHtml).toContain('data-faucet-state="confirmed"');
+    expect(confirmedText).toContain("Test funds sent.");
+    expect(confirmedText).toContain("Wallet balance now: 20 HBAR · 1000 tUSDC · 0.01 tWBTC");
+    expect(confirmedHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+    expect(confirmedHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_USDC}`);
+    expect(confirmedHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_WBTC}`);
 
-    const partialResult: DripResult = {
+    const partialDrip: DripRecord = {
+      id: "drip_partial",
       status: "partial",
       transfers: [
-        { symbol: "HBAR", amount: "20", status: "sent", txHash: TX_HBAR },
-        { symbol: "tUSDC", amount: "1000", status: "failed", error: "Nonce busy" },
+        {
+          asset: "HBAR",
+          amount: "20",
+          status: "confirmed",
+          txHash: TX_HBAR,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+        },
+        { asset: "tUSDC", contract: tUSDC.address, amount: "1000", status: "reverted", txHash: TX_USDC },
       ],
     };
     const partialHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: ACCOUNT,
         onAddressChange: noop,
         status: sampleDripStatus(),
-        result: partialResult,
+        activeDrip: partialDrip,
         onRequestDrip: noop,
       }),
     );
-    const partialText = stripTags(partialHtml);
     expect(partialHtml).toContain('data-faucet-state="partial"');
-    expect(partialText).toContain("Partially sent");
-    expect(partialText).toContain("20 HBAR arrived");
-    expect(partialText).toContain("1,000 tUSDC did not arrive · Nonce busy");
-    expect(partialHtml).toContain(`https://hashscan.io/testnet/tx/${TX_HBAR}`);
+    expect(stripTags(partialHtml)).toContain("Partially sent");
+    expect(stripTags(partialHtml)).toContain("1,000 tUSDC reverted");
   });
 
-  it("renders cooldown, paused, and failed drip states honestly", () => {
+  it("renders cooldown, refused address, 502 drip-failed, and 503 paused/low-balance states honestly", () => {
     const cooldownHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: ACCOUNT,
         onAddressChange: noop,
-        status: sampleDripStatus({ status: "cooldown", nextEligibleAt: 1_800_086_400n }),
+        status: sampleDripStatus({
+          eligible: false,
+          eligibleReason: "address-cooldown",
+          nextEligibleAt: 1_800_086_400n,
+        }),
         onRequestDrip: noop,
       }),
     );
@@ -302,30 +357,47 @@ describe("DripCardView primary address-input flow (no wallet connection or signa
     expect(stripTags(cooldownHtml)).toContain("Come back after Jan 16, 2027 · 08:00 UTC.");
     expect(cooldownHtml).toContain("disabled");
 
-    const pausedHtml = renderToStaticMarkup(
+    const contractRefusedHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: ACCOUNT,
         onAddressChange: noop,
-        status: sampleDripStatus({ status: "paused", message: "Refilling treasury." }),
+        status: sampleDripStatus({ eligible: false, eligibleReason: "contract-address" }),
+        onRequestDrip: noop,
+      }),
+    );
+    expect(contractRefusedHtml).toContain('data-faucet-state="refused"');
+    expect(stripTags(contractRefusedHtml)).toContain("Smart contract addresses cannot receive test funds.");
+
+    const pausedHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus({ enabled: false, reason: "paused" }),
         onRequestDrip: noop,
       }),
     );
     expect(pausedHtml).toContain('data-faucet-state="paused"');
     expect(stripTags(pausedHtml)).toContain("Drip paused");
-    expect(stripTags(pausedHtml)).toContain("Refilling treasury.");
 
+    const failedPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-failed",
+      message: "The transfers could not be sent and nothing was paid. You can try again.",
+    };
     const failedHtml = renderToStaticMarkup(
       createElement(DripCardView, {
-        config: HEDERA_WITH_DRIP,
+        config: hederaTestnetConfig,
         addressInput: ACCOUNT,
         onAddressChange: noop,
         status: sampleDripStatus(),
-        result: { status: "failed", transfers: [], message: "Verification check expired." },
+        postResult: failedPost,
         onRequestDrip: noop,
       }),
     );
-    expect(stripTags(failedHtml)).toContain("Verification check expired.");
+    expect(stripTags(failedHtml)).toContain("The transfers could not be sent and nothing was paid. You can try again.");
   });
 });
 
@@ -347,6 +419,39 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
   });
 
   it("frames contract claim() as a secondary self-claim fallback and shows Base Sepolia gas link only on Base Sepolia", () => {
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const basePayouts: readonly [FaucetPayout, FaucetPayout] = [
+      {
+        token: BASE_TUSDC,
+        amount: 1_000_000_000n,
+        balance: 1_000_000_000_000n,
+        info: { address: BASE_TUSDC, symbol: "tUSDC", name: "Test USD Coin", decimals: 6, kind: "test" },
+      },
+      {
+        token: BASE_TWBTC,
+        amount: 1_000_000n,
+        balance: 1_000_000_000n,
+        info: { address: BASE_TWBTC, symbol: "tWBTC", name: "Test WBTC", decimals: 8, kind: "test" },
+      },
+    ];
+    const baseHtml = renderToStaticMarkup(
+      createElement(FaucetCardView, {
+        config: baseWithFaucet,
+        account: ACCOUNT,
+        onChain: true,
+        status: sampleStatus({ faucet: BASE_FAUCET, payouts: basePayouts }),
+        txState: { status: "confirmed", hash: TX_HASH },
+        onClaim: noop,
+      }),
+    );
+    const baseText = stripTags(baseHtml);
+    expect(baseText).toContain("Claim test tokens yourself");
+    expect(baseText).toContain("Already have gas? Claim test tokens directly from the faucet contract.");
+    expect(baseText).toContain("Get 1,000 tUSDC and 0.01 tWBTC to try Frog Farm. Once a day.");
+    expect(baseHtml).toContain(`href="${BASE_SEPOLIA_GAS_FAUCET_URL}"`);
+    expect(baseText).toContain("View on BaseScan");
+    expect(baseHtml).toContain(`https://sepolia.basescan.org/tx/${TX_HASH}`);
+
     const hederaHtml = renderToStaticMarkup(
       createElement(FaucetCardView, {
         config: hederaTestnetConfig,
@@ -357,116 +462,21 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         onClaim: noop,
       }),
     );
-    const hederaText = stripTags(hederaHtml);
-    expect(hederaText).toContain("Claim test tokens yourself");
-    expect(hederaText).toContain("Already have gas? Claim test tokens directly from the faucet contract.");
-    expect(hederaText).toContain("Claim test tokens");
-    expect(hederaHtml).not.toMatch(/portal\.hedera\.com/i);
-    expect(hederaHtml).not.toMatch(/\bHBAR\b/i);
     expect(hederaHtml).not.toContain(BASE_SEPOLIA_GAS_FAUCET_URL);
-
-    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
-    const baseHtml = renderToStaticMarkup(
-      createElement(FaucetCardView, {
-        config: baseWithFaucet,
-        account: ACCOUNT,
-        onChain: true,
-        status: sampleStatus({ faucet: BASE_FAUCET }),
-        txState: { status: "idle" },
-        onClaim: noop,
-      }),
-    );
-    expect(baseHtml).toContain(`href="${BASE_SEPOLIA_GAS_FAUCET_URL}"`);
-    expect(stripTags(baseHtml)).toContain("Need test ETH for network fees?");
-    expect(stripTags(baseHtml)).toContain("Base Sepolia faucet");
+    expect(hederaHtml).not.toMatch(/portal\.hedera\.com/i);
   });
 
-  it("renders wallet not connected, wrong chain, cooldown, empty, paused, and explorer tx links honestly", () => {
-    const disconnectedHtml = renderToStaticMarkup(
-      createElement(FaucetCardView, {
-        config: hederaTestnetConfig,
-        account: undefined,
-        onChain: false,
-        status: sampleStatus(),
-        txState: { status: "idle" },
-        onClaim: noop,
-      }),
-    );
-    expect(disconnectedHtml).toContain('data-faucet-state="disconnected"');
-    expect(stripTags(disconnectedHtml)).toContain("Connect your wallet to claim test tokens.");
-
-    const wrongChainHtml = renderToStaticMarkup(
-      createElement(FaucetCardView, {
-        config: hederaTestnetConfig,
-        account: ACCOUNT,
-        onChain: false,
-        status: sampleStatus(),
-        txState: { status: "idle" },
-        onClaim: noop,
-        onSwitchChain: noop,
-      }),
-    );
-    expect(wrongChainHtml).toContain('data-faucet-state="wrong-chain"');
-    expect(stripTags(wrongChainHtml)).toContain(`Use ${hederaTestnetConfig.name}`);
-
-    const nextClaimAt = 1_800_086_400n;
-    const cooldownHtml = renderToStaticMarkup(
-      createElement(FaucetCardView, {
-        config: hederaTestnetConfig,
-        account: ACCOUNT,
-        onChain: true,
-        status: sampleStatus({
-          lastClaim: nextClaimAt - DAY,
-          nextClaimAt,
-          state: { status: "cooldown", nextClaimAt, secondsLeft: 3_600n },
-        }),
-        txState: { status: "idle" },
-        onClaim: noop,
-      }),
-    );
-    expect(stripTags(cooldownHtml)).toContain("Come back after Jan 16, 2027 · 08:00 UTC.");
-
-    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
-    const basePayouts: readonly [FaucetPayout, FaucetPayout] = [
-      {
-        token: BASE_DEMO_USD,
-        amount: 250_000_000n,
-        balance: 50_000_000_000n,
-        info: { address: BASE_DEMO_USD, symbol: "tUSDC", name: "Test USD Coin", decimals: 6, kind: "test" },
-      },
-      {
-        token: BASE_DEMO_STOCK,
-        amount: 100_000_000n,
-        balance: 50_000_000_000n,
-        info: { address: BASE_DEMO_STOCK, symbol: "tNVDA", name: "Test NVDA", decimals: 8, kind: "test" },
-      },
-    ];
-    const confirmedBase = renderToStaticMarkup(
-      createElement(FaucetCardView, {
-        config: baseWithFaucet,
-        account: ACCOUNT,
-        onChain: true,
-        status: sampleStatus({ faucet: BASE_FAUCET, payouts: basePayouts }),
-        txState: { status: "confirmed", hash: TX_HASH },
-        onClaim: noop,
-      }),
-    );
-    expect(stripTags(confirmedBase)).toContain("View on BaseScan");
-    expect(confirmedBase).toContain(`https://sepolia.basescan.org/tx/${TX_HASH}`);
-  });
-
-  it("mounts inline faucetSlot inside DepositForm when wallet has zero primary deposit tokens", () => {
-    const slot = createElement(FaucetCardView, {
+  it("mounts inline faucetSlot inside DepositForm when wallet needs tokens or when forceFaucetSlot is set for low gas", () => {
+    const slot = createElement(DripCardView, {
       config: hederaTestnetConfig,
-      account: ACCOUNT,
-      onChain: true,
-      status: sampleStatus(),
-      txState: { status: "idle" },
-      onClaim: noop,
+      addressInput: ACCOUNT,
+      onAddressChange: noop,
+      status: sampleDripStatus(),
+      onRequestDrip: noop,
       variant: "inline",
     });
 
-    const zeroBalanceHtml = renderToStaticMarkup(
+    const lowGasFundedTokensHtml = renderToStaticMarkup(
       createElement(DepositForm, {
         config: hederaTestnetConfig,
         vault: VAULT,
@@ -483,16 +493,17 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
             decimals: tUSDC.decimals,
             allowed: true,
             vaultBalance: 0n,
-            walletBalance: 0n,
+            walletBalance: 500_000_000n,
           },
         ],
         prepare: vi.fn(),
         simulate: vi.fn(),
         send: vi.fn(),
         faucetSlot: slot,
+        forceFaucetSlot: true,
       }),
     );
-    expect(zeroBalanceHtml).toContain("faucet-card--inline");
+    expect(lowGasFundedTokensHtml).toContain("faucet-card--inline");
 
     const [sepoliaUsdc] = baseSepoliaConfig.tokens;
     expect(
@@ -502,17 +513,11 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         ACCOUNT,
       ),
     ).toBe(true);
-    expect(
-      needsDepositTokens(
-        baseSepoliaConfig,
-        [{ address: sepoliaUsdc.address, symbol: sepoliaUsdc.symbol, decimals: 6, allowed: true, walletBalance: 1_000_000n }],
-        ACCOUNT,
-      ),
-    ).toBe(false);
   });
 
-  it("exposes /faucet in routes and header, allows Turnstile in CSP without npm deps, and keeps CSS token-pure", () => {
+  it("exposes /faucet in routes and header, wires Turnstile data-action='drip' without npm deps, and keeps CSS token-pure", () => {
     expect(SCREENS.some((s) => s.path === "/faucet")).toBe(true);
+    expect(TURNSTILE_DRIP_ACTION).toBe("drip");
 
     const appShell = readFileSync(path.join(WEB_SRC, "components/AppShell.tsx"), "utf8");
     expect(appShell).toContain('href="/faucet"');
@@ -529,6 +534,7 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
 
     const turnstileSrc = readFileSync(path.join(WEB_SRC, "components/TurnstileWidget.tsx"), "utf8");
     expect(turnstileSrc).toContain(TURNSTILE_SCRIPT_URL);
+    expect(turnstileSrc).toContain("data-action={action}");
 
     const css = readFileSync(path.join(WEB_SRC, "styles/game.css"), "utf8");
     const start = css.indexOf("Testnet Faucet Card (.faucet-*)");

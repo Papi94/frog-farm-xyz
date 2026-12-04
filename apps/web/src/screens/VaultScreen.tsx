@@ -11,7 +11,7 @@ import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
-import { FaucetCard } from "@/components/FaucetCard";
+import { FaucetCard, useLowGasContext } from "@/components/FaucetCard";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
@@ -345,16 +345,22 @@ function StockBarnCard({
   );
   const hasActiveFarmhand = activeGrants(state).length > 0;
   const walletNeedsTokens = needsDepositTokens(config, depositTokens, account);
+  const { lowGas, balanceLabel, refetch: refetchNativeBalance } = useLowGasContext(config, account);
+  const showInlineFaucet = walletNeedsTokens || lowGas;
+  const lowGasNote = lowGas && balanceLabel
+    ? `Your wallet has ${balanceLabel}. Get test funds for gas and demo tokens.`
+    : undefined;
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
     void walletBalances.refetch();
+    refetchNativeBalance();
     if (customAddress.trim()) void customQuery.refetch();
-  }, [scope.state, walletBalances, customQuery, customAddress]);
+  }, [scope.state, walletBalances, refetchNativeBalance, customQuery, customAddress]);
 
   return (
     <>
-      {!walletNeedsTokens && <FaucetCard variant="card" onClaimed={refresh} />}
+      {!showInlineFaucet && <FaucetCard variant="card" onClaimed={refresh} />}
       <DepositForm
         config={config}
         vault={state.address}
@@ -379,7 +385,8 @@ function StockBarnCard({
         onConfirmed={refresh}
         onRefresh={refresh}
         onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-        faucetSlot={walletNeedsTokens ? <FaucetCard variant="inline" onClaimed={refresh} /> : undefined}
+        faucetSlot={showInlineFaucet ? <FaucetCard variant="inline" contextNote={lowGasNote} onClaimed={refresh} /> : undefined}
+        forceFaucetSlot={lowGas}
         sectionRef={sectionRef}
       />
     </>

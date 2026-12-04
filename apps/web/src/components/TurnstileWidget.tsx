@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 
 export const TURNSTILE_SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+export const TURNSTILE_DRIP_ACTION = "drip";
 
 interface TurnstileApi {
   render: (
     container: HTMLElement,
     options: {
       sitekey: string;
+      action?: string;
       theme?: "light" | "dark" | "auto";
       size?: "normal" | "compact" | "flexible";
       callback?: (token: string) => void;
@@ -75,6 +77,8 @@ function loadTurnstileScript(): Promise<TurnstileApi> {
 
 export interface TurnstileWidgetProps {
   siteKey: string;
+  /** Turnstile action verified by the drip service (defaults to "drip"). */
+  action?: string;
   /** Increment to reset the widget after a completed or failed submission. */
   resetNonce?: number;
   onToken: (token: string | undefined) => void;
@@ -82,9 +86,15 @@ export interface TurnstileWidgetProps {
 
 /**
  * Lazy Cloudflare Turnstile verification widget.
- * Injects the official Turnstile script only when mounted and cleans up its widget on unmount.
+ * Injects the official Turnstile script only when mounted, passes `action: "drip"` and `data-action="drip"`,
+ * and cleans up its widget on unmount.
  */
-export function TurnstileWidget({ siteKey, resetNonce = 0, onToken }: TurnstileWidgetProps) {
+export function TurnstileWidget({
+  siteKey,
+  action = TURNSTILE_DRIP_ACTION,
+  resetNonce = 0,
+  onToken,
+}: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | undefined>(undefined);
   const onTokenRef = useRef(onToken);
@@ -104,6 +114,7 @@ export function TurnstileWidget({ siteKey, resetNonce = 0, onToken }: TurnstileW
         setLoadError(undefined);
         const widgetId = api.render(containerRef.current, {
           sitekey: siteKey,
+          action,
           theme: "light",
           callback: (token) => {
             onTokenRef.current(token);
@@ -137,7 +148,7 @@ export function TurnstileWidget({ siteKey, resetNonce = 0, onToken }: TurnstileW
         }
       }
     };
-  }, [siteKey]);
+  }, [siteKey, action]);
 
   useEffect(() => {
     if (resetNonce === 0) return;
@@ -153,7 +164,7 @@ export function TurnstileWidget({ siteKey, resetNonce = 0, onToken }: TurnstileW
 
   return (
     <div className="faucet-turnstile" data-turnstile-ready={ready ? "true" : "false"}>
-      <div ref={containerRef} />
+      <div ref={containerRef} data-action={action} />
       {!ready && !loadError && <p className="small muted">Loading verification check…</p>}
       {loadError && <p className="barn-disabled-reason">{loadError}</p>}
     </div>

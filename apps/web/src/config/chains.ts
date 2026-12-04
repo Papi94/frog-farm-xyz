@@ -142,11 +142,20 @@ function deployedFaucet(deployment: object): Address | undefined {
   return faucet ? getAddress(faucet) : undefined;
 }
 
-/** Optional drip API configuration for a testnet chain. Returns undefined until its URL env var is set. */
-function optionalDripConfig(chainId: 296 | 84532): ChainConfig["drip"] {
-  const url = optionalDripUrl(chainId);
+const HEDERA_TESTNET_DRIP_URL = "https://drip-hedera.frogfarm.xyz";
+const HEDERA_TESTNET_TURNSTILE_SITE_KEY = "0x4AAAAAAGgHKDL-IhJcRN-d";
+
+/** Optional drip API configuration for a testnet chain. */
+function optionalDripConfig(
+  chainId: 296 | 84532,
+  defaults?: { url: string; turnstileSiteKey?: string },
+): ChainConfig["drip"] {
+  const url = optionalDripUrl(chainId, rawEnv.dripUrls[chainId], defaults?.url);
   if (!url) return undefined;
-  return { url, turnstileSiteKey: optionalTurnstileSiteKey(chainId) };
+  return {
+    url,
+    turnstileSiteKey: optionalTurnstileSiteKey(chainId, rawEnv.dripTurnstileSiteKeys[chainId], defaults?.turnstileSiteKey),
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -423,7 +432,10 @@ export const hederaTestnetConfig: ChainConfig = {
     getAddress(hederaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??
     deployedFaucet(hederaDeployment),
-  drip: optionalDripConfig(296),
+  drip: optionalDripConfig(296, {
+    url: HEDERA_TESTNET_DRIP_URL,
+    turnstileSiteKey: HEDERA_TESTNET_TURNSTILE_SITE_KEY,
+  }),
   nativeSymbol: "HBAR",
   feeds: [HEDERA_BTC_USD_FEED, HEDERA_USDC_USD_FEED],
 };

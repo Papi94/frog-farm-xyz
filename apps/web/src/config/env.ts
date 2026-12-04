@@ -100,11 +100,20 @@ export function optionalIndexerUrl(chainId: keyof typeof rawEnv.indexerUrls, val
   return undefined;
 }
 
-/** Public testnet drip API base URL for one chain. Stays off unless configured with a valid HTTP(S) URL. */
-export function optionalDripUrl(chainId: keyof typeof rawEnv.dripUrls, value = rawEnv.dripUrls[chainId]): string | undefined {
-  if (!value?.trim()) return undefined;
+/**
+ * Public testnet drip API base URL for one chain. Uses `fallback` when unset; set to `"off"` to disable.
+ * Invalid values are ignored with a warning naming the variable only.
+ */
+export function optionalDripUrl(
+  chainId: keyof typeof rawEnv.dripUrls,
+  value = rawEnv.dripUrls[chainId],
+  fallback?: string,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return fallback;
+  if (/^(?:off|false|none)$/i.test(trimmed)) return undefined;
   try {
-    const url = new URL(value.trim());
+    const url = new URL(trimmed);
     if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
       return url.href.replace(/\/$/, "");
     }
@@ -112,19 +121,20 @@ export function optionalDripUrl(chainId: keyof typeof rawEnv.dripUrls, value = r
     // Invalid URLs are reported with the variable name only.
   }
   configWarnings.push(`NEXT_PUBLIC_DRIP_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
-  return undefined;
+  return fallback;
 }
 
 /** Public Cloudflare Turnstile site key for a testnet drip API, if configured. */
 export function optionalTurnstileSiteKey(
   chainId: keyof typeof rawEnv.dripTurnstileSiteKeys,
   value = rawEnv.dripTurnstileSiteKeys[chainId],
+  fallback?: string,
 ): string | undefined {
   const trimmed = value?.trim();
-  if (!trimmed) return undefined;
+  if (!trimmed) return fallback;
   if (/^[\x21-\x7e]{1,128}$/.test(trimmed)) return trimmed;
   configWarnings.push(`NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_${chainId} is not a valid site key and was ignored.`);
-  return undefined;
+  return fallback;
 }
 
 /** Feature flags are off unless explicitly set to "true". */

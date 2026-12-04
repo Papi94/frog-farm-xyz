@@ -4,34 +4,44 @@ import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from
 import { configWarnings, optionalDripUrl, optionalTurnstileSiteKey } from "@/config/env";
 import {
   dripConfig,
+  dripErrorMessage,
   fetchDripStatus,
   formatDripAmountLabel,
   formatDripOffer,
   formatNativeBalance,
+  generateIdempotencyKey,
+  isRetryableDripError,
   needsVaultCreationFunds,
-  parseDripResult,
+  parseDripPostResponse,
   parseDripStatus,
   parseRecipientAddress,
   requestDrip,
 } from "./drip";
 
 const ACCOUNT = "0x1111111111111111111111111111111111111111" as Address;
+const TUSDC_CONTRACT = "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb" as Address;
+const TWBTC_CONTRACT = "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1" as Address;
 const TX_HBAR = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex;
 const TX_USDC = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Hex;
 const TX_WBTC = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" as Hex;
 const DRIP_URL = "https://drip-hedera.frogfarm.xyz";
+const SITE_KEY = "0x4AAAAAAGgHKDL-IhJcRN-d";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
 });
 
-describe("drip configuration flag", () => {
-  it("stays off by default until NEXT_PUBLIC_DRIP_URL_<chainId> is set and never enables on mainnets", async () => {
+describe("drip configuration", () => {
+  it("defaults to live Hedera testnet drip, keeps Base Sepolia on contract fallback, and never enables on mainnets", async () => {
     vi.stubEnv("NEXT_PUBLIC_DRIP_URL_296", undefined);
+    vi.stubEnv("NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_296", undefined);
     vi.stubEnv("NEXT_PUBLIC_DRIP_URL_84532", undefined);
     const { getChainConfig } = await import("@/config/chains");
-    expect(getChainConfig(296)?.drip).toBeUndefined();
+    expect(getChainConfig(296)?.drip).toEqual({
+      url: DRIP_URL,
+      turnstileSiteKey: SITE_KEY,
+    });
     expect(getChainConfig(84532)?.drip).toBeUndefined();
     expect(getChainConfig(295)?.drip).toBeUndefined();
     expect(getChainConfig(8453)?.drip).toBeUndefined();
@@ -39,8 +49,9 @@ describe("drip configuration flag", () => {
     expect(dripConfig({ ...baseConfig, drip: { url: DRIP_URL } })).toBeUndefined();
   });
 
-  it("validates drip URLs and Turnstile site keys without leaking malformed values", async () => {
-    expect(optionalDripUrl(296, "")).toBeUndefined();
+  it("supports explicit disable via 'off' and validates URLs and site keys without leaking malformed values", async () => {
+    expect(optionalDripUrl(296, "off", DRIP_URL)).toBeUndefined();
+    expect(optionalDripUrl(296, "", DRIP_URL)).toBe(DRIP_URL);
     expect(optionalDripUrl(296, ` ${DRIP_URL}/ `)).toBe(DRIP_URL);
     for (const bad of ["javascript:alert(1)", "https://user:pass@drip.test", "https://drip.test?x=1", "https://drip.test#frag"]) {
       expect(optionalDripUrl(296, bad)).toBeUndefined();
@@ -53,47 +64,13 @@ describe("drip configuration flag", () => {
     expect(configWarnings.at(-1)).toContain("NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_296");
     expect(configWarnings.at(-1)).not.toContain("bad key with spaces");
 
-    vi.stubEnv("NEXT_PUBLIC_DRIP_URL_296", DRIP_URL);
-    vi.stubEnv("NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_296", "0x4AAAAAAAtestkey");
+    vi.stubEnv("NEXT_PUBLIC_DRIP_URL_296", "off");
     const { getChainConfig } = await import("@/config/chains");
-    expect(getChainConfig(296)?.drip).toEqual({
-      url: DRIP_URL,
-      turnstileSiteKey: "0x4AAAAAAAtestkey",
-    });
-    expect(getChainConfig(84532)?.drip).toBeUndefined();
+    expect(getChainConfig(296)?.drip).toBeUndefined();
   });
 });
 
-describe("needsVaultCreationFunds and formatting", () => {
-  it("triggers only on Hedera testnet with drip enabled when wallet has under 6 HBAR", () => {
-    const hederaWithDrip = { ...hederaTestnetConfig, drip: { url: DRIP_URL } };
-    const sixHbar = 6n * 10n ** 18n;
-    expect(needsVaultCreationFunds(hederaWithDrip, sixHbar - 1n)).toBe(true);
-    expect(needsVaultCreationFunds(hederaWithDrip, 0n)).toBe(true);
-    expect(needsVaultCreationFunds(hederaWithDrip, sixHbar)).toBe(false);
-    expect(needsVaultCreationFunds(hederaWithDrip, undefined)).toBe(false);
-    expect(needsVaultCreationFunds(hederaTestnetConfig, 0n)).toBe(false);
-    expect(needsVaultCreationFunds({ ...baseSepoliaConfig, drip: { url: DRIP_URL } }, 0n)).toBe(false);
-  });
-
-  it("formats native HBAR balances and API drip offer lines cleanly", () => {
-    expect(formatNativeBalance(250_000_000_000_000_000n, hederaTestnetConfig)).toBe("0.25 HBAR");
-    expect(formatNativeBalance(20n * 10n ** 18n, hederaTestnetConfig)).toBe("20 HBAR");
-    expect(formatDripAmountLabel({ symbol: "tUSDC", amount: "1000.00" })).toBe("1,000 tUSDC");
-    expect(
-      formatDripOffer(
-        [
-          { symbol: "HBAR", amount: "20" },
-          { symbol: "tUSDC", amount: "1000" },
-          { symbol: "tWBTC", amount: "0.01" },
-        ],
-        86_400n,
-      ),
-    ).toBe("Get 20 HBAR, 1,000 tUSDC, and 0.01 tWBTC to try Frog Farm. Once a day. No wallet signature needed.");
-  });
-});
-
-describe("checksum-tolerant address validation", () => {
+describe("checksum-tolerant address validation and idempotency keys", () => {
   it("accepts lowercase, uppercase, and bad-checksum mixed-case 0x addresses and rejects invalid or zero values", () => {
     const valid = "0x6b78579c70ea83507a79FC7c8ca881c7aC19272F";
     const badChecksum = "0x6b78579c70ea83507a79fc7c8ca881c7ac19272F";
@@ -108,99 +85,249 @@ describe("checksum-tolerant address validation", () => {
     expect(parseRecipientAddress("0x1234")).toMatchObject({ valid: false, empty: false });
     expect(parseRecipientAddress("not-an-address")).toMatchObject({ valid: false, empty: false });
   });
+
+  it("generates valid idempotency keys matching the PR #70 format", () => {
+    const a = generateIdempotencyKey();
+    const b = generateIdempotencyKey();
+    expect(a).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    expect(b).toMatch(/^[A-Za-z0-9_-]{8,128}$/);
+    expect(a).not.toBe(b);
+  });
 });
 
-describe("drip API client", () => {
-  const hederaWithDrip = { ...hederaTestnetConfig, drip: { url: DRIP_URL, turnstileSiteKey: "0x4AAAAAAA" } };
+describe("needsVaultCreationFunds and formatting", () => {
+  it("triggers only on Hedera testnet with drip enabled when wallet has under 6 HBAR", () => {
+    const hederaWithoutDrip = { ...hederaTestnetConfig, drip: undefined };
+    const sixHbar = 6n * 10n ** 18n;
+    expect(needsVaultCreationFunds(hederaTestnetConfig, sixHbar - 1n)).toBe(true);
+    expect(needsVaultCreationFunds(hederaTestnetConfig, 0n)).toBe(true);
+    expect(needsVaultCreationFunds(hederaTestnetConfig, sixHbar)).toBe(false);
+    expect(needsVaultCreationFunds(hederaTestnetConfig, undefined)).toBe(false);
+    expect(needsVaultCreationFunds(hederaWithoutDrip, 0n)).toBe(false);
+    expect(needsVaultCreationFunds({ ...baseSepoliaConfig, drip: { url: DRIP_URL } }, 0n)).toBe(false);
+  });
 
-  it("fetches and parses GET /v1/drip/status for eligible, cooldown, and paused responses", async () => {
+  it("formats native HBAR balances and PR #70 drip offer lines cleanly", () => {
+    expect(formatNativeBalance(250_000_000_000_000_000n, hederaTestnetConfig)).toBe("0.25 HBAR");
+    expect(formatNativeBalance(20n * 10n ** 18n, hederaTestnetConfig)).toBe("20 HBAR");
+    expect(formatDripAmountLabel({ asset: "tUSDC", amount: "1000.00" })).toBe("1,000 tUSDC");
+    expect(
+      formatDripOffer(
+        [
+          { asset: "HBAR", amount: "20" },
+          { asset: "tUSDC", amount: "1000", contract: TUSDC_CONTRACT },
+          { asset: "tWBTC", amount: "0.01", contract: TWBTC_CONTRACT },
+        ],
+        86_400n,
+      ),
+    ).toBe("Get 20 HBAR, 1,000 tUSDC, and 0.01 tWBTC to try Frog Farm. Once a day. No wallet signature needed.");
+  });
+});
+
+describe("PR #70 drip API client and error catalog", () => {
+  it("fetches and parses GET /v1/drip/status with amounts, contract addresses, turnstileSiteKey, eligibility, and lastDrip", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       expect(url).toBe(`${DRIP_URL}/v1/drip/status?address=${encodeURIComponent(ACCOUNT)}`);
       return new Response(
         JSON.stringify({
-          status: "eligible",
+          enabled: true,
+          chainId: 296,
           cooldownSeconds: 86400,
           amounts: [
-            { symbol: "HBAR", amount: "20" },
-            { symbol: "tUSDC", amount: "1000" },
-            { symbol: "tWBTC", amount: "0.01" },
+            { asset: "HBAR", amount: "20", rawAmount: "20000000000000000000", decimals: 18 },
+            { asset: "tUSDC", contract: TUSDC_CONTRACT, amount: "1000", rawAmount: "1000000000", decimals: 6 },
+            { asset: "tWBTC", contract: TWBTC_CONTRACT, amount: "0.01", rawAmount: "1000000", decimals: 8 },
           ],
+          turnstileSiteKey: SITE_KEY,
+          address: ACCOUNT,
+          eligible: false,
+          eligibleReason: "address-cooldown",
+          nextEligibleAt: "2026-12-06T12:00:00Z",
+          lastDrip: {
+            id: "drip_5f0c",
+            status: "confirmed",
+            address: ACCOUNT,
+            newAccount: true,
+            createdAt: "2026-12-05T12:00:00Z",
+            nextEligibleAt: "2026-12-06T12:00:00Z",
+            transfers: [
+              {
+                asset: "HBAR",
+                amount: "20",
+                status: "confirmed",
+                txHash: TX_HBAR,
+                hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+              },
+            ],
+          },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     });
 
-    const eligible = await fetchDripStatus(hederaWithDrip, ACCOUNT, { fetch: fetchMock as unknown as typeof fetch });
-    expect(eligible.status).toBe("eligible");
-    expect(eligible.amounts).toHaveLength(3);
+    const status = await fetchDripStatus(hederaTestnetConfig, ACCOUNT, { fetch: fetchMock as unknown as typeof fetch });
+    expect(status.enabled).toBe(true);
+    expect(status.chainId).toBe(296);
+    expect(status.turnstileSiteKey).toBe(SITE_KEY);
+    expect(status.amounts.map((a) => [a.asset, a.contract])).toEqual([
+      ["HBAR", undefined],
+      ["tUSDC", TUSDC_CONTRACT],
+      ["tWBTC", TWBTC_CONTRACT],
+    ]);
+    expect(status.eligible).toBe(false);
+    expect(status.eligibleReason).toBe("address-cooldown");
+    expect(status.lastDrip?.id).toBe("drip_5f0c");
+    expect(status.lastDrip?.transfers[0].hashscanUrl).toBe(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
 
-    const cooldown = parseDripStatus({
-      eligible: false,
-      nextEligibleAt: "2027-01-16T08:00:00.000Z",
-      amounts: [{ symbol: "HBAR", amount: 20 }],
-    });
-    expect(cooldown.status).toBe("cooldown");
-    expect(cooldown.nextEligibleAt).toBe(1_800_086_400n);
-
-    const paused = parseDripStatus({ status: "paused", message: "Refilling testnet treasury." });
-    expect(paused.status).toBe("paused");
-    expect(paused.message).toBe("Refilling testnet treasury.");
+    const disabled = parseDripStatus({ enabled: false, reason: "paused", chainId: 296, cooldownSeconds: 86400, amounts: [] });
+    expect(disabled.enabled).toBe(false);
+    expect(disabled.reason).toBe("paused");
   });
 
-  it("posts POST /v1/drip {address, turnstileToken} and handles sent, partial, cooldown, paused, and failed outcomes", async () => {
+  it("posts POST /v1/drip {address, turnstileToken, idempotencyKey} and handles 200, 202 pending, and untrusted URLs", async () => {
+    const key = "12345678-1234-4123-8123-1234567890ab";
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       expect(url).toBe(`${DRIP_URL}/v1/drip`);
       expect(init?.method).toBe("POST");
       expect(JSON.parse(String(init?.body))).toEqual({
         address: ACCOUNT,
         turnstileToken: "tok_abc",
+        idempotencyKey: key,
       });
       return new Response(
         JSON.stringify({
-          status: "sent",
+          id: "drip_1",
+          status: "confirmed",
+          address: ACCOUNT,
           transfers: [
-            { symbol: "HBAR", amount: "20", status: "sent", txHash: TX_HBAR },
-            { symbol: "tUSDC", amount: "1000", status: "sent", txHash: TX_USDC },
-            { symbol: "tWBTC", amount: "0.01", status: "sent", txHash: TX_WBTC },
+            {
+              asset: "HBAR",
+              amount: "20",
+              status: "confirmed",
+              txHash: TX_HBAR,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+            },
+            {
+              asset: "tUSDC",
+              contract: TUSDC_CONTRACT,
+              amount: "1000",
+              status: "confirmed",
+              txHash: TX_USDC,
+              hashscanUrl: "https://evil.example/phish",
+            },
+            {
+              asset: "tWBTC",
+              contract: TWBTC_CONTRACT,
+              amount: "0.01",
+              status: "confirmed",
+              txHash: TX_WBTC,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_WBTC}`,
+            },
           ],
         }),
-        { status: 200, headers: { "content-type": "application/json" } },
+        { status: 200, headers: { "content-type": "application/json", "Idempotent-Replay": "true" } },
       );
     });
 
     const sent = await requestDrip(
-      hederaWithDrip,
-      { address: ACCOUNT, turnstileToken: "tok_abc" },
+      hederaTestnetConfig,
+      { address: ACCOUNT, turnstileToken: "tok_abc", idempotencyKey: key },
       { fetch: fetchMock as unknown as typeof fetch },
     );
-    expect(sent.status).toBe("sent");
-    expect(sent.transfers.map((t) => t.txHash)).toEqual([TX_HBAR, TX_USDC, TX_WBTC]);
+    expect(sent.ok).toBe(true);
+    if (sent.ok) {
+      expect(sent.httpStatus).toBe(200);
+      expect(sent.idempotentReplay).toBe(true);
+      expect(sent.drip.status).toBe("confirmed");
+      expect(sent.drip.transfers[0].hashscanUrl).toBe(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+      // Untrusted non-hashscan URL is rejected cleanly
+      expect(sent.drip.transfers[1].hashscanUrl).toBeUndefined();
+      expect(sent.drip.transfers[1].contract).toBe(TUSDC_CONTRACT);
+    }
 
-    const partial = parseDripResult(
+    const pending = parseDripPostResponse(
       {
-        status: "partially_sent",
+        id: "drip_2",
+        status: "pending",
         transfers: [
-          { symbol: "HBAR", amount: "20", status: "sent", txHash: TX_HBAR },
-          { symbol: "tUSDC", amount: "1000", status: "failed", error: "RPC timeout", txHash: "not-a-hash" },
+          { asset: "HBAR", amount: "20", status: "confirmed", txHash: TX_HBAR },
+          { asset: "tUSDC", contract: TUSDC_CONTRACT, amount: "1000", status: "sent", txHash: TX_USDC },
+          { asset: "tWBTC", contract: TWBTC_CONTRACT, amount: "0.01", status: "planned" },
         ],
       },
-      207,
+      202,
     );
-    expect(partial.status).toBe("partial");
-    expect(partial.transfers[0].txHash).toBe(TX_HBAR);
-    expect(partial.transfers[1].txHash).toBeUndefined();
-    expect(partial.transfers[1].error).toBe("RPC timeout");
+    expect(pending.ok).toBe(true);
+    if (pending.ok) {
+      expect(pending.httpStatus).toBe(202);
+      expect(pending.drip.status).toBe("pending");
+      expect(pending.drip.transfers.map((t) => t.status)).toEqual(["confirmed", "sent", "planned"]);
+    }
+  });
 
-    const cooldown = parseDripResult({ nextEligibleAt: 1_800_086_400 }, 429);
-    expect(cooldown.status).toBe("cooldown");
-    expect(cooldown.nextEligibleAt).toBe(1_800_086_400n);
+  it("maps every PR #70 error code (400, 403, 409, 429, 502, 503) to short plain copy without banned words", () => {
+    const codes = [
+      "bad-request",
+      "invalid-address",
+      "turnstile-failed",
+      "refused-address",
+      "contract-address",
+      "cors-not-allowed",
+      "idempotency-mismatch",
+      "address-cooldown",
+      "ip-cooldown",
+      "cap-reached",
+      "drip-failed",
+      "disabled",
+      "paused",
+      "low-balance",
+      "pool-empty",
+      "busy",
+      "chain-unavailable",
+      "gas-price-high",
+      "gas-too-high",
+      "turnstile-unavailable",
+      "unavailable",
+    ];
+    for (const code of codes) {
+      const text = dripErrorMessage(code, { nextEligibleAt: 1_800_086_400n, retryAfterSeconds: 60 });
+      expect(text.length, code).toBeGreaterThan(10);
+      expect(text, code).not.toMatch(/[()—–]/);
+      expect(text, code).not.toMatch(/\bsafe(?:ly)?\b/i);
+    }
 
-    const paused = parseDripResult({ message: "Maintenance window." }, 503);
-    expect(paused.status).toBe("paused");
-    expect(paused.message).toBe("Maintenance window.");
+    expect(isRetryableDripError("drip-failed")).toBe(true);
+    expect(isRetryableDripError("busy")).toBe(true);
+    expect(isRetryableDripError("turnstile-failed")).toBe(false);
+    expect(isRetryableDripError("address-cooldown")).toBe(false);
+    expect(isRetryableDripError("idempotency-mismatch")).toBe(false);
 
-    const failed = parseDripResult({ error: "Turnstile check failed." }, 403);
-    expect(failed.status).toBe("failed");
-    expect(failed.message).toBe("Turnstile check failed.");
+    const err429 = parseDripPostResponse(
+      {
+        error: "address-cooldown",
+        message: "raw",
+        retryAfterSeconds: 3600,
+        nextEligibleAt: "2027-01-16T08:00:00Z",
+      },
+      429,
+    );
+    expect(err429.ok).toBe(false);
+    if (!err429.ok) {
+      expect(err429.error).toBe("address-cooldown");
+      expect(err429.message).toContain("Come back after Jan 16, 2027 · 08:00 UTC.");
+    }
+
+    const err502 = parseDripPostResponse({ error: "drip-failed", message: "rpc down" }, 502);
+    expect(err502.ok).toBe(false);
+    if (!err502.ok) {
+      expect(err502.error).toBe("drip-failed");
+      expect(err502.message).toBe("The transfers could not be sent and nothing was paid. You can try again.");
+    }
+
+    const waf429 = parseDripPostResponse(undefined, 429, { retryAfterHeader: "30" });
+    expect(waf429.ok).toBe(false);
+    if (!waf429.ok) {
+      expect(waf429.message).toContain("30s");
+    }
   });
 });
