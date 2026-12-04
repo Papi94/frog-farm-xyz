@@ -488,6 +488,12 @@ func (c *verifyChain) Owner(_ context.Context, v common.Address) (common.Address
 	return c.owners[v], nil
 }
 func (c *verifyChain) OperatorAddress() common.Address { return c.w.op }
+
+// AccountEVMAddress answers like a mirror node that knows no alias: the test owners are small numbers, which on
+// Hedera are long-zero addresses.
+func (c *verifyChain) AccountEVMAddress(context.Context, uint64) (common.Address, error) {
+	return common.Address{}, settings.ErrAccountUnresolved
+}
 func (c *verifyChain) Permit(ctx context.Context, v common.Address, tokens []common.Address, ids []*big.Int) (*settings.Permit, error) {
 	dec := c.w.tokens[tokens[0]].decimals
 	p := &settings.Permit{ChainID: 296, Now: uint64(now.Unix()), StableDecimals: &dec, Tokens: []settings.PermitToken{}}

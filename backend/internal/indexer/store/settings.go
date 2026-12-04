@@ -27,6 +27,9 @@ type TxFact struct {
 	// SplitError is a settings code when the calldata did not split into a vault call and a suffix but contains the
 	// suffix magic.
 	SplitError string `json:"splitError,omitempty"`
+	// FromEVM is, on Hedera only, the mirror node's evm_address for a long-zero From (settings.ResolveSender). The
+	// binding accepts it in place of From.
+	FromEVM *common.Address `json:"fromEvm,omitempty"`
 }
 
 // vaultSettings is a vault's settings history in chain order and the index of the current record per Farmhand.
@@ -48,7 +51,7 @@ func (st *state) applySettings(f TxFact, blockTime uint64, txLogs []RawLog) {
 	for i, l := range txLogs {
 		logs[i] = &types.Log{Address: l.Address, Topics: l.Topics, Data: l.Data}
 	}
-	bindErr := settings.Bind(settings.Tx{From: f.From, To: f.To, Status: f.Status, Logs: logs}, v.Address, v.Owner)
+	bindErr := settings.Bind(settings.Tx{From: f.From, FromEVM: f.FromEVM, To: f.To, Status: f.Status, Logs: logs}, v.Address, v.Owner)
 	var canonical []byte
 	var err error
 	if f.SplitError != "" {

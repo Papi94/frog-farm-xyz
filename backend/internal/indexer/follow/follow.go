@@ -120,6 +120,9 @@ type Config struct {
 	PersistEvery time.Duration
 	// RedactError renders an RPC error for the log without credentials from the RPC URL.
 	RedactError func(error) string
+	// Accounts resolves Hedera long-zero senders of settings transactions through the mirror node. Used only when
+	// the store's chain is Hedera; there it is required.
+	Accounts settings.AccountResolver
 }
 
 // ErrDeepReorg means a block the follower already processed is no longer canonical: a reorg went deeper than the
@@ -147,6 +150,9 @@ func New(r RPC, st *store.Store, cfg Config, logger *slog.Logger) (*Follower, er
 	}
 	if cfg.MaxBlockRange == 0 || cfg.AddressesPerQuery <= 0 || cfg.PollInterval <= 0 {
 		return nil, errors.New("follow: maxBlockRange, addressesPerQuery, and pollInterval must be positive")
+	}
+	if settings.IsHedera(m.ChainID) && cfg.Accounts == nil {
+		return nil, errors.New("follow: a Hedera chain needs a mirror node account resolver")
 	}
 	if cfg.RedactError == nil {
 		cfg.RedactError = func(error) string { return "rpc error" }
@@ -391,7 +397,14 @@ func (f *Follower) settingsTxs(ctx context.Context, logs []store.RawLog) ([]stor
 		if tx.Block != l.Block || tx.BlockHash != l.BlockHash {
 			return nil, errInconsistent
 		}
-		fact := store.TxFact{Vault: l.Address, Hash: l.TxHash, Block: l.Block, TxIndex: l.TxIndex, From: tx.From, To: tx.To, Status: tx.Status}
+		// A Hedera sender may be reported as its long-zero address. Resolve it before storing the fact, so a replay
+		// never needs the mirror node. An unreachable mirror node fails the range, which is retried with backoff,
+		// rather than recording a permanent not-owner.
+		if err := settings.ResolveSender(ctx, f.st.Meta().ChainID, &tx, common.Address{}, f.cfg.Accounts); err != nil {
+			return nil, fmt.Errorf("resolve settings sender: %w", err)
+		}
+		fact := store.TxFact{Vault: l.Address, Hash: l.TxHash, Block: l.Block, TxIndex: l.TxIndex, From: tx.From, To: tx.To,
+			Status: tx.Status, FromEVM: tx.FromEVM}
 		_, suffix, err := settings.SplitCalldata(tx.Input)
 		switch {
 		case err != nil && settings.HasMagic(tx.Input):

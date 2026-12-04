@@ -26,6 +26,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 // Environment variable names.
@@ -160,6 +161,9 @@ type Chain struct {
 	MarketHours         MarketHours    `json:"marketHours"`
 	Execution           Execution      `json:"execution"`
 	Preflight           Preflight      `json:"preflight"`
+	// MirrorURL is the Hedera mirror node that resolves long-zero senders when verifying settings. Hedera chains
+	// only; it defaults to settings.DefaultMirrorURL.
+	MirrorURL string `json:"mirrorUrl,omitempty"`
 }
 
 // Config is everything the farmhand command needs.
@@ -517,6 +521,11 @@ func (c *Chain) applyDefaults() {
 func (c Chain) Validate() error {
 	if c.ChainID == 0 {
 		return errors.New("chainId is required")
+	}
+	if c.MirrorURL != "" {
+		if err := settings.CheckMirrorURL(c.ChainID, c.MirrorURL); err != nil {
+			return err
+		}
 	}
 	if len(c.Tokens) == 0 || len(c.Tokens) > 32 {
 		return errors.New("tokens must list 1 to 32 entries")

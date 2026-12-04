@@ -46,6 +46,12 @@ func (f *fakeChain) Owner(context.Context, common.Address) (common.Address, erro
 	return f.owner, nil
 }
 func (f *fakeChain) OperatorAddress() common.Address { return vOperator }
+
+// AccountEVMAddress answers like a mirror node that knows no alias for the account. The test addresses are small
+// numbers, which on Hedera (296) are long-zero addresses.
+func (f *fakeChain) AccountEVMAddress(context.Context, uint64) (common.Address, error) {
+	return common.Address{}, ErrAccountUnresolved
+}
 func (f *fakeChain) Permit(_ context.Context, v common.Address, tokens []common.Address, ids []*big.Int) (*Permit, error) {
 	if v != vVault || len(tokens) != 2 || tokens[0] != vStable || tokens[1] != vAsset {
 		return nil, errors.New("unexpected permit query")

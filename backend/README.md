@@ -157,6 +157,8 @@ Each tick, at the `--interval` cadence:
 
 **Bounds.** `--max-vaults` caps the vaults served per tick; the rest are served on the following ticks in rotation. No vault starts once less than the per-vault reserve is left of `--tick-window`. The reserve is the receipt timeout plus the provider timeout plus 15 s for signal fetches. Every vault's calls end at the window. Every vault left out is logged at warn level and journaled as `skipped` with `max-vaults`, `tick-window`, or `canceled`.
 
+**Hedera senders.** On chains 295 and 296, a settings transaction whose `from` is the owner's long-zero address is resolved through the mirror node (`mirrorUrl` in the chain config, defaulting to the public mirror node), as described under "Hedera senders" in [design.md](../design.md). An unreachable mirror node holds the vault with a transient `settings-unverified:not-owner`.
+
 **Decision model.** It is built only when some vault's settings need it (`farmhand.SDKNeedsModel`, the Reviewer probe), from `OPENROUTER_API_KEY_FILE` or `OPENROUTER_API_KEY`, never from a flag. A vault whose settings need it while no key is configured holds with `model-unavailable`; other vaults are unaffected.
 
 ```sh

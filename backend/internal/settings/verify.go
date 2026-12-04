@@ -194,6 +194,16 @@ func Verify(ctx context.Context, chain Chain, indexer Indexer, v common.Address,
 	if err != nil {
 		return Verified{}, transient(ReasonChainUnreadable, err)
 	}
+	// On Hedera a sender may be reported as its long-zero address. Without a resolver, or with one that cannot reach
+	// the mirror node, the sender stays unresolved and Bind fails with not-owner; an unreachable mirror node is a
+	// transient hold, not a verdict.
+	var accounts AccountResolver
+	if r, ok := chain.(AccountResolver); ok {
+		accounts = r
+	}
+	if err := ResolveSender(ctx, chainID, &tx, owner, accounts); err != nil {
+		return Verified{}, &UnverifiedError{Reason: CodeNotOwner, Transient: true, Err: err}
+	}
 	if err := Bind(tx, v, owner); err != nil {
 		return Verified{}, unverified(CodeOf(err), err)
 	}

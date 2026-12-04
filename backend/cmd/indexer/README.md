@@ -49,6 +49,7 @@ At startup the indexer checks that the RPC reports the configured chain ID. It t
 | `addressesPerQuery` | `200` | The most vault addresses in one `eth_getLogs` filter. |
 | `pollIntervalSeconds` | `5` | Wait between polls once the follower has caught up. |
 | `dataDir` | required | Directory for the store. It is created with mode `0700` and the log file with `0600`. |
+| `mirrorUrl` | Hedera default | Hedera chains (295, 296) only: the mirror node origin that resolves a settings transaction's long-zero sender to its EVM address (see "Hedera senders" in [design.md](../../../design.md)). Defaults to `https://testnet.mirrornode.hedera.com` on 296 and `https://mainnet-public.mirrornode.hedera.com` on 295. While it cannot be reached, the follower retries the block range instead of recording the transaction. A store indexed before this rule must be rebuilt from `startBlock` (a fresh `dataDir`) for existing records to be re-validated. |
 | `ingest.listen` | required | `ip:port` on the tailnet interface. |
 | `ingest.reporterPerMinute`, `ingest.reporterBurst` | `60`, `20` | Token bucket per verified signer: the reporter for reports, the operator for authorizations. |
 | `ingest.globalPerMinute`, `ingest.globalBurst` | `600`, `100` | Token bucket for all ingest requests, checked before decoding. |
