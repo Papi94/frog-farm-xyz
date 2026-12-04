@@ -15,6 +15,7 @@ export interface DocsCatalogItem {
   summary: string;
   status: "live" | "planned";
   comingSoon?: boolean;
+  featured?: boolean;
   art?: DocsArtKey;
   vizLabel?: string;
 }
@@ -35,6 +36,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     title: "Start here",
     summary: "A 60-second tour of vaults, Farmhands, and on-chain limits.",
     status: "live",
+    featured: true,
     art: "chapterStart",
     vizLabel: "Interactive trade journey",
   },
@@ -44,25 +46,30 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "first-steps",
     title: "Your vault",
     summary: "Your own smart contract, owner-only withdrawals, and live networks.",
-    status: "planned",
+    status: "live",
+    art: "chapterVault",
   },
   {
     slug: "hiring-a-farmhand",
     order: 3,
     section: "first-steps",
     title: "Hiring a Farmhand",
-    summary: "What each permit limit enforces on-chain, changing limits, and Price Guard.",
+    summary: "What each permit limit enforces on-chain, the 6-hour clock, and changing limits.",
     status: "live",
+    featured: true,
     art: "chapterPermit",
-    vizLabel: "Interactive price check",
+    vizLabel: "Permit card + 6-hour clock",
   },
   {
     slug: "the-price-check",
     order: 4,
     section: "safety",
     title: "The price check",
-    summary: "How Price Guard compares every trade against Chainlink feeds and spreads.",
-    status: "planned",
+    summary: "A rule built into your vault that checks every fill against Chainlink feeds.",
+    status: "live",
+    featured: true,
+    art: "chapterScale",
+    vizLabel: "Interactive price slider",
   },
   {
     slug: "safety-and-risks",
@@ -70,7 +77,8 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "safety",
     title: "Safety and what can go wrong",
     summary: "Hard on-chain limits versus Farmhand promises, plus honest risks.",
-    status: "planned",
+    status: "live",
+    art: "chapterGate",
   },
   {
     slug: "meet-the-farmhands",
@@ -78,7 +86,9 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "crew-and-ledger",
     title: "Meet the Farmhands",
     summary: "Weathervane, Trench Digger, and Balancer explained in plain words.",
-    status: "planned",
+    status: "live",
+    featured: true,
+    art: "chapterCrew",
   },
   {
     slug: "journal-and-results",
@@ -86,7 +96,9 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "crew-and-ledger",
     title: "Reading the journal and results",
     summary: "Signed plain-sentence decisions, statuses, and results versus just holding.",
-    status: "planned",
+    status: "live",
+    art: "chapterJournal",
+    vizLabel: "Vault vs holding chart",
   },
   {
     slug: "range-orders",
@@ -94,8 +106,10 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "coming-soon",
     title: "Range orders",
     summary: "Fee-earning Uniswap liquidity bands that expire back to your vault.",
-    status: "planned",
+    status: "live",
     comingSoon: true,
+    art: "chapterStart",
+    vizLabel: "Interactive buy band",
   },
   {
     slug: "bring-your-own-agent",
@@ -103,8 +117,9 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "coming-soon",
     title: "Bring your own agent",
     summary: "Connect your own coding agent and wallet within your signed permit.",
-    status: "planned",
+    status: "live",
     comingSoon: true,
+    art: "chapterBuild",
   },
   {
     slug: "build-your-own-farmhand",
@@ -122,7 +137,8 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "reference",
     title: "Networks and test tokens",
     summary: "Base Sepolia, Hedera testnet, tUSDC, tWBTC, and upcoming mainnets.",
-    status: "planned",
+    status: "live",
+    art: "chapterVault",
   },
   {
     slug: "glossary",
@@ -130,7 +146,8 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "reference",
     title: "Glossary",
     summary: "Every plain word paired with its farm word.",
-    status: "planned",
+    status: "live",
+    art: "chapterJournal",
   },
   {
     slug: "faq",
@@ -138,7 +155,8 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     section: "reference",
     title: "FAQ",
     summary: "Straight answers to common questions about keys, permits, and testnets.",
-    status: "planned",
+    status: "live",
+    art: "chapterStart",
   },
 ];
 

@@ -5,6 +5,8 @@ import { docsArt } from "./art";
 import { DOCS_CATALOG, DOCS_SECTIONS, LIVE_CHAPTERS } from "./catalog";
 
 export function DocsHome() {
+  const featured = LIVE_CHAPTERS.filter((item) => item.featured);
+
   return (
     <article className="docs-cover">
       <header className="docs-cover-hero">
@@ -14,7 +16,7 @@ export function DocsHome() {
           </p>
           <h1>How your farm works</h1>
           <p className="docs-cover-lead">
-            Plain guides to vaults, Farmhands, signed permits, and Price Guard. Every rule is written in plain words and shown with interactive diagrams.
+            Plain guides to vaults, Farmhands, signed permits, and the price check. Every rule is written in plain words and shown with interactive diagrams.
           </p>
           <p className="docs-cover-risk">
             <Icon name="shield" /> Farmhands can lose money. Your vault limits how much.
@@ -37,11 +39,11 @@ export function DocsHome() {
       <section className="docs-cover-section" aria-labelledby="docs-ready-heading">
         <div className="docs-section-head">
           <h2 id="docs-ready-heading">Start reading</h2>
-          <p>Two core chapters with live interactive explainers.</p>
+          <p>Four key chapters with live interactive explainers.</p>
         </div>
 
         <div className="docs-featured-grid">
-          {LIVE_CHAPTERS.filter((item) => !item.comingSoon).map((item) => {
+          {featured.map((item) => {
             const artAsset = item.art ? docsArt[item.art] : undefined;
             return (
               <Link key={item.slug} href={`/docs/${item.slug}`} className="docs-featured-card">
@@ -68,7 +70,7 @@ export function DocsHome() {
       <section className="docs-cover-section" aria-labelledby="docs-map-heading">
         <div className="docs-section-head">
           <h2 id="docs-map-heading">Full almanac map</h2>
-          <p>Every chapter planned for the Field Guide, from your first vault to testnets and glossary.</p>
+          <p>Every chapter in the Field Guide, from your first vault to testnets, glossary, and FAQ.</p>
         </div>
 
         <div className="docs-map-grid">

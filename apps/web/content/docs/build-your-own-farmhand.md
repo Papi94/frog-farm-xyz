@@ -30,7 +30,7 @@ Every intent your strategy returns passes through the shared Frog Farm runner be
 | --- | --- | --- |
 | **Your strategy** | Reads data, evaluates rules, and returns a trade intent plus plain-sentence reasoning. | Never touches keys, never builds raw calldata, never skips checks. |
 | **The runner** | Checks active permit limits, checks the Chainlink price floor, simulates the call, and handles signing. | Cannot exceed your vault's signed permit or withdraw funds. |
-| **Your vault contract** | Enforces pair, per-trade cap, total budget, 6-hour window, expiry, and Price Guard on-chain. | Only your owner wallet can change rules or withdraw tokens. |
+| **Your vault contract** | Enforces pair, per-trade cap, total budget, 6-hour window, expiry, and the price check on-chain. | Only your owner wallet can change rules or withdraw tokens. |
 
 ## Why this split matters
 

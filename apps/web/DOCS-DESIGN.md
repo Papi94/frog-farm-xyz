@@ -21,21 +21,21 @@ The Field Guide lives under `/docs` with static export routes (`/docs/` for the 
 
 ### Full 13-Chapter Map
 
-| Order | Group | Slug | Title | Status in Step 1 | Embedded Viz |
+| Order | Group | Slug | Title | Status | Embedded Viz |
 | --- | --- | --- | --- | --- | --- |
 | 1 | First steps | `start-here` | Start here | **Live** | `trade-journey` |
-| 2 | First steps | `your-vault` | Your vault | Planned | — |
-| 3 | First steps | `hiring-a-farmhand` | Hiring a Farmhand | **Live** | `price-check` and planned `permit-card` + `rate-window` |
-| 4 | Safety and rules | `the-price-check` | The price check | Planned | `price-check` |
-| 5 | Safety and rules | `safety-and-risks` | Safety and what can go wrong | Planned | — |
-| 6 | Crew and ledger | `meet-the-farmhands` | Meet the Farmhands | Planned | — |
-| 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | Planned | `results-vs-holding` |
-| 8 | Coming soon | `range-orders` | Range orders | Planned · Coming soon | `range-orders` |
-| 9 | Coming soon | `bring-your-own-agent` | Bring your own agent | Planned · Coming soon | — |
+| 2 | First steps | `your-vault` | Your vault | **Live** | — |
+| 3 | First steps | `hiring-a-farmhand` | Hiring a Farmhand | **Live** | `permit-card`, `rate-window` |
+| 4 | Safety and rules | `the-price-check` | The price check | **Live** | `price-check` |
+| 5 | Safety and rules | `safety-and-risks` | Safety and what can go wrong | **Live** | — |
+| 6 | Crew and ledger | `meet-the-farmhands` | Meet the Farmhands | **Live** | — |
+| 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | **Live** | `results-vs-holding` |
+| 8 | Coming soon | `range-orders` | Range orders | **Live · Coming soon** | `range-orders` |
+| 9 | Coming soon | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
 | 10 | Coming soon | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
-| 11 | Reference | `networks-and-test-tokens` | Networks and test tokens | Planned | — |
-| 12 | Reference | `glossary` | Glossary | Planned | — |
-| 13 | Reference | `faq` | FAQ | Planned | — |
+| 11 | Reference | `networks-and-test-tokens` | Networks and test tokens | **Live** | — |
+| 12 | Reference | `glossary` | Glossary | **Live** | — |
+| 13 | Reference | `faq` | FAQ | **Live** | — |
 
 ### Navigation & Discoverability
 
@@ -109,29 +109,14 @@ Because zero third-party dependencies are allowed, `src/docs/markdown.ts` implem
 
 ## 5. Interactive Visualizations
 
-All visualizations are built strictly with SVG, CSS, and React, using the app's exact ink-and-parchment palette, `prefers-reduced-motion` + `.reduce-motion` support, full keyboard navigation, and explicit **"Interactive illustration · Not live data"** plates.
+All six visualizations are live, built strictly with SVG, CSS, and React, using the app's exact ink-and-parchment palette, `prefers-reduced-motion` + `.reduce-motion` support, full keyboard navigation, and explicit **"Interactive illustration · Not live data"** plates:
 
-### Built in Step 1
-
-1. **`trade-journey` — One trade's journey** (embedded in `start-here`)
-   - Animates a single example trade from Weathervane through five gates: **Signal** -> **Rules** -> **Model check** -> **Permit limits** -> **Price check** -> **Outcome**.
-   - Visually separates the **Farmhand's own promise** (off-chain gates 1 to 3) from **Your vault's hard limits** (on-chain gates 4 to 5) with a hand-drawn wooden fence boundary.
-   - Includes a scenario switcher (`Passing trade`, `Blocked by permit`, `Blocked by price check`), Play/Pause control, and clickable/focusable gate stations with a live plain-English inspector.
-2. **`price-check` — The price check slider** (embedded in `hiring-a-farmhand` and planned `the-price-check`)
-   - Interactive fill-price slider and spread preset toggle (`1.0%`, `1.5%`, `2.0%`) against an example Chainlink price.
-   - Hand-inked SVG price gauge showing the Chainlink stake, dynamically sized spread band, minimum allowed floor, blocked zone, and quoted fill marker alongside the Price-Guard Scarecrow art.
-   - Live pass/fail readout plus quick preset buttons, including a mispriced pool example illustrating the real Base Sepolia testnet guard behavior.
-
-### Planned for Step 2
-
-3. **`permit-card` — Interactive work permit** (`hiring-a-farmhand`)
-   - A wax-sealed contract card where hovering or focusing each clause highlights exactly what the vault checks on-chain (pair, per-trade cap, total budget, rate window, expiry, and spread).
-4. **`rate-window` — The 6-hour trade clock** (`hiring-a-farmhand`)
-   - An illustrated 6-hour farm dial showing 4 trade slots filling up, resting once full, and resetting cleanly when the window rolls over.
-5. **`range-orders` — Liquidity band explainer** (`range-orders`)
-   - An interactive price line moving through a buy liquidity band below market price, showing partial fill percentage, fees accruing, and expiry returning unfilled funds to the vault.
-6. **`results-vs-holding` — Vault vs just holding** (`journal-and-results`)
-   - A calm illustrative comparison chart showing how on-chain vault results are compared against simply holding the starting balance, clearly marked as an illustration.
+1. **`trade-journey` — One trade's journey** (`start-here`): Farmhand switch (`Weathervane` vs rules-only `Trench Digger`), scenario switcher (`Passing trade`, `Blocked by permit`, `Blocked by price check`), wooden fence separating off-chain Farmhand promise from on-chain vault hard limits, Play/Pause and step controls.
+2. **`permit-card` — Interactive work permit** (`hiring-a-farmhand`): Wax-sealed contract card where hovering, focusing, or clicking each clause highlights what your vault checks on-chain, plus a carry-over toggle for "keep the same total".
+3. **`rate-window` — The 6-hour trade clock** (`hiring-a-farmhand`): Hand-inked 6-hour clock dial paired with 4 trade slots filling up, blocking a 5th attempt while waiting for reset, and clearing at hour 6.
+4. **`price-check` — The price check slider** (`the-price-check`): Interactive fill-price slider and spread preset toggle (`1.0%`, `1.5%`, `2.0%`) with a neutral fair-price scale vault-seal emblem and exact dollar distance from the minimum allowed fill.
+5. **`results-vs-holding` — Vault vs just holding** (`journal-and-results`): Illustrative dual-line comparison chart with both an ahead example and a losing/behind example, explicitly labelled as made-up illustration numbers.
+6. **`range-orders` — Liquidity buy band explainer** (`range-orders`): Interactive Uniswap v3/v4 buy band below market price showing partial fill, full fill with example fees, and unfilled expiry returning funds straight to the vault.
 
 ---
 
@@ -139,8 +124,11 @@ All visualizations are built strictly with SVG, CSS, and React, using the app's 
 
 New spot illustrations follow the established Frog Farm Pepe-farmer style (`#162e20` hand-inked contours, flat warm matte fills, subtle vintage print stippling, genuine alpha transparency, zero text):
 
-- `public/art/docs-almanac-cover.webp` — Pepe farmer reading a linen-bound field almanac on a wooden bench, used on the `/docs` Field Guide cover.
-- `public/art/docs-chapter-start.webp` — Open field notebook, brass compass, wooden signpost, and seedling sprout, used on `Start here`.
-- `public/art/docs-chapter-permit.webp` — Pepe farmer stamping a parchment permit scroll with a crimson wax seal beside a wooden hourglass, used on `Hiring a Farmhand`.
+- `public/art/docs-almanac-cover.webp` — Pepe farmer reading a linen-bound field almanac on a wooden bench (`/docs`).
+- `public/art/docs-chapter-start.webp` — Open field notebook, brass compass, wooden signpost, and seedling sprout (`start-here`, `range-orders`, `faq`).
+- `public/art/docs-chapter-permit.webp` — Pepe farmer stamping a parchment permit scroll with a crimson wax seal beside a wooden hourglass (`hiring-a-farmhand`).
+- `public/art/docs-chapter-scale.webp` — Neutral antique brass two-pan balance scale on a wooden plinth beside a wrought-iron sprout vault seal (`the-price-check`).
+- `public/art/docs-chapter-crew.webp` — Brass frog weathervane, honey-wood digging shovel, wooden balance scale, and straw hat (`meet-the-farmhands`).
+- `public/art/docs-chapter-journal.webp` — Open stitched cream ledger with green checkmarks, dip pen in green inkwell, and magnifying glass (`journal-and-results`, `glossary`).
 
 All full-size raw renders stay outside the repository; only lightweight WebP exports are committed and logged in `apps/web/public/art/ASSETS.md`.

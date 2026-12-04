@@ -15,7 +15,7 @@ Frog Farm lets agents trade inside strict rules you set on-chain.
 
 1. **Your vault is yours alone.** Every farm is a smart contract owned only by your wallet. Only you can withdraw funds or run owner-only transactions.
 2. **Farmhands work inside a permit.** A Farmhand is an agent that works your farm. It can only trade inside the limits you sign.
-3. **Price Guard checks every fill.** A rule built into your vault blocks trades that fill too far below the Chainlink price.
+3. **The price check guards every fill.** A rule built into your vault blocks trades that fill too far below the Chainlink price.
 
 :::callout warning | Honest about risk
 Farmhands can lose money. Your vault limits how much.
@@ -32,19 +32,19 @@ Plain words come first across the app. Farm words add flavour without hiding wha
 | **Withdraw** | Harvest | Move tokens out of your vault back to your wallet. |
 | **Farmhand** | The crew | An agent with a signed permit to trade for your vault. |
 | **Permit** | Work contract | Your on-chain limits for pair, size, budget, window, and expiry. |
-| **Price Guard** | Price scarecrow | Your vault's on-chain Chainlink price floor. |
+| **The price check** | Price Guard | Your vault's on-chain Chainlink price floor. |
 
 ## Follow one trade from start to finish
 
 Every trade crosses two zones. First, the Farmhand decides whether it wants to trade. Then your vault contract enforces your hard limits on-chain before any swap settles.
 
-Use the toggle below to test a passing trade, a trade over your permit cap, or a trade blocked by Price Guard.
+Switch between **Weathervane** and rules-only **Trench Digger** below, and toggle passing or blocked trades.
 
 :::viz trade-journey
 :::
 
 :::callout rule | Hard limits vs Farmhand promises
-Your permit and Price Guard are hard limits enforced by your vault contract. Everything before that fence, such as Weathervane's signals, rules, and decision model, is the Farmhand's own promise.
+Your permit and the price check are hard limits enforced by your vault contract. Everything before that fence, such as Weathervane's signals, rules, and decision model, is the Farmhand's own promise.
 :::
 
 ## Meet the crew at a glance
@@ -61,8 +61,8 @@ Different Farmhands make decisions in different ways. None of them can move fund
 Frog Farm is live on **Base Sepolia** and **Hedera testnet** today. **Base** and **Hedera** mainnet are supported in the app, and are not deployed yet.
 
 - On **Hedera testnet**, you can try real vault permits with test tokens `tUSDC` and `tWBTC`.
-- On **Base Sepolia**, the public test pool is mispriced, so buys are blocked by Price Guard. That lets you watch the price check stop a bad fill on-chain.
+- On **Base Sepolia**, the public test pool is mispriced, so buys are blocked by the price check. That lets you watch the vault stop a bad fill on-chain.
 
 ## What to read next
 
-Ready to set real limits? Continue to [Hiring a Farmhand](/docs/hiring-a-farmhand) to learn what every number on a work permit means, or jump straight to [your farms](/).
+Continue to [Your vault](/docs/your-vault) to see how ownership and withdrawals work, or jump ahead to [Hiring a Farmhand](/docs/hiring-a-farmhand) to inspect a work permit up close.

@@ -7,7 +7,7 @@ import { DocsChapterView } from "./DocsChapterView";
 import { DocsHome } from "./DocsHome";
 import { DocsShell } from "./DocsShell";
 import { blocksToPlainText, type DocBlock } from "./markdown";
-import { isKnownVizId } from "./viz";
+import { isKnownVizId, VIZ_IDS } from "./viz";
 
 function collectVizIds(blocks: readonly DocBlock[]): string[] {
   const ids: string[] = [];
@@ -21,24 +21,26 @@ function collectVizIds(blocks: readonly DocBlock[]): string[] {
 }
 
 describe("Field Guide content and copy guardrails", () => {
-  it("loads every live chapter cleanly with valid visualization embeds", () => {
+  it("loads all 13 live chapters cleanly and embeds every visualization", () => {
     const chapters = loadAllLiveChapters();
+    expect(chapters.length).toBe(13);
     expect(chapters.length).toBe(LIVE_CHAPTERS.length);
-    expect(chapters.map((c) => c.slug)).toEqual([
-      "start-here",
-      "hiring-a-farmhand",
-      "build-your-own-farmhand",
-    ]);
 
+    const embeddedViz = new Set<string>();
     for (const chapter of chapters) {
       expect(chapter.blocks.length).toBeGreaterThan(0);
       for (const vizId of collectVizIds(chapter.blocks)) {
         expect(isKnownVizId(vizId), `Unknown viz id "${vizId}" in ${chapter.slug}`).toBe(true);
+        embeddedViz.add(vizId);
       }
+    }
+
+    for (const expectedViz of VIZ_IDS) {
+      expect(embeddedViz.has(expectedViz), `Missing visualization "${expectedViz}"`).toBe(true);
     }
   });
 
-  it("enforces strict copy rules: zero parentheses, zero em dashes, no hype, and AI at most once subtly", () => {
+  it("enforces strict copy rules: zero parentheses, zero em dashes, no scarecrow, no hype, and AI at most once subtly", () => {
     const chapters = loadAllLiveChapters();
     let aiCount = 0;
 
@@ -49,6 +51,7 @@ describe("Field Guide content and copy guardrails", () => {
     for (const item of DOCS_CATALOG) {
       const meta = `${item.title} ${item.summary} ${item.vizLabel ?? ""}`;
       expect(meta, `Catalog item ${item.slug}`).not.toMatch(/[()—]/);
+      expect(meta, `Retired name or scarecrow in ${item.slug}`).not.toMatch(/Steady Buyer|scarecrow/i);
       expect(item.title, `Catalog title ${item.slug}`).not.toMatch(/\bAI\b/);
     }
 
@@ -62,7 +65,7 @@ describe("Field Guide content and copy guardrails", () => {
       const prose = `${chapter.title}\n${chapter.eyebrow}\n${chapter.summary}\n${blocksToPlainText(chapter.blocks)}`;
       expect(prose, `Parentheses or em dash in ${chapter.slug}`).not.toMatch(/[()—]/);
       expect(prose, `Hype wording in ${chapter.slug}`).not.toMatch(/\bAPY\b|guaranteed profit|risk-free|AI-powered/i);
-      expect(prose, `Retired Farmhand name in ${chapter.slug}`).not.toMatch(/Steady Buyer/i);
+      expect(prose, `Retired name or scarecrow in ${chapter.slug}`).not.toMatch(/Steady Buyer|scarecrow/i);
 
       const aiMatches = prose.match(/\bAI\b/g);
       aiCount += aiMatches ? aiMatches.length : 0;
@@ -71,15 +74,15 @@ describe("Field Guide content and copy guardrails", () => {
     expect(aiCount).toBeLessThanOrEqual(1);
   });
 
-  it("returns null for planned or unknown slugs", () => {
-    expect(loadDocChapter("your-vault")).toBeNull();
+  it("returns null for unknown slugs", () => {
     expect(loadDocChapter("non-existent-chapter")).toBeNull();
   });
 
-  it("renders the Field Guide cover and live chapters without parentheses or em dashes in visible copy", () => {
+  it("renders the Field Guide cover and every chapter without parentheses, em dashes, or scarecrow in visible copy", () => {
     const stripTags = (html: string) => html.replace(/<[^>]+>/g, " ");
     const coverHtml = renderToStaticMarkup(createElement(DocsShell, { currentSlug: null }, createElement(DocsHome)));
     expect(stripTags(coverHtml)).not.toMatch(/[()—]/);
+    expect(coverHtml).not.toMatch(/price-scarecrow|scarecrow/i);
 
     for (const chapter of loadAllLiveChapters()) {
       const html = renderToStaticMarkup(
@@ -90,6 +93,7 @@ describe("Field Guide content and copy guardrails", () => {
         ),
       );
       expect(stripTags(html), `Visible copy in ${chapter.slug}`).not.toMatch(/[()—]/);
+      expect(html, `Scarecrow reference in ${chapter.slug}`).not.toMatch(/price-scarecrow|scarecrow/i);
     }
   });
 });
