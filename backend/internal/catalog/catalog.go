@@ -96,6 +96,7 @@ var simulationEntries = map[string]Entry{
 	"pool-history-short":       entry(GroupReason, "Held. The pool does not keep enough price history yet for your vault's pool check."),
 	"pool-not-found":           entry(GroupReason, "Held. The trade route names a pool that does not exist."),
 	"output-below-floor":       entry(GroupReason, "Held. The trade would have returned less than the minimum your settings allow."),
+	"oracle-check-required":    entry(GroupReason, "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade."),
 }
 
 // names render name fields: a name value with an entry renders as the entry.

@@ -47,6 +47,7 @@ const (
 	CodePoolHistoryShort      = "pool-history-short"
 	CodePoolNotFound          = "pool-not-found"
 	CodeOutputBelowFloor      = "output-below-floor"
+	CodeOracleCheckRequired   = "oracle-check-required"
 )
 
 // revertCodes maps custom error names and Error(string) reasons to their simulation error code.
@@ -55,6 +56,7 @@ var revertCodes = map[string]string{
 	"PoolOracleDeviation":   CodePoolOracleDeviation,
 	"ObservationTooShort":   CodePoolHistoryShort,
 	"PoolNotFound":          CodePoolNotFound,
+	"OracleCheckRequired":   CodeOracleCheckRequired,
 	// The vault's own output check, and SwapRouter02's minimum check, which the guarded adapter raises to its TWAP
 	// floor. The reason does not say which floor bound.
 	"InsufficientOutput":  CodeOutputBelowFloor,
@@ -63,8 +65,8 @@ var revertCodes = map[string]string{
 
 // SimulationCodes lists every code SimulationCode can return, sorted.
 func SimulationCodes() []string {
-	return []string{CodeOutputBelowFloor, CodePoolHistoryShort, CodePoolNotFound, CodePoolOracleDeviation,
-		CodePoolSpotTwapDeviation}
+	return []string{CodeOracleCheckRequired, CodeOutputBelowFloor, CodePoolHistoryShort, CodePoolNotFound,
+		CodePoolOracleDeviation, CodePoolSpotTwapDeviation}
 }
 
 // SimulationCode names a revert in err's chain by a simulation error code, such as pool-spot-twap-deviation for the

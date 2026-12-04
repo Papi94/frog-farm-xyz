@@ -293,6 +293,11 @@
       "template": "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue.",
       "fields": []
     },
+    "oracle-check-required": {
+      "group": "reason",
+      "template": "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade.",
+      "fields": []
+    },
     "oracle-unchecked": {
       "group": "reason",
       "template": "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",

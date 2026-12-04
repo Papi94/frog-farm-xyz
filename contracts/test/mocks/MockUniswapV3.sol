@@ -89,6 +89,8 @@ contract MockV3Factory {
 contract MockSwapRouter02 {
     address public immutable factory;
     uint256 public impactBps;
+    /// @dev Share of amountIn the swap consumes, as a v3 swap that reaches its price limit consumes less.
+    uint256 public consumeBps = 10_000;
     uint256 public lastAmountOutMinimum;
 
     constructor(address factory_) {
@@ -99,11 +101,15 @@ contract MockSwapRouter02 {
         impactBps = bps;
     }
 
+    function setConsumeBps(uint256 bps) external {
+        consumeBps = bps;
+    }
+
     function exactInput(ISwapRouter02.ExactInputParams calldata p) external returns (uint256 amountOut) {
         lastAmountOutMinimum = p.amountOutMinimum;
         address tokenIn = address(bytes20(p.path[:20]));
-        IERC20(tokenIn).transferFrom(msg.sender, address(this), p.amountIn);
-        amountOut = p.amountIn;
+        amountOut = p.amountIn * consumeBps / 10_000;
+        IERC20(tokenIn).transferFrom(msg.sender, address(this), amountOut);
         address tokenOut;
         for (uint256 o; o + 20 < p.path.length; o += 23) {
             address a = address(bytes20(p.path[o:o + 20]));
@@ -117,5 +123,19 @@ contract MockSwapRouter02 {
         amountOut = amountOut * (10_000 - impactBps) / 10_000;
         require(amountOut >= p.amountOutMinimum, "Too little received");
         MockERC20(tokenOut).mint(p.recipient, amountOut);
+    }
+}
+
+/// @notice ERC20 that burns 1% of every transfer, to test the adapter's received-input check.
+contract MockFeeERC20 is MockERC20 {
+    constructor(string memory name_, string memory symbol_, uint8 decimals_) MockERC20(name_, symbol_, decimals_) {}
+
+    function _update(address from, address to, uint256 value) internal override {
+        if (from != address(0) && to != address(0)) {
+            uint256 fee = value / 100;
+            super._update(from, address(0), fee);
+            value -= fee;
+        }
+        super._update(from, to, value);
     }
 }

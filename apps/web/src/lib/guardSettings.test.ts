@@ -5,6 +5,7 @@ import { frogVaultAbi, guardedUniswapV3AdapterAbi } from "@/abi";
 import {
   DEFAULT_GUARD_CONFIG,
   GUARD_BOUNDS,
+  readGuardProfile,
   readGuardSettings,
   readTwapQuote,
   resetGuardConfigTx,
@@ -48,6 +49,10 @@ describe("guard settings constants", () => {
     expect(validateGuardConfig(DEFAULT_GUARD_CONFIG)).toEqual({});
     const bad: GuardConfig = { ...DEFAULT_GUARD_CONFIG, maxSlippageBps: 501, twapWindow: 119, maxSpotTwapDeviationBps: 1.5 };
     expect(Object.keys(validateGuardConfig(bad)).sort()).toEqual(["maxSlippageBps", "maxSpotTwapDeviationBps", "twapWindow"]);
+    expect(validateGuardConfig({ ...DEFAULT_GUARD_CONFIG, oracleCheckDisabled: true }, { oracleRequired: true })).toHaveProperty(
+      "oracleCheckDisabled",
+    );
+    expect(validateGuardConfig({ ...DEFAULT_GUARD_CONFIG, oracleCheckDisabled: true })).toEqual({});
     // Opted-out checks keep in-range values.
     expect(validateGuardConfig({ ...DEFAULT_GUARD_CONFIG, oracleCheckDisabled: true, maxSpotOracleDeviationBps: 0 })).toHaveProperty(
       "maxSpotOracleDeviationBps",
@@ -103,8 +108,10 @@ describe("guard settings reads", () => {
         result: [DEFAULT_GUARD_CONFIG, true],
       }),
       twapQuote: encodeFunctionResult({ abi: guardedUniswapV3AdapterAbi, functionName: "twapQuote", result: [999_500n, 994_503n] }),
+      oracleRequired: encodeFunctionResult({ abi: guardedUniswapV3AdapterAbi, functionName: "oracleRequired", result: true }),
     });
     await expect(readGuardSettings(c, adapter, vault)).resolves.toEqual({ config: DEFAULT_GUARD_CONFIG, isDefault: true });
+    await expect(readGuardProfile(c, adapter)).resolves.toEqual({ oracleRequired: true });
     await expect(readTwapQuote(c, adapter, vault, "0x01", 1_000_000_000n)).resolves.toEqual({
       twapAmountOut: 999_500n,
       minAmountOut: 994_503n,
@@ -147,8 +154,23 @@ describe("guard revert copy", () => {
     expect(text(tooLittle)).toContain("the vault's Chainlink floor or the pool guard's slippage limit");
   });
 
-  it("shares PriceFloor errors with the vault", () => {
+  it("keeps the vault's attribution for the PriceFloor errors both declare", () => {
     const stale = encodeErrorResult({ abi: guardedUniswapV3AdapterAbi, errorName: "StalePrice", args: [pool] });
-    expect(decodeRevert(stale)?.sources).toEqual(["FrogVault", "GuardedUniswapV3Adapter"]);
+    expect(decodeRevert(stale)?.sources).toEqual(["FrogVault"]);
+    // Errors the vault does not declare still name the adapters that do.
+    const mismatch = encodeErrorResult({ abi: guardedUniswapV3AdapterAbi, errorName: "PathTokenMismatch" });
+    expect(decodeRevert(mismatch)?.sources).toEqual(["UniswapV3Adapter", "GuardedUniswapV3Adapter"]);
+  });
+
+  it("explains the production profile and input errors", () => {
+    expect(
+      text(encodeErrorResult({ abi: guardedUniswapV3AdapterAbi, errorName: "OracleCheckRequired", args: [pool] })),
+    ).toContain("requires the Chainlink check");
+    expect(text(encodeErrorResult({ abi: guardedUniswapV3AdapterAbi, errorName: "OracleOptOutNotAllowed" }))).toContain(
+      "cannot be turned off",
+    );
+    expect(
+      text(encodeErrorResult({ abi: guardedUniswapV3AdapterAbi, errorName: "InputNotReceived", args: [99n, 100n] })),
+    ).toContain("fee-on-transfer");
   });
 });

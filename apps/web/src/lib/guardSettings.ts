@@ -56,9 +56,18 @@ export const GUARD_BOUNDS: Readonly<Record<NumericField, { min: number; max: num
   twapWindow: { min: 120, max: 3_600 },
 });
 
-/** Field errors for values the adapter would reject. Every value is checked, even for a check that is opted out of. */
-export function validateGuardConfig(config: GuardConfig): Partial<Record<NumericField, string>> {
-  const errors: Partial<Record<NumericField, string>> = {};
+/**
+ * Field errors for values the adapter would reject. Every value is checked, even for a check that is opted out of. On
+ * a production-profile adapter (`oracleRequired`), the Chainlink opt-out is rejected too.
+ */
+export function validateGuardConfig(
+  config: GuardConfig,
+  profile: { oracleRequired?: boolean } = {},
+): Partial<Record<NumericField | "oracleCheckDisabled", string>> {
+  const errors: Partial<Record<NumericField | "oracleCheckDisabled", string>> = {};
+  if (profile.oracleRequired && config.oracleCheckDisabled) {
+    errors.oracleCheckDisabled = "this adapter requires the Chainlink check";
+  }
   for (const field of Object.keys(GUARD_BOUNDS) as NumericField[]) {
     const { min, max } = GUARD_BOUNDS[field];
     const value = config[field];
@@ -81,6 +90,24 @@ function args(config: GuardConfig) {
     maxSlippageBps: config.maxSlippageBps,
     twapWindow: config.twapWindow,
   };
+}
+
+/**
+ * Reads the adapter's profile. With `oracleRequired` (the production profile) the Chainlink check cannot be turned
+ * off, and swaps revert while the vault has the oracle check off for either token.
+ */
+export async function readGuardProfile(
+  client: Pick<PublicClient, "readContract">,
+  adapter: Address,
+  blockNumber?: bigint,
+): Promise<{ oracleRequired: boolean }> {
+  const oracleRequired = await client.readContract({
+    address: adapter,
+    abi: guardedUniswapV3AdapterAbi,
+    functionName: "oracleRequired",
+    blockNumber,
+  });
+  return { oracleRequired };
 }
 
 /** Reads the settings that apply to `vault`'s swaps. */
