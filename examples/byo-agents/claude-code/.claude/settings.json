@@ -5,7 +5,8 @@
       "mcp__frogfarm",
       "WebSearch",
       "WebFetch",
-      "Bash(shasum -a 256 -c skill.sha256)"
+      "Bash(shasum -a 256 -c skill.sha256)",
+      "Bash(sha256sum -c skill.sha256)"
     ],
     "deny": [
       "Edit",

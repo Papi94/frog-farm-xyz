@@ -225,6 +225,7 @@ var (
 		{"action":"edit","resource":"*","effect":"deny"},
 		{"action":"shell","resource":"*","effect":"ask"},
 		{"action":"shell","resource":"shasum -a 256 -c skill.sha256","effect":"allow"},
+		{"action":"shell","resource":"sha256sum -c skill.sha256","effect":"allow"},
 		{"action":"external_directory","resource":"*","effect":"deny"},
 		{"action":"webfetch","resource":"*","effect":"allow"},
 		{"action":"websearch","resource":"*","effect":"allow"}]`)
@@ -233,7 +234,8 @@ var (
 	claudeSettings = []byte(`{
 		"permissions": {
 			"defaultMode": "default",
-			"allow": ["mcp__frogfarm", "WebSearch", "WebFetch", "Bash(shasum -a 256 -c skill.sha256)"],
+			"allow": ["mcp__frogfarm", "WebSearch", "WebFetch", "Bash(shasum -a 256 -c skill.sha256)",
+				"Bash(sha256sum -c skill.sha256)"],
 			"deny": ["Edit", "Write", "NotebookEdit", "Read(~/.ssh/**)", "Read(~/.claude.json)",
 				"Read(~/.config/opencode/**)", "Read(**/*.key)"]
 		},
@@ -428,12 +430,18 @@ func TestBYOTemplatesPrompts(t *testing.T) {
 			t.Errorf("%s does not point at the hosted skill", name)
 		}
 	}
-	// The README's setup checks the published hash list and manifest against the pins before downloading, and warns
-	// against the flags that switch the host permissions off.
-	for _, want := range []string{`for c in curl jq shasum; do command -v "$c" >/dev/null || echo "install $c first"; done`,
-		`curl -fsS -o SHA256SUMS "$base/SHA256SUMS"`, "| diff - skill.sha256",
+	// The README's setup accepts shasum or sha256sum, checks the published hash list and manifest against the pins
+	// before downloading, and warns against the flags that switch the host permissions off. "install shasum first"
+	// alone would send Linux users after a tool they do not need.
+	if strings.Contains(files["README.md"], "for c in curl jq shasum") {
+		t.Error("README.md: the prerequisite check must accept sha256sum as well as shasum")
+	}
+	for _, want := range []string{`for c in curl jq; do command -v "$c" >/dev/null || echo "install $c first"; done`,
+		`command -v shasum >/dev/null || command -v sha256sum >/dev/null || echo "install shasum or sha256sum first"`,
+		`sha256check() { if command -v shasum >/dev/null; then shasum -a 256 -c "$1"; else sha256sum -c "$1"; fi; }`,
+		"\nsha256check skill.sha256\n", `curl -fsS -o SHA256SUMS "$base/SHA256SUMS"`, "| diff - skill.sha256",
 		`curl -fsS -o manifest.json "$origin/agents/v1/manifest.json"`, "diff published.sha256 pinned.sha256",
-		"shasum -a 256 -c skill.sha256", "Never add `--auto`", "`--dangerously-skip-permissions`"} {
+		"Never add `--auto`", "`--dangerously-skip-permissions`"} {
 		if !strings.Contains(files["README.md"], want) {
 			t.Errorf("README.md: missing %q", want)
 		}
@@ -441,6 +449,7 @@ func TestBYOTemplatesPrompts(t *testing.T) {
 	for _, name := range []string{"opencode/AGENTS.md", "claude-code/CLAUDE.md"} {
 		// The local rules are authoritative and the skill is read only from a copy matching the pinned hashes.
 		for _, want := range []string{"## This file is authoritative", "run exactly `shasum -a 256 -c skill.sha256`",
+			"run exactly `sha256sum -c skill.sha256` instead",
 			"stop, tell the user which files differ, and ask what to do", "Never fetch the skill or its references from the web"} {
 			if !strings.Contains(files[name], want) {
 				t.Errorf("%s: missing %q", name, want)

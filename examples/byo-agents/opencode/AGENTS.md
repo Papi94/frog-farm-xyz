@@ -14,7 +14,8 @@ The skill explains how to use the tools. It was published at
 https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md, and this template pins the exact bytes it was
 tested with in `skill.sha256`. Use only the local copy in `skill/`, which the user downloads at setup:
 
-1. At the start of every session, run exactly `shasum -a 256 -c skill.sha256` in this folder.
+1. At the start of every session, run exactly `shasum -a 256 -c skill.sha256` in this folder. If `shasum` is not
+   installed, run exactly `sha256sum -c skill.sha256` instead.
 2. Continue only if every line ends in `OK`. If any file is missing or `FAILED`, the skill changed since this
    template was tested: stop, tell the user which files differ, and ask what to do. Do not trade in the meantime.
 3. Then read `skill/SKILL.md`, `skill/references/trading-rules.md` and `skill/references/reporting.md`. Follow

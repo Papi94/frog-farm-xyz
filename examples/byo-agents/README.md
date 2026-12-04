@@ -81,13 +81,13 @@ export FROGFARM_REPORTER_KEY_FILE=/absolute/path/to/reporter.key
 Set them only in that shell. Never paste a key into the chat.
 
 Each template folder needs a local copy of the skill that matches its `skill.sha256`. The setup needs `curl`, `jq`
-and `shasum`. Check that all three are installed first. This prints nothing when they are:
+and one SHA-256 checker: `shasum`, which macOS has, or `sha256sum`, which most Linux systems have. Both read the same
+file. Check first. This prints nothing when everything is there:
 
 ```sh
-for c in curl jq shasum; do command -v "$c" >/dev/null || echo "install $c first"; done
+for c in curl jq; do command -v "$c" >/dev/null || echo "install $c first"; done
+command -v shasum >/dev/null || command -v sha256sum >/dev/null || echo "install shasum or sha256sum first"
 ```
-
-On Linux without `shasum`, `sha256sum -c skill.sha256` reads the same file.
 
 Then fetch the manifest, the published hash list and the skill files from one origin, and check all three against
 the pinned hashes. Run this in the template folder, `opencode` or `claude-code`, and stop at the first step that
@@ -96,6 +96,8 @@ prints a difference or fails:
 ```sh
 origin=https://ui-game-preview.frogfarm.pages.dev
 base=$origin/agents/v1/0.1.0
+# Use shasum where it exists, else sha256sum.
+sha256check() { if command -v shasum >/dev/null; then shasum -a 256 -c "$1"; else sha256sum -c "$1"; fi; }
 
 # 1. The published hash list must equal the pinned one. No output means they match.
 curl -fsS -o SHA256SUMS "$base/SHA256SUMS"
@@ -111,11 +113,12 @@ diff published.sha256 pinned.sha256
 awk '{print $2}' skill.sha256 | while read -r f; do
   curl -fsS --create-dirs -o "$f" "$base/${f#skill/}"
 done
-shasum -a 256 -c skill.sha256
+sha256check skill.sha256
 ```
 
 If you have the Frog Farm repository at the commit these templates came from, you can instead copy
-`apps/web/public/agents/v1/0.1.0/` to `skill/` and run only the last command.
+`apps/web/public/agents/v1/0.1.0/` to `skill/` and run only `shasum -a 256 -c skill.sha256`, or
+`sha256sum -c skill.sha256`.
 
 A difference or a `FAILED` line means the site serves a different version of the skill from the one these templates
 pin. It may be older, because a deployment has not caught up, or newer, because the skill changed after the
@@ -163,7 +166,7 @@ that has the variables. With nobody to approve, OpenCode refuses every shell com
 2. Start Claude Code from the same shell with `claude`, and accept the trust prompt for this folder. Until you
    do, Claude Code ignores the folder's allow rules, so the hash check would ask too. `.claude/settings.json`
    enables the `frogfarm` project server and sets the permissions:
-   - it allows the frogfarm tools, WebSearch, WebFetch and the exact hash check;
+   - it allows the frogfarm tools, WebSearch, WebFetch and the exact hash check, with `shasum` or `sha256sum`;
    - it sets the permission mode to `default`, so every other shell command asks you first, even if your own
      settings use another mode;
    - it denies Edit, Write, NotebookEdit and reads of `~/.ssh`, `~/.claude.json`, OpenCode's config and `*.key`
