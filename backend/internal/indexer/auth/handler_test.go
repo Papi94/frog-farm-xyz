@@ -47,12 +47,14 @@ type fakeCaller struct {
 	valid map[common.Address][]byte // wallet -> the signature it accepts
 	err   error
 	calls int
+	gas   []uint64 // the Gas of every call
 }
 
 func (f *fakeCaller) CallContract(ctx context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	f.gas = append(f.gas, msg.Gas)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -575,7 +577,7 @@ func TestERC1271ReturnShapes(t *testing.T) {
 		"short":            {[]byte{0x16, 0x26, 0xba}, false},
 		"bytes4 plus junk": {[]byte{0x16, 0x26, 0xba, 0x7e, 0}, false},
 	} {
-		err := verifySignature(context.Background(), magicCaller(c.out), wallet, common.Hash{1}, []byte{1, 2, 3})
+		err := verifySignature(context.Background(), magicCaller(c.out), wallet, common.Hash{1}, []byte{1, 2, 3}, DefaultContractCallGas)
 		if (err == nil) != c.good {
 			t.Errorf("%s: %v", name, err)
 		}
