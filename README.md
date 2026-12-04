@@ -4,14 +4,14 @@ Frog Farm is a DeFi smart vault that lets owners delegate specific on-chain acti
 
 An owner deploys a personal vault, deposits tokens, and signs a permit for an agent: which tokens it may swap, through which routes, how much per trade and in total, how often, and until when. The vault checks every agent trade against that permit and, by default, against a Chainlink price floor; owners can switch the price check off per token (see [Guardrails](#guardrails)). Only the owner can withdraw. Revoking a permit stops the agent's next trade. The agent can be a built-in Farmhand that Frog Farm runs, or the owner's own AI agent.
 
-Testnets only. No mainnet is deployed.
+Testnets only. No mainnet is deployed. The web app runs at [ui-game-preview.frogfarm.pages.dev](https://ui-game-preview.frogfarm.pages.dev).
 
-> **TODO (lead/owner):** add the public web app URL. `frogfarm.xyz` did not resolve on 2026-12-05.
+<!-- TODO(lead/owner): switch the app URL to frogfarm.xyz once the owner approves its DNS. -->
 
 | Network | Status | Swap venue |
 | --- | --- | --- |
 | Hedera testnet (296) | Vaults, built-in Farmhands, bring-your-own agents, signed reports, indexer | Demo `OracleSwapAdapter`, see [Hedera](#hedera) |
-| Base Sepolia (84532) | Vaults, the Uniswap v3 adapter, the built-in Trench Digger (in PR #71); bring-your-own agents for pairing and simulation only on `main`, because the public pools sit below the price floor | Uniswap v3 through `UniswapV3Adapter`, on our own tUSDC/tWBTC pool (in PR #71) |
+| Base Sepolia (84532) | Vaults, the Uniswap v3 adapter, the built-in Trench Digger (in PR #71); bring-your-own agents: the binary can trade here, but on `main` its manifest marks Base Sepolia `live-limited`, because the public pools sit below the price floor so trades usually hold; PR #71 moves it to our own pool | Uniswap v3 through `UniswapV3Adapter`, on our own tUSDC/tWBTC pool (in PR #71) |
 | Base, Hedera mainnet | Not deployed | |
 
 ## How the agents decide
@@ -22,7 +22,7 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 2. **Rules.** Each built-in Farmhand is a versioned rulebook in Go. It reads a snapshot and returns only an intent (hold, buy or sell the focus asset, with a size request) and typed reasons such as `below-high` with a percentage and a price. It cannot set a route, a minimum output, a recipient or a grant ([`farmhand/sdk/strategy.go`](backend/farmhand/sdk/strategy.go), [`intent.go`](backend/farmhand/sdk/intent.go), [`reason.go`](backend/farmhand/sdk/reason.go)).
 3. **Checks before and after the rules.** The SDK engine settles each tick in a fixed order, and the first stage that says no wins: the permit (live, unexpired, budget left, a trade left in the rate window), the vault's price feeds, signal freshness, guards, the strategy, checks on its intent, the sizer, the clamp to the permit, a minimum size, and guards after sizing ([`engine.go#L275-L505`](backend/farmhand/sdk/engine.go#L275-L505)).
 4. **Vetoes.** Guards can only hold or shrink a trade. The News Gate holds new buys around FOMC and CPI releases, during a stablecoin depeg, and for 72 hours after a large exchange hack; it never holds a sell ([`backend/farmhands/newsgate`](backend/farmhands/newsgate)). An optional decision model can veto a sized buy, never a sell ([`review.go#L138-L219`](backend/farmhand/sdk/review.go#L138-L219)); see [AI usage](#ai-usage).
-5. **Permit and price gate.** The runner re-reads the grant, token settings, rate limit, route allowlist and balance on-chain. It takes the smaller of the engine's size and the grant's limits again, offers only routes whose hash the grant allows, and sets the minimum output to the vault's own oracle floor for that exact amount ([`policy.go#L359-L387`](backend/internal/policy/policy.go#L359-L387)). Preflights hold when gas or adapter inventory would make the trade fail.
+5. **Permit and price gate.** The runner checks the grant, token settings, rate limit and balance from the tick's on-chain snapshot. It takes the smaller of the engine's size and the grant's limits again, reads on-chain which routes the grant allows, and reads the vault's own oracle floor for that exact amount as the minimum output ([`policy.go#L266-L430`](backend/internal/policy/policy.go#L266-L430)). Preflights hold when gas or adapter inventory would make the trade fail.
 6. **Simulation and signing.** The decision is encoded to the strict `decision.v1` schema, simulated with `eth_call` against `FrogVault.execute`, and only then signed with the scoped operator key and submitted. The vault checks everything again at execution.
 7. **Signed report.** After the audit record is written, a separate reporter key signs an EIP-712 report of the decision, with typed reasons and the checks that passed, and sends it to the indexer ([`report.go#L306-L333`](backend/internal/report/report.go#L306-L333), spec in [`schemas/reports`](schemas/reports/README.md)). Reporting runs outside the trade path and never changes a decision.
 8. **Journal.** The web app verifies each report's signatures in the browser and renders its reason codes as plain sentences next to the on-chain trade. On-chain facts always win over reports.
@@ -35,11 +35,10 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 ### Bring your own agent
 
-An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a skill ([`apps/web/public/agents/v1/0.1.0/SKILL.md`](apps/web/public/agents/v1/0.1.0/SKILL.md)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
+An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill ([`SKILL.md`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md), source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md), with the signed chain manifest at [`/agents/v1/manifest.json`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/manifest.json)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
 
-On `main`, the binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and submit reports. `propose_permission` returns a pairing link for a first permit, or a link to change or revoke one, which the owner opens and signs with their own wallet. The agent holds its own operator key, which can only trade inside that permit, and a separate reporter key. Still in review: the web app's pairing and inbox screens and their browser checks (PRs #56 and #54), and indexer-backed agent proposals (PR #67). The Hedera proof below ran before PRs #45 and #50 merged: the agent's binary was built from commit `aad4074`, which is now in `main`, and the owner signed the pairing link on a preview build of the web app.
+On `main`, the binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and submit reports. `propose_permission` returns a pairing link for a first permit, or a link to change or revoke one, which the owner opens and signs with their own wallet. The agent holds its own operator key, which can only trade inside that permit, and a separate reporter key. Indexer-backed agent proposals (PR #67) are on `main`. Still in review: the web app's pairing and inbox screens and their browser checks (PRs #56 and #54). The Hedera proof below ran before PRs #45 and #50 merged: the agent's binary was built from commit `aad4074`, which `main` now contains, and a scripted MetaMask driver signed the pairing link as the testnet owner account, on a preview build of the web app.
 
-> **TODO (lead):** confirm the public URL where the skill and `manifest.json` are served, and link it here.
 
 ### Proof on Hedera testnet
 
@@ -47,13 +46,13 @@ All transactions below succeeded. Each was checked on the Hedera mirror node, an
 
 | What | Agent | Decision | Transaction |
 | --- | --- | --- | --- |
-| Pairing: the owner signs a permit for a bring-your-own agent (grant 8: 10 tUSDC per trade, 30 total, 2 trades per 6 hours) | DeepSeek V4.1 Flash through OpenCode, using only the hosted skill and the local MCP | | [`0xb4fb6d…6017`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xb4fb6dae2d35d2e2cb232183224a906951c815c1565f85ca2a358dce82906017) |
+| Pairing: a permit for a bring-your-own agent, signed as the testnet owner by a scripted MetaMask driver (grant 8: 10 tUSDC per trade, 30 total, 2 trades per 6 hours) | DeepSeek V4.1 Flash through OpenCode, using only the hosted skill and the local MCP | | [`0xb4fb6d…6017`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xb4fb6dae2d35d2e2cb232183224a906951c815c1565f85ca2a358dce82906017) |
 | Buy: 10 tUSDC for 0.00020016 tWBTC, floor 0.00019715 | DeepSeek agent | Its own buy signal. No signed report: the report ingest had no DNS record yet | [`0x314e3e…aa90`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x314e3eb3cc57536d00005ba48c6a5bdaf4f4eb06503d3221c5baef1ce17aca90) |
-| Buy: 10 tUSDC for 0.00020252 tWBTC, floor 0.00019947 | DeepSeek agent | `byo-buy-signal` at $49,116.74, with signed decision and execution reports | [`0xa91561…c734`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xa9156155582efea0a99808f3802abf7dbd032afcf96618a5f0cbe141e195c734) |
-| Sell: 0.00198275 tWBTC for 99.01 tUSDC, floor 97.52 | Weathervane, vault [`0x0e68…f74a`](https://indexer-hedera.frogfarm.xyz/v1/vaults/0x0e68d916d13aca69f8138c1f234716a6a8a5f74a/activity) | `trend-off`: the daily close of $52,752.73 was 26.04 percent below its 50-day average of $71,332.29. Signed reports | [`0x38e12c…a64b`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x38e12c3d968230224656fce121368b891deb693e7594f1e7008d7d84c22ca64b) |
-| Buy: 50 tUSDC for 0.00100173 tWBTC, floor 0.00098664 | Trench Digger, vault `0xeA9B…Fa57` | `below-high`: $49,814.11 was 19.81 percent below the 7-day high of $62,122.55, against an 8 percent trigger. Signed reports | [`0x412002…c818`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818) |
+| Buy: 10 tUSDC for 0.00020252 tWBTC, floor 0.00019947 | DeepSeek agent | `byo-buy-signal` at $49,116.74. Signed `decision.v2` (provider `external`) and `execution-context.v2` reports | [`0xa91561…c734`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0xa9156155582efea0a99808f3802abf7dbd032afcf96618a5f0cbe141e195c734) |
+| Sell: 0.00198275 tWBTC for 99.01 tUSDC, floor 97.52 | Weathervane, vault [`0x0e68…f74a`](https://indexer-hedera.frogfarm.xyz/v1/vaults/0x0e68d916d13aca69f8138c1f234716a6a8a5f74a/activity) | `trend-off`: the daily close of $52,752.73 was 26.04 percent below its 50-day average of $71,332.29. Signed `decision.v2` (provider `rules`) and `execution-context.v2` reports | [`0x38e12c…a64b`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x38e12c3d968230224656fce121368b891deb693e7594f1e7008d7d84c22ca64b) |
+| Buy: 50 tUSDC for 0.00100173 tWBTC, floor 0.00098664 | Trench Digger, vault `0xeA9B…Fa57` | `below-high`: $49,814.11 was 19.81 percent below the 7-day high of $62,122.55, against an 8 percent trigger. Signed `decision.v2` (provider `rules`) and `execution-context.v2` reports | [`0x412002…c818`](https://testnet.mirrornode.hedera.com/api/v1/contracts/results/0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818) |
 
-The built-in Farmhand trades above were decided by rules alone: their reports name the provider `rules`, and no model was asked. Trench Digger and the bring-your-own agent trade the same vault under separate grants and do not coordinate.
+The built-in Farmhand trades above were decided by rules alone: their signed `decision.v2` reports name the provider `rules`, and no model was asked. Trench Digger and the bring-your-own agent trade the same vault under separate grants and do not coordinate.
 
 Not built: decision records on HCS, paying for data through x402, and ERC-8004 or HCS-14 agent identity. The audit trail is the signed EIP-712 reports described above, served by our indexer.
 
@@ -90,7 +89,7 @@ Uniswap is the swap venue on Base Sepolia. On Base mainnet, which is not deploye
 | v4 adapter (not deployed; fork-tested on Base mainnet): PoolManager `unlock`, one exact `PoolKey`, no Universal Router or Permit2 | [`UniswapV4Adapter.sol#L61-L145`](contracts/src/adapters/UniswapV4Adapter.sol#L61-L145) |
 | Go route encodings and strict v3 path validation | [`encoding.go#L18-L27`](backend/internal/route/encoding.go#L18-L27), [`#L83-L110`](backend/internal/route/encoding.go#L83-L110) |
 | Go Trading API `/v1/quote` client (quote only) and quote-to-path conversion | [`route.go#L221-L287`](backend/internal/route/route.go#L221-L287), [`#L120-L160`](backend/internal/route/route.go#L120-L160) |
-| Go route choice: only routes the grant allows, minimum output from the vault floor | [`policy.go#L359-L387`](backend/internal/policy/policy.go#L359-L387) |
+| Go route choice: only routes the grant allows, minimum output from the vault floor | [`policy.go#L359-L387`](backend/internal/policy/policy.go#L359-L387) (route and floor; the whole decision is [`#L266-L430`](backend/internal/policy/policy.go#L266-L430)) |
 | Web: packed v3 path, single hop, route hash | [`route.ts#L42-L95`](apps/web/src/lib/route.ts#L42-L95) |
 | Web: permit routes for a hire | [`basket.ts#L90-L98`](apps/web/src/farmhands/settings/basket.ts#L90-L98), [`#L181-L185`](apps/web/src/farmhands/settings/basket.ts#L181-L185) |
 | Web: QuoterV2 quote against the vault floor before signing | [`routeAvailability.ts#L35-L100`](apps/web/src/lib/routeAvailability.ts#L35-L100) |
@@ -118,9 +117,11 @@ The public USDC/WETH v3 pools on Base Sepolia price ETH far from Chainlink, so t
 | Demo vault, whose owner is also the operator of its grants 1 and 2 | [`0xe0AfeDbA468492904e9d80EdAFAA710915d87345`](https://sepolia.basescan.org/address/0xe0AfeDbA468492904e9d80EdAFAA710915d87345) |
 | Demo buy: 50 tUSDC for 0.00100955 tWBTC, floor 0.00099116 (grant 1) | [`0x718114…9fc2`](https://sepolia.basescan.org/tx/0x7181143ad4bc65507a049cb8e86e3582d4bfd5b43756d52b58f7cf7efb319fc2) |
 | Demo sell: 0.00100955 tWBTC for 49.949609 tUSDC, floor 48.974134 (grant 2) | [`0x64f04f…9ba9`](https://sepolia.basescan.org/tx/0x64f04f4da4d292cd8eec565a08aa20dfdc74093f90e688745e6c0dfb9fb79ba9) |
-| Trench Digger buy by the house operator `0x8959…Fd05b` on vault [`0xdaef…dfac`](https://sepolia.basescan.org/address/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac) (grant 5): 10 tUSDC for 0.00020191 tWBTC, floor 0.00020016. Signed reports: `dip-24h`, a 5.53 percent 24-hour drop against a 5 percent trigger | [`0x7ba9ea…ada9`](https://sepolia.basescan.org/tx/0x7ba9ea63dd31513f0a0510f09a5c85c9824f5f8ea8663bd42b4056baf65aada9) |
+| Trench Digger buy by the house operator `0x8959…Fd05b` on vault [`0xdaef…dfac`](https://sepolia.basescan.org/address/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac) (grant 5): 10 tUSDC for 0.00020191 tWBTC, floor 0.00020016. Signed `decision.v2` report, provider `rules`, reason `dip-24h`: a 5.53 percent 24-hour drop against a 5 percent trigger | [`0x7ba9ea…ada9`](https://sepolia.basescan.org/tx/0x7ba9ea63dd31513f0a0510f09a5c85c9824f5f8ea8663bd42b4056baf65aada9) |
 
 Each swap's receipt carries the vault's `Executed` event and the pool's `Swap` event, and every grant used names `UniswapV3Adapter` `0x9a65…71E1`. The two demo swaps were sent by the deployer as the demo vault's operator; the Trench Digger buy was decided and sent by the hosted Farmhand, and its reports come from the [Base Sepolia indexer](https://indexer-base.frogfarm.xyz/v1/vaults/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac/activity).
+
+On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet (in PR #71).
 
 ## Architecture and setup
 
@@ -156,7 +157,7 @@ git submodule update --init --recursive
 
 All first-party code, contracts, schemas, docs and artwork in this repository were written during the event. The third-party code below is not ours and is used as published. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
 
-> **TODO (owner):** confirm what existed before hacking began. We found only local setup notes outside the repository and a starter `.gitignore`, which went into the first commit.
+<!-- TODO(owner): confirm what existed before hacking began. Found so far: local setup notes outside the repository and a starter .gitignore, which went into the first commit. -->
 
 Reused third-party code and services, none of it modified:
 
@@ -182,22 +183,22 @@ Reused third-party code and services, none of it modified:
 
 ## AI usage
 
-This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md); 11 of the 55 merged pull requests record that review on GitHub.
+This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md). Not every review was posted to GitHub: on 5 December, 11 of the 57 merged pull requests had a review verdict in their description, comments or reviews.
 
 ### Development tools
 
-Each commit written or co-written by an AI agent names the model in a `Co-Authored-By:` trailer, as [AGENTS.md](AGENTS.md) requires. Counts from `git log` on `main` at `a569097` (5 December 2026), which has 346 commits that are not merges:
+Each commit written or co-written by an AI agent names the model in a `Co-Authored-By:` trailer, as [AGENTS.md](AGENTS.md) requires. Counts from `git log` on `main` at `2da43d9` (5 December 2026), which has 350 commits that are not merges:
 
 | Model and tool | Commits | Main areas |
 | --- | --- | --- |
-| Claude Opus 5.5 (Claude Code) | 232, plus 1 shared with Gemini | Lead and main builder: the contracts and their tests, the Go orchestrator, the Farmhand SDK and Farmhands, the News Gate, signed reports, the indexer, the hosted fleet, `frogfarm-agent`, schemas and test vectors, design.md and the other docs, deployments |
+| Claude Opus 5.5 (Claude Code) | 236, plus 1 shared with Gemini | Lead and main builder: the contracts and their tests, the Go orchestrator, the Farmhand SDK and Farmhands, the News Gate, signed reports, the indexer, the hosted fleet, `frogfarm-agent`, schemas and test vectors, design.md and the other docs, deployments |
 | Gemini 4 Neon (Antigravity) | 58, plus 1 shared with Claude | Web UI: the game-style screens, the Field Guide docs and their visuals, UI copy, and most of the Farmhand artwork |
 | GPT-6.2-Sol (Codex) | 50 | Web data layer: live testnet reads, deposit and vault creation reviews, the Base Sepolia route check, settings validators, browser verification of signed reports, early UI screens and scene artwork |
 | No AI trailer | 5 | The first repository setup commits on 4 December and one work-in-progress commit |
 
 DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of pull requests. It wrote no commits.
 
-> **TODO (owner):** the planning specs, prompts and agent briefs used to direct this work go in `docs/planning/` once you decide which to publish and they are redacted. Link the folder here.
+<!-- TODO(owner): add the redacted planning specs, prompts and agent briefs under docs/planning/ and link the folder here. -->
 
 ### Runtime AI components
 
@@ -209,7 +210,7 @@ DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of
 
 ### The owner's contributions
 
-> **TODO (owner): write this section yourself.** For example: the product idea and direction, the design decisions you made and the options you rejected, the art direction, manual testing with your own wallet, reviews and approvals, the demo video recording and your voiceover. These lines were left blank on purpose, so that nothing in them is written by an AI.
+<!-- TODO(owner): write this section yourself, for example the product idea and direction, the design decisions you made and the options you rejected, the art direction, manual testing with your own wallet, reviews and approvals, the demo video and your voiceover. It is left blank on purpose so that nothing in it is written by an AI. -->
 
 ## Development
 
