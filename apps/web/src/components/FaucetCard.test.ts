@@ -23,7 +23,9 @@ import {
   formatPayoutLabel,
   isDripPollExhausted,
   readEnrichedFaucetStatus,
+  resolveActiveSessionPost,
   sanitizeTokenSymbol,
+  shouldShowDripTurnstile,
   submitFaucetClaim,
   transferExplorerLinks,
 } from "@/components/FaucetCard";
@@ -115,7 +117,7 @@ describe("FaucetCard formatting and explorer helpers", () => {
   });
 
   it("enriches Base Sepolia faucet tokens from on-chain ERC-20 metadata even when disconnected", async () => {
-    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET, tokens: [] };
     const readContract = vi.fn(async (req: { address: Address; functionName: string }) => {
       switch (req.functionName) {
         case "paused":
@@ -162,7 +164,7 @@ describe("FaucetCard formatting and explorer helpers", () => {
     expect(sanitizeTokenSymbol("HBAR")).toBeUndefined();
     expect(sanitizeTokenSymbol("bad symbol")).toBeUndefined();
 
-    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET, tokens: [] };
     const readContract = vi.fn(async (req: { address: Address; functionName: string }) => {
       switch (req.functionName) {
         case "paused":
@@ -1014,11 +1016,135 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
     expect(stripTags(revertedMultiHtml)).toContain("Tx 1 on HashScan");
     expect(stripTags(revertedMultiHtml)).toContain("Tx 2 on HashScan");
   });
+
+  it("hides Turnstile on reverted drips, renders Unavailable on malformed status errors, and clears stale POST errors when status unlocks", () => {
+    const siteKey = "0x4AAAAAAGgHKDL-IhJcRN-d";
+    const readyStatus = sampleDripStatus();
+    const revertedPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-reverted",
+      message: "The transfers reverted on-chain and nothing was paid.",
+      nextEligibleAt: 1_800_086_400n,
+      drip: { id: "drip_rev_ts", status: "reverted", transfers: [] },
+    };
+    const cooldownPost: DripPostResult = {
+      ok: false,
+      httpStatus: 429,
+      error: "address-cooldown",
+      message: "Come back after Jan 16, 2027 · 08:00 UTC.",
+      nextEligibleAt: 1_800_086_400n,
+    };
+    const pausedPost: DripPostResult = {
+      ok: false,
+      httpStatus: 503,
+      error: "paused",
+      message: "The test funds drip is paused right now.",
+    };
+
+    // Turnstile mounts for an eligible ready state, but NEVER mounts for a reverted drip or errored/missing status
+    expect(
+      shouldShowDripTurnstile({ siteKey, statusData: readyStatus, recipientAddress: ACCOUNT }),
+    ).toBe(true);
+    expect(
+      shouldShowDripTurnstile({
+        siteKey,
+        statusData: readyStatus,
+        sessionPost: revertedPost,
+        recipientAddress: ACCOUNT,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowDripTurnstile({
+        siteKey,
+        statusData: readyStatus,
+        activeDrip: { id: "drip_rev_ts", status: "reverted", transfers: [] },
+        recipientAddress: ACCOUNT,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowDripTurnstile({ siteKey, statusData: undefined, recipientAddress: ACCOUNT }),
+    ).toBe(false);
+
+    // Stale cooldown / reverted / paused POST error clears once a fresher status refetch says enabled + eligible
+    const t0 = 1_800_000_000_000;
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: revertedPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: sampleDripStatus({ eligible: false, eligibleReason: "address-cooldown" }),
+        statusUpdatedAtMs: t0 + 1_000,
+      }),
+    ).toBe(revertedPost);
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: revertedPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: readyStatus,
+        statusUpdatedAtMs: t0 + 86_401_000,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: cooldownPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: readyStatus,
+        statusUpdatedAtMs: t0 + 86_401_000,
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveActiveSessionPost({
+        postState: { recipient: ACCOUNT, result: pausedPost, startedAtMs: t0 },
+        recipientAddress: ACCOUNT,
+        statusData: readyStatus,
+        statusUpdatedAtMs: t0 + 5_000,
+      }),
+    ).toBeUndefined();
+
+    // Malformed / failed status read renders Unavailable (NEVER Ready) and Try again instead of an enabled submit button
+    const malformedErrorHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: undefined,
+        readError: "Drip status response is missing enabled status.",
+        onRequestDrip: noop,
+        onRetry: noop,
+      }),
+    );
+    const malformedErrorText = stripTags(malformedErrorHtml);
+    expect(malformedErrorHtml).toContain('data-faucet-state="error"');
+    expect(malformedErrorText).toContain("Unavailable");
+    expect(malformedErrorText).not.toContain("Ready");
+    expect(malformedErrorText).toContain("Try again");
+    expect(malformedErrorText).not.toContain("Send test funds");
+
+    // Even if a status object somehow lacks eligible for a valid address, badge is Unavailable and submit stays disabled
+    const missingEligibleHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus({ eligible: undefined }),
+        onRequestDrip: noop,
+      }),
+    );
+    expect(stripTags(missingEligibleHtml)).toContain("Unavailable");
+    expect(stripTags(missingEligibleHtml)).not.toContain("Ready");
+    expect(missingEligibleHtml).toContain("disabled");
+  });
 });
 
 describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
-  it("renders nothing on mainnets or Base Sepolia until a faucet address is configured", () => {
-    for (const chain of [baseConfig, hederaConfig, baseSepoliaConfig, { ...hederaConfig, faucet: HEDERA_FAUCET }]) {
+  it("renders nothing on mainnets or testnets without a configured faucet address", () => {
+    expect(faucetAddress(baseSepoliaConfig)).toBe(BASE_FAUCET);
+    for (const chain of [
+      baseConfig,
+      hederaConfig,
+      { ...baseSepoliaConfig, faucet: undefined },
+      { ...hederaConfig, faucet: HEDERA_FAUCET },
+    ]) {
       const html = renderToStaticMarkup(
         createElement(FaucetCardView, {
           config: chain,
@@ -1288,12 +1414,12 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
     expect(stripTags(hederaHeaderHtml)).toContain("Test funds");
 
     const baseSepoliaConfiguredHtml = renderToStaticMarkup(
-      createElement(HeaderTestFundsLink, { config: { ...baseSepoliaConfig, faucet: BASE_FAUCET }, active: false }),
+      createElement(HeaderTestFundsLink, { config: baseSepoliaConfig, active: false }),
     );
     expect(baseSepoliaConfiguredHtml).toContain('href="/faucet"');
     expect(baseSepoliaConfiguredHtml).not.toContain('aria-current="page"');
 
-    for (const hiddenChain of [baseSepoliaConfig, baseConfig, hederaConfig]) {
+    for (const hiddenChain of [{ ...baseSepoliaConfig, faucet: undefined }, baseConfig, hederaConfig]) {
       expect(
         renderToStaticMarkup(createElement(HeaderTestFundsLink, { config: hiddenChain, active: false })),
         hiddenChain.name,

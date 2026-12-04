@@ -464,4 +464,30 @@ describe("PR #70 drip API client and error catalog", () => {
       ]);
     }
   });
+
+  it("rejects malformed 200 status payloads missing enabled or address eligibility so UI renders unavailable", async () => {
+    expect(() => parseDripStatus({})).toThrow(/enabled/i);
+    expect(() => parseDripStatus({ ok: true })).toThrow(/enabled/i);
+    expect(() => parseDripStatus({ enabled: "true" })).toThrow(/enabled/i);
+    expect(() => parseDripStatus({ enabled: true, eligible: "yes" })).toThrow(/eligible/i);
+    expect(() => parseDripStatus({ enabled: true }, { expectAddressEligibility: true })).toThrow(/eligibility/i);
+    // Disabled status without eligible is valid even when querying an address
+    expect(parseDripStatus({ enabled: false, reason: "paused" }, { expectAddressEligibility: true }).enabled).toBe(false);
+
+    const malformedFetch = (async () =>
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof globalThis.fetch;
+    await expect(fetchDripStatus(hederaTestnetConfig, ACCOUNT, { fetch: malformedFetch })).rejects.toThrow(/enabled/i);
+
+    const missingEligibleFetch = (async () =>
+      new Response(JSON.stringify({ enabled: true, amounts: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof globalThis.fetch;
+    await expect(fetchDripStatus(hederaTestnetConfig, ACCOUNT, { fetch: missingEligibleFetch })).rejects.toThrow(
+      /eligibility/i,
+    );
+  });
 });

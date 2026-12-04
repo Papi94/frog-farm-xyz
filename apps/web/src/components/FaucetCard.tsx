@@ -141,6 +141,14 @@ export function dripPollKind(opts: {
   if (statusData?.eligible === false && isCooldownReason(statusData.eligibleReason)) {
     return "cooldown";
   }
+  if (
+    sessionPost &&
+    !sessionPost.ok &&
+    (isCooldownReason(sessionPost.error) || sessionPost.error === "drip-reverted") &&
+    sessionPost.nextEligibleAt
+  ) {
+    return "cooldown";
+  }
   return undefined;
 }
 
@@ -159,7 +167,7 @@ export function dripStatusPollIntervalMs(opts: {
   pollAttempts?: number;
   nowMs?: number;
 }): number | false {
-  const { statusData, pollStartedAtMs, pollAttempts, nowMs } = opts;
+  const { statusData, sessionPost, pollStartedAtMs, pollAttempts, nowMs } = opts;
   const kind = dripPollKind(opts);
   if (kind === "pending") {
     if (isDripPollExhausted({ pollStartedAtMs, pollAttempts, maxAttempts: MAX_PENDING_POLL_ATTEMPTS, nowMs })) {
@@ -174,9 +182,86 @@ export function dripStatusPollIntervalMs(opts: {
     return UNKNOWN_POLL_INTERVAL_MS;
   }
   if (kind === "cooldown") {
-    return cooldownRefetchIntervalMs(statusData?.nextEligibleAt, nowMs);
+    const nextAt = statusData?.nextEligibleAt ?? (sessionPost && !sessionPost.ok ? sessionPost.nextEligibleAt : undefined);
+    return cooldownRefetchIntervalMs(nextAt, nowMs);
   }
   return false;
+}
+
+/**
+ * Returns the active POST outcome for the current recipient address, automatically clearing stale
+ * cooldown, reverted, unknown, or service-off POST errors once a fresher status response reports
+ * the drip is enabled and eligible again.
+ */
+export function resolveActiveSessionPost(opts: {
+  postState?: { recipient: Address; result: DripPostResult; startedAtMs: number };
+  recipientAddress?: Address;
+  statusData?: DripStatus;
+  statusUpdatedAtMs?: number;
+}): DripPostResult | undefined {
+  const { postState, recipientAddress, statusData, statusUpdatedAtMs } = opts;
+  if (!postState || !recipientAddress) return undefined;
+  if (postState.recipient.toLowerCase() !== recipientAddress.toLowerCase()) return undefined;
+  const post = postState.result;
+  if (!post.ok && statusData && statusUpdatedAtMs !== undefined && statusUpdatedAtMs > postState.startedAtMs) {
+    if (isDripServiceOff(post.error) && statusData.enabled) return undefined;
+    if (
+      (isCooldownReason(post.error) || post.error === "drip-reverted") &&
+      statusData.enabled &&
+      statusData.eligible === true
+    ) {
+      return undefined;
+    }
+    if (
+      post.error === "drip-unknown" &&
+      statusData.enabled &&
+      statusData.eligible === true &&
+      statusData.lastDrip?.status !== "unknown"
+    ) {
+      return undefined;
+    }
+  }
+  return post;
+}
+
+/**
+ * True only when the Turnstile challenge should be mounted: service enabled, address eligible (or not yet entered),
+ * and no active pending, unknown, reverted, or settled drip blocking submission.
+ */
+export function shouldShowDripTurnstile(opts: {
+  siteKey?: string;
+  statusData?: DripStatus;
+  sessionPost?: DripPostResult;
+  activeDrip?: DripRecord;
+  recipientAddress?: Address;
+}): boolean {
+  const { siteKey, statusData, sessionPost, activeDrip, recipientAddress } = opts;
+  if (!siteKey) return false;
+  if (!statusData || !statusData.enabled) return false;
+  if (sessionPost && !sessionPost.ok && isDripServiceOff(sessionPost.error)) return false;
+  if (recipientAddress && statusData.eligible === false) return false;
+  if (
+    sessionPost &&
+    !sessionPost.ok &&
+    (isCooldownReason(sessionPost.error) ||
+      sessionPost.error === "refused-address" ||
+      sessionPost.error === "contract-address" ||
+      sessionPost.error === "drip-reverted" ||
+      sessionPost.error === "drip-unknown")
+  ) {
+    return false;
+  }
+  if (
+    activeDrip &&
+    (activeDrip.status === "pending" ||
+      activeDrip.status === "unknown" ||
+      activeDrip.status === "reverted" ||
+      activeDrip.status === "confirmed" ||
+      activeDrip.status === "partial")
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /** Human-readable explorer name for tx links (HashScan on Hedera, BaseScan on Base). */
@@ -551,7 +636,11 @@ export function DripCardView({
                 ? { label: "Not eligible", kind: "warning" }
                 : loading && !status
                   ? { label: "Checking…", kind: "neutral" }
-                  : { label: "Ready", kind: "success" };
+                  : !status || readError
+                    ? { label: "Unavailable", kind: "warning" }
+                    : parsed.valid && status.eligible !== true
+                      ? { label: "Unavailable", kind: "warning" }
+                      : { label: "Ready", kind: "success" };
 
   const offerLine =
     status && status.amounts.length > 0
@@ -571,6 +660,10 @@ export function DripCardView({
 
   const canSubmit = Boolean(
     parsed.valid &&
+      status &&
+      status.enabled &&
+      status.eligible === true &&
+      !readError &&
       !loading &&
       !serviceOffCode &&
       !isOnCooldown &&
@@ -884,7 +977,7 @@ function DripCardSession({
   const parsed = parseRecipientAddress(addressInput);
   const recipientAddress = parsed.valid ? parsed.address : undefined;
 
-  const sessionPost =
+  const rawSessionPost =
     postState && recipientAddress && postState.recipient.toLowerCase() === recipientAddress.toLowerCase()
       ? postState.result
       : undefined;
@@ -894,7 +987,7 @@ function DripCardSession({
       : undefined;
 
   const pollScopeKey = recipientAddress
-    ? `${recipientAddress.toLowerCase()}:${sessionPost?.ok ? (sessionPost.drip.id ?? sessionPost.drip.status) : sessionPost ? `${sessionPost.error}:${sessionPost.drip?.id ?? ""}` : "status"}`
+    ? `${recipientAddress.toLowerCase()}:${rawSessionPost?.ok ? (rawSessionPost.drip.id ?? rawSessionPost.drip.status) : rawSessionPost ? `${rawSessionPost.error}:${rawSessionPost.drip?.id ?? ""}` : "status"}`
     : undefined;
 
   const dripStatusQueryKey = useMemo(
@@ -921,13 +1014,22 @@ function DripCardSession({
       const priorKind = dripPollKind({
         recipientAddress,
         statusData: queryClient.getQueryData<DripStatus>(dripStatusQueryKey),
-        sessionPost,
+        sessionPost: rawSessionPost,
       });
 
       try {
         const data = await fetchDripStatus(config, recipientAddress, { signal });
+        const effectivePost = resolveActiveSessionPost({
+          postState,
+          recipientAddress,
+          statusData: data,
+          statusUpdatedAtMs: Date.now(),
+        });
+        if (rawSessionPost && !effectivePost) {
+          setPostState(undefined);
+        }
         if (recipientAddress && pollScopeKey) {
-          const nextKind = dripPollKind({ recipientAddress, statusData: data, sessionPost });
+          const nextKind = dripPollKind({ recipientAddress, statusData: data, sessionPost: effectivePost });
           if (nextKind === "pending" || nextKind === "unknown") {
             recordPollAttempt(nextKind);
           } else {
@@ -945,14 +1047,27 @@ function DripCardSession({
     },
     refetchInterval: (query) => {
       const tracker = pollScopeKey && pollTrackerRef.current?.key === pollScopeKey ? pollTrackerRef.current : undefined;
+      const effectivePost = resolveActiveSessionPost({
+        postState,
+        recipientAddress,
+        statusData: query.state.data,
+        statusUpdatedAtMs: query.state.dataUpdatedAt,
+      });
       return dripStatusPollIntervalMs({
         recipientAddress,
         statusData: query.state.data,
-        sessionPost,
+        sessionPost: effectivePost,
         pollStartedAtMs: tracker?.startedAtMs ?? sessionStartedAtMs,
         pollAttempts: tracker?.attempts ?? 0,
       });
     },
+  });
+
+  const sessionPost = resolveActiveSessionPost({
+    postState,
+    recipientAddress,
+    statusData: statusQuery.data,
+    statusUpdatedAtMs: statusQuery.dataUpdatedAt,
   });
 
   // Resolve the active drip record: prefer polled status.lastDrip once it catches up to a 202 pending or 502 drip-unknown drip.
@@ -1018,21 +1133,13 @@ function DripCardSession({
   }, [settledKey, queryClient, onClaimed]);
 
   const effectiveSiteKey = statusQuery.data?.turnstileSiteKey ?? drip.turnstileSiteKey;
-  const serviceOff = Boolean(
-    (statusQuery.data && !statusQuery.data.enabled) ||
-      (sessionPost && !sessionPost.ok && isDripServiceOff(sessionPost.error)),
-  );
-  const ineligible = Boolean(
-    recipientAddress && statusQuery.data?.eligible === false,
-  );
-  const showTurnstile = Boolean(
-    effectiveSiteKey &&
-      !serviceOff &&
-      !ineligible &&
-      activeDrip?.status !== "pending" &&
-      activeDrip?.status !== "unknown" &&
-      !settledDrip,
-  );
+  const showTurnstile = shouldShowDripTurnstile({
+    siteKey: effectiveSiteKey,
+    statusData: statusQuery.data,
+    sessionPost,
+    activeDrip,
+    recipientAddress,
+  });
 
   const handleAddressChange = useCallback((next: string) => {
     setCustomAddress(next);

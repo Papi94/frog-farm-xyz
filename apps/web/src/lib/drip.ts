@@ -535,12 +535,28 @@ export function formatDripOffer(amounts: readonly DripAmount[], cooldownSeconds?
   return `Get ${assetList} to try Frog Farm. ${cadence} No wallet signature needed.`;
 }
 
-/** Parses and validates a `GET /v1/drip/status` JSON payload matching PR #70. */
-export function parseDripStatus(payload: unknown): DripStatus {
+/**
+ * Parses and validates a `GET /v1/drip/status` JSON payload matching PR #70.
+ * Requires a boolean `enabled` field, and when queried with an address (`expectAddressEligibility`),
+ * requires a boolean `eligible` field when `enabled` is true so malformed 200 bodies never render "Ready".
+ */
+export function parseDripStatus(
+  payload: unknown,
+  opts?: { expectAddressEligibility?: boolean },
+): DripStatus {
   const rec = asRecord(payload);
   if (!rec) throw new Error("Drip status response was not a JSON object.");
-
-  const enabled = typeof rec.enabled === "boolean" ? rec.enabled : true;
+  if (typeof rec.enabled !== "boolean") {
+    throw new Error("Drip status response is missing enabled status.");
+  }
+  const enabled = rec.enabled;
+  if (rec.eligible !== undefined && typeof rec.eligible !== "boolean") {
+    throw new Error("Drip status response had an invalid eligible field.");
+  }
+  const eligible = typeof rec.eligible === "boolean" ? rec.eligible : undefined;
+  if (opts?.expectAddressEligibility && enabled && eligible === undefined) {
+    throw new Error("Drip status response is missing eligibility for this address.");
+  }
   const reason = cleanText(rec.reason, 64);
   const chainId = typeof rec.chainId === "number" && Number.isInteger(rec.chainId) ? rec.chainId : undefined;
   const cooldownSeconds = parseDurationSeconds(rec.cooldownSeconds) ?? DAY_SECONDS;
@@ -557,7 +573,6 @@ export function parseDripStatus(payload: unknown): DripStatus {
 
   const addressRaw = cleanText(rec.address, 64);
   const address = addressRaw && isAddress(addressRaw, { strict: false }) ? getAddress(addressRaw.toLowerCase()) : undefined;
-  const eligible = typeof rec.eligible === "boolean" ? rec.eligible : undefined;
   const eligibleReason = cleanText(rec.eligibleReason, 64);
   const nextEligibleAt = parseTimestampSeconds(rec.nextEligibleAt);
   const lastDrip = parseDripRecord(rec.lastDrip);
@@ -684,7 +699,7 @@ export async function fetchDripStatus(
     const code = cleanText(rec?.error, 64);
     throw new Error(dripErrorMessage(code, { fallback: cleanText(rec?.message) ?? `Drip status failed with HTTP ${response.status}.` }));
   }
-  return parseDripStatus(body);
+  return parseDripStatus(body, { expectAddressEligibility: query !== "" });
 }
 
 /**
