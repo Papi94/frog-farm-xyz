@@ -10,7 +10,13 @@ import {
   type Abi,
   type Hex,
 } from "viem";
-import { frogVaultAbi, oracleSwapAdapterErrorsAbi, uniswapV3AdapterAbi, uniswapV4AdapterAbi } from "@/abi";
+import {
+  frogVaultAbi,
+  guardedUniswapV3AdapterAbi,
+  oracleSwapAdapterErrorsAbi,
+  uniswapV3AdapterAbi,
+  uniswapV4AdapterAbi,
+} from "@/abi";
 import { errorMessage } from "./errors";
 import { formatUtc } from "./format";
 
@@ -41,6 +47,7 @@ export function revertData(error: unknown): Hex | undefined {
 const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[] }[] = [
   { source: "FrogVault", abi: frogVaultAbi },
   { source: "UniswapV3Adapter", abi: uniswapV3AdapterAbi },
+  { source: "GuardedUniswapV3Adapter", abi: guardedUniswapV3AdapterAbi },
   { source: "UniswapV4Adapter", abi: uniswapV4AdapterAbi },
   { source: "OracleSwapAdapter", abi: oracleSwapAdapterErrorsAbi },
 ];
@@ -77,7 +84,7 @@ export interface DecodedRevert {
   hint?: string;
 }
 
-const HINTS: Record<string, (args: readonly unknown[]) => string> = {
+const HINTS: Record<string, (args: readonly unknown[]) => string | undefined> = {
   RateLimited: (a) => `rate limit reached; the window resets at ${formatUtc(a[0] as bigint)}`,
   GrantRevokedError: () => "the grant is revoked",
   GrantExpired: () => "the grant has expired",
@@ -99,7 +106,30 @@ const HINTS: Record<string, (args: readonly unknown[]) => string> = {
   InsufficientInventory: () => "the testnet adapter has too little inventory of the output token",
   InputShortfall: () => "the testnet adapter received less input than requested (fee-on-transfer token?)",
   OwnableUnauthorizedAccount: () => "only the vault owner can do this",
+  PoolSpotTwapDeviation: (a) =>
+    `the pool price is ${bps(a[3])} away from its recent average, above your ${bps(a[4])} limit; it may be manipulated`,
+  PoolOracleDeviation: (a) =>
+    `the pool price is ${bps(a[2])} away from the Chainlink price, above your ${bps(a[3])} limit; it may be manipulated`,
+  ObservationTooShort: (a) =>
+    `the pool keeps too little price history for a ${String(a[2])}-second average; its observation cardinality must be raised`,
+  PoolNotFound: () => "the route names a Uniswap pool that does not exist",
+  // SwapRouter02's minimum check, which the guarded adapter raises to its TWAP slippage floor.
+  Error: (a) =>
+    a[0] === "Too little received"
+      ? "the swap would return less than the enforced minimum: the vault's Chainlink floor or the pool guard's slippage limit"
+      : undefined,
+  NotVaultOwner: () => "only the vault owner can change its pool protections",
+  InvalidGuardConfig: () => "a pool protection setting is outside its allowed range",
 };
+
+/** Formats a basis-point revert argument as a percentage, such as 512n as 5.12%. */
+function bps(value: unknown): string {
+  if (typeof value !== "bigint") return String(value);
+  if (value > 1_000_000n) return "over 10000%";
+  const whole = value / 100n;
+  const frac = (value % 100n).toString().padStart(2, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}%` : `${whole}%`;
+}
 
 /** Decodes revert data against every known contract error, Error(string), and Panic(uint256). */
 export function decodeRevert(data: Hex): DecodedRevert | undefined {

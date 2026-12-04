@@ -1,6 +1,7 @@
 // Package vault provides typed bindings for FrogVault over go-ethereum's ABI package.
 //
-// The ABI is generated from the Foundry build by scripts/gen-vault-abi.sh and embedded here.
+// The ABI is generated from the Foundry build by scripts/gen-vault-abi.sh and embedded here, together with the
+// GuardedUniswapV3Adapter ABI, whose custom errors bubble up through FrogVault.execute.
 package vault
 
 import (
@@ -26,6 +27,60 @@ var abiJSON []byte
 
 // ABI is the parsed FrogVault ABI.
 var ABI = mustParse(abiJSON)
+
+//go:embed abi/GuardedUniswapV3Adapter.abi.json
+var guardedAdapterABIJSON []byte
+
+// GuardedAdapterABI is the parsed GuardedUniswapV3Adapter ABI: its guard settings views and setters, and the pool
+// check errors a simulation of FrogVault.execute can revert with.
+var GuardedAdapterABI = mustParse(guardedAdapterABIJSON)
+
+// errorABIs are the ABIs whose custom errors decodeRevert names, in order. Errors declared in both with the same
+// signature, such as PriceFloor's StalePrice, share a selector and decode the same way.
+var errorABIs = []*abi.ABI{&ABI, &GuardedAdapterABI}
+
+// Simulation error codes for reverts a report can name more precisely than simulation-failed. Each is a shared line in
+// the copy catalog (internal/catalog), whose tests check that every code here has one.
+const (
+	CodePoolSpotTwapDeviation = "pool-spot-twap-deviation"
+	CodePoolOracleDeviation   = "pool-oracle-deviation"
+	CodePoolHistoryShort      = "pool-history-short"
+	CodePoolNotFound          = "pool-not-found"
+	CodeOutputBelowFloor      = "output-below-floor"
+)
+
+// revertCodes maps custom error names and Error(string) reasons to their simulation error code.
+var revertCodes = map[string]string{
+	"PoolSpotTwapDeviation": CodePoolSpotTwapDeviation,
+	"PoolOracleDeviation":   CodePoolOracleDeviation,
+	"ObservationTooShort":   CodePoolHistoryShort,
+	"PoolNotFound":          CodePoolNotFound,
+	// The vault's own output check, and SwapRouter02's minimum check, which the guarded adapter raises to its TWAP
+	// floor. The reason does not say which floor bound.
+	"InsufficientOutput":  CodeOutputBelowFloor,
+	"Too little received": CodeOutputBelowFloor,
+}
+
+// SimulationCodes lists every code SimulationCode can return, sorted.
+func SimulationCodes() []string {
+	return []string{CodeOutputBelowFloor, CodePoolHistoryShort, CodePoolNotFound, CodePoolOracleDeviation,
+		CodePoolSpotTwapDeviation}
+}
+
+// SimulationCode names a revert in err's chain by a simulation error code, such as pool-spot-twap-deviation for the
+// guarded adapter's spot/TWAP check, or reports false when it has none.
+func SimulationCode(err error) (string, bool) {
+	var re *RevertError
+	if !errors.As(err, &re) {
+		return "", false
+	}
+	key := re.Name
+	if key == "" {
+		key = re.Reason
+	}
+	code, ok := revertCodes[key]
+	return code, ok
+}
 
 func mustParse(b []byte) abi.ABI {
 	a, err := abi.JSON(bytes.NewReader(b))
@@ -312,8 +367,11 @@ func decodeRevert(data []byte) (string, []any, string) {
 	}
 	var sel [4]byte
 	copy(sel[:], data[:4])
-	for name, e := range ABI.Errors {
-		if bytes.Equal(e.ID[:4], sel[:]) {
+	for _, a := range errorABIs {
+		for name, e := range a.Errors {
+			if !bytes.Equal(e.ID[:4], sel[:]) {
+				continue
+			}
 			vals, err := e.Inputs.Unpack(data[4:])
 			if err != nil || len(vals) == 0 {
 				return name, nil, name

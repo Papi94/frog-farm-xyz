@@ -144,7 +144,7 @@ describe("describeRevert", () => {
     const stale = encodeErrorResult({ abi: frogVaultAbi, errorName: "StalePrice", args: [USDC] });
     const wrapped = new BaseError("call failed", { cause: new RawContractError({ data: stale }) });
     expect(describeRevert(wrapped)).toBe(
-      `StalePrice(${USDC}) [FrogVault]: the Chainlink feed is older than the token's max feed age`,
+      `StalePrice(${USDC}) [FrogVault or GuardedUniswapV3Adapter]: the Chainlink feed is older than the token's max feed age`,
     );
 
     const rpc = new RpcRequestError({ body: {}, url: "http://localhost", error: { code: 3, message: "execution reverted", data: "0xd6bda275" } });
@@ -173,7 +173,7 @@ describe("describeRevert", () => {
     const text = (data: `0x${string}`) => formatRevert(decodeRevert(data)!);
 
     expect(text(encodeErrorResult({ abi: uniswapV3AdapterAbi, errorName: "PathTokenMismatch" }))).toBe(
-      "PathTokenMismatch() [UniswapV3Adapter]",
+      "PathTokenMismatch() [UniswapV3Adapter or GuardedUniswapV3Adapter]",
     );
     expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "UnexpectedInputDelta", args: [-5n] }))).toBe(
       "UnexpectedInputDelta(-5) [UniswapV4Adapter]",

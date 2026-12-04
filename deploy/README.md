@@ -63,6 +63,25 @@ Use `https://mainnet.base.org` for Base and `https://testnet.hashio.io/api` for 
 
 A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
 
+## Deploying the guarded Uniswap v3 adapter
+
+`DeployGuardedAdapter.s.sol` deploys `GuardedUniswapV3Adapter` with the chain's `uniswap.v3SwapRouter02` and `uniswap.v3Factory` and the canonical pool init code hash. Set `UNISWAP_V3_POOL_INIT_CODE_HASH` to override the hash. Before deploying, it checks that the router's `factory()` is the configured factory and that the hash reproduces every USDC/WETH pool the factory reports, and it reverts if none exists. The adapter has no owner. Each vault owner opts in:
+
+1. `setAdapter(guarded, true)` on the vault.
+2. Optionally `setGuardConfig(vault, config)` on the adapter. Without it, the defaults apply. The owner can send this directly or inside the vault `multicall` as `ownerExecute([adapter.setGuardConfig(...)])`.
+3. Revoke the grants on the old adapter and grant the same routes on the guarded adapter (a revoke-and-grant `multicall`). A grant's adapter is fixed when it is created.
+4. Optionally `setAdapter(oldAdapter, false)`.
+
+Each pool in a granted route needs observation history covering the TWAP window. Call `increaseObservationCardinalityNext` on new pools; otherwise every swap reverts `ObservationTooShort`.
+
+```sh
+cd contracts
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org --account frog-deployer --broadcast
+```
+
+A broadcast writes `deploy/records/<chainId>/guarded-uniswap-v3-adapter-<timestamp>.json`.
+
 ## Hedera testnet permission demo
 
 Hedera testnet has no BTC/ETH liquidity we control, so the demo uses test assets and a demo-only adapter:
