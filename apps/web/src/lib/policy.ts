@@ -1,4 +1,5 @@
 import { DEFAULT_SPREAD_BPS } from "@/config/chains";
+import type { GrantView } from "./chainReads";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface EligibilityResult {
@@ -37,12 +38,43 @@ export function grantStatus(g: { revoked: boolean; expiry: bigint }, nowSeconds:
   return "active";
 }
 
+/** Revoked grant counters remain on-chain as history and confer no spending or execution authority. */
+export function grantAuthority(grant: Pick<GrantView, "revoked" | "spent" | "totalBudget" | "remaining" | "windowResetsAt">) {
+  return {
+    historical: grant.revoked,
+    spent: grant.spent,
+    remainingBudget: !grant.revoked && grant.totalBudget > grant.spent ? grant.totalBudget - grant.spent : 0n,
+    remainingExecutions: grant.revoked ? 0n : grant.remaining,
+    windowResetsAt: grant.revoked ? 0n : grant.windowResetsAt,
+  };
+}
+
+function issuedGrantRange(nextGrantId: bigint): string | undefined {
+  const last = nextGrantId - 1n;
+  if (last < 1n) return undefined;
+  return last === 1n ? "id 1" : `ids 1–${last}`;
+}
+
+/** Summarizes issued grant IDs from the on-chain next-id counter, including an empty vault. */
+export function formatIssuedGrants(nextGrantId: bigint): string {
+  const range = issuedGrantRange(nextGrantId);
+  return range ? `${nextGrantId - 1n} (${range})` : "0";
+}
+
+export const permitRevocationCopy = {
+  title: "Revoke this permit",
+  confirmation: "Revocation permanently ends this permit and blocks every later trade under it.",
+} as const;
+
 /** Parses a grant id typed by the owner: a positive whole number below the vault's nextGrantId. */
 export function parseGrantId(text: string, nextGrantId: bigint): { id?: bigint; error?: string } {
   const trimmed = text.trim().replace(/^#/, "");
   if (!/^\d+$/.test(trimmed)) return { error: "Enter a grant id such as 7." };
   const id = BigInt(trimmed);
   if (id < 1n) return { error: "Grant ids start at 1." };
-  if (id >= nextGrantId) return { error: `This vault has issued grants 1–${nextGrantId - 1n} so far.` };
+  if (id >= nextGrantId) {
+    const range = issuedGrantRange(nextGrantId);
+    return { error: range ? `This vault has issued ${range} so far.` : "This vault has not issued any grants." };
+  }
   return { id };
 }

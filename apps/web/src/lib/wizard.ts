@@ -165,6 +165,12 @@ export interface WizardBuild {
 
 const MAX_EXPIRY_DAYS = 366;
 
+export function wizardExpiry(days: string, nowSeconds: bigint): bigint | undefined {
+  const duration = Number(days);
+  if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_EXPIRY_DAYS) return undefined;
+  return nowSeconds + BigInt(Math.round(duration * 86_400));
+}
+
 /**
  * Converts the wizard form into the exact setup batch. Returns errors instead of guessing whenever input is
  * ambiguous. A disabled oracle check without the explicit confirmation is an error.
@@ -232,8 +238,8 @@ export function buildWizardSetup(
   const stock = findIncluded(g.stockToken);
   if (!stable) errors.push("Grant: choose a stable token from the whitelisted tokens.");
   if (!stock) errors.push("Grant: choose a stock token from the whitelisted tokens.");
-  const days = Number(g.expiryDays);
-  if (!Number.isFinite(days) || days <= 0 || days > MAX_EXPIRY_DAYS) {
+  const expiry = wizardExpiry(g.expiryDays, ctx.nowSeconds);
+  if (expiry === undefined) {
     errors.push(`Grant: expiry must be between 0 and ${MAX_EXPIRY_DAYS} days.`);
   }
   if (!g.buy.enabled && !g.sell.enabled) warnings.push("No grants selected: the batch only sets the adapter and tokens.");
@@ -274,9 +280,9 @@ export function buildWizardSetup(
   if (known && known.routeEncoding !== g.routeEncoding) {
     errors.push(`Route: ${known.label} expects ${known.routeEncoding} routes, not ${g.routeEncoding}.`);
   }
-  if (known?.demoOnly) warnings.push(`${known.label} is a testnet demo adapter. Never enable it in a production vault.`);
+  if (known?.demoOnly) warnings.push(`${known.label} is a testnet adapter. Never enable it in a production vault.`);
 
-  if (errors.length > 0 || !stable || !stock || "error" in route) return { grants: [], errors, warnings };
+  if (errors.length > 0 || !stable || !stock || expiry === undefined || "error" in route) return { grants: [], errors, warnings };
 
   let grants: BuiltGrant[] = [];
   try {
@@ -286,7 +292,7 @@ export function buildWizardSetup(
       stableToken: stable.address,
       stockToken: stock.address,
       route,
-      expiry: ctx.nowSeconds + BigInt(Math.round(days * 86_400)),
+      expiry,
       buy,
       sell,
     });

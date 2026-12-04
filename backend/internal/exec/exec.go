@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 
@@ -26,6 +27,7 @@ type Chain interface {
 	EstimateGas(ctx context.Context, msg ethereum.CallMsg) (uint64, error)
 	PendingNonceAt(ctx context.Context, account common.Address) (uint64, error)
 	SuggestGasTipCap(ctx context.Context) (*big.Int, error)
+	SuggestGasPrice(ctx context.Context) (*big.Int, error)
 	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
 	SendTransaction(ctx context.Context, tx *types.Transaction) error
 	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
@@ -50,7 +52,22 @@ func LoadKeySigner(path string, chainID *big.Int) (*KeySigner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("operator key file: %w", err)
 	}
-	return &KeySigner{key: key, addr: crypto.PubkeyToAddress(key.PublicKey), signer: types.LatestSignerForChainID(chainID)}, nil
+	return NewKeySigner(key, chainID), nil
+}
+
+// LoadOperatorSigner loads the configured operator key, a hex key file or a decrypted keystore, into a signer. The
+// key stays in memory and is never logged or returned.
+func LoadOperatorSigner(k config.OperatorKey, chainID *big.Int) (*KeySigner, error) {
+	key, err := k.Load()
+	if err != nil {
+		return nil, err
+	}
+	return NewKeySigner(key, chainID), nil
+}
+
+// NewKeySigner wraps an in-memory key. The signer keeps the only reference callers should hold.
+func NewKeySigner(key *ecdsa.PrivateKey, chainID *big.Int) *KeySigner {
+	return &KeySigner{key: key, addr: crypto.PubkeyToAddress(key.PublicKey), signer: types.LatestSignerForChainID(chainID)}
 }
 
 // Address returns the operator address.
@@ -88,6 +105,36 @@ const (
 	StatusPending          = "pending"
 )
 
+// Fee modes.
+const (
+	// FeeModeEIP1559 signs dynamic-fee transactions: fee cap = 2 x base fee + suggested tip, capped at
+	// MaxFeePerGas.
+	FeeModeEIP1559 = "eip1559"
+	// FeeModeLegacyGasPrice signs EIP-155 legacy transactions at the node's eth_gasPrice. It refuses to sign when
+	// that price is above MaxFeePerGas rather than underpay, because a relay such as Hedera's hashio rejects
+	// transactions priced below its current gas price.
+	FeeModeLegacyGasPrice = "legacy-gasprice"
+)
+
+// ValidFeeMode reports whether mode is a supported fee mode.
+func ValidFeeMode(mode string) bool { return mode == FeeModeEIP1559 || mode == FeeModeLegacyGasPrice }
+
+// FeePlan is the gas limit and price a submission uses. Dry runs compute it with read-only calls and record it, so
+// a dry run shows what a live run would pay or why it would refuse.
+type FeePlan struct {
+	Mode        string `json:"mode"`
+	GasEstimate uint64 `json:"gasEstimate,omitempty"`
+	GasLimit    uint64 `json:"gasLimit,omitempty"`
+	MaxGas      uint64 `json:"maxGas"`
+	// GasPrice is the legacy gas price, or the EIP-1559 fee cap: the most paid per gas.
+	GasPrice *big.Int `json:"gasPriceWei,omitempty"`
+	// Tip is the EIP-1559 priority fee. Legacy plans have none.
+	Tip *big.Int `json:"tipWei,omitempty"`
+	// MaxCost is GasLimit x GasPrice, the most the transaction can cost.
+	MaxCost *big.Int `json:"maxCostWei,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
 // Simulation is the eth_call outcome.
 type Simulation struct {
 	OK        bool     `json:"ok"`
@@ -100,7 +147,12 @@ type Simulation struct {
 type Result struct {
 	Status     string      `json:"status"`
 	Simulation *Simulation `json:"simulation,omitempty"`
-	Submitted  bool        `json:"submitted"`
+	// Fee is the fee plan for a submission, or the plan a dry run would have used.
+	Fee *FeePlan `json:"fee,omitempty"`
+	// Calldata is the exact FrogVault.execute calldata a dry run simulated, whether or not the simulation passed, as
+	// 0x hex. Live runs record TxHash.
+	Calldata  string `json:"calldata,omitempty"`
+	Submitted bool   `json:"submitted"`
 	// Signed is true once a transaction was signed. A send error does not prove the node dropped it, so a signed
 	// transaction counts toward the cooldown and daily limit even when Submitted is false.
 	Signed     bool             `json:"signed,omitempty"`
@@ -126,6 +178,7 @@ type Options struct {
 	DryRun         bool
 	MaxGas         uint64
 	MaxFeePerGas   *big.Int // required fee cap; submit refuses to sign without it
+	FeeMode        string   // FeeModeEIP1559 (default) or FeeModeLegacyGasPrice
 	ReceiptTimeout time.Duration
 	PollInterval   time.Duration
 	Now            func() time.Time
@@ -154,6 +207,12 @@ func New(chain Chain, o Options) (*Executor, error) {
 	if o.MaxGas == 0 {
 		o.MaxGas = 1_000_000
 	}
+	if o.FeeMode == "" {
+		o.FeeMode = FeeModeEIP1559
+	}
+	if !ValidFeeMode(o.FeeMode) {
+		return nil, fmt.Errorf("unknown fee mode %q", o.FeeMode)
+	}
 	if o.ReceiptTimeout <= 0 {
 		o.ReceiptTimeout = 2 * time.Minute
 	}
@@ -181,11 +240,21 @@ func (e *Executor) Run(ctx context.Context, d decision.Decision) Result {
 
 	sim, rateLimitedUntil := e.simulate(ctx, msg, d)
 	res := Result{Simulation: &sim, RateLimitedUntil: rateLimitedUntil}
+	dry := e.o.DryRun || e.o.Signer == nil
+	if dry {
+		res.Calldata = hexutil.Encode(data)
+	}
 	if !sim.OK {
 		res.Status = StatusSimulationFailed
 		return res
 	}
-	if e.o.DryRun || e.o.Signer == nil {
+	if dry {
+		// Read-only: estimate gas and price the transaction a live run would sign, without signing it.
+		plan, err := e.plan(ctx, msg)
+		if err != nil {
+			plan.Error = bounded(vault.WrapRevert(err).Error())
+		}
+		res.Fee = &plan
 		res.Status = StatusDryRun
 		return res
 	}
@@ -247,55 +316,38 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 		}
 		return res
 	}
-	gas, err := e.chain.EstimateGas(ctx, msg)
+	plan, err := e.plan(ctx, msg)
+	res.Fee = &plan
 	if err != nil {
-		return fail(fmt.Errorf("estimate gas: %w", err))
-	}
-	gasLimit := gas + gas/5
-	if gasLimit > e.o.MaxGas {
-		return fail(fmt.Errorf("gas limit %d above cap %d", gasLimit, e.o.MaxGas))
-	}
-	if e.o.MaxFeePerGas == nil || e.o.MaxFeePerGas.Sign() <= 0 {
-		return fail(errors.New("no fee cap configured; refusing to sign without maxFeePerGasWei"))
+		return fail(err)
 	}
 	nonce, err := e.chain.PendingNonceAt(ctx, e.o.From)
 	if err != nil {
 		return fail(fmt.Errorf("nonce: %w", err))
 	}
-	tip, err := e.chain.SuggestGasTipCap(ctx)
-	if err != nil {
-		return fail(fmt.Errorf("gas tip: %w", err))
+	var tx *types.Transaction
+	switch e.o.FeeMode {
+	case FeeModeLegacyGasPrice:
+		tx = types.NewTx(&types.LegacyTx{
+			Nonce:    nonce,
+			GasPrice: plan.GasPrice,
+			Gas:      plan.GasLimit,
+			To:       msg.To,
+			Value:    new(big.Int),
+			Data:     msg.Data,
+		})
+	default:
+		tx = types.NewTx(&types.DynamicFeeTx{
+			ChainID:   e.o.ChainID,
+			Nonce:     nonce,
+			GasTipCap: plan.Tip,
+			GasFeeCap: plan.GasPrice,
+			Gas:       plan.GasLimit,
+			To:        msg.To,
+			Value:     new(big.Int),
+			Data:      msg.Data,
+		})
 	}
-	head, err := e.chain.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return fail(fmt.Errorf("head: %w", err))
-	}
-	base := head.BaseFee
-	if base == nil {
-		base = new(big.Int)
-	}
-	feeCap := new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip)
-	if e.o.MaxFeePerGas != nil && e.o.MaxFeePerGas.Sign() > 0 {
-		if feeCap.Cmp(e.o.MaxFeePerGas) > 0 {
-			feeCap = new(big.Int).Set(e.o.MaxFeePerGas)
-		}
-		if tip.Cmp(feeCap) > 0 {
-			tip = new(big.Int).Set(feeCap)
-		}
-		if feeCap.Cmp(base) < 0 {
-			return fail(errors.New("base fee above the configured fee cap"))
-		}
-	}
-	tx := types.NewTx(&types.DynamicFeeTx{
-		ChainID:   e.o.ChainID,
-		Nonce:     nonce,
-		GasTipCap: tip,
-		GasFeeCap: feeCap,
-		Gas:       gasLimit,
-		To:        msg.To,
-		Value:     new(big.Int),
-		Data:      msg.Data,
-	})
 	signed, err := e.o.Signer.SignTx(tx)
 	if err != nil {
 		return fail(errors.New("sign transaction failed"))
@@ -310,6 +362,75 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 	res.SubmitTime = e.o.Now()
 	return e.wait(ctx, signed.Hash(), res)
 }
+
+// plan estimates gas and prices the transaction. Every call is read-only. It fails when the gas limit (estimate plus
+// 20%) is above MaxGas, when no fee cap is configured, or when the current price is above the cap.
+func (e *Executor) plan(ctx context.Context, msg ethereum.CallMsg) (FeePlan, error) {
+	plan := FeePlan{Mode: e.o.FeeMode, MaxGas: e.o.MaxGas}
+	gas, err := e.chain.EstimateGas(ctx, msg)
+	if err != nil {
+		return plan, fmt.Errorf("estimate gas: %w", err)
+	}
+	plan.GasEstimate = gas
+	plan.GasLimit = gas + gas/5
+	if plan.GasLimit > e.o.MaxGas {
+		return plan, fmt.Errorf("gas limit %d above cap %d", plan.GasLimit, e.o.MaxGas)
+	}
+	price, tip, err := e.GasPrice(ctx)
+	if err != nil {
+		return plan, err
+	}
+	plan.GasPrice, plan.Tip = price, tip
+	plan.MaxCost = new(big.Int).Mul(price, new(big.Int).SetUint64(plan.GasLimit))
+	return plan, nil
+}
+
+// GasPrice returns the most the executor would pay per gas now, and the EIP-1559 tip (nil in legacy mode). It uses
+// read-only calls and applies the configured fee cap. The operator gas preflight prices trades with it.
+func (e *Executor) GasPrice(ctx context.Context) (price, tip *big.Int, err error) {
+	if e.o.MaxFeePerGas == nil || e.o.MaxFeePerGas.Sign() <= 0 {
+		return nil, nil, errors.New("no fee cap configured; refusing to sign without maxFeePerGasWei")
+	}
+	if e.o.FeeMode == FeeModeLegacyGasPrice {
+		p, err := e.chain.SuggestGasPrice(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("gas price: %w", err)
+		}
+		if p == nil || p.Sign() <= 0 {
+			return nil, nil, errors.New("node returned no gas price")
+		}
+		if p.Cmp(e.o.MaxFeePerGas) > 0 {
+			return nil, nil, fmt.Errorf("network gas price %s wei above the configured cap %s", p, e.o.MaxFeePerGas)
+		}
+		return new(big.Int).Set(p), nil, nil
+	}
+	tip, err = e.chain.SuggestGasTipCap(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gas tip: %w", err)
+	}
+	head, err := e.chain.HeaderByNumber(ctx, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("head: %w", err)
+	}
+	base := head.BaseFee
+	if base == nil {
+		base = new(big.Int)
+	}
+	feeCap := new(big.Int).Add(new(big.Int).Mul(base, big.NewInt(2)), tip)
+	if feeCap.Cmp(e.o.MaxFeePerGas) > 0 {
+		feeCap = new(big.Int).Set(e.o.MaxFeePerGas)
+	}
+	if tip.Cmp(feeCap) > 0 {
+		tip = new(big.Int).Set(feeCap)
+	}
+	if feeCap.Cmp(base) < 0 {
+		return nil, nil, errors.New("base fee above the configured fee cap")
+	}
+	return feeCap, tip, nil
+}
+
+// MaxGas returns the gas cap per transaction.
+func (e *Executor) MaxGas() uint64 { return e.o.MaxGas }
 
 func (e *Executor) wait(ctx context.Context, h common.Hash, res Result) Result {
 	ctx, cancel := context.WithTimeout(ctx, e.o.ReceiptTimeout)

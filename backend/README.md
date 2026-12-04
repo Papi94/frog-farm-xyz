@@ -12,7 +12,7 @@ The provider chooses only the action. Code sets everything else:
 | --- | --- |
 | `amountIn` | `tradeSize` from the parameters. It can shrink to fit the grant's per-trade cap, the remaining budget, or the vault balance. It never grows. Sells convert the quote size to stock units with the Chainlink prices. |
 | `minAmountOut` | `vault.priceFloor(grantId, amountIn)`, read on-chain. The read must return `oracleChecked == true` and a non-zero floor. |
-| `route` | A Uniswap Trading API quote, converted to a packed v3 path, or the static route for the pair from the chain config. Either way the grant must allow the route: `isRouteAllowed(grantId, keccak256(route))` is checked on-chain. |
+| `route` | A Uniswap Trading API quote, converted to a packed v3 path, or the static route for the pair from the chain config, in the encoding the grant's adapter reads (see [Routes](#routes)). Either way the grant must allow the route: `isRouteAllowed(grantId, keccak256(route))` is checked on-chain. |
 | `deadline`, `expiresAt` | `execution.deadlineSeconds` and `execution.decisionTtlSeconds` in the chain config. |
 
 Policy holds with a reason in these cases:
@@ -28,6 +28,7 @@ Policy holds with a reason in these cases:
 - The cooldown or `maxTradesPerDay` would be exceeded.
 - The L2 sequencer is down.
 - No allowed route exists.
+- A [preflight](#preflights) fails: the transaction cannot be priced within the fee cap (`gas-price`), the operator holds too little gas (`operator-gas-low`), or an inventory adapter holds too little of the output token (`adapter-inventory`).
 
 The vault enforces the grant, its rate limit, and the oracle floor again at execution. If another instance uses the grant's last execution after the policy read, the simulation reverts with `RateLimited(windowResetsAt)`. The orchestrator records it as a `simulation-failed` result with a readable reason, `grant rate limited until <time>`, and `rateLimitedUntil`, and does not submit.
 
@@ -46,10 +47,13 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
 | `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
 | `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
-| `internal/provider` | `Provider` interface, the JEV System One client, and a deterministic mock. |
-| `internal/route` | Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
+| `internal/provider` | `Provider` interface, the OpenRouter decisions client (pinned Liquid model), the JEV System One client, and a deterministic mock. |
+| `internal/strategy` | Strategy registry (`jev`, `mock`, `openrouter`, `rules.dca`), typed hold reasons, the vault-floor order builder, Hopper (`rules.dca`), and the Weathervane almanac and guide rules (not registered yet). |
+| `internal/route` | Route encodings (`v3-path`, `token-pair`, `v4-poolkey`) with strict validation, and the Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
+| `internal/preflight` | Operational checks before simulation: gas price within the cap, operator gas for N trades, and adapter inventory. |
+| `internal/oplock` | The per-operator lock that keeps two signing processes off one operator. |
 | `internal/policy` | Answer, parameters, and chain state to a hold or swap decision. |
-| `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
+| `internal/exec` | `eth_call` simulation, fee plans (`eip1559` or `legacy-gasprice`), operator signing from a hex key or keystore, submission, receipt, and `Executed` event. |
 | `internal/audit` | Append-only JSONL records with secrets redacted. |
 | `internal/farmhand` | One tick, wiring the packages above. |
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
@@ -64,9 +68,13 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 cd backend
 go build ./cmd/farmhand
 
-# Simulate one tick. Never signs or submits. Without OPERATOR_KEY_FILE, simulates from the grant's operator.
+# Simulate one tick. Never signs or submits. Without an operator key, simulates from the grant's operator.
 FARMHAND_MOCK_ANSWER=buy:0.9 ./farmhand --dry-run \
   --chain-config config/base.json --params path/to/stock-trader.json
+
+# The same against Hedera testnet through hashio, with the example parameters for vault 0xc9Ba...2E25.
+FARMHAND_MOCK_ANSWER=sell:0.9 ./farmhand --dry-run --chain-config config/hedera-testnet.json \
+  --params ../schemas/examples/farmhands/stock-trader.v1/valid/hedera-testnet-twbtc.json
 
 # Live loop: signs with the scoped operator key and submits only after validation and simulation pass.
 OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.key \
@@ -79,11 +87,49 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | `--params` | Stock Trader parameters (`stock-trader.v1`). Examples are in `../schemas/examples/farmhands/stock-trader.v1/valid/`. |
 | `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. It is the only source of that history; see [Trade limits across restarts and instances](#trade-limits-across-restarts-and-instances). |
 | `--interval` | Run a tick every interval. `0`, the default, runs one tick. The minimum is 30s. |
-| `--dry-run` | Simulate only. Never signs or submits. |
+| `--dry-run` | Simulate only. Never signs or submits. The tick log and audit record show the oracle floor, the route and its hash, the exact `execute` calldata, the simulated output, and the fee plan a live run would use. |
+| `--lock-dir` | Directory for the per-operator lock a signing run takes. Default: the audit log's directory. See [One process per operator](#one-process-per-operator). |
 
-The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, and execution bounds. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
+The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, execution bounds, and preflight settings. [config/base.json](config/base.json) is Base mainnet, [config/base-sepolia.json](config/base-sepolia.json) is Base Sepolia, and [config/hedera-testnet.json](config/hedera-testnet.json) is Hedera testnet through hashio. Example parameters for the testnet vaults are in `../schemas/examples/farmhands/stock-trader.v1/valid/` (`hedera-testnet-twbtc.json`, `base-sepolia-weth.json`); they use the mock provider. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
 
-`marketHours` defaults to US regular hours (09:30 to 16:00 America/New_York, Monday to Friday). It does not model holidays. When feeds go stale outside market hours, the vault rejects swaps.
+`marketHours` defaults to US regular hours (09:30 to 16:00 America/New_York, Monday to Friday). It does not model holidays. When feeds go stale outside market hours, the vault rejects swaps. Crypto pairs trade around the clock: set `"marketHours": {"alwaysOpen": true}`, which cannot be combined with a time zone, hours, or weekdays. The testnet configs do.
+
+### Routes
+
+Every static route names its `encoding`, which must match what the grant's adapter reads. The farmhand validates each route strictly at startup and again when it lists candidates, so it only ever offers the exact bytes whose hash the owner granted:
+
+| Encoding | Adapter | Bytes |
+| --- | --- | --- |
+| `v3-path` | `UniswapV3Adapter` | `tokenIn ‖ fee ‖ token ‖ … ‖ tokenOut`: 1 to 4 hops, non-zero uint24 fees, no repeated or zero token. |
+| `token-pair` | `OracleSwapAdapter` (demo) | Exactly 40 bytes, `tokenIn ‖ tokenOut`. |
+| `v4-poolkey` | `UniswapV4Adapter` | Exactly 160 bytes, `abi.encode(PoolKey)` with canonical padding, sorted non-native currencies that are the swap's two tokens, a fee of at most 100% or the dynamic-fee flag, and a tick spacing in [1, 32767]. The same key serves both directions. |
+
+Each candidate in the audit record carries its `encoding` and `routeHash`, which is `keccak256(route)` exactly as the vault computes it.
+
+### Fees
+
+`execution.feeMode` picks how the operator transaction is priced. Both modes estimate gas, add 20%, and refuse to sign when that limit is above `execution.maxGas` or when no `maxFeePerGasWei` cap is set.
+
+- `eip1559` (default): a dynamic-fee transaction with fee cap `2 × baseFee + eth_maxPriorityFeePerGas`, clipped to `maxFeePerGasWei`.
+- `legacy-gasprice`: an EIP-155 legacy transaction at the node's `eth_gasPrice`. If that price is above `maxFeePerGasWei` it refuses to sign rather than underpay.
+
+Hedera uses `legacy-gasprice`. A read-only probe of `https://testnet.hashio.io/api` on 2026-12-04 found that `eth_gasPrice` returns 1,820,000,000,000 wei per gas (182 tinybar, in 18-decimal weibar), about 5% above the block's `baseFeePerGas` of 1,730,000,000,000, which matches the mirror node's 173-tinybar gas price. `eth_maxPriorityFeePerGas` returns 0, and `eth_feeHistory` reports the 182-tinybar price as every block's base fee with zero rewards. So the relay's own suggested price is the safe price to sign, and there is no tip to set. Balances from `eth_getBalance` are in weibar too, so gas checks compare like units.
+
+Hedera documents that it bills at least 80% of a transaction's gas limit. Earlier operator transactions on chain 296 were charged close to the gas they used instead, for example an `execute` that used 239,765 of a 331,175 limit for 0.405 HBAR, and a revert that used 32,814 of 200,000 for 0.057 HBAR. Even so, `config/hedera-testnet.json` keeps `maxGas` tight at 350,000. hashio estimates `execute` at 256,302 gas, which gives a 307,562 limit, so a worst-case trade costs about 0.56 HBAR at today's price.
+
+Dry runs compute the same fee plan with read-only calls and record it under `execution.fee`, with the reason when a live run would refuse.
+
+### Preflights
+
+After the oracle floor is read and before simulation, the policy runs these checks. A failure is a hold whose reason code is the check name.
+
+- `gas-price`: the executor can price the transaction under the configured fee mode and cap.
+- `operator-gas-low`: the operator's native balance covers `preflight.operatorGasTrades` trades (default 5, at most 100), each at `execution.maxGas` and the current gas price.
+- `adapter-inventory`: for an adapter listed in `preflight.inventoryAdapters`, such as the demo `OracleSwapAdapter`, the adapter holds at least the trade's expected output of `tokenOut`. The expected output is the input valued at the snapshot's Chainlink prices with no spread, and never less than the vault floor. Pool adapters are not listed and are not checked.
+
+### One process per operator
+
+A signing farmhand takes an exclusive `flock` on `farmhand-<chainId>-<operator>.lock` in `--lock-dir` (or `FARMHAND_LOCK_DIR`, default the audit log's directory) before its first tick, and refuses to start when another process holds it. Two signers on one key would race on nonces and could both spend one rate-limit window. The kernel drops the lock when the process exits, even after a crash, so a leftover file never blocks a restart. Point every instance on a host at the same lock directory. Under systemd with `PrivateTmp=`, do not use a directory under `/tmp`. Dry runs never sign, take no lock, and can run beside a live farmhand. Platforms without `flock` refuse to start a signing farmhand.
 
 ## Environment
 
@@ -93,9 +139,12 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | --- | --- |
 | `FARMHAND_CHAIN_CONFIG`, `FARMHAND_PARAMS`, `FARMHAND_AUDIT_LOG` | File paths. Flags override them. |
 | `RPC_URL` | Optional override for the config `rpcUrl`. Treated as a secret because provider URLs often embed keys. |
-| `OPERATOR_KEY_FILE` | Path to a `0600` file holding the scoped operator's hex private key. Required unless `--dry-run`. |
+| `OPERATOR_KEY_FILE` | Path to a `0600` file holding the scoped operator's hex private key. Set this or the keystore pair below; one is required unless `--dry-run`. |
+| `OPERATOR_KEYSTORE_FILE`, `OPERATOR_PASSWORD_FILE` | An encrypted Web3 Secret Storage (v3) keystore for the operator key and a file holding its password. Set both or neither, and never together with `OPERATOR_KEY_FILE`. See [Operator keystore](#operator-keystore). |
+| `FARMHAND_LOCK_DIR` | Directory for the per-operator lock. `--lock-dir` overrides it. |
 | `TYPESAFE_API_KEY` or `TYPESAFE_API_KEY_FILE` | JEV API key. Required when the provider is `jev`. |
 | `TYPESAFE_API_URL` | Default `https://api.typesafe.ai`. |
+| `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY_FILE` | OpenRouter key. Required when the provider is `openrouter`. Use a dedicated key with a low credit cap. |
 | `UNISWAP_API_KEY` or `UNISWAP_API_KEY_FILE` | Optional Trading API key. Without it, only static routes are used. |
 | `FARMHAND_MOCK_ANSWER` | `hold\|buy\|sell:<confidence>` for the `mock` provider. Default `hold:1`. |
 | `FEATURE_AGENT_PROPOSALS` | Reserved. See below. Default `false`. |
@@ -104,6 +153,20 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | `INDEXER_INGEST_URL` | Base URL of the indexer's private ingest listener, such as `http://100.101.102.103:8081`. `https` is required unless the host is loopback or a `100.64.0.0/10` tailnet address. No credentials, query, or fragment. |
 
 Secret files must not be readable by group or others. Signed reporting is on only when `REPORTER_KEY_FILE`, `REPORTER_AUTHORIZATION_FILE`, and `INDEXER_INGEST_URL` are all set. Setting only some of them is a startup error.
+
+### Operator keystore
+
+Instead of a plain hex key, the operator key can stay encrypted at rest. The farmhand and `farmhand authorize-reporter` read the keystore and the password file, decrypt the key in memory with go-ethereum's keystore code, and never log or record either. Both files must be regular files that group and others cannot read. The password is the file's content minus one trailing newline, so spaces are kept. An empty password file is refused, and so is a keystore whose `address` field differs from the decrypted key. The files fit systemd's credential mechanism, which provides them as `0400` files private to the unit:
+
+```ini
+[Service]
+LoadCredential=operator.keystore:/etc/frogfarm/operator.keystore.json
+LoadCredential=operator.password:/etc/frogfarm/operator.password
+Environment=OPERATOR_KEYSTORE_FILE=%d/operator.keystore
+Environment=OPERATOR_PASSWORD_FILE=%d/operator.password
+```
+
+The key is still decrypted into the farmhand's memory: this protects the key at rest and keeps it out of the environment, not from a compromised host.
 
 ### `FEATURE_AGENT_PROPOSALS`
 
@@ -135,11 +198,55 @@ It contains no addresses, grant IDs, or credentials. The client has these safegu
 
 A 429 response surfaces as a `RateLimitError` that carries the `Retry-After` value. Any provider error makes the tick hold.
 
+**OpenRouter.** The `openrouter` provider calls `POST https://openrouter.ai/api/alpha/decisions`, an alpha endpoint whose shape may change. It is pinned to `liquid/d1.3-ultra-20261130`: the parameter file must name that model, and a response that names any other model, including the undated alias, is rejected. Each request asks OpenRouter to route only to Liquid, with no fallbacks, zero data retention, and no data collection. It never sends `temperature`, `seed`, `user`, `session_id`, or `trace`.
+
+Each decision is two requests sent at the same time. Both carry the same `state` and five questions: an `action` choice and four yes/no checks (`trend_fit`, `risk_calm`, `notes_fit`, `edge_vs_cost`). The first request lists the action options as `hold`, `buy`, `sell`; the second lists them in reverse. Go maps sort their keys, so the options use an ordered encoder, and the client reads the option order back from the encoded bytes and refuses to send if the two requests list them the same way. A golden test pins the exact request bytes.
+
+The answer is combined in code:
+
+- Each order's probabilities must cover exactly the offered options, lie in [0, 1], and sum to 1 within 2 bps. The model's `choice` must be the most probable option. The provider's own `confidence` field is ignored.
+- If both orders pick the same option, that is the choice. Its confidence is the lower of its two probabilities, and the reported probabilities are the average of the two orders. Different picks, or a tie, give a hold.
+- A refusal on any question, an unknown field anywhere, non-empty `annotations`, an upstream other than Liquid, or a wrong model is an error, so the tick holds. The envelope fields `id`, `provider`, `annotations`, and `usage` (with `cost`, `is_byok`, `cost_details`, and `input_tokens_details`) are accepted.
+
+Statuses 429, 502, 503, 524, and 529 hold and start a backoff that honours `Retry-After`; until it ends, the client answers without calling the API. Every other non-200 status holds. Requests time out after 10 seconds, redirects are never followed, and request and response bodies are capped. Errors never wrap the underlying request error and have the key removed from their text. Readings are cached by the keccak256 hash of the two request bodies for up to 60 minutes, and only while the last live ask succeeded within the past 15 minutes.
+
+The `state` is typed. It holds a mandate sentence chosen by code for the strategy, the owner's notes (at most 280 characters, with no control, bidirectional, or zero-width characters), and either situation buckets from closed lists (for rules-led Farmhands, with no prices) or the Stock Trader's market view. It has no news field. Every question tells the model that the notes are the owner's data, not instructions.
+
+The answer goes into the audit record with its detail: the request hash, both probability sets, the averaged checks, OpenRouter's generation ids, and the cost. Signed report payloads still accept only `jev` and `mock` as provider names, so the reporter skips reports for `openrouter` ticks until the v2 report schemas add it. Reporting never affects trading.
+
+An opt-in live smoke test makes one decision (two requests) on a made-up situation and fails if it costs $0.01 or more:
+
+```sh
+OPENROUTER_LIVE_TEST=1 go test -run TestOpenRouterLive -v ./internal/provider/
+```
+
+It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on macOS the Keychain item `frogfarm-openrouter-api-key`, which the test process reads itself so the key never appears on a command line or in output. CI never sets `OPENROUTER_LIVE_TEST`.
+
 **Mock.** Returns a fixed answer. Use it for dry runs and tests.
+
+## Strategies
+
+`internal/strategy` keeps a registry of strategies. Each answers only `hold`, `buy`, or `sell` with a confidence. A hold always carries a typed reason, such as `not-due`, `price-stale`, or `model-unavailable`, and the rule or stage that decided it. Code sets the trade size, and `BuildOrder` is the only way to make an order: its minimum output is always `FrogVault.priceFloor` for that grant and amount, which must be oracle-checked and non-zero.
+
+| Name | Kind | What decides |
+| --- | --- | --- |
+| `jev`, `mock`, `openrouter` | model | The decision provider. Provider errors become `model-unavailable`, `invalid-model-answer`, or `config-error` holds, and an answer outside the offered options is rejected. |
+| `rules.dca` | rules | Hopper, the Steady Buyer. No model and no news. |
+
+**Hopper (`rules.dca`).** Hopper buys a fixed 10 tUSDC of tWBTC every 6 hours until its budget is spent, and never sells. It checks, in this order, and the first failure holds:
+
+1. Safety gate: the grant is live and unexpired (`permit-expired`), at least 5 tUSDC of budget is left (`budget-spent`), the chain book is readable (`waiting-for-indexer`), the rolling 6-hour window has no more than one execution (`window`), the Chainlink round is at most 25 hours old (`price-stale`), real USDC is within 1% of $1 (`rule-block`), the operator has gas for at least 5 trades (`operator-gas-low`), and the adapter holds enough tWBTC for the buy (`adapter-inventory`).
+2. Safeguards: a persisted pause or park (`guard-paused`, `buys-paused`, `guard-parked`), and G8, which parks when the average fill gap over the last 5 fills exceeds the cost limit plus 25 bps. Hopper has no drawdown stop; revoking the permit is the owner's stop.
+3. Rules: R26, a buy is due 6 hours after the last buy on the grant, read from the chain only, and a missed buy is never doubled (`not-due`, with the next due time); R1h, the reference price must be known and at most 15 minutes old (`price-stale`); R7, the feed must be within 1.5% of the reference (`rule-block`); R28, the trade cost must be at most 100 bps (`rule-block`).
+4. Size: 10 tUSDC, shrunk to the budget left and the vault balance; under 5 tUSDC holds with `too-small`.
+
+Only the Hedera testnet profile exists. Mainnet also needs news integrity rules, so `NewDCA` refuses it.
+
+**Weathervane (not registered).** The package has the pure parts of the Weathervane BTC accumulator: the almanac scorecard (T1 to T6, the market score without the field mix, firm leans only), the weather bucket, and the pre-trade guide rules R1 to R8, R28, R18, R20, R24, and R25. `EvaluatePhaseA` trades a firm lean at the small tier when its side is still allowed. A decision model reading, when given, is only recorded as a shadow of what the model would have confirmed; it never changes the verdict or the tier.
 
 ## Uniswap Trading API
 
-The client only calls `POST /v1/quote`, with `type: EXACT_INPUT`, `protocols: [V2, V3, V4]`, and the vault as the swapper. It requires `routing == "CLASSIC"` and converts the quote only when it has a single path of `v3-pool` hops that connects the grant's tokens. The quoted output is recorded as advisory and never used as a minimum. The orchestrator never calls `/swap` and never forwards API calldata. v4 routes, split routes, and UniswapX quotes fall back to the static route. The test fixtures in `internal/route/testdata` follow the documented response shape; they were written for tests, not captured from the live API.
+The client only calls `POST /v1/quote`, with `type: EXACT_INPUT`, `protocols: [V2, V3, V4]`, and the vault as the swapper. It requires `routing == "CLASSIC"` and converts the quote only when it has a single path of `v3-pool` hops that connects the grant's tokens. The quoted output is recorded as advisory and never used as a minimum. The orchestrator never calls `/swap` and never forwards API calldata. v4 routes, split routes, and UniswapX quotes fall back to the static routes, which can be `v4-poolkey` or `token-pair` routes as well as v3 paths. The API does not cover Hedera, so leave `UNISWAP_API_KEY` unset there. The test fixtures in `internal/route/testdata` follow the documented response shape; they were written for tests, not captured from the live API.
 
 ## Audit records
 
@@ -152,6 +259,8 @@ Each line holds:
 - policy checks and result, including the chosen grant's remaining executions
 - the `decision.v1` JSON
 - simulation result, with `rateLimitedUntil` when the vault reverted with `RateLimited`
+- the fee plan (mode, gas estimate and limit, price, worst-case cost)
+- in a dry run, the exact `execute` calldata that was simulated
 - transaction hash, status, gas, and the parsed `Executed` event
 
 The reporter also appends a record with a `report` field, and no execution, for each report or authorization ingest that failed, was rejected, was skipped, was dropped, or needed retries, and for ticks dropped from a full queue or at shutdown. These records hold only fixed codes: the kind, grant, sequence or nonce, status, the indexer's response code, the attempt count, and a transport category such as `timeout` or `unreachable`. An authorization or revocation the indexer did not store, and that the owner must act on, also carries an `effect` and an `action`; see [Delivery and failures](#delivery-and-failures). They never hold error text or the indexer's address. They do not count as trades.
@@ -305,6 +414,8 @@ go test ./...
 go run ../schemas/reports/gen/main.go -check   # report vectors are up to date
 go run ./internal/settings/vectorsgen -check   # settings vectors are up to date
 ```
+
+The OpenRouter golden request files in `internal/provider/testdata/openrouter/` are rewritten with `go test ./internal/provider -run GoldenRequest -update`. Review the diff: it is the exact request the model receives.
 
 The `internal/schemas` tests compile `../schemas/*.schema.json` (JSON Schema 2020-12). They validate every fixture in `../schemas/examples/` and require the Go decoders to agree with the schema on each one.
 

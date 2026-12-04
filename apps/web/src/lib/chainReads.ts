@@ -1,4 +1,4 @@
-import { getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
 import type { TokenConfigInput } from "./vaultCalls";
@@ -38,6 +38,52 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return results;
 }
 
+const DEFAULT_LOG_REQUEST_LIMIT = 2_000;
+
+class LogRequestLimitError extends Error {
+  constructor() {
+    super("The RPC log scan reached its request limit. Use an RPC with wider log ranges.");
+  }
+}
+
+const rangeRejected = /(?:limited to a .* range|block range|ranges over .* blocks|query (?:returned more than|exceeds)|too many (?:results|logs)|response size exceeded)/i;
+
+function createLogScanner(requestLimit: number) {
+  let requests = 0;
+  return async function scanRangesWithLimit<T>(ranges: readonly BlockRange[], read: (range: BlockRange) => Promise<T[]>): Promise<T[]> {
+    const scan = async (range: BlockRange): Promise<T[]> => {
+      if (++requests > requestLimit) throw new LogRequestLimitError();
+      try {
+        return await read(range);
+      } catch (error) {
+        if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
+        const mid = (range.fromBlock + range.toBlock) / 2n;
+        return [...await scan({ fromBlock: range.fromBlock, toBlock: mid }), ...await scan({ fromBlock: mid + 1n, toBlock: range.toBlock })];
+      }
+    };
+    return (await mapLimit(ranges, 4, scan)).flat();
+  };
+}
+
+/** Split provider-rejected log ranges. A failed or incomplete scan does not become an empty result. */
+export async function scanLogRanges<T>(
+  ranges: readonly BlockRange[],
+  read: (range: BlockRange) => Promise<T[]>,
+  requestLimit = DEFAULT_LOG_REQUEST_LIMIT,
+): Promise<T[]> {
+  return createLogScanner(requestLimit)(ranges, read);
+}
+
+function factoryRanges(config: ChainConfig, latest: bigint, chunkLimit: number) {
+  const startBlock = config.factoryDeployBlock;
+  if (startBlock !== undefined && latest < startBlock) throw new Error("The RPC head is behind the factory deployment.");
+  const boundedSpan = config.logChunkBlocks * BigInt(Math.min(chunkLimit, config.factoryScanLimits.rpcRequests));
+  const maxScanBlocks = startBlock === undefined && config.maxScanBlocks < boundedSpan ? config.maxScanBlocks : boundedSpan;
+  const ranges = scanRanges(latest, { startBlock, maxScanBlocks, chunkBlocks: config.logChunkBlocks });
+  const fromBlock = ranges[0]?.fromBlock ?? latest;
+  return { ranges, fromBlock, partial: fromBlock > (startBlock ?? 0n) };
+}
+
 const vaultCreatedEvent = getAbiItem({ abi: frogVaultFactoryAbi, name: "VaultCreated" });
 
 export interface ScanResult<T> {
@@ -46,28 +92,31 @@ export interface ScanResult<T> {
   toBlock: bigint;
 }
 
-/** Vaults created for `owner` by the configured factory within the bounded scan window. */
+/** Factory-created vaults owned by the wallet now, including vaults transferred to it after creation. */
 export async function fetchOwnedVaults(
   client: PublicClient,
   config: ChainConfig,
   owner: Address,
-): Promise<ScanResult<{ vault: Address; blockNumber: bigint | null }>> {
+): Promise<ScanResult<{ vault: Address; blockNumber: bigint | null }> & { partial: boolean }> {
   if (!config.factory) throw new Error(`No factory configured for ${config.name}.`);
   const factory = config.factory;
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const ranges = scanRanges(latest, {
-    startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks,
-    chunkBlocks: config.logChunkBlocks,
-  });
-  const chunks = await mapLimit(ranges, 4, (r) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { owner }, ...r }),
+  const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.discoveryChunks);
+  const logs = await scanLogRanges(ranges, (range) =>
+    client.getLogs({ address: factory, event: vaultCreatedEvent, ...range, strict: true }),
+    config.factoryScanLimits.rpcRequests,
   );
-  const items = chunks
-    .flat()
-    .filter((log) => sameAddress(log.address, factory))
-    .flatMap((log) => (log.args.vault ? [{ vault: log.args.vault, blockNumber: log.blockNumber }] : []));
-  return { items, fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
+  const candidates = new Map<string, { vault: Address; blockNumber: bigint | null }>();
+  for (const log of logs) {
+    if (!log.removed && sameAddress(log.address, factory) && log.args.vault) {
+      candidates.set(log.args.vault.toLowerCase(), { vault: log.args.vault, blockNumber: log.blockNumber });
+    }
+  }
+  const owned = await mapLimit([...candidates.values()], 6, async (entry) => {
+    const nowOwnedBy = await client.readContract({ address: entry.vault, abi: frogVaultAbi, functionName: "owner" });
+    return sameAddress(nowOwnedBy, owner) ? entry : undefined;
+  });
+  return { items: owned.filter((entry) => entry !== undefined), fromBlock, toBlock: latest, partial };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -77,10 +126,7 @@ export async function fetchOwnedVaults(
 
 export type VaultOrigin =
   | { status: "verified"; factory: Address; createdFor?: Address; blockNumber: bigint | null; transactionHash: Hex | null }
-  | { status: "unverified"; reason: string };
-
-/** Most eth_getLogs requests one origin check may issue. Beyond that the result is "not found in the scanned range". */
-export const MAX_ORIGIN_CHUNKS = 400;
+  | { status: "unverified"; reason: string; partial?: true };
 
 export async function verifyVaultOrigin(client: PublicClient, config: ChainConfig, vault: Address): Promise<VaultOrigin> {
   const factory = config.factory;
@@ -93,15 +139,18 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
   // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
   // outside the scan and mark it unverified.
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  // Scan from the factory's deploy block when it is configured; otherwise only the usual bounded window.
-  const span = config.factoryDeployBlock !== undefined ? latest - config.factoryDeployBlock + 1n : config.maxScanBlocks;
-  const maxScanBlocks = span > 0n ? span : 1n;
-  let ranges = scanRanges(latest, { startBlock: config.factoryDeployBlock, maxScanBlocks, chunkBlocks: config.logChunkBlocks });
-  if (ranges.length > MAX_ORIGIN_CHUNKS) ranges = ranges.slice(-MAX_ORIGIN_CHUNKS);
-  const chunks = await mapLimit(ranges, 4, (r) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...r }),
-  );
-  const match = chunks.flat().find((log) => sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
+  const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.originChunks);
+  const logs = await scanLogRanges(ranges, (range) =>
+    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
+    config.factoryScanLimits.rpcRequests,
+  ).catch((error: unknown) => {
+    if (error instanceof LogRequestLimitError) return undefined;
+    throw error;
+  });
+  if (!logs) {
+    return { status: "unverified", partial: true, reason: "The factory-origin scan reached the RPC request limit." };
+  }
+  const match = logs.find((log) => !log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
   if (match?.args.owner) {
     return {
       status: "verified",
@@ -111,23 +160,25 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
       transactionHash: match.transactionHash,
     };
   }
-  const from = ranges[0]?.fromBlock ?? latest;
-  return {
-    status: "unverified",
-    reason: `No VaultCreated event from the configured factory ${factory} names this address (blocks ${from}–${latest}). It may be a look-alike contract.`,
-  };
+  const reason = `No VaultCreated event from the configured factory ${factory} names this address in blocks ${fromBlock} to ${latest}.`;
+  return partial
+    ? { status: "unverified", partial: true, reason: `${reason} Earlier blocks were outside the scan window.` }
+    : { status: "unverified", reason: `${reason} It may be a look-alike contract.` };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Activity
 // ---------------------------------------------------------------------------------------------------------------------
 
+const tokenSetEvent = getAbiItem({ abi: frogVaultAbi, name: "TokenSet" });
+const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+
 const activityEvents = [
   getAbiItem({ abi: frogVaultAbi, name: "Executed" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantRateLimitSet" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantRevoked" }),
-  getAbiItem({ abi: frogVaultAbi, name: "TokenSet" }),
+  tokenSetEvent,
   getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
   getAbiItem({ abi: frogVaultAbi, name: "Withdrawn" }),
   getAbiItem({ abi: frogVaultAbi, name: "OwnerCallExecuted" }),
@@ -141,9 +192,10 @@ export type ActivityKind =
   | "TokenSet"
   | "AdapterSet"
   | "Withdrawn"
+  | "TokenReceived"
   | "OwnerCallExecuted";
 
-/** One vault event. `args` holds the decoded event arguments exactly as emitted. */
+/** An on-chain event affecting the vault. Token receipts include the emitting token address in `args`. */
 export interface ActivityItem {
   kind: ActivityKind;
   args: Record<string, unknown>;
@@ -158,28 +210,79 @@ export function sortActivity(items: ActivityItem[]): ActivityItem[] {
   return [...items].sort((a, b) => (key(a) === key(b) ? 0 : key(a) > key(b) ? -1 : 1));
 }
 
-/** Recent vault events (swaps, grants, rate limits, revocations, token and adapter settings, owner calls), newest first. */
-export async function fetchActivity(client: PublicClient, config: ChainConfig, vault: Address): Promise<ScanResult<ActivityItem>> {
+/** Recent vault events and inbound ERC-20 transfers, newest first. Native value transfers emit no log. */
+export async function fetchActivity(
+  client: PublicClient, config: ChainConfig, vault: Address,
+): Promise<ScanResult<ActivityItem> & { inboundTransfersPartial: boolean }> {
   const latest = await client.getBlockNumber({ cacheTime: 0 });
+  const { rpcRequests, originChunks } = config.factoryScanLimits;
+  const rangeBudget = config.logChunkBlocks * BigInt(rpcRequests);
   const ranges = scanRanges(latest, {
     startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks,
+    maxScanBlocks: config.maxScanBlocks < rangeBudget ? config.maxScanBlocks : rangeBudget,
     chunkBlocks: config.logChunkBlocks,
   });
-  const chunks = await mapLimit(ranges, 4, (r) => client.getLogs({ address: vault, events: activityEvents, ...r }));
-  const items = chunks
-    .flat()
-    .filter((log) => sameAddress(log.address, vault))
-    .map(
-      (log): ActivityItem => ({
-        kind: log.eventName as ActivityKind,
-        args: log.args as Record<string, unknown>,
-        blockNumber: log.blockNumber,
-        logIndex: log.logIndex,
-        transactionHash: log.transactionHash,
-      }),
-    );
-  return { items: sortActivity(items), fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
+  const fromBlock = ranges[0]?.fromBlock ?? latest;
+  if (!ranges.length) return { items: [], fromBlock, toBlock: latest, inboundTransfersPartial: false };
+
+  const scan = createLogScanner(rpcRequests);
+  const logs = (await scan(ranges, (range) =>
+    client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }),
+  )).filter((log) => !log.removed && sameAddress(log.address, vault));
+  const items: ActivityItem[] = logs.map((log) => ({
+    kind: log.eventName,
+    args: log.args,
+    blockNumber: log.blockNumber,
+    logIndex: log.logIndex,
+    transactionHash: log.transactionHash,
+  }));
+
+  const tokens = new Map<string, Address>(config.tokens.map(({ address }) => [address.toLowerCase(), address]));
+  const addToken = (log: { address: Address; removed?: boolean; args: { token: Address; allowed: boolean } }) => {
+    if (!log.removed && sameAddress(log.address, vault) && log.args.allowed) {
+      tokens.set(log.args.token.toLowerCase(), log.args.token);
+    }
+  };
+  for (const log of logs) if (log.eventName === "TokenSet") addToken(log);
+
+  // Older whitelist events can name custom tokens whose transfers fall inside the recent activity window.
+  const history = factoryRanges(config, latest, originChunks);
+  let inboundTransfersPartial = history.partial;
+  if (history.fromBlock < fromBlock) {
+    const older = scanRanges(fromBlock - 1n, {
+      startBlock: history.fromBlock,
+      maxScanBlocks: fromBlock - history.fromBlock,
+      chunkBlocks: config.logChunkBlocks,
+    });
+    try {
+      const settings = await scan(older, (range) =>
+        client.getLogs({ address: vault, event: tokenSetEvent, ...range, strict: true }),
+      );
+      for (const log of settings) addToken(log);
+    } catch {
+      inboundTransfersPartial = true;
+    }
+  }
+
+  if (tokens.size > 0) {
+    const addresses = [...tokens.values()];
+    try {
+      const transfers = await scan(ranges, (range) => client.getLogs({
+        address: addresses, event: transferEvent, args: { to: vault }, ...range, strict: true,
+      }));
+      for (const log of transfers) {
+        const { from, to, value } = log.args;
+        if (log.removed || !tokens.has(log.address.toLowerCase()) || !sameAddress(to, vault) || sameAddress(from, vault) || value === 0n) continue;
+        items.push({
+          kind: "TokenReceived", args: { token: log.address, from, to, value },
+          blockNumber: log.blockNumber, logIndex: log.logIndex, transactionHash: log.transactionHash,
+        });
+      }
+    } catch {
+      inboundTransfersPartial = true;
+    }
+  }
+  return { items: sortActivity(items), fromBlock, toBlock: latest, inboundTransfersPartial };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -226,6 +329,8 @@ export interface VaultState {
   /** Grants not loaded because the vault has more than the display limit. */
   omittedGrants: bigint;
   tokens: TokenView[];
+  /** Current native balance in the chain RPC’s base units, when available. */
+  nativeBalance?: bigint;
   adapters: { address: Address; enabled: boolean }[];
   nowSeconds: bigint;
 }
@@ -264,7 +369,7 @@ async function readUsd(
       client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "decimals" }),
     ]);
     const updatedAt = round[3];
-    if (nowSeconds - updatedAt > BigInt(maxAgeSeconds)) return { priceUpdatedAt: updatedAt };
+    if (updatedAt <= 0n || updatedAt > nowSeconds || nowSeconds - updatedAt > BigInt(maxAgeSeconds)) return { priceUpdatedAt: updatedAt };
     return { usdValue: usdEstimate(raw, tokenDecimals, round[1], feedDecimals), priceUpdatedAt: updatedAt };
   } catch {
     return {};
@@ -280,10 +385,11 @@ export async function fetchVaultState(
 ): Promise<VaultState> {
   const vaultContract = { address: vault, abi: frogVaultAbi } as const;
 
-  const [owner, nextGrantId, block] = await Promise.all([
+  const [owner, nextGrantId, block, nativeBalance] = await Promise.all([
     client.readContract({ ...vaultContract, functionName: "owner" }),
     client.readContract({ ...vaultContract, functionName: "nextGrantId" }),
     client.getBlock(),
+    client.getBalance({ address: vault }).catch(() => undefined),
   ]);
 
   const firstId = nextGrantId - 1n > MAX_GRANTS_SHOWN ? nextGrantId - MAX_GRANTS_SHOWN : 1n;
@@ -343,6 +449,7 @@ export async function fetchVaultState(
     grants,
     omittedGrants: firstId - 1n,
     tokens,
+    nativeBalance,
     adapters,
     nowSeconds: block.timestamp,
   };

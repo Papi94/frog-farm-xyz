@@ -47,14 +47,39 @@ Share the vault permission logic across Base and Hedera. Keep deployed addresses
 ## Go orchestrator
 
 1. Gather bounded, typed market data and vault state for the selected Farmhand.
-2. Supply a versioned strategy template, validated user parameters, and the bounded snapshot to the configured decision provider. JEV is a candidate provider.
+2. Run the configured strategy. A model strategy supplies a versioned strategy template, validated user parameters, and the bounded snapshot to its decision provider; a rules strategy evaluates typed chain and market facts and asks no model.
 3. Decode a strict JSON decision into either a hold or a supported typed action. Reject malformed responses, unknown actions, expired decisions, and parameters outside policy. Set input, output, and request time limits.
 4. Simulate the typed request against current chain state. Submit through the scoped operator signer only when validation and simulation pass. The contract enforces grants and trade limits again at execution.
 5. Record the strategy and provider versions, validated decision, policy result, and transaction outcome. Exclude credentials and signing material from logs.
 
 The provider receives only the input required for its decision. It has no filesystem, shell, browsing, posting, arbitrary network, or signing tools. Use validated form parameters for the first release. Evaluate free-form prompts separately with explicit input boundaries and an audit policy.
 
+### Decision providers
+
+The default decision provider is Liquid's `d1.3-ultra` decision model, reached through OpenRouter's alpha Decisions API. TypeSafe JEV stays available behind the same interface, and a mock serves dry runs and tests.
+
+- The client pins the dated model id `liquid/d1.3-ultra-20261130` and rejects any answer from another model. Changing the pin is a code change that needs a new stability test.
+- Requests go only to Liquid, with fallbacks off, zero data retention required, and data collection denied. The provider receives a code-owned mandate, the owner's notes (at most 280 characters, with no hidden characters), and either closed-set situation labels or the Stock Trader's market view. It never receives addresses, grant ids, keys, or news text.
+- Every decision asks the same questions twice, at the same time, with the action options in opposite orders, so a preference for the first-listed option cannot decide a trade. The client checks the encoded bytes to confirm the orders differ before sending. The choice stands only when both orders agree; its confidence is the lower of the two probabilities. Disagreement, a tie, a refusal, a malformed answer, or any transport or HTTP failure holds.
+- Answers are decoded strictly, and the model's own `confidence` field is ignored because its meaning is undocumented. Readings are cached by request hash for at most an hour, and only while live asks keep succeeding.
+
+### Strategies
+
+A strategy returns only hold, buy, or sell with a confidence, and every hold carries a typed reason and the rule that decided it. Code sizes each trade within the grant, and the minimum output is always the vault's oracle floor for that amount. Strategies are selected from a registry: the model strategies `jev`, `mock`, and `openrouter`, and rules strategies.
+
+- **Hopper, the Steady Buyer (`rules.dca`).** It buys a fixed amount on a fixed schedule until its budget is spent and never sells. It skips a buy only when the permit, the budget, its own records, prices, the stablecoin peg, the trade cost, gas, or adapter inventory look wrong. It uses no model and no news, and it has no drawdown stop, because stopping a buy-only strategy after a fall would only stop it buying when it is meant to. The owner's stop is revoking the permit. Only the testnet profile exists; mainnet waits for news integrity checks.
+- **Weathervane (in progress).** Rules decide what is allowed, a published almanac of market signals proposes a direction, and the decision model may later confirm it. The first phase trades only firm almanac leans at a small size, with the model running in shadow: its reading is recorded and never changes the action. Unknown inputs are scored in the direction that blocks a trade, and news can only remove actions.
+
 A later release can ask independent providers to approve the same canonical action by quorum. Bind approvals to the chain, vault, action, limits, expiry, and nonce. Keep on-chain authorization and risk checks in place for quorum-approved actions.
+
+### Execution safeguards
+
+- **Routes are typed.** Each configured route states how its adapter reads it: a packed Uniswap v3 path, a 40-byte token pair for the demo oracle adapter, or a 160-byte Uniswap v4 pool key. The orchestrator validates the bytes strictly for the swap's tokens and offers only routes whose keccak256 hash the grant allows, so it never guesses an encoding or sends a route the vault would reject.
+- **Fees match the chain.** Chains with a working fee market use EIP-1559 pricing. Relays without one, such as Hedera's, use a legacy gas price taken from the relay. In both modes a configured fee cap and a per-chain gas cap bound what one transaction can cost. When the chain needs more than either cap allows, the signer refuses instead of sending an underpriced or oversized transaction.
+- **Preflights hold before simulation.** The orchestrator holds, with the failing check as the reason, when it cannot price gas within the cap, when the operator's balance would not cover several trades at the gas cap, or when an adapter that pays from its own inventory holds less than the trade's expected output. These are operational holds: they keep a Farmhand from wasting gas on a trade that cannot land, and the vault's on-chain checks still apply.
+- **One signer per operator.** A signing process takes an exclusive per-operator lock and refuses to start when another process holds it, so two instances never race on nonces or share a rate-limit window. Dry runs never sign and take no lock.
+- **Keys stay encrypted at rest.** The operator key can be an encrypted keystore with its password in a separate owner-only file, which fits a service manager's credential store. It is decrypted only in the orchestrator's memory, and neither the key nor the password reaches logs, audit records, reports, or the provider.
+- **Market hours follow the asset.** Stock pairs keep the exchange session. Crypto pairs are configured as always open, so they are never held for being outside stock hours.
 
 ## Indexer and backend reporting
 
@@ -147,6 +172,13 @@ A hire has two halves that the owner signs in one transaction:
 A Farmhand can trade a basket of assets against one stable coin. Each chain has a token registry with each token's symbol, kind, Chainlink feed, default spread (100 bps), maximum feed age (the heartbeat plus one hour), and route information. The hire builds one multicall: `setTokens` for every basket token and the stable, `setAdapter`, then a buy grant and a sell grant per asset (only a buy grant for a Farmhand that never sells). The UI splits a total budget across assets by target share and shows the per-asset numbers. The vault's limits are per grant, so the UI also states the combined maximum across the basket. To remove an asset later, the owner revokes its grants and can set `allowed` to false for the token.
 
 On Hedera testnet the basket uses owner-minted DemoTokens priced by real Chainlink feeds through the demo `OracleSwapAdapter`: tWBTC and tUSDC, plus tWETH, tHBAR, and tLINK. Those are all the volatile assets with Chainlink feeds on Hedera testnet. `deploy/chains.json` lists them, and [deploy/README.md](deploy/README.md) describes the deployment. Base mainnet baskets (tokenized stocks with live feeds, WETH, and cbBTC) are shown as unavailable until Base mainnet is deployed.
+
+### Approvals experience
+
+- Start with one work permit covering the selected directions. Careful, Standard and Busy fill safe editable defaults. Adjust exposes the per-direction budget, per-trade cap and rate window, plus expiry and per-token spread. The draft reuses the same amount and rate parsers as the transaction builder. After review, the permit uses the exact grants and UTC expiry in the batch.
+- Review builds and simulates the exact owner transaction. The receipt exposes the calls, raw values, routes, available oracle-floor readings and copyable calldata. Signing still requires a successful simulation and explicit acknowledgement. Editing a value invalidates the review.
+- Advanced holds adapter setup, routes, token whitelisting, feed overrides and the explicit oracle opt-out. An unprotected permit stays marked after signing. Default Farmhands refuse tokens without price protection or above the recommended spread.
+- Existing permits show usage and reset times. The work-permit editor, selected field and vault share the same stamp, with separate labels for drafts and on-chain grant IDs. Pause revokes a grant for every later trade. Changing limits replaces one grant in an atomic revoke-and-grant batch, preserving its operator, adapter, pair and routes. The review shows the old and new limits and explains that the replacement starts a new budget and rate window.
 
 ## Repository map
 

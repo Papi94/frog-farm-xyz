@@ -6,13 +6,16 @@
  */
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { formatUnits } from "viem";
-import { farmhands, type FarmhandId } from "@/art/manifest";
+import { art, farmhands, type FarmhandId } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
-import { shortAddress } from "@/lib/format";
+import { dialogTabTarget } from "@/lib/dialogFocus";
+import { formatUtc, shortAddress } from "@/lib/format";
 import type { TxState } from "@/lib/tx";
+import { windowProgress } from "@/lib/windowProgress";
 import { Icon, type IconName } from "./icons";
+import { SpotArt } from "./SpotArt";
 
 export { Icon };
 
@@ -140,12 +143,14 @@ export function Avatar({
 /** Farmhand passport: the character's identity, kept separate from its strategy template and version. */
 export function Passport({
   farmhand,
+  chain,
   status,
   compact = false,
   actions,
   portraitSrc,
 }: {
   farmhand: FarmhandId;
+  chain?: Pick<ChainConfig, "name" | "testnet">;
   status: { label: string; kind: StatusKind };
   compact?: boolean;
   actions?: ReactNode;
@@ -158,7 +163,7 @@ export function Passport({
         <span>
           <Icon name="farmer" /> FARMHAND
         </span>
-        <ChainLabel name={f.chain} />
+        <ChainLabel name={chain?.name ?? f.chain} testnet={chain?.testnet} />
       </header>
       <div className="pf-passport-main">
         <div className="pf-passport-portrait">
@@ -226,7 +231,7 @@ export function BudgetMeter({
         </strong>
       </div>
       <div
-        className="pf-budget-track"
+        className="pf-budget-track farm-crop-track"
         role="meter"
         aria-label={label}
         aria-valuemin={0}
@@ -252,6 +257,7 @@ export function ExecutionsMeter({
   windowResetsAt,
   nowSeconds,
   inactive,
+  fullReset = false,
 }: {
   remaining: bigint;
   max: number;
@@ -260,15 +266,19 @@ export function ExecutionsMeter({
   nowSeconds: bigint;
   /** Revoked or expired grants cannot execute whatever the window says. */
   inactive?: string;
+  fullReset?: boolean;
 }) {
   const used = BigInt(max) > remaining ? BigInt(max) - remaining : 0n;
   const pct = max > 0 ? Math.min(100, (Number(used) / max) * 100) : 0;
   const open = windowResetsAt > 0n;
+  const elapsed = inactive ? undefined : windowProgress(nowSeconds, windowResetsAt, windowSeconds);
+  const resetAt = fullReset ? formatUtc(windowResetsAt).replace("T", " ").replace(/Z$/, " UTC") : formatUtcShort(windowResetsAt);
   const reset = open
-    ? `Window resets ${formatUtcShort(windowResetsAt)} (${relative(windowResetsAt, nowSeconds)})`
+    ? `Window resets ${resetAt} (${relative(windowResetsAt, nowSeconds)})`
     : "No window open: the next execution starts one";
   return (
     <div className={`pf-budget ff-exec ${remaining === 0n && open ? "pf-budget-over" : ""}`}>
+      <PoliteStatus>{!inactive && remaining === 0n && open ? `Rate limit reached. ${reset}.` : ""}</PoliteStatus>
       <div className="pf-budget-heading">
         <span>Executions this window</span>
         <strong>
@@ -276,7 +286,7 @@ export function ExecutionsMeter({
         </strong>
       </div>
       <div
-        className="pf-budget-track"
+        className="pf-budget-track farm-exec-track"
         role="meter"
         aria-label="Executions used in the current rate-limit window"
         aria-valuemin={0}
@@ -286,8 +296,18 @@ export function ExecutionsMeter({
       >
         <span style={{ ["--pf-budget" as string]: `${pct.toFixed(2)}%` }} />
       </div>
+      {elapsed !== undefined && (
+        <div className="farm-window" aria-hidden="true">
+          <Icon name="sun" />
+          <span className="farm-window-path">
+            <span style={{ left: `${elapsed}%` }} />
+          </span>
+          <Icon name="moon" />
+        </div>
+      )}
       <div className="pf-budget-caption">
         <span>{inactive ?? reset}</span>
+        {inactive && fullReset && open && <span>{reset}</span>}
         <span>
           {max} per {durationLabel(windowSeconds)}
         </span>
@@ -347,8 +367,12 @@ export function Stepper({ current, labels }: { current: number; labels: string[]
   return (
     <ol className="flow-stepper">
       {labels.map((label, i) => (
-        <li key={label} className={i === current ? "current" : i < current ? "done" : ""}>
-          <span>{i < current ? "✓" : i + 1}</span>
+        <li key={label} className={i === current ? "current" : i < current ? "done" : ""} aria-current={i === current ? "step" : undefined}>
+          <span className="farm-step-icon" aria-hidden="true">
+            {i === current && i < 2
+              ? <SpotArt asset={i === 0 ? art.seedSatchel : art.permissionGate} />
+              : <Icon name={i < current ? "check" : (["sprout", "gate", "permit"][i] ?? "permit")} />}
+          </span>
           {label}
         </li>
       ))}
@@ -356,13 +380,28 @@ export function Stepper({ current, labels }: { current: number; labels: string[]
   );
 }
 
-export function Notice({ kind = "info", children }: { kind?: "info" | "warning" | "danger" | "success"; children: ReactNode }) {
+export function Notice({ kind = "info", children, announce = true }: {
+  kind?: "info" | "warning" | "danger" | "success"; children: ReactNode; announce?: boolean;
+}) {
   return (
-    <div className={`notice notice-${kind}`} role={kind === "danger" ? "alert" : undefined}>
+    <div className={`notice notice-${kind}`} role={kind === "danger" && announce ? "alert" : undefined}>
       <Icon name={kind === "danger" || kind === "warning" ? "alert" : "shield"} />
       <div>{children}</div>
     </div>
   );
+}
+
+/** Keep a live region mounted while the read or transaction state changes. */
+export function PoliteStatus({ children }: { children: string }) {
+  return <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{children}</span>;
+}
+
+export function fieldErrorProps(id: string, error?: string) {
+  return error ? { "aria-invalid": true, "aria-describedby": id } as const : {};
+}
+
+export function FieldError({ id, message }: { id: string; message?: string }) {
+  return message ? <small id={id} className="flow-inline-error">{message}</small> : null;
 }
 
 /** Backwards-compatible alias used by older call sites. */
@@ -451,7 +490,7 @@ export function EmptyState({
   eyebrow = "Room to grow",
   title,
   description,
-  art = "field-rest",
+  art: scene = "field-rest",
   actions,
 }: {
   eyebrow?: string;
@@ -463,8 +502,7 @@ export function EmptyState({
   return (
     <div className="ws-illustrated-empty">
       <section className="pf-empty">
-        {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
-        <img className="pf-empty-art" src={`/art/${art}.webp`} alt="" loading="lazy" />
+        <SpotArt className="pf-empty-art" asset={scene === "permission-gate" ? art.permissionGate : art.fieldRest} />
         <div className="pf-empty-copy">
           <p className="eyebrow">{eyebrow}</p>
           <h2>{title}</h2>
@@ -547,30 +585,35 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** Accessible dialog: focus moves in on open, Tab stays inside, Escape closes, focus returns to the opener. */
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+export function Modal({ title, onClose, children, footer, closeDisabled = false, initialFocus }: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  closeDisabled?: boolean;
+  initialFocus?: RefObject<HTMLElement | null>;
+}) {
   const ref = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
+  const dismiss = useEffectEvent(() => onClose());
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
+    (initialFocus?.current ?? ref.current)?.focus();
     document.body.classList.add("has-modal");
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        if (!closeButton.current?.disabled) dismiss();
       } else if (e.key === "Tab" && ref.current) {
         const focusable = Array.from(
-          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])"),
-        ).filter((el) => el.getClientRects().length > 0);
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
+          ref.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),details > summary:first-child,[tabindex='0']"),
+        ).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+        const active = document.activeElement;
+        const target = dialogTabTarget<Element | null>(focusable, active, ref.current, ref.current.contains(active), e.shiftKey);
+        if (target instanceof HTMLElement) {
           e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
+          target.focus();
         }
       }
     };
@@ -578,15 +621,15 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.classList.remove("has-modal");
-      opener?.focus?.();
+      if (opener?.isConnected) opener.focus();
     };
-  }, [onClose]);
+  }, [initialFocus]);
   return (
-    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onClick={(e) => !closeDisabled && e.target === e.currentTarget && onClose()}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={ref}>
         <header className="modal-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}>
+          <button ref={closeButton} type="button" className="icon-button" aria-label="Close dialog" onClick={onClose} disabled={closeDisabled}>
             <Icon name="close" />
           </button>
         </header>
@@ -597,12 +640,12 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
   );
 }
 
-export function TxStatus({ config, state }: { config: ChainConfig; state: TxState }) {
-  if (state.status === "idle") return null;
+export function TxStatus({ config, state, seal }: { config: ChainConfig; state: TxState; seal?: "granted" | "revoked" }) {
   const hash = "hash" in state ? state.hash : undefined;
   const link = hash ? explorerUrl(config, "tx", hash) : undefined;
   const kind = state.status === "confirmed" ? "success" : state.status === "failed" ? "danger" : "warning";
   const label = {
+    idle: "",
     signing: "Waiting for your wallet signature…",
     pending: "Submitted. Waiting for confirmation…",
     confirmed: "Confirmed on-chain.",
@@ -611,20 +654,41 @@ export function TxStatus({ config, state }: { config: ChainConfig; state: TxStat
       state.status === "unconfirmed" ? state.error : ""
     }). Check the transaction in the explorer before doing anything again; it may still be mined.`,
   }[state.status];
+  const phases = ["signing", "pending", "confirmed"];
+  const phase = phases.indexOf(state.status);
+  const confirmedSeal = state.status === "confirmed" && seal;
+  const illustration = state.status === "pending" ? art.seedSatchel : undefined;
   return (
-    <div className={`notice notice-${kind} ff-tx`} role="status">
-      <Icon name={kind === "success" ? "check" : kind === "danger" ? "alert" : "clock"} />
-      <div>
-        {label}{" "}
-        {hash &&
-          (link ? (
-            <a className="mono" href={link} target="_blank" rel="noreferrer">
-              {shortAddress(hash)}
-            </a>
-          ) : (
-            <span className="mono">{hash}</span>
-          ))}
-      </div>
+    <div>
+      <PoliteStatus>{label}</PoliteStatus>
+      {state.status !== "idle" && (
+        <div key={state.status} className={`notice notice-${kind} ff-tx farm-tx`}>
+          <div className={`farm-tx-mark ${kind === "success" ? "farm-stamp" : ""}`} aria-hidden="true">
+            {illustration
+              ? <SpotArt asset={illustration} />
+              : <Icon name={confirmedSeal === "revoked" ? "gate" : kind === "success" ? "check" : kind === "danger" ? "alert" : state.status === "signing" ? "wallet" : "clock"} />}
+          </div>
+          <div className="farm-tx-copy">
+            {phase >= 0 && (
+              <ol className="farm-tx-phases" aria-label="Transaction progress">
+                {["Sign", "Confirming", "Confirmed"].map((step, i) => (
+                  <li key={step} aria-current={i === phase ? "step" : undefined} data-complete={i < phase}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {confirmedSeal && <strong className="farm-tx-seal">{confirmedSeal === "granted" ? "Permissions granted" : "Permissions revoked"}</strong>}
+            {label}{" "}
+            {hash &&
+              (link ? (
+                <a className="mono" href={link} target="_blank" rel="noreferrer">
+                  {shortAddress(hash)}
+                </a>
+              ) : (
+                <span className="mono">{hash}</span>
+              ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

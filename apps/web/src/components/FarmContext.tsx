@@ -1,43 +1,39 @@
 "use client";
 
+import { useQueries } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { getAddress, isAddress, type Address } from "viem";
-import { useAccount } from "wagmi";
-import { chainConfigs, defaultChainConfig, getChainConfig, type ChainConfig } from "@/config/chains";
-import { features } from "@/config/features";
-import { DEMO_OWNER } from "@/demo/fixture";
+import { useConnection, usePublicClient } from "wagmi";
+import { frogVaultAbi } from "@/abi";
+import { verifyVaultOrigin } from "@/lib/chainReads";
+import { CHAIN_PREFERENCE_KEY, chainConfigs, defaultChainConfig, getChainConfig, type ChainConfig } from "@/config/chains";
 import { useLocalStorage, useOwnedVaults, useWatchedVaults } from "@/lib/hooks";
 
 export interface FarmContextValue {
   config: ChainConfig;
   pickChain: (chainId: number) => void;
-  /** Connected wallet, or the demo owner in demo mode. */
   account?: Address;
   walletChainId?: number;
-  demo: boolean;
-  /** A live wallet is connected on the selected chain. Always false in demo mode. */
+  /** A wallet is connected on the selected chain and the factory is deployed there. */
   canSign: boolean;
 }
 
 const FarmContext = createContext<FarmContextValue | null>(null);
 
 export function FarmProvider({ children }: { children: ReactNode }) {
-  const { address, chainId, isConnected } = useAccount();
-  const [storedChain, setStoredChain] = useLocalStorage("frogfarm:chain");
-  const demo = features.demoMode;
-  // Follow the wallet's network when it is supported; otherwise use the chain picked in the app.
-  const config = (!demo && getChainConfig(chainId)) || getChainConfig(Number(storedChain)) || defaultChainConfig;
+  const { address, chainId, isConnected } = useConnection();
+  const [storedChain, setStoredChain] = useLocalStorage(CHAIN_PREFERENCE_KEY);
+  const config = getChainConfig(Number(storedChain)) ?? defaultChainConfig;
   const value = useMemo<FarmContextValue>(
     () => ({
       config,
       pickChain: (id) => setStoredChain(chainConfigs.some((c) => c.id === id) ? String(id) : null),
-      account: demo ? DEMO_OWNER : isConnected ? address : undefined,
-      walletChainId: demo ? config.id : chainId,
-      demo,
-      canSign: !demo && isConnected && chainId === config.id,
+      account: isConnected ? address : undefined,
+      walletChainId: chainId,
+      canSign: Boolean(config.factory) && isConnected && chainId === config.id,
     }),
-    [config, setStoredChain, demo, isConnected, address, chainId],
+    [config, setStoredChain, isConnected, address, chainId],
   );
   return <FarmContext.Provider value={value}>{children}</FarmContext.Provider>;
 }
@@ -50,7 +46,7 @@ export function useFarm(): FarmContextValue {
 
 export interface FarmVault {
   vault: Address;
-  /** "factory": found in the owner's VaultCreated scan (or the demo fixture). "local": added in this browser. */
+  /** "factory": found in the owner's VaultCreated scan. "local": added in this browser and checked on-chain. */
   source: "factory" | "local";
 }
 
@@ -59,26 +55,45 @@ export function useFarmVaults() {
   const { config, account } = useFarm();
   const owned = useOwnedVaults(config, account);
   const watched = useWatchedVaults(config.id, account);
+  const client = usePublicClient({ chainId: config.id });
   const vaults = new Map<string, FarmVault>();
-  for (const v of owned.data?.items ?? []) vaults.set(v.vault.toLowerCase(), { vault: v.vault, source: "factory" });
-  for (const v of watched.vaults) {
-    if (!vaults.has(v.toLowerCase())) vaults.set(v.toLowerCase(), { vault: v, source: "local" });
+  for (const v of owned.isSuccess ? owned.data.items : []) {
+    vaults.set(v.vault.toLowerCase(), { vault: v.vault, source: "factory" });
   }
-  return { list: [...vaults.values()], owned, watched };
+  const remembered = account && config.factory
+    ? watched.vaults.filter((vault) => !vaults.has(vault.toLowerCase()))
+    : [];
+  const checks = useQueries({
+    queries: remembered.map((vault) => ({
+      queryKey: ["rememberedVaultOwner", config.id, config.factory, vault, account],
+      enabled: Boolean(client) && !owned.isFetching,
+      queryFn: async (): Promise<Address | null> => {
+        if (!client || !account) return null;
+        const origin = await verifyVaultOrigin(client, config, vault);
+        if (origin.status !== "verified") return null;
+        const owner = await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "owner" });
+        return owner.toLowerCase() === account.toLowerCase() ? vault : null;
+      },
+    })),
+  });
+  for (const check of checks) {
+    if (check.isSuccess && check.data) vaults.set(check.data.toLowerCase(), { vault: check.data, source: "local" });
+  }
+  return { list: [...vaults.values()], owned, watched, checkingRemembered: checks.some((check) => check.isFetching) };
 }
 
 /** The vault in `?vault=`, else the owner's first field. */
-export function useSelectedVault(): { vault?: Address; fromFactoryScan: boolean; explicit: boolean } {
+export function useSelectedVault() {
   const params = useSearchParams();
-  const { list } = useFarmVaults();
+  const { list, owned } = useFarmVaults();
   const raw = params.get("vault")?.trim();
   if (raw && isAddress(raw, { strict: false })) {
     const vault = getAddress(raw);
     const entry = list.find((v) => v.vault.toLowerCase() === vault.toLowerCase());
-    return { vault, fromFactoryScan: entry?.source === "factory", explicit: true };
+    return { vault, fromFactoryScan: entry?.source === "factory", explicit: true, discovery: owned };
   }
   const first = list[0];
-  return { vault: first?.vault, fromFactoryScan: first?.source === "factory", explicit: false };
+  return { vault: first?.vault, fromFactoryScan: first?.source === "factory", explicit: false, discovery: owned };
 }
 
 /** Route with the selected vault in the query string. */

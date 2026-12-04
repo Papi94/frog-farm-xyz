@@ -2,50 +2,51 @@
 
 import Link from "next/link";
 import type { Address } from "viem";
-import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
+import { vaultHref } from "@/components/FarmContext";
+import { Icon } from "@/components/icons";
 import { useAdapterToggle } from "@/components/ownerActions";
 import { AddressText, FieldPlaque, Kv, Notice, OwnerNote, PageHeading, Status } from "@/components/ui";
-import { OwnerActionNote, useVaultScope, type VaultScope } from "@/components/VaultGate";
+import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import type { AdapterInfo, ChainConfig } from "@/config/chains";
 import { knownAdapters } from "@/lib/adapters";
+import { errorMessage } from "@/lib/errors";
 import { encodeV4PoolKey, hasHooks, isDynamicFee, routeHash } from "@/lib/route";
 import { symbolOf } from "@/lib/tokens";
 
 export function AdaptersScreen() {
   const scope = useVaultScope();
-  const { config } = useFarm();
-  const { vault } = useSelectedVault();
+  const { config, vault } = scope;
   const toggle = useAdapterToggle(scope);
   const adapters = knownAdapters(config);
-  const state = scope.verified ? scope.state.data : undefined;
+  const state = scope.verified && !scope.state.error ? scope.state.data : undefined;
   const enabledOf = (a: Address) => state?.adapters.find((x) => x.address.toLowerCase() === a.toLowerCase())?.enabled;
 
   return (
     <>
       <PageHeading
-        eyebrow="The tool shed"
-        title="Approved tools. Specific jobs."
+        eyebrow="Owner controls"
+        title="Adapters"
         description="Adapters expose typed swaps through explicitly configured deployments. The owner decides which adapters each vault enables, and each grant pins its exact route."
       />
       {vault && <FieldPlaque name={scope.name} config={config} />}
       {vault && <OwnerActionNote scope={scope} />}
+      {vault && (scope.origin.isLoading || scope.state.isLoading) && <Skeleton label="Checking adapters for this vault" />}
+      {vault && scope.origin.error && <ReadError title="Could not verify vault origin" retrying={scope.origin.isFetching} onRetry={() => void scope.origin.refetch()}>{errorMessage(scope.origin.error)}</ReadError>}
+      {vault && scope.verified && scope.state.error && <ReadError title="Could not read enabled adapters" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>{errorMessage(scope.state.error)}</ReadError>}
       {vault && scope.origin.data?.status === "unverified" && <Notice kind="danger">{scope.origin.data.reason} Adapter changes are not offered.</Notice>}
+      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
       <div className="flow-adapter-stack">
         {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables (see .env.example).</Notice>}
         {adapters.map((a) => (
           <AdapterCard key={a.address} adapter={a} config={config} enabled={enabledOf(a.address)} scope={scope} onToggle={toggle.open} />
         ))}
         {config.uniswapV4 && !adapters.some((a) => a.kind === "uniswap-v4") && <V4Reference config={config} />}
-        <section className="card flow-adapter-card flow-future-adapter">
-          <div className="flow-adapter-logo kyber-logo">K</div>
-          <div className="flow-adapter-content">
-            <div className="card-head">
-              <div>
-                <h2>KyberSwap</h2>
-                <p className="small muted">Aggregator · follow-on integration</p>
-              </div>
-              <Status label="Pending review" kind="warning" />
-            </div>
+        <section className="vault-ledger ledger-form">
+          <header className="vault-ledger-rail">
+            <h2><Icon name="tools" /> KyberSwap</h2>
+            <Status label="Pending review" kind="warning" />
+          </header>
+          <div className="ledger-form-body">
             <p>
               Before enabling an aggregator, each supported route needs review: how it sets the recipient, uses allowances and builds calldata. A route is
               enabled only if the adapter can enforce the vault&apos;s recipient, input bounds and output floor.
@@ -57,27 +58,17 @@ export function AdaptersScreen() {
                 ["Allowed routes", "None approved"],
               ]}
             />
-            <button type="button" className="btn btn-secondary" disabled>
-              Available after review
-            </button>
           </div>
         </section>
       </div>
       {toggle.dialog}
-      <div className="grid-2">
-        <section className="card">
-          <span className="eyebrow">Owner approval</span>
-          <h3>Enabling is a deliberate choice.</h3>
-          <p className="muted">
-            <code>setAdapter</code> is owner-only. Enabling an adapter grants nothing by itself; disabling it stops every grant that uses it at once.
-          </p>
-        </section>
-        <section className="card">
-          <span className="eyebrow">Route hashes</span>
-          <h3>Grants pin exact routes.</h3>
-          <p className="muted">The vault forwards only routes whose keccak256 hash the owner granted. A v4 route hash is the pool id, so it pins fee and hooks.</p>
-        </section>
-      </div>
+      <section className="vault-ledger ledger-form">
+        <header className="vault-ledger-rail"><h2><Icon name="lock" /> Adapter permissions</h2></header>
+        <div className="ledger-form-body">
+          <p><code>setAdapter</code> is owner-only. Enabling an adapter grants nothing by itself; disabling it stops every grant that uses it at once.</p>
+          <p>The vault forwards only routes whose keccak256 hash the owner granted. A v4 route hash is the pool id, so it pins fee and hooks.</p>
+        </div>
+      </section>
       <OwnerNote />
     </>
   );
@@ -96,29 +87,25 @@ function AdapterCard({
   scope: VaultScope;
   onToggle: (adapter: Address, enabled: boolean) => void;
 }) {
-  const logo = adapter.kind === "oracle-swap" ? "O" : "U";
   return (
-    <section className="card flow-adapter-card">
-      <div className={`flow-adapter-logo ${adapter.kind === "oracle-swap" ? "kyber-logo" : "uniswap-logo"}`}>{logo}</div>
-      <div className="flow-adapter-content">
-        <div className="card-head">
-          <div>
-            <h2>{adapter.label}</h2>
-            <p className="small muted">
-              {adapter.kind === "uniswap-v3" && "Typed swap adapter · SwapRouter02 exactInput"}
-              {adapter.kind === "uniswap-v4" && "Typed swap adapter · PoolManager unlock and swap (no Universal Router, no Permit2)"}
-              {adapter.kind === "oracle-swap" && "Testnet demo adapter · fills from its own inventory at the Chainlink price"}
-            </p>
-          </div>
-          <div className="flow-tags">
-            <Status label={adapter.demoOnly ? "Testnet demo only" : "Configured deployment"} kind={adapter.demoOnly ? "warning" : "success"} />
-            {enabled !== undefined && <Status label={enabled ? "Enabled for this vault" : "Disabled for this vault"} kind={enabled ? "info" : "neutral"} />}
-          </div>
+    <section className="vault-ledger ledger-form">
+      <header className="vault-ledger-rail">
+        <h2><Icon name="tools" /> {adapter.label}</h2>
+        <div className="flow-tags">
+          <Status label={adapter.demoOnly ? "Testnet only" : "Configured deployment"} kind={adapter.demoOnly ? "warning" : "success"} />
+          {enabled !== undefined && <Status label={enabled ? "Enabled for this vault" : "Disabled for this vault"} kind={enabled ? "info" : "neutral"} />}
         </div>
+      </header>
+      <div className="ledger-form-body">
+        <p className="small muted">
+          {adapter.kind === "uniswap-v3" && "Typed swaps via SwapRouter02 exactInput"}
+          {adapter.kind === "uniswap-v4" && "PoolManager unlock and swap, without Universal Router or Permit2"}
+          {adapter.kind === "oracle-swap" && "Swaps test tokens from the adapter’s inventory at the Chainlink price"}
+        </p>
         <Kv
           rows={[
             ["Chain", `${config.name} · ${config.id}`],
-            ["Adapter deployment", <AddressText key="a" config={scope.demo ? undefined : config} address={adapter.address} />],
+            ["Adapter deployment", <AddressText key="a" config={config} address={adapter.address} />],
             [
               "Route encoding",
               adapter.routeEncoding === "uniswap-v3-path"
@@ -137,10 +124,11 @@ function AdapterCard({
           ]}
         />
         {adapter.kind === "uniswap-v4" && <V4Pools config={config} />}
-        {adapter.demoOnly && <Notice kind="warning">Demo adapter for the Hedera testnet. It is not a market and must never be enabled in a production vault.</Notice>}
+        {adapter.demoOnly && <Notice kind="warning">Hedera testnet only. The adapter uses its own test-token inventory and must never be enabled in a production vault.</Notice>}
         <div className="actions">
           {enabled !== undefined && (
             <button type="button" className="btn btn-secondary" onClick={() => onToggle(adapter.address, !enabled)}>
+              <Icon name="lock" />
               {enabled ? "Review disabling adapter" : "Review enabling adapter"}
             </button>
           )}
@@ -188,16 +176,12 @@ function V4Pools({ config }: { config: ChainConfig }) {
 
 function V4Reference({ config }: { config: ChainConfig }) {
   return (
-    <section className="card flow-adapter-card flow-future-adapter">
-      <div className="flow-adapter-logo uniswap-logo">U</div>
-      <div className="flow-adapter-content">
-        <div className="card-head">
-          <div>
-            <h2>Uniswap v4 adapter</h2>
-            <p className="small muted">Exact PoolKey routes · no deployment configured on {config.name}</p>
-          </div>
-          <Status label="Not deployed here" />
-        </div>
+    <section className="vault-ledger ledger-form">
+      <header className="vault-ledger-rail">
+        <h2><Icon name="tools" /> Uniswap v4 adapter</h2>
+        <Status label="Not deployed here" />
+      </header>
+      <div className="ledger-form-body">
         <p className="muted">
           Set <code>NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS</code> to enable it. The pools it would accept:
         </p>

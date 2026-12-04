@@ -1,7 +1,7 @@
 import { keccak256, maxUint256, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { defaultParams, stockTraderV1, validateParams, assertSupportedSchema } from "@/farmhands/schema";
-import { scanRanges } from "./chainReads";
+import { scanRanges, type GrantView, type VaultState } from "./chainReads";
 import { analyzeOwnerCall, encodeOwnerExecute, parseOwnerCalls } from "./ownerCall";
 
 const VAULT: Address = "0x4444444444444444444444444444444444444444";
@@ -42,7 +42,7 @@ describe("owner calls", () => {
   });
 
   it("rejects malformed rows", () => {
-    const { errors } = parseOwnerCalls([
+    const { errors, fieldErrors } = parseOwnerCalls([
       { target: "0x0000000000000000000000000000000000000000", value: "1.5", data: "0xabc" },
       { target: USDC, value: "0", data: "0x1234" },
     ]);
@@ -51,6 +51,14 @@ describe("owner calls", () => {
       "Call 1: value must be a whole number of wei.",
       "Call 1: calldata must be 0x-prefixed hex bytes.",
       "Call 2: calldata shorter than a 4-byte selector.",
+    ]);
+    expect(fieldErrors).toEqual([
+      {
+        target: "target must be a non-zero address.",
+        value: "value must be a whole number of wei.",
+        data: "calldata must be 0x-prefixed hex bytes.",
+      },
+      { data: "calldata shorter than a 4-byte selector." },
     ]);
   });
 
@@ -69,6 +77,35 @@ describe("owner calls", () => {
       "Sends 1 native tokens from the vault.",
       "Unknown selector: review the raw calldata and the target contract before signing.",
     ]);
+  });
+
+  const vaultWord = VAULT.slice(2).padStart(64, "0");
+  const spenderWord = OTHER.slice(2).padStart(64, "0");
+
+  it.each([
+    [`0x70a08231${vaultWord}`, `balanceOf(account=${VAULT})`],
+    [`0xdd62ed3e${vaultWord}${spenderWord}`, `allowance(owner=${VAULT}, spender=${OTHER})`],
+    ["0x313ce567", "decimals()"],
+    ["0x95d89b41", "symbol()"],
+    ["0x06fdde03", "name()"],
+    ["0x18160ddd", "totalSupply()"],
+  ] as const)("recognizes the read-only selector %s", (data, description) => {
+    expect(analyzeOwnerCall({ target: USDC, value: 0n, data }, VAULT)).toEqual({
+      selector: data.slice(0, 10),
+      decoded: `ERC-20 ${description} (read-only selector)`,
+      readOnly: true,
+      warnings: [],
+    });
+  });
+
+  it("keeps value warnings and treats malformed read calldata as unknown", () => {
+    expect(analyzeOwnerCall({ target: USDC, value: 10n ** 18n, data: "0x313ce567" }, VAULT).warnings)
+      .toEqual(["Sends 1 native tokens from the vault."]);
+    for (const data of ["0x70a08231", "0x313ce56700", `0x70a08231${"ff".repeat(12)}${VAULT.slice(2)}`] as const) {
+      const analysis = analyzeOwnerCall({ target: USDC, value: 0n, data }, VAULT);
+      expect(analysis.readOnly).toBeUndefined();
+      expect(analysis.warnings[0]).toMatch(/Unknown selector/);
+    }
   });
 });
 
@@ -145,7 +182,7 @@ describe("describeRevert", () => {
       "InvalidRoute() [UniswapV4Adapter or OracleSwapAdapter]",
     );
     expect(text(encodeErrorResult({ abi: oracleSwapAdapterErrorsAbi, errorName: "InsufficientInventory", args: [1n, 2n] }))).toBe(
-      "InsufficientInventory(1, 2) [OracleSwapAdapter]: the demo adapter has too little inventory of the output token",
+      "InsufficientInventory(1, 2) [OracleSwapAdapter]: the testnet adapter has too little inventory of the output token",
     );
     expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "InsufficientOutput", args: [1n, 2n] }))).toBe(
       "InsufficientOutput(1, 2) [FrogVault or UniswapV4Adapter or OracleSwapAdapter]: the swap returned less than the enforced minimum output",
@@ -251,17 +288,113 @@ describe("display amounts", () => {
     expect(parseGrantId("10", 10n).error).toMatch(/1–9/);
     expect(parseGrantId("1.5", 10n).error).toMatch(/grant id/);
   });
+
+  it("formats empty, single-grant and nonempty grant ID ranges", async () => {
+    const { formatIssuedGrants, parseGrantId } = await import("./policy");
+    expect(formatIssuedGrants(1n)).toBe("0");
+    expect(formatIssuedGrants(2n)).toBe("1 (id 1)");
+    expect(formatIssuedGrants(4n)).toBe("3 (ids 1–3)");
+    expect(parseGrantId("1", 1n).error).toBe("This vault has not issued any grants.");
+  });
+
+  it("identifies single-permit revocation as permanent in review", async () => {
+    const { permitRevocationCopy } = await import("./policy");
+    expect(permitRevocationCopy.title).toBe("Revoke this permit");
+    expect(permitRevocationCopy.confirmation).toMatch(/permanently.*blocks every later trade/);
+  });
 });
 
-describe("field status and the demo farm", () => {
-  it("labels the four demo fields like FrogVault.execute would", async () => {
-    const { DEMO_FIELDS, demoVaultState } = await import("@/demo/fixture");
+describe("field status", () => {
+  const adapter: Address = "0x2222222222222222222222222222222222222222";
+  const grant: GrantView = {
+    id: 1n, operator: OTHER, adapter, tokenIn: USDC, tokenOut: VAULT, maxAmountPerTrade: 100n, totalBudget: 300n, spent: 50n,
+    expiry: 80_000n, revoked: false, maxExecutionsPerWindow: 4, windowSeconds: 21_600, windowStart: 1000n,
+    executionsInWindow: 1, remaining: 3n, windowResetsAt: 22_600n,
+  };
+  const closedWindow = { ...grant, id: 2n, remaining: 4n, windowResetsAt: 0n };
+  const active: Pick<VaultState, "grants" | "adapters" | "nowSeconds"> = {
+    nowSeconds: 2000n, grants: [closedWindow, grant], adapters: [{ address: adapter, enabled: true }],
+  };
+  const revoked = { ...active, grants: [{ ...grant, revoked: true }] };
+  const expired = { ...active, nowSeconds: 90_000n };
+
+  it("leads with the current usage window and keeps revoked permits accessible", async () => {
+    const { inspectorPermits } = await import("./fieldStatus");
+    expect(inspectorPermits({ ...active, grants: [{ ...grant, id: 4n, revoked: true }, ...active.grants] }).map(({ id }) => id))
+      .toEqual([1n, 2n, 4n]);
+  });
+
+  it("keeps small farms in place and prioritizes active fields only when plots overflow", async () => {
+    const { mapPlotIndices } = await import("./fieldStatus");
+    expect(mapPlotIndices([])).toEqual([]);
+    expect(mapPlotIndices([revoked, active, expired, active])).toEqual([0, 1, 2, 3]);
+    expect(mapPlotIndices([revoked, expired, undefined, undefined, active, active])).toEqual([4, 5, 0, 1]);
+  });
+
+  it("shows the rate-limit scene only when every enabled active grant has exhausted a current window", async () => {
+    const { fieldSceneStatus } = await import("./fieldStatus");
+    const exhausted = { ...active, grants: active.grants.map((item) => ({ ...item, remaining: 0n, windowResetsAt: grant.windowResetsAt })) };
+    expect(fieldSceneStatus(exhausted)).toBe("rate-limited");
+    expect(fieldSceneStatus({ ...exhausted, grants: [grant, exhausted.grants[1]] })).toBe("active");
+    expect(fieldSceneStatus({ ...exhausted, nowSeconds: grant.windowResetsAt })).toBe("active");
+    expect(fieldSceneStatus({ ...exhausted, adapters: [] })).toBe("paused");
+    expect(fieldSceneStatus({ ...exhausted, grants: [] })).toBe("unassigned");
+  });
+
+  it("does not treat a failed balance read as an empty balance", async () => {
+    const { totalUsd } = await import("./fieldStatus");
+    const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 1_000_000n, usdValue: 1,
+      config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: 1, partial: true });
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: 0n, usdValue: undefined }] })).toEqual({ value: 1, partial: false });
+  });
+
+  it("totals confirmed zero balances as $0.00 without filling unknown amounts", async () => {
+    const { totalUsd, formatUsd } = await import("./fieldStatus");
+    const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 0n, usdValue: 0,
+      config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
+    const result = totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, usdValue: undefined }] });
+    expect(result).toEqual({ value: 0, partial: false });
+    expect(formatUsd(result.value!)).toBe("$0.00");
+    expect(totalUsd({ nativeBalance: 0n, tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: undefined, partial: true });
+    expect(totalUsd({ tokens: [] })).toEqual({ value: undefined, partial: true });
+  });
+
+  it("keeps the USD total unknown when the native read failed and token balances are zero", async () => {
+    const { totalUsd } = await import("./fieldStatus");
+    const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 0n, usdValue: 0,
+      config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
+    expect(totalUsd({ tokens: [token], nativeBalance: undefined })).toEqual({ value: undefined, partial: true });
+    expect(totalUsd({ tokens: [{ ...token, balance: 1_000_000n, usdValue: 1 }], nativeBalance: undefined }))
+      .toEqual({ value: 1, partial: true });
+    const { vaultBalanceSummary } = await import("./tokens");
+    const native = { symbol: "HBAR", decimals: 18 };
+    expect(vaultBalanceSummary({ tokens: [token], nativeBalance: undefined }, native)).toBe("Balances unavailable");
+    expect(vaultBalanceSummary({ tokens: [token], nativeBalance: 0n }, native)).toBe("Empty");
+  });
+
+  it("preserves spent history and removes all remaining authority when a grant is revoked", async () => {
+    const { grantAuthority } = await import("./policy");
+    expect(grantAuthority(grant)).toEqual({
+      historical: false, spent: 50n, remainingBudget: 250n, remainingExecutions: 3n, windowResetsAt: 22_600n,
+    });
+    expect(grantAuthority(revoked.grants[0])).toEqual({
+      historical: true, spent: 50n, remainingBudget: 0n, remainingExecutions: 0n, windowResetsAt: 0n,
+    });
+  });
+
+  it("reports an unpriced native deposit as a partial USD estimate", async () => {
+    const { totalUsd } = await import("./fieldStatus");
+    expect(totalUsd({ tokens: [], nativeBalance: 0n })).toEqual({ value: 0, partial: false });
+    expect(totalUsd({ tokens: [], nativeBalance: 1n })).toEqual({ value: undefined, partial: true });
+    const { vaultBalanceSummary } = await import("./tokens");
+    expect(vaultBalanceSummary({ tokens: [], nativeBalance: 10n ** 18n }, { symbol: "HBAR", decimals: 18 })).toBe("1 HBAR");
+  });
+
+  it("labels permissions with the grant and adapter states the vault enforces", async () => {
     const { fieldStatus } = await import("./fieldStatus");
-    expect(DEMO_FIELDS.map((f) => fieldStatus(demoVaultState(f.address)!))).toEqual(["active", "active", "revoked", "expired"]);
-    const clover = demoVaultState(DEMO_FIELDS[0].address)!;
-    expect(fieldStatus({ ...clover, adapters: clover.adapters.map((a) => ({ ...a, enabled: false })) })).toBe("paused");
-    expect(fieldStatus({ ...clover, grants: [] })).toBe("unassigned");
-    // The demo window that opened at 08:42 UTC has one execution and resets at 14:42 UTC.
-    expect(clover.grants.find((g) => g.id === 1n)).toMatchObject({ remaining: 3n, windowResetsAt: 1_796_395_320n, maxExecutionsPerWindow: 4 });
+    expect([active, revoked, expired].map(fieldStatus)).toEqual(["active", "revoked", "expired"]);
+    expect(fieldStatus({ ...active, adapters: active.adapters.map((item) => ({ ...item, enabled: false })) })).toBe("paused");
+    expect(fieldStatus({ ...active, grants: [] })).toBe("unassigned");
   });
 });
