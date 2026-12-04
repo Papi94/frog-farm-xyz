@@ -5,4 +5,5 @@ package main
 import (
 	_ "github.com/Papi94/frog-farm-xyz/backend/farmhands/schedulebuyer"
 	_ "github.com/Papi94/frog-farm-xyz/backend/farmhands/trenchdigger"
+	_ "github.com/Papi94/frog-farm-xyz/backend/farmhands/weathervane"
 )

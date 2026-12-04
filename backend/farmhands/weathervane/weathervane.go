@@ -1,0 +1,552 @@
+// Package weathervane is Weathervane 2, the trend rider (rulebook regime-switch-2.0.0), built on the Farmhand SDK. It
+// replaces Weathervane 1.1, the almanac accumulator.
+//
+// The rule, from STRATEGY.md: the trend is on while the asset's completed daily close is in a confirmed uptrend
+// against its 50-day simple moving average, with a 3% hysteresis buffer, and off after a close more than 3% below it.
+// While the trend is on, Weathervane holds 60% of the field in the asset; while it is off, it holds 0%. It rebalances
+// toward the target in capped steps inside the permit, buying and selling.
+//
+// Daily closes come from the 23:00 UTC hourly bar's close and are cross-checked against Coinbase's daily candle; the
+// still-forming day is never used. The trend state is rebuilt from the candles on every tick, so it persists across
+// ticks and restarts without being stored. A new state is acted on from the first tick after 00:00 UTC.
+//
+// Guide rules R1 to R9 hold a trade before it is sized; safeguards G1 to G8 pause buys or park. A park latches until
+// the owner sends new settings, such as one that only raises resumeNonce. With onPark exit-to-cash, a parked
+// Weathervane first sells to 0% within the permit's limits. Risk-off sells are never held by volatility or buy pauses.
+//
+// Every hold and trade carries a typed reason with a plain-language journal line.
+package weathervane
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"time"
+
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sources"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate"
+)
+
+// Registry key, version, and rulebook.
+const (
+	Name     = "weathervane"
+	Version  = "2.0.0"
+	Rulebook = "regime-switch-2.0.0"
+)
+
+// Fixed rule constants from STRATEGY.md.
+const (
+	// MinTradeE8 is the smallest trade, $5.
+	MinTradeE8 = 5 * 100_000_000
+	// Rule R3: a 24-hour jump above 8% holds buys.
+	spikeBps = 800
+	// Rule R7: the vault oracle more than 1.5% from the spot reference holds.
+	oracleGapBps = 150
+	// Rule R1: the vault oracle older than 25 hours holds.
+	oracleMaxAge = 25 * time.Hour
+	// Rule R6: opposite-direction cooldown and same-direction spacing.
+	oppositeCooldown = 12 * time.Hour
+	sameSpacing      = time.Hour
+	// Rule R8: at most two trades per direction per 6 hours.
+	windowLen    = 6 * time.Hour
+	windowTrades = 2
+	// A close not yet published this long after midnight is missing rather than pending.
+	closeGrace = 3 * time.Hour
+)
+
+// Signal roles. The long hourly window covers 124 days, enough to build 50 daily closes from 23:00 bars and replay the
+// trend; the long daily window covers older days for longer averages and the cross-check.
+const (
+	RoleHourlyLong = "coinbase.candles.1h.124d"
+	RoleDailyLong  = "coinbase.candles.1d.400d"
+	hourlyLookback = 124 * 24 * time.Hour
+	dailyLookback  = 400 * 24 * time.Hour
+)
+
+func init() {
+	sources.RegisterRole(RoleHourlyLong, func(market string, env sources.Env) (sdk.AnySource, error) {
+		return sdk.Erase[sdk.Candles](sources.CoinbaseCandles{HTTP: env.HTTP, Product: market, Interval: time.Hour,
+			Lookback: hourlyLookback, Now: env.Now, Role: RoleHourlyLong}), nil
+	})
+	sources.RegisterRole(RoleDailyLong, func(market string, env sources.Env) (sdk.AnySource, error) {
+		return sdk.Erase[sdk.Candles](sources.CoinbaseCandles{HTTP: env.HTTP, Product: market, Interval: 24 * time.Hour,
+			Lookback: dailyLookback, Now: env.Now, Role: RoleDailyLong}), nil
+	})
+	sdk.Register(Spec())
+}
+
+// Reason codes.
+const (
+	// Trades.
+	CodeTrendOn   sdk.Code = "trend-on"
+	CodeTrendBuy  sdk.Code = "trend-buy"
+	CodeTrendOff  sdk.Code = "trend-off"
+	CodeTrendSell sdk.Code = "trend-sell"
+	CodeExitFinal sdk.Code = "exit-final"
+	CodeTrim      sdk.Code = "trim"
+	CodeParkExit  sdk.Code = "park-exit"
+	// Context.
+	CodeTrend sdk.Code = "trend"
+	// Holds: on target.
+	CodeOnTarget sdk.Code = "on-target"
+	CodeInCash   sdk.Code = "in-cash"
+	// Holds: guide rules.
+	CodeStormy     sdk.Code = "stormy"
+	CodeSpike      sdk.Code = "spike"
+	CodeOracleGap  sdk.Code = "oracle-gap"
+	CodeCooldown   sdk.Code = "cooldown"
+	CodeSpacing    sdk.Code = "spacing"
+	CodeWindowFull sdk.Code = "window-full"
+	CodeBuyPause   sdk.Code = "buy-pause"
+	CodeFlipPause  sdk.Code = "flip-pause"
+	CodeFillCost   sdk.Code = "fill-cost-high"
+	// Holds: data.
+	CodeCloseMismatch  sdk.Code = "close-mismatch"
+	CodeClosePending   sdk.Code = "close-pending"
+	CodeCloseUnchecked sdk.Code = "close-unchecked"
+	CodeHistoryShort   sdk.Code = "history-short"
+	CodeVolShort       sdk.Code = "vol-history-short"
+	CodeMismatch       sdk.Code = "settings-mismatch"
+	CodeBookUnread     sdk.Code = "book-unreadable"
+	// Parks and their causes.
+	CodeParked        sdk.Code = "parked"
+	CodeParkedHolding sdk.Code = "parked-holding"
+	CodeCauseLoss     sdk.Code = "cause-loss"
+	CodeCauseFlips    sdk.Code = "cause-flips"
+	CodeCauseFees     sdk.Code = "cause-fees"
+	CodeCauseRealized sdk.Code = "cause-realized"
+	CodeCauseFillGap  sdk.Code = "cause-fill-gap"
+	CodeModelVeto     sdk.Code = "model-veto"
+	CodeModelNewsVeto sdk.Code = "model-news-veto"
+	CodeModelFallback sdk.Code = "model-fallback"
+)
+
+// journal is the plain-language catalog: no parentheses and no em or en dashes. Placeholders name a reason's fields or
+// the engine's context fields asset, stable, and on a trade amount.
+var journal = map[sdk.Code]string{
+	CodeTrendOn:   "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
+	CodeTrendBuy:  "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
+	CodeTrendOff:  "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
+	CodeTrendSell: "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
+	CodeExitFinal: "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
+	CodeTrim:      "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
+	CodeParkExit:  "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+	CodeTrend:     "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
+
+	CodeOnTarget: "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
+	CodeInCash:   "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+
+	CodeStormy:     "Held back a {asset} buy. Short-term volatility of {rv} is more than double its 30-day norm of {median}.",
+	CodeSpike:      "Held back a {asset} buy. The price jumped {jump} in the last 24 hours.",
+	CodeOracleGap:  "Held back trading on {asset}. The on-chain price feed differs from spot by {gap}, above the {limit} limit.",
+	CodeCooldown:   "Held back a {asset} {side}. The last trade the other way was less than 12 hours ago. The next can happen after {next}.",
+	CodeSpacing:    "Held back a {asset} {side}. The last {side} was less than an hour ago. The next can happen after {next}.",
+	CodeWindowFull: "Held back a {asset} {side}. Weathervane already made {count} of them in the last 6 hours, the most allowed.",
+	CodeBuyPause:   "Paused new {asset} buys until {until} after a {drop} daily drop in the vault. Protective sells remain active.",
+	CodeFlipPause:  "Paused new {asset} buys until {until} after 3 recent direction changes.",
+	CodeFillCost:   "Held new {asset} buys and trims until {until}. The last fill landed {gap} below the Chainlink price, at or beyond the {limit} alert line.",
+
+	CodeCloseMismatch:  "Held. The {asset} daily close of {hourly} from hourly data differs from the daily candle of {daily} by {gap}, so the close cannot be trusted.",
+	CodeClosePending:   "Held. The {asset} daily close for {day} is not published yet.",
+	CodeCloseUnchecked: "Held. The daily candle needed to check the {asset} close for {day} is not published yet.",
+	CodeHistoryShort:   "Held. Only {have} of the {need} daily closes the {asset} trend needs are available.",
+	CodeVolShort:       "Held. Only {have} of the {need} volatility samples the {asset} weather check needs are available.",
+	CodeMismatch:       "Held. The settings do not match this vault, chain or asset.",
+	CodeBookUnread:     "Held. Past trades could not be read, so the safeguards cannot be checked.",
+
+	CodeParked:        "Parked Weathervane on {asset} since {since}. Automated trades are stopped until you review and resume.",
+	CodeParkedHolding: "Parked Weathervane on {asset} since {since} while it holds {held}. All automated trades including protective sells are stopped until you review and resume.",
+	CodeCauseLoss:     "Trading losses reached {loss} of the field since approval, at or beyond the {limit} park line.",
+	CodeCauseFlips:    "Trades changed direction {flips} times in {days} days.",
+	CodeCauseFees:     "Fill costs of {cost} in 30 days reached 3 percent of the weekly budget of {budget} while the book is down.",
+	CodeCauseRealized: "Realized losses on sells reached {loss} in 30 days, at or beyond {limit} of the field.",
+	CodeCauseFillGap:  "The last {fills} fills landed {gap} below the Chainlink price on average, above the {limit} venue limit.",
+
+	CodeModelVeto:     "Held back a proposed {asset} buy. The risk model did not confirm the trend signal strongly enough.",
+	CodeModelNewsVeto: "Held back a proposed {asset} buy. The risk model flagged an unresolved market shock in recent news.",
+	CodeModelFallback: "Held back a proposed {asset} buy. The decision model did not return a valid check.",
+}
+
+// Parks are the codes that latch a park.
+var parks = []sdk.Code{CodeParked, CodeParkedHolding, CodeParkExit}
+
+// Signals Weathervane reads, per asset market. All are required: the engine holds before Decide when one is missing
+// or stale.
+var signals = []sdk.SignalNeed{
+	{Role: sdk.RoleCoinbaseTicker, PerAsset: true, Required: true},
+	{Role: RoleHourlyLong, PerAsset: true, Required: true},
+	{Role: RoleDailyLong, PerAsset: true, Required: true},
+}
+
+// Spec returns Weathervane's registry entry.
+func Spec() sdk.Spec {
+	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodeTooSmall, sdk.CodePriceStale}
+	for c := range journal {
+		codes = append(codes, c)
+	}
+	spec := sdk.Spec{
+		Name: Name, Title: "Weathervane", Version: Version, Rulebook: Rulebook,
+		Settings: sdk.CodecFunc(SettingsSchema, DecodeSettings),
+		Signals:  signals,
+		Sells:    true,
+		Roster:   true,
+		OverCap:  sdk.OverCapClamp,
+		Codes:    codes,
+		Journal:  journal,
+		Parks:    parks,
+		Build: func(v any) (sdk.Parts, error) {
+			s, ok := v.(Settings)
+			if !ok {
+				return sdk.Parts{}, errors.New("settings are not weathervane.v2")
+			}
+			if s.DecisionModel == ModelOn {
+				// See model.go: the typed buy veto is specified and tested, the model call is not wired yet.
+				return sdk.Parts{}, errors.New("decisionModel on is not available in this build; set it to off")
+			}
+			parts := sdk.Parts{Strategy: New(s)}
+			if s.NewsGate == GateOn {
+				// The News Gate holds buys only; its signals are optional, so it can never hold a sell.
+				parts.Guards = append(parts.Guards, newsgate.Guard{})
+			}
+			return parts, nil
+		},
+	}
+	newsgate.AddTo(&spec)
+	return spec
+}
+
+// Strategy is Weathervane's decision rule.
+type Strategy struct{ s Settings }
+
+// New returns the strategy for decoded settings, for tests and backtests.
+func New(s Settings) *Strategy { return &Strategy{s: s} }
+
+func (w *Strategy) Name() string    { return Name }
+func (w *Strategy) Version() string { return Version }
+
+// state is what one tick measured.
+type state struct {
+	snap      sdk.Snapshot
+	orc       int64 // vault oracle price of the asset
+	assetE8   int64 // asset holdings at the oracle
+	stableE8  int64
+	fieldE8   int64
+	shareBps  int64
+	targetBps int64
+	ledger    Ledger
+	hourly    Hourly
+}
+
+// Decide runs one tick: settings and book checks, parks, the daily close and trend, the guide rules, then sizing.
+func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	s := w.s
+	a := snap.Asset
+	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) {
+		return hold(sdk.R(CodeMismatch))
+	}
+	if !snap.Book.Readable {
+		return hold(sdk.R(CodeBookUnread))
+	}
+	orc := a.Token.Oracle.PriceE8
+	if snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", a.Token.Symbol)))
+	}
+	st := state{snap: snap, orc: orc}
+	st.assetE8 = usdOf(a.Token.Balance, a.Token.Decimals, orc)
+	st.stableE8 = toE8(snap.Stable.Balance, snap.Stable.Decimals)
+	st.fieldE8 = st.assetE8 + st.stableE8
+	if st.fieldE8 > 0 {
+		st.shareBps = st.assetE8 * 10_000 / st.fieldE8
+	}
+	hourlyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleHourlyLong, a.Market))
+	dailyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleDailyLong, a.Market))
+	st.hourly = NewHourly(snap.Now, hourlyCs.Value)
+	st.ledger = NewLedger(snap.Book, a.Token, snap.Stable, orc)
+
+	// Parks come first: they need only the book and the oracle, and a latched park stays parked whatever the market.
+	if p := snap.Book.Parked; p != nil {
+		return w.parked(st, p.At, nil)
+	}
+	dailyCloses := DailyCloses(snap.Now, hourlyCs.Value, dailyCs.Value)
+	reset := snap.Book.ResetAt
+	safety := st.ledger.Check(snap.Now, s, snap.ChainID, st.fieldE8, orc, budgetE8(snap), st.hourly, reset,
+		priceAt(reset, st.hourly, dailyCloses, orc))
+	if safety.Park != nil {
+		return w.parked(st, snap.Now, safety.Park)
+	}
+
+	// The completed daily close, cross-checked, and the trend.
+	today := snap.Now.UTC().Truncate(day)
+	want := today.Add(-day)
+	closes := Contiguous(dailyCloses)
+	var last DayClose
+	if n := len(closes); n > 0 && closes[n-1].Day.Equal(want) {
+		last = closes[n-1]
+	}
+	if last.HourlyE8 == 0 {
+		if snap.Now.Sub(today) < closeGrace {
+			return hold(sdk.R(CodeClosePending, sdk.At("day", want)))
+		}
+		return hold(sdk.R(CodeHistoryShort, sdk.Count("have", 0), sdk.Count("need", int64(s.MADays))))
+	}
+	if last.DailyE8 == 0 {
+		return hold(sdk.R(CodeCloseUnchecked, sdk.At("day", want)))
+	}
+	if gap := sdk.GapBps(last.HourlyE8, last.DailyE8); gap > CloseCheckBps {
+		return hold(sdk.R(CodeCloseMismatch, sdk.PriceE8("hourly", last.HourlyE8), sdk.PriceE8("daily", last.DailyE8),
+			sdk.Bps("gap", gap), sdk.Bps("limit", CloseCheckBps), sdk.At("day", want)))
+	}
+	reg, ok := ComputeRegime(closes, s.MADays, s.HysteresisBps)
+	if !ok {
+		return hold(sdk.R(CodeHistoryShort, sdk.Count("have", int64(len(closes))), sdk.Count("need", int64(s.MADays))))
+	}
+	trend := w.trendReason(reg)
+	weather, ok := ComputeWeather(st.hourly)
+	if !ok {
+		return hold(sdk.R(CodeVolShort, sdk.Count("have", int64(weather.Samples)), sdk.Count("need", MinVolSamples)), trend)
+	}
+	tick, _ := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, a.Market))
+	ref := tick.Value.PriceE8
+
+	// Target and lean (STRATEGY.md 3.3).
+	if reg.On {
+		st.targetBps = s.RiskOnShareBps
+	}
+	lean := sdk.ActionHold
+	switch {
+	case st.targetBps == 0:
+		if st.assetE8 >= MinTradeE8 {
+			lean = sdk.ActionSell
+		}
+	case st.targetBps-st.shareBps >= s.RebalanceBandBps:
+		lean = sdk.ActionBuy
+	case st.shareBps-st.targetBps >= s.RebalanceBandBps:
+		lean = sdk.ActionSell
+	}
+	exit := lean == sdk.ActionSell && st.targetBps == 0
+
+	// R2, R3: buys only.
+	if lean == sdk.ActionBuy && weather.Bucket == WeatherStormy {
+		return hold(sdk.R(CodeStormy, sdk.Bps("rv", weather.RVBps), sdk.Bps("median", weather.MedianBps)), trend)
+	}
+	if lean == sdk.ActionBuy {
+		if r24, ok := Return24Bps(st.hourly, ref); ok && r24 > spikeBps {
+			return hold(sdk.R(CodeSpike, sdk.Bps("jump", r24), sdk.Bps("limit", spikeBps)), trend)
+		}
+	}
+	// R4: nothing to do.
+	if lean == sdk.ActionHold {
+		if st.targetBps == 0 {
+			return hold(sdk.R(CodeInCash, sdk.Count("days", int64(s.MADays))), trend)
+		}
+		return hold(sdk.R(CodeOnTarget, sdk.Bps("share", st.shareBps), sdk.Bps("target", st.targetBps),
+			sdk.Count("days", int64(s.MADays))), trend)
+	}
+	side := sdk.Name("side", string(lean))
+	// R6: opposite-direction cooldown, which full exits bypass, and same-direction spacing.
+	opp := sdk.ActionSell
+	if lean == sdk.ActionSell {
+		opp = sdk.ActionBuy
+	}
+	if t, ok := snap.Book.Last(a.Token.Symbol, opp); ok && !exit && snap.Now.Sub(t.Time) < oppositeCooldown {
+		return hold(sdk.R(CodeCooldown, side, sdk.At("next", t.Time.Add(oppositeCooldown))), trend)
+	}
+	if t, ok := snap.Book.Last(a.Token.Symbol, lean); ok && snap.Now.Sub(t.Time) < sameSpacing {
+		return hold(sdk.R(CodeSpacing, side, sdk.At("next", t.Time.Add(sameSpacing))), trend)
+	}
+	// R7: oracle against the spot reference.
+	if gap := sdk.GapBps(orc, ref); gap > oracleGapBps {
+		return hold(sdk.R(CodeOracleGap, sdk.Bps("gap", gap), sdk.Bps("limit", oracleGapBps),
+			sdk.PriceE8("oracle", orc), sdk.PriceE8("spot", ref)), trend)
+	}
+	// R8: the Farmhand's own 6-hour window; the engine checks the grant's.
+	if n := snap.Book.CountSince(a.Token.Symbol, lean, snap.Now.Add(-windowLen)); n >= windowTrades {
+		return hold(sdk.R(CodeWindowFull, side, sdk.Count("count", int64(n))), trend)
+	}
+	// R9: G2 and G3 buy pauses.
+	if lean == sdk.ActionBuy && snap.Now.Before(safety.BuyPauseUntil) {
+		return hold(sdk.R(CodeBuyPause, sdk.At("until", safety.BuyPauseUntil), sdk.Bps("drop", safety.BuyPauseDrop)), trend)
+	}
+	if lean == sdk.ActionBuy && snap.Now.Before(safety.FlipPauseUntil) {
+		return hold(sdk.R(CodeFlipPause, sdk.At("until", safety.FlipPauseUntil)), trend)
+	}
+	// Fill cost alert: holds buys and trims; risk-off exits go on and carry the alert.
+	var alert *sdk.Reason
+	if f := safety.Alert; f != nil {
+		line := s.FillCostAlertBps
+		if line == 0 {
+			line = FillCostAlertDefault(snap.ChainID)
+		}
+		r := sdk.R(CodeFillCost, sdk.Bps("gap", f.GapBps), sdk.Bps("limit", line), sdk.At("until", f.Time.Add(fillAlertHold)))
+		if !exit {
+			return hold(r, trend)
+		}
+		alert = &r
+	}
+
+	// Size (STRATEGY.md 6) inside the permit; the engine clamps again.
+	var in sdk.Intent
+	var why sdk.Reason
+	if lean == sdk.ActionBuy {
+		amt, ok := w.buySize(st)
+		if !ok {
+			return hold(sdk.R(sdk.CodeTooSmall), trend)
+		}
+		in = sdk.Buy(a.Token.Symbol, amt)
+		if reg.Flipped {
+			why = sdk.R(CodeTrendOn, sdk.Bps("dist", reg.DistBps), sdk.Count("days", int64(s.MADays)), sdk.Bps("target", st.targetBps))
+		} else {
+			why = sdk.R(CodeTrendBuy, sdk.Count("days", int64(s.MADays)), sdk.Bps("target", st.targetBps))
+		}
+	} else {
+		qty, full, ok := w.sellSize(st)
+		if !ok {
+			return hold(sdk.R(sdk.CodeTooSmall), trend)
+		}
+		in = sdk.Sell(a.Token.Symbol, qty)
+		value := sdk.Amount("value", stableFor(usdOf(qty, a.Token.Decimals, orc), snap.Stable.Decimals), snap.Stable.Decimals, snap.Stable.Symbol)
+		days := sdk.Count("days", int64(s.MADays))
+		switch {
+		case !exit:
+			why = sdk.R(CodeTrim, value, sdk.Bps("target", st.targetBps), sdk.Bps("share", st.shareBps))
+		case full:
+			why = sdk.R(CodeExitFinal, value, days)
+		case reg.DistBps < 0:
+			why = sdk.R(CodeTrendOff, value, sdk.Bps("dist", -reg.DistBps), days)
+		default:
+			why = sdk.R(CodeTrendSell, value, days)
+		}
+	}
+	reasons := []sdk.Reason{why, trend}
+	if alert != nil {
+		reasons = append(reasons, *alert)
+	}
+	return in, reasons
+}
+
+func hold(rs ...sdk.Reason) (sdk.Intent, []sdk.Reason) { return sdk.Hold(), rs }
+
+// trendReason is the context reason every decision after the trend check carries.
+func (w *Strategy) trendReason(r Regime) sdk.Reason {
+	state := "off"
+	if r.On {
+		state = "on"
+	}
+	return sdk.R(CodeTrend, sdk.Name("state", state), sdk.PriceE8("close", r.CloseE8), sdk.PriceE8("ma", r.MAE8),
+		sdk.Bps("dist", r.DistBps), sdk.Count("days", int64(w.s.MADays)), sdk.Bps("buffer", w.s.HysteresisBps),
+		sdk.At("since", r.Since))
+}
+
+// buySize is STRATEGY.md 6's buy: the need toward the target, at most the per-trade cap, the remaining budget, and
+// the stable balance, in raw stable units. It reports false below the minimum trade.
+func (w *Strategy) buySize(st state) (*big.Int, bool) {
+	snap := st.snap
+	need := st.targetBps*st.fieldE8/10_000 - st.assetE8
+	limits := []int64{need, st.stableE8}
+	if g := snap.Asset.Buy; g != nil {
+		limits = append(limits, toE8(g.MaxPerTrade, snap.Stable.Decimals), toE8(g.Remaining, snap.Stable.Decimals))
+	}
+	order := need
+	for _, l := range limits {
+		order = min(order, l)
+	}
+	if order < MinTradeE8 {
+		return nil, false
+	}
+	return stableFor(order, snap.Stable.Decimals), true
+}
+
+// sellSize is STRATEGY.md 6's sell, in raw asset units: the need above the target, at most the per-trade cap, the
+// remaining budget, and the balance. A full exit whose whole balance fits in one sell sells it all, leaving no dust.
+func (w *Strategy) sellSize(st state) (qty *big.Int, full, ok bool) {
+	snap := st.snap
+	tok := snap.Asset.Token
+	bal := tok.Balance
+	if bal == nil || bal.Sign() <= 0 {
+		return nil, false, false
+	}
+	maxUnits := new(big.Int).Set(bal)
+	if g := snap.Asset.Sell; g != nil {
+		maxUnits = sdk.MinAmount(maxUnits, g.MaxPerTrade, g.Remaining)
+	}
+	need := st.assetE8 - st.targetBps*st.fieldE8/10_000
+	if st.targetBps == 0 && maxUnits.Cmp(bal) >= 0 {
+		qty, full = new(big.Int).Set(bal), true
+	} else {
+		qty = sdk.MinAmount(unitsFor(need, st.orc, tok.Decimals), maxUnits)
+	}
+	if usdOf(qty, tok.Decimals, st.orc) < MinTradeE8 {
+		return nil, false, false
+	}
+	return qty, full, true
+}
+
+// parked handles a park: hold, or with exit-to-cash sell toward 0% within the permit until flat. The first reason
+// is always a park code, so the runner latches the park on the tick it starts.
+func (w *Strategy) parked(st state, since time.Time, cause *sdk.Reason) (sdk.Intent, []sdk.Reason) {
+	snap := st.snap
+	tok := snap.Asset.Token
+	var extra []sdk.Reason
+	if cause != nil {
+		extra = append(extra, *cause)
+	}
+	park := sdk.R(CodeParked, sdk.At("since", since))
+	if st.assetE8 >= MinTradeE8 {
+		park = sdk.R(CodeParkedHolding, sdk.At("since", since), sdk.Amount("held", tok.Balance, tok.Decimals, tok.Symbol))
+	}
+	if w.s.OnPark != OnParkExitToCash || st.assetE8 < MinTradeE8 {
+		return hold(append([]sdk.Reason{park}, extra...)...)
+	}
+	// Exit to cash: keep the 1-hour spacing, the 6-hour window, and the oracle check; nothing else holds an exit.
+	side := sdk.Name("side", string(sdk.ActionSell))
+	if t, ok := snap.Book.Last(tok.Symbol, sdk.ActionSell); ok && snap.Now.Sub(t.Time) < sameSpacing {
+		return hold(append([]sdk.Reason{park, sdk.R(CodeSpacing, side, sdk.At("next", t.Time.Add(sameSpacing)))}, extra...)...)
+	}
+	if n := snap.Book.CountSince(tok.Symbol, sdk.ActionSell, snap.Now.Add(-windowLen)); n >= windowTrades {
+		return hold(append([]sdk.Reason{park, sdk.R(CodeWindowFull, side, sdk.Count("count", int64(n)))}, extra...)...)
+	}
+	if tick, ok := sdk.FreshSignal[sdk.Price](snap, sdk.SignalKey(sdk.RoleCoinbaseTicker, snap.Asset.Market)); ok {
+		if gap := sdk.GapBps(st.orc, tick.Value.PriceE8); gap > oracleGapBps {
+			return hold(append([]sdk.Reason{park, sdk.R(CodeOracleGap, sdk.Bps("gap", gap), sdk.Bps("limit", oracleGapBps),
+				sdk.PriceE8("oracle", st.orc), sdk.PriceE8("spot", tick.Value.PriceE8))}, extra...)...)
+		}
+	}
+	st.targetBps = 0
+	qty, _, ok := w.sellSize(st)
+	if !ok {
+		return hold(append([]sdk.Reason{park}, extra...)...)
+	}
+	value := sdk.Amount("value", stableFor(usdOf(qty, tok.Decimals, st.orc), snap.Stable.Decimals), snap.Stable.Decimals, snap.Stable.Symbol)
+	return sdk.Sell(tok.Symbol, qty), append([]sdk.Reason{sdk.R(CodeParkExit, value, sdk.At("since", since))}, extra...)
+}
+
+// priceAt is the asset's price at t: the hourly close at or just before t, else the daily close of the day before,
+// else the current oracle price. It is zero for a zero t.
+func priceAt(t time.Time, h Hourly, closes []DayClose, orc int64) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	if p, ok := h.Before(t); ok {
+		return p
+	}
+	for i := len(closes) - 1; i >= 0; i-- {
+		if closes[i].Day.Add(day).After(t) {
+			continue
+		}
+		return closes[i].CloseE8
+	}
+	return orc
+}
+
+// budgetE8 is the weekly permit budget in dollars: the buy grant's total budget, or the sell grant's at the oracle.
+func budgetE8(snap sdk.Snapshot) int64 {
+	if g := snap.Asset.Buy; g != nil && g.Budget != nil {
+		return toE8(g.Budget, snap.Stable.Decimals)
+	}
+	if g := snap.Asset.Sell; g != nil && g.Budget != nil && snap.Asset.Token.Oracle != nil {
+		return usdOf(g.Budget, snap.Asset.Token.Decimals, snap.Asset.Token.Oracle.PriceE8)
+	}
+	return 0
+}
