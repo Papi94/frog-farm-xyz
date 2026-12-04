@@ -119,6 +119,21 @@ type Execution struct {
 	MaxFeePerGasWei       string `json:"maxFeePerGasWei"`
 	// FeeMode is FeeModeEIP1559 (the default) or FeeModeLegacyGasPrice.
 	FeeMode string `json:"feeMode,omitempty"`
+	// FeedFutureSkewSeconds is how far ahead of the current time a Chainlink round or a market data timestamp may be
+	// and still count as current, for clock skew between hosts. Omitted means DefaultFeedFutureSkewSeconds; 0 is
+	// strict. Anything further ahead is rejected as from the future.
+	FeedFutureSkewSeconds *int64 `json:"feedFutureSkewSeconds,omitempty"`
+}
+
+// DefaultFeedFutureSkewSeconds is the default tolerance for timestamps slightly ahead of the local clock.
+const DefaultFeedFutureSkewSeconds = 30
+
+// FeedFutureSkew returns the configured future skew, or the default.
+func (e Execution) FeedFutureSkew() time.Duration {
+	if e.FeedFutureSkewSeconds == nil {
+		return DefaultFeedFutureSkewSeconds * time.Second
+	}
+	return time.Duration(*e.FeedFutureSkewSeconds) * time.Second
 }
 
 // DefaultOperatorGasTrades is how many trades' worth of gas the operator must hold by default.
@@ -550,6 +565,9 @@ func (c Chain) Validate() error {
 	}
 	if e.ProviderTimeoutSecs < 1 || e.ProviderTimeoutSecs > 120 {
 		return errors.New("execution.providerTimeoutSeconds must be within [1, 120]")
+	}
+	if v := e.FeedFutureSkewSeconds; v != nil && (*v < 0 || *v > 120) {
+		return errors.New("execution.feedFutureSkewSeconds must be within [0, 120]")
 	}
 	if e.MaxGas < 100_000 || e.MaxGas > 10_000_000 {
 		return errors.New("execution.maxGas must be within [100000, 10000000]")

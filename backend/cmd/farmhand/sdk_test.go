@@ -67,3 +67,32 @@ func TestSDKFlags(t *testing.T) {
 		}
 	}
 }
+
+// The OpenRouter client is built only for settings whose reviewer needs it: never for a strategy without a reviewer,
+// nor for Weathervane with decisionModel off.
+func TestSDKNeedsModel(t *testing.T) {
+	td, _ := sdk.Lookup("trench-digger")
+	wx, _ := sdk.Lookup("weathervane")
+	wxSettings := func(mode string) []byte {
+		return []byte(`{"schemaVersion":"2","farmhand":"weathervane","rulebook":"regime-switch-2.0.0","chainId":296,` +
+			`"stable":"0x00000000000000000000000000000000000000c1","asset":"0x00000000000000000000000000000000000000b7",` +
+			`"maDays":50,"hysteresisPct":3,"riskOnSharePct":60,"rebalanceBandPct":10,"lossParkPct":12,"onPark":"hold",` +
+			`"resumeNonce":0,"decisionModel":"` + mode + `","newsGate":"on"}`)
+	}
+	for _, c := range []struct {
+		name string
+		spec sdk.Spec
+		raw  []byte
+		want bool
+	}{
+		{"trench digger", td, []byte(`{}`), false},
+		{"weathervane off", wx, wxSettings("off"), false},
+		{"weathervane shadow", wx, wxSettings("shadow"), true},
+		{"weathervane on", wx, wxSettings("on"), true},
+		{"weathervane bad settings", wx, []byte(`{"schemaVersion":"2"}`), false},
+	} {
+		if got := sdkNeedsModel(c.spec, c.raw); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -35,6 +35,8 @@ type ChainlinkRound struct {
 	Market string
 	// MaxAge defaults to 25 hours, the 24-hour heartbeat of most testnet feeds plus one hour.
 	MaxAge time.Duration
+	// ClockSkew is how far after now the round's update time may be: zero means DefaultClockSkew, negative none.
+	ClockSkew time.Duration
 	// Timeout bounds one call; Retries and Backoff retry failed calls.
 	Timeout time.Duration
 	Retries int
@@ -69,7 +71,7 @@ func (s *ChainlinkRound) Fetch(ctx context.Context) (sdk.Reading[sdk.Round], err
 	if err != nil {
 		return zero, err
 	}
-	r, err := ParseLatestRoundData(out, dec, now)
+	r, err := ParseLatestRoundDataSkew(out, dec, now, skewOr(s.ClockSkew))
 	if err != nil {
 		return zero, err
 	}
@@ -138,8 +140,14 @@ func ParseDecimals(out []byte) (uint8, error) {
 }
 
 // ParseLatestRoundData decodes and checks a latestRoundData() return: five 32-byte words (roundId uint80, answer
-// int256, startedAt, updatedAt, answeredInRound uint80).
+// int256, startedAt, updatedAt, answeredInRound uint80). An update time more than DefaultClockSkew after now is an
+// error.
 func ParseLatestRoundData(out []byte, decimals uint8, now time.Time) (sdk.Round, error) {
+	return ParseLatestRoundDataSkew(out, decimals, now, DefaultClockSkew)
+}
+
+// ParseLatestRoundDataSkew is ParseLatestRoundData with a given clock skew.
+func ParseLatestRoundDataSkew(out []byte, decimals uint8, now time.Time, skew time.Duration) (sdk.Round, error) {
 	if len(out) != 160 {
 		return sdk.Round{}, fmt.Errorf("%w: latestRoundData() returned %d bytes", ErrFetch, len(out))
 	}
@@ -174,7 +182,7 @@ func ParseLatestRoundData(out []byte, decimals uint8, now time.Time) (sdk.Round,
 		return sdk.Round{}, fmt.Errorf("%w: round has no update time", ErrFetch)
 	}
 	at := time.Unix(updated.Int64(), 0).UTC()
-	if at.After(now.Add(clockSkew)) {
+	if at.After(now.Add(max(skew, 0))) {
 		return sdk.Round{}, fmt.Errorf("%w: round update time is in the future", ErrFetch)
 	}
 	e8, err := sdk.ScaleToE8(answer, decimals)

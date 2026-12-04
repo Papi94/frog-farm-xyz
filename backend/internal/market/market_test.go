@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -158,5 +159,44 @@ func TestSnapshotRejectsHeaderWithoutNumber(t *testing.T) {
 	c.Head = nil
 	if _, err := NewReader(c).Read(context.Background(), Request{ChainID: 8453, Vault: vaultAddr}); err == nil {
 		t.Fatal("expected an error for a nil header")
+	}
+}
+
+// A round stamped a little after the block time is clock skew and stays usable; one further ahead than the skew is
+// from the future and is not. The skew is configurable, and zero restores the strict check.
+func TestPriceToleratesSmallFutureSkew(t *testing.T) {
+	read := func(r *Reader, updatedAt int64) Price {
+		t.Helper()
+		c := testutil.New(blockTime)
+		feed(c, nvdaFeed, 180_12000000, updatedAt, updatedAt)
+		r.chain = c
+		p, err := r.price(context.Background(), nvdaFeed, 3600, blockTime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cases := []struct {
+		name   string
+		r      *Reader
+		ahead  int64
+		usable bool
+		age    int64
+	}{
+		{"2s ahead, default skew", NewReader(nil), 2, true, 0},
+		{"30s ahead, default skew", NewReader(nil), 30, true, 0},
+		{"31s ahead, default skew", NewReader(nil), 31, false, -31},
+		{"1h ahead, default skew", NewReader(nil), 3600, false, -3600},
+		{"2s ahead, strict", NewReader(nil).WithFutureSkew(0), 2, false, -2},
+		{"50s ahead, 60s skew", NewReader(nil).WithFutureSkew(time.Minute), 50, true, 0},
+		{"skew is capped", NewReader(nil).WithFutureSkew(time.Hour), int64(MaxFutureSkew/time.Second) + 1, false, -int64(MaxFutureSkew/time.Second) - 1},
+		{"on time", NewReader(nil), 0, true, 0},
+		{"10s old", NewReader(nil), -10, true, 10},
+	}
+	for _, tc := range cases {
+		p := read(tc.r, blockTime+tc.ahead)
+		if p.Usable != tc.usable || p.Age != tc.age {
+			t.Errorf("%s: usable %v age %d, want %v %d", tc.name, p.Usable, p.Age, tc.usable, tc.age)
+		}
 	}
 }

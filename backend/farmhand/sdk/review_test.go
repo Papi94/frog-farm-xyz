@@ -22,6 +22,38 @@ func TestFreshAllowsSmallClockSkew(t *testing.T) {
 	}
 }
 
+// The engine's signal stage and the strategy's FreshSignal use the same configured skew: a ticker a few seconds
+// ahead passes both by default, and a strict engine holds it as stale.
+func TestEngineFutureSkewOption(t *testing.T) {
+	var seen []bool
+	spec := probeSpec(func(s sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+		_, ok := sdk.FreshSignal[sdk.Price](s, sdk.SignalKey(sdk.RoleCoinbaseTicker, sdktest.Market))
+		seen = append(seen, ok)
+		return sdk.Hold(), []sdk.Reason{sdk.R("waited")}
+	}, new(int), func(s *sdk.Spec, _ *sdk.Parts) {
+		s.Signals = []sdk.SignalNeed{{Role: sdk.RoleCoinbaseTicker, PerAsset: true, Required: true}}
+	})
+	snap := healthy().Ticker(50_000_00000000, -2*time.Second).Build() // stamped 2 seconds ahead of the tick
+	eval := func(opts sdk.Options) sdk.Outcome {
+		e, err := sdk.NewEngine(spec, []byte(`{}`), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.Evaluate(context.Background(), snap)
+	}
+	if o := eval(sdk.Options{}); o.DecidedBy != "strategy" || len(seen) != 1 || !seen[0] {
+		t.Fatalf("default skew: %+v seen %v", o, seen)
+	}
+	wantHold(t, eval(sdk.Options{FutureSkew: -1}), sdk.CodeSourceStale, "signals")
+	far := healthy().Ticker(50_000_00000000, -45*time.Second).Build()
+	e, _ := sdk.NewEngine(spec, []byte(`{}`), sdk.Options{})
+	wantHold(t, e.Evaluate(context.Background(), far), sdk.CodeSourceStale, "signals")
+	e, _ = sdk.NewEngine(spec, []byte(`{}`), sdk.Options{FutureSkew: time.Minute})
+	if o := e.Evaluate(context.Background(), far); o.DecidedBy != "strategy" || !seen[len(seen)-1] {
+		t.Fatalf("60s skew: %+v seen %v", o, seen)
+	}
+}
+
 type panicSource struct{}
 
 func (panicSource) Name() string { return "panics" }

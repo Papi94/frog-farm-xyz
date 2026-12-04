@@ -216,8 +216,8 @@ func jcsVectors(f *file) error {
 }
 
 func settingsVectors(f *file) error {
-	for _, fh := range settings.Farmhands {
-		dir := filepath.Join(schemasDir, "examples", "farmhands", fh+".v1", "valid")
+	for _, id := range settings.SchemaIDs {
+		dir := filepath.Join(schemasDir, "examples", "farmhands", id, "valid")
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
@@ -236,19 +236,29 @@ func settingsVectors(f *file) error {
 			}
 			s, err := settings.Valid(b, nil)
 			if err != nil {
-				return fmt.Errorf("%s/%s: %v", fh, n, err)
+				return fmt.Errorf("%s/%s: %v", id, n, err)
 			}
 			suffix, err := settings.EncodeSuffix(s.Canonical)
 			if err != nil {
 				return err
 			}
 			f.Settings = append(f.Settings, settingsVector{
-				Name: fh + "/" + strings.TrimSuffix(n, ".json"), Fixture: "examples/farmhands/" + fh + ".v1/valid/" + n,
+				Name: vectorName(id, n), Fixture: "examples/farmhands/" + id + "/valid/" + n,
 				Canonical: string(s.Canonical), SettingsHash: s.Hash.Hex(), SuffixHex: hx(suffix),
 			})
 		}
 	}
 	return nil
+}
+
+// vectorName names a settings vector <farmhand>/<fixture> for the v1 schemas, as before weathervane.v2, and
+// <schema id>/<fixture> for later versions, so existing vector names stay stable.
+func vectorName(id, file string) string {
+	name := strings.TrimSuffix(file, ".json")
+	if fh, ok := strings.CutSuffix(id, ".v1"); ok {
+		return fh + "/" + name
+	}
+	return id + "/" + name
 }
 
 func header(n uint32) []byte {

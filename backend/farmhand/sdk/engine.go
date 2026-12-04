@@ -41,6 +41,9 @@ type Engine struct {
 	// Names are read once, at construction, so a misbehaving Name never runs on a tick.
 	guardNames []string
 	sizerName  string
+	// reviewer checks sized buys after Evaluate (see ReviewBuy); nil when the spec or its settings ask for none.
+	reviewer     Reviewer
+	reviewerName string
 }
 
 // Options tunes the engine.
@@ -51,6 +54,13 @@ type Options struct {
 	// MaxSpreadBps is the highest per-token spread the engine trades through. Zero means RecommendedMaxSpreadBps. A
 	// default-roster strategy never gets more than RecommendedMaxSpreadBps, whatever is set here.
 	MaxSpreadBps int64
+	// FutureSkew is how far after the tick time a signal's time may be and still count as fresh, for clock skew. Zero
+	// means FutureSkew (30 seconds), a negative value none, and it is capped at MaxFutureSkew. Signals further ahead
+	// are stale.
+	FutureSkew time.Duration
+	// Model is the decision model the runner lends to the spec's Reviewer, or nil when none is configured. Only
+	// Spec.Reviewer sees it, and only ReviewBuy uses what it builds.
+	Model DecisionModel
 }
 
 // NewEngine decodes the settings with the spec's codec and builds the strategy, guards, and sizer.
@@ -107,6 +117,20 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if e.sizerName, err = callName(parts.Sizer.Name); err != nil || len(e.sizerName) > 48 {
 		return nil, fmt.Errorf("%s: sizer needs a short name", spec.Name)
 	}
+	if spec.Reviewer != nil {
+		r, err := spec.Reviewer(set.Value, opts.Model)
+		if err != nil {
+			return nil, fmt.Errorf("%s: reviewer: %w", spec.Name, err)
+		}
+		if r != nil {
+			name, err := callName(r.Name)
+			if err != nil || !specNamePattern.MatchString(name) || len(name) > 48 {
+				return nil, fmt.Errorf("%s: reviewer needs a short lowercase name", spec.Name)
+			}
+			e.reviewer, e.reviewerName = r, name
+		}
+	}
+	e.opts.Model = nil // only the reviewer holds it
 	return e, nil
 }
 
@@ -139,6 +163,16 @@ func boundError(s string) string {
 		return s
 	}
 	return s[:maxErrorBytes]
+}
+
+// signalAge is how old a reading stamped at is at now, in whole seconds, with a reading up to skew ahead of now
+// counted as age 0.
+func signalAge(now, at time.Time, skew time.Duration) int64 {
+	age := now.Sub(at)
+	if age < 0 && -age <= skew {
+		return 0
+	}
+	return int64(age / time.Second)
 }
 
 // Spec returns the engine's strategy spec.
@@ -186,7 +220,8 @@ type SignalState struct {
 	Key     string `json:"key"`
 	Present bool   `json:"present"`
 	Fresh   bool   `json:"fresh"`
-	// AgeSeconds is the data's age, when present.
+	// AgeSeconds is the data's age, when present. A reading up to the future skew ahead of the tick reads 0, as the
+	// market reader reports a Chainlink round; one further ahead keeps its negative age and is not fresh.
 	AgeSeconds int64 `json:"ageSeconds,omitempty"`
 }
 
@@ -216,8 +251,11 @@ type Outcome struct {
 	Signals []SignalState `json:"signals,omitempty"`
 	// Journal is the plain-language line for the deciding reason.
 	Journal string `json:"journal"`
-	// Error is set when a strategy, guard, or sizer misbehaved: a panic or an invalid answer. It is fixed text.
+	// Error is set when a strategy, guard, sizer, or reviewer misbehaved: a panic or an invalid answer. It is fixed
+	// text.
 	Error string `json:"error,omitempty"`
+	// Review records the buy review, when ReviewBuy ran one.
+	Review *ReviewRecord `json:"review,omitempty"`
 }
 
 // Evaluate runs one tick for the snapshot's focus asset. The engine replaces the snapshot's settings with its own and
@@ -225,17 +263,12 @@ type Outcome struct {
 func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	snap = snap.Clone()
 	snap.Settings = e.Settings()
+	snap.FutureSkew = e.opts.FutureSkew
 	o := Outcome{
 		Strategy: e.spec.Name, Version: e.spec.Version, Rulebook: e.spec.Rulebook,
 		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
 	}
-	ctxFields := []Field{}
-	if symbolPattern.MatchString(snap.Asset.Token.Symbol) {
-		ctxFields = append(ctxFields, Symbol("asset", snap.Asset.Token.Symbol))
-	}
-	if symbolPattern.MatchString(snap.Stable.Symbol) {
-		ctxFields = append(ctxFields, Symbol("stable", snap.Stable.Symbol))
-	}
+	ctxFields := e.contextFields(snap)
 	hold := func(by string, r Reason) Outcome {
 		r = r.clone()
 		o.Action, o.Hold, o.DecidedBy, o.Order = ActionHold, &r, by, nil
@@ -280,8 +313,8 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		}
 		st := SignalState{Key: n.Key(snap.Asset.Market)}
 		if sig, ok := snap.Signals[st.Key]; ok {
-			st.Present, st.Fresh = true, sig.Fresh(now)
-			st.AgeSeconds = int64(now.Sub(sig.At) / time.Second)
+			st.Present, st.Fresh = true, sig.FreshWithin(now, snap.Skew())
+			st.AgeSeconds = signalAge(now, sig.At, snap.Skew())
 		}
 		o.Signals = append(o.Signals, st)
 		if n.Required && !st.Fresh && stale == nil {
@@ -443,6 +476,18 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	ctxFields = append(ctxFields, Amount("amount", order.AmountIn, tokenIn.Decimals, tokenIn.Symbol))
 	o.Journal = journalLine(e.spec, reasons[0], ctxFields)
 	return o
+}
+
+// contextFields are the fields every journal line may use besides its reason's: asset and stable.
+func (e *Engine) contextFields(snap Snapshot) []Field {
+	out := []Field{}
+	if symbolPattern.MatchString(snap.Asset.Token.Symbol) {
+		out = append(out, Symbol("asset", snap.Asset.Token.Symbol))
+	}
+	if symbolPattern.MatchString(snap.Stable.Symbol) {
+		out = append(out, Symbol("stable", snap.Stable.Symbol))
+	}
+	return out
 }
 
 type capLimit struct {

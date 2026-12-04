@@ -20,17 +20,26 @@ type Reading[T any] struct {
 
 // Fresh reports whether the reading's data is at most MaxAge old at now and at most FutureSkew ahead of it. A reading
 // without a time or a max age is never fresh.
-func (r Reading[T]) Fresh(now time.Time) bool { return fresh(r.At, r.MaxAge, now) }
+func (r Reading[T]) Fresh(now time.Time) bool { return fresh(r.At, r.MaxAge, now, FutureSkew) }
+
+// FreshWithin is Fresh with a given future skew instead of FutureSkew. A negative skew is treated as zero.
+func (r Reading[T]) FreshWithin(now time.Time, skew time.Duration) bool {
+	return fresh(r.At, r.MaxAge, now, max(skew, 0))
+}
 
 // Age is how old the reading's data is at now.
 func (r Reading[T]) Age(now time.Time) time.Duration { return now.Sub(r.At) }
 
-// FutureSkew is how far after now a reading's time may be and still count as fresh. The runner takes the tick time
-// before it fetches, so a ticker trade can land a moment after it; anything further ahead is treated as bad data.
+// FutureSkew is the default for how far after now a reading's time may be and still count as fresh. The runner takes
+// the tick time before it fetches, so a ticker trade can land a moment after it, and hosts' clocks drift by a few
+// seconds; anything further ahead is treated as bad data. Options.FutureSkew changes it for one engine.
 const FutureSkew = 30 * time.Second
 
-func fresh(at time.Time, maxAge time.Duration, now time.Time) bool {
-	return !at.IsZero() && maxAge > 0 && !at.After(now.Add(FutureSkew)) && now.Sub(at) <= maxAge
+// MaxFutureSkew bounds a configured future skew.
+const MaxFutureSkew = 2 * time.Minute
+
+func fresh(at time.Time, maxAge time.Duration, now time.Time, skew time.Duration) bool {
+	return !at.IsZero() && maxAge > 0 && !at.After(now.Add(skew)) && now.Sub(at) <= maxAge
 }
 
 // SignalSource fetches one kind of typed reading. Implementations bound their own time, response size, and parsing,
@@ -51,8 +60,13 @@ type Signal struct {
 	Value     any           `json:"value"`
 }
 
-// Fresh reports whether the signal's data is at most MaxAge old at now.
-func (s Signal) Fresh(now time.Time) bool { return fresh(s.At, s.MaxAge, now) }
+// Fresh reports whether the signal's data is at most MaxAge old at now and at most FutureSkew ahead of it.
+func (s Signal) Fresh(now time.Time) bool { return fresh(s.At, s.MaxAge, now, FutureSkew) }
+
+// FreshWithin is Fresh with a given future skew instead of FutureSkew. A negative skew is treated as zero.
+func (s Signal) FreshWithin(now time.Time, skew time.Duration) bool {
+	return fresh(s.At, s.MaxAge, now, max(skew, 0))
+}
 
 // AnySource is a SignalSource with its value type erased. Build one with Erase.
 type AnySource interface {
@@ -92,10 +106,11 @@ func SignalAs[T any](s Snapshot, name string) (Reading[T], bool) {
 	return Reading[T]{Source: sig.Source, At: sig.At, FetchedAt: sig.FetchedAt, MaxAge: sig.MaxAge, Value: v}, true
 }
 
-// FreshSignal returns the named signal as a typed Reading only when it is present, of type T, and fresh at s.Now.
+// FreshSignal returns the named signal as a typed Reading only when it is present, of type T, and fresh at s.Now
+// within the snapshot's future skew.
 func FreshSignal[T any](s Snapshot, name string) (Reading[T], bool) {
 	r, ok := SignalAs[T](s, name)
-	if !ok || !r.Fresh(s.Now) {
+	if !ok || !r.FreshWithin(s.Now, s.Skew()) {
 		return Reading[T]{}, false
 	}
 	return r, true

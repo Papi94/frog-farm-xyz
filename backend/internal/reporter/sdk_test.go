@@ -2,9 +2,11 @@ package reporter
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
@@ -57,4 +59,57 @@ func TestSDKStrategyReports(t *testing.T) {
 		t.Fatalf("outcomes %+v", s.audit.outcomes())
 	}
 	t.Logf("sent %d reports; outcomes %+v", len(got), s.audit.outcomes())
+}
+
+// A decision model veto is a hold whose typed reason carries a probability and a bar, and whose review carries the
+// model's reading. The signed hold report carries only the reason code and the check names: the typed fields, the
+// journal line, and the review detail stay in the audit log, so no report schema needs the prob field kind.
+func TestModelVetoHoldReportsOnlyItsCode(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	wx := decision.Strategy{Name: "weathervane", Version: "2.0.0"}
+
+	veto := sdk.R("model-veto", sdk.Prob("prob", 0.41), sdk.Field{Key: "bar", Kind: sdk.KindProb, Int: 5500})
+	d := decision.Decision{Kind: decision.KindHold, ChainID: chainID, Vault: vaultAddr, ExpiresAt: now.Unix() + 60,
+		Reason: "model-veto", Strategy: wx}
+	hold := baseRecord(t, d, policy.Result{Kind: decision.KindHold, Reason: "model-veto", Checks: []policy.Check{
+		{Name: "snapshot-binding", OK: true}, {Name: "model-veto", OK: false},
+	}})
+	hold.Farmhand, hold.Strategy = wx.Name, audit.Strategy{Name: wx.Name, Version: wx.Version}
+	hold.SDK = &audit.SDKTick{Outcome: sdk.Outcome{
+		Action: sdk.ActionHold, Hold: &veto, DecidedBy: "review:decision-model",
+		Journal: "Skipped a buy. The decision model judged this entry weak, 0.41 against the 0.55 bar.",
+		Review: &sdk.ReviewRecord{Reviewer: "decision-model", Effect: sdk.ReviewVeto, Veto: &veto,
+			Detail: json.RawMessage(`{"pBuyBps":4100,"thresholdBps":5500,"reading":{"requestHash":"0xabc"}}`)},
+	}}
+
+	r.Enqueue(hold)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	// A hold is reported once per configured grant.
+	if len(rejects) != 0 || len(got) == 0 {
+		t.Fatalf("reports %d rejects %v outcomes %+v", len(got), rejects, s.audit.outcomes())
+	}
+	for _, g := range got {
+		var p map[string]json.RawMessage
+		if err := json.Unmarshal(g.Verified.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		for k := range p {
+			switch k {
+			case "schemaVersion", "strategy", "reasonCode", "checks":
+			default:
+				t.Fatalf("hold payload carries %q: %s", k, g.Verified.Payload)
+			}
+		}
+		if string(p["reasonCode"]) != `"model-veto"` {
+			t.Fatalf("reason code %s", p["reasonCode"])
+		}
+		for _, leak := range []string{"prob", "bar", "4100", "5500", "0.41", "Skipped", "pBuy", "requestHash", "decision-model"} {
+			if strings.Contains(string(g.Verified.Payload), leak) {
+				t.Fatalf("hold payload carries %q: %s", leak, g.Verified.Payload)
+			}
+		}
+	}
 }

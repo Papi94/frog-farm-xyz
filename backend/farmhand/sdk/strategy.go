@@ -134,6 +134,10 @@ type Spec struct {
 	Parks []Code
 	// Build makes the strategy and its guards and sizer from the decoded settings value.
 	Build func(settings any) (Parts, error)
+	// Reviewer optionally makes the buy reviewer (see ReviewBuy) from the decoded settings and the runner's decision
+	// model, which is nil when none is configured. It returns nil for no review, and an error when the settings need a
+	// model the runner does not have, so the Farmhand refuses to start rather than trade without its check.
+	Reviewer func(settings any, model DecisionModel) (Reviewer, error)
 }
 
 var (

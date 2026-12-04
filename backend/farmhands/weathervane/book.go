@@ -2,6 +2,7 @@ package weathervane
 
 import (
 	"math/big"
+	"sort"
 	"time"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
@@ -67,6 +68,7 @@ type Flip struct{ At, Prev time.Time }
 
 // Ledger is the Farmhand's own book since hire, in dollar terms.
 type Ledger struct {
+	// Fills are oldest first; NewLedger sorts them.
 	Fills []Fill
 	// Flips are the trades that changed direction.
 	Flips []Flip
@@ -86,7 +88,12 @@ func NewLedger(b sdk.Book, asset sdk.Token, stable sdk.Token, fallbackE8 int64) 
 	var last sdk.Action
 	var lastAt time.Time
 	held, cost := new(big.Int), new(big.Int) // units held and their cost in E8, for average cost
-	for _, t := range b.Trades {
+	// The book's trades come from the audit log in file order, which is not guaranteed to be time order. The flips,
+	// the average cost, and Check's windows all need time order, so a copy is sorted, stably, oldest first. A trade
+	// with no time sorts first, as the oldest.
+	trades := append([]sdk.Trade(nil), b.Trades...)
+	sort.SliceStable(trades, func(i, j int) bool { return trades[i].Time.Before(trades[j].Time) })
+	for _, t := range trades {
 		if t.Asset != asset.Symbol || t.Amount == nil || t.Amount.Sign() <= 0 {
 			continue
 		}
@@ -319,15 +326,14 @@ func (l Ledger) Check(now time.Time, s Settings, chainID uint64, fieldE8, priceE
 	if line == 0 {
 		line = venue.AlertBps
 	}
-	for i := len(l.Fills) - 1; i >= 0; i-- {
-		f := l.Fills[i]
-		if now.Sub(f.Time) >= fillAlertHold {
-			break // fills are oldest first, so every earlier fill is outside the window too
+	// Every fill is scanned, so the result does not depend on the fills' order.
+	for _, f := range l.Fills {
+		if !f.GapKnown || f.GapBps < line || now.Sub(f.Time) >= fillAlertHold {
+			continue
 		}
-		if f.GapKnown && f.GapBps >= line {
+		if out.Alert == nil || f.Time.After(out.Alert.Time) {
 			fc := f
 			out.Alert = &fc
-			break
 		}
 	}
 	return out

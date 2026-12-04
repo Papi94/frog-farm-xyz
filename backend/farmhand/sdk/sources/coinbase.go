@@ -29,8 +29,22 @@ const MaxCandlesPerRequest = 300
 // maxCandlePages bounds the requests one candle fetch makes.
 const maxCandlePages = 10
 
-// clockSkew is how far in the future a source timestamp may be before it is rejected.
-const clockSkew = 30 * time.Second
+// DefaultClockSkew is how far in the future a source timestamp may be before it is rejected: a few seconds of drift
+// between the source's clock and ours is normal. It matches sdk.FutureSkew.
+const DefaultClockSkew = sdk.FutureSkew
+
+// skewOr returns the effective clock skew for a configured value: zero means DefaultClockSkew, a negative value
+// none, and the result is capped at sdk.MaxFutureSkew.
+func skewOr(d time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return DefaultClockSkew
+	case d < 0:
+		return 0
+	default:
+		return min(d, sdk.MaxFutureSkew)
+	}
+}
 
 var productPattern = regexp.MustCompile(`^[A-Z0-9]{2,10}-[A-Z]{2,6}$`)
 
@@ -44,7 +58,9 @@ type CoinbaseTicker struct {
 	Product string
 	// MaxAge defaults to 5 minutes.
 	MaxAge time.Duration
-	Now    func() time.Time
+	// ClockSkew is how far after now the trade time may be: zero means DefaultClockSkew, negative none.
+	ClockSkew time.Duration
+	Now       func() time.Time
 }
 
 // Name is the signal key, such as "coinbase.ticker/BTC-USD".
@@ -60,7 +76,7 @@ func (s CoinbaseTicker) Fetch(ctx context.Context) (sdk.Reading[sdk.Price], erro
 	if err != nil {
 		return sdk.Reading[sdk.Price]{}, err
 	}
-	p, at, err := ParseCoinbaseTicker(body, now)
+	p, at, err := ParseCoinbaseTickerSkew(body, now, skewOr(s.ClockSkew))
 	if err != nil {
 		return sdk.Reading[sdk.Price]{}, err
 	}
@@ -68,8 +84,14 @@ func (s CoinbaseTicker) Fetch(ctx context.Context) (sdk.Reading[sdk.Price], erro
 }
 
 // ParseCoinbaseTicker parses a ticker body: an object whose price is a positive decimal string and whose time is an
-// RFC 3339 timestamp no later than now plus a small clock skew. Other members are ignored.
+// RFC 3339 timestamp no later than now plus DefaultClockSkew. Other members are ignored.
 func ParseCoinbaseTicker(body []byte, now time.Time) (sdk.Price, time.Time, error) {
+	return ParseCoinbaseTickerSkew(body, now, DefaultClockSkew)
+}
+
+// ParseCoinbaseTickerSkew is ParseCoinbaseTicker with a given clock skew. A time within the skew after now is read as
+// now; one further ahead is an error.
+func ParseCoinbaseTickerSkew(body []byte, now time.Time, skew time.Duration) (sdk.Price, time.Time, error) {
 	var w struct {
 		Price *string `json:"price"`
 		Time  *string `json:"time"`
@@ -88,7 +110,7 @@ func ParseCoinbaseTicker(body []byte, now time.Time) (sdk.Price, time.Time, erro
 	if err != nil {
 		return sdk.Price{}, time.Time{}, fmt.Errorf("%w: ticker time is not RFC 3339", ErrFetch)
 	}
-	if at.After(now.Add(clockSkew)) {
+	if at.After(now.Add(max(skew, 0))) {
 		return sdk.Price{}, time.Time{}, fmt.Errorf("%w: ticker time is in the future", ErrFetch)
 	}
 	if at.After(now) {

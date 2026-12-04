@@ -145,8 +145,10 @@ type OpenRouter struct {
 	cache     map[string]cacheEntry
 }
 
+// cacheEntry holds one cached reading: an action answer, or a buy check.
 type cacheEntry struct {
 	answer Answer
+	buy    *BuyAnswer
 	at     time.Time
 }
 
@@ -493,6 +495,21 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 		return Answer{}, &RateLimitError{RetryAfter: wait}
 	}
 
+	res, err := o.askBoth(ctx, fwd, rev, checkKeys(Checks))
+	if err != nil {
+		return Answer{}, err
+	}
+	a, err := combine(res[0], res[1], options, hash)
+	if err != nil {
+		return Answer{}, err
+	}
+	o.store(hash, cacheEntry{answer: cloneAnswer(a)}, o.now())
+	return a, nil
+}
+
+// askBoth posts the forward and reverse asks concurrently and decodes both, expecting the action answer plus the
+// given yes/no checks. The first failure cancels the other ask.
+func (o *OpenRouter) askBoth(ctx context.Context, fwd, rev []byte, checks []string) ([2]orResponse, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -505,7 +522,7 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r, err := o.post(ctx, body)
+			r, err := o.post(ctx, body, checks)
 			if err != nil {
 				cancel()
 			}
@@ -516,20 +533,23 @@ func (o *OpenRouter) decide(ctx context.Context, in Input) (Answer, error) {
 	for _, r := range res {
 		// Prefer the error that caused the cancellation over the cancellation itself.
 		if r.err != nil && !errors.Is(r.err, context.Canceled) {
-			return Answer{}, r.err
+			return [2]orResponse{}, r.err
 		}
 	}
 	for _, r := range res {
 		if r.err != nil {
-			return Answer{}, r.err
+			return [2]orResponse{}, r.err
 		}
 	}
-	a, err := combine(res[0].r, res[1].r, options, hash)
-	if err != nil {
-		return Answer{}, err
+	return [2]orResponse{res[0].r, res[1].r}, nil
+}
+
+func checkKeys(cs []struct{ Key, Text string }) []string {
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.Key
 	}
-	o.store(hash, a, o.now())
-	return a, nil
+	return out
 }
 
 // RequestHash is the keccak256 of the forward and reverse request bytes, separated by a newline.
@@ -538,10 +558,14 @@ func RequestHash(fwd, rev []byte) string {
 }
 
 func (o *OpenRouter) cached(hash string, now time.Time) (Answer, bool) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	e, ok := o.cache[hash]
-	if !ok || now.Sub(e.at) > CacheTTL || now.Before(e.at) || now.Sub(o.lastLive) > CacheLiveWindow {
+	e, ok := o.cachedEntry(hash, now)
+	// A buy check's entry holds no action answer. Action entries are stored only from combine, which sets Reading
+	// on every answer it returns, holds included (TestOpenRouterCachesEveryActionReading), so an action entry always
+	// carries one; the nil check only keeps a broken invariant from panicking on the trade path.
+	if !ok || e.buy != nil {
+		return Answer{}, false
+	}
+	if e.answer.Reading == nil {
 		return Answer{}, false
 	}
 	a := cloneAnswer(e.answer)
@@ -549,7 +573,18 @@ func (o *OpenRouter) cached(hash string, now time.Time) (Answer, bool) {
 	return a, true
 }
 
-func (o *OpenRouter) store(hash string, a Answer, now time.Time) {
+// cachedEntry returns a cache entry that is still within CacheTTL while live asks keep succeeding.
+func (o *OpenRouter) cachedEntry(hash string, now time.Time) (cacheEntry, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	e, ok := o.cache[hash]
+	if !ok || now.Sub(e.at) > CacheTTL || now.Before(e.at) || now.Sub(o.lastLive) > CacheLiveWindow {
+		return cacheEntry{}, false
+	}
+	return e, true
+}
+
+func (o *OpenRouter) store(hash string, e cacheEntry, now time.Time) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.lastLive = now
@@ -562,7 +597,8 @@ func (o *OpenRouter) store(hash string, a Answer, now time.Time) {
 		}
 		delete(o.cache, oldest)
 	}
-	o.cache[hash] = cacheEntry{answer: cloneAnswer(a), at: now}
+	e.at = now
+	o.cache[hash] = e
 }
 
 func (o *OpenRouter) backoff(now time.Time) time.Duration {
@@ -627,7 +663,7 @@ func (o *OpenRouter) scrub(err error) error {
 	return &scrubbedError{msg: msg, kinds: kinds}
 }
 
-func (o *OpenRouter) post(ctx context.Context, body []byte) (orResponse, error) {
+func (o *OpenRouter) post(ctx context.Context, body []byte, checks []string) (orResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return orResponse{}, fmt.Errorf("%w: build request", ErrTransport)
@@ -676,7 +712,7 @@ func (o *OpenRouter) post(ctx context.Context, body []byte) (orResponse, error) 
 	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return orResponse{}, fmt.Errorf("%w: content type is not application/json", ErrBadResponse)
 	}
-	return decodeOpenRouter(raw)
+	return decodeOpenRouter(raw, checks)
 }
 
 type orCostDetails struct {
@@ -738,8 +774,9 @@ func strictDecode(raw []byte, v any) error {
 }
 
 // decodeOpenRouter strictly decodes one response. It tolerates exactly the documented envelope fields, requires the
-// pinned model and the Liquid upstream, rejects annotations, and requires exactly the asked questions.
-func decodeOpenRouter(raw []byte) (orResponse, error) {
+// pinned model and the Liquid upstream, rejects annotations, and requires exactly the asked questions: the action and
+// the given yes/no checks.
+func decodeOpenRouter(raw []byte, checks []string) (orResponse, error) {
 	bad := func(msg string) (orResponse, error) {
 		return orResponse{}, fmt.Errorf("%w: %s", ErrBadResponse, msg)
 	}
@@ -765,7 +802,7 @@ func decodeOpenRouter(raw []byte) (orResponse, error) {
 	if c := r.Usage.Cost; c != nil && (math.IsNaN(*c) || *c < 0 || *c > 1) {
 		return bad("implausible cost")
 	}
-	if len(r.Answers) != 1+len(Checks) {
+	if len(r.Answers) != 1+len(checks) {
 		return bad("unexpected number of answers")
 	}
 	// Refusals first: any refusal holds, whatever the other answers say.
@@ -790,20 +827,20 @@ func decodeOpenRouter(raw []byte) (orResponse, error) {
 	if r.choice.Type != "choice" {
 		return bad("action answer type is not choice")
 	}
-	r.checks = make(map[string]float64, len(Checks))
-	for _, c := range Checks {
-		rawCheck, ok := r.Answers[c.Key]
+	r.checks = make(map[string]float64, len(checks))
+	for _, key := range checks {
+		rawCheck, ok := r.Answers[key]
 		if !ok {
-			return bad("missing answer " + c.Key)
+			return bad("missing answer " + key)
 		}
 		var n orNoulAnswer
 		if err := strictDecode(rawCheck, &n); err != nil {
-			return bad(c.Key + ": " + err.Error())
+			return bad(key + ": " + err.Error())
 		}
 		if n.Type != "noul" || n.Noul == nil || !unit(*n.Noul) {
-			return bad(c.Key + ": invalid noul answer")
+			return bad(key + ": invalid noul answer")
 		}
-		r.checks[c.Key] = *n.Noul
+		r.checks[key] = *n.Noul
 	}
 	return r, nil
 }

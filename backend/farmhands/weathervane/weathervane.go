@@ -14,8 +14,8 @@
 // ticks and restarts without being stored. A new state is acted on from the first tick after 00:00 UTC.
 //
 // Guide rules R1 to R9 hold a trade before it is sized; safeguards G1, G2, G3, G5, G6, and G8 pause buys or park. The
-// spec defines no G4. G7, which counts failed decision model calls, waits for the model call, which is not wired
-// (decisionModel on is refused), and each invalid reading already vetoes the buy. R28, the spec's pre-trade quote cost
+// spec defines no G4. G7, an operator alert after three failed decision model calls in a row, is not implemented;
+// each failed or invalid call already skips the buy with model-fallback (see model.go). R28, the spec's pre-trade quote cost
 // check, is not implemented: every fill is bounded by the vault's oracle floor as minAmountOut, which the simulation
 // also enforces, and the fill cost alert and G8 act on measured fills. A park latches until
 // the owner sends new settings, such as one that only raises resumeNonce. With onPark exit-to-cash, a parked
@@ -125,9 +125,17 @@ const (
 	CodeCauseFees     sdk.Code = "cause-fees"
 	CodeCauseRealized sdk.Code = "cause-realized"
 	CodeCauseFillGap  sdk.Code = "cause-fill-gap"
-	CodeModelVeto     sdk.Code = "model-veto"
-	CodeModelNewsVeto sdk.Code = "model-news-veto"
-	CodeModelFallback sdk.Code = "model-fallback"
+	// Decision model: vetoes with decisionModel on, a confirmation note, and shadow notes.
+	CodeModelVeto        sdk.Code = "model-veto"
+	CodeModelDisagree    sdk.Code = "model-disagree"
+	CodeModelTie         sdk.Code = "model-tie"
+	CodeModelFallback    sdk.Code = "model-fallback"
+	CodeModelConfirm     sdk.Code = "model-confirm"
+	CodeModelShadowPass  sdk.Code = "model-shadow-pass"
+	CodeModelShadowVeto  sdk.Code = "model-shadow-veto"
+	CodeModelShadowSplit sdk.Code = "model-shadow-split"
+	CodeModelShadowTie   sdk.Code = "model-shadow-tie"
+	CodeModelShadowError sdk.Code = "model-shadow-error"
 )
 
 // journal is the plain-language catalog: no parentheses and no em or en dashes. Placeholders name a reason's fields or
@@ -171,9 +179,16 @@ var journal = map[sdk.Code]string{
 	CodeCauseRealized: "Realized losses on sells reached {loss} in 30 days, at or beyond {limit} of the field.",
 	CodeCauseFillGap:  "The last {fills} fills landed {gap} below the Chainlink price on average, above the {limit} venue limit.",
 
-	CodeModelVeto:     "Held back a proposed {asset} buy. The risk model did not confirm the trend signal strongly enough.",
-	CodeModelNewsVeto: "Held back a proposed {asset} buy. The risk model flagged an unresolved market shock in recent news.",
-	CodeModelFallback: "Held back a proposed {asset} buy. The decision model did not return a valid check.",
+	CodeModelVeto:        "Skipped a buy. The decision model judged this entry weak, {prob} against the {bar} bar.",
+	CodeModelDisagree:    "Skipped a buy. The decision model gave different answers when its two choices were swapped, so the entry is not clear.",
+	CodeModelTie:         "Skipped a buy. The decision model rated buying and holding exactly even, so the entry is not clear.",
+	CodeModelFallback:    "Skipped a buy. The decision model did not give a usable answer, so the buy waits for a clear check.",
+	CodeModelConfirm:     "The decision model backed this buy, {prob} against the {bar} bar.",
+	CodeModelShadowPass:  "Shadow check only. The decision model would have let this buy through, {prob} against the {bar} bar.",
+	CodeModelShadowVeto:  "Shadow check only. The decision model would have skipped this buy as weak, {prob} against the {bar} bar.",
+	CodeModelShadowSplit: "Shadow check only. The decision model would have skipped this buy because its answers changed when its two choices were swapped.",
+	CodeModelShadowTie:   "Shadow check only. The decision model would have skipped this buy because it rated buying and holding exactly even.",
+	CodeModelShadowError: "Shadow check only. The decision model did not give a usable answer, which would have held this buy back.",
 }
 
 // Parks are the codes that latch a park.
@@ -208,16 +223,27 @@ func Spec() sdk.Spec {
 			if !ok {
 				return sdk.Parts{}, errors.New("settings are not weathervane.v2")
 			}
-			if s.DecisionModel == ModelOn {
-				// See model.go: the typed buy veto is specified and tested, the model call is not wired yet.
-				return sdk.Parts{}, errors.New("decisionModel on is not available in this build; set it to off")
-			}
 			parts := sdk.Parts{Strategy: New(s)}
 			if s.NewsGate == GateOn {
 				// The News Gate holds buys only; its signals are optional, so it can never hold a sell.
 				newsgate.Enable(&parts)
 			}
 			return parts, nil
+		},
+		// The decision model runs as the buy reviewer, outside Decide: shadow records, on can veto a buy. It never
+		// sees a sell.
+		Reviewer: func(v any, m sdk.DecisionModel) (sdk.Reviewer, error) {
+			s, ok := v.(Settings)
+			if !ok {
+				return nil, errors.New("settings are not weathervane.v2")
+			}
+			if s.DecisionModel == ModelOff {
+				return nil, nil
+			}
+			if m == nil {
+				return nil, errors.New("decisionModel " + s.DecisionModel + " needs the OpenRouter decision model: set OPENROUTER_API_KEY_FILE, or set decisionModel to off")
+			}
+			return NewModelReviewer(s, m), nil
 		},
 	}
 	newsgate.AddTo(&spec)
