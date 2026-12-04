@@ -8,6 +8,7 @@ import type { ChainConfig } from "@/config/chains";
 import { formatNativeValue } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
 import { txFlowPhase, txHashOf, type NextStepLink } from "@/lib/journey";
+import { estimateNetworkFee } from "@/lib/networkFee";
 import { describeRevert } from "@/lib/revert";
 import { wasSubmitted, type TxOutcome } from "@/lib/tx";
 import { FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
@@ -108,6 +109,8 @@ export function OwnerTxDialog({
     () => (initialSimulation ? { key: requestKey, outcome: initialSimulation } : undefined),
   );
   const simulation = checked?.key === requestKey ? checked.outcome : undefined;
+  const [feeEstimate, setFeeEstimate] = useState<{ key: string; label?: string }>();
+  const estimatedFee = feeEstimate?.key === requestKey ? feeEstimate.label : undefined;
   const [sent, setSent] = useState(false);
   const [unconfirmedAck, setUnconfirmedAck] = useState(false);
   const [confirmedOutcome, setConfirmedOutcome] = useState<Extract<TxOutcome, { kind: "confirmed" }>>();
@@ -121,10 +124,13 @@ export function OwnerTxDialog({
     Promise.resolve().then(run)
       .then(() => !cancelled && setChecked({ key: requestKey, outcome: { ok: true } }))
       .catch((error: unknown) => !cancelled && setChecked({ key: requestKey, outcome: { ok: false, error: describeRevert(error) } }));
+    void estimateNetworkFee(client, { account, to, data, value }, config.chain.nativeCurrency).then((fee) => {
+      if (!cancelled) setFeeEstimate({ key: requestKey, label: fee?.label });
+    });
     return () => {
       cancelled = true;
     };
-  }, [client, account, to, data, value, canSign, simulate, requestKey]);
+  }, [client, account, to, data, value, canSign, simulate, requestKey, config.chain.nativeCurrency]);
 
   const sign = async () => {
     if (!canSign || !signReady || simulation?.ok !== true || sent) return;
@@ -248,6 +254,7 @@ export function OwnerTxDialog({
               ["Signer", <span key="account" className="mono break">{account ?? "Not connected"}</span>],
               ["To", <span key="to" className="mono break">{to}</span>],
               ["Value", value === 0n ? `0 ${config.nativeSymbol}` : formatNativeValue(value, config.chain.nativeCurrency)],
+              ...(estimatedFee ? ([["Estimated network fee", `≈ ${estimatedFee}`]] as [string, ReactNode][]) : []),
             ]}
             footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
           />

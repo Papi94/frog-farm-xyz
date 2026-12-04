@@ -82,6 +82,11 @@ function tokenSetting(token: HireToken, spread: number, advancedConfirmed: boole
   };
 }
 
+/** Builds the default oracle-checked TokenSettingInput for a chain-configured token. */
+export function defaultTokenSetting(token: HireToken): TokenSettingInput {
+  return tokenSetting(token, DEFAULT_SPREAD_BPS, false);
+}
+
 function chooseV3Fee(registry: HireRegistry, stable: HireToken, asset: HireToken, requested?: number) {
   const fees = registry.v3Pools.filter(({ token0, token1 }) =>
     (sameToken(token0, stable.address) && sameToken(token1, asset.address)) ||

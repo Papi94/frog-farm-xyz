@@ -4,9 +4,10 @@ import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { describeActivity } from "./activityText";
 import type { ActivityItem, TokenView, VaultState } from "./chainReads";
+import { classifyEndedGrants, formatPlanEnded } from "./currentSettingsState";
 import { formatUsd } from "./fieldStatus";
 import { formatDuration, formatRelative } from "./format";
-import { grantStatus } from "./policy";
+import { isLivePermit } from "./policy";
 import { amountText, tokenMeta } from "./tokens";
 
 export type StrategyId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
@@ -54,6 +55,27 @@ export const HOSTED_FARMHAND_AVAILABILITY =
   "Permissions are live on Hedera testnet. Hosted Farmhands start trading once the runner is live.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY = "Coming soon";
+
+/** Concise plain-language warning kept visible wherever a chain's test pool cannot clear the price check (e.g. Base Sepolia). */
+export function routeUnavailableNotice(
+  config: Pick<ChainConfig, "name" | "routeUnavailable">,
+): string | undefined {
+  if (!config.routeUnavailable) return undefined;
+  return `Test prices on ${config.name} are off, so buy trades are blocked by the price check. Your Farmhand won't trade here.`;
+}
+
+/** Chain-aware availability sentence for the Hire screen so Base Sepolia never shows Hedera testnet copy. */
+export function hostedAvailabilityForChain(
+  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable">,
+): string {
+  const blocked = routeUnavailableNotice(config);
+  if (blocked) return blocked;
+  if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
+  if (config.testnet) {
+    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
+  }
+  return "";
+}
 
 export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
 
@@ -215,16 +237,24 @@ export function deriveFarmhandStatus(input: {
     };
   }
 
-  const activeGrants = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+  const activeGrants = state.grants.filter((g) => isLivePermit(g, state.nowSeconds));
   if (activeGrants.length === 0) {
-    const anyRevoked = state.grants.some((g) => g.revoked);
+    const ended = classifyEndedGrants(state.grants, state.nowSeconds);
+    if (ended.kind === "expired") {
+      const label = formatPlanEnded(ended.endedAt);
+      return {
+        code: "parked",
+        label,
+        kind: "warning",
+        sentence: `${label}. No Farmhand is active on this vault.`,
+        pose: "resting",
+      };
+    }
     return {
       code: "parked",
-      label: anyRevoked ? "Parked" : "Expired",
-      kind: anyRevoked ? "danger" : "warning",
-      sentence: anyRevoked
-        ? "Permissions were revoked on-chain. Waiting for you to grant fresh limits."
-        : "Permissions expired on-chain. Waiting for you to renew.",
+      label: "Stopped",
+      kind: "danger",
+      sentence: "Permissions were revoked on-chain. No Farmhand is active on this vault.",
       pose: "resting",
     };
   }
@@ -260,9 +290,9 @@ export function deriveFarmhandStatus(input: {
   if (config.routeUnavailable) {
     return {
       code: "blocked-price",
-      label: "Blocked by price check",
+      label: "Can't trade here",
       kind: "warning",
-      sentence: "The test pool price sits outside the vault's Chainlink floor, so trades stay blocked.",
+      sentence: routeUnavailableNotice(config)!,
       pose: "resting",
     };
   }
@@ -276,9 +306,9 @@ export function deriveFarmhandStatus(input: {
   if (config.testnet && usesHostedOperator) {
     return {
       code: "not-running",
-      label: "Not working yet",
-      kind: "neutral",
-      sentence: "Permissions are active on-chain. Hosted Farmhands start trading once the runner is live.",
+      label: "Waiting to start",
+      kind: "info",
+      sentence: "Permissions are set on-chain. Hosted Farmhands start trading once the runner is live.",
       pose: "resting",
     };
   }
@@ -453,7 +483,7 @@ export function describeLiveVaultPanel(input: {
     return { kind: "loading" };
   }
 
-  const activeGrantCount = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active").length;
+  const activeGrantCount = state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).length;
   const hasPermits = state.grants.length > 0;
   const activityStatus: "loading" | "error" | "ready" =
     activity !== undefined ? "ready" : activityError ? "error" : activityPending ? "loading" : "loading";

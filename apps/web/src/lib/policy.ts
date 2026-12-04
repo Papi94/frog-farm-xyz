@@ -38,6 +38,15 @@ export function grantStatus(g: { revoked: boolean; expiry: bigint }, nowSeconds:
   return "active";
 }
 
+/**
+ * Live-permit predicate for the one-hosted-Farmhand guard and Stop flow: `!revoked && expiry > now`.
+ * Rate-limited (`remaining === 0n`), spent (`spent >= totalBudget`), and adapter-disabled permits still
+ * count as live so a second hosted Farmhand cannot stack and Stop revokes every live hosted grant.
+ */
+export function isLivePermit(g: { revoked: boolean; expiry: bigint }, nowSeconds: bigint): boolean {
+  return !g.revoked && g.expiry > nowSeconds;
+}
+
 /** Revoked grant counters remain on-chain as history and confer no spending or execution authority. */
 export function grantAuthority(grant: Pick<GrantView, "revoked" | "spent" | "totalBudget" | "remaining" | "windowResetsAt">) {
   return {

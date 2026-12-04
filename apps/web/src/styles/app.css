@@ -161,3 +161,36 @@
   align-items: center;
   gap: 10px;
 }
+
+.barn-allow-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #faf2dc;
+  border: 1px solid #dfd1a7;
+  box-shadow: inset 3px 0 0 #baa35f;
+}
+
+.barn-allow-step p {
+  margin: 4px 0 0;
+}
+
+.fh-vault-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fh-vault-picker select {
+  font: inherit;
+  font-size: .86rem;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid #c7cfbb;
+  background: #fffdf5;
+  color: #173b28;
+}

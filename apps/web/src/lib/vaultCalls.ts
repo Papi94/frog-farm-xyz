@@ -1,4 +1,5 @@
 import {
+  decodeFunctionData,
   decodeFunctionResult,
   encodeFunctionData,
   isAddress,
@@ -162,6 +163,32 @@ export function encodeGrant(params: readonly GrantParamsInput[]): Hex {
 
 export function encodeRevoke(grantIds: readonly bigint[]): Hex {
   return encodeFunctionData({ abi: frogVaultAbi, functionName: "revoke", args: [[...grantIds]] });
+}
+
+export interface DecodedRevokeCall {
+  grantIds: bigint[];
+  /** True only when calldata is FrogVault.revoke(uint256[]) matching the exact non-empty reviewed grant IDs. */
+  matchesReview: boolean;
+}
+
+/**
+ * Decodes `FrogVault.revoke(uint256[])` calldata and verifies it revokes the exact grant IDs
+ * displayed to the owner in the Stop / Revoke review dialog.
+ */
+export function decodeRevokeCall(data: Hex, expectedIds: readonly bigint[]): DecodedRevokeCall | undefined {
+  try {
+    const decoded = decodeFunctionData({ abi: frogVaultAbi, data });
+    if (decoded.functionName !== "revoke") return undefined;
+    const [rawIds] = decoded.args;
+    const grantIds = [...rawIds];
+    const matchesReview =
+      expectedIds.length > 0 &&
+      grantIds.length === expectedIds.length &&
+      grantIds.every((id, index) => id === expectedIds[index]);
+    return { grantIds, matchesReview };
+  } catch {
+    return undefined;
+  }
 }
 
 export function encodePriceFloor(grantId: bigint, amountIn: bigint): Hex {

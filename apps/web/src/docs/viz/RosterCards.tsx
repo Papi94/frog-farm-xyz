@@ -11,7 +11,7 @@ export function RosterFullView() {
         <table className="docs-table">
           <thead>
             <tr>
-              <th>Agent</th>
+              <th>Farmhand</th>
               <th>How it works</th>
               <th>Sells?</th>
               <th>Availability</th>
@@ -71,7 +71,7 @@ export function RosterBriefView() {
         <strong>Bring your own agent</strong>, coming soon, lets you connect your own agent using a wallet you bring
         yourself. Read full details in{" "}
         <Link href="/docs/the-agents" className="docs-link">
-          The agents
+          The Farmhands
         </Link>
         .
       </li>
