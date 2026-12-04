@@ -27,6 +27,9 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `price-scarecrow.webp` | 535 × 640 · 74,984 B · alpha | Friendly Price-Guard Scarecrow with stitched burlap smile, brass lantern, and perched tree frog, representing the Chainlink price-floor guardian |
 | `vault-barn-chest.webp` | 560 × 496 · 102,862 B · alpha | Closed honey-oak vault chest with wrought-iron straps, golden padlock, two tied seed pouches, and a sprout for the Barn and Harvest screens |
 | `contract-scroll-seal.webp` | 516 × 560 · 55,278 B · alpha | Rolled cream parchment work contract with terracotta-crimson leaf wax seal and carpenter pencil for Permits and Revoke |
+| `docs-almanac-cover.webp` | 417 × 580 · 63,594 B · alpha | Classic Pepe farmer sitting on a wooden bench reading a sage-green linen field almanac beside a tiny tree frog, for the Field Guide cover |
+| `docs-chapter-start.webp` | 560 × 405 · 47,964 B · alpha | Open stitched field notebook, antique brass compass, honey-wood signpost arrow, and potted sprout, for the Start here chapter header |
+| `docs-chapter-permit.webp` | 484 × 580 · 65,156 B · alpha | Classic Pepe farmer stamping a cream parchment permit scroll with a crimson wax seal beside a wooden hourglass, for the Hiring a Farmhand chapter header |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -96,6 +99,14 @@ Three new illustrations extend the same dark forest-ink, flat matte storybook, v
 - **`price-scarecrow.webp`:** Friendly stitched-burlap Price-Guard Scarecrow in a single straw hat and patched sage-and-denim coat on a honey-wood stake, holding a warm brass lantern with a smiling green tree frog perched on his arm. Represents the protective Chainlink price floor without text or crypto logos. Isolated on genuine alpha transparency.
 - **`vault-barn-chest.webp`:** Chunky honey-oak farm vault chest with dark wrought-iron straps, brass corner rivets, closed golden padlock, two tied cream seed pouches, and a tiny two-leaf sprout. Used on the Barn (`/vault`) and Harvest (`/withdraw`) screens. Genuine alpha transparency.
 - **`contract-scroll-seal.webp`:** Curled cream parchment permit scroll with blank hand-inked ruling lines, terracotta-crimson wax seal embossed with a simple two-leaf sprout, sage ribbon tails, and a yellow carpenter pencil. Used on the Permits (`/permissions`) and Stop-work Gate (`/revoke`) screens. Genuine alpha transparency.
+
+### Field Guide docs spot illustrations
+
+Three text-free transparent WebP illustrations extend the same hand-inked Pepe-farmer storybook style to the Field Guide (`/docs`):
+
+- **`docs-almanac-cover.webp`:** Classic Pepe farmer in one woven straw hat, red plaid shirt, blue denim overalls, and leather boots seated on a honey-oak bench reading a thick sage-green field almanac with a terracotta bookmark ribbon, beside a tiny green tree frog. Used on the Field Guide cover (`/docs`). Genuine alpha transparency.
+- **`docs-chapter-start.webp`:** Clustered field-guide vignette with an open stitched cream notebook showing blank ruling lines and a small sprout sketch, an unmarked brass pocket compass, a honey-wood signpost arrow, and a potted seedling. Used on the Start here chapter header. Genuine alpha transparency.
+- **`docs-chapter-permit.webp`:** Waist-up classic Pepe farmer behind a honey-oak desk pressing a brass wax seal stamp onto a rolled parchment scroll beside a wooden sand hourglass. Used on the Hiring a Farmhand chapter header. Genuine alpha transparency.
 
 ## Replacing or extending artwork
 
