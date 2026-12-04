@@ -252,6 +252,8 @@ export interface VaultState {
   /** Grants not loaded because the vault has more than the display limit. */
   omittedGrants: bigint;
   tokens: TokenView[];
+  /** Current native balance in the chain RPC’s base units, when available. */
+  nativeBalance?: bigint;
   adapters: { address: Address; enabled: boolean }[];
   nowSeconds: bigint;
 }
@@ -306,10 +308,11 @@ export async function fetchVaultState(
 ): Promise<VaultState> {
   const vaultContract = { address: vault, abi: frogVaultAbi } as const;
 
-  const [owner, nextGrantId, block] = await Promise.all([
+  const [owner, nextGrantId, block, nativeBalance] = await Promise.all([
     client.readContract({ ...vaultContract, functionName: "owner" }),
     client.readContract({ ...vaultContract, functionName: "nextGrantId" }),
     client.getBlock(),
+    client.getBalance({ address: vault }).catch(() => undefined),
   ]);
 
   const firstId = nextGrantId - 1n > MAX_GRANTS_SHOWN ? nextGrantId - MAX_GRANTS_SHOWN : 1n;
@@ -369,6 +372,7 @@ export async function fetchVaultState(
     grants,
     omittedGrants: firstId - 1n,
     tokens,
+    nativeBalance,
     adapters,
     nowSeconds: block.timestamp,
   };

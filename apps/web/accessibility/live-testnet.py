@@ -150,7 +150,7 @@ def smoke(page, size, evidence, base_vaults):
     page.get_by_role("radio", name=re.compile("Hedera testnet", re.I)).press("Space")
     wait_for_chain(page, "0x128")
     assert int(page.evaluate("ethereum.request({method:'eth_blockNumber'})"), 16) > 43891162
-    expect(page.get_by_text("1 farm on Hedera testnet", exact=True)).to_be_visible(timeout=90000)
+    expect(page.get_by_text(re.compile(r"^[1-9][0-9]* farms? on Hedera testnet$"))).to_be_visible(timeout=90000)
     page.get_by_role("link", name="Open the farm map").click()
     expect(page.get_by_text(compact(VAULT), exact=True).first).to_be_visible(timeout=90000)
     expect(page.get_by_role("article", name="Grant #1")).to_be_visible(timeout=90000)

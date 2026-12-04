@@ -8,6 +8,7 @@ import { frogVaultAbi } from "@/abi";
 import { adapterLabel } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { shortAddress } from "@/lib/format";
+import { permitRevocationCopy } from "@/lib/policy";
 import { symbolOf } from "@/lib/tokens";
 import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { OwnerTxDialog } from "./OwnerTxDialog";
@@ -67,7 +68,7 @@ export function useRevoke(
   const ids = grants?.map((g) => g.id) ?? [];
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? "Revoke this permission permanently?" : "Revoke permissions"}
+      title={options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
       seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
@@ -96,7 +97,7 @@ export function useRevoke(
     >
       {options?.pause && (
         <Notice kind="warning">
-          <strong>This cannot be undone.</strong> Revoking sends this Farmhand home for good and stops every future trade under this permission. Your tokens stay safe in your vault, and you can hire again later with new permissions.
+          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay safe in your vault, and you can hire again later with new permissions.
         </Notice>
       )}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>

@@ -58,16 +58,20 @@ export function inspectorPermits(state: Pick<VaultState, "grants" | "nowSeconds"
   return [...state.grants].sort((a, b) => rank(a) - rank(b));
 }
 
-/** Sum of the Chainlink USD estimates, or undefined when no balance could be priced. */
-export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; partial: boolean } {
+/** Sum of known balances, or undefined when every balance is unknown or unpriced. */
+export function totalUsd(state: Pick<VaultState, "tokens" | "nativeBalance">): { value?: number; partial: boolean } {
   let value: number | undefined;
-  let partial = false;
+  let partial = state.nativeBalance !== undefined && state.nativeBalance > 0n;
+  let hasZeroBalance = state.nativeBalance === 0n;
   for (const t of state.tokens) {
-    if (t.balance === 0n) continue;
+    if (t.balance === 0n) {
+      hasZeroBalance = true;
+      continue;
+    }
     if (t.balance === undefined || t.usdValue === undefined) partial = true;
     else value = (value ?? 0) + t.usdValue;
   }
-  return { value, partial };
+  return { value: value ?? (hasZeroBalance && !partial ? 0 : undefined), partial };
 }
 
 export function formatUsd(value: number): string {

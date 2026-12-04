@@ -44,7 +44,7 @@ The landing page is public. Connect an injected wallet to discover the farms it 
 | --- | --- |
 | `/` | Landing: hero, ownership strip, crew, how it works, farm preview, chains |
 | `/connect` | Owner wallet, network choice, first-field state |
-| `/deploy` | `factory.createVault(owner)`, and adding an existing vault by address after a factory check |
+| `/deploy` | Review and simulate the exact `factory.createVault(owner)` call, or add an existing vault by address after a factory check |
 | `/farm` | Farm map: field cards over the farm art (Map/List), totals, noticeboard, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
 | `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip for Base mainnet, Hopper for the testnets) and the schema-driven working instructions |
@@ -63,7 +63,7 @@ Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testn
 
 | Chain | ID | Availability |
 | --- | --- | --- |
-| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter. USDC/WETH Chainlink feeds are configured. Observed WETH buy quotes fell below the Standard oracle floor despite pool liquidity. |
+| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter. USDC/WETH Chainlink feeds are configured. WETH buy quotes checked fell below the Standard oracle floor across the quoted fee tiers. On the default route, a small WETH sell passed but a 1 WETH sell fell below the floor. |
 | Hedera testnet | 296 | Live factory, test tUSDC and tWBTC, Chainlink USDC/USD and BTC/USD feeds, and the OracleSwapAdapter. |
 | Base mainnet | 8453 | Awaiting deployment. Tokenized stocks are listed here only. |
 | Hedera mainnet | 295 | Awaiting deployment. |
@@ -95,8 +95,9 @@ The generated files are committed so the app builds without a Solidity toolchain
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.
   2. Token whitelist: per token, Chainlink USD feed (pre-filled), max spread (default 100 bps, cap 2,500), and max feed age (default 25 h). Disabling the oracle check sits under **Advanced** and needs an explicit confirmation.
   3. Grants: a buy and a sell field permit with operator, per-trade cap, budget, expiry, route, and a rate limit: **Max executions** (default 4) per window (1 h, 6 h default, 24 h, or a custom number of hours). Limits faster than 4 per 6 hours are flagged.
-  4. Review: an exact preview of every call and field, including `maxExecutionsPerWindow`, `windowSeconds` and the `GrantRateLimitSet(grantId, max, window)` event each grant emits, raw route hashes with their decoded routes, per-call and full raw calldata, and the oracle floor for one max-size trade per grant from an `eth_call` of `multicall([...setup, priceFloor(...)])`. The preview also flags a grant that repeats an active one. Editing the form or rebuilding clears the acknowledgement, and a submitted batch needs a fresh preview.
+  4. Review: an exact preview of every call and field, including `maxExecutionsPerWindow`, `windowSeconds` and the `GrantRateLimitSet(grantId, max, window)` event each grant emits, raw route hashes with their decoded routes, per-call and full raw calldata, and the oracle floor for one max-size trade per grant from an `eth_call` of `multicall([...setup, priceFloor(...)])`. The preview also flags a grant that repeats an active one. On Base Sepolia, it compares the configured QuoterV2 result for the exact route and per-trade cap against the vault floor at the same block. If the sell cap fails the comparison, it checks a small sell separately. Editing the form or rebuilding clears the acknowledgement, and a submitted batch needs a fresh preview.
 - **Revoke.** Select loaded grants, or look up any grant by id (including grants older than the newest 50) and add it, then review `revoke(ids)` in a receipt with simulation.
+- **Deposit.** From Balances, review an ERC-20 `transfer(vault, amount)` or a native-value deposit. The app checks the vault's current owner and token whitelist, then simulates the exact wallet request. Native currency can be recovered through Advanced owner call.
 - **Withdraw and owner calls.** `withdraw` reviewed in a receipt and simulated before signing. Under **Advanced**, the `ownerExecute` panel with warnings, decoding of common ERC-20 selectors, risk flags, raw calldata and a required `eth_call` simulation.
 - **Revert decoding.** Simulation errors are decoded against FrogVault (including PriceFloor and OpenZeppelin errors) and every adapter, naming the contracts that declare the error. `RateLimited(windowResetsAt)` reads "rate limit reached; the window resets at …".
 
@@ -155,7 +156,7 @@ CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
 Run this with your own testnet wallet on **Hedera testnet**. Existing grant #1 in the published farm has already been revoked.
 
 1. Connect the owner wallet, confirm the selected chain and open an owned farm. To test creation, create a fresh farm and check its `VaultCreated` receipt and owner in the explorer.
-2. For a fresh farm, fund it with a small amount of the deployed **test** ERC-20 tokens. Open permissions and review a new oracle-protected permit using the testnet operator. Compare the adapter, token configs, grant limits, and exact calldata with the expected values before acknowledging and signing. Check the successful receipt and the new permit and balances in the app.
-3. With an active new permit, use **Change limits** and confirm the old permit was revoked and the replacement was created by one transaction. Then **Pause** the replacement and check the revocation in Activity.
+2. For a fresh farm, open permissions and review a new oracle-protected permit using the testnet operator. Compare the adapter, token configs, grant limits, and exact calldata with the expected values before acknowledging and signing. Check the successful receipt and new permit. Open Balances and use **Deposit** to review and transfer a small amount of a whitelisted **test** ERC-20 token from the owner wallet. Check the receipt and resulting balance.
+3. With an active new permit, use **Change limits** and confirm the old permit was revoked and the replacement was created by one transaction. Then revoke the replacement permit and check the revocation in Activity.
 4. Review and send a small test-token withdrawal to your testnet wallet. Check the confirmed receipt and both balances. If exercising **Advanced owner call**, use a zero-value read call such as `balanceOf(vault)` on the test token. Review the exact calldata and require a successful simulation before signing.
 5. If testing a trade through the operator, use a small size and verify the current oracle floor and adapter inventory first. Compare the `Executed` event and token balances. Base Sepolia WETH buys were below the oracle floor during the route check, so use Hedera for the trade acceptance.

@@ -11,13 +11,16 @@ import { art } from "@/art/manifest";
 import { useFarm, vaultHref } from "@/components/FarmContext";
 import { ConnectWalletModal, PlantProgressStepper } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
+import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { SpotArt } from "@/components/SpotArt";
-import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, TxStatus } from "@/components/ui";
+import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
-import { useTx, useWatchedVaults } from "@/lib/hooks";
+import { createVaultRequest } from "@/lib/createVault";
+import type { TxOutcome } from "@/lib/tx";
+import { useWatchedVaults } from "@/lib/hooks";
 
 export function DeployScreen() {
   const { config, account, canSign, pickChain } = useFarm();
@@ -26,7 +29,7 @@ export function DeployScreen() {
   const router = useRouter();
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
-  const tx = useTx();
+  const [review, setReview] = useState<{ chain: number; request: ReturnType<typeof createVaultRequest> }>();
   const watched = useWatchedVaults(config.id, account);
 
   const [manual, setManual] = useState("");
@@ -38,26 +41,19 @@ export function DeployScreen() {
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
-  const create = async () => {
+  const create = () => {
     if (!config.factory || !account || !canSign || createdHere) return;
     setCreatedField(undefined);
-    const factory = config.factory;
-    const outcome = await tx.run(config.id, () =>
-      writeContract(wagmiConfig, {
-        chainId: config.id,
-        address: factory,
-        abi: frogVaultFactoryAbi,
-        functionName: "createVault",
-        args: [account],
-      }),
-    );
+    setReview({ chain: config.id, request: createVaultRequest(config.factory, account) });
+  };
+  const recordCreation = (outcome: TxOutcome, factory: Address, owner: Address, chainId: number) => {
     if (outcome.kind !== "confirmed") return;
     const [created] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: outcome.receipt.logs }).filter(
-      (l) => l.address.toLowerCase() === factory.toLowerCase(),
+      (l) => l.address.toLowerCase() === factory.toLowerCase() && l.args.owner.toLowerCase() === owner.toLowerCase(),
     );
     if (created) {
       watched.add(created.args.vault);
-      setCreatedField({ address: created.args.vault, chainId: config.id, owner: account });
+      setCreatedField({ address: created.args.vault, chainId, owner });
     }
   };
 
@@ -100,7 +96,7 @@ export function DeployScreen() {
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
           <div className="stack ledger-form-body">
-            <PlantProgressStepper status={tx.state.status} planted={Boolean(createdHere)} />
+            <PlantProgressStepper status={createdHere ? "confirmed" : review ? "signing" : "idle"} planted={Boolean(createdHere)} />
             <div className="game-modal-intro">
               <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
               <p className="game-modal-lead">
@@ -153,7 +149,7 @@ export function DeployScreen() {
 
             <div className="flow-form-submit">
               <p>
-                <Icon name="eye" /> Your wallet shows the exact factory call before signing.
+                <Icon name="eye" /> Review the exact factory call before signing.
               </p>
               {!account ? (
                 <button type="button" className="game-btn game-btn-gold" onClick={() => setConnectOpen(true)}>
@@ -172,21 +168,35 @@ export function DeployScreen() {
                   type="button"
                   className="game-btn game-btn-gold"
                   onClick={create}
-                  disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}
+                  disabled={!canSign || !config.factory || Boolean(createdHere)}
                 >
-                  <Icon name="sprout" />{" "}
-                  {createdHere
-                    ? "Vault created"
-                    : tx.state.status === "signing"
-                      ? "Confirm in wallet…"
-                      : tx.state.status === "pending"
-                        ? "Confirming on-chain…"
-                        : `Create vault on ${config.name}`}
+                  <Icon name="sprout" /> {createdHere ? "Vault created" : `Create vault on ${config.name}`}
                 </button>
               )}
             </div>
-
-            {(!createdField || createdHere) && <TxStatus config={config} state={tx.state} />}
+            {review && review.chain === config.id && review.request.to === config.factory && review.request.account === account && (
+              <OwnerTxDialog
+                title="Review vault creation"
+                receiptTitle="Create vault"
+                rows={[
+                  ["Factory", <AddressText key="factory" config={config} address={review.request.to} full />],
+                  ["Function", "createVault(owner)"],
+                  ["Owner", <AddressText key="owner" config={config} address={review.request.account} full />],
+                ]}
+                config={config}
+                account={review.request.account}
+                to={review.request.to}
+                data={review.request.data}
+                canSign={canSign}
+                send={() => writeContract(wagmiConfig, {
+                  chainId: config.id, account: review.request.account, address: review.request.to,
+                  abi: frogVaultFactoryAbi, functionName: "createVault", args: [review.request.account],
+                })}
+                onClose={() => setReview(undefined)}
+                onSubmitted={(outcome) => recordCreation(outcome, review.request.to, review.request.account, review.chain)}
+                keepOpenWhileBusy
+              />
+            )}
             {createdHere && (
               <div className="plant-confirmed-card">
                 <div className="game-key-badge">

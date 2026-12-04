@@ -320,7 +320,7 @@ export const baseSepoliaConfig: ChainConfig = {
     ],
   },
   stockTrader: { stableToken: SEPOLIA_USDC, stockToken: SEPOLIA_WETH, v3Fee: 100 },
-  routeUnavailable: "Base Sepolia has USDC/WETH liquidity, but the WETH buy quotes checked were below the vault’s oracle minimum. A buy can revert.",
+  routeUnavailable: "Base Sepolia liquidity is uneven. WETH buys fell below Price Guard at every fee tier with a quote. On the default route, a small WETH sell passed, but a 1 WETH sell fell below the floor. Review the live quote for the route and size you choose.",
   farmhand: "hash",
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
     getAddress(baseSepoliaDeployment.farmhandOperator),

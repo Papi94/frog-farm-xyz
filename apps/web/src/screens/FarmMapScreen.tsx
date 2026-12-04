@@ -22,7 +22,7 @@ import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
-import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
+import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" }> = {
   active: { label: "Permit active", kind: "success" },
@@ -38,10 +38,11 @@ const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "w
 
 function farmUsd(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
   const usd = totalUsd(state);
-  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n);
-  if (usd.value !== undefined) return { value: usd.value, partial: usd.partial, empty };
-  if (!usd.partial && empty) return { value: 0, partial: false, empty: true };
-  return { value: undefined, partial: usd.partial, empty };
+  const empty =
+    state.tokens.length > 0 &&
+    state.tokens.every((t) => t.balance === 0n) &&
+    (state.nativeBalance === undefined || state.nativeBalance === 0n);
+  return { value: usd.value, partial: usd.partial, empty };
 }
 
 export function FarmMapScreen() {
@@ -547,7 +548,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
       <div className="meadow-inspector-body">
         <div className="meadow-inspector-balance">
           <small>Vault balance (the barn)</small>
-          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
+          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}</strong>
           {usd?.empty ? (
             <small>Empty vault · Deposit tokens to start trading</small>
           ) : (
@@ -695,8 +696,8 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
         {name}
       </Link>
       <div className="ws-field-balance">
-        {usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}
-        <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "In the barn"}</span>
+        {usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}
+        <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</span>
       </div>
       <div className="ws-worker">
         {operators.length === 0 ? (
@@ -754,15 +755,6 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
       </div>
     </article>
   );
-}
-
-function tokenSummary(state: VaultState): string {
-  const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
-  if (held.length === 0) return "Empty vault";
-  return held
-    .slice(0, 2)
-    .map((token) => amountText(token.balance ?? 0n, token))
-    .join(" · ");
 }
 
 function RecentJournal({ vault }: { vault: Address }) {

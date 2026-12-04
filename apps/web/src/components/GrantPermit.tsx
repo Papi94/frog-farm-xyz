@@ -3,7 +3,7 @@ import type { ChainConfig } from "@/config/chains";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { formatUtc } from "@/lib/format";
 import { grantPermitProtection, protectionText, storedPermitSentence } from "@/lib/permit";
-import { grantStatus } from "@/lib/policy";
+import { grantAuthority, grantStatus } from "@/lib/policy";
 import { amountText, tokenMeta } from "@/lib/tokens";
 import { vaultHref } from "./FarmContext";
 import { BudgetMeter, ExecutionsMeter } from "./ui";
@@ -25,11 +25,12 @@ export function GrantPermit({ grant, config, state, compact = false }: {
   grant: GrantView; config: ChainConfig; state: VaultState; compact?: boolean;
 }) {
   const status = grantStatus(grant, state.nowSeconds);
-  const retired = status !== "active";
+  const authority = grantAuthority(grant);
+  const retired = status !== "active" || authority.historical;
   const adapterEnabled = state.adapters.some((adapter) => adapter.enabled && adapter.address.toLowerCase() === grant.adapter.toLowerCase());
   const protection = grantPermitProtection(grant, state);
   const input = tokenMeta(state, grant.tokenIn, config);
-  const inactive = retired ? `Permit ${status}: no further executions`
+  const inactive = retired ? `Grant ${status}: no further executions`
     : adapterEnabled ? undefined : "Adapter disabled: no executions until it is enabled";
 
   return (
@@ -52,17 +53,17 @@ export function GrantPermit({ grant, config, state, compact = false }: {
             <span className="permit-retired-zero">0 trades allowed</span>
           </div>
           <p className="small muted">
-            Recorded spend before retirement: <strong>{amountText(grant.spent, input)}</strong> of {amountText(grant.totalBudget, input)} cap. No remaining budget or execution authority.
+            Historical spend: <strong>{amountText(authority.spent, input)}</strong> of {amountText(grant.totalBudget, input)} cap. This permit can no longer trade.
           </p>
         </div>
       ) : (
         <div className="ws-grant-meter read-permit-meter">
-          <BudgetMeter used={grant.spent} limit={grant.totalBudget} decimals={input.decimals} symbol={input.symbol} label="Cumulative spend on this grant" />
+          <BudgetMeter used={authority.spent} limit={grant.totalBudget} decimals={input.decimals} symbol={input.symbol} label="Cumulative spend on this grant" />
           <ExecutionsMeter
-            remaining={grant.remaining}
+            remaining={authority.remainingExecutions}
             max={grant.maxExecutionsPerWindow}
             windowSeconds={grant.windowSeconds}
-            windowResetsAt={grant.windowResetsAt}
+            windowResetsAt={authority.windowResetsAt}
             nowSeconds={state.nowSeconds}
             inactive={inactive}
             fullReset={compact}

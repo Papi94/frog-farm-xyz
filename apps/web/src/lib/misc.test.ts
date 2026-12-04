@@ -78,6 +78,35 @@ describe("owner calls", () => {
       "Unknown selector: review the raw calldata and the target contract before signing.",
     ]);
   });
+
+  const vaultWord = VAULT.slice(2).padStart(64, "0");
+  const spenderWord = OTHER.slice(2).padStart(64, "0");
+
+  it.each([
+    [`0x70a08231${vaultWord}`, `balanceOf(account=${VAULT})`],
+    [`0xdd62ed3e${vaultWord}${spenderWord}`, `allowance(owner=${VAULT}, spender=${OTHER})`],
+    ["0x313ce567", "decimals()"],
+    ["0x95d89b41", "symbol()"],
+    ["0x06fdde03", "name()"],
+    ["0x18160ddd", "totalSupply()"],
+  ] as const)("recognizes the read-only selector %s", (data, description) => {
+    expect(analyzeOwnerCall({ target: USDC, value: 0n, data }, VAULT)).toEqual({
+      selector: data.slice(0, 10),
+      decoded: `ERC-20 ${description} (read-only selector)`,
+      readOnly: true,
+      warnings: [],
+    });
+  });
+
+  it("keeps value warnings and treats malformed read calldata as unknown", () => {
+    expect(analyzeOwnerCall({ target: USDC, value: 10n ** 18n, data: "0x313ce567" }, VAULT).warnings)
+      .toEqual(["Sends 1 native tokens from the vault."]);
+    for (const data of ["0x70a08231", "0x313ce56700", `0x70a08231${"ff".repeat(12)}${VAULT.slice(2)}`] as const) {
+      const analysis = analyzeOwnerCall({ target: USDC, value: 0n, data }, VAULT);
+      expect(analysis.readOnly).toBeUndefined();
+      expect(analysis.warnings[0]).toMatch(/Unknown selector/);
+    }
+  });
 });
 
 describe("Farmhand parameter schema", () => {
@@ -259,6 +288,20 @@ describe("display amounts", () => {
     expect(parseGrantId("10", 10n).error).toMatch(/1–9/);
     expect(parseGrantId("1.5", 10n).error).toMatch(/grant id/);
   });
+
+  it("formats empty, single-grant and nonempty grant ID ranges", async () => {
+    const { formatIssuedGrants, parseGrantId } = await import("./policy");
+    expect(formatIssuedGrants(1n)).toBe("0");
+    expect(formatIssuedGrants(2n)).toBe("1 (id 1)");
+    expect(formatIssuedGrants(4n)).toBe("3 (ids 1–3)");
+    expect(parseGrantId("1", 1n).error).toBe("This vault has not issued any grants.");
+  });
+
+  it("identifies single-permit revocation as permanent in review", async () => {
+    const { permitRevocationCopy } = await import("./policy");
+    expect(permitRevocationCopy.title).toBe("Revoke this permit");
+    expect(permitRevocationCopy.confirmation).toMatch(/permanently.*blocks every later trade/);
+  });
 });
 
 describe("field status", () => {
@@ -304,6 +347,35 @@ describe("field status", () => {
       config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
     expect(totalUsd({ tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: 1, partial: true });
     expect(totalUsd({ tokens: [token, { ...token, balance: 0n, usdValue: undefined }] })).toEqual({ value: 1, partial: false });
+  });
+
+  it("totals confirmed zero balances as $0.00 without filling unknown amounts", async () => {
+    const { totalUsd, formatUsd } = await import("./fieldStatus");
+    const token = { address: USDC, symbol: "USDC", decimals: 6, balance: 0n, usdValue: 0,
+      config: { allowed: true, oracleCheckDisabled: false, feed: OTHER, maxSpreadBps: 100, maxStaleness: 90_000 } };
+    const result = totalUsd({ tokens: [token, { ...token, usdValue: undefined }] });
+    expect(result).toEqual({ value: 0, partial: false });
+    expect(formatUsd(result.value!)).toBe("$0.00");
+    expect(totalUsd({ tokens: [token, { ...token, balance: undefined, usdValue: undefined }] })).toEqual({ value: undefined, partial: true });
+    expect(totalUsd({ tokens: [] })).toEqual({ value: undefined, partial: false });
+  });
+
+  it("preserves spent history and removes all remaining authority when a grant is revoked", async () => {
+    const { grantAuthority } = await import("./policy");
+    expect(grantAuthority(grant)).toEqual({
+      historical: false, spent: 50n, remainingBudget: 250n, remainingExecutions: 3n, windowResetsAt: 22_600n,
+    });
+    expect(grantAuthority(revoked.grants[0])).toEqual({
+      historical: true, spent: 50n, remainingBudget: 0n, remainingExecutions: 0n, windowResetsAt: 0n,
+    });
+  });
+
+  it("reports an unpriced native deposit as a partial USD estimate", async () => {
+    const { totalUsd } = await import("./fieldStatus");
+    expect(totalUsd({ tokens: [], nativeBalance: 0n })).toEqual({ value: 0, partial: false });
+    expect(totalUsd({ tokens: [], nativeBalance: 1n })).toEqual({ value: undefined, partial: true });
+    const { vaultBalanceSummary } = await import("./tokens");
+    expect(vaultBalanceSummary({ tokens: [], nativeBalance: 10n ** 18n }, { symbol: "HBAR", decimals: 18 })).toBe("1 HBAR");
   });
 
   it("labels permissions with the grant and adapter states the vault enforces", async () => {

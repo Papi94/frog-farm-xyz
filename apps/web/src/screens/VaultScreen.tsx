@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { vaultHref } from "@/components/FarmContext";
+import { DepositAction } from "@/components/DepositAction";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
 import { GrantReplacement } from "@/components/GrantReplacement";
@@ -30,7 +31,7 @@ import type { VaultState } from "@/lib/chainReads";
 import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, parseAmount, shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useLocalStorage } from "@/lib/hooks";
-import { grantStatus, parseGrantId } from "@/lib/policy";
+import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 
 const TABS = [
@@ -383,12 +384,6 @@ function Balances({
   stockRef: React.RefObject<HTMLElement | null>;
 }) {
   const tx = useAdapterToggle(scope);
-  const permitsIssued =
-    state.nextGrantId <= 1n
-      ? "No permits yet"
-      : state.nextGrantId === 2n
-        ? "1 (id #1)"
-        : `${(state.nextGrantId - 1n).toString()} (ids 1–${(state.nextGrantId - 1n).toString()})`;
   return (
     <>
       <StockBarnCard scope={scope} state={state} sectionRef={stockRef} />
@@ -400,6 +395,7 @@ function Balances({
           </h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
         </header>
+        <DepositAction key={`${scope.config.id}:${state.address}:${scope.account}`} scope={scope} state={state} />
         <table className="vault-balance-table">
           <thead>
             <tr>
@@ -409,6 +405,13 @@ function Balances({
             </tr>
           </thead>
           <tbody>
+            {state.nativeBalance !== undefined && scope.config.chain.nativeCurrency && (
+              <tr>
+                <th scope="row"><TokenChip symbol={scope.config.nativeSymbol} /><small>Native currency</small></th>
+                <td>{amountText(state.nativeBalance, scope.config.chain.nativeCurrency)}</td>
+                <td>{state.nativeBalance === 0n ? "$0.00" : "No price configured"}</td>
+              </tr>
+            )}
             {state.tokens.map((t) => (
               <tr key={t.address}>
                 <th scope="row">
@@ -421,7 +424,7 @@ function Balances({
             ))}
           </tbody>
         </table>
-        {state.tokens.length === 0 && <p className="vault-ledger-note">No token balances available on this network yet.</p>}
+        {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available on this network yet.</p>}
         <p className="vault-ledger-note">
           USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain Price Guard floor.
         </p>
@@ -497,8 +500,8 @@ function Balances({
                 ? `Verified: VaultCreated from ${shortAddress(scope.origin.data.factory)}${scope.origin.data.blockNumber ? ` in block ${scope.origin.data.blockNumber}` : ""}`
                 : "Not verified",
             ],
-            ["Gas token", scope.config.nativeSymbol],
-            ["Permits issued", permitsIssued],
+            ["Native fee token", scope.config.nativeSymbol],
+            ["Permissions issued", state.nextGrantId <= 1n ? "No permits yet" : formatIssuedGrants(state.nextGrantId)],
           ]}
         />
         <h3>Swap tools (adapters)</h3>

@@ -21,6 +21,8 @@ export function OwnerTxDialog({
   account,
   to,
   data,
+  value = 0n,
+  simulate,
   canSign,
   send,
   onClose,
@@ -39,6 +41,8 @@ export function OwnerTxDialog({
   account?: Address;
   to: Address;
   data: Hex;
+  value?: bigint;
+  simulate?: () => Promise<unknown>;
   canSign: boolean;
   send: () => Promise<Hex>;
   onClose: () => void;
@@ -52,21 +56,23 @@ export function OwnerTxDialog({
 }) {
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
-  const [simulation, setSimulation] = useState<{ ok: true } | { ok: false; error: string } | undefined>();
+  const requestKey = JSON.stringify([config.id, account, to, data, value.toString()]);
+  const [checked, setChecked] = useState<{ key: string; outcome: { ok: true } | { ok: false; error: string } }>();
+  const simulation = checked?.key === requestKey ? checked.outcome : undefined;
   const [sent, setSent] = useState(false);
   const transactionStatus = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
     if (!client || !account || !canSign) return;
-    client
-      .call({ account, to, data })
-      .then(() => !cancelled && setSimulation({ ok: true }))
-      .catch((e: unknown) => !cancelled && setSimulation({ ok: false, error: describeRevert(e) }));
+    const run = simulate ?? (() => client.call({ account, to, data, value: value || undefined }));
+    Promise.resolve().then(run)
+      .then(() => !cancelled && setChecked({ key: requestKey, outcome: { ok: true } }))
+      .catch((error: unknown) => !cancelled && setChecked({ key: requestKey, outcome: { ok: false, error: describeRevert(error) } }));
     return () => {
       cancelled = true;
     };
-  }, [client, account, to, data, canSign]);
+  }, [client, account, to, data, value, canSign, simulate, requestKey]);
 
   const sign = async () => {
     if (!canSign || !signReady || simulation?.ok !== true || sent) return;
@@ -100,7 +106,12 @@ export function OwnerTxDialog({
         <Receipt
           eyebrow={`Owner transaction · ${config.name} (${config.id})`}
           title={receiptTitle}
-          rows={[...rows, ["To", <span key="to" className="mono break">{to}</span>], ["Value", "0"]]}
+          rows={[
+            ...rows,
+            ["Signer", <span key="account" className="mono break">{account ?? "Not connected"}</span>],
+            ["To", <span key="to" className="mono break">{to}</span>],
+            ["Value", value.toString()],
+          ]}
           footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
         />
         {children}
