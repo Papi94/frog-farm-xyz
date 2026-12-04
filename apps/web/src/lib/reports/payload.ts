@@ -97,18 +97,65 @@ type Rule = boolean | {
   maximum?: number;
 };
 
+const supportedTypes = new Set(["object", "array", "string", "number", "integer", "boolean"]);
+
+/** Check the entire schema before evaluating it, including branches and fields the payload never visits. */
+export function supportsPayloadSchema(root: unknown): boolean {
+  if (!object(root)) return false;
+  const definitions = object(root.$defs) ? root.$defs : {};
+  function supported(rule: unknown): boolean {
+    if (typeof rule === "boolean") return true;
+    if (!object(rule)) return false;
+    return Object.entries(rule).every(([keyword, value]) => {
+      switch (keyword) {
+        case "$schema": return value === "https://json-schema.org/draft/2020-12/schema";
+        case "$id": return rule === root && typeof value === "string";
+        case "$ref": return typeof value === "string" && value.startsWith("#/$defs/") &&
+          Object.hasOwn(definitions, value.slice("#/$defs/".length));
+        case "type": return typeof value === "string" && supportedTypes.has(value);
+        case "$defs": return rule === root && object(value) && Object.values(value).every(supported);
+        case "properties": return object(value) && Object.values(value).every(supported);
+        case "allOf": return Array.isArray(value) && value.length > 0 && value.every(supported);
+        case "items":
+        case "not":
+        case "if":
+        case "then":
+        case "else": return supported(value);
+        case "enum":
+        case "required": return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+        case "additionalProperties": return typeof value === "boolean";
+        case "maxItems":
+        case "minItems":
+        case "minLength":
+        case "maxLength": return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+        case "minimum":
+        case "maximum": return typeof value === "number" && Number.isFinite(value);
+        case "title":
+        case "description":
+        case "const":
+        case "pattern": return typeof value === "string";
+        default: return false;
+      }
+    });
+  }
+  return supported(root);
+}
+
+const supportedSchemas = new Set(Object.values(schemas).flatMap((versions) =>
+  Object.values(versions).filter(supportsPayloadSchema)));
+
 const patterns = new Map<string, RegExp>();
 function matches(value: unknown, rule: Rule, definitions: Record<string, Rule>): boolean {
   if (typeof rule === "boolean") return rule;
   if (rule.$ref) {
     const name = rule.$ref.slice("#/$defs/".length);
     if ((name === "uint" || name === "positiveUint") && !decimal(value, 256, name === "positiveUint")) return false;
-    return matches(value, definitions[name], definitions);
+    if (!matches(value, definitions[name], definitions)) return false;
   }
   if (rule.const !== undefined && value !== rule.const) return false;
   if (rule.enum && (typeof value !== "string" || !rule.enum.includes(value))) return false;
-  if (rule.not && matches(value, rule.not, definitions)) return false;
-  if (rule.pattern && typeof value === "string") {
+  if (rule.not !== undefined && matches(value, rule.not, definitions)) return false;
+  if (rule.pattern !== undefined && typeof value === "string") {
     const pattern = patterns.get(rule.pattern) ?? new RegExp(rule.pattern.replace(/\$$/, "(?![\\s\\S])"));
     patterns.set(rule.pattern, pattern);
     if (!pattern.test(value)) return false;
@@ -129,15 +176,18 @@ function matches(value: unknown, rule: Rule, definitions: Record<string, Rule>):
     const item = rule.items;
     if (item !== undefined && !value.every((entry) => matches(entry, item, definitions))) return false;
   }
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if (length < (rule.minLength ?? 0) || length > (rule.maxLength ?? Infinity)) return false;
+  }
+  if (typeof value === "number" && (value < (rule.minimum ?? -Infinity) || value > (rule.maximum ?? Infinity))) return false;
   switch (rule.type) {
     case "object": return object(value);
     case "array": return Array.isArray(value);
-    case "string":
-      return typeof value === "string" && value.length >= (rule.minLength ?? 0) && value.length <= (rule.maxLength ?? Infinity);
+    case "string": return typeof value === "string";
     case "number":
     case "integer":
-      return typeof value === "number" && Number.isFinite(value) && (rule.type !== "integer" || Number.isInteger(value)) &&
-        value >= (rule.minimum ?? -Infinity) && value <= (rule.maximum ?? Infinity);
+      return typeof value === "number" && Number.isFinite(value) && (rule.type !== "integer" || Number.isInteger(value));
     case "boolean":
       return typeof value === "boolean";
     default:
@@ -169,7 +219,7 @@ export function parsePayload(bytes: Uint8Array, kind: ReportKind): Payload | und
     const value = strictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
     if (!object(value) || (value.schemaVersion !== "1" && value.schemaVersion !== "2")) return;
     const schema = schemas[kind][value.schemaVersion];
-    if (!matches(value, schema, schema.$defs)) return;
+    if (!supportedSchemas.has(schema) || !matches(value, schema, schema.$defs)) return;
     if (kind === "execution-context" && !decimal(value.decisionSequence, 64)) return;
     const payload = { kind, value } as Payload;
     return validV2Reasons(payload) ? payload : undefined;

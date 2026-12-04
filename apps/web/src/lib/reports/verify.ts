@@ -3,7 +3,7 @@ import spec from "../../../../../schemas/reports/eip712.json";
 import {
   bindingFields, isAuthorizationRequest, isReportRequest, same, type AuthorizationRequest, type ReportRequest,
 } from "./envelopes";
-import { decodePayloadBytes, parsePayload, type Payload } from "./payload";
+import { decodePayloadBytes, parsePayload, type Payload, type ReportPayloadV2 } from "./payload";
 
 export type VerificationCode =
   | "malformed" | "bad-signature" | "signer-mismatch" | "payload-hash-mismatch" | "payload-invalid" | "payload-too-large"
@@ -59,9 +59,10 @@ export type GrantEvidence = {
   operator: Address;
   /** undefined: grant is open; null: revoked but the chain timestamp could not be read. */
   revokedAt?: bigint | null;
-  /** Hash verified from the owner's plan. Null means the plan has no settings. Omit while evidence is pending. */
-  settingsHash?: Hex | null;
 };
+
+/** Resolve the owner-verified settings for this report. Null means a known settings-free plan. */
+export type ResolveReportSettings = (payload: ReportPayloadV2) => Promise<Hex | null | undefined>;
 
 const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 function canonicalSignature(signature: Hex) {
@@ -109,7 +110,7 @@ export async function verifyAuthorization(input: unknown, operator?: Address) {
 
 export async function verifyReport(
   input: unknown, authorization: unknown, grant: GrantEvidence | undefined, now: bigint,
-  current: unknown = null,
+  current: unknown = null, resolveSettings?: ResolveReportSettings,
 ): Promise<ProofResult> {
   const proof: ReportProof = {};
   const meta: ProofEnvelopeMeta = {};
@@ -167,11 +168,13 @@ export async function verifyReport(
   }
 
   if (payload.value.schemaVersion === "2") {
+    if ("checkedAt" in payload.value && BigInt(payload.value.checkedAt) > issuedAt) return fail("clock-skew");
     const signedHash = payload.value.settingsHash;
+    const expectedHash = await resolveSettings?.(payload.value);
     proof.signedSettingsHash = signedHash;
-    proof.expectedSettingsHash = grant.settingsHash;
-    if (grant.settingsHash === undefined) return pending();
-    if (grant.settingsHash === null ? signedHash !== undefined : !signedHash || !same(signedHash, grant.settingsHash)) {
+    proof.expectedSettingsHash = expectedHash;
+    if (expectedHash === undefined) return pending();
+    if (expectedHash === null ? signedHash !== undefined : !signedHash || !same(signedHash, expectedHash)) {
       return fail("payload-invalid");
     }
     meta.settingsHash = signedHash;

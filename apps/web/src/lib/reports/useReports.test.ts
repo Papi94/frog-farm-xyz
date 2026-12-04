@@ -1,11 +1,19 @@
-import type { PublicClient } from "viem";
+import { encodeAbiParameters, encodeEventTopics, keccak256, zeroHash, type Hex, type PublicClient } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
+import { buildSettingsOnlyTransaction, buildSettingsTransaction } from "@/farmhands/settings/transaction";
 import type { VaultState } from "@/lib/chainReads";
+import { encodeGrant, type GrantParamsInput } from "@/lib/vaultCalls";
+import oldSettings from "../../../../../schemas/examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json";
+import hold from "../../../../../schemas/examples/reports/hold.v2/valid/weathervane-in-cash.json";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import { readGrantEvidence } from "./chain";
+import type { AuthorizationRequest, ReportRecord, ReportRequest } from "./envelopes";
 import { reportsQueryOptions } from "./useReports";
+import { typedMessage } from "./verify";
 
 vi.mock("./chain", () => ({ readGrantEvidence: vi.fn() }));
 
@@ -15,14 +23,14 @@ const baseStatus = { chainId: 84532, factory: "0x725ac6355fa3d7d0a722f2b32021916
   startBlock: 67025755, indexedBlock: 67238112, vaults: 2 };
 const hedera = { ...hederaTestnetConfig, indexerUrl: "http://127.0.0.1:8787/" };
 const base = { ...baseSepoliaConfig, indexerUrl: "http://127.0.0.1:8788/" };
-const vault = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25";
+const vault = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25" as const;
 
-function options(config: ChainConfig) {
+function options(config: ChainConfig, client = {} as PublicClient) {
   const state: VaultState = {
     address: vault, owner: "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9", nextGrantId: 4n,
     grants: [], omittedGrants: 0n, tokens: [], adapters: [], nowSeconds: 1796357158n,
   };
-  return reportsQueryOptions(config, state, [], {} as PublicClient, 1n);
+  return reportsQueryOptions(config, state, [], client, 1n);
 }
 
 const signal = new AbortController().signal;
@@ -33,7 +41,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
 describe("reports query routing", () => {
@@ -87,4 +95,99 @@ describe("reports query routing", () => {
     expect(get.mock.calls.at(-1)![0].pathname).toBe(`/v1/vaults/${vault}/grants/1/authorization`);
     expect(readGrantEvidence).not.toHaveBeenCalled();
   });
+});
+
+it("verifies old and new reports against owner settings at checkedAt through the activity query", async () => {
+  const operator = privateKeyToAccount(generatePrivateKey());
+  const reporter = privateKeyToAccount(generatePrivateKey());
+  const owner = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9";
+  const config = { ...hedera, farmhandOperator: operator.address };
+  const adapter = "0x3333333333333333333333333333333333333333";
+  const binding = { vault, grantId: "1", operator: operator.address, reporter: reporter.address };
+  const auth: AuthorizationRequest = {
+    schemaVersion: "1", chainId: config.id, authorization: { ...binding, nonce: "1", expiresAt: "900" }, signature: "0x",
+  };
+  auth.signature = await operator.signTypedData(typedMessage(auth));
+  const grantArgs: GrantParamsInput = { operator: operator.address, adapter, tokenIn: "0x1111111111111111111111111111111111111111",
+    tokenOut: "0x2222222222222222222222222222222222222222", maxAmountPerTrade: 100n, totalBudget: 1000n,
+    expiry: 1000n, maxExecutionsPerWindow: 4, windowSeconds: 21600, routeHashes: [zeroHash] };
+  const hire = buildSettingsTransaction(vault, [{ functionName: "grant", data: encodeGrant([grantArgs]) }], oldSettings);
+  const update = buildSettingsOnlyTransaction(vault, adapter, { ...oldSettings, resumeNonce: 1 });
+  const createLog = {
+    address: vault, topics: encodeEventTopics({ abi: frogVaultAbi, eventName: "GrantCreated", args: { grantId: 1n, ...grantArgs } }),
+    data: encodeAbiParameters([
+      { type: "address" }, { type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "uint64" }, { type: "bytes32[]" },
+    ], [grantArgs.tokenIn, grantArgs.tokenOut, grantArgs.maxAmountPerTrade, grantArgs.totalBudget, grantArgs.expiry, grantArgs.routeHashes]),
+  };
+  const updateLog = { address: vault, topics: encodeEventTopics({ abi: frogVaultAbi, eventName: "AdapterSet" }) };
+  const history = [hire, update].map((transaction, index) => ({
+    index: index * 20, farmhand: "weathervane", status: "valid", settingsHash: transaction.settingsHash,
+    txHash: keccak256(transaction.data), block: index + 5, txIndex: 0, blockTime: (index + 1) * 100,
+  }));
+  const client = {
+    getTransaction: vi.fn(async ({ hash }: { hash: Hex }) => {
+      const row = history.find((item) => item.txHash === hash)!;
+      return { hash, input: (row.index === 0 ? hire : update).data, from: owner, to: vault, blockNumber: BigInt(row.block) };
+    }),
+    getTransactionReceipt: vi.fn(async ({ hash }: { hash: Hex }) => {
+      const row = history.find((item) => item.txHash === hash)!;
+      return { transactionHash: hash, blockHash: hash, from: owner, to: vault, status: "success",
+        blockNumber: BigInt(row.block), transactionIndex: row.txIndex, logs: [row.index === 0 ? createLog : updateLog] };
+    }),
+    getBlock: vi.fn(async ({ blockHash }: { blockHash: Hex }) =>
+      ({ timestamp: BigInt(history.find((item) => item.txHash === blockHash)!.blockTime) })),
+    readContract: vi.fn(async ({ functionName }: { functionName: string }) => functionName === "owner"
+      ? owner : { operator: operator.address, revoked: false }),
+  };
+  const realChain = await vi.importActual<typeof import("./chain")>("./chain");
+  vi.mocked(readGrantEvidence).mockImplementation(realChain.readGrantEvidence);
+  async function signedHold(sequence: number, checkedAt: number, settingsHash?: Hex): Promise<ReportRecord> {
+    const payload = Buffer.from(JSON.stringify({
+      ...hold, checkedAt: String(checkedAt), settingsHash, provider: settingsHash ? hold.provider : { name: "external" },
+    }));
+    const request: ReportRequest = {
+      schemaVersion: "1", chainId: config.id, signature: "0x", payloadBase64: payload.toString("base64"),
+      report: { ...binding, kind: "hold", sequence: String(sequence), issuedAt: String(250 + sequence), payloadHash: keccak256(payload) },
+    };
+    request.signature = await reporter.signTypedData(typedMessage(request));
+    return { ...request, receivedAt: 250 + sequence, authorization: { authorization: auth.authorization, signature: auth.signature } };
+  }
+  let reports = [
+    await signedHold(1, 150, hire.settingsHash),
+    await signedHold(2, 200, update.settingsHash),
+    await signedHold(3, 220, hire.settingsHash),
+  ];
+  let indexedHistory = history;
+  const get = vi.fn(async (url: URL) => {
+    if (url.pathname === "/v1/status") return json(hederaStatus);
+    if (url.pathname.endsWith("/authorization")) return json(auth);
+    if (url.pathname.endsWith("/settings")) {
+      const offset = Number(url.searchParams.get("offset"));
+      const invalid = Array.from({ length: 19 }, (_, index) => ({ index: index + 1, status: "invalid" }));
+      const history = offset === 0 ? [indexedHistory[0], ...invalid] : [indexedHistory[1]];
+      return json({ chainId: config.id, vault, history, historyTotal: 21, historyOffset: offset,
+        nextOffset: offset === 0 ? 20 : null, current: { weathervane: indexedHistory[1] } });
+    }
+    const limit = Number(url.searchParams.get("limit"));
+    return json({ items: reports.slice(0, limit), total: reports.length, nextOffset: limit < reports.length ? limit : null });
+  });
+  vi.stubGlobal("fetch", get);
+
+  const query = options(config, client as unknown as PublicClient);
+  const result = await query.queryFn({ signal });
+  expect(result.rows?.map(({ result }) => [result.status, result.proof.expectedSettingsHash, result.status === "failed" ? result.failureCode : undefined])).toEqual([
+    ["verified", hire.settingsHash, undefined], ["stale", update.settingsHash, undefined], ["failed", update.settingsHash, "payload-invalid"],
+  ]);
+  expect(client.getTransaction).toHaveBeenCalledTimes(2);
+
+  indexedHistory = [history[0], { ...history[1], blockTime: 300 }];
+  const forgedTime = await query.queryFn({ signal });
+  expect(forgedTime.rows?.every(({ result }) => result.status === "failed" && result.failureCode === "unavailable")).toBe(true);
+
+  reports = [await signedHold(1, 220)];
+  const unknownSettings = await query.queryFn({ signal });
+  expect(unknownSettings.rows?.[0].result).toMatchObject({ status: "failed", failureCode: "unavailable" });
+  const byo = options({ ...config, farmhandOperator: owner }, client as unknown as PublicClient);
+  const external = await byo.queryFn({ signal });
+  expect(external.rows?.[0].result).toMatchObject({ verified: true, proof: { expectedSettingsHash: null } });
 });

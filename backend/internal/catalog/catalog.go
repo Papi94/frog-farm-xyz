@@ -397,10 +397,8 @@ func (d Doc) format(f V2Field) (string, bool) {
 	case sdk.KindSymbol:
 		return f.Value, f.Value != ""
 	case sdk.KindName:
-		if n, ok := d.Names[f.Value]; ok {
-			return n, true
-		}
-		return f.Value, f.Value != ""
+		n, ok := d.Names[f.Value]
+		return n, ok
 	case sdk.KindAmount:
 		raw, ok := new(big.Int).SetString(f.Value, 10)
 		if !ok || f.Decimals == nil || *f.Decimals < 0 || *f.Decimals > 36 || f.Symbol == "" {
