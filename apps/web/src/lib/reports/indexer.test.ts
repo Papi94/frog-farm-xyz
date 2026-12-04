@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import type { Address } from "viem";
+import { rememberSession } from "@/lib/auth/session";
 import { checkIndexerChain, IndexerBadRequestError, IndexerChainMismatchError, reportClient } from "./indexer";
 
 const base = new URL("https://example.test/indexer");
@@ -23,6 +24,25 @@ describe("public indexer reports reader", () => {
     expect(get.mock.calls[0][1]).toMatchObject({ method: "GET", credentials: "omit", redirect: "error" });
     expect(get.mock.calls[0][0].pathname).toContain("/indexer/v1/vaults/");
     await expect(client.authorization(signal())).resolves.toEqual({ authorization: vectors.authorizations[0].request });
+  });
+
+  it("includes session credentials only for report reads to the signed-in indexer", async () => {
+    const otherBase = new URL("https://other.example.test/indexer");
+    const otherClient = reportClient(otherBase, vectors.vault as Address, 1n);
+    const get = vi.fn((_url: URL, _init: RequestInit) => Promise.resolve(json({ items: [], total: 0, nextOffset: null })));
+    vi.stubGlobal("fetch", get);
+    rememberSession(base.href, {
+      signedIn: true, chainId: vectors.chainId, address: vectors.vault as Address,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(), csrfToken: "test-session",
+    });
+    try {
+      await client.page(signal());
+      await otherClient.page(signal());
+    } finally {
+      rememberSession(base.href, undefined);
+    }
+    await client.page(signal());
+    expect(get.mock.calls.map(([, init]) => init.credentials)).toEqual(["include", "omit", "omit"]);
   });
 
   it("reads the recorded Hedera report and authorization responses for grants 1–3", async () => {
