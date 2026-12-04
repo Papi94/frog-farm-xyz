@@ -208,7 +208,7 @@ func Spec() sdk.Spec {
 			parts := sdk.Parts{Strategy: New(s)}
 			if s.NewsGate == GateOn {
 				// The News Gate holds buys only; its signals are optional, so it can never hold a sell.
-				parts.Guards = append(parts.Guards, newsgate.Guard{})
+				newsgate.Enable(&parts)
 			}
 			return parts, nil
 		},

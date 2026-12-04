@@ -73,7 +73,7 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if !sources.ValidMarket(mkt) {
 		return errors.New("--market must look like BTC-USD")
 	}
-	srcs, err := sources.ForNeeds(spec.Signals, []string{mkt}, sources.Env{
+	srcs, err := sources.ForNeeds(eng.Signals(), []string{mkt}, sources.Env{
 		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
 	})
 	if err != nil {

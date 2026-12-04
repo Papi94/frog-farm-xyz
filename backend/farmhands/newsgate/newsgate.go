@@ -84,7 +84,8 @@ func Codes() []sdk.Code {
 	return []sdk.Code{CodeStableDepeg, CodeFOMC, CodeCPI, CodeHack, CodeUSDTDepeg, CodePanic, CodeUnavailable}
 }
 
-// AddTo merges the gate's codes, templates, and signals into a spec.
+// AddTo merges the gate's codes and templates into a spec. Its signals come with Enable, so a Farmhand with the gate
+// off never fetches them.
 func AddTo(s *sdk.Spec) {
 	s.Codes = append(s.Codes, Codes()...)
 	j := make(map[sdk.Code]string, len(s.Journal)+len(Journal))
@@ -95,7 +96,12 @@ func AddTo(s *sdk.Spec) {
 		j[k] = v
 	}
 	s.Journal = j
-	s.Signals = append(s.Signals, Needs()...)
+}
+
+// Enable adds the gate and its signals to a Farmhand's parts. Call it from Build when the settings turn the gate on.
+func Enable(p *sdk.Parts) {
+	p.Guards = append(p.Guards, Guard{})
+	p.Signals = append(p.Signals, Needs()...)
 }
 
 // Guard is the News Gate. Pre always passes, because a pre-check cannot tell a buy from a sell; Post vetoes a sized

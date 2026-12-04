@@ -11,6 +11,8 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sdktest"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate/newsgatetest"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/trenchdigger"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/weathervane"
 )
 
 var now = time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
@@ -309,4 +311,48 @@ func TestCachedServesTheLastGoodReading(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("background reading never landed")
+}
+
+// With newsGate off, neither Farmhand fetches news signals; with it on, both do, and none of them is required.
+func TestSignalsOnlyWhenTheGateIsOn(t *testing.T) {
+	const stable, asset = "0x00000000000000000000000000000000000000c1", "0x00000000000000000000000000000000000000b7"
+	td := func(gate string) string {
+		return `{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0","chainId":8453,"stable":"` + stable +
+			`","assets":["` + asset + `"],"triggers":[{"kind":"drop24hPct","pct":5}],"buySize":"10","cooldownHours":12,` +
+			`"maxBuysPerDay":2,"priceSource":"coinbase","maxSourceGapPct":2,"newsGate":"` + gate + `"}`
+	}
+	wx := func(gate string) string {
+		return `{"schemaVersion":"2","farmhand":"weathervane","rulebook":"regime-switch-2.0.0","chainId":296,"stable":"` + stable +
+			`","asset":"` + asset + `","maDays":50,"hysteresisPct":3,"riskOnSharePct":60,"rebalanceBandPct":10,"lossParkPct":12,` +
+			`"onPark":"hold","resumeNonce":0,"decisionModel":"off","newsGate":"` + gate + `"}`
+	}
+	news := map[string]bool{}
+	for _, n := range newsgate.Needs() {
+		news[n.Role] = true
+	}
+	for _, c := range []struct {
+		name     string
+		spec     sdk.Spec
+		settings func(string) string
+	}{{"trench-digger", trenchdigger.Spec(), td}, {"weathervane", weathervane.Spec(), wx}} {
+		spec := c.spec
+		for _, gate := range []string{"on", "off"} {
+			eng, err := sdk.NewEngine(spec, []byte(c.settings(gate)), sdk.Options{})
+			if err != nil {
+				t.Fatalf("%s newsGate %s: %v", c.name, gate, err)
+			}
+			n := 0
+			for _, s := range eng.Signals() {
+				if news[s.Role] {
+					n++
+					if s.Required {
+						t.Fatalf("%s: %s is required", c.name, s.Role)
+					}
+				}
+			}
+			if want := map[string]int{"on": len(news), "off": 0}[gate]; n != want {
+				t.Fatalf("%s newsGate %s: %d news signals, want %d", c.name, gate, n, want)
+			}
+		}
+	}
 }

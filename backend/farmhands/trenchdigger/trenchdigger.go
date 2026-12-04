@@ -106,7 +106,7 @@ func Spec() sdk.Spec {
 				},
 			}
 			if s.NewsGate {
-				parts.Guards = append(parts.Guards, newsgate.Guard{})
+				newsgate.Enable(&parts)
 			}
 			return parts, nil
 		},
