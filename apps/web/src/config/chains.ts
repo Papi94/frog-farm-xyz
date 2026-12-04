@@ -2,7 +2,7 @@ import { getAddress, type Address, type Chain } from "viem";
 import { base, baseSepolia, hedera, hederaTestnet } from "viem/chains";
 import type { RouteEncoding, V4PoolKey } from "@/lib/route";
 import deployments from "./deployments.json";
-import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } from "./env";
+import { optionalAddress, optionalBlock, optionalDripUrl, optionalIndexerUrl, optionalTurnstileSiteKey, rawEnv, urlOr } from "./env";
 
 /**
  * Chain-specific settings for the web app. Testnet defaults come from the checked-in deployment records.
@@ -121,6 +121,14 @@ export interface ChainConfig {
    * public deployment record in deployments.json or an environment override. Mainnet configs never set it.
    */
   faucet?: Address;
+  /**
+   * Optional testnet drip API (sends gas + demo tokens with no wallet signature, gated by Cloudflare Turnstile).
+   * Stays off until `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured. Mainnet configs never set it.
+   */
+  drip?: {
+    url: string;
+    turnstileSiteKey?: string;
+  };
   /** Native fee token, for display. */
   nativeSymbol: string;
 }
@@ -132,6 +140,13 @@ const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000,
 function deployedFaucet(deployment: object): Address | undefined {
   const { faucet } = deployment as { faucet?: string };
   return faucet ? getAddress(faucet) : undefined;
+}
+
+/** Optional drip API configuration for a testnet chain. Returns undefined until its URL env var is set. */
+function optionalDripConfig(chainId: 296 | 84532): ChainConfig["drip"] {
+  const url = optionalDripUrl(chainId);
+  if (!url) return undefined;
+  return { url, turnstileSiteKey: optionalTurnstileSiteKey(chainId) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -352,6 +367,7 @@ export const baseSepoliaConfig: ChainConfig = {
     getAddress(baseSepoliaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS", rawEnv.baseSepoliaFaucet) ??
     deployedFaucet(baseSepoliaDeployment),
+  drip: optionalDripConfig(84532),
   nativeSymbol: "ETH",
 };
 
@@ -407,6 +423,7 @@ export const hederaTestnetConfig: ChainConfig = {
     getAddress(hederaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??
     deployedFaucet(hederaDeployment),
+  drip: optionalDripConfig(296),
   nativeSymbol: "HBAR",
   feeds: [HEDERA_BTC_USD_FEED, HEDERA_USDC_USD_FEED],
 };

@@ -1,7 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { zeroAddress, type Address, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
@@ -10,9 +10,23 @@ import { art } from "@/art/manifest";
 import { useFarm } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
+import { TurnstileWidget } from "@/components/TurnstileWidget";
 import { explorerUrl, Notice, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
+import {
+  BASE_SEPOLIA_GAS_FAUCET_URL,
+  dripConfig,
+  fetchDripStatus,
+  formatDripAmountLabel,
+  formatDripOffer,
+  formatNativeBalance,
+  needsVaultCreationFunds,
+  requestDrip,
+  type DripConfig,
+  type DripResult,
+  type DripStatus,
+} from "@/lib/drip";
 import { errorMessage } from "@/lib/errors";
 import {
   buildFaucetClaim,
@@ -23,11 +37,12 @@ import {
   type FaucetPayout,
   type FaucetStatus,
 } from "@/lib/faucet";
-import { formatDuration, shortAddress } from "@/lib/format";
-import { useTx } from "@/lib/hooks";
+import { formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
+import { useTx, useWalletTokenBalances } from "@/lib/hooks";
 import type { TxState } from "@/lib/tx";
 
 const UTC_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const BASE_SEPOLIA_CHAIN_ID = 84532;
 
 function isWalletRejection(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
@@ -139,6 +154,397 @@ export async function readEnrichedFaucetStatus(
   return { ...base, payouts };
 }
 
+function formatWalletSummary(
+  config: ChainConfig,
+  nativeBalance: bigint | undefined,
+  tokenBalances: Readonly<Record<string, bigint | undefined>> | undefined,
+): string | undefined {
+  const parts: string[] = [];
+  if (nativeBalance !== undefined) {
+    parts.push(formatNativeBalance(nativeBalance, config));
+  }
+  if (tokenBalances) {
+    for (const token of config.tokens) {
+      const bal = tokenBalances[token.address.toLowerCase()];
+      if (bal !== undefined) {
+        parts.push(formatTokenAmount(bal, token.decimals, token.symbol));
+      }
+    }
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Drip API mode (no wallet signature, Cloudflare Turnstile, HBAR + demo tokens on Hedera testnet)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface DripCardViewProps {
+  config: ChainConfig;
+  account?: Address;
+  status?: DripStatus;
+  loading?: boolean;
+  readError?: string;
+  submitting?: boolean;
+  result?: DripResult;
+  submitError?: string;
+  /** True when Turnstile is active and the user must complete the widget before submitting. */
+  requiresTurnstile?: boolean;
+  turnstileReady?: boolean;
+  turnstileSlot?: ReactNode;
+  /** Live wallet balances summary shown after funds arrive. */
+  walletBalanceSummary?: string;
+  /** Optional contextual lead, e.g. low HBAR notice in the create-vault flow. */
+  contextNote?: string;
+  onRequestDrip: () => void;
+  onRetry?: () => void;
+  variant?: "card" | "inline";
+}
+
+/**
+ * Pure testnet drip card for chains with a configured drip API.
+ * One primary button ("Get test funds"), no wallet signature, Turnstile-gated when configured,
+ * and honest states: disconnected, eligible, sending, cooldown, sent, partially sent, failed, and paused.
+ * Renders nothing unless `dripConfig(config)` is active (never on mainnets).
+ */
+export function DripCardView({
+  config,
+  account,
+  status,
+  loading = false,
+  readError,
+  submitting = false,
+  result,
+  submitError,
+  requiresTurnstile = false,
+  turnstileReady = false,
+  turnstileSlot,
+  walletBalanceSummary,
+  contextNote,
+  onRequestDrip,
+  onRetry,
+  variant = "card",
+}: DripCardViewProps) {
+  if (!dripConfig(config)) return null;
+
+  const effectiveStatus =
+    result?.status === "paused"
+      ? "paused"
+      : result?.status === "cooldown"
+        ? "cooldown"
+        : status?.status;
+  const nextEligibleAt = result?.nextEligibleAt ?? status?.nextEligibleAt;
+  const dailyCooldown = (status?.cooldownSeconds ?? 86_400n) === 86_400n;
+  const cooldownLabel = dailyCooldown ? "Claimed today" : "Limit reached";
+  const explorerName = explorerLabel(config);
+
+  const badge: { label: string; kind: "success" | "info" | "warning" | "neutral" } = submitting
+    ? { label: "Sending", kind: "info" }
+    : result?.status === "sent"
+      ? { label: "Sent", kind: "success" }
+      : result?.status === "partial"
+        ? { label: "Partially sent", kind: "warning" }
+        : effectiveStatus === "paused"
+          ? { label: "Paused", kind: "neutral" }
+          : account && effectiveStatus === "cooldown"
+            ? { label: cooldownLabel, kind: "info" }
+            : !account
+              ? { label: "Connect wallet", kind: "neutral" }
+              : loading && !status
+                ? { label: "Checking…", kind: "neutral" }
+                : effectiveStatus === "eligible"
+                  ? { label: "Ready", kind: "success" }
+                  : { label: "Testnet", kind: "info" };
+
+  const offerLine =
+    status && status.amounts.length > 0
+      ? formatDripOffer(status.amounts, status.cooldownSeconds)
+      : `Get test funds to try Frog Farm on ${config.name}. No wallet signature needed.`;
+
+  const cooldownLine = nextEligibleAt
+    ? `Come back after ${formatCooldownTime(nextEligibleAt)}.`
+    : "This wallet already received test funds recently.";
+
+  const pausedLine =
+    result?.status === "paused" && result.message
+      ? result.message
+      : status?.status === "paused" && status.message
+        ? status.message
+        : "The test funds drip is paused right now. Try again later.";
+
+  const canSubmit = Boolean(
+    account &&
+      effectiveStatus === "eligible" &&
+      !submitting &&
+      result?.status !== "sent" &&
+      result?.status !== "partial" &&
+      (!requiresTurnstile || turnstileReady),
+  );
+
+  const buttonLabel = submitting
+    ? "Sending test funds…"
+    : result?.status === "sent"
+      ? "Test funds sent"
+      : result?.status === "partial"
+        ? "Partially sent"
+        : effectiveStatus === "paused"
+          ? "Drip paused"
+          : account && effectiveStatus === "cooldown"
+            ? cooldownLabel
+            : "Get test funds";
+
+  const disabledReason = !account
+    ? "Connect your wallet to get test funds."
+    : effectiveStatus === "eligible" && requiresTurnstile && !turnstileReady && result?.status !== "sent" && result?.status !== "partial"
+      ? "Complete the quick check below to get test funds."
+      : undefined;
+
+  const dataState = !account
+    ? "disconnected"
+    : submitting
+      ? "submitting"
+      : result?.status === "sent"
+        ? "sent"
+        : result?.status === "partial"
+          ? "partial"
+          : effectiveStatus ?? (loading ? "loading" : readError ? "error" : "idle");
+
+  const rootClass = variant === "inline" ? "barn-allow-step faucet-card faucet-card--inline" : "barn-hero-card faucet-card";
+  const failureMessage =
+    submitError ?? (result?.status === "failed" ? result.message ?? "Could not send test funds right now." : undefined);
+
+  return (
+    <section className={rootClass} data-faucet-mode="drip" data-faucet-state={dataState} aria-label="Get test funds">
+      <div className="faucet-card-row">
+        <div className="faucet-card-main">
+          <SpotArt asset={art.seedSatchel} className="faucet-card-art" />
+          <div className="faucet-card-copy">
+            <div className="faucet-card-head">
+              <h3>Get test funds</h3>
+              <Status label={badge.label} kind={badge.kind} />
+            </div>
+
+            {contextNote && (
+              <p className="small">
+                <strong>{contextNote}</strong>
+              </p>
+            )}
+
+            {loading && !status ? (
+              <p className="small muted">Checking test funds drip on {config.name}…</p>
+            ) : readError && !status ? (
+              <p className="small muted">Could not reach the test funds drip right now.</p>
+            ) : effectiveStatus === "paused" ? (
+              <p className="small">{pausedLine}</p>
+            ) : account && effectiveStatus === "cooldown" ? (
+              <>
+                <p className="small">
+                  <strong>{cooldownLine}</strong>
+                </p>
+                <p className="small muted">{offerLine}</p>
+              </>
+            ) : (
+              <p className="small">{offerLine}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="faucet-card-actions">
+          {readError && !status && onRetry ? (
+            <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onRetry}>
+              Try again
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              disabled={!canSubmit}
+              onClick={onRequestDrip}
+            >
+              <Icon name="sprout" /> {buttonLabel}
+            </button>
+          )}
+          {!submitting && !canSubmit && disabledReason && (
+            <small className="barn-disabled-reason">{disabledReason}</small>
+          )}
+        </div>
+      </div>
+
+      {turnstileSlot}
+
+      {(result?.status === "sent" || result?.status === "partial") && (
+        <Notice kind={result.status === "sent" ? "success" : "warning"}>
+          <div className="faucet-result-body">
+            <strong>
+              {result.status === "sent"
+                ? "Test funds sent."
+                : "Some test funds arrived, and one or more transfers did not finish."}
+            </strong>
+            {result.transfers.length > 0 && (
+              <ul className="faucet-transfer-list">
+                {result.transfers.map((transfer, index) => {
+                  const txUrl = transfer.txHash ? explorerUrl(config, "tx", transfer.txHash) : undefined;
+                  return (
+                    <li key={`${transfer.symbol}-${index}`} className="faucet-transfer-item">
+                      <span>
+                        <strong>{formatDripAmountLabel(transfer)}</strong>{" "}
+                        {transfer.status === "sent"
+                          ? "arrived"
+                          : transfer.status === "skipped"
+                            ? "skipped"
+                            : "did not arrive"}
+                        {transfer.status === "failed" && transfer.error ? ` · ${transfer.error}` : ""}
+                      </span>
+                      {txUrl ? (
+                        <a className="text-link" href={txUrl} target="_blank" rel="noopener noreferrer">
+                          View on {explorerName} <Icon name="external" />
+                        </a>
+                      ) : transfer.txHash ? (
+                        <span className="mono">{shortAddress(transfer.txHash)}</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {walletBalanceSummary && (
+              <p className="small muted faucet-balance-line">Wallet balance now: {walletBalanceSummary}</p>
+            )}
+          </div>
+        </Notice>
+      )}
+
+      {failureMessage && <Notice kind="danger">{failureMessage}</Notice>}
+    </section>
+  );
+}
+
+function DripCardSession({
+  config,
+  drip,
+  account,
+  variant,
+  contextNote,
+  onClaimed,
+}: {
+  config: ChainConfig;
+  drip: DripConfig;
+  account?: Address;
+  variant: "card" | "inline";
+  contextNote?: string;
+  onClaimed?: () => void;
+}) {
+  const client = usePublicClient({ chainId: config.id });
+  const queryClient = useQueryClient();
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<DripResult>();
+  const [submitError, setSubmitError] = useState<string>();
+  const [turnstileToken, setTurnstileToken] = useState<string>();
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+
+  const statusQuery = useQuery<DripStatus>({
+    queryKey: ["dripStatus", config.id, drip.url, account?.toLowerCase() ?? "guest"],
+    queryFn: ({ signal }) => fetchDripStatus(config, account, { signal }),
+  });
+
+  const tokenAddresses = useMemo(() => config.tokens.map((t) => t.address), [config.tokens]);
+  const receivedFunds = result?.status === "sent" || result?.status === "partial";
+  const walletBalances = useWalletTokenBalances(config, receivedFunds ? account : undefined, tokenAddresses);
+  const nativeBalanceQuery = useQuery<bigint>({
+    queryKey: ["dripNativeBalance", config.id, account?.toLowerCase()],
+    enabled: Boolean(client && account && receivedFunds),
+    queryFn: () => client!.getBalance({ address: account! }),
+  });
+
+  const effectiveSiteKey = drip.turnstileSiteKey ?? statusQuery.data?.turnstileSiteKey;
+  const effectiveStatus =
+    result?.status === "paused"
+      ? "paused"
+      : result?.status === "cooldown"
+        ? "cooldown"
+        : statusQuery.data?.status;
+  const showTurnstile = Boolean(account && effectiveSiteKey && effectiveStatus === "eligible" && !receivedFunds);
+
+  const handleRequestDrip = useCallback(async () => {
+    if (!account || submitting) return;
+    if (effectiveSiteKey && !turnstileToken) return;
+    setSubmitting(true);
+    setSubmitError(undefined);
+    setResult(undefined);
+    try {
+      const outcome = await requestDrip(config, {
+        address: account,
+        turnstileToken: turnstileToken ?? "",
+      });
+      setResult(outcome);
+      if (outcome.status === "sent" || outcome.status === "partial") {
+        void queryClient.invalidateQueries();
+        await Promise.all([
+          statusQuery.refetch(),
+          nativeBalanceQuery.refetch(),
+          walletBalances.refetch(),
+        ]);
+        onClaimed?.();
+      } else if (outcome.status === "cooldown" || outcome.status === "paused") {
+        await statusQuery.refetch();
+      }
+    } catch (err) {
+      setSubmitError(errorMessage(err));
+    } finally {
+      setSubmitting(false);
+      setTurnstileToken(undefined);
+      setTurnstileResetNonce((n) => n + 1);
+    }
+  }, [
+    account,
+    submitting,
+    effectiveSiteKey,
+    turnstileToken,
+    config,
+    queryClient,
+    statusQuery,
+    nativeBalanceQuery,
+    walletBalances,
+    onClaimed,
+  ]);
+
+  const walletBalanceSummary = receivedFunds
+    ? formatWalletSummary(config, nativeBalanceQuery.data, walletBalances.data)
+    : undefined;
+
+  return (
+    <DripCardView
+      config={config}
+      account={account}
+      status={statusQuery.data}
+      loading={statusQuery.isLoading}
+      readError={statusQuery.error ? errorMessage(statusQuery.error) : undefined}
+      submitting={submitting}
+      result={result}
+      submitError={submitError}
+      requiresTurnstile={Boolean(effectiveSiteKey)}
+      turnstileReady={Boolean(turnstileToken)}
+      turnstileSlot={
+        showTurnstile && effectiveSiteKey ? (
+          <TurnstileWidget
+            siteKey={effectiveSiteKey}
+            resetNonce={turnstileResetNonce}
+            onToken={setTurnstileToken}
+          />
+        ) : undefined
+      }
+      walletBalanceSummary={walletBalanceSummary}
+      contextNote={contextNote}
+      onRequestDrip={() => void handleRequestDrip()}
+      onRetry={() => void statusQuery.refetch()}
+      variant={variant}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// On-chain TestnetFaucet fallback mode (chains without a drip API)
+// ---------------------------------------------------------------------------------------------------------------------
+
 export interface FaucetCardViewProps {
   config: ChainConfig;
   account?: Address;
@@ -160,7 +566,7 @@ export interface FaucetCardViewProps {
  * Pure testnet token faucet card showing contract-read token amounts and honest states:
  * wallet not connected, wrong chain, ready, cooldown or limit reached, empty, paused,
  * pending, success with explorer link, and failure.
- * Renders nothing on chains without a configured testnet faucet (never on mainnets, never gas).
+ * Renders nothing on chains without a configured testnet faucet (never on mainnets).
  */
 export function FaucetCardView({
   config,
@@ -253,6 +659,7 @@ export function FaucetCardView({
   const confirmedUrl = confirmedHash ? explorerUrl(config, "tx", confirmedHash) : undefined;
   const unconfirmedUrl = unconfirmedHash ? explorerUrl(config, "tx", unconfirmedHash) : undefined;
   const failedUrl = failedHash ? explorerUrl(config, "tx", failedHash) : undefined;
+  const showBaseSepoliaGasLink = config.testnet && config.id === BASE_SEPOLIA_CHAIN_ID;
 
   const dataState = !account
     ? "disconnected"
@@ -265,6 +672,7 @@ export function FaucetCardView({
   return (
     <section
       className={rootClass}
+      data-faucet-mode="contract"
       data-faucet-state={dataState}
       aria-label="Get test tokens"
     >
@@ -301,6 +709,20 @@ export function FaucetCardView({
               </>
             ) : (
               <p className="small">{offerLine}</p>
+            )}
+
+            {showBaseSepoliaGasLink && (
+              <p className="small muted faucet-gas-line">
+                You also need a little test ETH for network fees.{" "}
+                <a
+                  className="text-link"
+                  href={BASE_SEPOLIA_GAS_FAUCET_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Base Sepolia faucet <Icon name="external" />
+                </a>
+              </p>
             )}
           </div>
         </div>
@@ -389,37 +811,6 @@ export function FaucetCardView({
         </Notice>
       )}
     </section>
-  );
-}
-
-/**
- * Connected testnet token faucet card.
- * Reads on-chain faucet status via `readFaucetStatus`, submits `buildFaucetClaim` through `useTx` (`executeTx`),
- * decodes reverts with `faucetErrorMessage`, and refreshes balances after claiming.
- */
-export function FaucetCard({
-  variant = "card",
-  onClaimed,
-}: {
-  variant?: "card" | "inline";
-  onClaimed?: () => void;
-}) {
-  const { config, account, walletChainId } = useFarm();
-  const faucet = faucetAddress(config);
-  if (!faucet) return null;
-
-  const onChain = Boolean(account && walletChainId === config.id);
-
-  return (
-    <FaucetCardSession
-      key={`${config.id}:${account?.toLowerCase() ?? "none"}`}
-      config={config}
-      faucet={faucet}
-      account={account}
-      onChain={onChain}
-      variant={variant}
-      onClaimed={onClaimed}
-    />
   );
 }
 
@@ -534,6 +925,105 @@ function FaucetCardSession({
       onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
       onRetry={() => void statusQuery.refetch()}
       variant={variant}
+    />
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Unified testnet funding entry point & create-vault low-HBAR helper
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Connected testnet funding card.
+ * Uses the drip API ("Get test funds", no wallet signature) when `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured,
+ * and falls back to the on-chain `TestnetFaucet.claim()` path otherwise. Renders nothing on mainnets.
+ */
+export function FaucetCard({
+  variant = "card",
+  contextNote,
+  onClaimed,
+}: {
+  variant?: "card" | "inline";
+  contextNote?: string;
+  onClaimed?: () => void;
+}) {
+  const { config, account, walletChainId } = useFarm();
+  const sessionKey = `${config.id}:${account?.toLowerCase() ?? "none"}`;
+
+  const drip = dripConfig(config);
+  if (drip) {
+    return (
+      <DripCardSession
+        key={`drip:${sessionKey}`}
+        config={config}
+        drip={drip}
+        account={account}
+        variant={variant}
+        contextNote={contextNote}
+        onClaimed={onClaimed}
+      />
+    );
+  }
+
+  const faucet = faucetAddress(config);
+  if (!faucet) return null;
+
+  const onChain = Boolean(account && walletChainId === config.id);
+
+  return (
+    <FaucetCardSession
+      key={`faucet:${sessionKey}`}
+      config={config}
+      faucet={faucet}
+      account={account}
+      onChain={onChain}
+      variant={variant}
+      onClaimed={onClaimed}
+    />
+  );
+}
+
+/**
+ * Create-vault helper: when Hedera testnet's drip API is enabled and the connected wallet holds
+ * under 6 HBAR (vault creation costs about 5 HBAR), shows the inline "Get test funds" drip card.
+ */
+export function VaultCreationDripCard({ onFunded }: { onFunded?: () => void }) {
+  const { config, account } = useFarm();
+  const drip = dripConfig(config);
+  if (!drip || !account || config.nativeSymbol !== "HBAR") return null;
+
+  return <VaultCreationDripBalanceCheck config={config} account={account} onFunded={onFunded} />;
+}
+
+function VaultCreationDripBalanceCheck({
+  config,
+  account,
+  onFunded,
+}: {
+  config: ChainConfig;
+  account: Address;
+  onFunded?: () => void;
+}) {
+  const client = usePublicClient({ chainId: config.id });
+  const balanceQuery = useQuery<bigint>({
+    queryKey: ["walletNativeBalance", config.id, account.toLowerCase()],
+    enabled: Boolean(client),
+    queryFn: () => client!.getBalance({ address: account }),
+  });
+
+  if (!needsVaultCreationFunds(config, balanceQuery.data)) return null;
+
+  const balanceLabel = formatNativeBalance(balanceQuery.data!, config);
+  const contextNote = `Creating a vault uses about 5 HBAR. Your wallet has ${balanceLabel}.`;
+
+  return (
+    <FaucetCard
+      variant="inline"
+      contextNote={contextNote}
+      onClaimed={() => {
+        void balanceQuery.refetch();
+        onFunded?.();
+      }}
     />
   );
 }

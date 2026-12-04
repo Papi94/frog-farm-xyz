@@ -34,6 +34,14 @@ export const rawEnv = {
     295: process.env.NEXT_PUBLIC_INDEXER_URL_295,
     296: process.env.NEXT_PUBLIC_INDEXER_URL_296,
   },
+  dripUrls: {
+    84532: process.env.NEXT_PUBLIC_DRIP_URL_84532,
+    296: process.env.NEXT_PUBLIC_DRIP_URL_296,
+  },
+  dripTurnstileSiteKeys: {
+    84532: process.env.NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_84532,
+    296: process.env.NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_296,
+  },
 } as const;
 
 /** Problems found while reading public configuration, shown in the UI instead of failing silently. */
@@ -89,6 +97,33 @@ export function optionalIndexerUrl(chainId: keyof typeof rawEnv.indexerUrls, val
     // Invalid URLs are reported with the variable name only.
   }
   configWarnings.push(`NEXT_PUBLIC_INDEXER_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
+  return undefined;
+}
+
+/** Public testnet drip API base URL for one chain. Stays off unless configured with a valid HTTP(S) URL. */
+export function optionalDripUrl(chainId: keyof typeof rawEnv.dripUrls, value = rawEnv.dripUrls[chainId]): string | undefined {
+  if (!value?.trim()) return undefined;
+  try {
+    const url = new URL(value.trim());
+    if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+      return url.href.replace(/\/$/, "");
+    }
+  } catch {
+    // Invalid URLs are reported with the variable name only.
+  }
+  configWarnings.push(`NEXT_PUBLIC_DRIP_URL_${chainId} must be a public HTTP(S) URL without credentials, a query, or a fragment.`);
+  return undefined;
+}
+
+/** Public Cloudflare Turnstile site key for a testnet drip API, if configured. */
+export function optionalTurnstileSiteKey(
+  chainId: keyof typeof rawEnv.dripTurnstileSiteKeys,
+  value = rawEnv.dripTurnstileSiteKeys[chainId],
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (/^[\x21-\x7e]{1,128}$/.test(trimmed)) return trimmed;
+  configWarnings.push(`NEXT_PUBLIC_DRIP_TURNSTILE_SITE_KEY_${chainId} is not a valid site key and was ignored.`);
   return undefined;
 }
 
