@@ -10,9 +10,11 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 )
 
-// SettingsSchema is the settings schema id: schemas/farmhands/weathervane.v2.schema.json. Version 1 described the
-// basket accumulator that v2 replaces; its fields (basket, comfort, trim lines) have no meaning for the trend rule.
-const SettingsSchema = "weathervane.v2"
+// The trend rider reads v2 settings and v3 settings with the optional final-day exit.
+const (
+	SettingsSchemaV2 = "weathervane.v2"
+	SettingsSchema   = "weathervane.v3"
+)
 
 // Park behaviours.
 const (
@@ -28,6 +30,7 @@ const (
 
 // Settings are Weathervane's decoded settings. Percentages are held in basis points.
 type Settings struct {
+	schema  string
 	ChainID uint64 `json:"chainId"`
 	Stable  string `json:"stable"`
 	Asset   string `json:"asset"`
@@ -46,13 +49,14 @@ type Settings struct {
 	DecisionModel     string `json:"decisionModel"`
 	ModelThresholdBps int64  `json:"modelThresholdBps"`
 	NewsGate          string `json:"newsGate"`
+	ExitBeforeExpiry  bool   `json:"exitBeforeExpiry,omitempty"`
 }
 
 // Defaults returns the default settings for a chain, stable, and asset: MA 50, 3% buffer, 60% share, 10 point band,
 // 12% park line, hold on park, decision model off with a 55% threshold, News Gate on.
 func Defaults(chainID uint64, stable, asset string) Settings {
 	return Settings{
-		ChainID: chainID, Stable: stable, Asset: asset, MADays: 50, HysteresisBps: 300, RiskOnShareBps: 6000,
+		schema: SettingsSchemaV2, ChainID: chainID, Stable: stable, Asset: asset, MADays: 50, HysteresisBps: 300, RiskOnShareBps: 6000,
 		RebalanceBandBps: 1000, LossParkBps: 1200, OnPark: OnParkHold, DecisionModel: ModelOff,
 		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn,
 	}
@@ -76,20 +80,22 @@ type wire struct {
 	DecisionModel    *string         `json:"decisionModel"`
 	ModelThreshold   json.RawMessage `json:"modelThresholdPct"`
 	NewsGate         *string         `json:"newsGate"`
+	ExitBeforeExpiry json.RawMessage `json:"exitBeforeExpiry"`
 }
 
 var addressPattern = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
 
-// DecodeSettings strictly decodes and validates a weathervane.v2 document. It mirrors the JSON schema's types and
-// bounds, and adds the rule the schema states in prose: the asset is not the stable.
+// DecodeSettings strictly decodes v2 or v3. Both require the asset and the stable to differ.
 func DecodeSettings(raw []byte) (Settings, error) {
 	var w wire
 	if err := sdk.DecodeStrict(raw, &w); err != nil {
 		return Settings{}, err
 	}
 	switch {
-	case w.SchemaVersion == nil || *w.SchemaVersion != "2":
-		return Settings{}, errors.New(`schemaVersion must be "2"`)
+	case w.SchemaVersion == nil || (*w.SchemaVersion != "2" && *w.SchemaVersion != "3"):
+		return Settings{}, errors.New(`schemaVersion must be "2" or "3"`)
+	case *w.SchemaVersion == "2" && w.ExitBeforeExpiry != nil:
+		return Settings{}, errors.New("exitBeforeExpiry requires weathervane.v3")
 	case w.Farmhand == nil || *w.Farmhand != Name:
 		return Settings{}, errors.New(`farmhand must be "weathervane"`)
 	case w.Rulebook == nil || *w.Rulebook != Rulebook:
@@ -99,7 +105,17 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		w.ResumeNonce == nil || w.DecisionModel == nil || w.NewsGate == nil:
 		return Settings{}, errors.New("missing required setting")
 	}
-	s := Settings{ModelThresholdBps: DefaultModelThresholdPct * 100}
+	s := Settings{schema: SettingsSchemaV2, ModelThresholdBps: DefaultModelThresholdPct * 100}
+	if *w.SchemaVersion == "3" {
+		s.schema = SettingsSchema
+		switch string(w.ExitBeforeExpiry) {
+		case "true":
+			s.ExitBeforeExpiry = true
+		case "", "false":
+		default:
+			return Settings{}, errors.New("exitBeforeExpiry must be a boolean")
+		}
+	}
 	ints := []struct {
 		name   string
 		raw    json.RawMessage
@@ -166,6 +182,19 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		return Settings{}, errors.New("newsGate must be on or off")
 	}
 	return s, nil
+}
+
+// codec reports the signed document's schema so older v2 settings keep their identity in the runner.
+type codec struct{}
+
+func (codec) Schema() string    { return SettingsSchema }
+func (codec) Schemas() []string { return []string{SettingsSchemaV2, SettingsSchema} }
+func (codec) Decode(raw []byte) (any, error) {
+	return DecodeSettings(raw)
+}
+func (codec) SchemaOf(raw []byte) (string, error) {
+	s, err := DecodeSettings(raw)
+	return s.schema, err
 }
 
 // number reads a JSON number. A missing member is nil; null, strings, and every other type are errors, because

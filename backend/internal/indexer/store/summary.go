@@ -663,7 +663,7 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 			}
 			out.view.Exit = x
 		}
-	case "weathervane.v2":
+	case "weathervane.v2", "weathervane.v3":
 		if doc.OnPark == "hold" || doc.OnPark == "exit-to-cash" {
 			out.view.OnPark = doc.OnPark
 		}

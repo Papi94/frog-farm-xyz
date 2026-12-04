@@ -10,17 +10,12 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// schemaPath is the shared weathervane.v2 settings schema and fixtureDir its shared fixtures, which
-// backend/internal/settings and the browser validators also read. This test keeps the Go decoder and the schema in
-// agreement on every fixture.
-const (
-	schemaPath = "../../../schemas/farmhands/weathervane.v2.schema.json"
-	fixtureDir = "../../../schemas/examples/farmhands/weathervane.v2"
-)
+// These fixtures are also read by the settings verifier and the browser validators.
+const fixtureRoot = "../../../schemas/examples/farmhands"
 
-func compileSchema(t *testing.T) *jsonschema.Schema {
+func compileSchema(t *testing.T, id string) *jsonschema.Schema {
 	t.Helper()
-	abs, err := filepath.Abs(schemaPath)
+	abs, err := filepath.Abs(filepath.Join("../../../schemas/farmhands", id+".schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +29,9 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 	return s
 }
 
-func readDir(t *testing.T, dir string) map[string][]byte {
+func readDir(t *testing.T, id, dir string) map[string][]byte {
 	t.Helper()
+	fixtureDir := filepath.Join(fixtureRoot, id)
 	entries, err := os.ReadDir(filepath.Join(fixtureDir, dir))
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +61,13 @@ func readDir(t *testing.T, dir string) map[string][]byte {
 }
 
 func TestSettingsAgreeWithSchema(t *testing.T) {
-	s := compileSchema(t)
+	for _, id := range []string{SettingsSchemaV2, SettingsSchema} {
+		t.Run(id, func(t *testing.T) { testSettingsAgreeWithSchema(t, id) })
+	}
+}
+
+func testSettingsAgreeWithSchema(t *testing.T, id string) {
+	s := compileSchema(t, id)
 	validate := func(b []byte) error {
 		inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
 		if err != nil {
@@ -74,7 +76,7 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 		return s.Validate(inst)
 	}
 	for dir, wantSchema := range map[string]bool{"valid": true, "invalid": false, "rules": true} {
-		for name, b := range readDir(t, dir) {
+		for name, b := range readDir(t, id, dir) {
 			t.Run(dir+"/"+name, func(t *testing.T) {
 				serr := validate(b)
 				_, derr := DecodeSettings(b)
@@ -94,6 +96,7 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 }
 
 func TestSettingsDecode(t *testing.T) {
+	fixtureDir := filepath.Join(fixtureRoot, SettingsSchemaV2)
 	b, _ := os.ReadFile(filepath.Join(fixtureDir, "valid/hysteresis-fraction.json"))
 	s, err := DecodeSettings(b)
 	if err != nil {

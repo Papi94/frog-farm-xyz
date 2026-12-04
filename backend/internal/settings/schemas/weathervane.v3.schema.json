@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:farmhands:weathervane:v3",
+  "title": "Frog Farm Weathervane settings v3",
+  "description": "Weathervane trend-rider settings with an optional final-day exit into the stable.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "rulebook",
+    "chainId",
+    "stable",
+    "asset",
+    "maDays",
+    "hysteresisPct",
+    "riskOnSharePct",
+    "rebalanceBandPct",
+    "lossParkPct",
+    "onPark",
+    "resumeNonce",
+    "decisionModel",
+    "newsGate"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "3"
+    },
+    "farmhand": {
+      "const": "weathervane"
+    },
+    "rulebook": {
+      "description": "The rulebook version the settings were written for. The runner refuses settings for a rulebook it does not run.",
+      "enum": [
+        "regime-switch-2.0.0"
+      ]
+    },
+    "chainId": {
+      "description": "EVM chain ID. It must equal the chain of the transaction that carries the settings.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "stable": {
+      "description": "The stable token the Farmhand pays with and sells into: the tokenIn of its buy grant and the tokenOut of its sell grant.",
+      "$ref": "#/$defs/address"
+    },
+    "asset": {
+      "description": "The one asset Weathervane rides, never the stable: the tokenOut of its buy grant and the tokenIn of its sell grant.",
+      "$ref": "#/$defs/address"
+    },
+    "maDays": {
+      "description": "Trend look-back: the number of completed daily closes in the moving average. Default 50.",
+      "type": "integer",
+      "minimum": 20,
+      "maximum": 200
+    },
+    "hysteresisPct": {
+      "description": "Trend flip buffer in percent. The trend turns on when the daily close is more than this far above the average and off when it is more than this far below; in between it keeps its last state. Default 3. Held in whole basis points, rounded down.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "riskOnSharePct": {
+      "description": "Target share of the asset in the field while the trend is on, in percent. The target is 0 while the trend is off. Default 60.",
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 80
+    },
+    "rebalanceBandPct": {
+      "description": "Drift band in percentage points: no trade while the share is within this distance of the target. Ignored for exits to cash. Default 10.",
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 15
+    },
+    "lossParkPct": {
+      "description": "Max loss park line: Weathervane parks when its own trades have lost this share of the field since the settings took effect. Default 12.",
+      "type": "integer",
+      "minimum": 8,
+      "maximum": 20
+    },
+    "onPark": {
+      "description": "What a park does. hold: stop all trading, including protective sells, until the owner resumes. exit-to-cash: sell the asset to 0 percent within the permit's limits, then stop until the owner resumes.",
+      "enum": [
+        "hold",
+        "exit-to-cash"
+      ]
+    },
+    "resumeNonce": {
+      "description": "Raised by the owner to resume a parked Weathervane without changing anything else. Every new settings document is a re-approval that clears a park and restarts the safeguards' baselines; this field lets the owner send one that differs only here.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fillCostAlertBps": {
+      "description": "Fill cost alert line in basis points: when a fill lands this far or more below the Chainlink value, Weathervane alerts and holds new buys and trims for 24 hours. Must sit well below the vault's 150 basis point floor. Default 40 on Base and 90 on the Hedera test market, whose adapter charges a fixed 50.",
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 140
+    },
+    "decisionModel": {
+      "description": "The pinned decision model, asked about buys only and never about a sell. off: never asked. shadow: asked on every buy proposal; its reading is recorded and changes nothing. on: a buy is skipped when the model's buy probability, averaged over both option orders, is below modelThresholdPct, when an order's top options tie, when the two orders disagree, or when the model fails. It can only skip a buy, never start, enlarge, or hold back a sell. The runner refuses shadow and on without a configured model.",
+      "enum": [
+        "off",
+        "shadow",
+        "on"
+      ]
+    },
+    "modelThresholdPct": {
+      "description": "With decisionModel on, the buy probability in percent a buy needs to go ahead. Default 55. At 50 or more a buy both option orders voted against can never pass.",
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 80
+    },
+    "newsGate": {
+      "description": "The News Gate, on by default. on: hold new buys while the stable is off its peg, within 4 hours of an FOMC statement or CPI release, and for 72 hours after a CEX hack of at least 25M dollars, a USDT depeg, or a broad crypto news panic; hold buys when a required news source is down. It never holds a sell and never starts or enlarges a trade. off: no news checks.",
+      "enum": [
+        "on",
+        "off"
+      ]
+    },
+    "exitBeforeExpiry": {
+      "description": "When true, sell toward the stable during the final 24 hours before the sell grant expires, subject to the grant and existing trade safeguards. Defaults to false.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Token address as 0x plus 40 lowercase hex digits. Lowercase only, so one token has one spelling and one settings hash.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    }
+  }
+}

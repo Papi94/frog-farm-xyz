@@ -4,12 +4,12 @@ import { formatTokenAmount, parseAmount } from "@/lib/format";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
-  validateBalancerShape, validateTrenchDiggerShape, validateTrenchDiggerV2Shape, validateWeathervaneShape, validateWeathervaneV2Shape,
-  type BalancerSettings, type TrenchDiggerSettings, type TrenchDiggerV2Settings, type WeathervaneSettings, type WeathervaneV2Settings,
+  validateBalancerShape, validateTrenchDiggerShape, validateTrenchDiggerV2Shape, validateWeathervaneShape, validateWeathervaneV2Shape, validateWeathervaneV3Shape,
+  type BalancerSettings, type TrenchDiggerSettings, type TrenchDiggerV2Settings, type WeathervaneSettings, type WeathervaneV2Settings, type WeathervaneV3Settings,
 } from "./generated";
 import type { SettingsIssue } from "./schemaRules";
 
-export type FarmhandSettings = TrenchDiggerSettings | TrenchDiggerV2Settings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings;
+export type FarmhandSettings = TrenchDiggerSettings | TrenchDiggerV2Settings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings | WeathervaneV3Settings;
 export type TrenchDiggerExit = NonNullable<TrenchDiggerV2Settings["exit"]>;
 export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
@@ -59,6 +59,7 @@ function shapeIssues(input: Record<string, unknown>): SettingsIssue[] | undefine
   }
   if (input.farmhand === "balancer") return validateBalancerShape(input);
   if (input.farmhand === "weathervane") {
+    if (input.schemaVersion === "3") return validateWeathervaneV3Shape(input);
     return input.schemaVersion === "2" ? validateWeathervaneV2Shape(input) : validateWeathervaneShape(input);
   }
   return undefined;
@@ -138,7 +139,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
   const issue = (code: string, path: string, message: string) => issues.push({ code, path, message });
   const assets = settings.farmhand === "trench-digger"
     ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
-    : settings.farmhand === "weathervane" && settings.schemaVersion === "2"
+    : settings.farmhand === "weathervane" && settings.schemaVersion !== "1"
       ? [{ token: settings.asset, path: "/asset" }]
       : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
   const seen = new Set<string>();
@@ -250,7 +251,7 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
       sellBudgetFromBuy: takeProfit,
     }));
   }
-  if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
+  if (settings.farmhand === "weathervane" && settings.schemaVersion !== "1") {
     return [{ token: settings.asset, weight: settings.riskOnSharePct, sides: ["buy", "sell"] }];
   }
   return settings.basket.map(({ asset, targetPct }) => ({

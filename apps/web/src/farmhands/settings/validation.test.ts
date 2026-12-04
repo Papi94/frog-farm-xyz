@@ -7,7 +7,7 @@ import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, settings
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
-const fixtureVersions = [...families.map((family) => `${family}.v1`), "trench-digger.v2"];
+const fixtureVersions = [...families.map((family) => `${family}.v1`), "trench-digger.v2", "weathervane.v3"];
 
 function jsonFilesIn(dir: URL) {
   if (!existsSync(dir)) return [];
@@ -26,9 +26,9 @@ it("keeps every shared settings file byte-identical to the committed upstream bl
   }
 });
 
-it("uses exactly the Trench Digger v2 schema embedded by Go", () => {
-  expect(readFileSync(new URL("schemas/farmhands/trench-digger.v2.schema.json", root)))
-    .toEqual(readFileSync(new URL("backend/internal/settings/schemas/trench-digger.v2.schema.json", root)));
+it.each(["trench-digger.v2", "weathervane.v3"])("uses exactly the %s schema embedded by Go", (id) => {
+  expect(readFileSync(new URL(`schemas/farmhands/${id}.schema.json`, root)))
+    .toEqual(readFileSync(new URL(`backend/internal/settings/schemas/${id}.schema.json`, root)));
 });
 
 it("keeps the committed TS generated from the shared schemas", () => {

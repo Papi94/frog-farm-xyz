@@ -957,7 +957,7 @@
                   "$ref": "#/$defs/exit"
                 },
                 "onPark": {
-                  "description": "weathervane.v2 only, echoed verbatim.",
+                  "description": "Weathervane v2 and v3 only, echoed verbatim.",
                   "enum": [
                     "hold",
                     "exit-to-cash"

@@ -276,7 +276,8 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	// A strategy that sells on its cost basis reconciles its book of fills before every sale; its checkpoint lives in
 	// the unit's state directory, so a restart rescans the chain, if ever, only from the last agreed block.
 	var basis farmhand.BasisChecker
-	if spec.VerifyBasis && eng.Sells() && cfg.Fills != nil {
+	expiryExit := ver.Settings.WeathervaneV3 != nil && ver.Settings.WeathervaneV3.ExitBeforeExpiry
+	if (spec.VerifyBasis && eng.Sells() && cfg.Fills != nil) || expiryExit {
 		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
 			Logs: cfg.Logs, Receipts: f.backend, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
 	}

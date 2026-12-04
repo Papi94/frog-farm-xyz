@@ -717,3 +717,119 @@ const WeathervaneV2Schema = {
   }
 } as const;
 export const validateWeathervaneV2Shape = (value: unknown) => schemaIssues(WeathervaneV2Schema, value);
+
+export type WeathervaneV3Settings = { "schemaVersion": "3"; "farmhand": "weathervane"; "rulebook": "regime-switch-2.0.0"; "chainId": number; "stable": string; "asset": string; "maDays": number; "hysteresisPct": number; "riskOnSharePct": number; "rebalanceBandPct": number; "lossParkPct": number; "onPark": "hold" | "exit-to-cash"; "resumeNonce": number; "fillCostAlertBps"?: number; "decisionModel": "off" | "shadow" | "on"; "modelThresholdPct"?: number; "newsGate": "on" | "off"; "exitBeforeExpiry"?: boolean };
+const WeathervaneV3Schema = {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "rulebook",
+    "chainId",
+    "stable",
+    "asset",
+    "maDays",
+    "hysteresisPct",
+    "riskOnSharePct",
+    "rebalanceBandPct",
+    "lossParkPct",
+    "onPark",
+    "resumeNonce",
+    "decisionModel",
+    "newsGate"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "3"
+    },
+    "farmhand": {
+      "const": "weathervane"
+    },
+    "rulebook": {
+      "enum": [
+        "regime-switch-2.0.0"
+      ]
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "stable": {
+      "$ref": "#/$defs/address"
+    },
+    "asset": {
+      "$ref": "#/$defs/address"
+    },
+    "maDays": {
+      "type": "integer",
+      "minimum": 20,
+      "maximum": 200
+    },
+    "hysteresisPct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "riskOnSharePct": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 80
+    },
+    "rebalanceBandPct": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 15
+    },
+    "lossParkPct": {
+      "type": "integer",
+      "minimum": 8,
+      "maximum": 20
+    },
+    "onPark": {
+      "enum": [
+        "hold",
+        "exit-to-cash"
+      ]
+    },
+    "resumeNonce": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fillCostAlertBps": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 140
+    },
+    "decisionModel": {
+      "enum": [
+        "off",
+        "shadow",
+        "on"
+      ]
+    },
+    "modelThresholdPct": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 80
+    },
+    "newsGate": {
+      "enum": [
+        "on",
+        "off"
+      ]
+    },
+    "exitBeforeExpiry": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    }
+  }
+} as const;
+export const validateWeathervaneV3Shape = (value: unknown) => schemaIssues(WeathervaneV3Schema, value);

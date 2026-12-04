@@ -404,6 +404,32 @@
         ]
       },
       "want": "Buying is stopped. Weathervane can still move your tWBTC to cash."
+    },
+    {
+      "name": "wv-expiry-exit",
+      "description": "The final-day sell reason includes the sell permit expiry.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "expiry-exit",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "stable",
+            "kind": "symbol",
+            "value": "tUSDC"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Moving tWBTC to tUSDC before the sell permit expires at Dec 8 16:00 UTC."
     }
   ]
 }

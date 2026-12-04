@@ -967,6 +967,58 @@
           }
         ]
       },
+      "expiry-cash": {
+        "group": "reason",
+        "template": "Holding {stable} until the sell permit expires at {at}.",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-exit": {
+        "group": "reason",
+        "template": "Moving {asset} to {stable} before the sell permit expires at {at}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-exit-pending": {
+        "group": "reason",
+        "template": "Waiting for an earlier {asset} trade to settle before selling again.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "expiry-no-sell-permit": {
+        "group": "reason",
+        "template": "Held. The final-day exit needs an active {asset} sell permit.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
       "fill-cost-high": {
         "group": "reason",
         "template": "Held new {asset} buys and trims until {until}. A recent fill landed {gap} below the Chainlink price, at or beyond the {limit} alert line.",
