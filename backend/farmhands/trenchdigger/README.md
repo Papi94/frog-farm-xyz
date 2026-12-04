@@ -47,7 +47,9 @@ Each asset in a basket has its own position, sale, and finish.
 - **Never twice.** If a sale was sent and its outcome is not known yet, nothing else is sold. The runner reads that
   sale's receipt each tick and counts it once it lands. After 10 minutes the journal names the transaction and how
   long it has waited. If the transaction was dropped and the operator's account has since used its nonce for another
-  transaction, it can never land, and the runner clears it by itself. If it is still waiting in the network, the
+  transaction, it can never land, and the runner clears it by itself once it has seen that twice, at least 5 blocks
+  apart. Every transaction is written to the unit's send log before it is sent, so even a crash right after a sale
+  cannot make the runner forget it. If it is still waiting in the network, the
   operator can replace it with another transaction of the same nonce, and the runner clears it on the next tick.
 - **New settings start fresh.** Sales made under earlier settings stay in the position, but they are not part of the
   sale in progress. New owner settings can start one new take-profit on what is left. They never make a finished or
