@@ -7,10 +7,12 @@ import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAd
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
+import { art } from "@/art/manifest";
 import { AgentProposals } from "@/components/AgentProposals";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
+import { SpotArt } from "@/components/SpotArt";
 import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, FieldPlaque, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { TokenView, VaultState } from "@/lib/chainReads";
@@ -34,7 +36,7 @@ export function WithdrawScreen() {
   }, [readyVault, showOwnerCall]);
   return (
     <>
-      <PageHeading eyebrow="Owner controls" title="Withdraw" description="Only the owner can withdraw funds. Farmhands cannot reach this function." />
+      <PageHeading eyebrow="The Barn · Harvest" title="Harvest to wallet" description="Bring tokens back from your barn to your wallet. Only the owner can reach withdraw." />
       <VaultGate scope={scope}>
         {(state) => (
           <>
@@ -113,10 +115,13 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   return (
     <section className="card flow-form-sheet flow-withdraw-sheet ledger-sheet">
       <div className="flow-form-kicker">
-        <Icon name="wallet" /> OWNER WITHDRAWAL
+        <Icon name="crate" /> OWNER HARVEST
       </div>
       <div className="card-head">
-        <h2>Bring in your harvest.</h2>
+        <div className="game-inline-hero-title">
+          <SpotArt asset={art.vaultBarnChest} className="game-inline-chest" />
+          <h2>Bring in your harvest.</h2>
+        </div>
         <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
       </div>
       <div className="flow-balance-wallet">
