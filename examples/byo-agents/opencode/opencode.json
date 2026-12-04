@@ -1,0 +1,31 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["STRATEGY.md"],
+  "permission": {
+    "edit": "deny",
+    "bash": "ask",
+    "webfetch": "allow",
+    "websearch": "allow"
+  },
+  "mcp": {
+    "frogfarm": {
+      "type": "local",
+      "command": [
+        "{env:FROGFARM_AGENT_BIN}",
+        "mcp",
+        "--chain",
+        "296",
+        "--vault",
+        "{env:FROGFARM_VAULT}",
+        "--practice",
+        "--testnet-only"
+      ],
+      "environment": {
+        "OPERATOR_KEY_FILE": "{env:FROGFARM_OPERATOR_KEY_FILE}",
+        "REPORTER_KEY_FILE": "{env:FROGFARM_REPORTER_KEY_FILE}"
+      },
+      "enabled": true,
+      "timeout": 70000
+    }
+  }
+}
