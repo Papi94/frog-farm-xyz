@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -308,5 +310,29 @@ func TestMCPStopsAtEOF(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("mcp did not stop at EOF")
+	}
+}
+
+// The production RPC client refuses a redirect away from the pinned URL and never reaches the target.
+func TestRPCRedirectRefused(t *testing.T) {
+	hit := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x128"}`))
+	}))
+	defer target.Close()
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL, status)
+		}))
+		chain, _ := agent.Pinned().Select(296, true)
+		if _, err := dialRPC(context.Background(), chain, redirect.URL); err == nil {
+			t.Errorf("%d: dial succeeded through a redirect", status)
+		}
+		redirect.Close()
+	}
+	if hit != 0 {
+		t.Fatalf("the redirect target was reached %d times", hit)
 	}
 }

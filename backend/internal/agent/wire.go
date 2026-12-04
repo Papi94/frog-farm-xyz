@@ -185,3 +185,49 @@ func (v *Farmhand) UnmarshalJSON(b []byte) error {
 	*v = Farmhand(s)
 	return err
 }
+
+// Settings statuses and the settings verifier codes the summary may name (summary.v1 plan.settingsStatus and
+// plan.settingsInvalidCode). manifest_test checks SettingsInvalidCodes against catalog.json.
+var (
+	settingsStatuses = []string{"verified", "missing", "invalid"}
+	// SettingsInvalidCodes are the catalog's plan-group codes other than plan-*, liveness-* and settings-*.
+	SettingsInvalidCodes = []string{
+		"amount-above-cap", "amount-precision", "asset-is-stable", "bad-json", "bad-magic", "band-outside-range",
+		"basket-duplicate-asset", "basket-sum", "basket-target-total", "buy-not-granted", "calldata-malformed",
+		"chain-mismatch", "duplicate-key", "execution-unavailable", "feed-answer-invalid", "feed-stale",
+		"max-buys-above-rate", "no-owner-event", "not-canonical", "not-owner", "oracle-check-disabled",
+		"schema-invalid", "sell-not-granted", "spread-above-default", "staleness-above-default", "suffix-missing",
+		"token-not-allowed", "too-large", "trailing-bytes", "trigger-duplicate", "trim-not-above-target", "truncated",
+		"tx-failed", "wrong-target",
+	}
+)
+
+// SettingsStatus is summary.v1 plan.settingsStatus.
+type SettingsStatus string
+
+func (v *SettingsStatus) UnmarshalJSON(b []byte) error {
+	s, err := enum(b, settingsStatuses)
+	*v = SettingsStatus(s)
+	return err
+}
+
+// SettingsInvalidCode is summary.v1 plan.settingsInvalidCode.
+type SettingsInvalidCode string
+
+func (v *SettingsInvalidCode) UnmarshalJSON(b []byte) error {
+	s, err := enum(b, SettingsInvalidCodes)
+	*v = SettingsInvalidCode(s)
+	return err
+}
+
+// presentObject records only that a JSON object was there. The agent never reads or passes on its content; it
+// decodes plan.settings this way to check the schema's pairing rules.
+type presentObject struct{}
+
+func (v *presentObject) UnmarshalJSON(b []byte) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		return errInvalid
+	}
+	return nil
+}

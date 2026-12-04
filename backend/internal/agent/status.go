@@ -74,16 +74,20 @@ type Liveness struct {
 // web app shows. Without the summary the agent does not guess a state: StatusCode is null and only the grant-derived
 // fields are set.
 type FarmhandState struct {
-	Source          string    `json:"source"`
-	ActiveAgentKind string    `json:"activeAgentKind"`
-	ActiveOperators []string  `json:"activeOperators"`
-	PlanID          *string   `json:"planId"`
-	PlanKind        *string   `json:"planKind"`
-	Farmhand        *string   `json:"farmhand"`
-	StatusCode      *string   `json:"statusCode"`
-	Activity        *string   `json:"activity"`
-	EndReason       *string   `json:"endReason"`
-	Liveness        *Liveness `json:"liveness"`
+	Source          string   `json:"source"`
+	ActiveAgentKind string   `json:"activeAgentKind"`
+	ActiveOperators []string `json:"activeOperators"`
+	PlanID          *string  `json:"planId"`
+	PlanKind        *string  `json:"planKind"`
+	Farmhand        *string  `json:"farmhand"`
+	// SettingsStatus is verified, missing or invalid for a hosted plan, null for BYO. SettingsInvalidCode names the
+	// failed settings check. The agent checks these pairings but never reads the settings themselves.
+	SettingsStatus      *string   `json:"settingsStatus"`
+	SettingsInvalidCode *string   `json:"settingsInvalidCode"`
+	StatusCode          *string   `json:"statusCode"`
+	Activity            *string   `json:"activity"`
+	EndReason           *string   `json:"endReason"`
+	Liveness            *Liveness `json:"liveness"`
 	// LatestReasonCode is the newest signed report's code. A BYO agent's x- code is its own and is untrusted.
 	LatestReasonCode *string `json:"latestReasonCode"`
 	ChainNote        *string `json:"chainNote"`
@@ -183,15 +187,20 @@ func itoa(n int) string { return big.NewInt(int64(n)).String() }
 
 // summaryDoc is the part of summary.v1 the agent reads, in checked types.
 type summaryDoc struct {
+	ChainID   uint64     `json:"chainId"`
+	Vault     Address    `json:"vault"`
 	ChainNote *ChainNote `json:"chainNote"`
 	Plan      *struct {
-		PlanID    Hash          `json:"planId"`
-		Kind      PlanKind      `json:"kind"`
-		Farmhand  *Farmhand     `json:"farmhand"`
-		State     PlanState     `json:"state"`
-		Activity  *PlanActivity `json:"activity"`
-		EndReason *EndReason    `json:"endReason"`
-		Liveness  *struct {
+		PlanID              Hash                 `json:"planId"`
+		Kind                PlanKind             `json:"kind"`
+		Farmhand            *Farmhand            `json:"farmhand"`
+		Settings            *presentObject       `json:"settings"`
+		SettingsStatus      *SettingsStatus      `json:"settingsStatus"`
+		SettingsInvalidCode *SettingsInvalidCode `json:"settingsInvalidCode"`
+		State               PlanState            `json:"state"`
+		Activity            *PlanActivity        `json:"activity"`
+		EndReason           *EndReason           `json:"endReason"`
+		Liveness            *struct {
 			Status      LivenessStatus `json:"status"`
 			LastCheckAt *UnixTime      `json:"lastCheckAt"`
 			NextCheckAt *UnixTime      `json:"nextCheckAt"`
@@ -211,9 +220,12 @@ func (a *Agent) summary(ctx context.Context) (*summaryDoc, error) {
 	if err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault)+"/summary", &s); err != nil {
 		return nil, err
 	}
+	// The summary must be this vault's, on this chain.
+	if s.ChainID != a.o.Chain.ChainID || string(s.Vault) != hexAddr(a.o.Vault) {
+		return nil, errInvalid
+	}
 	if s.Plan != nil {
-		// summary.v1: a BYO plan has no Farmhand; a hosted plan always names one.
-		if (s.Plan.Kind == "byo") != (s.Plan.Farmhand == nil) {
+		if !s.planPairingValid() {
 			return nil, errInvalid
 		}
 		if len(s.Plan.Assets) > maxSummaryAssets {
@@ -226,6 +238,37 @@ func (a *Agent) summary(ctx context.Context) (*summaryDoc, error) {
 		}
 	}
 	return &s, nil
+}
+
+// planPairingValid applies summary.v1's plan rules: kind against farmhand, settings, settingsStatus and
+// settingsInvalidCode, and state against activity and endReason.
+func (s *summaryDoc) planPairingValid() bool {
+	p := s.Plan
+	switch p.Kind {
+	case "byo":
+		if p.Farmhand != nil || p.Settings != nil || p.SettingsStatus != nil || p.SettingsInvalidCode != nil {
+			return false
+		}
+	case "hosted":
+		if p.SettingsStatus == nil {
+			return false
+		}
+		verified := *p.SettingsStatus == "verified"
+		if verified != (p.Farmhand != nil) || verified != (p.Settings != nil) ||
+			(*p.SettingsStatus == "invalid") != (p.SettingsInvalidCode != nil) {
+			return false
+		}
+	default:
+		return false
+	}
+	switch p.State {
+	case "running":
+		return p.Activity != nil && p.EndReason == nil
+	case "finished":
+		return p.Activity == nil && p.EndReason != nil
+	default:
+		return p.Activity == nil && p.EndReason == nil
+	}
 }
 
 func strPtr[T ~string](v *T) *string {
@@ -322,6 +365,7 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 		fs.ChainNote = strPtr(s.ChainNote)
 		if p := s.Plan; p != nil {
 			fs.PlanID, fs.PlanKind, fs.Farmhand = strPtr(&p.PlanID), strPtr(&p.Kind), strPtr(p.Farmhand)
+			fs.SettingsStatus, fs.SettingsInvalidCode = strPtr(p.SettingsStatus), strPtr(p.SettingsInvalidCode)
 			fs.StatusCode, fs.Activity, fs.EndReason = strPtr(&p.State), strPtr(p.Activity), strPtr(p.EndReason)
 			if l := p.Liveness; l != nil {
 				fs.Liveness = &Liveness{Status: string(l.Status), LastCheckAt: strPtr(l.LastCheckAt), NextCheckAt: strPtr(l.NextCheckAt)}

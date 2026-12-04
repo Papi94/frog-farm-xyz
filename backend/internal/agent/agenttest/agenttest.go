@@ -323,10 +323,44 @@ type Response struct {
 	Body   string
 }
 
-// NewIndexer starts the fixture read API. The summary is S0's weathervane-sell-only example; /fills is not served,
-// as on the live indexer before #36.
+// fill2 is grant 2's one fill, the same Executed event as the /executions fixture.
+const fill2 = `{"grantId":"2","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","amountIn":"10000000","amountOut":"16640","block":43921990,"blockTime":1796388000,"txHash":"0x2222222222222222222222222222222222222222222222222222222222222222","logIndex":3}`
+
+// ledger is #36's /fills answer for the listed grants; only grant 2 has a fill.
+func ledger(grants ...string) string {
+	var byGrant []string
+	for _, g := range grants {
+		if g == "2" {
+			byGrant = append(byGrant, `{"grantId":"2","count":1,"amountIn":"10000000","amountOut":"16640"}`)
+		} else {
+			byGrant = append(byGrant, `{"grantId":"`+g+`","count":0,"amountIn":"0","amountOut":"0"}`)
+		}
+	}
+	return `{"vault":"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272","grants":["` + strings.Join(grants, `","`) + `"],` +
+		`"indexedBlock":43922300,"fromBlock":43891193,"count":1,"lastBlock":43921990,` +
+		`"fingerprint":"0x4444444444444444444444444444444444444444444444444444444444444444",` +
+		`"byGrant":[` + strings.Join(byGrant, ",") + `],"fills":[` + fill2 + `]}`
+}
+
+// Summary returns an S0 summary.v1 fixture (relative to schemas/examples/indexer/summary.v1) with its vault set to
+// the fixture vault, so it can be served as this vault's summary.
+func Summary(rel string) ([]byte, error) {
+	b, err := os.ReadFile(RepoPath("schemas/examples/indexer/summary.v1/" + rel))
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, err
+	}
+	doc["vault"] = strings.ToLower(Vault.Hex())
+	return json.Marshal(doc)
+}
+
+// NewIndexer starts the fixture read API. The summary is S0's weathervane-sell-only example on the fixture vault, and
+// /fills serves #36's ledger; tests delete those routes to exercise the fallbacks the live indexer still needs.
 func NewIndexer() (*Indexer, error) {
-	summary, err := os.ReadFile(RepoPath("schemas/examples/indexer/summary.v1/valid/weathervane-sell-only.json"))
+	summary, err := Summary("valid/weathervane-sell-only.json")
 	if err != nil {
 		return nil, err
 	}
@@ -349,6 +383,8 @@ func NewIndexer() (*Indexer, error) {
 		v + "/summary":                        {200, string(summary)},
 		v + "/executions?grantId=1&limit=200": {200, `{"items":[],"total":0,"nextOffset":null}`},
 		v + "/executions?grantId=2&limit=200": {200, `{"items":[` + exec2 + `],"total":1,"nextOffset":null}`},
+		v + "/fills?grants=1,2":               {200, ledger("1", "2")},
+		v + "/fills?grants=2":                 {200, ledger("2")},
 		v + "/grants/1/reports?limit=25":      {200, `{"items":[],"total":0,"nextOffset":null}`},
 		v + "/grants/2/reports?limit=25":      {200, `{"items":[` + report + `],"total":1,"nextOffset":null}`},
 		"/v1/vaults/0x0000000000000000000000000000000000000000": {404, `{"error":"unknown-vault"}`},
@@ -399,15 +435,22 @@ func Now() time.Time { return time.Unix(BlockTime, 0) }
 // SignedReport returns a report-record.v1 for the fixture vault, signed by the fixture reporter and authorized by the
 // fixture operator, as the read API serves it.
 func SignedReport(grantID int64, sequence uint64, payload []byte) ([]byte, error) {
+	return SignedReportBy(OperatorKey, ReporterKey, grantID, sequence, BlockTime-500, payload)
+}
+
+// SignedReportBy is SignedReport with any operator and reporter key and issue time: a record that is
+// self-consistent whoever signed it.
+func SignedReportBy(opKey, repKey *ecdsa.PrivateKey, grantID int64, sequence, issuedAt uint64, payload []byte) ([]byte, error) {
 	g := big.NewInt(grantID)
-	auth, err := report.SignAuthorization(296, report.Authorization{Vault: Vault, GrantID: g, Operator: BYOOperator,
-		Reporter: crypto.PubkeyToAddress(ReporterKey.PublicKey), Nonce: 1, ExpiresAt: BlockTime + 86400}, OperatorKey)
+	op, rep := crypto.PubkeyToAddress(opKey.PublicKey), crypto.PubkeyToAddress(repKey.PublicKey)
+	auth, err := report.SignAuthorization(296, report.Authorization{Vault: Vault, GrantID: g, Operator: op,
+		Reporter: rep, Nonce: 1, ExpiresAt: issuedAt + 86400}, opKey)
 	if err != nil {
 		return nil, err
 	}
-	req, err := report.SignReport(296, report.Report{Vault: Vault, GrantID: g, Operator: BYOOperator,
-		Reporter: crypto.PubkeyToAddress(ReporterKey.PublicKey), Sequence: sequence, IssuedAt: BlockTime - 500, Kind: report.KindHold},
-		payload, ReporterKey)
+	req, err := report.SignReport(296, report.Report{Vault: Vault, GrantID: g, Operator: op,
+		Reporter: rep, Sequence: sequence, IssuedAt: issuedAt, Kind: report.KindHold},
+		payload, repKey)
 	if err != nil {
 		return nil, err
 	}
