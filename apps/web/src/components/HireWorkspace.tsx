@@ -432,7 +432,7 @@ export function HireWorkspace({
         <aside className="price-guard-caveat" aria-label="Price check heads-up">
           <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
-            <strong>Fair-price heads-up on {config.name}</strong>
+            <strong>Price check heads-up on {config.name}</strong>
             <p>
               This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe. You can still build, simulate, and sign permissions normally.
             </p>

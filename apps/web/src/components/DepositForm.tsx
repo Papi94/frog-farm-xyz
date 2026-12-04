@@ -231,7 +231,7 @@ export function DepositForm({
       <div className="barn-stock-head">
         <div>
           <span className="barn-kicker">
-            <Icon name="sprout" /> DEPOSIT FUNDS · STOCK THE BARN
+            <Icon name="sprout" /> DEPOSIT FUNDS
           </span>
           <h2>Deposit tokens into your vault</h2>
           <p className="muted small">

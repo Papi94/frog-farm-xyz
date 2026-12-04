@@ -83,7 +83,7 @@ export function PermissionsScreen() {
         <div className="permit-hero-lead">
           <SpotArt asset={art.contractScrollSeal} className="permit-hero-scroll" />
           <div>
-            <p className="eyebrow">PERMISSIONS · CONTRACT DESK</p>
+            <p className="eyebrow">PERMISSIONS</p>
             <h1>Hire a Farmhand</h1>
             {scope.vault && (
               <p>

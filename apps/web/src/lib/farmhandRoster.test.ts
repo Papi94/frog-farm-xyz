@@ -154,7 +154,7 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(perf.deltaUsd).toBeGreaterThan(0.74);
   });
 
-  it("returns an honest empty journal summary when no events exist", () => {
-    expect(latestJournalEntry({ config: hedera, state: makeState(), activity: [] }).title).toBe("No journal entries yet");
+  it("returns an honest empty activity summary when no events exist", () => {
+    expect(latestJournalEntry({ config: hedera, state: makeState(), activity: [] }).title).toBe("No activity entries yet");
   });
 });

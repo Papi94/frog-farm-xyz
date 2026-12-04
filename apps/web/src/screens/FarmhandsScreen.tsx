@@ -42,9 +42,9 @@ export function FarmhandsScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Trading agents · The Crew"
+        eyebrow="Trading agents"
         title="Farmhands"
-        description="Automated agents that trade inside the limits your vault enforces on-chain. One strategy family, plus a path for your own agent."
+        description="Automated agents that trade inside the limits your vault enforces on-chain. Pick a Farmhand strategy or bring your own agent."
         actions={
           config.factory ? (
             <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
@@ -78,7 +78,7 @@ export function FarmhandsScreen() {
             <p className="muted small">{journal.summary}</p>
             {vault && (
               <Link className="text-link small" href={activityHref}>
-                Open full journal <Icon name="arrow" />
+                Open full activity <Icon name="arrow" />
               </Link>
             )}
           </article>

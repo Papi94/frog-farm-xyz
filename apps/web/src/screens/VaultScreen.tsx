@@ -174,7 +174,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
         <div className="barn-hero-rail">
           <div className="barn-hero-id">
             <span className="barn-kicker">
-              <Icon name="barn" /> YOUR VAULT · THE BARN
+              <Icon name="barn" /> YOUR VAULT
             </span>
             <h1>{scope.name}</h1>
             <p className="barn-hero-caption">Your vault holds the tokens your Farmhands may trade. Only you can withdraw.</p>
@@ -182,7 +182,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...FIELD_STATUS[status]} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Price Guard off" kind="danger" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
           </div>
         </div>
 
@@ -390,14 +390,14 @@ function Balances({
         </table>
         {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available on this network yet.</p>}
         <p className="vault-ledger-note">
-          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain Price Guard floor.
+          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain price check.
         </p>
       </section>
 
       <section className="card">
         <div className="card-head">
           <div>
-            <span className="eyebrow">PRICE GUARD RULES</span>
+            <span className="eyebrow">PRICE CHECK RULES</span>
             <h2>Allowed tokens</h2>
           </div>
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
@@ -409,7 +409,7 @@ function Balances({
             <thead>
               <tr>
                 <th>Token</th>
-                <th>Price Guard</th>
+                <th>Price check</th>
                 <th>Chainlink feed</th>
                 <th>Max spread</th>
                 <th>Max age</th>
@@ -427,9 +427,9 @@ function Balances({
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Price Guard OFF" kind="danger" />
+                        <Status label="Price check off" kind="danger" />
                       ) : (
-                        <Status label="Price Guard on" kind="success" />
+                        <Status label="Price check on" kind="success" />
                       )}
                     </td>
                     <td>{c.allowed && !c.oracleCheckDisabled ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed) : "-"}</td>
@@ -638,7 +638,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="Your crew starts here"
+        eyebrow="Your Farmhands"
         title="No Farmhand hired yet."
         description="Hire Weathervane or grant permissions to your own agent when you are ready."
         actions={
@@ -679,7 +679,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
             <h3>{journal.title}</h3>
             <p className="muted small">{journal.summary}</p>
             <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=activity`}>
-              Open full journal <Icon name="arrow" />
+              Open full activity <Icon name="arrow" />
             </Link>
           </article>
 

@@ -325,7 +325,7 @@ export function latestJournalEntry(input: {
   const first = activity[0];
   if (!first) {
     return {
-      title: "No journal entries yet",
+      title: "No activity entries yet",
       summary: "Every permission, trade, and revocation appears here straight from the chain.",
     };
   }

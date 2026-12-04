@@ -39,7 +39,7 @@ export function WithdrawScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Vault · Harvest to wallet"
+        eyebrow="Vault · Withdraw"
         title="Withdraw funds"
         description="Move tokens out of your vault back to your wallet. Only the vault owner can withdraw."
       />

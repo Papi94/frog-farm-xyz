@@ -91,7 +91,7 @@ export function ActivityList({ items, chainItems, state, config, permit }: {
           onClose={close}
           footer={
             <button type="button" className="btn btn-primary" onClick={close}>
-              Close journal entry
+              Close activity entry
             </button>
           }
         >

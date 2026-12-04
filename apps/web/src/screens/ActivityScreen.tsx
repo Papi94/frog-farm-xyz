@@ -19,7 +19,7 @@ export function ActivityScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="On-chain activity · Farm Ledger"
+        eyebrow="On-chain activity"
         title="Activity"
         description={`Verified on-chain trades, deposits, withdrawals, permission changes, and owner calls for ${scope.vault ? scope.name : "your vault"}.`}
       />

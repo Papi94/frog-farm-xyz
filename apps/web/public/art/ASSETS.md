@@ -23,7 +23,7 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `seed-satchel.webp` | 384 × 256 · 27,000 B · alpha | Unassigned fields, setup parameters, loading and pending transactions |
 | `custom-agent-farmhand.webp` | 384 × 370 · 41,386 B · alpha | Pepe mechanic for the home shortcut to operator permissions |
 | `farm-world-bg.webp` | 1376 × 768 · 130,076 B | Calm countryside Frog Farm meadow backdrop for secondary folio screens |
-| `farm-world-bg-home.webp` | 1376 × 768 · 143,546 B | Home screen backdrop with solar-roofed barn, silo antenna, Weathervane beside the barn, Trench Digger digging at the right field edge, and subtle multi-chain/DeFi farm markers (rustic "H" fence post, blue-circle mailbox, tiny brass hayloft hexagon), leaving the center calm behind the onboarding card |
+| `farm-world-bg-home.webp` | 1376 × 768 · 143,650 B | Home screen backdrop with solar-roofed barn, silo antenna, Weathervane beside the barn, Trench Digger in a black-and-purple Hedera "H" cap digging at the right field edge, and subtle multi-chain/DeFi farm markers (rustic "H" fence post, blue-circle mailbox, tiny brass hayloft hexagon), leaving the center calm behind the onboarding card |
 | `farmer-welcome.webp` | 474 × 680 · 83,682 B · alpha | Classic Pepe farmer with a single woven straw hat, plaid shirt, denim overalls, garden spade and potted seedling |
 | `farmhand-weathervane.webp` | 472 × 620 · 63,206 B · alpha | Weathervane, classic Pepe Farmhand in a single straw hat and field vest holding a brass weathervane staff and notebook (active pose) |
 | `farmhand-weathervane-resting.webp` | 452 × 560 · 70,600 B · alpha | Weathervane Pepe resting calmly on a wooden crate beside his brass weathervane staff (resting in cash / idle pose) |

@@ -19,7 +19,7 @@ export function RevokeScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Permissions · Stop-Work Gate"
+        eyebrow="Permissions · Revoke"
         title="Revoke permissions"
         description="Permanently revoking a permission stops every later trade under it immediately on-chain. Your tokens stay safe in your vault, and you can hire again later."
       />

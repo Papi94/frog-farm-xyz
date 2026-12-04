@@ -22,7 +22,7 @@ export function SettingsScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Settings & tools · Tool Shed"
+        eyebrow="Settings"
         title="Settings & networks"
         description="Display preferences for this browser and live contract records across all supported networks."
       />

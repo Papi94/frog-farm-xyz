@@ -272,9 +272,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
 
             {shedOpen && (
-              <div className="game-shed-menu" role="menu" aria-label="Settings and tools">
+              <div className="game-shed-menu" role="menu" aria-label="Settings">
                 <p className="game-shed-heading">
-                  Settings &amp; tools <span className="game-shed-sub">Tool Shed</span>
+                  Settings
                 </p>
                 {config.factory && (
                   <>
@@ -295,8 +295,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Link role="menuitem" href={vaultHref("/activity", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="journal" />
                       <span>
-                        <strong>Activity journal</strong>
-                        <small>Verified on-chain trades, deposits, and permit changes</small>
+                        <strong>Activity</strong>
+                        <small>Verified on-chain trades, deposits, and permission changes</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
@@ -326,7 +326,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   <Icon name="shield" />
                   <span>
-                    <strong>Safety rules &amp; Price Guard</strong>
+                    <strong>Safety rules &amp; Price check</strong>
                     <small>How your vault enforces on-chain limits</small>
                   </span>
                 </button>

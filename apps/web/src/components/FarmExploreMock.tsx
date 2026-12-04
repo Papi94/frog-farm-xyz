@@ -173,7 +173,7 @@ export function FarmExploreMock({
           <div className="explore-sandbox-id">
             <span className="explore-sandbox-pill">MOCK EXPLORATION · LIVE CHAIN DATA</span>
             <p className="small muted">
-              Comparing Farmhand characters, calm animations, and Price Guard infrastructure. Default home stays untouched.
+              Comparing Farmhand characters, calm animations, and price check infrastructure. Default home stays untouched.
             </p>
           </div>
           <div className="explore-mode-links" role="navigation" aria-label="Exploration directions">
@@ -345,7 +345,7 @@ export function FarmExploreMock({
                   <span className="explore-char-plate">
                     <strong>Weathervane</strong>
                     <Status label={isHired ? displayedMeta.label : "Ready to hire"} kind={isHired ? displayedMeta.kind : "neutral"} />
-                    <small>Tap for status, journal, and P&amp;L</small>
+                    <small>Tap for status, activity, and P&amp;L</small>
                   </span>
                 </button>
               </div>
@@ -364,7 +364,7 @@ export function FarmExploreMock({
               {/* Field-edge unhired crew */}
               <div className={`explore-fence-crew explore-fence-${mode.toLowerCase()}`}>
                 <div className="explore-fence-head">
-                  <strong>{mode === "C" ? "Crew bench · available Farmhands" : "At the field edge · available to hire"}</strong>
+                  <strong>{mode === "C" ? "Available Farmhands" : "At the field edge · available to hire"}</strong>
                   <span className="small muted">Tap any Farmhand to read what it does and hire it on this vault</span>
                 </div>
                 <div className="explore-fence-row">
@@ -405,7 +405,7 @@ export function FarmExploreMock({
                   <dd>{liveStatus.sentence}</dd>
                 </div>
                 <div>
-                  <dt>2. Latest journal entry</dt>
+                  <dt>2. Latest activity entry</dt>
                   <dd>
                     <strong>{journal.title}:</strong> {journal.summary}
                   </dd>
@@ -485,17 +485,17 @@ export function FarmExploreMock({
                 <p className="small muted">
                   {inspectedStrategy.id === "weathervane" && isHired
                     ? liveStatus.sentence
-                    : "Standing ready at the field edge. Nothing can trade until you sign a work permit."}
+                    : "Standing ready at the field edge. Nothing can trade until you sign permissions."}
                 </p>
               </article>
 
               <article className="fh-qa-tile">
                 <span className="fh-qa-kicker">2. WHAT DID IT DO AND WHY?</span>
-                <h4>{inspectedStrategy.id === "weathervane" && isHired ? journal.title : "No journal entries yet"}</h4>
+                <h4>{inspectedStrategy.id === "weathervane" && isHired ? journal.title : "No activity entries yet"}</h4>
                 <p className="small muted">
                   {inspectedStrategy.id === "weathervane" && isHired
                     ? journal.summary
-                    : "Every trade and hold decision writes a signed plain-language entry to your vault ledger."}
+                    : "Every trade and hold decision writes a signed plain-language entry to your vault activity."}
                 </p>
               </article>
 

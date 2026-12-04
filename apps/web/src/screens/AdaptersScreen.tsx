@@ -26,7 +26,7 @@ export function AdaptersScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Settings & tools · Tool Shed"
+        eyebrow="Settings"
         title="Swap adapters"
         description="Typed DEX swap adapters for your vault. Only the owner can turn an adapter on or off, and every permission pins its exact route."
       />
@@ -37,10 +37,10 @@ export function AdaptersScreen() {
       {vault && scope.verified && scope.state.error && <ReadError title="Could not read enabled adapters" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>{errorMessage(scope.state.error)}</ReadError>}
       {vault && scope.origin.data?.status === "unverified" && <Notice kind="danger">{scope.origin.data.reason} Adapter changes are not offered.</Notice>}
       {config.routeUnavailable && (
-        <aside className="price-guard-caveat" aria-label="Price Guard heads-up">
+        <aside className="price-guard-caveat" aria-label="Price check heads-up">
           <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
           <div>
-            <strong>Price Guard heads-up on {config.name}</strong>
+            <strong>Price check heads-up on {config.name}</strong>
             <p>This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe.</p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>

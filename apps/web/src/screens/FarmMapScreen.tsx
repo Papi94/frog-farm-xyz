@@ -131,7 +131,7 @@ export function FarmMapScreen() {
             />
           </figure>
           <div className="meadow-signpost">
-            <FieldLoading label={`Walking the fence line on ${config.name}`} />
+            <FieldLoading label={`Checking vaults on ${config.name}`} />
           </div>
           <div className="meadow-vista-spacer" aria-hidden="true" />
         </section>
@@ -273,7 +273,7 @@ export function FarmMapScreen() {
                   <button type="button" className="meadow-guard-mini" onClick={() => setFenceOpen(true)}>
                     <SpotArt asset={art.priceGuardScale} className="meadow-guard-mini-art" />
                     <span>
-                      <strong>Price Guard on watch</strong>
+                      <strong>Price check active</strong>
                       <small>Every Farmhand trade clears your on-chain Chainlink floor and spend cap.</small>
                     </span>
                   </button>
@@ -513,7 +513,7 @@ function EmptyMeadowStage({
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>
-            <Icon name="shield" /> Price Guard · Chainlink fair-price floor on-chain
+            <Icon name="shield" /> Price check · Chainlink fair price, enforced on-chain
           </button>
         </div>
       </div>
@@ -601,7 +601,7 @@ function FieldPlot({
           {selected && <Icon name="clover" />} {name}
         </strong>
         <span className="meadow-plot-status">{info.label}</span>
-        {unprotected && <span className="field-plot-unprotected">Price Guard off</span>}
+        {unprotected && <span className="field-plot-unprotected">Price check off</span>}
       </span>
     </button>
   );
@@ -645,7 +645,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
       </header>
       <div className="meadow-inspector-body">
         <div className="meadow-inspector-balance">
-          <small>Vault balance · the barn</small>
+          <small>Vault balance</small>
           <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "-"}</strong>
           {usd?.empty ? (
             <small>Empty vault · Deposit tokens to start trading</small>
@@ -678,7 +678,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                   </small>
                 )}
               </div>
-              {fieldHasUnprotectedPermit(state) && <Status label="Price Guard off" kind="danger" />}
+              {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
             </div>
 
             <div className="meadow-inspector-actions">
@@ -727,7 +727,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                 {errorMessage(error)}
               </ReadError>
             ) : (
-              <FieldLoading label="Checking the barn and permits" />
+              <FieldLoading label="Checking vault and permissions" />
             )}
             <Link className="game-btn game-btn-wood" href={vault}>
               Inspect vault <Icon name="arrow" />
@@ -787,7 +787,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
         <ChainLabel name={config.name} testnet={config.testnet} />
         <div className="read-permit-badges">
           <Status {...info} />
-          {unprotected && <Status label="Price Guard off" kind="danger" />}
+          {unprotected && <Status label="Price check off" kind="danger" />}
         </div>
       </div>
       <Link className="ws-field-name" href={vaultHref("/vault", entry.vault)}>
@@ -809,7 +809,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
           <strong>{operators.length === 0 ? "No Farmhand hired yet" : farmhands[config.farmhand].name}</strong>
           <span>
             {operators.length === 0
-              ? "Ready for a work permit"
+              ? "Ready for permissions"
               : `${config.testnet ? "Not working yet · " : ""}Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}
           </span>
         </div>
@@ -820,12 +820,12 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
             {errorMessage(error)}
           </ReadError>
         ) : (
-          <FieldLoading label="Reading the barn" />
+          <FieldLoading label="Reading vault" />
         )
       )}
       {verified && state && active.length > 0 && (
-        <details className="field-permits" aria-label="Active work permits">
-          <summary>Active permits · {active.length}</summary>
+        <details className="field-permits" aria-label="Active permissions">
+          <summary>Active permissions · {active.length}</summary>
           <ul className="field-permit-list">
             {active.map((grant) => (
               <li key={grant.id.toString()}>
@@ -864,7 +864,7 @@ function RecentJournal({ vault }: { vault: Address }) {
     <section className="meadow-journal-strip ws-journal" aria-label="Latest vault activity">
       <div className="meadow-journal-head">
         <strong>
-          <Icon name="journal" /> Latest activity <span className="meadow-bar-flavour">· farm ledger</span>
+          <Icon name="journal" /> Latest activity
         </strong>
         <Link className="text-link" href={vaultHref("/activity", vault)}>
           Open full activity <Icon name="arrow" />

@@ -40,7 +40,7 @@ export const art = {
     src: "/art/farm-world-bg-home.webp",
     width: 1376,
     height: 768,
-    alt: "Sunny hand-illustrated Frog Farm homestead with Weathervane reading the wind beside the solar-roofed red barn, Trench Digger digging at the right field edge, and subtle farm markers along the wooden fence.",
+    alt: "Sunny hand-illustrated Frog Farm homestead with Weathervane reading the wind beside the solar-roofed red barn, Trench Digger wearing a black and purple Hedera H cap digging at the right field edge, and subtle farm markers along the wooden fence.",
   },
   farmerWelcome: {
     src: "/art/farmer-welcome.webp",
@@ -58,7 +58,7 @@ export const art = {
     src: "/art/contract-scroll-seal.webp",
     width: 516,
     height: 560,
-    alt: "Rolled parchment work permit scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
+    alt: "Rolled parchment permission scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
   },
   weathervane: {
     src: "/art/farmhand-weathervane.webp",

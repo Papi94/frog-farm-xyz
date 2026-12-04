@@ -69,7 +69,7 @@ export function ConfigureScreen() {
           <div className="strategy-footnote">
             <strong>Markets covered</strong>
             <p className="muted small">
-              Hedera: BTC and ETH. Base: BTC, ETH, and about 10 tokenized stocks once Base mainnet deploys. Every decision writes a signed journal entry in plain sentences.
+              Hedera: BTC and ETH. Base: BTC, ETH, and about 10 tokenized stocks once Base mainnet deploys. Every decision writes a signed activity entry in plain sentences.
             </p>
           </div>
 

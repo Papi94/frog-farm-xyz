@@ -20,7 +20,7 @@ it("compares exact raw cap and small sell amounts against their own floors", asy
   expect(floor.mock.calls).toEqual(quote.mock.calls);
   expect(result).toMatchObject({ cap: { kind: "blocked", quote: 620n, floor: 1_000n }, small: { kind: "passes", input: 10n } });
   expect(routeAvailabilityText(result, { symbol: "WETH", decimals: 3 }, { symbol: "USDC", decimals: 3 }))
-    .toContain("small size passed at 0.01 WETH. Price Guard blocks the 1 WETH cap right now (quote 0.62 USDC < floor 1 USDC)");
+    .toContain("small size passed at 0.01 WETH. Price check blocks the 1 WETH cap right now (quote 0.62 USDC < floor 1 USDC)");
 });
 
 it("flags blocked buys, reports unavailable RPCs and does not treat oracle opt-out as a pass", async () => {
