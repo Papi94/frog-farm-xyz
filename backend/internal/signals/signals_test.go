@@ -242,3 +242,23 @@ func TestFetchMarketFailsClosed(t *testing.T) {
 		t.Fatalf("market %+v", m)
 	}
 }
+
+// A stale reading counts as a failure.
+func TestReadingFreshness(t *testing.T) {
+	r := Reading[int]{At: now.Add(-3 * time.Hour), MaxAge: 2 * time.Hour}
+	if r.Fresh(now) || !(Reading[int]{At: now.Add(-time.Hour), MaxAge: 2 * time.Hour}).Fresh(now) ||
+		(Reading[int]{At: now.Add(time.Minute), MaxAge: time.Hour}).Fresh(now) || (Reading[int]{MaxAge: time.Hour}).Fresh(now) {
+		t.Fatal("freshness")
+	}
+	var _ Source[[]Candle] = CandleSource{}
+	var _ Source[[]FundingPoint] = FundingSource{}
+	var _ Source[[]Candle] = DVOLSource{}
+	var _ Source[struct{}] = staticSource{}
+}
+
+type staticSource struct{}
+
+func (staticSource) Name() string { return "static" }
+func (staticSource) Fetch(context.Context) (Reading[struct{}], error) {
+	return Reading[struct{}]{Source: "static", At: now, MaxAge: time.Hour}, nil
+}

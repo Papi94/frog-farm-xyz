@@ -237,47 +237,43 @@ func LatestDVOL(bars []Candle, now time.Time, maxAge time.Duration) *float64 {
 	return nil
 }
 
-// FetchMarket fetches and computes every market signal. A failed source leaves its signals unknown and is named in
-// Errors; FetchMarket itself never fails.
+// FetchMarket fetches and computes every market signal with the default BTC sources at a fixed time.
 func (c *Client) FetchMarket(ctx context.Context, now time.Time) Market {
+	return ComputeMarket(ctx, DefaultMarketSources(c, func() time.Time { return now }), now)
+}
+
+// ComputeMarket reads each source and computes the signals. A failed or stale source leaves its signals unknown and
+// is named in Errors; ComputeMarket itself never fails. The signal math (REF, moving averages, typical move,
+// volatility, funding, DVOL) is in the pure functions above; the sources only fetch.
+func ComputeMarket(ctx context.Context, src MarketSources, now time.Time) Market {
 	m := Market{At: now}
 	fail := func(name string) { m.Errors = append(m.Errors, name) }
-
-	cbMin, err := c.CoinbaseCandles(ctx, "BTC-USD", time.Minute, now.Add(-30*time.Minute), now, now)
-	if err != nil {
-		fail("coinbase-1m")
+	candles := func(name string, s Source[[]Candle]) []Candle {
+		r, err := s.Fetch(ctx)
+		if err != nil || !r.Fresh(now) {
+			fail(name)
+			return nil
+		}
+		return r.Value
 	}
-	krMin, err := c.KrakenMinuteCandles(ctx, "XBTUSD", now)
-	if err != nil {
-		fail("kraken-1m")
-	}
+	cbMin := candles("coinbase-1m", src.CoinbaseMinute)
+	krMin := candles("kraken-1m", src.KrakenMinute)
 	m.RefE8, m.CoinbaseRefE8, m.KrakenRefE8, m.RefAt = Reference(cbMin, krMin, now, 15*time.Minute)
 
-	daily, err := c.CoinbaseRange(ctx, "BTC-USD", 24*time.Hour, now.Add(-40*24*time.Hour).Truncate(24*time.Hour), now, now)
-	if err != nil {
-		fail("coinbase-1d")
-	} else {
+	if daily := candles("coinbase-1d", src.CoinbaseDaily); daily != nil {
 		m.MA7E8, m.MA30E8, _ = MovingAverages(daily, now)
 		m.TypicalMoveBps, m.TypicalKnown = TypicalMove(daily, now)
 	}
-
-	hourly, err := c.CoinbaseRange(ctx, "BTC-USD", time.Hour, now.Add(-32*24*time.Hour).Truncate(24*time.Hour), now, now)
-	if err != nil {
-		fail("coinbase-1h")
-	} else {
+	if hourly := candles("coinbase-1h", src.CoinbaseHourly); hourly != nil {
 		m.RV, m.RVMedian, m.CandlesAt, m.RVKnown = Volatility(hourly, now)
 		m.DayAgoE8 = DayAgo(hourly, now)
 	}
-
-	if f, err := c.HyperliquidFunding(ctx, "BTC", now.Add(-25*time.Hour), now); err != nil {
+	if r, err := src.Funding.Fetch(ctx); err != nil || !r.Fresh(now) {
 		fail("hyperliquid-funding")
 	} else {
-		m.FundingE2 = Funding8hE2(f, now)
+		m.FundingE2 = Funding8hE2(r.Value, now)
 	}
-
-	if bars, err := c.DeribitDVOL(ctx, "BTC", now.Add(-3*time.Hour), now, now); err != nil {
-		fail("deribit-dvol")
-	} else {
+	if bars := candles("deribit-dvol", src.DVOL); bars != nil {
 		m.DVOL = LatestDVOL(bars, now, 2*time.Hour)
 	}
 	return m
