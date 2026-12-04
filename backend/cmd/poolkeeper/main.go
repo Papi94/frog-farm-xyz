@@ -2,14 +2,16 @@
 //
 // On testnet there are no arbitrageurs, so a pool that Frog Farm seeded at the Chainlink price drifts away from it
 // whenever Chainlink moves, and the vaults' Chainlink floor then rejects every trade through it. poolkeeper stands in
-// for the missing arbitrageurs, openly: run once (a systemd timer runs it every 5 minutes), it
+// for the missing arbitrageurs, openly: run once (a systemd timer runs it every minute), it
 //
 //  1. reads the pool's slot0 and liquidity and the two tokens' Chainlink USD feeds (from the chain config);
 //  2. when the pool price is more than -threshold-bps from the Chainlink price, or within it but the last oracle
 //     observation is older than -observe-seconds and a re-centre would move the tick, swaps through SwapRouter02
-//     with exactInputSingle and sqrtPriceLimitX96 set to the Chainlink price, so the swap stops exactly there;
+//     with exactInputSingle and sqrtPriceLimitX96 at the Chainlink price, or at most -step-bps from the current
+//     price, so the swap stops exactly there. A large gap closes over several runs (a timer runs it every minute),
+//     and the spot never jumps further from its own time-weighted average than one step;
 //  3. caps each run at -run-bps and each UTC day at -day-bps of the pool's reserve of the input token, so a broken
-//     feed cannot drain the keeper or the pool;
+//     feed cannot drain the keeper or the pool, and spends at most -day-gas-eth of gas per UTC day;
 //  4. never trades while the house operator has a pending transaction or within -guard-seconds of a fleet tick
 //     the indexer announces (heartbeat nextCheckAt of any vault the operator serves); it waits, up to -max-wait;
 //  5. logs every run as JSON and keeps the day's totals in -state.
@@ -67,6 +69,8 @@ type options struct {
 	chainConfig, stateFile, indexer string
 	pool, router, operator          common.Address
 	thresholdBps, runBps, dayBps    int64
+	stepBps                         int64
+	dayGasWei                       *big.Int
 	observeSeconds, maxStaleness    int64
 	guard, maxWait, receiptWait     time.Duration
 	maxFeeWei                       *big.Int
@@ -77,21 +81,23 @@ type options struct {
 func main() {
 	var o options
 	var pool, router, operator string
-	var maxFeeGwei float64
+	var maxFeeGwei, dayGasEth float64
 	flag.StringVar(&o.chainConfig, "chain-config", "", "chain config JSON (RPC, chain ID, tokens with their Chainlink feeds)")
 	flag.StringVar(&pool, "pool", "", "Uniswap v3 pool to keep at the Chainlink price")
 	flag.StringVar(&router, "router", "", "SwapRouter02")
 	flag.StringVar(&o.indexer, "indexer", "", "indexer read API, to see fleet ticks (empty: only the pending-nonce check)")
 	flag.StringVar(&operator, "operator", "", "house Farmhand operator whose trades the keeper must not share a block with")
 	flag.StringVar(&o.stateFile, "state", "", "state file with the UTC day's totals")
-	flag.Int64Var(&o.thresholdBps, "threshold-bps", 50, "re-centre when the pool is more than this far from Chainlink")
+	flag.Int64Var(&o.thresholdBps, "threshold-bps", 30, "re-centre when the pool is more than this far from Chainlink")
+	flag.Int64Var(&o.stepBps, "step-bps", 40, "move the spot at most this far per run, so a TWAP can follow")
+	flag.Float64Var(&dayGasEth, "day-gas-eth", 0.0001, "gas budget per UTC day, in ETH (about 130 swaps on Base Sepolia)")
 	flag.Int64Var(&o.runBps, "run-bps", 200, "per-run cap, basis points of the pool's reserve of the input token")
 	flag.Int64Var(&o.dayBps, "day-bps", 1_000, "per-UTC-day cap, basis points of the pool's reserve of the input token")
 	flag.Int64Var(&o.observeSeconds, "observe-seconds", 1_800, "inside the threshold, still re-centre when the last observation is this old and the tick would move (0: never)")
 	flag.Int64Var(&o.maxStaleness, "max-staleness", 90_000, "refuse a Chainlink answer older than this many seconds")
 	flag.Int64Var(&o.slippageBps, "slippage-bps", 100, "minimum output below the expected output, in basis points")
 	flag.DurationVar(&o.guard, "guard", 45*time.Second, "keep this far from an announced fleet tick")
-	flag.DurationVar(&o.maxWait, "max-wait", 150*time.Second, "longest wait for a fleet tick or pending operator transaction to clear")
+	flag.DurationVar(&o.maxWait, "max-wait", 50*time.Second, "longest wait for a fleet tick or pending operator transaction to clear; below the 1-minute timer, so runs never overlap")
 	flag.DurationVar(&o.receiptWait, "receipt-wait", 120*time.Second, "receipt timeout")
 	flag.Float64Var(&maxFeeGwei, "max-fee-gwei", 1, "maxFeePerGas cap")
 	flag.BoolVar(&o.dryRun, "dry-run", false, "decide and log, never send")
@@ -113,10 +119,12 @@ func main() {
 	if o.chainConfig == "" || o.stateFile == "" {
 		fail(logger, errors.New("-chain-config and -state are required"))
 	}
-	if o.thresholdBps < 1 || o.runBps < 1 || o.runBps > 1_000 || o.dayBps < o.runBps || o.dayBps > 5_000 {
-		fail(logger, errors.New("need 1 <= threshold-bps, 1 <= run-bps <= 1000, run-bps <= day-bps <= 5000"))
+	if o.thresholdBps < 1 || o.runBps < 1 || o.runBps > 1_000 || o.dayBps < o.runBps || o.dayBps > 5_000 ||
+		o.stepBps < 1 || o.stepBps > 500 || dayGasEth <= 0 || dayGasEth > 0.002 {
+		fail(logger, errors.New("need 1 <= threshold-bps, 1 <= run-bps <= 1000, run-bps <= day-bps <= 5000, 1 <= step-bps <= 500, 0 < day-gas-eth <= 0.002"))
 	}
 	o.maxFeeWei, _ = new(big.Float).Mul(big.NewFloat(maxFeeGwei), big.NewFloat(1e9)).Int(nil)
+	o.dayGasWei, _ = new(big.Float).Mul(big.NewFloat(dayGasEth), big.NewFloat(1e18)).Int(nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -248,7 +256,8 @@ func (k *keeper) once(ctx context.Context) error {
 		return st.save(k.o.stateFile)
 	}
 
-	mv := moveTo(ps.Liquidity, ps.SqrtP, target)
+	step := stepTarget(ps.SqrtP, target, k.o.stepBps)
+	mv := moveTo(ps.Liquidity, ps.SqrtP, step)
 	in := 1
 	if mv.ZeroForOne {
 		in = 0
@@ -269,10 +278,16 @@ func (k *keeper) once(ctx context.Context) error {
 	minOut := fraction(expectedOut, 10_000-k.o.slippageBps)
 	plan := append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(),
 		"fullMoveIn", gross.String(), "capped", capped, "expectedOut", expectedOut.String(), "minOut", minOut.String(),
-		"sqrtPriceLimitX96", target.String())
+		"sqrtPriceLimitX96", step.String(), "stepped", step.Cmp(target) != 0,
+		"stepPrice", humanPrice(step, k.tokens[0].Decimals, k.tokens[1].Decimals), "gasSpentTodayWei", st.gas().String())
 	if k.o.dryRun {
 		k.log.Info("poolkeeper dry run: would re-centre", plan...)
 		return nil
+	}
+	if st.gas().Cmp(k.o.dayGasWei) >= 0 {
+		k.log.Warn("poolkeeper daily gas budget reached; no swap", append(plan, "dayGasWei", k.o.dayGasWei.String())...)
+		st.record(now, "day-gas-cap", reason, nil, false)
+		return st.save(k.o.stateFile)
 	}
 	if err := k.waitClear(ctx); err != nil {
 		k.log.Warn("poolkeeper skipped: fleet activity", append(plan, "why", err.Error())...)
@@ -294,8 +309,10 @@ func (k *keeper) once(ctx context.Context) error {
 	}
 	if allowance.Cmp(amountIn) < 0 {
 		data, _ := k.abi.Pack("approve", k.o.router, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
-		h, err := k.send(ctx, tokenIn, data)
+		h, gas, err := k.send(ctx, tokenIn, data)
+		st.addGas(gas)
 		if err != nil {
+			_ = st.save(k.o.stateFile)
 			return fmt.Errorf("approve: %w", err)
 		}
 		k.log.Info("poolkeeper approved the router", "token", k.tokens[in].Symbol, "tx", h.Hex())
@@ -308,11 +325,12 @@ func (k *keeper) once(ctx context.Context) error {
 		AmountOutMinimum  *big.Int
 		SqrtPriceLimitX96 *big.Int
 	}
-	data, err := k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, target})
+	data, err := k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, step})
 	if err != nil {
 		return err
 	}
-	h, err := k.send(ctx, k.o.router, data)
+	h, gas, err := k.send(ctx, k.o.router, data)
+	st.addGas(gas)
 	if err != nil {
 		st.record(now, "failed", reason, nil, false)
 		_ = st.save(k.o.stateFile)
@@ -326,7 +344,8 @@ func (k *keeper) once(ctx context.Context) error {
 	st.record(now, "swapped", reason, &h, capped)
 	k.log.Info("poolkeeper re-centred", append(plan, "tx", h.Hex(),
 		"poolPriceAfter", humanPrice(after.SqrtP, k.tokens[0].Decimals, k.tokens[1].Decimals),
-		"deviationBpsAfter", deviationBps(after.SqrtP, target), "tickAfter", after.Tick, "cardinalityAfter", after.Cardinality)...)
+		"deviationBpsAfter", deviationBps(after.SqrtP, target), "stepBpsMoved", deviationBps(after.SqrtP, ps.SqrtP),
+		"tickAfter", after.Tick, "cardinalityAfter", after.Cardinality, "gasWei", gas.String(), "gasSpentTodayWei", st.gas().String())...)
 	return st.save(k.o.stateFile)
 }
 
@@ -505,8 +524,31 @@ func getJSON(ctx context.Context, url string, v any) error {
 	return json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(v)
 }
 
-// send signs an EIP-1559 transaction from the keeper, sends it, and waits for a successful receipt.
-func (k *keeper) send(ctx context.Context, to common.Address, data []byte) (common.Hash, error) {
+// send signs an EIP-1559 transaction from the keeper, sends it, and waits for a successful receipt. It returns the
+// ETH the keeper spent, read as its balance difference so an L2's L1 data fee is included (zero if not measurable).
+func (k *keeper) send(ctx context.Context, to common.Address, data []byte) (common.Hash, *big.Int, error) {
+	before, err := k.ec.BalanceAt(ctx, k.from, nil)
+	if err != nil {
+		return common.Hash{}, new(big.Int), err
+	}
+	h, err := k.sendTx(ctx, to, data)
+	if h == (common.Hash{}) {
+		return h, new(big.Int), err
+	}
+	spent := new(big.Int)
+	if r, rerr := k.ec.TransactionReceipt(ctx, h); rerr == nil && r.BlockNumber != nil {
+		if after, berr := k.ec.BalanceAt(ctx, k.from, r.BlockNumber); berr == nil {
+			if prev, perr := k.ec.BalanceAt(ctx, k.from, new(big.Int).Sub(r.BlockNumber, big.NewInt(1))); perr == nil && prev.Cmp(after) > 0 {
+				spent.Sub(prev, after)
+			} else if before.Cmp(after) > 0 {
+				spent.Sub(before, after)
+			}
+		}
+	}
+	return h, spent, err
+}
+
+func (k *keeper) sendTx(ctx context.Context, to common.Address, data []byte) (common.Hash, error) {
 	nonce, err := k.ec.PendingNonceAt(ctx, k.from)
 	if err != nil {
 		return common.Hash{}, err

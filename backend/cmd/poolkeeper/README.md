@@ -1,15 +1,15 @@
 # poolkeeper (testnet only)
 
-On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet.
+On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet.
 
-Frog Farm's Base Sepolia tUSDC/tWBTC Uniswap v3 pool (`deploy/records/84532/uniswap-pool-*.json`) was seeded at the Chainlink price. Nobody arbitrages a testnet pool, so it drifts whenever Chainlink moves, and the vaults' unchanged Chainlink floor then rejects trades through it. `poolkeeper` is one run of the missing arbitrageur, and a systemd timer runs it every 5 minutes. It uses a dedicated keeper wallet that holds only minted test tokens and a little gas; it is never the deployer.
+Frog Farm's Base Sepolia tUSDC/tWBTC Uniswap v3 pool (`deploy/records/84532/uniswap-pool-*.json`) was seeded at the Chainlink price. Nobody arbitrages a testnet pool, so it drifts whenever Chainlink moves, and the vaults' unchanged Chainlink floor then rejects trades through it. `poolkeeper` is one run of the missing arbitrageur, and a systemd timer runs it every minute. It uses a dedicated keeper wallet that holds only minted test tokens and a little gas; it is never the deployer.
 
 Each run:
 
 - reads `slot0` and the two tokens' Chainlink USD feeds;
-- when the pool is more than `-threshold-bps` (50) away, swaps through SwapRouter02 `exactInputSingle` with `sqrtPriceLimitX96` set to the Chainlink price, so it stops exactly there;
-- caps each run at `-run-bps` (2%) and each UTC day at `-day-bps` (10%) of the pool's reserve of the input token;
-- never trades while the house operator has a pending transaction, or within `-guard` (45 s) of a fleet tick the indexer heartbeat announces;
+- when the pool is more than `-threshold-bps` (30) away, swaps through SwapRouter02 `exactInputSingle` with `sqrtPriceLimitX96` at the Chainlink price, or at most `-step-bps` (40) from the current price, so it stops exactly there. A larger gap closes over several one-minute runs, and the spot never jumps further than one step from its own time-weighted average;
+- caps each run at `-run-bps` (2%) and each UTC day at `-day-bps` (10%) of the pool's reserve of the input token, and spends at most `-day-gas-eth` (0.0001 ETH, about 130 swaps at 0.006 gwei) of gas per UTC day;
+- never trades while the house operator has a pending transaction, or within `-guard` (45 s) of a fleet tick the indexer heartbeat announces; it waits at most `-max-wait` (50 s), so runs never overlap;
 - logs every run as JSON and keeps the day's totals in `-state`.
 
 Re-centring swaps move the tick, so they also write the pool's oracle observations (cardinality 100) for TWAP readers. Inside the band, the keeper still re-centres when the last observation is older than `-observe-seconds` and the move would change the tick.

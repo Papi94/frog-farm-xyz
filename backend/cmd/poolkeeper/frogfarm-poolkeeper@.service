@@ -1,5 +1,5 @@
 # Frog Farm testnet pool keeper, one per chain: frogfarm-poolkeeper@84532 (Base Sepolia). TESTNET ONLY.
-# Runs once per timer tick (frogfarm-poolkeeper@.timer, every 5 minutes). Non-secret settings are in
+# Runs once per timer tick (frogfarm-poolkeeper@.timer, every minute). Non-secret settings are in
 # /etc/frogfarm/poolkeeper-%i.env; the keeper key arrives only as a systemd credential.
 [Unit]
 Description=Frog Farm testnet pool keeper (chain %i)

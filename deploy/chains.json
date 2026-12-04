@@ -127,7 +127,7 @@
         "LINK_USD": "0xb113F5A928BCfF189C998ab20d753a47F9dE5A61"
       },
       "demo": {
-        "notes": "The public Base Sepolia Uniswap v3 pools do not track Chainlink, so vault buys fell below the oracle floor. Base Sepolia trades our own DemoTokens (contracts/script/TestnetDemoAssets.s.sol) through the UniswapV3Adapter, SwapRouter02 and our own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at the Chainlink price with full-range liquidity (contracts/script/BaseSepoliaUniswapPool.s.sol). The vault's Chainlink floor is unchanged. On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet (backend/cmd/poolkeeper).",
+        "notes": "The public Base Sepolia Uniswap v3 pools do not track Chainlink, so vault buys fell below the oracle floor. Base Sepolia trades our own DemoTokens (contracts/script/TestnetDemoAssets.s.sol) through the UniswapV3Adapter, SwapRouter02 and our own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at the Chainlink price with full-range liquidity (contracts/script/BaseSepoliaUniswapPool.s.sol). The vault's Chainlink floor is unchanged. On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet (backend/cmd/poolkeeper).",
         "frogVaultFactory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
         "uniswapV3Adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
         "uniswapV3Pool": { "address": "0x4561155Fb461E7556006aA4172EC57a90CBb2321", "token0": "tUSDC", "token1": "tWBTC", "fee": 500, "tickSpacing": 10, "observationCardinalityNext": 100, "record": "deploy/records/84532/uniswap-pool-1796412046.json" },

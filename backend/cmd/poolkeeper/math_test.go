@@ -145,3 +145,54 @@ func TestStateRolloverAndCaps(t *testing.T) {
 		t.Fatalf("%d runs kept", len(s.Runs))
 	}
 }
+
+// A large gap closes in steps: each moves the spot stepBps toward the target, the last lands on it.
+func TestStepTarget(t *testing.T) {
+	// Chainlink 47,767.54 against the pool at 48,391.97 (about 129 bps).
+	target, _ := targetSqrtPriceX96(big.NewInt(1e8), 8, 6, big.NewInt(4_776_754_000_000), 8, 8)
+	pool := bi("3601578723715648196207998247")
+	steps := 0
+	for cur := pool; deviationBps(cur, target) > 0; steps++ {
+		next := stepTarget(cur, target, 40)
+		if moved := deviationBps(next, cur); moved > 40 {
+			t.Fatalf("step %d moved %d bps", steps, moved)
+		}
+		if (target.Cmp(cur) > 0) != (next.Cmp(cur) > 0) {
+			t.Fatalf("step %d moved away from the target", steps)
+		}
+		// moveTo on the step lands exactly on it.
+		mv := moveTo(liquidity, cur, next)
+		if mv.ZeroForOne {
+			lq := new(big.Int).Mul(liquidity, q96)
+			cur = new(big.Int).Div(new(big.Int).Mul(lq, cur), new(big.Int).Add(lq, new(big.Int).Mul(mv.In, cur)))
+		} else {
+			cur = new(big.Int).Add(cur, new(big.Int).Div(new(big.Int).Mul(mv.In, q96), liquidity))
+		}
+		if deviationBps(cur, next) != 0 || steps > 10 {
+			t.Fatalf("step %d: lands %d bps from its limit", steps, deviationBps(cur, next))
+		}
+	}
+	if steps != 4 { // 39 + 39 + 39 + the rest, out of about 127 bps on the pool's own price
+		t.Fatalf("%d steps", steps)
+	}
+	// Within one step the target itself is returned.
+	if got := stepTarget(pool, pool, 40); got.Cmp(pool) != 0 {
+		t.Fatal("in-step target changed")
+	}
+}
+
+func TestStateGasBudget(t *testing.T) {
+	s := &state{In0: "0", In1: "0"}
+	day := time.Date(2026, 12, 5, 1, 0, 0, 0, time.UTC)
+	s.rollover(day)
+	s.addGas(big.NewInt(761_811_398_926))
+	s.addGas(nil)
+	s.addGas(big.NewInt(348_759_505_520))
+	if s.gas().String() != "1110570904446" {
+		t.Fatalf("gas %s", s.gas())
+	}
+	s.rollover(day.Add(24 * time.Hour))
+	if s.gas().Sign() != 0 {
+		t.Fatal("gas not reset at the new UTC day")
+	}
+}

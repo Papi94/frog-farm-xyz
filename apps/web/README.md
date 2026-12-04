@@ -64,7 +64,7 @@ Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testn
 
 | Chain | ID | Availability |
 | --- | --- | --- |
-| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter (SwapRouter02). Demo tokens tUSDC and tWBTC trade through Frog Farm's own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at the Chainlink price with full-range liquidity, under the unchanged Chainlink floor (`deploy/records/84532/uniswap-pool-*.json`). A funded `TestnetFaucet` hands out tUSDC and tWBTC. The public Base Sepolia pools do not track Chainlink, so their buys fell below the floor. On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet (`backend/cmd/poolkeeper`). |
+| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter (SwapRouter02). Demo tokens tUSDC and tWBTC trade through Frog Farm's own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at the Chainlink price with full-range liquidity, under the unchanged Chainlink floor (`deploy/records/84532/uniswap-pool-*.json`). A funded `TestnetFaucet` hands out tUSDC and tWBTC. The public Base Sepolia pools do not track Chainlink, so their buys fell below the floor. On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet (`backend/cmd/poolkeeper`). |
 | Hedera testnet | 296 | Live factory, test tUSDC and tWBTC, Chainlink USDC/USD and BTC/USD feeds, and the OracleSwapAdapter. |
 | Base mainnet | 8453 | Awaiting deployment. Tokenized stocks are listed here only. |
 | Hedera mainnet | 295 | Awaiting deployment. |

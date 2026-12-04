@@ -116,3 +116,20 @@ func humanPrice(sqrtP *big.Int, dec0, dec1 int) float64 {
 	p := f * f // raw token1 per raw token0
 	return math.Pow10(dec1-dec0) / p
 }
+
+// stepTarget limits a re-centre to one step: when target is more than stepBps from sqrtP, it returns the sqrt price
+// stepBps from sqrtP toward target, so the spot never jumps further than that in one run and a time-weighted average
+// can follow. Otherwise it returns target.
+func stepTarget(sqrtP, target *big.Int, stepBps int64) *big.Int {
+	if deviationBps(sqrtP, target) <= stepBps {
+		return new(big.Int).Set(target)
+	}
+	factor := 10_000 + stepBps
+	if target.Cmp(sqrtP) < 0 {
+		factor = 10_000 - stepBps
+	}
+	p := new(big.Int).Mul(sqrtP, sqrtP)
+	p.Mul(p, big.NewInt(factor))
+	p.Div(p, bps)
+	return p.Sqrt(p)
+}

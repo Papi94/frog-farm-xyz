@@ -16,11 +16,13 @@ const maxRuns = 300
 
 // state is the keeper's state file: the UTC day's input totals per pool token, for the daily cap, and recent runs.
 type state struct {
-	Day   string   `json:"day"`
-	In0   string   `json:"in0"`
-	In1   string   `json:"in1"`
-	Swaps int      `json:"swapsToday"`
-	Runs  []runLog `json:"runs"`
+	Day string `json:"day"`
+	In0 string `json:"in0"`
+	In1 string `json:"in1"`
+	// GasWei is the ETH spent on gas today, L1 data fee included.
+	GasWei string   `json:"gasWeiToday"`
+	Swaps  int      `json:"swapsToday"`
+	Runs   []runLog `json:"runs"`
 }
 
 type runLog struct {
@@ -49,7 +51,7 @@ func loadState(path string) (*state, error) {
 // rollover starts a new UTC day's totals.
 func (s *state) rollover(now time.Time) {
 	if day := now.UTC().Format(time.DateOnly); s.Day != day {
-		s.Day, s.In0, s.In1, s.Swaps = day, "0", "0", 0
+		s.Day, s.In0, s.In1, s.GasWei, s.Swaps = day, "0", "0", "0", 0
 	}
 }
 
@@ -59,6 +61,20 @@ func (s *state) spent(i int) *big.Int {
 		return new(big.Int)
 	}
 	return v
+}
+
+func (s *state) gas() *big.Int {
+	v, ok := new(big.Int).SetString(s.GasWei, 10)
+	if !ok {
+		return new(big.Int)
+	}
+	return v
+}
+
+func (s *state) addGas(wei *big.Int) {
+	if wei != nil {
+		s.GasWei = new(big.Int).Add(s.gas(), wei).String()
+	}
 }
 
 func (s *state) addSpent(i int, amount *big.Int) {
