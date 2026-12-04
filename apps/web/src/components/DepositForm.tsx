@@ -26,6 +26,7 @@ import {
 import { errorMessage } from "@/lib/errors";
 import { formatBps, formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
+import { chainlinkOffLine } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
 import { vaultHref } from "./FarmContext";
@@ -122,6 +123,8 @@ export type DepositFormProps = {
   verified: boolean;
   isOwner: boolean;
   hasActiveFarmhand?: boolean;
+  /** True only when the vault has an active GuardedUniswapV3Adapter enforcing on-chain pool safety checks. */
+  hasGuardedAdapter?: boolean;
   tokens: readonly DepositAssetOption[];
   walletBalancesLoading?: boolean;
   customAddress?: string;
@@ -142,6 +145,36 @@ export type DepositFormProps = {
   initialAmount?: string;
 };
 
+/** Renders the honest review summary when allowing a token in DepositForm, conditional on guarded adapter availability. */
+export function AllowTokenReviewSummary({
+  symbol,
+  vaultName,
+  config,
+  priceCheckOff,
+  hasGuardedAdapter,
+}: {
+  symbol: string;
+  vaultName: string;
+  config: ChainConfig;
+  priceCheckOff: boolean;
+  hasGuardedAdapter: boolean;
+}) {
+  return (
+    <p>
+      {priceCheckOff ? (
+        <>
+          Allow <strong>{symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} with the Chainlink price check off.{" "}
+          {chainlinkOffLine({ guardActive: hasGuardedAdapter, testnet: config.testnet })}
+        </>
+      ) : (
+        <>
+          Allow <strong>{symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} using the default Chainlink price check, so you can deposit and trade it.
+        </>
+      )}
+    </p>
+  );
+}
+
 /**
  * End-to-end vault deposit form ("Deposit funds · Stock the barn").
  * Shows whitelisted tokens with live wallet balances, a Max button, plain-language disabled
@@ -157,6 +190,7 @@ export function DepositForm({
   verified,
   isOwner,
   hasActiveFarmhand = false,
+  hasGuardedAdapter = false,
   tokens,
   walletBalancesLoading = false,
   customAddress = "",
@@ -730,17 +764,13 @@ export function DepositForm({
             receiptTitle={`Allow ${allowDialog.token.symbol}`}
             artwork={art.priceGuardScale}
             reviewSummary={
-              <p>
-                {priceCheckOff ? (
-                  <>
-                    Allow <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} with the Chainlink price check off. Trades use your slippage limit and pool safety checks instead of Chainlink.
-                  </>
-                ) : (
-                  <>
-                    Allow <strong>{allowDialog.token.symbol}</strong> in vault <strong>{vaultName}</strong> on {config.name} using the default Chainlink price check, so you can deposit and trade it.
-                  </>
-                )}
-              </p>
+              <AllowTokenReviewSummary
+                symbol={allowDialog.token.symbol}
+                vaultName={vaultName}
+                config={config}
+                priceCheckOff={priceCheckOff}
+                hasGuardedAdapter={hasGuardedAdapter}
+              />
             }
             rows={[
               ["Vault", <span key="v" className="mono break">{vault}</span>],

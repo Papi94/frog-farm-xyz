@@ -30,11 +30,11 @@ import { useTx } from "@/lib/hooks";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import {
   ALWAYS_ON_PROTECTIONS,
-  CHAINLINK_OFF_LINE,
   POOL_SAFETY_UNAVAILABLE_LINE,
   PROTECTION_PRESETS,
   applyProtectionPreset,
   buildProtectionsPlan,
+  chainlinkOffLine,
   createProtectionsDraft,
   decodeProtectionsTransaction,
   detectProtectionChoice,
@@ -42,6 +42,7 @@ import {
   formatMinutesLabel,
   parsePercentToBps,
   probeVaultGuardSettings,
+  tokensExceedingHostedFarmhandLimits,
   type GuardProbeState,
   type ProtectionChoiceId,
   type ProtectionPresetId,
@@ -141,11 +142,13 @@ export function VaultProtectionsView({
   const idPrefix = useId();
   const [copiedCalldata, setCopiedCalldata] = useState(false);
 
-  const activeTokens = draft.tokens.filter((row) => row.allowed);
-  const tokensShown = activeTokens.length > 0 ? activeTokens : draft.tokens;
+  const activeTokens = draft.tokens.filter((row) => row.onChainAllowed);
+  const disallowedTokens = draft.tokens.filter((row) => !row.onChainAllowed);
   const enabledChainlinkCount = activeTokens.filter((row) => row.chainlinkEnabled).length;
   const guardActive = guardProbe.status === "active";
   const hasSequencerFeed = config.sequencerUptimeFeed !== null;
+  const offLine = chainlinkOffLine({ guardActive, testnet: config.testnet });
+  const hostedLimitExceededSymbols = tokensExceedingHostedFarmhandLimits(config, draft);
 
   const currentDataKey = plan ? `${plan.to.toLowerCase()}:${plan.data}` : "";
   const simulationFreshOk = simulation.status === "ok" && simulation.dataKey === currentDataKey;
@@ -281,6 +284,7 @@ export function VaultProtectionsView({
                 <div className="ff-prot-preset-head">
                   <span className="ff-prot-preset-title">{preset.label}</span>
                   {preset.id === "standard" && <Status label="Default" kind="success" />}
+                  {preset.id === "relaxed" && <Status label="Above Farmhand limit" kind="warning" />}
                 </div>
                 <p className="ff-prot-preset-tagline">{preset.tagline}</p>
                 <ul className="ff-prot-preset-specs">
@@ -290,6 +294,9 @@ export function VaultProtectionsView({
                   </li>
                   {guardActive && <li>Max slippage: {formatBpsPercent(preset.guard.maxSlippageBps)}</li>}
                   <li>Chainlink check: on</li>
+                  {preset.id === "relaxed" && (
+                    <li>Hosted Farmhands hold above 1% spread while Chainlink is on</li>
+                  )}
                 </ul>
               </button>
             );
@@ -355,11 +362,13 @@ export function VaultProtectionsView({
           </div>
         )}
 
-        {tokensShown.length === 0 ? (
-          <Notice>No tokens are configured for this vault on {config.name} yet.</Notice>
+        {activeTokens.length === 0 ? (
+          <Notice>
+            No tokens are allowed in this vault yet. Allow a token in Balances and Deposit before editing its Chainlink price check here.
+          </Notice>
         ) : (
           <div className="ff-prot-token-list">
-            {tokensShown.map((row) => {
+            {activeTokens.map((row) => {
               const spreadBps = parsePercentToBps(row.maxSpreadPct);
               const spreadLabel =
                 spreadBps !== undefined ? formatBpsPercent(spreadBps) : `${row.maxSpreadPct}%`;
@@ -391,7 +400,6 @@ export function VaultProtectionsView({
                     <div className="ff-prot-token-id">
                       <TokenChip symbol={row.symbol} />
                       <span className="ff-prot-token-name">{row.name}</span>
-                      {!row.onChainAllowed && <Status label="Not saved on-chain yet" kind="neutral" />}
                     </div>
                     <button
                       type="button"
@@ -402,7 +410,6 @@ export function VaultProtectionsView({
                       disabled={txBusy}
                       onClick={() =>
                         onUpdateToken(row.address, {
-                          allowed: true,
                           chainlinkEnabled: !row.chainlinkEnabled,
                         })
                       }
@@ -448,7 +455,6 @@ export function VaultProtectionsView({
                               aria-describedby={spreadErr ? `${idPrefix}-spread-err-${keySlug}` : undefined}
                               onChange={(e) =>
                                 onUpdateToken(row.address, {
-                                  allowed: true,
                                   maxSpreadPct: e.target.value,
                                 })
                               }
@@ -473,7 +479,6 @@ export function VaultProtectionsView({
                               aria-describedby={ageErr ? `${idPrefix}-age-err-${keySlug}` : undefined}
                               onChange={(e) =>
                                 onUpdateToken(row.address, {
-                                  allowed: true,
                                   maxAgeMinutes: e.target.value,
                                 })
                               }
@@ -503,7 +508,6 @@ export function VaultProtectionsView({
                             aria-describedby={feedErr ? `${idPrefix}-feed-err-${keySlug}` : undefined}
                             onChange={(e) =>
                               onUpdateToken(row.address, {
-                                allowed: true,
                                 feed: e.target.value,
                               })
                             }
@@ -514,7 +518,7 @@ export function VaultProtectionsView({
                     </>
                   ) : (
                     <div className="ff-prot-off-line">
-                      <p className="ff-prot-rule-line">{CHAINLINK_OFF_LINE}</p>
+                      <p className="ff-prot-rule-line">{offLine}</p>
                       <div className="ff-prot-feed-row">
                         <span>
                           {row.feed && /^0x[0-9a-fA-F]{40}$/.test(row.feed)
@@ -530,6 +534,30 @@ export function VaultProtectionsView({
                 </article>
               );
             })}
+          </div>
+        )}
+
+        {disallowedTokens.length > 0 && (
+          <div className="ff-prot-token-list" data-testid="protections-disallowed-tokens">
+            <p className="ff-prot-section-note">
+              Not allowed in this vault yet. Protections only edits price checks for allowed tokens; allow a token from Balances and Deposit first.
+            </p>
+            {disallowedTokens.map((row) => (
+              <article
+                key={row.address}
+                className="ff-prot-token-row"
+                data-token-symbol={row.symbol}
+                data-token-allowed="false"
+              >
+                <div className="ff-prot-token-head">
+                  <div className="ff-prot-token-id">
+                    <TokenChip symbol={row.symbol} />
+                    <span className="ff-prot-token-name">{row.name}</span>
+                  </div>
+                  <Status label="Not allowed" kind="neutral" />
+                </div>
+              </article>
+            ))}
           </div>
         )}
       </section>
@@ -864,6 +892,13 @@ export function VaultProtectionsView({
 
         {hasChanges && plan && issues.length === 0 && (
           <>
+            {hostedLimitExceededSymbols.length > 0 && (
+              <Notice kind="warning">
+                <strong>Hosted Farmhand limit warning:</strong>{" "}
+                {hostedLimitExceededSymbols.join(", ")} has a Chainlink spread above 1% or max price age above the default. Default hosted Farmhands hold while Chainlink is on above those limits; lower to Standard or turn Chainlink off if you want hosted Farmhands to trade.
+              </Notice>
+            )}
+
             <div className="ff-prot-review-actions">
               <button
                 type="button"
@@ -927,10 +962,15 @@ export function VaultProtectionsView({
                   <button
                     type="button"
                     className="btn btn-secondary btn-small"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(plan.data);
-                      setCopiedCalldata(true);
-                      setTimeout(() => setCopiedCalldata(false), 1500);
+                    onClick={async () => {
+                      if (!navigator.clipboard?.writeText) return;
+                      try {
+                        await navigator.clipboard.writeText(plan.data);
+                        setCopiedCalldata(true);
+                        setTimeout(() => setCopiedCalldata(false), 1500);
+                      } catch {
+                        // Clipboard permission denied or unavailable; do not claim copied.
+                      }
                     }}
                   >
                     <Icon name={copiedCalldata ? "check" : "copy"} />{" "}
@@ -1076,7 +1116,9 @@ export function VaultProtectionsPanel({
       updateDraft((prev) => ({
         ...prev,
         tokens: prev.tokens.map((row) =>
-          row.address.toLowerCase() === address.toLowerCase() ? { ...row, ...patch } : row,
+          row.address.toLowerCase() === address.toLowerCase() && row.onChainAllowed
+            ? { ...row, ...patch, allowed: row.onChainAllowed }
+            : row,
         ),
       }));
     },

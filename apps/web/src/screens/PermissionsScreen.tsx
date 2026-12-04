@@ -47,6 +47,7 @@ import { extractConfirmedGrants, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { isLivePermit } from "@/lib/policy";
 import { buildSetupPreview, type PreviewCall } from "@/lib/preview";
+import { chainlinkOffLine, probeVaultGuardSettings } from "@/lib/protections";
 import { describeRevert } from "@/lib/revert";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { checkSetupRouteAvailability, type RouteAvailability } from "@/lib/routeAvailability";
@@ -984,6 +985,26 @@ function HireController({
     hire.tx.reset();
   };
 
+  const adapterSignature = state.adapters
+    .map((a) => `${a.address.toLowerCase()}:${a.enabled ? "1" : "0"}`)
+    .sort()
+    .join(",");
+  const guardProbeQuery = useQuery({
+    queryKey: ["vault-guard-settings", config.id, state.address.toLowerCase(), adapterSignature],
+    enabled: Boolean(client),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => {
+      if (!client) throw new Error("Network client is not ready.");
+      return probeVaultGuardSettings(client, config, state);
+    },
+  });
+  const hasGuardedAdapter = guardProbeQuery.data?.status === "active";
+  const guardedAdapterSlippageBps =
+    guardProbeQuery.data?.status === "active"
+      ? guardProbeQuery.data.settings.config.maxSlippageBps
+      : undefined;
+
   const adapter = adapterInfo(config, advancedForm.adapter);
   const v4Pool = config.uniswapV4?.pools[advancedForm.grant.v4Pool];
   const activeTx = hire.tx;
@@ -1092,6 +1113,7 @@ function HireController({
           <TokenRowEditor
             key={row.address}
             config={config}
+            hasGuardedAdapter={hasGuardedAdapter}
             listId={`feeds-${config.id}-${fieldId}`}
             row={row}
             onChange={(patch) => updateAdvanced((f) => patch(f.tokens[i]))}
@@ -1178,6 +1200,8 @@ function HireController({
             : undefined
         }
         hasOtherVault={ownedVaults.length > 1}
+        hasGuardedAdapter={hasGuardedAdapter}
+        guardedAdapterSlippageBps={guardedAdapterSlippageBps}
         review={currentReview}
         reviewing={reviewing}
         reviewError={reviewError}
@@ -1229,11 +1253,13 @@ function HireController({
 
 function TokenRowEditor({
   config,
+  hasGuardedAdapter,
   listId,
   row,
   onChange,
 }: {
   config: ChainConfig;
+  hasGuardedAdapter: boolean;
   listId: string;
   row: WizardTokenRow;
   onChange: (patch: (r: WizardTokenRow) => void) => void;
@@ -1291,7 +1317,7 @@ function TokenRowEditor({
         </label>
         {row.disableOracle && (
           <p className="small muted">
-            Trades use your slippage limit and the pool safety checks instead of Chainlink.
+            {chainlinkOffLine({ guardActive: hasGuardedAdapter, testnet: config.testnet })}
           </p>
         )}
       </div>

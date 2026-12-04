@@ -16,6 +16,7 @@ import type { VaultState } from "@/lib/chainReads";
 import { formatTokenAmount } from "@/lib/format";
 import {
   applyHirePreset,
+  buildCanonicalSettings,
   buildHireContractHeadline,
   buildSignedHirePlan,
   createInitialHireDraft,
@@ -41,6 +42,7 @@ import {
   formatDisplayTokenAmount,
   HireWorkspace,
   isMetaMaskCancelError,
+  parseSlippagePercentInput,
   type HireReviewSnapshot,
   type HireWorkspaceProps,
 } from "./HireWorkspace";
@@ -1494,5 +1496,55 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     );
     expect(stripTags(invalidSlippageHtml)).toContain("0.01% to 5%");
     expect(stripTags(invalidSlippageHtml)).toContain("Use the default of 0.5%");
+
+    // Non-numeric text never yields NaN, and Sign is disabled for both 501 and NaN drafts even with a valid review.
+    expect(parseSlippagePercentInput("")).toEqual({ kind: "empty" });
+    expect(parseSlippagePercentInput("0.5")).toEqual({ kind: "valid", bps: 50 });
+    expect(parseSlippagePercentInput("5.01")).toEqual({ kind: "valid", bps: 501 });
+    expect(parseSlippagePercentInput("abc")).toEqual({ kind: "invalid" });
+    expect(parseSlippagePercentInput("-1")).toEqual({ kind: "invalid" });
+    expect(parseSlippagePercentInput("0.123")).toEqual({ kind: "invalid" });
+
+    const nanBundle = buildCanonicalSettings({ ...draft, maxSlippageBps: Number.NaN }, hederaTestnetConfig.id);
+    expect(nanBundle).toBeDefined();
+    expect(nanBundle!.canonicalJson).not.toContain("maxSlippageBps");
+
+    const validPlan = buildSignedHirePlan({
+      mode: "hire",
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+      draft,
+    });
+    const validReview = buildReviewFromPlan(validPlan);
+
+    const readySignHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(draft, { review: validReview, acknowledged: true })),
+    );
+    expect(readySignHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(?:<svg[\s\S]*?<\/svg>)?\s*Approve Trench Digger plan in MetaMask/);
+
+    for (const badSlippage of [501, Number.NaN]) {
+      const blockedSignHtml = renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps({ ...draft, maxSlippageBps: badSlippage }, { review: validReview, acknowledged: true }),
+        ),
+      );
+      expect(blockedSignHtml).toMatch(
+        /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      );
+    }
+
+    // Guarded adapter caveat renders beside the Slippage limit row only when hasGuardedAdapter is true.
+    expect(text).not.toContain("swaps through the guarded adapter use its vault slippage limit");
+    const guardedHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(withSlippage, { hasGuardedAdapter: true, guardedAdapterSlippageBps: 25 }),
+      ),
+    );
+    expect(stripTags(guardedHtml)).toContain(
+      "1.25% · custom · swaps through the guarded adapter use its vault slippage limit of 0.25% on-chain instead",
+    );
   });
 });
