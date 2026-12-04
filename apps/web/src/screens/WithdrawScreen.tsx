@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
-import { frogVaultAbi } from "@/abi";
+import { erc20Abi, frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { AgentProposals } from "@/components/AgentProposals";
 import { vaultHref } from "@/components/FarmContext";
@@ -91,11 +91,17 @@ export function WithdrawScreen() {
 
 function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const wagmiConfig = useConfig();
+  const client = usePublicClient({ chainId: scope.config.id });
   const fieldId = useId();
   const tokens = state.tokens.filter((t) => t.decimals !== undefined);
   const [token, setToken] = useState<string>(tokens.find((t) => (t.balance ?? 0n) > 0n)?.address ?? tokens[0]?.address ?? "");
   const [to, setTo] = useState<string>(scope.account ?? "");
   const [amount, setAmount] = useState("");
+  const [confirmedBalance, setConfirmedBalance] = useState<
+    | { hash: Hex; status: "loading" }
+    | { hash: Hex; status: "ready"; balance: bigint }
+    | { hash: Hex; status: "unavailable" }
+  >();
   const [review, setReview] = useState<{
     vault: Address;
     chainId: number;
@@ -104,7 +110,10 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
     amount: bigint;
     recipient: Address;
   }>();
-  const closeReview = useCallback(() => setReview(undefined), []);
+  const closeReview = useCallback(() => {
+    setReview(undefined);
+    setConfirmedBalance(undefined);
+  }, []);
   const currentReview = review?.vault === state.address && review.chainId === scope.config.id ? review : undefined;
 
   const selected = tokens.find((t) => t.address === token);
@@ -245,11 +254,47 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           unconfirmedFallback={nextStepAfter("withdraw", currentReview.vault).primary}
           onSubmitted={(outcome) => {
             setAmount("");
-            if (outcome.kind === "confirmed") void scope.state.refetch();
+            if (outcome.kind === "confirmed") {
+              setConfirmedBalance({ hash: outcome.hash, status: "loading" });
+              const tokenAddr = currentReview.token.address;
+              const vaultAddr = currentReview.vault;
+              const receiptBlock = outcome.receipt.blockNumber;
+              void (async () => {
+                try {
+                  let fresh: bigint | undefined;
+                  if (client) {
+                    try {
+                      fresh = await client.readContract({
+                        address: tokenAddr,
+                        abi: erc20Abi,
+                        functionName: "balanceOf",
+                        args: [vaultAddr],
+                        blockNumber: receiptBlock,
+                      });
+                    } catch {
+                      const refreshed = await scope.state.refetch();
+                      fresh = refreshed.data?.tokens.find((t) => t.address.toLowerCase() === tokenAddr.toLowerCase())?.balance;
+                    }
+                  } else {
+                    const refreshed = await scope.state.refetch();
+                    fresh = refreshed.data?.tokens.find((t) => t.address.toLowerCase() === tokenAddr.toLowerCase())?.balance;
+                  }
+                  if (fresh !== undefined) {
+                    setConfirmedBalance({ hash: outcome.hash, status: "ready", balance: fresh });
+                  } else {
+                    setConfirmedBalance({ hash: outcome.hash, status: "unavailable" });
+                  }
+                } catch {
+                  setConfirmedBalance({ hash: outcome.hash, status: "unavailable" });
+                } finally {
+                  void scope.state.refetch();
+                }
+              })();
+            }
           }}
           renderConfirmed={(outcome) => {
             const links = nextStepAfter("withdraw", currentReview.vault);
-            const liveToken = state.tokens.find((t) => t.address.toLowerCase() === currentReview.token.address.toLowerCase());
+            const balanceState = confirmedBalance?.hash === outcome.hash ? confirmedBalance : { hash: outcome.hash, status: "loading" as const };
             return (
               <FlowDoneScene
                 config={scope.config}
@@ -264,8 +309,10 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
                   </p>
                 }
                 details={
-                  liveToken && liveToken.balance !== undefined ? (
-                    <p className="small muted">Updated vault balance: {amountText(liveToken.balance, liveToken)}.</p>
+                  balanceState.status === "ready" ? (
+                    <p className="small muted">Updated vault balance: {amountText(balanceState.balance, currentReview.token)}.</p>
+                  ) : balanceState.status === "loading" ? (
+                    <p className="small muted">Updated vault balance: updating…</p>
                   ) : undefined
                 }
                 primary={links.primary}

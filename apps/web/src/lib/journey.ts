@@ -55,8 +55,16 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
   const { deployed, connected, vaults, selectedVault, states } = input;
   const activeVault = selectedVault ?? vaults[0];
   const hasVault = deployed && connected && vaults.length > 0;
-  const hasBalance = hasVault && states.some((state) => hasVaultBalance(state));
-  const hasActiveGrant = hasVault && states.some((state) => state !== undefined && activeGrants(state).length > 0);
+  const selectedIndex = activeVault
+    ? vaults.findIndex((v) => v.toLowerCase() === activeVault.toLowerCase())
+    : -1;
+  const selectedState =
+    (activeVault
+      ? states.find((state) => state !== undefined && state.address.toLowerCase() === activeVault.toLowerCase())
+      : undefined) ??
+    (selectedIndex >= 0 ? states[selectedIndex] : undefined);
+  const hasBalance = hasVault && hasVaultBalance(selectedState);
+  const hasActiveGrant = hasVault && selectedState !== undefined && activeGrants(selectedState).length > 0;
 
   const doneMap: Record<JourneyStepId, boolean> = {
     connect: connected,
@@ -160,7 +168,11 @@ export interface SignedFlowNextSteps {
 }
 
 /** Deterministic next-step navigation after each confirmed on-chain action. */
-export function nextStepAfter(kind: SignedFlowKind, vault: Address): SignedFlowNextSteps {
+export function nextStepAfter(
+  kind: SignedFlowKind,
+  vault: Address,
+  options?: { hasActiveFarmhand?: boolean },
+): SignedFlowNextSteps {
   switch (kind) {
     case "create-vault":
       return {
@@ -168,6 +180,12 @@ export function nextStepAfter(kind: SignedFlowKind, vault: Address): SignedFlowN
         secondary: { label: "See your farm", href: `/?vault=${vault}` },
       };
     case "deposit":
+      if (options?.hasActiveFarmhand) {
+        return {
+          primary: { label: "See your farm", href: `/?vault=${vault}` },
+          secondary: { label: "Watch activity", href: `/activity?vault=${vault}` },
+        };
+      }
       return {
         primary: { label: "Hire a Farmhand", href: `/permissions?vault=${vault}` },
         secondary: { label: "See your farm", href: `/?vault=${vault}` },

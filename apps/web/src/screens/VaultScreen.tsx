@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Address } from "viem";
 import { useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
@@ -31,7 +32,7 @@ import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
 import { deriveChainPerformance, deriveFarmhandStatus, latestJournalEntry } from "@/lib/farmhandRoster";
-import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
+import { FIELD_STATUS, activeGrants, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useCustomDepositToken, useWalletTokenBalances } from "@/lib/hooks";
 import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
@@ -276,16 +277,32 @@ function StockBarnCard({
   const { mutate: switchChain } = useSwitchChain();
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const [customAddress, setCustomAddress] = useState("");
-  const whitelistedAddresses = useMemo(
-    () => state.tokens.filter((t) => t.config.allowed && t.decimals !== undefined).map((t) => t.address),
-    [state.tokens],
-  );
-  const walletBalances = useWalletTokenBalances(config, account, whitelistedAddresses);
+  const depositableAddresses = useMemo(() => {
+    const seen = new Set<string>();
+    const addrs: Address[] = [];
+    for (const t of config.tokens) {
+      const k = t.address.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    for (const t of state.tokens) {
+      const k = t.address.toLowerCase();
+      if (t.config.allowed && t.decimals !== undefined && !seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    return addrs;
+  }, [config.tokens, state.tokens]);
+  const walletBalances = useWalletTokenBalances(config, account, depositableAddresses);
   const customQuery = useCustomDepositToken(config, state.address, account, customAddress);
   const depositTokens = useMemo(
-    () => buildDepositTokenOptions(state.tokens, walletBalances.data),
-    [state.tokens, walletBalances.data],
+    () => buildDepositTokenOptions(state.tokens, walletBalances.data, config.tokens),
+    [state.tokens, walletBalances.data, config.tokens],
   );
+  const hasActiveFarmhand = activeGrants(state).length > 0;
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
@@ -303,6 +320,7 @@ function StockBarnCard({
       onChain={canSign}
       verified={verified}
       isOwner={isOwner}
+      hasActiveFarmhand={hasActiveFarmhand}
       tokens={depositTokens}
       walletBalancesLoading={walletBalances.isLoading}
       customAddress={customAddress}

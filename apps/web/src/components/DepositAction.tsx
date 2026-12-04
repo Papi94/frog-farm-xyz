@@ -81,7 +81,10 @@ export function DepositAction({ scope, state }: { scope: VaultScope; state: Vaul
             ["Vault recipient", <span key="vault" className="mono break">{preview.vault}</span>],
             ["Asset", preview.asset.symbol],
             ["Amount", amountText(preview.amount, preview.asset)],
-            ["Raw amount", preview.amount.toString()],
+            [
+              "Raw amount",
+              preview.asset.kind === "native" ? `${preview.amount.toString()} wei` : preview.amount.toString(),
+            ],
             ["Call", preview.asset.kind === "erc20" ? "transfer(vault, amount)" : "Native value transfer"],
           ]}
           config={config}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Address, Hex } from "viem";
+import { formatEther, type Address, type Hex } from "viem";
 import { usePublicClient } from "wagmi";
 import type { ArtAsset } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
@@ -191,7 +191,12 @@ export function OwnerTxDialog({
               ...rows,
               ["Signer", <span key="account" className="mono break">{account ?? "Not connected"}</span>],
               ["To", <span key="to" className="mono break">{to}</span>],
-              ["Value", value.toString()],
+              [
+                "Value",
+                value > 0n
+                  ? `${formatEther(value)} ${config.nativeSymbol} (${value.toString()} wei)`
+                  : `0 ${config.nativeSymbol}`,
+              ],
             ]}
             footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
           />

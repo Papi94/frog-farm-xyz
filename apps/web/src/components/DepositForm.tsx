@@ -9,6 +9,7 @@ import type { DepositPreview } from "@/lib/deposit";
 import {
   decodeDepositCall,
   maxDepositInput,
+  presetExceedsWalletBalance,
   sendReviewedDeposit,
   submitDepositReview,
   validateDepositForm,
@@ -35,6 +36,7 @@ export type DepositFormProps = {
   onChain: boolean;
   verified: boolean;
   isOwner: boolean;
+  hasActiveFarmhand?: boolean;
   tokens: readonly DepositAssetOption[];
   walletBalancesLoading?: boolean;
   customAddress?: string;
@@ -67,6 +69,7 @@ export function DepositForm({
   onChain,
   verified,
   isOwner,
+  hasActiveFarmhand = false,
   tokens,
   walletBalancesLoading = false,
   customAddress = "",
@@ -95,7 +98,12 @@ export function DepositForm({
   const [preparing, setPreparing] = useState(false);
   const [prepError, setPrepError] = useState<string>();
   const [review, setReview] = useState<DepositReviewSubmission>();
-  const [deposited, setDeposited] = useState<{ hash: Hex; amountLabel: string; assetAddress: Address }>();
+  const [deposited, setDeposited] = useState<{
+    hash: Hex;
+    amountLabel: string;
+    assetAddress: Address;
+    vaultBalanceBefore?: bigint;
+  }>();
   // Latest simulation result for the open review: set by the submit path and by every re-simulation in the dialog.
   const simulationOk = useRef(false);
   const doneRef = useRef<HTMLDivElement>(null);
@@ -114,8 +122,9 @@ export function DepositForm({
   const symbolLabel = selectedToken?.symbol ?? "tokens";
   const maxValue = maxDepositInput(selectedToken);
   const quickPresets = symbolLabel.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
-  const nextLinks = nextStepAfter("deposit", vault);
+  const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand });
   const ownerActions = Boolean(account && onChain && verified && isOwner);
+  const tokenDepositable = Boolean(selectedToken && (selectedToken.allowed || selectedToken.configured));
 
   const validation = validateDepositForm({
     account,
@@ -176,10 +185,12 @@ export function DepositForm({
 
   if (deposited && !review) {
     const refreshedToken = tokens.find((t) => t.address.toLowerCase() === deposited.assetAddress.toLowerCase());
-    const balanceLine =
-      refreshedToken && refreshedToken.vaultBalance !== undefined
-        ? `Current vault balance: ${amountText(refreshedToken.vaultBalance, refreshedToken)}.`
-        : undefined;
+    const balanceFresh =
+      refreshedToken?.vaultBalance !== undefined &&
+      (deposited.vaultBalanceBefore === undefined || refreshedToken.vaultBalance !== deposited.vaultBalanceBefore);
+    const balanceLine = balanceFresh && refreshedToken?.vaultBalance !== undefined
+      ? `Updated vault balance: ${amountText(refreshedToken.vaultBalance, refreshedToken)}.`
+      : "Updated vault balance: updating…";
     return (
       <section id="deposit-funds" ref={sectionRef} aria-label="Deposit funds">
         <div ref={doneRef} tabIndex={-1} role="group" aria-label="Deposit status">
@@ -192,10 +203,14 @@ export function DepositForm({
             summary={
               <p>
                 Deposited <strong>{deposited.amountLabel}</strong> into vault <strong>{vaultName}</strong> on {config.name}.{" "}
-                <strong>Next: Hire a Farmhand.</strong>
+                {hasActiveFarmhand ? (
+                  <strong>Your active Farmhand can trade within its signed limits.</strong>
+                ) : (
+                  <strong>Next: Hire a Farmhand.</strong>
+                )}
               </p>
             }
-            details={balanceLine ? <p className="small muted">{balanceLine}</p> : undefined}
+            details={<p className="small muted">{balanceLine}</p>}
             primary={nextLinks.primary}
             secondary={nextLinks.secondary}
             onAgain={{
@@ -231,16 +246,16 @@ export function DepositForm({
 
       {tokens.length === 0 && (
         <Notice kind="info">
-          No tokens are whitelisted on this vault yet.{" "}
+          No tokens are configured for {config.name} yet.{" "}
           <Link className="text-link" href={vaultHref("/permissions", vault)}>
-            Set permissions first to whitelist tokens
+            Set permissions to whitelist tokens
           </Link>
-          , or paste a whitelisted token address below.
+          .
         </Notice>
       )}
 
       <form className="barn-stock-form" onSubmit={handleSubmit}>
-        <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose whitelisted token to deposit">
+        <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose token to deposit">
           {tokens.map((t) => {
             const active = !isCustom && selectedToken?.address.toLowerCase() === t.address.toLowerCase();
             return (
@@ -284,15 +299,21 @@ export function DepositForm({
               }}
             >
               <strong>Other token</strong>
-              <small>Whitelisted ERC-20</small>
+              <small>Configured ERC-20</small>
             </button>
           )}
         </div>
 
+        {selectedToken && selectedToken.configured && !selectedToken.allowed && (
+          <p className="small muted barn-whitelist-note">
+            Your Farmhands can trade this once you hire one.
+          </p>
+        )}
+
         {isCustom && onCustomAddressChange && (
           <div className="stack">
             <label className="field" htmlFor={customId}>
-              <span>Whitelisted token contract address</span>
+              <span>Configured token contract address</span>
               <input
                 id={customId}
                 value={customAddress}
@@ -305,9 +326,9 @@ export function DepositForm({
               />
             </label>
             {customError && <Notice kind="danger">{customError}</Notice>}
-            {customToken && !customToken.allowed && (
+            {customToken && !customToken.allowed && !customToken.configured && (
               <Notice kind="warning">
-                <strong>{customToken.symbol} is not whitelisted on this vault.</strong> Only whitelisted tokens can be deposited here.
+                <strong>{customToken.symbol} is not configured for {config.name}.</strong> Arbitrary token addresses cannot be deposited here.
               </Notice>
             )}
           </div>
@@ -334,7 +355,7 @@ export function DepositForm({
               <button
                 type="button"
                 aria-label={maxValue ? `Use your full wallet balance, ${maxValue} ${symbolLabel}` : "Use your full wallet balance"}
-                disabled={preparing || !maxValue || !selectedToken?.allowed}
+                disabled={preparing || !maxValue || !tokenDepositable}
                 onClick={() => {
                   if (maxValue) {
                     setAmount(maxValue);
@@ -355,26 +376,41 @@ export function DepositForm({
                     : walletBalancesLoading || customLoading
                       ? "Reading wallet balance…"
                       : "Wallet balance unavailable."
-                : "Select a whitelisted token above."}
+                : "Select a token above."}
             </small>
           </div>
 
-          {selectedToken && selectedToken.allowed && (
+          {selectedToken && tokenDepositable && (
             <div className="barn-stock-presets" aria-label="Quick deposit amounts">
-              {quickPresets.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className="game-btn game-btn-wood game-btn-sm"
-                  disabled={preparing}
-                  onClick={() => {
-                    setAmount(preset);
-                    setPrepError(undefined);
-                  }}
-                >
-                  {preset} {symbolLabel}
-                </button>
-              ))}
+              {quickPresets.map((preset) => {
+                const overBalance = presetExceedsWalletBalance(preset, selectedToken);
+                const disabledReason =
+                  overBalance && selectedToken.walletBalance !== undefined
+                    ? `${preset} ${symbolLabel} exceeds your wallet balance of ${amountText(selectedToken.walletBalance, selectedToken)}.`
+                    : undefined;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    disabled={preparing || overBalance}
+                    title={disabledReason}
+                    aria-label={disabledReason ? `${preset} ${symbolLabel}, disabled: ${disabledReason}` : `Fill ${preset} ${symbolLabel}`}
+                    onClick={() => {
+                      setAmount(preset);
+                      setPrepError(undefined);
+                    }}
+                  >
+                    {preset} {symbolLabel}
+                  </button>
+                );
+              })}
+              {quickPresets.some((preset) => presetExceedsWalletBalance(preset, selectedToken)) &&
+                selectedToken.walletBalance !== undefined && (
+                  <small className="muted barn-presets-hint">
+                    Amounts above your {amountText(selectedToken.walletBalance, selectedToken)} wallet balance are disabled.
+                  </small>
+                )}
             </div>
           )}
         </div>
@@ -443,10 +479,13 @@ export function DepositForm({
           onSubmitted={(outcome) => {
             setAmount("");
             if (outcome.kind === "confirmed") {
+              const assetAddress = review.preview.asset.kind === "erc20" ? review.preview.asset.address : review.preview.to;
+              const prevBalance = tokens.find((t) => t.address.toLowerCase() === assetAddress.toLowerCase())?.vaultBalance;
               setDeposited({
                 hash: outcome.hash,
                 amountLabel: amountText(review.preview.amount, review.preview.asset),
-                assetAddress: review.preview.asset.kind === "erc20" ? review.preview.asset.address : review.preview.to,
+                assetAddress,
+                vaultBalanceBefore: prevBalance,
               });
               onConfirmed?.();
             }
@@ -463,12 +502,18 @@ export function DepositForm({
                 summary={
                   <p>
                     Deposited <strong>{amountLabel}</strong> into vault <strong>{vaultName}</strong> on {config.name}.{" "}
-                    <strong>Next: Hire a Farmhand.</strong>
+                    {hasActiveFarmhand ? (
+                      <strong>Your active Farmhand can trade within its signed limits.</strong>
+                    ) : (
+                      <strong>Next: Hire a Farmhand.</strong>
+                    )}
                   </p>
                 }
                 details={
                   <p className="small muted">
-                    Only your wallet can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits.
+                    {hasActiveFarmhand
+                      ? "Only your wallet can withdraw these funds. Your vault continues enforcing every cap and price floor on-chain."
+                      : "Only your wallet can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits."}
                   </p>
                 }
                 primary={nextLinks.primary}

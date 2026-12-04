@@ -69,4 +69,29 @@ describe("deposit builder and simulation", () => {
     await expect(simulateDeposit({ readContract, call }, preview)).rejects.toThrow(/no longer owns/);
     expect(call).toHaveBeenCalledExactlyOnceWith({ account, to: vault, data: "0x", value: 10_000_000_000_000_000n });
   });
+
+  it("allows depositing a chain-configured token before vault whitelisting while still refusing unconfigured addresses", async () => {
+    const configuredAsset = { ...asset, allowed: false, configured: true };
+    const preview = buildDeposit({ ...input, asset: configuredAsset });
+    expect(preview.to).toBe(token);
+    expect(preview.amount).toBe(5_000_001n);
+
+    const readContract = vi.fn()
+      .mockResolvedValueOnce({ allowed: false })
+      .mockResolvedValueOnce(6)
+      .mockResolvedValueOnce("USDC")
+      .mockResolvedValueOnce(account)
+      .mockResolvedValueOnce(6);
+    const call = vi.fn().mockResolvedValue({ data: undefined });
+
+    await expect(readDepositToken({ readContract }, vault, token, [token])).resolves.toEqual(configuredAsset);
+    await expect(simulateDeposit({ readContract, call }, preview, [token])).resolves.toBeUndefined();
+
+    const unconfiguredClient = {
+      readContract: vi.fn().mockResolvedValueOnce(account).mockResolvedValueOnce({ allowed: false }),
+      call: vi.fn(),
+    };
+    await expect(simulateDeposit(unconfiguredClient, preview, [])).rejects.toThrow(/whitelist/);
+    expect(unconfiguredClient.call).not.toHaveBeenCalled();
+  });
 });

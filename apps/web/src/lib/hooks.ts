@@ -6,7 +6,7 @@ import { getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem
 import { useConfig, usePublicClient } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
-import type { ChainConfig } from "@/config/chains";
+import { findToken, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { errorMessage } from "./errors";
 import { fetchActivity, fetchGrant, fetchOwnedVaults, fetchVaultState, verifyVaultOrigin, type VaultOrigin } from "./chainReads";
@@ -147,6 +147,7 @@ export function useCustomDepositToken(
         symbol: symbol.trim().slice(0, 24) || shortAddress(token!),
         decimals,
         allowed,
+        configured: Boolean(findToken(config, token!)),
         vaultBalance,
         walletBalance,
       };

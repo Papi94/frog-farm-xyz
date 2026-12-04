@@ -38,7 +38,7 @@ import {
   txHashOf,
   type ConfirmedGrantEvent,
 } from "@/lib/journey";
-import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, storedPermitSentence, type PermitPreset } from "@/lib/permit";
+import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, type PermitPreset } from "@/lib/permit";
 import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -389,23 +389,17 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   }
 
   if (completion?.kind === "confirmed") {
+    // Render strictly from the confirmed receipt events so the grant wording never jumps while chain reads refresh.
     const readbackLines = completion.grants.map((ev) => {
-      const onChain = state.grants.find((g) => g.id === ev.grantId);
-      if (onChain) {
-        return {
-          id: ev.grantId.toString(),
-          text: storedPermitSentence(completion.operatorName, onChain, state, config),
-        };
-      }
       const inMeta = reportTokenMeta(state, ev.tokenIn, config);
       const outMeta = reportTokenMeta(state, ev.tokenOut, config);
       const ratePart =
         ev.maxExecutionsPerWindow && ev.windowSeconds
-          ? `, ${ev.maxExecutionsPerWindow} trades every ${formatDuration(ev.windowSeconds)}`
+          ? `, up to ${ev.maxExecutionsPerWindow} trades every ${formatDuration(ev.windowSeconds)}`
           : "";
       return {
         id: ev.grantId.toString(),
-        text: `${completion.operatorName} may trade ${inMeta.symbol} → ${outMeta.symbol}: up to ${amountText(ev.maxAmountPerTrade, inMeta)} a trade, ${amountText(ev.totalBudget, inMeta)} total${ratePart}, until ${formatUtc(ev.expiry).replace("T", " ").replace(/Z$/, " UTC")}.`,
+        text: `${completion.operatorName} may swap ${inMeta.symbol} to ${outMeta.symbol}: up to ${amountText(ev.maxAmountPerTrade, inMeta)} per trade, ${amountText(ev.totalBudget, inMeta)} total${ratePart}, until ${formatUtc(ev.expiry).replace("T", " ").replace(/Z$/, " UTC")}.`,
       };
     });
 
