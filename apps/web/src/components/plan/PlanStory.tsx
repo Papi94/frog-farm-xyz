@@ -10,13 +10,16 @@ import { Notice, Status, type StatusKind } from "../ui";
 import {
   catalogDisplayName,
   formatUtcDay,
+  isHostedSettingsUnverified,
   renderCatalogReason,
+  renderHostedSettingsLine,
   renderPlanCatalogLine,
+  renderPlanHowItEndsLine,
+  renderPlanParkedLine,
 } from "./catalogAdapter";
 import { Heartbeat } from "./Heartbeat";
 import { TakeProfitBar } from "./TakeProfitBar";
 import type {
-  PlanEndReason,
   PlanStoryAction,
   ProofResult,
   ReportPayloadV2,
@@ -50,6 +53,12 @@ export const PLAN_ACTION_COPY = {
 } as const;
 
 function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } {
+  if (plan.kind === "hosted" && plan.settingsStatus === "missing") {
+    return { label: "Settings missing", kind: "warning" };
+  }
+  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") {
+    return { label: "Settings invalid", kind: "danger" };
+  }
   if (plan.state === "starting") return { label: "Starting", kind: "info" };
   if (plan.state === "parked") return { label: "Parked", kind: "warning" };
   if (plan.state === "finished") return { label: "Finished", kind: "neutral" };
@@ -72,25 +81,12 @@ function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } 
 }
 
 function planKicker(plan: VaultPlanSummary): string {
+  if (plan.kind === "hosted" && plan.settingsStatus === "missing") return "Hosted plan · settings pending";
+  if (plan.kind === "hosted" && plan.settingsStatus === "invalid") return "Hosted plan · settings check";
   if (plan.state === "finished") return "Finished plan";
   if (plan.state === "parked") return "Parked plan";
   if (plan.kind === "byo") return "Your own agent plan";
   return "Active Farmhand plan";
-}
-
-const PLAN_END_REASON_CODE: Record<Exclude<PlanEndReason, null>, string> = {
-  stopped: "plan-ended-stopped",
-  "took-profit": "plan-ended-took-profit",
-  "budget-used": "plan-ended-budget-used",
-  "ended-on-date": "plan-ended-on-date",
-};
-
-function planEndCatalogLine(plan: VaultPlanSummary): string | null {
-  if (plan.state !== "finished" || !plan.endReason) return null;
-  const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
-  return renderPlanCatalogLine(PLAN_END_REASON_CODE[plan.endReason], [
-    { key: "farmhand", kind: "name", value: farmhandValue },
-  ]);
 }
 
 /**
@@ -102,13 +98,35 @@ function planHeadline(
   plan: VaultPlanSummary,
   latestReport: ReportPayloadV2 | null,
 ): { text: string | null; usedPrimaryReason: boolean; usedStartingLine: boolean } {
-  const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
+  if (isHostedSettingsUnverified(plan.kind, plan.settingsStatus)) {
+    return {
+      text: renderHostedSettingsLine(plan.settingsStatus),
+      usedPrimaryReason: false,
+      usedStartingLine: true,
+    };
+  }
+
+  const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind, plan.settingsStatus);
   const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
   const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
 
   // Finished plans render their catalog plan-ended-* sentence once in PlanPath's "How it ends" beat.
   if (plan.state === "finished" && plan.endReason) {
     return { text: null, usedPrimaryReason: false, usedStartingLine: false };
+  }
+  if (plan.state === "parked") {
+    if (latestReport && latestReport.reasons.length > 0) {
+      return {
+        text: renderCatalogReason(latestReport.reasons[0], latestReport.strategy.name),
+        usedPrimaryReason: true,
+        usedStartingLine: false,
+      };
+    }
+    return {
+      text: renderPlanParkedLine(plan.farmhand, plan.kind, plan.settingsStatus),
+      usedPrimaryReason: false,
+      usedStartingLine: true,
+    };
   }
   if (plan.state === "starting") {
     return { text: renderPlanCatalogLine("plan-starting"), usedPrimaryReason: false, usedStartingLine: true };
@@ -152,36 +170,20 @@ function planStartedValue(plan: VaultPlanSummary): string {
 }
 
 /**
- * Resolves the "How it ends" beat without constructing non-catalog prose sentences:
- * - Finished plans render the exact catalog `plan-ended-*` line.
- * - Active plans render structured parameters directly from `/summary` until active exit-rule codes exist in catalog.json.
+ * Resolves the "How it ends" beat strictly from schemas/reports/catalog.json:
+ * - Finished plans render `plan-ended-*`.
+ * - Active plans render `plan-exit-take-profit`, `plan-exit-take-profit-repeat`,
+ *   `plan-exit-on-park-cash`, `plan-exit-on-park-hold`, `plan-exit-on-date`, or `plan-exit-until-stopped`.
  */
 function planHowItEndsBeat(plan: VaultPlanSummary): { value: string; detail?: string } {
-  const endedLine = planEndCatalogLine(plan);
-  if (endedLine) {
-    return {
-      value: endedLine,
-      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
-    };
-  }
-  if (plan.settings?.exit?.mode === "takeProfit") {
-    const exit = plan.settings.exit;
-    return {
-      value: `+${exit.upPct}% · ${exit.sellSharePct}% · ${exit.after}`,
-      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
-    };
-  }
-  if (plan.settings?.onPark) {
-    const parkLabel = plan.settings.onPark === "exit-to-cash" ? "Exit to cash on park" : "Hold on park";
-    return {
-      value: parkLabel,
-      detail: plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
-    };
-  }
-  if (plan.endsAt) {
-    return { value: formatUtcDay(plan.endsAt) };
-  }
-  return { value: planBadge(plan).label };
+  const unverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
+  const hasRuleAboveDate =
+    (plan.state === "finished" && Boolean(plan.endReason)) ||
+    (!unverified && (plan.settings?.exit?.mode === "takeProfit" || Boolean(plan.settings?.onPark)));
+  return {
+    value: renderPlanHowItEndsLine(plan),
+    detail: hasRuleAboveDate && plan.endsAt ? formatUtcDay(plan.endsAt) : undefined,
+  };
 }
 
 /**
@@ -234,7 +236,9 @@ export function PlanStory({
   actions = [],
   className = "",
 }: PlanStoryProps) {
-  const displayName = catalogDisplayName(plan.farmhand, plan.kind);
+  const settingsUnverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
+  const verifiedFarmhand = settingsUnverified ? null : plan.farmhand;
+  const displayName = catalogDisplayName(verifiedFarmhand, plan.kind, plan.settingsStatus);
   const badge = planBadge(plan);
   const headline = planHeadline(plan, latestReport);
 
@@ -243,9 +247,9 @@ export function PlanStory({
   );
   const term = computeTermProgress(plan.hiredAt.time, plan.endsAt, fallbackNow);
 
-  // Strict one-Farmhand-per-vault guard: TakeProfitBar renders ONLY on Trench Digger plans with takeProfit set.
+  // Strict one-Farmhand-per-vault guard: TakeProfitBar renders ONLY on verified Trench Digger plans with takeProfit set.
   const takeProfitAssets =
-    plan.farmhand === "trench-digger"
+    verifiedFarmhand === "trench-digger"
       ? plan.assets.filter((asset) => asset.takeProfit !== null)
       : [];
 
@@ -262,6 +266,16 @@ export function PlanStory({
           </div>
           <Status label={badge.label} kind={badge.kind} />
         </header>
+
+        {plan.kind === "hosted" && plan.settingsStatus === "invalid" && plan.settingsInvalidCode && (
+          <details className="game-fine-print">
+            <summary>Read the fine print</summary>
+            <div className="game-fine-print-body">
+              <p className="small">{renderPlanCatalogLine(plan.settingsInvalidCode)}</p>
+              <p className="small muted mono">Code: {plan.settingsInvalidCode}</p>
+            </div>
+          </details>
+        )}
 
         {term && (
           <Meter
@@ -324,8 +338,10 @@ export function PlanStory({
         report={latestReport}
         proof={proof}
         expectedSettingsHash={plan.settings?.hash ?? null}
-        farmhand={plan.farmhand}
+        farmhand={verifiedFarmhand}
         kind={plan.kind}
+        settingsStatus={plan.settingsStatus}
+        settingsInvalidCode={plan.settingsInvalidCode}
         planState={plan.state}
         activity={plan.activity}
         config={config}

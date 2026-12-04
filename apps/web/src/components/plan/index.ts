@@ -6,11 +6,16 @@ export {
   formatSecondsDuration,
   formatUtcClock,
   formatUtcDay,
+  isHostedSettingsUnverified,
   renderCatalogReason,
+  renderHostedSettingsLine,
   renderLivenessLine,
   renderPlanCatalogLine,
+  renderPlanHowItEndsLine,
+  renderPlanParkedLine,
   settingsHashMatches,
 } from "./catalogAdapter";
+export type { PlanExitSummaryInput } from "./catalogAdapter";
 export { deriveSpriteState, FarmhandSprite, type FarmhandSpriteProps } from "./FarmhandSprite";
 export { Heartbeat, type HeartbeatProps } from "./Heartbeat";
 export { PLAN_ACTION_COPY, PlanStory, type PlanStoryProps } from "./PlanStory";
@@ -18,6 +23,7 @@ export { ProofPill, type ProofPillProps } from "./ProofPill";
 export { TakeProfitBar, type TakeProfitBarProps } from "./TakeProfitBar";
 export { WatchLine, type WatchLineProps } from "./WatchLine";
 export type {
+  ActivityHireItem,
   DecisionPayloadV2,
   DecisionSimulationV2,
   HeartbeatExecution,
@@ -34,8 +40,10 @@ export type {
   PlanExitRule,
   PlanGrantSummary,
   PlanGrantWindow,
+  PlanKind,
   PlanLatestReportRef,
   PlanLiveness,
+  PlanSettingsStatus,
   PlanSettingsSummary,
   PlanState,
   PlanStoryAction,

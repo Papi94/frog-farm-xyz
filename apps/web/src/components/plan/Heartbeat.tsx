@@ -8,16 +8,21 @@ import {
   catalogDisplayName,
   formatCatalogField,
   formatUtcClock,
+  isHostedSettingsUnverified,
   renderCatalogReason,
+  renderHostedSettingsLine,
   renderLivenessLine,
   renderPlanCatalogLine,
+  renderPlanParkedLine,
 } from "./catalogAdapter";
 import { deriveSpriteState, FarmhandSprite } from "./FarmhandSprite";
 import { ProofPill } from "./ProofPill";
 import type {
   LivenessStatus,
   PlanActivity,
+  PlanKind,
   PlanLiveness,
+  PlanSettingsStatus,
   PlanState,
   ProofResult,
   ReportPayloadV2,
@@ -33,9 +38,13 @@ export interface HeartbeatProps {
   proof?: ProofResult | null;
   /** Owner-signed settingsHash from the plan; matched ONLY when proof is verified. */
   expectedSettingsHash?: string | null;
-  /** Farmhand slug ("trench-digger", "weathervane", etc.) or null for BYO. */
+  /** Farmhand slug ("trench-digger", "weathervane", etc.) or null for BYO or unverified hosted plans. */
   farmhand?: string | null;
-  kind?: "hosted" | "byo";
+  kind?: PlanKind;
+  /** Hosted settings verification status from /summary or /heartbeat ("verified" | "missing" | "invalid" | null). */
+  settingsStatus?: PlanSettingsStatus | null;
+  /** Settings verifier code from /summary or /heartbeat when settingsStatus === "invalid". */
+  settingsInvalidCode?: string | null;
   /** Optional plan state and activity to refine sprite pose. */
   planState?: PlanState;
   activity?: PlanActivity;
@@ -96,6 +105,8 @@ export function Heartbeat({
   expectedSettingsHash = null,
   farmhand,
   kind = "hosted",
+  settingsStatus = null,
+  settingsInvalidCode = null,
   planState,
   activity,
   config,
@@ -105,7 +116,10 @@ export function Heartbeat({
   omitStartingSentence = false,
   className = "",
 }: HeartbeatProps) {
-  const effectiveFarmhand = farmhand ?? (kind === "hosted" ? report?.strategy.name ?? null : null);
+  const unverifiedHosted = isHostedSettingsUnverified(kind, settingsStatus);
+  const effectiveFarmhand = unverifiedHosted
+    ? null
+    : farmhand ?? (kind === "hosted" ? report?.strategy.name ?? null : null);
   const spriteState = deriveSpriteState({
     planState,
     activity,
@@ -113,6 +127,7 @@ export function Heartbeat({
     reportState: report?.state,
   });
   const isResting =
+    unverifiedHosted ||
     planState === "parked" ||
     planState === "finished" ||
     report?.state === "parked" ||
@@ -124,11 +139,11 @@ export function Heartbeat({
   const spriteCaption =
     liveness.status === "live" && liveness.nextCheckAt
       ? `Next check ${formatUtcClock(liveness.nextCheckAt)}`
-      : liveness.status === "first-check-pending"
+      : liveness.status === "first-check-pending" && !unverifiedHosted
         ? "First check on the way"
         : undefined;
 
-  const strategy = report?.strategy.name ?? effectiveFarmhand ?? "";
+  const strategy = unverifiedHosted ? "" : report?.strategy.name ?? effectiveFarmhand ?? "";
   const visibleReasons = report
     ? omitLeadingReason
       ? report.reasons.slice(1)
@@ -136,11 +151,21 @@ export function Heartbeat({
     : [];
   const primaryReason = visibleReasons[0] ?? null;
   const secondaryReasons = visibleReasons.slice(1);
-  const showStartingFallback = !report && !omitStartingSentence;
+  const fallbackSentence =
+    !report && !omitStartingSentence
+      ? unverifiedHosted
+        ? renderHostedSettingsLine(settingsStatus)
+        : planState === "parked"
+          ? renderPlanParkedLine(effectiveFarmhand, kind, settingsStatus)
+          : renderPlanCatalogLine("plan-starting")
+      : null;
+  const showInvalidFinePrint =
+    !omitStartingSentence && kind === "hosted" && settingsStatus === "invalid" && Boolean(settingsInvalidCode);
   const coalesce = report && "coalesce" in report ? report.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
   const passedChecks = report ? report.checks.filter((c) => c.ok).length : 0;
-  const signerLabel = kind === "byo" ? "your agent" : catalogDisplayName(effectiveFarmhand, kind);
+  const signerLabel =
+    kind === "byo" ? "your agent" : catalogDisplayName(effectiveFarmhand, kind, settingsStatus);
 
   return (
     <section
@@ -164,14 +189,22 @@ export function Heartbeat({
           <span className="plan-heartbeat-meta">{livenessLine}</span>
         </div>
 
-        {(primaryReason || showStartingFallback) && (
+        {(primaryReason || fallbackSentence) && (
           <div className="plan-heartbeat-sentence">
-            {primaryReason ? (
-              renderReasonBlock(primaryReason, strategy)
-            ) : (
-              renderPlanCatalogLine("plan-starting")
-            )}
+            {primaryReason ? renderReasonBlock(primaryReason, strategy) : fallbackSentence}
           </div>
+        )}
+
+        {showInvalidFinePrint && settingsInvalidCode && (
+          <details className="plan-watch-details">
+            <summary>Read the fine print</summary>
+            <Kv
+              rows={[
+                ["Check", renderPlanCatalogLine(settingsInvalidCode)],
+                ["Code", <span key="code" className="mono">{settingsInvalidCode}</span>],
+              ]}
+            />
+          </details>
         )}
 
         {secondaryReasons.length > 0 && (
