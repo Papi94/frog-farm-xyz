@@ -3,10 +3,10 @@
 //
 // Each line is "<crc32c as 8 hex digits> <JSON record>\n". A record is a chain batch (raw logs with block times and the
 // new cursor), an accepted authorization, an accepted report, or one of the money records in money.go: token
-// metadata, cached Chainlink rounds, or a backfilled range of transfer logs. Every commit writes one line and calls fsync before
-// it returns, so an acknowledged authorization or report survives a crash, and a chain batch is applied all or
-// nothing. At startup a torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the
-// indexer instead of silently dropping history.
+// metadata, cached Chainlink rounds, or a backfilled range of transfer logs; or a batch of fetched transaction fees
+// (gas.go). Every commit writes one line and calls fsync before it returns, so an acknowledged authorization or
+// report survives a crash, and a chain batch is applied all or nothing. At startup a torn final line (no newline or a
+// bad checksum) is cut off; damage anywhere else stops the indexer instead of silently dropping history.
 //
 // The store never holds a request's network address: records are built only from signed messages, payload bytes,
 // chain logs, and the indexer's own clock.
@@ -58,6 +58,7 @@ type record struct {
 	TokenMeta     *TokenMeta           `json:"tokenMeta,omitempty"`
 	Round         *RoundBatch          `json:"round,omitempty"`
 	Transfers     *TransferBatch       `json:"transfers,omitempty"`
+	Gas           *GasBatch            `json:"gas,omitempty"`
 }
 
 const (
@@ -68,6 +69,7 @@ const (
 	recTokenMeta     = "tokenMeta"
 	recRound         = "round"
 	recTransfers     = "transfers"
+	recGas           = "gas"
 )
 
 // ErrDuplicate is returned by CommitAuthorization and CommitReport for an identical resubmission of a stored record.
@@ -255,6 +257,8 @@ func (s *Store) applyRecord(rec record, first bool) error {
 		s.st.applyReport(r)
 	case recTokenMeta, recRound, recTransfers:
 		return s.st.applyMoneyRecord(rec)
+	case recGas:
+		return s.st.applyGasRecord(rec.Gas)
 	default:
 		return errors.New("unknown record type")
 	}

@@ -49,6 +49,17 @@ type Options struct {
 	Keys     Keys
 	// Now is the clock for the read rate limit. Chain times always come from block headers.
 	Now func() time.Time
+	// Action options (trade.go, report.go, pair.go).
+	Actions ActionOptions
+	// Binary reports this executable's version and SHA-256 in vault_status. Nil reports the version only.
+	Binary func() BinaryInfo
+}
+
+// BinaryInfo identifies the running binary, so an agent never has to search the disk for it.
+type BinaryInfo struct {
+	Version string `json:"version"`
+	// SHA256 is the lowercase hex SHA-256 of os.Executable(), or null when it cannot be read.
+	SHA256 *string `json:"sha256"`
 }
 
 // Agent runs the tools for one chain and one vault.
@@ -58,6 +69,8 @@ type Agent struct {
 
 	mu    sync.Mutex
 	reads []time.Time
+
+	act actionState
 }
 
 // New returns an agent. The vault and chain are fixed for its lifetime.
@@ -70,6 +83,9 @@ func New(o Options) (*Agent, error) {
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if err := o.Actions.check(o.Practice); err != nil {
+		return nil, err
 	}
 	schemas, err := compileSchemas()
 	if err != nil {

@@ -15,12 +15,13 @@ type Vector = {
     liveness: PlanLiveness | null;
   } | null;
 };
-const fixturePath = process.env.FROGFARM_PLAN_STATE_VECTORS ??
-  new URL("../../../../../schemas/indexer/plan-state-vectors.json", import.meta.url);
+const fixturePath = new URL("../../../../../schemas/indexer/plan-state-vectors.json", import.meta.url);
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8")) as { status: string; cases: Vector[] };
+if (fixture.status !== "filled" || fixture.cases.length === 0) {
+  throw new Error("Expected populated plan-state liveness vectors");
+}
 
-// The contract branch reserves these names. B3 fills their inputs and wants; use that same file when available.
-describe.runIf(fixture.status === "filled")("shared B3 liveness vectors", () => {
+describe("shared B3 liveness vectors", () => {
   it.each(fixture.cases)("$name", ({ input, want }) => {
     if (!input || !want) throw new Error("B3 vector is missing its input or expected output");
     const plan = want.planId ? {

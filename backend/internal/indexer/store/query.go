@@ -146,10 +146,11 @@ func (s *Store) Grant(addr common.Address, grantID string) (GrantView, bool) {
 }
 
 // ExecutionView is an Executed event with the sequences of the execution-context reports that name its transaction
-// and match its vault, grant, and operator.
+// and match its vault, grant, and operator, and the fee its transaction paid (gas.go).
 type ExecutionView struct {
 	Execution
-	ContextReports []uint64 `json:"contextReports"`
+	ContextReports []uint64     `json:"contextReports"`
+	GasView        ExecutionGas `json:"gas"`
 }
 
 // Executions returns a vault's executions in chain order, optionally for one grant.
@@ -172,7 +173,8 @@ func (s *Store) Executions(addr common.Address, grantID string, p Page) ([]Execu
 	page, total := window(list, p)
 	out := make([]ExecutionView, 0, len(page))
 	for _, e := range page {
-		ev := ExecutionView{Execution: e, ContextReports: []uint64{}}
+		ev := ExecutionView{Execution: e, ContextReports: []uint64{},
+			GasView: gasView(e.Gas, s.planCfg.HouseOperators, s.st.gas.txExecutions(e.TxHash))}
 		if st := s.st.streams[StreamKey{Vault: addr, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
 			ev.ContextReports = append(ev.ContextReports, st.contexts[e.TxHash]...)
 		}
