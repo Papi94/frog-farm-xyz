@@ -22,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/auth"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/follow"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/ingest"
@@ -124,6 +125,16 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	// Gas per trade (B9): the fee of every execution's transaction, fetched once and stored. On Hedera it is the
+	// mirror node's charged fee, from mirrorUrl or the public mirror node.
+	gasFetcher, err := follow.NewGasFetcher(rc, st, follow.GasConfig{
+		ChainID:     cfg.ChainID,
+		Mirror:      follow.NewHederaFees(cfg.ChainID, cfg.MirrorURL),
+		RedactError: red.Error,
+	}, logger)
+	if err != nil {
+		return err
+	}
 	ing, err := ingest.New(ingest.Config{
 		ChainID:           cfg.ChainID,
 		ReporterPerMinute: cfg.Ingest.ReporterPerMinute,
@@ -140,6 +151,9 @@ func run() (err error) {
 		return err
 	}
 	read.SetSummaryConfig(summaryConfig(cfg, follow.EthRPC{C: rc}, eth))
+	if err := setupAuth(cfg, read, st, eth, logger); err != nil {
+		return err
+	}
 
 	ingestLn, err := net.Listen("tcp", cfg.Ingest.Listen)
 	if err != nil {
@@ -154,7 +168,7 @@ func run() (err error) {
 		`{"schemaVersion":"1","status":"retry","code":"unavailable","retryAfterSeconds":30}`))
 	readSrv := newServer(http.TimeoutHandler(read, handlerTimeout, `{"error":"timeout"}`))
 
-	errc := make(chan error, 4)
+	errc := make(chan error, 5)
 	if walker != nil {
 		go func() {
 			if err := walker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -165,6 +179,11 @@ func run() (err error) {
 	go func() { errc <- serve(ingestSrv, ingestLn, "ingest") }()
 	go func() { errc <- serve(readSrv, readLn, "read API") }()
 	go func() { errc <- fol.Run(ctx) }()
+	go func() {
+		if err := gasFetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errc <- err
+		}
+	}()
 	logger.Info("indexer started", "chainId", cfg.ChainID, "ingest", cfg.Ingest.Listen, "readApi", cfg.ReadAPI.Listen)
 	// BYO ingest (D2): the public bring-your-own-agent listener, off unless the config has byoIngest.
 	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, logger, errc)
@@ -245,4 +264,34 @@ func moneyFollowing(cfg config.Config, eth *ethclient.Client, st *store.Store, r
 		RedactError: red.Error,
 	}, logger)
 	return &follow.MoneyConfig{Tokens: tokens, MaxTrackedTokens: cfg.Money.MaxTrackedTokens, Calls: eth}, walker
+}
+
+// setupAuth turns on "Sign in with your wallet" when the config has an auth section: the /v1/auth/ endpoints and the
+// configured gates. Without the section the read API is unchanged.
+func setupAuth(cfg config.Config, read *api.Handler, st *store.Store, eth *ethclient.Client, logger *slog.Logger) error {
+	a := cfg.Auth
+	if a == nil {
+		return nil
+	}
+	ac := auth.Config{
+		ChainID: cfg.ChainID, Origins: a.Origins, SessionTTL: a.SessionTTL(),
+		MaxSessionsPerAddress: a.MaxSessionsPerAddress, CookieDomain: a.CookieDomain, ClientIPHeader: a.ClientIPHeader,
+		Logger: logger,
+	}
+	if !a.DisableERC1271 {
+		ac.Caller = eth
+	}
+	svc, err := auth.New(ac)
+	if err != nil {
+		return err
+	}
+	owners := auth.NewOwnerCache(eth, func(v common.Address) (common.Address, bool) {
+		info, ok := st.Vault(v)
+		return info.Owner, ok
+	}, a.OwnerTTL(), 5*time.Second, nil)
+	if err := read.SetAuth(svc, owners, a.Gate); err != nil {
+		return err
+	}
+	logger.Info("wallet sign-in enabled", "origins", len(a.Origins), "gates", a.Gate)
+	return nil
 }

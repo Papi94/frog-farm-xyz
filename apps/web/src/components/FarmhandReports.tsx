@@ -19,6 +19,7 @@ const reasons: Record<VerificationCode, string> = {
   "bad-signature": "invalid signature",
   "signer-mismatch": "signing key did not match",
   "payload-hash-mismatch": "payload does not match its signature",
+  withheld: "details are private to the vault owner; sign in with the owner's wallet to see them",
   "payload-invalid": "payload does not match the report format",
   "payload-too-large": "payload is too large",
   "reporter-not-authorized": "reporter authorization is missing, changed, or revoked",

@@ -429,6 +429,8 @@ func httpStatus(o outcome) int {
 		return http.StatusForbidden
 	case CodeStaleNonce, CodeSequenceNotIncreasing:
 		return http.StatusConflict
+	case CodeQuotaExceeded:
+		return http.StatusTooManyRequests
 	}
 	return http.StatusBadRequest
 }

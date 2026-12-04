@@ -167,12 +167,23 @@ REPORTER_PASSWORD_FILE = "/abs/path/keys/reporter.pass"
 
 Omit `env` entirely to run key-free.
 
-**Going live.** Only after the user says so, and only with a release binary: the manifest is signed and pins a
-commit, and the running binary's SHA-256 equals `binary.sha256` for this platform. Any other binary stays in
-practice mode. The manifest comparison in section 3 checks consistency, not a signature. Then ask the user to
-change `--practice` to `--live` in the MCP config and restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it still
-says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before sending any
-report.
+**Going live.** Only after the user says so, and only with a release binary. Any other binary stays in practice
+mode. The manifest comparison in section 3 checks consistency, not a signature. All of these must hold:
+
+- The `manifest.json` you verified in section 1 has `signatureStatus` `signed` and a non-null
+  `binary.source.commit`.
+- The pinned hash is `binary.sha256["<os>-<arch>"]` in that file, for the user's platform: `darwin-arm64`,
+  `darwin-amd64`, `linux-amd64` or `linux-arm64`. It must be present.
+- The binary's self-report equals the pinned hash. `vault_status` returns `result.manifest.binary.sha256`, which the
+  running binary computes from its own executable. A self-report alone is not proof: a modified binary can report
+  any value.
+- The user's own hash equals the pinned hash too. Ask the user to paste `shasum -a 256 <path>` for the exact path
+  their MCP config runs, in this session. Never reuse a path from memory or an earlier session. With no path or no
+  hash from the user, stay in practice.
+
+Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
+`vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call
+`authorize_reporter` again and see `submission.status: accepted` before sending any report.
 
 **Already registered.** If the host already lists the frogfarm tools, use them and do not look for the binary on
 disk. Never search the user's home directory or open, grep or parse host configuration files such as

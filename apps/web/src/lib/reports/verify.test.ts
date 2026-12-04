@@ -305,3 +305,19 @@ describe("strict payload and envelope parsing", () => {
     expect(isAuthorizationRequest({ ...authorization, authorization: { ...authorization.authorization, nonce: "1\n" } })).toBe(false);
   });
 });
+
+describe("withheld payloads (owner-only details)", () => {
+  it("checks the report signature and reports withheld, not a hash mismatch", async () => {
+    const request = { ...vectors.reports[0].request, payloadBase64: "" };
+    await expect(verifyReport(request, authorization, grant, now, authorization)).resolves.toMatchObject({
+      status: "failed", failureCode: "withheld", proof: { report: { signer: vectors.reports[0].signer } },
+    });
+    // A forged stub does not pass as withheld.
+    const forged = { ...request, report: { ...request.report, sequence: "99" } };
+    const result = await verifyReport(forged, authorization, grant, now, authorization);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(result.status === "failed" && result.failureCode).not.toBe("withheld");
+    const rows = await verifyStream([{ ...records[0], payloadBase64: "" }], authorization, grant, now, true);
+    expect(rows[0].result).toMatchObject({ status: "failed", failureCode: "withheld" });
+  });
+});

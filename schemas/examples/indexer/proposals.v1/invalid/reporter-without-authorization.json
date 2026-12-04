@@ -1,0 +1,44 @@
+{
+  "chainId": 296,
+  "items": [
+    {
+      "executed": null,
+      "expiresAt": "1796659200",
+      "grantIds": [
+        "7"
+      ],
+      "id": "0x1dcdb709cc9c522ba98a098e329d54e0b3839fe233fc7412d17457b8564e3cca",
+      "issuedAt": "1796400000",
+      "kind": "permit.change",
+      "nonce": "3",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+      "proposerRole": "reporter",
+      "receivedAt": "1796400005",
+      "request": {
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMjAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmNoYW5nZSIsInJlcGxhY2VHcmFudElkcyI6WyI3Il0sInNjaGVtYVZlcnNpb24iOiIxIn0=",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796659200",
+          "issuedAt": "1796400000",
+          "kind": "permit.change",
+          "nonce": "3",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0xa8d04cf0f492393f64c64376c33d6ad39a28fd459143c28c8a06b85eadf8ea5d",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0x9a1421e27826cb944b11a2232b3a0435ef1a8c674cff9f4cefd651b63f28ee0e4b28402a2597bc91fc749194389b613b1a5bae61fbae9eefaf16aa21aa3199851c"
+      },
+      "status": "pending",
+      "supersededBy": null
+    }
+  ],
+  "nextCursor": null,
+  "status": "pending",
+  "vault": "0xb100000000000000000000000000000000000006"
+}

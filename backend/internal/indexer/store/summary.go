@@ -175,6 +175,8 @@ type SummaryBook struct {
 	ResultSinceHireUsdE6 string  `json:"resultSinceHireUsdE6"`
 	VaultHoldsRaw        string  `json:"vaultHoldsRaw"`
 	Oversell             bool    `json:"oversell"`
+	// GasPaidByPlatform is what house operators paid in fees for the book's fills (gas.go, B9).
+	GasPaidByPlatform *GasTotal `json:"gasPaidByPlatform,omitempty"`
 }
 
 // SummaryTakeProfit is the take-profit line of a Trench Digger takeProfit plan.
@@ -257,6 +259,8 @@ type summarySnap struct {
 	// hireLog and revokeLog are the first GrantCreated and GrantRevoked log index of each transaction, so a marker
 	// sorts in its place within a block.
 	hireLog, revokeLog map[common.Hash]uint
+	// txExecs are the executions per transaction of the vault's fills, across the store (gas.go).
+	txExecs map[common.Hash]int
 }
 
 func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
@@ -306,6 +310,7 @@ func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
 			m[e.TxHash] = e.LogIndex
 		}
 	}
+	sn.txExecs = s.st.gas.counts(sn.execs)
 	sn.planIn = s.planInputLocked(v, now)
 	// Plan tokens are listed even before they have a fact (a stable whose history is still being backfilled): a
 	// placeholder balance puts them in the money input, and moneyInput replaces it with the head read or drops it.
@@ -533,7 +538,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	for _, row := range m.ByToken {
 		holds[common.HexToAddress(row.Token)] = row.BalanceNowRaw
 	}
-	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd}
+	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd, native: native.Symbol}
 	if p := plans.Current; p != nil {
 		out.Plan = b.plan(p, now)
 	}
@@ -553,6 +558,8 @@ type bookCtx struct {
 	pb    *money.PriceBook
 	holds map[common.Address]string
 	head  head
+	// native is the native coin's symbol, for the book's gas.
+	native string
 }
 
 func strOrNil(s string) *string {
@@ -784,6 +791,8 @@ func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t, bef
 	if h, ok := b.holds[asset]; ok {
 		bk.VaultHoldsRaw = h
 	}
+	bk.GasPaidByPlatform = bookGas(b.sn.bookExecs(ids, asset, *p.Stable, before), b.sn.txExecs,
+		b.sn.planIn.HouseOperators, b.native)
 	out.view.Book, out.unpriced = bk, false
 	out.result, _ = new(big.Int).SetString(bk.ResultSinceHireUsdE6, 10)
 	if tp != nil && !bk.Oversell {
