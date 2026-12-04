@@ -234,12 +234,12 @@ export const STRATEGY_TEMPLATES: readonly StrategyTemplate[] = [
     badge: "50-day trend · Two-way",
     repoPath: "examples/byo-agents/strategies/trend-follower.md",
     summary:
-      "The exact 50-day average rule that Weathervane follows, targeting 60% in the asset above the band and cash below it, written out for your own agent.",
+      "A simplified 50-day trend rule, not Weathervane. Weathervane adds the News Gate, park and resume, fill-cost alert, and decision-model veto.",
     cadence: "Check daily after 00:10 UTC · 12-hour flip cooldown",
     permissions: "Buy and sell permissions for your chosen pair",
     copyCommand: "cp ../strategies/trend-follower.md STRATEGY.md",
     readyMadeCounterpart: {
-      label: "How Weathervane's rules work",
+      label: "See what Weathervane adds",
       href: "/configure",
     },
   },

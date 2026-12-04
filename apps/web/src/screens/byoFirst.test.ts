@@ -113,6 +113,13 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(text).toContain("opencode run --standalone");
     expect(text).toContain("News-aware dip buyer");
     expect(text).toContain("Trend follower");
+    expect(text).toContain("A simplified 50-day trend rule, not Weathervane.");
+    expect(text).toContain("News Gate");
+    expect(text).toContain("park and resume");
+    expect(text).toContain("fill-cost alert");
+    expect(text).toContain("decision-model veto");
+    expect(text).toContain("See what Weathervane adds");
+    expect(text).not.toContain("The exact 50-day average rule");
     expect(text).toContain("DCA with volatility sizing");
 
     // Hosted skill and PR #77 repository links
