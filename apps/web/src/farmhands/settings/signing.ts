@@ -1,4 +1,5 @@
-import { concatHex, type Address, type Hex } from "viem";
+import { concatHex, decodeFunctionData, type Address, type Hex } from "viem";
+import { frogVaultAbi } from "@/abi";
 import { sameToken } from "@/config/hireRegistry";
 import { encodeMulticall } from "@/lib/vaultCalls";
 import type { HireReview, HireScope } from "./prepare";
@@ -53,6 +54,15 @@ export function requireHireSigningReview(
     const data = customTx.data;
     if (inner.length === 0 || data !== approval.data || encodeMulticall(inner) !== data) {
       throw new Error("The transaction preview changed. Build a fresh review.");
+    }
+    const hostedOp = scope.config.farmhandOperator;
+    if (hostedOp) {
+      for (const entry of inner) {
+        const decoded = decodeFunctionData({ abi: frogVaultAbi, data: entry });
+        if (decoded.functionName === "grant" && decoded.args[0].some((g) => sameToken(g.operator, hostedOp))) {
+          throw new Error("Use a hosted Farmhand plan for the Frog Farm operator.");
+        }
+      }
     }
     return { approval, account: approval.account, data, dataSuffix: undefined, inner };
   }

@@ -22,6 +22,7 @@ import {
   type SignedHirePlan,
 } from "@/lib/hireSettings";
 import { buildSetupPreview } from "@/lib/preview";
+import { executeTx, type TxState } from "@/lib/tx";
 import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
 import { routesByHash } from "@/lib/wizard";
 import {
@@ -633,6 +634,170 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       tWbtc.symbol,
     );
     expect(text).not.toContain(bogusCrossSum);
+
+    // Per-token spread: when tokenSettings carry distinct maxSpreadBps, exact agreement names each token's spread.
+    const spreadPlan: SignedHirePlan = {
+      ...multiPlan,
+      tokenSettings: multiPlan.tokenSettings.map((setting) =>
+        setting.token.toLowerCase() === tWeth.address.toLowerCase()
+          ? { ...setting, config: { ...setting.config, maxSpreadBps: 125 } }
+          : { ...setting, config: { ...setting.config, maxSpreadBps: 50 } },
+      ),
+    };
+    const spreadView = extractSignedPlanView(spreadPlan, multiRegistry);
+    expect(spreadView).not.toBeNull();
+    expect(spreadView!.allSpreadsEqual).toBe(false);
+    expect(spreadView!.spreadPctLabel).toBe("1.25%");
+    const spreadText = stripTags(
+      renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps(multiDraft, {
+            config: multiConfig,
+            signedPlan: spreadPlan,
+          }),
+        ),
+      ),
+    );
+    expect(spreadText).toContain("within each token's spread:");
+    expect(spreadText).toContain("tWBTC 0.50%");
+    expect(spreadText).toContain("tWETH 1.25%");
+    expect(spreadText).not.toContain("within 0.50% spread.");
+  });
+
+  it("renders multi-asset Weathervane plans across PlanPath, rule strip, How should it end cards, and exact agreement", () => {
+    const tWethToken = {
+      address: "0x2222222222222222222222222222222222222222" as Address,
+      symbol: "tWETH",
+      name: "Test Wrapped Ether",
+      decimals: 18,
+      kind: "test" as const,
+      feed: {
+        address: "0x3333333333333333333333333333333333333333" as Address,
+        description: "Chainlink ETH / USD",
+        decimals: 8,
+        heartbeatSeconds: 86_400,
+      },
+    };
+    const multiConfig: ChainConfig = {
+      ...hederaTestnetConfig,
+      tokens: [...hederaTestnetConfig.tokens, tWethToken],
+    };
+    const multiRegistry = getHireRegistry(multiConfig);
+    const multiStable = multiRegistry.settlement!;
+    const tWbtc = multiRegistry.assets.find((asset) => asset.symbol === "tWBTC")!;
+    const tWeth = multiRegistry.assets.find((asset) => asset.symbol === "tWETH")!;
+
+    const baseWvDraft = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable: multiStable,
+      initialAssets: [tWbtc],
+    });
+    const wvDraft: HireSettingsDraft = {
+      ...baseWvDraft,
+      onPark: "exit-to-cash",
+      basket: [
+        { ...baseWvDraft.basket[0], buyCap: "50", buyBudget: "250", sellCap: "50", sellBudget: "250" },
+        {
+          address: tWeth.address,
+          symbol: tWeth.symbol,
+          decimals: tWeth.decimals,
+          targetPct: 60,
+          trimAbovePct: 75,
+          buyCap: "50",
+          buyBudget: "250",
+          sellCap: "50",
+          sellBudget: "250",
+        },
+      ],
+    };
+    const baseSnapshot: HireSnapshot = {
+      blockNumber: 43_922_302n,
+      nowSeconds: NOW_SECONDS,
+      owner: OWNER,
+      vault: VAULT,
+      operator,
+      firstGrantId: 1n,
+      prices: new Map([
+        [multiStable.address.toLowerCase(), { answer: 100_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+        [tWbtc.address.toLowerCase(), { answer: 5_297_610_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+        [tWeth.address.toLowerCase(), { answer: 250_000_000_000n, decimals: 8, updatedAt: NOW_SECONDS - 60n }],
+      ]),
+      stableBalance: 1_000_000_000n,
+      operatorGasBalance: 10_000_000_000_000_000_000n,
+      checks: [],
+    };
+    const singleWvPlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: { ...baseWvDraft, onPark: "exit-to-cash" },
+      registry: multiRegistry,
+      snapshot: baseSnapshot,
+      liveGrantIds: [],
+    });
+    const baseBuy = singleWvPlan.grants.find((g) => g.side === "buy")!;
+    const baseSell = singleWvPlan.grants.find((g) => g.side === "sell")!;
+    const multiWvPlan: SignedHirePlan = {
+      ...singleWvPlan,
+      grants: [
+        baseBuy,
+        baseSell,
+        {
+          ...baseBuy,
+          params: {
+            ...baseBuy.params,
+            tokenOut: tWeth.address,
+            maxAmountPerTrade: 50_000_000n,
+            totalBudget: 250_000_000n,
+          },
+        },
+        {
+          ...baseSell,
+          params: {
+            ...baseSell.params,
+            tokenIn: tWeth.address,
+            maxAmountPerTrade: 20_000_000_000_000_000n,
+            totalBudget: 100_000_000_000_000_000n,
+          },
+        },
+      ],
+    };
+
+    const view = extractSignedPlanView(multiWvPlan, multiRegistry);
+    expect(view).not.toBeNull();
+    expect(view!.assets).toHaveLength(2);
+    expect(view!.assetListLabel).toBe("tWBTC and tWETH");
+    // Multi-asset Weathervane preserves park outcome for EVERY asset and never collapses to endDateLine.
+    expect(view!.howItEndsLine).not.toBe(view!.endDateLine);
+    expect(view!.howItEndsLine).toContain("tWBTC");
+    expect(view!.howItEndsLine).toContain("tWETH");
+    expect(view!.onParkOutcomeLine).toContain("tWBTC");
+    expect(view!.onParkOutcomeLine).toContain("tWETH");
+
+    const html = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(wvDraft, {
+          config: multiConfig,
+          signedPlan: multiWvPlan,
+        }),
+      ),
+    );
+    const text = stripTags(html);
+
+    // Desk title, PlanPath, Weathervane rule strip, How should it end cards, and EXACT AGREEMENT all cover both coins.
+    expect(text).toContain("Stay in tWBTC and tWETH during uptrends");
+    expect(text).toContain("Holds up to 60% across tWBTC and tWETH when trend is up");
+    expect(text).toContain("Holds 60% tWBTC and tWETH");
+    expect(html).toContain('aria-label="Signed limits per asset"');
+    const endingGroup = stripTags(
+      html.match(/aria-label="Weathervane loss-stop outcome"[\s\S]*?<\/fieldset>/)![0],
+    );
+    expect(endingGroup).toContain("tWBTC");
+    expect(endingGroup).toContain("tWETH");
+    const agreement = stripTags(html.match(/aria-label="Exact agreement"[\s\S]*?<\/div>\s*<div class="permit-simple-controls"/)![0]);
+    expect(agreement).toContain("tWBTC");
+    expect(agreement).toContain("tWETH");
+    expect(agreement).toContain("0.1 tWETH");
   });
 
   it("keeps the selected How careful? card aligned with signed settings and clears selection after manual edits", () => {
@@ -674,6 +839,26 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const tdEditedGroup = tdEditedHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
     expect(tdEditedGroup.match(/aria-pressed="true"/g)).toBeNull();
     expect(stripTags(tdEditedGroup)).toContain("Custom settings active: 50 tUSDC per dip · 300 tUSDC budget.");
+
+    // Edit Trench Digger pace (maxTradesPerWindow / windowHours) in Adjust: Standard must unselect.
+    const tdPaceDraft: HireSettingsDraft = {
+      ...tdBase,
+      maxTradesPerWindow: 6,
+      windowHours: 12,
+    };
+    const tdPacePlan = buildSignedHirePlan({
+      mode: "hire",
+      draft: tdPaceDraft,
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+    });
+    const tdPaceHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(tdPaceDraft, { signedPlan: tdPacePlan })),
+    );
+    const tdPaceGroup = tdPaceHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
+    expect(tdPaceGroup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(stripTags(tdPaceGroup)).toContain("6 trades per 12h.");
 
     // Edit Weathervane target share and loss stop in Adjust: Standard must unselect and show signed custom values.
     const wvBase = createInitialHireDraft({
@@ -926,12 +1111,25 @@ describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard,
     );
     expect(renderedAfterCancel.match(/You cancelled in MetaMask\. Nothing was sent\./g)).toHaveLength(1);
 
-    // Case B: signReview returns not-sent (useTx catch path) => review & acknowledged stay intact.
+    // Case B: real useTx (executeTx) catch path returns { kind: "not-sent" } with failed txState -> cancel line renders ONCE.
+    let capturedTxState: TxState = { status: "idle" };
+    const txGuard = { current: false };
+    walletCancelled = false;
     const notSent = await executeHireSign({
       currentReview: reviewState,
       guard: { blocked: false },
       canAtomicReplace: false,
-      signReview: async () => ({ kind: "not-sent" }),
+      signReview: async () =>
+        executeTx({
+          guard: txGuard,
+          send: async () => {
+            throw new Error("User rejected the request.");
+          },
+          wait: async () => fakeReceipt,
+          setState: (next) => {
+            capturedTxState = next;
+          },
+        }),
       setReview: (next) => { reviewState = next; },
       setReviewError: (msg) => { reviewError = msg; },
       setAcknowledged: (v) => { acknowledged = v; },
@@ -941,6 +1139,23 @@ describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard,
     expect(notSent.status).toBe("not-sent");
     expect(reviewState).toBe(built);
     expect(acknowledged).toBe(true);
+    expect(walletCancelled).toBe(false);
+    expect(capturedTxState).toEqual({ status: "failed", error: "User rejected the request." });
+    const renderedAfterReturnedNotSent = stripTags(
+      renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps(draft, {
+            signedPlan: plan,
+            review: reviewState,
+            acknowledged,
+            walletCancelled,
+            txState: capturedTxState,
+          }),
+        ),
+      ),
+    );
+    expect(renderedAfterReturnedNotSent.match(/You cancelled in MetaMask\. Nothing was sent\./g)).toHaveLength(1);
 
     // Case C: non-cancel error clears review, acknowledged, walletCancelled, and resets tx state.
     const nonCancel = await executeHireSign({
