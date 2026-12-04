@@ -138,6 +138,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	read.SetSummaryConfig(summaryConfig(cfg, rc, eth))
 
 	ingestLn, err := net.Listen("tcp", cfg.Ingest.Listen)
 	if err != nil {
