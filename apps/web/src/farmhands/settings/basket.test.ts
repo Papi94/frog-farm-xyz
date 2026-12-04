@@ -6,6 +6,8 @@ import { getHireRegistry } from "@/config/hireRegistry";
 import { buildBasketFromIntent } from "./basket";
 import type { HireSnapshot } from "./chainFacts";
 import { decodeSettingsTransaction } from "./transaction";
+import type { WeathervaneSettings } from "./generated";
+import { settingsBasket } from "./validation";
 
 const registry = getHireRegistry(hederaTestnetConfig);
 const [asset] = registry.assets;
@@ -50,4 +52,52 @@ it("requires Advanced confirmation for wider spreads and keeps the configured bu
     .tokenSettings[1].config.maxSpreadBps).toBe(125);
   expect(() => buildBasketFromIntent(registry, snapshot, settings,
     [{ ...intent[0], requiredBuyStable: "100.000001" }], { comfort: "Standard" })).toThrow("configured buy amount");
+});
+
+
+function weathervaneSettings(basket: WeathervaneSettings["basket"]): WeathervaneSettings {
+  return {
+    farmhand: "weathervane", schemaVersion: "1", rulebook: "weathervane-btc-1.1.0", chainId: 296,
+    stable: stable.address.toLowerCase(), comfort: "standard", decisionModel: "rules-only",
+    newsCaution: "standard", execution: "swap", basket,
+  };
+}
+
+it("builds only a sell grant for a lone zero-target asset", () => {
+  const settings = weathervaneSettings([{ asset: asset.address.toLowerCase(), targetPct: 0, trimAbovePct: 10 }]);
+  const intents = settingsBasket(settings, stable.decimals);
+  expect(intents).toEqual([{ token: asset.address.toLowerCase(), weight: 0, sides: ["sell"] }]);
+  const permit = buildBasketFromIntent(registry, snapshot, settings, intents, { comfort: "Standard" });
+  expect(permit.grants.map(({ side, params }) => [side, params.tokenIn, params.totalBudget])).toEqual([
+    ["sell", asset.address, 1_000_000n],
+  ]);
+  expect(permit.checks).not.toContainEqual(expect.objectContaining({ code: "stable-low" }));
+});
+
+it("allocates the mixed basket budget to positive targets and never buys a zero target", () => {
+  const additional = [{ ...asset, symbol: "A", address: "0x4444444444444444444444444444444444444444" },
+    { ...asset, symbol: "B", address: "0x5555555555555555555555555555555555555555" }] as const;
+  const mixed = { ...registry, assets: [asset, ...additional] };
+  const snapshotWithPrices = { ...snapshot, prices: new Map(snapshot.prices) };
+  for (const token of additional) snapshotWithPrices.prices.set(token.address.toLowerCase(), snapshot.prices.get(asset.address.toLowerCase())!);
+  const settings = weathervaneSettings([
+    { asset: asset.address.toLowerCase(), targetPct: 0, trimAbovePct: 10 },
+    { asset: additional[0].address, targetPct: 20, trimAbovePct: 30 },
+    { asset: additional[1].address, targetPct: 30, trimAbovePct: 40 },
+  ]);
+  const intents = settingsBasket(settings, stable.decimals);
+  // Also exercise the builder guard in case a caller supplies an unfiltered intent.
+  intents[0] = { ...intents[0], sides: ["buy", "sell"] };
+  const permit = buildBasketFromIntent(mixed, snapshotWithPrices, settings, intents, {
+    comfort: "Standard", overrides: { [asset.address]: { buy: { budgetUsd: "500" } } },
+  });
+  expect(permit.grants.filter(({ side }) => side === "buy").map(({ params }) => [params.tokenOut, params.totalBudget])).toEqual([
+    [additional[0].address, 200_000_000n], [additional[1].address, 300_000_000n],
+  ]);
+  expect(permit.grants.some(({ params }) => params.tokenIn === asset.address)).toBe(false);
+  const sellOnly = buildBasketFromIntent(mixed, snapshotWithPrices, settings, intents, {
+    comfort: "Standard", overrides: { [asset.address]: { sell: { budgetUsd: "20" } } },
+  });
+  expect(sellOnly.grants.filter(({ params }) => params.tokenIn === asset.address || params.tokenOut === asset.address)
+    .map(({ side, params }) => [side, params.totalBudget])).toEqual([["sell", 40_000n]]);
 });

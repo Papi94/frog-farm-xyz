@@ -77,7 +77,7 @@ async function readCandidate<T>(
       log.topics[0] !== undefined && ownerTopics.includes(log.topics[0]));
     if (!provesOwnerCall) return undefined;
     const owner = await client.readContract({
-      address: vault, abi: frogVaultAbi, functionName: "owner", blockNumber: receipt.blockNumber,
+      address: vault, abi: frogVaultAbi, functionName: "owner", blockTag: "latest",
     });
     if (tx.from.toLowerCase() !== owner.toLowerCase() || receipt.from.toLowerCase() !== owner.toLowerCase()) return undefined;
     const decoded = decodeSettingsCalldata(tx.input);
