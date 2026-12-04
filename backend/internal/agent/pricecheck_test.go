@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -155,6 +156,15 @@ func TestUnboundedPriceOnMainnet(t *testing.T) {
 		q := result[agent.Quote](t, call(t, a, agent.ToolQuoteWithinGrant, `{"grantId":"2","amountIn":"10000000"}`).Text)
 		if q.WouldPass == !guarded {
 			t.Fatalf("guarded %v: quote %+v", guarded, q)
+		}
+		if guarded {
+			// The same guarded adapter in its production profile refuses swaps with the check off: the quote blocks
+			// with oracle-check-required instead of offering a minimum.
+			chain.OracleRequired = true
+			q = result[agent.Quote](t, call(t, a, agent.ToolQuoteWithinGrant, `{"grantId":"2","amountIn":"10000000"}`).Text)
+			if q.WouldPass || q.MinAmountOut != nil || !slices.Contains(q.Blockers, "oracle-check-required") {
+				t.Fatalf("oracle required: %+v", q)
+			}
 		}
 	}
 }

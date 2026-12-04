@@ -374,6 +374,18 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 			return p.hold(now, res, failedReason(res), a), nil
 		}
 	}
+	// A guarded adapter in its production profile refuses swaps while a token's check is off: hold rather than
+	// simulate a swap it will revert.
+	if or, ok := p.cfg.Quotes.(minout.OracleRequirer); ok && checkOff && slices.Contains(p.cfg.GuardedAdapters, g.Adapter) {
+		required, err := or.OracleRequired(ctx, g.Adapter)
+		detail := "the guarded adapter requires the price check on"
+		if err != nil {
+			detail = "the guarded adapter's oracleRequired() could not be read"
+		}
+		if !res.check(minout.HoldOracleCheckRequired, !required, detail) {
+			return p.hold(now, res, failedReason(res), a), nil
+		}
+	}
 
 	// Size comes from the parameters, never from the provider, and only shrinks to fit the grant and balance.
 	target, err := size(side, snap)

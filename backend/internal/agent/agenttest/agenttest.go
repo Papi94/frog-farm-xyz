@@ -3,6 +3,7 @@
 package agenttest
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"encoding/hex"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
@@ -85,6 +87,8 @@ type Chain struct {
 	PriceCheckOff map[common.Address]bool
 	// QuoteReverts makes OracleSwapAdapter.quote revert, as with a feed missing on the adapter.
 	QuoteReverts bool
+	// OracleRequired is the adapter's oracleRequired() answer, as a guarded adapter in its production profile gives.
+	OracleRequired bool
 	// FloorZero makes priceFloor return an oracle-checked zero floor, and FloorReverts makes it revert with
 	// StalePrice, as with a stale feed.
 	FloorZero, FloorReverts bool
@@ -206,6 +210,9 @@ func (c *Chain) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int
 		c.count(m.Name)
 		round, _ := new(big.Int).SetString("18446744073709552229", 10)
 		return pack(m, round, prices[to], big.NewInt(BlockTime-400), big.NewInt(BlockTime-400), round), nil
+	case to == Adapter && bytes.Equal(msg.Data[:4], minout.ABI.Methods["oracleRequired"].ID):
+		c.count("oracleRequired")
+		return minout.ABI.Methods["oracleRequired"].Outputs.Pack(c.OracleRequired)
 	case to == Adapter:
 		m, args, err := find(oracleSwap, msg.Data)
 		if err != nil {

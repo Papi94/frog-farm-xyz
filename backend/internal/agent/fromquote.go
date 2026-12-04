@@ -99,6 +99,8 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 		return nil, &ToolError{Code: BlockPriceUnavailable, Field: "/fromQuote"}
 	case m.res.Hold == minout.HoldQuoteUnavailable:
 		return nil, &ToolError{Code: BlockQuoteUnavailable, Field: "/fromQuote"}
+	case m.res.Hold == minout.HoldOracleCheckRequired:
+		return nil, &ToolError{Code: minout.HoldOracleCheckRequired, Field: "/fromQuote"}
 	}
 	minOut := new(big.Int).Set(m.res.MinOut)
 	deadline := st.head.Time + DefaultDeadlineSeconds

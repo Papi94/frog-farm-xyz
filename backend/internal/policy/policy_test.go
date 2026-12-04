@@ -618,3 +618,36 @@ func TestUnboundedPrice(t *testing.T) {
 		t.Fatalf("testnet, plain adapter: %s %v", res.Reason, res.Decision.MinAmountOut)
 	}
 }
+
+type requirerQuotes struct {
+	fakeQuotes
+	required bool
+	err      error
+}
+
+func (r *requirerQuotes) OracleRequired(context.Context, common.Address) (bool, error) { return r.required, r.err }
+
+// A guarded adapter in its production profile refuses swaps with the price check off: the policy holds with
+// oracle-check-required before simulating. In the oracle-optional profile it trades; an unreadable profile holds.
+func TestGuardedAdapterOracleRequired(t *testing.T) {
+	buy := answer(decision.ChoiceBuy, 0.9)
+	for _, c := range []struct {
+		required bool
+		err      error
+		swap     bool
+	}{{false, nil, true}, {true, nil, false}, {true, errors.New("no such function"), false}} {
+		p, r, snap := setup(t)
+		cfg := r.tokens[nvdac]
+		cfg.OracleCheckDisabled = true
+		r.tokens[nvdac] = cfg
+		r.checked, r.floor = false, new(big.Int)
+		p.cfg.Quotes = &requirerQuotes{fakeQuotes: fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}, required: c.required, err: c.err}
+		res := decide(t, p, snap, buy)
+		if c.swap != (res.Kind == decision.KindSwap) {
+			t.Fatalf("required %v err %v: %s", c.required, c.err, res.Reason)
+		}
+		if !c.swap {
+			wantHold(t, res, minout.HoldOracleCheckRequired)
+		}
+	}
+}

@@ -245,7 +245,16 @@ func (a *Agent) minOut(ctx context.Context, id *big.Int, g vault.Grant, ad *Adap
 		slip = a.ownerSlippageBps(ctx)
 	}
 	m.res = minout.Compute(minout.Input{OracleChecked: m.checked, Floor: m.floor, Quote: vq, QuoteErr: qerr, SlippageBps: slip})
+	// A guarded adapter in its production profile refuses every swap while a token's check is off.
+	if ad != nil && ad.Guarded && !m.checked && m.res.Hold == "" {
+		venue := &minout.Venue{Caller: a.o.RPC, Vault: a.o.Vault}
+		if required, _ := venue.OracleRequired(ctx, g.Adapter); required {
+			m.res.Hold, m.res.MinOut, m.res.Detail = minout.HoldOracleCheckRequired, nil, "the guarded adapter requires the price check on"
+		}
+	}
 	switch m.res.Hold {
+	case minout.HoldOracleCheckRequired:
+		m.blockers = append(m.blockers, minout.HoldOracleCheckRequired)
 	case minout.HoldQuoteUnavailable:
 		if !slices.Contains(m.blockers, BlockQuoteUnavailable) {
 			m.blockers = append(m.blockers, BlockQuoteUnavailable)
@@ -367,6 +376,8 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 		blocker = BlockPriceUnavailable
 	case m.res.Hold == minout.HoldQuoteUnavailable:
 		blocker = BlockQuoteUnavailable
+	case m.res.Hold == minout.HoldOracleCheckRequired:
+		blocker = minout.HoldOracleCheckRequired
 	}
 	if blocker != "" {
 		s.Blocker, s.EffectiveMinAmountOut = &blocker, minOut.String()

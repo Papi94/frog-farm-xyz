@@ -253,6 +253,8 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 		return hold(BlockPriceUnavailable)
 	case m.res.Hold == minout.HoldQuoteUnavailable:
 		return hold(BlockQuoteUnavailable)
+	case m.res.Hold == minout.HoldOracleCheckRequired:
+		return hold(minout.HoldOracleCheckRequired)
 	}
 	t.OracleFloorOut, t.MaxSlippageBps = decPtr(m.floor), m.res.SlippageBps
 	minOut := new(big.Int).Set(m.res.MinOut)

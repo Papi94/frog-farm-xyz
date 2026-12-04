@@ -20,6 +20,7 @@
     "min-out": "minimum output not set",
     "off": "off",
     "on": "on",
+    "oracle-check-required": "route needs the price check on",
     "oracle-floor": "no fair price floor",
     "policy-refused": "trade refused",
     "quote-unavailable": "no fresh quote from the swap route",
