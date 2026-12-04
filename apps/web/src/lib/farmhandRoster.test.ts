@@ -10,7 +10,9 @@ import {
   deriveFarmhandStatus,
   farmhandAvailabilityStatus,
   HOSTED_FARMHAND_AVAILABILITY,
+  hostedAvailabilityForChain,
   latestJournalEntry,
+  routeUnavailableNotice,
   STRATEGY_ROSTER,
   WEATHERVANE_STEPS,
 } from "./farmhandRoster";
@@ -103,8 +105,22 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(deriveFarmhandStatus({ config: hedera, state: makeState({ grants: [] }) }).code).toBe("unhired");
   });
 
-  it("reports parked when all grants are revoked or adapter is disabled", () => {
-    expect(deriveFarmhandStatus({ config: hedera, state: makeState({ grants: [makeGrant({ revoked: true })] }) }).code).toBe("parked");
+  it("reports stopped when all grants are revoked, Plan ended on <date> when expired, and parked when adapter is disabled", () => {
+    const revoked = deriveFarmhandStatus({ config: hedera, state: makeState({ grants: [makeGrant({ revoked: true })] }) });
+    expect(revoked.code).toBe("parked");
+    expect(revoked.label).toBe("Stopped");
+    expect(revoked.kind).toBe("danger");
+
+    const expiredAt = 1_799_107_200n; // 2027-01-05T00:00:00Z
+    const expired = deriveFarmhandStatus({
+      config: hedera,
+      state: makeState({ nowSeconds: expiredAt + 60n, grants: [makeGrant({ expiry: expiredAt, revoked: false })] }),
+    });
+    expect(expired.code).toBe("parked");
+    expect(expired.label).toBe("Plan ended on Jan 5, 2027");
+    expect(expired.label).not.toContain("Stopped");
+    expect(expired.kind).toBe("warning");
+
     expect(deriveFarmhandStatus({ config: hedera, state: makeState({ adapters: [{ address: ADAPTER, enabled: false }] }) }).code).toBe("parked");
   });
 
@@ -117,15 +133,20 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(res.pose).toBe("resting");
   });
 
-  it("reports blocked-price on chains with routeUnavailable", () => {
+  it("reports can't trade here on chains with routeUnavailable and never mentions Hedera on Base", () => {
     const res = deriveFarmhandStatus({ config: baseSepolia, state: makeState() });
     expect(res.code).toBe("blocked-price");
+    expect(res.label).toBe("Can't trade here");
+    expect(routeUnavailableNotice(baseSepolia)).toContain("Base Sepolia");
+    expect(routeUnavailableNotice(hedera)).toBeUndefined();
+    expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("Hedera");
+    expect(hostedAvailabilityForChain(hedera)).toBe(HOSTED_FARMHAND_AVAILABILITY);
   });
 
-  it("honestly reports not-running on testnet for the hosted operator", () => {
+  it("honestly reports waiting to start on testnet for the hosted operator", () => {
     const res = deriveFarmhandStatus({ config: hedera, state: makeState() });
     expect(res.code).toBe("not-running");
-    expect(res.label).toBe("Not working yet");
+    expect(res.label).toBe("Waiting to start");
     expect(res.pose).toBe("resting");
   });
 
@@ -287,12 +308,16 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const hosted = describeVaultOperators(hedera, [OPERATOR]);
     expect(hosted.isHosted).toBe(true);
     expect(hosted.label).toBe("Hosted Farmhand");
-    expect(hosted.detail).toContain("Not working yet");
+    expect(hosted.detail).toContain("Waiting for runner");
+
+    const baseHosted = describeVaultOperators(baseSepolia, [OPERATOR]);
+    expect(baseHosted.isHosted).toBe(true);
+    expect(baseHosted.detail).toContain("Can't trade on Base Sepolia");
 
     const custom = describeVaultOperators(hedera, [CUSTOM_OP]);
     expect(custom.isHosted).toBe(false);
     expect(custom.label).toBe("Custom operator");
-    expect(custom.detail).not.toContain("Not working yet");
+    expect(custom.detail).not.toContain("Waiting for runner");
 
     const multiCustom = describeVaultOperators(hedera, [CUSTOM_OP, OWNER]);
     expect(multiCustom.isHosted).toBe(false);
