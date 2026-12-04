@@ -78,6 +78,7 @@ export type InboxReviewState =
       effectiveGrant?: GrantFields;
       assets?: ByoAssetSummary;
       tightened?: GrantTightening;
+      estimatedFeeLabel?: string;
       nowSeconds: bigint;
       /** Bumped whenever a pre-sign re-review detects drift so confirmations reset. */
       recheckRevision?: number;
@@ -695,7 +696,7 @@ export function InboxView({
                   targetAddress={transaction.to}
                   targetLabel="your vault"
                   fundsMovedSummary="None · only your wallet can withdraw"
-                  estimatedFeeLabel={estimatedFeeLabel}
+                  estimatedFeeLabel={review.estimatedFeeLabel ?? estimatedFeeLabel}
                   chainName={config.name}
                   cancelled={txCancelled}
                   finePrintRows={finePrintRows}
@@ -763,7 +764,6 @@ export function InboxScreen() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
   const [reviewRecord, setReviewRecord] = useState<{ key: string; state: InboxReviewState }>();
-  const [feeRecord, setFeeRecord] = useState<{ key: string; label?: string }>();
   const [txCancelled, setTxCancelled] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -810,7 +810,7 @@ export function InboxScreen() {
       ? reviewRecord.state
       : { kind: "empty" };
   const loading = Boolean(extractedFragment) && reviewRecord?.key !== reviewKey;
-  const estimatedFeeLabel = feeRecord?.key === reviewKey ? feeRecord.label : undefined;
+  const estimatedFeeLabel = rawReview.kind === "ready" ? rawReview.estimatedFeeLabel : undefined;
 
   const activeVaultForDismiss =
     rawReview.kind === "ready" || rawReview.kind === "preview-only" || rawReview.kind === "dismissed"
@@ -925,6 +925,13 @@ export function InboxScreen() {
         selectVault(verified.proposal.vault);
       }
 
+      const fee = await estimateNetworkFee(
+        client,
+        { account: result.transaction.account, to: result.transaction.to, data: result.transaction.data },
+        config.chain.nativeCurrency,
+      );
+      if (!active || controller.signal.aborted) return;
+
       setReviewRecord({
         key: reviewKey,
         state: {
@@ -937,12 +944,10 @@ export function InboxScreen() {
           effectiveGrant: result.grant,
           assets: result.assets ?? manifestAssets,
           tightened: tighten,
+          estimatedFeeLabel: fee?.label,
           nowSeconds,
         },
       });
-
-      const fee = await estimateNetworkFee(client, result.transaction, config.chain.nativeCurrency);
-      if (active) setFeeRecord({ key: reviewKey, label: fee?.label });
     };
 
     void run();
@@ -1021,6 +1026,15 @@ export function InboxScreen() {
     }
 
     if (drift.outcome === "changed") {
+      const refreshedFee = await estimateNetworkFee(
+        client,
+        {
+          account: drift.fresh.transaction.account,
+          to: drift.fresh.transaction.to,
+          data: drift.fresh.transaction.data,
+        },
+        config.chain.nativeCurrency,
+      );
       setReviewRecord({
         key: reviewKey,
         state: {
@@ -1032,6 +1046,7 @@ export function InboxScreen() {
           transaction: drift.fresh.transaction,
           effectiveGrant: drift.fresh.grant,
           assets: drift.fresh.assets ?? review.assets,
+          estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
           recheckNotice: drift.notice,
@@ -1063,7 +1078,7 @@ export function InboxScreen() {
       setTxCancelled(true);
       tx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, reviewKey, wagmi, tx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.chain.nativeCurrency, reviewKey, wagmi, tx]);
 
   return (
     <>

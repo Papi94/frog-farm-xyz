@@ -1,4 +1,4 @@
-import { formatUnits, type Address, type Hex } from "viem";
+import { formatUnits, parseUnits, type Address, type Hex } from "viem";
 import manifest from "../../../public/agents/v1/manifest.json";
 import {
   formatCatalogField,
@@ -756,4 +756,77 @@ export function checkPreSignPairingDrift(
   }
 
   return { outcome: "unchanged", transaction: fresh.transaction };
+}
+
+/** Format on-chain permission IDs into plain English without hash jargon. */
+export function formatPermissionIds(ids: readonly bigint[]): string {
+  const list = ids.map((id) => id.toString());
+  if (list.length === 0) return "current permissions";
+  if (list.length === 1) return `permission ${list[0]}`;
+  if (list.length === 2) return `permissions ${list[0]} and ${list[1]}`;
+  return `permissions ${list.slice(0, -1).join(", ")}, and ${list[list.length - 1]}`;
+}
+
+/** Plain sentence naming both the active plan and exact permissions replaced in the same transaction. */
+export function formatReplacedPlanSentence(
+  activePlanLabel: string | undefined,
+  replacingGrantIds: readonly bigint[],
+): string {
+  const permText = formatPermissionIds(replacingGrantIds);
+  const trimmed = activePlanLabel?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "your current plan") {
+    return `Ends your current plan: ${permText}`;
+  }
+  if (trimmed.toLowerCase() === "your current agent") {
+    return `Ends your current agent plan: ${permText}`;
+  }
+  return `Ends your current ${trimmed} plan: ${permText}`;
+}
+
+export interface NativeCurrencySpec {
+  symbol: string;
+  decimals: number;
+}
+
+/** Threshold below which an agent operator wallet should be shown a gas top-up suggestion. */
+export function lowOperatorGasThreshold(currency: NativeCurrencySpec): bigint {
+  return currency.symbol === "HBAR"
+    ? parseUnits("1", currency.decimals)
+    : parseUnits("0.002", currency.decimals);
+}
+
+/** Format a native gas balance concisely for UI display (e.g. "0 HBAR", "2 HBAR", "0.25 HBAR"). */
+export function formatNativeBalance(balanceWei: bigint, currency: NativeCurrencySpec): string {
+  if (balanceWei <= 0n) return `0 ${currency.symbol}`;
+  const raw = formatUnits(balanceWei, currency.decimals);
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return `< 0.0001 ${currency.symbol}`;
+  if (num < 0.0001) return `< 0.0001 ${currency.symbol}`;
+  const decimals = num < 1 ? 4 : 3;
+  const fixed = num.toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "");
+  return `${fixed} ${currency.symbol}`;
+}
+
+export interface OperatorGasBalanceStatus {
+  status: "unknown" | "low" | "funded";
+  balanceLabel?: string;
+  thresholdLabel: string;
+}
+
+/** Classify whether an agent operator wallet already holds enough gas or needs a low-gas top-up suggestion. */
+export function describeOperatorGasBalance(
+  balanceWei: bigint | undefined,
+  currency: NativeCurrencySpec,
+): OperatorGasBalanceStatus {
+  const threshold = lowOperatorGasThreshold(currency);
+  const thresholdLabel = formatNativeBalance(threshold, currency);
+  if (balanceWei === undefined) {
+    return { status: "unknown", thresholdLabel };
+  }
+  const balanceLabel = formatNativeBalance(balanceWei, currency);
+  return {
+    status: balanceWei < threshold ? "low" : "funded",
+    balanceLabel,
+    thresholdLabel,
+  };
 }

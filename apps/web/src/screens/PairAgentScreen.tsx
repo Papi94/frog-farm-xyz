@@ -14,8 +14,10 @@ import {
   TightenLimitsForm,
   checkPreSignPairingDrift,
   describeBlockCode,
+  describeOperatorGasBalance,
   extractFragmentInput,
   formatByoGrantDetails,
+  formatReplacedPlanSentence,
   isWalletRejectionError,
   renderProposalReasonView,
   resolveScopedValue,
@@ -41,13 +43,14 @@ import {
 import { FieldLoading } from "@/components/VaultGate";
 import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
+import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import { reviewPairingFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyPairingBundle, type VerifiedPairing } from "@/lib/byo/verify";
-import { deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
+import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { shortAddress } from "@/lib/format";
-import { useTx, useVaultState } from "@/lib/hooks";
+import { useActivity, useTx, useVaultState } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { same } from "@/lib/reports/envelopes";
@@ -76,6 +79,7 @@ export type PairReviewState =
       replacingGrantIds: readonly bigint[];
       activePlanLabel?: string;
       tightened?: GrantTightening;
+      estimatedFeeLabel?: string;
       nowSeconds: bigint;
       /** Bumped whenever a pre-sign re-review detects changed state so confirmations reset. */
       recheckRevision?: number;
@@ -91,6 +95,8 @@ export interface PairAgentViewProps {
   loading: boolean;
   review: PairReviewState;
   estimatedFeeLabel?: string;
+  /** Current native gas balance of the agent operator wallet in wei, read on-chain. */
+  operatorBalanceWei?: bigint;
   gasFeeEstimateLabel?: string;
   txState: TxState;
   txCancelled: boolean;
@@ -106,8 +112,6 @@ export interface PairAgentViewProps {
   onSwitchNetwork?: (chainId: number) => void;
   /** Opens inline wallet connection without leaving the pairing page or dropping the #fragment. */
   onConnectWallet?: () => void;
-  /** Allows tests or story views to start with the optional gas card expanded. */
-  defaultShowGas?: boolean;
 }
 
 function resolveAssetsFromManifest(chainId: number, grant: GrantFields): ByoAssetSummary | undefined {
@@ -132,11 +136,14 @@ function gasPresetsFor(symbol: string): readonly string[] {
 function FingerprintPlaque({
   pairing,
   config,
+  operatorBalanceWei,
 }: {
   pairing: VerifiedPairing;
   config: ChainConfig;
+  operatorBalanceWei?: bigint;
 }) {
   const [copiedCode, setCopiedCode] = useState(false);
+  const gasStatus = describeOperatorGasBalance(operatorBalanceWei, config.chain.nativeCurrency);
 
   const copyCode = async () => {
     try {
@@ -182,6 +189,16 @@ function FingerprintPlaque({
         rows={[
           ["Vault", <AddressText key="v" config={config} address={pairing.pairing.vault} full />],
           ["Agent operator wallet", <AddressText key="op" config={config} address={pairing.pairing.operator} full />],
+          ...(gasStatus.balanceLabel
+            ? ([
+                [
+                  "Agent operator gas",
+                  gasStatus.status === "low"
+                    ? `${gasStatus.balanceLabel} · Low gas`
+                    : `${gasStatus.balanceLabel} · Ready for swap fees`,
+                ],
+              ] as [string, string][])
+            : []),
           ["Agent reporter wallet", <AddressText key="rep" config={config} address={pairing.pairing.reporter} full />],
         ]}
       />
@@ -192,6 +209,7 @@ function FingerprintPlaque({
 function OptionalGasCard({
   config,
   operator,
+  operatorBalanceWei,
   canSign,
   gasAmount,
   onGasAmountChange,
@@ -202,6 +220,7 @@ function OptionalGasCard({
 }: {
   config: ChainConfig;
   operator: Address;
+  operatorBalanceWei?: bigint;
   canSign: boolean;
   gasAmount: string;
   onGasAmountChange: (value: string) => void;
@@ -211,6 +230,7 @@ function OptionalGasCard({
   onSendGas: () => void;
 }) {
   const presets = gasPresetsFor(config.nativeSymbol);
+  const gasStatus = describeOperatorGasBalance(operatorBalanceWei, config.chain.nativeCurrency);
   const parsedAmount = (() => {
     const trimmed = gasAmount.trim();
     if (!/^\d+(\.\d+)?$/.test(trimmed)) return undefined;
@@ -225,102 +245,160 @@ function OptionalGasCard({
   const gasBusy = gasTxState.status === "signing" || gasTxState.status === "pending";
   const gasConfirmed = gasTxState.status === "confirmed";
 
+  const renderTransferForm = () => (
+    <>
+      <div className="byo-gas-controls">
+        <div className="actions" role="group" aria-label="Quick gas amounts">
+          {presets.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className={`game-btn game-btn-sm ${gasAmount === preset ? "game-btn-gold" : "game-btn-parchment"}`}
+              disabled={gasBusy}
+              onClick={() => onGasAmountChange(preset)}
+            >
+              {preset} {config.nativeSymbol}
+            </button>
+          ))}
+        </div>
+        <label className="field byo-gas-input">
+          <span>Amount · {config.nativeSymbol}</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            className="input mono"
+            placeholder={`Amount in ${config.nativeSymbol}`}
+            value={gasAmount}
+            disabled={gasBusy}
+            onChange={(e) => onGasAmountChange(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <WalletPreview
+        heading="Before MetaMask opens"
+        whatThisDoes={
+          parsedAmount
+            ? `Sends ${gasAmount.trim()} ${config.nativeSymbol} from your wallet to your agent operator wallet for swap gas.`
+            : `Enter an amount of ${config.nativeSymbol} to send to your agent operator wallet for swap gas.`
+        }
+        targetAddress={operator}
+        targetLabel="your agent operator wallet"
+        fundsMoved={
+          parsedAmount
+            ? [
+                {
+                  symbol: config.nativeSymbol,
+                  before: "Your wallet",
+                  after: shortAddress(operator),
+                  delta: `-${gasAmount.trim()} ${config.nativeSymbol}`,
+                },
+              ]
+            : undefined
+        }
+        fundsMovedSummary="Enter an amount above zero"
+        estimatedFeeLabel={gasFeeEstimateLabel}
+        chainName={config.name}
+        cancelled={gasTxCancelled}
+      />
+
+      {gasTxState.status === "failed" && !gasTxCancelled && (
+        <Notice kind="danger">{gasTxState.error}</Notice>
+      )}
+
+      <div className="actions">
+        <button
+          type="button"
+          className="game-btn game-btn-wood"
+          disabled={!canSign || !parsedAmount || gasBusy}
+          onClick={onSendGas}
+        >
+          <Icon name="wallet" />{" "}
+          {gasBusy
+            ? "Sending gas…"
+            : parsedAmount
+              ? `Send ${gasAmount.trim()} ${config.nativeSymbol} to your agent`
+              : `Send ${config.nativeSymbol} to your agent`}
+        </button>
+        {!gasBusy && (!canSign || !parsedAmount) && (
+          <small className="barn-disabled-reason">
+            {!canSign
+              ? "Connect the vault owner wallet to send gas."
+              : "Enter a gas amount above zero."}
+          </small>
+        )}
+      </div>
+    </>
+  );
+
   return (
-    <section className="barn-hero-card byo-gas-card" aria-label="Optional gas transfer to your agent">
+    <section
+      className="barn-hero-card byo-gas-card"
+      data-operator-gas={gasStatus.status}
+      aria-label="Agent operator gas balance"
+    >
       <header className="barn-hero-rail">
         <div>
           <span className="barn-kicker">
-            <Icon name="wallet" /> OPTIONAL STEP
+            <Icon name="wallet" /> AGENT OPERATOR GAS
           </span>
-          <h2>Send gas to your agent</h2>
+          <h2>
+            {gasStatus.status === "low" ? "Top up agent gas" : "Agent operator gas balance"}
+          </h2>
         </div>
-        <span className="badge">Plain {config.nativeSymbol} transfer</span>
+        {gasStatus.status === "funded" ? (
+          <Status label="Gas ready" kind="success" />
+        ) : gasStatus.status === "low" ? (
+          <Status label="Low gas" kind="warning" />
+        ) : (
+          <Status label="Optional" kind="neutral" />
+        )}
       </header>
 
       <div className="byo-section-body">
-        <p className="small muted">
-          Your agent operator wallet needs a small amount of {config.nativeSymbol} to submit swap transactions. It never holds vault funds and cannot withdraw from your vault.
-        </p>
+        <Kv
+          rows={[
+            ["Agent operator wallet", <AddressText key="gas-op" config={config} address={operator} full />],
+            [
+              `Current ${config.nativeSymbol} balance`,
+              gasStatus.balanceLabel ?? "Could not read balance right now",
+            ],
+          ]}
+        />
 
         {gasConfirmed ? (
           <Notice kind="success">
-            <strong>Sent {gasAmount} {config.nativeSymbol} to your agent wallet.</strong>{" "}
+            <strong>Sent {gasAmount.trim()} {config.nativeSymbol} to your agent wallet.</strong>{" "}
             <span className="mono">{shortAddress(operator)}</span> now has gas for swaps.
           </Notice>
+        ) : gasStatus.status === "low" ? (
+          <>
+            <Notice kind="warning">
+              <strong>Agent operator gas is low.</strong>{" "}
+              Your agent operator wallet holds {gasStatus.balanceLabel}. Send a small amount of {config.nativeSymbol} if you want it to cover network fees for swaps. It never holds vault funds and cannot withdraw from your vault.
+            </Notice>
+            {renderTransferForm()}
+          </>
+        ) : gasStatus.status === "funded" ? (
+          <>
+            <Notice kind="info">
+              <strong>No top-up needed right now.</strong>{" "}
+              Your agent operator wallet already holds {gasStatus.balanceLabel} for swap fees. It never holds vault funds and cannot withdraw from your vault.
+            </Notice>
+            <details className="game-fine-print">
+              <summary>Send extra {config.nativeSymbol} anyway</summary>
+              <div className="game-fine-print-body">{renderTransferForm()}</div>
+            </details>
+          </>
         ) : (
           <>
-            <div className="byo-gas-controls">
-              <div className="actions" role="group" aria-label="Quick gas amounts">
-                {presets.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={`game-btn game-btn-sm ${gasAmount === preset ? "game-btn-gold" : "game-btn-parchment"}`}
-                    disabled={gasBusy}
-                    onClick={() => onGasAmountChange(preset)}
-                  >
-                    {preset} {config.nativeSymbol}
-                  </button>
-                ))}
-              </div>
-              <label className="field byo-gas-input">
-                <span>Amount · {config.nativeSymbol}</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  className="input mono"
-                  value={gasAmount}
-                  disabled={gasBusy}
-                  onChange={(e) => onGasAmountChange(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <WalletPreview
-              heading="Before MetaMask opens"
-              whatThisDoes={`Sends ${gasAmount || "0"} ${config.nativeSymbol} from your wallet to your agent operator wallet for swap gas.`}
-              targetAddress={operator}
-              targetLabel="your agent operator wallet"
-              fundsMoved={
-                parsedAmount
-                  ? [
-                      {
-                        symbol: config.nativeSymbol,
-                        before: "Your wallet",
-                        after: shortAddress(operator),
-                        delta: `-${gasAmount} ${config.nativeSymbol}`,
-                      },
-                    ]
-                  : undefined
-              }
-              fundsMovedSummary="Enter an amount above zero"
-              estimatedFeeLabel={gasFeeEstimateLabel}
-              chainName={config.name}
-              cancelled={gasTxCancelled}
-            />
-
-            {gasTxState.status === "failed" && !gasTxCancelled && (
-              <Notice kind="danger">{gasTxState.error}</Notice>
-            )}
-
-            <div className="actions">
-              <button
-                type="button"
-                className="game-btn game-btn-wood"
-                disabled={!canSign || !parsedAmount || gasBusy}
-                onClick={onSendGas}
-              >
-                <Icon name="wallet" />{" "}
-                {gasBusy ? "Sending gas…" : `Send ${gasAmount || "0"} ${config.nativeSymbol} to your agent`}
-              </button>
-              {!gasBusy && (!canSign || !parsedAmount) && (
-                <small className="barn-disabled-reason">
-                  {!canSign
-                    ? "Connect the vault owner wallet to send gas."
-                    : "Enter a gas amount above zero."}
-                </small>
-              )}
-            </div>
+            <p className="small muted">
+              Check your agent operator wallet&apos;s {config.nativeSymbol} balance before sending gas so you do not overfund it. It never holds vault funds and cannot withdraw from your vault.
+            </p>
+            <details className="game-fine-print">
+              <summary>Send {config.nativeSymbol} to your agent</summary>
+              <div className="game-fine-print-body">{renderTransferForm()}</div>
+            </details>
           </>
         )}
       </div>
@@ -341,6 +419,7 @@ export function PairAgentView({
   loading,
   review,
   estimatedFeeLabel,
+  operatorBalanceWei,
   gasFeeEstimateLabel,
   txState,
   txCancelled,
@@ -355,14 +434,12 @@ export function PairAgentView({
   onRetry,
   onSwitchNetwork,
   onConnectWallet,
-  defaultShowGas = false,
 }: PairAgentViewProps) {
   const [pasteText, setPasteText] = useState(fragmentInput);
   const [matchedRecord, setMatchedRecord] = useState<ScopedState<boolean>>({ key: "", value: false });
   const [replaceRecord, setReplaceRecord] = useState<ScopedState<boolean>>({ key: "", value: false });
   const [dangerRecord, setDangerRecord] = useState<ScopedState<string>>({ key: "", value: "" });
   const [tightenOpenRecord, setTightenOpenRecord] = useState<ScopedState<boolean | null>>({ key: "", value: null });
-  const [showGasOptional, setShowGasOptional] = useState(defaultShowGas);
 
   const readyDigest = review.kind === "ready" ? review.pairing.digest : "";
   const confirmKey = review.kind === "ready" ? `${review.pairing.digest}:${review.recheckRevision ?? 0}` : "";
@@ -489,7 +566,11 @@ export function PairAgentView({
               <div className="byo-section-body">
                 <Notice kind="warning">{review.notice}</Notice>
 
-                <FingerprintPlaque pairing={review.pairing} config={config} />
+                <FingerprintPlaque
+                  pairing={review.pairing}
+                  config={config}
+                  operatorBalanceWei={operatorBalanceWei}
+                />
 
                 {review.proposedGrant && (
                   (() => {
@@ -564,12 +645,17 @@ export function PairAgentView({
             replacingGrantIds,
             activePlanLabel,
             tightened,
+            estimatedFeeLabel: reviewFeeLabel,
             nowSeconds,
             recheckNotice,
           } = review;
 
+          const effectiveFeeLabel = reviewFeeLabel ?? estimatedFeeLabel;
           const details = formatByoGrantDetails(effectiveGrant, assets, nowSeconds);
           const isReplacing = replacingGrantIds.length > 0;
+          const replacedPlanSentence = isReplacing
+            ? formatReplacedPlanSentence(activePlanLabel, replacingGrantIds)
+            : undefined;
           const isDangerous = risk === "Dangerous";
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
           const replaceConfirmed = !isReplacing || confirmedReplace;
@@ -585,9 +671,10 @@ export function PairAgentView({
                   : undefined;
           const showTighten = tightenOpen ?? (isDangerous || Boolean(tightened));
           const reasonView = renderProposalReasonView(pairing.initial?.payload.reason);
-          const whatThisDoes = isReplacing
-            ? `Replaces the current plan on your vault and lets your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel} through ${details.endDayOnly}.`
-            : `Lets your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel} at up to ${details.maxPerTradeLabel} per trade through ${details.endDayOnly}.`;
+          const whatThisDoes =
+            isReplacing && replacedPlanSentence
+              ? `${replacedPlanSentence}, and lets your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel} through ${details.endDayOnly}.`
+              : `Lets your own agent spend up to ${details.totalBudgetLabel} trading ${details.pairLabel} at up to ${details.maxPerTradeLabel} per trade through ${details.endDayOnly}.`;
 
           const finePrintRows: [string, string][] = [
             ["Vault", pairing.pairing.vault],
@@ -643,6 +730,7 @@ export function PairAgentView({
                 <OptionalGasCard
                   config={config}
                   operator={pairing.pairing.operator}
+                  operatorBalanceWei={operatorBalanceWei}
                   canSign={canSign}
                   gasAmount={gasAmount}
                   onGasAmountChange={onGasAmountChange}
@@ -699,12 +787,12 @@ export function PairAgentView({
                 <div className="byo-section-body">
                   {recheckNotice && <Notice kind="warning">{recheckNotice}</Notice>}
 
-                  {isReplacing && (
+                  {isReplacing && replacedPlanSentence && (
                     <Notice kind="warning">
                       <strong>
                         Replace {activePlanLabel ?? "your current plan"} with your own agent.
                       </strong>{" "}
-                      One plan runs per vault at a time. Signing ends {replacingGrantIds.length === 1 ? "the current permission" : `all ${replacingGrantIds.length} current permissions`} and starts your own agent in one transaction.
+                      {replacedPlanSentence}. One plan runs per vault at a time, so signing switches in one transaction.
                     </Notice>
                   )}
 
@@ -715,7 +803,11 @@ export function PairAgentView({
                   )}
 
                   {/* STEP 1: FINGERPRINT */}
-                  <FingerprintPlaque pairing={pairing} config={config} />
+                  <FingerprintPlaque
+                    pairing={pairing}
+                    config={config}
+                    operatorBalanceWei={operatorBalanceWei}
+                  />
 
                   <label className="flow-check byo-confirm-check">
                     <input
@@ -875,13 +967,13 @@ export function PairAgentView({
                       targetAddress={transaction.to}
                       targetLabel="your vault"
                       fundsMovedSummary="None · only your wallet can withdraw"
-                      estimatedFeeLabel={estimatedFeeLabel}
+                      estimatedFeeLabel={effectiveFeeLabel}
                       chainName={config.name}
                       cancelled={txCancelled}
                       finePrintRows={finePrintRows}
                     />
 
-                    {isReplacing && (
+                    {isReplacing && replacedPlanSentence && (
                       <label className="flow-check byo-confirm-check">
                         <input
                           type="checkbox"
@@ -889,7 +981,7 @@ export function PairAgentView({
                           onChange={(e) => setReplaceRecord({ key: confirmKey, value: e.target.checked })}
                         />
                         <span>
-                          <strong>Replace the current plan on this vault</strong> in this same transaction.
+                          <strong>{replacedPlanSentence}</strong> in this same transaction.
                         </span>
                       </label>
                     )}
@@ -921,15 +1013,6 @@ export function PairAgentView({
                         <Icon name="permit" />{" "}
                         {isReplacing ? "Replace plan and sign" : "Sign with owner wallet"}
                       </button>
-                      <button
-                        type="button"
-                        className="game-btn game-btn-parchment game-btn-sm"
-                        aria-expanded={showGasOptional}
-                        onClick={() => setShowGasOptional((prev) => !prev)}
-                      >
-                        <Icon name="wallet" />{" "}
-                        {showGasOptional ? "Hide gas transfer" : "Send gas to your agent"}
-                      </button>
                       <Link className="text-link small" href={vaultHref("/vault", pairing.pairing.vault)}>
                         Cancel <Icon name="arrow" />
                       </Link>
@@ -940,20 +1023,6 @@ export function PairAgentView({
                   </section>
                 </div>
               </section>
-
-              {showGasOptional && (
-                <OptionalGasCard
-                  config={config}
-                  operator={pairing.pairing.operator}
-                  canSign={canSign}
-                  gasAmount={gasAmount}
-                  onGasAmountChange={onGasAmountChange}
-                  gasFeeEstimateLabel={gasFeeEstimateLabel}
-                  gasTxState={gasTxState}
-                  gasTxCancelled={gasTxCancelled}
-                  onSendGas={onSendGas}
-                />
-              )}
             </>
           );
         })()
@@ -962,10 +1031,38 @@ export function PairAgentView({
   );
 }
 
+function PairAgentWithActivePlan({
+  vault,
+  config,
+  review,
+  ...props
+}: PairAgentViewProps & { vault: Address }) {
+  const vaultStateQuery = useVaultState(config, vault);
+  const activity = useActivity(config, vault);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, {
+    activity: activity.data?.items,
+  });
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
+  const activePlanLabel = (() => {
+    const state = vaultStateQuery.data;
+    if (!state) return undefined;
+    const hosted = deriveVaultHostedFarmhand({ config, state, settingsState: currentSettingsState });
+    if (hosted.status === "active") return hosted.identity.name;
+    const activeGrants = state.grants.filter((g) => !g.revoked && g.expiry >= state.nowSeconds);
+    if (activeGrants.length > 0) return "your current agent";
+    return undefined;
+  })();
+
+  const resolvedReview: PairReviewState =
+    review.kind === "ready" ? { ...review, activePlanLabel } : review;
+
+  return <PairAgentView {...props} config={config} review={resolvedReview} />;
+}
+
 /**
  * Live `/agents/pair` screen.
  * Decodes and verifies the `#fragment` strictly through lib/byo, reads live chain state via existing wagmi/chain helpers,
- * supports downward-only tightening, atomic Replace when a plan is active, WalletPreview, one owner tx, and optional gas funding.
+ * supports downward-only tightening, atomic Replace when a plan is active, WalletPreview, one owner tx, and balance-aware gas funding.
  */
 export function PairAgentScreen() {
   const { config, account, canSign, pickChain, selectVault } = useFarm();
@@ -989,11 +1086,11 @@ export function PairAgentScreen() {
   const [connectOpen, setConnectOpen] = useState(false);
   const [tighten, setTighten] = useState<GrantTightening | undefined>();
   const [reviewRecord, setReviewRecord] = useState<{ key: string; state: PairReviewState }>();
-  const [feeRecord, setFeeRecord] = useState<{ key: string; label?: string }>();
+  const [operatorBalanceRecord, setOperatorBalanceRecord] = useState<{ key: string; wei: bigint }>();
   const [gasFeeRecord, setGasFeeRecord] = useState<{ key: string; label?: string }>();
   const [txCancelled, setTxCancelled] = useState(false);
   const [gasTxCancelled, setGasTxCancelled] = useState(false);
-  const [gasAmount, setGasAmount] = useState(() => (config.nativeSymbol === "HBAR" ? "2.5" : "0.01"));
+  const [gasAmount, setGasAmount] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
 
   // Sync fragment on browser hashchange events and clear prior tightening/tx state.
@@ -1002,6 +1099,7 @@ export function PairAgentScreen() {
       const raw = window.location.hash;
       setFragmentInput(raw && raw.length > 1 ? raw : "");
       setTighten(undefined);
+      setGasAmount("");
       setTxCancelled(false);
       setGasTxCancelled(false);
       resetPairTx();
@@ -1036,7 +1134,7 @@ export function PairAgentScreen() {
       ])
     : "";
 
-  const baseReview: PairReviewState = useMemo(
+  const review: PairReviewState = useMemo(
     () =>
       !extractedFragment
         ? { kind: "empty" }
@@ -1046,30 +1144,13 @@ export function PairAgentScreen() {
     [extractedFragment, reviewRecord, reviewKey],
   );
   const loading = Boolean(extractedFragment) && reviewRecord?.key !== reviewKey;
-  const estimatedFeeLabel = feeRecord?.key === reviewKey ? feeRecord.label : undefined;
-
-  const targetVault =
-    baseReview.kind === "ready" || baseReview.kind === "preview-only"
-      ? baseReview.pairing.pairing.vault
-      : baseReview.kind === "blocked" && baseReview.pairing
-        ? baseReview.pairing.pairing.vault
-        : undefined;
-
-  const vaultStateQuery = useVaultState(config, targetVault);
-  const activePlanLabel = (() => {
-    const state = vaultStateQuery.data;
-    if (!state) return undefined;
-    const hosted = deriveVaultHostedFarmhand({ config, state, settingsState: { kind: "none" } });
-    if (hosted.status === "active") return hosted.identity.name;
-    const activeGrants = state.grants.filter((g) => !g.revoked && g.expiry >= state.nowSeconds);
-    if (activeGrants.length > 0) return "your current agent";
-    return undefined;
-  })();
-
-  const review: PairReviewState = useMemo(
-    () => (baseReview.kind === "ready" ? { ...baseReview, activePlanLabel } : baseReview),
-    [baseReview, activePlanLabel],
-  );
+  const targetOperator =
+    review.kind === "ready" || review.kind === "preview-only" ? review.pairing.pairing.operator : undefined;
+  const operatorBalanceKey = targetOperator
+    ? `${config.id}:${targetOperator}:${gasTx.state.status === "confirmed" ? gasTx.state.hash : ""}`
+    : "";
+  const operatorBalanceWei =
+    operatorBalanceRecord?.key === operatorBalanceKey ? operatorBalanceRecord.wei : undefined;
 
   // Verify fragment strictly via lib/byo whenever fragment, wallet, chain, or tightening changes.
   useEffect(() => {
@@ -1191,6 +1272,23 @@ export function PairAgentScreen() {
         selectVault(verified.pairing.vault);
       }
 
+      const [fee, opBal] = await Promise.all([
+        estimateNetworkFee(
+          client,
+          { account: result.transaction.account, to: result.transaction.to, data: result.transaction.data },
+          config.chain.nativeCurrency,
+        ),
+        client.getBalance({ address: verified.pairing.operator }).catch(() => undefined),
+      ]);
+      if (!active || controller.signal.aborted) return;
+
+      if (opBal !== undefined) {
+        setOperatorBalanceRecord({
+          key: `${config.id}:${verified.pairing.operator}:`,
+          wei: opBal,
+        });
+      }
+
       setReviewRecord({
         key: reviewKey,
         state: {
@@ -1203,12 +1301,10 @@ export function PairAgentScreen() {
           assets: result.assets,
           replacingGrantIds,
           tightened: tighten,
+          estimatedFeeLabel: fee?.label,
           nowSeconds,
         },
       });
-
-      const fee = await estimateNetworkFee(client, result.transaction, config.chain.nativeCurrency);
-      if (active) setFeeRecord({ key: reviewKey, label: fee?.label });
     };
 
     void run();
@@ -1218,6 +1314,24 @@ export function PairAgentScreen() {
       controller.abort();
     };
   }, [extractedFragment, reviewKey, config, account, canSign, client, tighten, explicitUrlVault, selectVault]);
+
+  // Read and refresh the agent operator's native gas balance on preview and after any gas top-up confirms.
+  useEffect(() => {
+    if (!client || !targetOperator || !operatorBalanceKey) return;
+    if (operatorBalanceRecord?.key === operatorBalanceKey) return;
+    let active = true;
+    void client
+      .getBalance({ address: targetOperator })
+      .then((wei) => {
+        if (active) setOperatorBalanceRecord({ key: operatorBalanceKey, wei });
+      })
+      .catch(() => {
+        // Balance read is best-effort and never blocks pairing.
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, targetOperator, operatorBalanceKey, operatorBalanceRecord?.key]);
 
   const gasOperator = review.kind === "ready" ? review.pairing.pairing.operator : undefined;
   const gasKey = gasOperator ? `${config.id}:${account ?? ""}:${gasOperator}:${gasAmount.trim()}` : "";
@@ -1253,7 +1367,9 @@ export function PairAgentScreen() {
       const extracted = extractFragmentInput(raw);
       setFragmentInput(extracted);
       setTighten(undefined);
+      setGasAmount("");
       setTxCancelled(false);
+      setGasTxCancelled(false);
       pairTx.reset();
       gasTx.reset();
       if (typeof window !== "undefined" && extracted.startsWith("#")) {
@@ -1321,6 +1437,15 @@ export function PairAgentScreen() {
         });
         return;
       }
+      const refreshedFee = await estimateNetworkFee(
+        client,
+        {
+          account: refreshed.transaction.account,
+          to: refreshed.transaction.to,
+          data: refreshed.transaction.data,
+        },
+        config.chain.nativeCurrency,
+      );
       setReviewRecord({
         key: reviewKey,
         state: {
@@ -1331,6 +1456,7 @@ export function PairAgentScreen() {
           effectiveGrant: refreshed.grant,
           assets: refreshed.assets,
           replacingGrantIds: drift.activeGrantIds,
+          estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
           recheckNotice:
@@ -1341,6 +1467,15 @@ export function PairAgentScreen() {
     }
 
     if (drift.outcome === "changed") {
+      const refreshedFee = await estimateNetworkFee(
+        client,
+        {
+          account: drift.fresh.transaction.account,
+          to: drift.fresh.transaction.to,
+          data: drift.fresh.transaction.data,
+        },
+        config.chain.nativeCurrency,
+      );
       setReviewRecord({
         key: reviewKey,
         state: {
@@ -1350,6 +1485,7 @@ export function PairAgentScreen() {
           transaction: drift.fresh.transaction,
           effectiveGrant: drift.fresh.grant ?? review.effectiveGrant,
           assets: drift.fresh.assets ?? review.assets,
+          estimatedFeeLabel: refreshedFee?.label ?? review.estimatedFeeLabel,
           nowSeconds: BigInt(Math.floor(Date.now() / 1000)),
           recheckRevision: (review.recheckRevision ?? 0) + 1,
           recheckNotice: drift.notice,
@@ -1381,7 +1517,7 @@ export function PairAgentScreen() {
       setTxCancelled(true);
       pairTx.reset();
     }
-  }, [review, client, account, canSign, fragmentInput, config.id, reviewKey, wagmi, pairTx]);
+  }, [review, client, account, canSign, fragmentInput, config.id, config.chain.nativeCurrency, reviewKey, wagmi, pairTx]);
 
   const handleSendGas = useCallback(async () => {
     if (review.kind !== "ready" || !account || !canSign) return;
@@ -1416,39 +1552,49 @@ export function PairAgentScreen() {
     }
   }, [review, account, canSign, gasAmount, config.chain.nativeCurrency.decimals, config.id, wagmi, gasTx]);
 
+  const viewProps: PairAgentViewProps = {
+    config,
+    account,
+    canSign,
+    fragmentInput,
+    onFragmentSubmit: handleFragmentSubmit,
+    loading,
+    review,
+    estimatedFeeLabel: review.kind === "ready" ? review.estimatedFeeLabel : undefined,
+    operatorBalanceWei,
+    gasFeeEstimateLabel,
+    txState: pairTx.state,
+    txCancelled,
+    onApplyTightening: (next) => {
+      setTighten(next);
+      setTxCancelled(false);
+    },
+    onSign: () => void handleSign(),
+    onResetTx: () => {
+      pairTx.reset();
+      setTxCancelled(false);
+    },
+    gasAmount,
+    onGasAmountChange: setGasAmount,
+    gasTxState: gasTx.state,
+    gasTxCancelled,
+    onSendGas: () => void handleSendGas(),
+    onRetry: () => setReloadNonce((n) => n + 1),
+    onSwitchNetwork: handleSwitchNetwork,
+    onConnectWallet: () => setConnectOpen(true),
+  };
+
   return (
     <>
-      <PairAgentView
-        key={extractedFragment}
-        config={config}
-        account={account}
-        canSign={canSign}
-        fragmentInput={fragmentInput}
-        onFragmentSubmit={handleFragmentSubmit}
-        loading={loading}
-        review={review}
-        estimatedFeeLabel={estimatedFeeLabel}
-        gasFeeEstimateLabel={gasFeeEstimateLabel}
-        txState={pairTx.state}
-        txCancelled={txCancelled}
-        onApplyTightening={(next) => {
-          setTighten(next);
-          setTxCancelled(false);
-        }}
-        onSign={() => void handleSign()}
-        onResetTx={() => {
-          pairTx.reset();
-          setTxCancelled(false);
-        }}
-        gasAmount={gasAmount}
-        onGasAmountChange={setGasAmount}
-        gasTxState={gasTx.state}
-        gasTxCancelled={gasTxCancelled}
-        onSendGas={() => void handleSendGas()}
-        onRetry={() => setReloadNonce((n) => n + 1)}
-        onSwitchNetwork={handleSwitchNetwork}
-        onConnectWallet={() => setConnectOpen(true)}
-      />
+      {review.kind === "ready" && review.replacingGrantIds.length > 0 ? (
+        <PairAgentWithActivePlan
+          key={extractedFragment}
+          vault={review.pairing.pairing.vault}
+          {...viewProps}
+        />
+      ) : (
+        <PairAgentView key={extractedFragment} {...viewProps} />
+      )}
       {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
     </>
   );

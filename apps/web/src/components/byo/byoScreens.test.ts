@@ -25,7 +25,9 @@ import {
   buildByoSetupSnippets,
   checkPreSignPairingDrift,
   checkPreSignProposalDrift,
+  describeOperatorGasBalance,
   draftFromGrant,
+  formatReplacedPlanSentence,
   resolveScopedValue,
   validateTightenDraft,
   type ByoAssetSummary,
@@ -180,8 +182,9 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       proposedGrant: initialGrant!,
       effectiveGrant: initialGrant!,
       assets: SAMPLE_ASSETS,
-      replacingGrantIds: [7n],
-      activePlanLabel: "Weathervane",
+      replacingGrantIds: [6n, 7n],
+      activePlanLabel: "Trench Digger",
+      estimatedFeeLabel: "0.47 HBAR",
       nowSeconds: verified.pairing.issuedAt,
     };
 
@@ -194,18 +197,17 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
         onFragmentSubmit: noop,
         loading: false,
         review: readyReview,
-        estimatedFeeLabel: "0.47 HBAR",
+        operatorBalanceWei: 2_000_000_000_000_000_000n,
         gasFeeEstimateLabel: "0.05 HBAR",
         txState: { status: "idle" },
         txCancelled: false,
         onApplyTightening: noop,
         onSign: noop,
-        gasAmount: "2.5",
+        gasAmount: "",
         onGasAmountChange: noop,
         gasTxState: { status: "idle" },
         gasTxCancelled: false,
         onSendGas: noop,
-        defaultShowGas: true,
       }),
     );
     const text = stripTags(html);
@@ -218,7 +220,7 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
       expect(text).toContain(word);
     }
 
-    // Typed fields + shared primitives + plain copy (P1, P2, B2)
+    // Typed fields + shared primitives + plain copy (P1, P2, B2 + live audit 1, 2, 3)
     expect(html).toContain("ff-plan-path");
     expect(html).toContain("ff-metric-tile");
     expect(html).toContain("ff-wallet-card");
@@ -228,6 +230,8 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     expect(html).toContain('class="barn-disabled-reason"');
     expect(text).toContain("Tick the 4-word code box above first.");
     expect(text).toContain("Your own agent · Not run by Frog Farm");
+    expect(text).toContain("Agent operator gas");
+    expect(text).toContain("2 HBAR · Ready for swap fees");
     expect(text).toContain("tUSDC to tWBTC");
     expect(text).toContain("10 tUSDC");
     expect(text).toContain("30 tUSDC");
@@ -241,9 +245,13 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     expect(text).not.toContain("atomic transaction");
     expect(text).toContain("Before MetaMask opens");
     expect(text).toContain("about 0.47 HBAR");
-    expect(text).toContain("Replace Weathervane with your own agent.");
+    expect(text).not.toContain("Network fee estimated when your wallet opens");
+    // Live audit #1: named replaced permissions appear in main text, not only fine print
+    expect(text).toContain("Replace Trench Digger with your own agent.");
+    expect(text).toContain("Ends your current Trench Digger plan: permissions 6 and 7");
     expect(text).toContain("Replace plan and sign");
-    expect(text).toContain("Send gas to your agent");
+    // Live audit #3: Send gas button is NOT placed next to Sign
+    expect(text).not.toContain("Send gas to your agent");
 
     // Zero agent prose anywhere (even though the vector JSON carries agentName & planNote)
     if (verified.finePrint.agentName) {
@@ -252,6 +260,131 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     if (verified.finePrint.planNote) {
       expect(text).not.toContain(verified.finePrint.planNote);
     }
+  });
+
+  it("formats replaced plan and permissions in main text and shows operator gas balance before suggesting a low-gas top-up", async () => {
+    expect(formatReplacedPlanSentence("Trench Digger", [6n, 7n])).toBe(
+      "Ends your current Trench Digger plan: permissions 6 and 7",
+    );
+    expect(formatReplacedPlanSentence("Weathervane", [1n])).toBe(
+      "Ends your current Weathervane plan: permission 1",
+    );
+    expect(formatReplacedPlanSentence(undefined, [6n, 7n])).toBe(
+      "Ends your current plan: permissions 6 and 7",
+    );
+    expect(formatReplacedPlanSentence("your current agent", [4n, 5n, 6n])).toBe(
+      "Ends your current agent plan: permissions 4, 5, and 6",
+    );
+
+    const hbar = { symbol: "HBAR", decimals: 18 };
+    expect(describeOperatorGasBalance(2_000_000_000_000_000_000n, hbar)).toMatchObject({
+      status: "funded",
+      balanceLabel: "2 HBAR",
+    });
+    expect(describeOperatorGasBalance(250_000_000_000_000_000n, hbar)).toMatchObject({
+      status: "low",
+      balanceLabel: "0.25 HBAR",
+    });
+    expect(describeOperatorGasBalance(0n, hbar)).toMatchObject({
+      status: "low",
+      balanceLabel: "0 HBAR",
+    });
+    expect(describeOperatorGasBalance(undefined, hbar)).toMatchObject({
+      status: "unknown",
+    });
+
+    const vec = vectorCase("pairing-with-initial-grant");
+    const hash = new URL(vec.link!).hash;
+    const verified = await verifyPairingBundle(decodeFragment(hash), byoVectors.chainId);
+    const initialGrant = verified.initial!.payload.kind === "permit.grant" ? verified.initial!.payload.grant : undefined;
+    const readyReview: PairReviewState = {
+      kind: "ready",
+      pairing: verified,
+      risk: "Check carefully",
+      transaction: { chainId: 296, account: owner, to: verified.pairing.vault, data: "0xac9650d8" as Hex, value: 0n },
+      proposedGrant: initialGrant!,
+      effectiveGrant: initialGrant!,
+      assets: SAMPLE_ASSETS,
+      replacingGrantIds: [6n, 7n],
+      activePlanLabel: "Trench Digger",
+      estimatedFeeLabel: "0.47 HBAR",
+      nowSeconds: verified.pairing.issuedAt,
+    };
+    const confirmedTx = {
+      status: "confirmed" as const,
+      hash: "0x3333333333333333333333333333333333333333333333333333333333333333" as Hex,
+    };
+
+    // Funded operator (2 HBAR) -> shows balance first, says no top-up needed, collapses optional extra form
+    const fundedHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: hash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: readyReview,
+        operatorBalanceWei: 2_000_000_000_000_000_000n,
+        txState: confirmedTx,
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const fundedText = stripTags(fundedHtml);
+    expect(fundedHtml).toContain('data-operator-gas="funded"');
+    expect(fundedText).toContain("Current HBAR balance");
+    expect(fundedText).toContain("2 HBAR");
+    expect(fundedText).toContain("Gas ready");
+    expect(fundedText).toContain("No top-up needed right now.");
+    expect(fundedText).not.toContain("Agent operator gas is low.");
+    expect(fundedHtml).toContain("<details");
+    expect(fundedHtml).not.toContain('value="2.5"');
+
+    // Low-gas operator (0.2 HBAR) -> suggests top-up with empty (non-prefilled) amount input
+    const lowHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: hash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: readyReview,
+        operatorBalanceWei: 200_000_000_000_000_000n,
+        txState: confirmedTx,
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const lowText = stripTags(lowHtml);
+    expect(lowHtml).toContain('data-operator-gas="low"');
+    expect(lowText).toContain("Current HBAR balance");
+    expect(lowText).toContain("0.2 HBAR");
+    expect(lowText).toContain("Low gas");
+    expect(lowText).toContain("Top up agent gas");
+    expect(lowText).toContain("Agent operator gas is low.");
+    expect(lowText).toContain("Enter a gas amount above zero.");
+    expect(lowHtml).not.toContain('value="2.5"');
+
+    // Source checks: real settings resolution, awaited network fee, no 2.5 HBAR prefill
+    const pairSrc = readFileSync(path.join(WEB_SRC, "screens/PairAgentScreen.tsx"), "utf8");
+    expect(pairSrc).toContain("useCurrentFarmhandSettings");
+    expect(pairSrc).toContain("describeCurrentSettingsState");
+    expect(pairSrc).toContain('useState("")');
+    expect(pairSrc).not.toContain('config.nativeSymbol === "HBAR" ? "2.5"');
   });
 
   it("uses the link's target chain name and id on preview switch-network buttons and names the link's chain on chain-mismatch without buttons", async () => {
@@ -516,9 +649,9 @@ describe("PairAgentView (driven by schemas/byo/vectors.json via lib/byo)", () =>
     expect(resolveScopedValue({ key: driftKeyA, value: true }, driftKeyARechecked, false)).toBe(false);
 
     // Live screen wrappers key the views on extractedFragment so hash navigation remounts cleanly
-    expect(readFileSync(path.join(WEB_SRC, "screens/PairAgentScreen.tsx"), "utf8")).toContain(
-      "<PairAgentView\n        key={extractedFragment}",
-    );
+    const pairScreenSource = readFileSync(path.join(WEB_SRC, "screens/PairAgentScreen.tsx"), "utf8");
+    expect(pairScreenSource).toContain("<PairAgentView key={extractedFragment}");
+    expect(pairScreenSource).toContain("<PairAgentWithActivePlan\n          key={extractedFragment}");
     expect(readFileSync(path.join(WEB_SRC, "screens/InboxScreen.tsx"), "utf8")).toContain(
       "<InboxView\n        key={extractedFragment}",
     );
