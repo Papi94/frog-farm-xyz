@@ -446,3 +446,27 @@ func TestStoreReportOrder(t *testing.T) {
 		t.Fatalf("latest %+v activity %s", l, plans.Current.Activity)
 	}
 }
+
+// TestNoCashFromBalanceFunc checks the store path from PlanConfig.Balances to the no-cash state: the configured
+// reader is asked for the plan's stable, and a balance below the minimum trade reports no-cash.
+func TestNoCashFromBalanceFunc(t *testing.T) {
+	st := planFixture(t)
+	commitReport(t, st, 3, 1, report.KindHold, holdV2("waiting", "no-dip", t0+1000, 1), t0+1001)
+	var asked []common.Address
+	for _, c := range []struct {
+		balance int64
+		want    string
+	}{{4, store.ActivityNoCash}, {5, store.ActivityWaiting}} {
+		asked = nil
+		// No house operators: the plan is BYO, to which no-cash applies. minTrade is 5 raw units (0 decimals).
+		st.SetPlanConfig(store.PlanConfig{Stables: []store.Stable{{Address: stableT, Decimals: 0}},
+			Balances: func(v, token common.Address) (*big.Int, bool) {
+				asked = append(asked, token)
+				return big.NewInt(c.balance), v == planVlt
+			}})
+		plans, _ := st.Plans(planVlt, t0+1100)
+		if plans.Current.Kind != store.PlanBYO || plans.Current.Activity != c.want || len(asked) == 0 || asked[0] != stableT {
+			t.Errorf("balance %d: kind %s activity %s asked %v", c.balance, plans.Current.Kind, plans.Current.Activity, asked)
+		}
+	}
+}

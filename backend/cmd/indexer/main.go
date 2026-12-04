@@ -98,7 +98,13 @@ func run() (err error) {
 		return err
 	}
 	defer st.Close()
-	st.SetPlanConfig(cfg.PlanConfig())
+	// Plan reads (B3): the stable balance behind the no-cash state, read once per indexed block in the background.
+	planCfg := cfg.PlanConfig()
+	planCfg.Balances = newPlanBalances(eth, func() (uint64, bool) {
+		c, ok := st.Cursor()
+		return c.Block, ok
+	}, logger).Balance
+	st.SetPlanConfig(planCfg)
 
 	fol, err := follow.New(follow.EthRPC{C: rc}, st, follow.Config{
 		Factory:           cfg.Factory,
