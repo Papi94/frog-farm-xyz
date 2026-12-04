@@ -1,7 +1,7 @@
 ---
 slug: glossary
 title: Glossary
-eyebrow: Chapter 12 · Reference
+eyebrow: Chapter 11 · Reference
 summary: Every plain word paired with its farm word, plus what happens on-chain.
 readTime: 2 min read
 art: chapterJournal
@@ -27,7 +27,6 @@ Across Frog Farm, plain words lead every button, heading, and table. Farm words 
 | **Activity** | Farm ledger or journal | On-chain vault events paired with signed plain-sentence Farmhand decisions. |
 | **Settings and tools** | Tool shed | Swap adapters, network status, withdraw, revoke, and browser display preferences. |
 | **Owner-only transaction** | Owner keys | Custom on-chain vault calls that require your direct wallet signature and are closed to agents. |
-| **Range order** | On hold | A resting Uniswap v3 or v4 liquidity band. On hold because plain swaps are cheaper for current Farmhand trade sizes. |
 
 ## Farmhand statuses at a glance
 

@@ -22,9 +22,9 @@ function collectVizIds(blocks: readonly DocBlock[]): string[] {
 }
 
 describe("Field Guide content and copy guardrails", () => {
-  it("loads all 13 live chapters cleanly and embeds every registered visualization", () => {
+  it("loads all 12 live chapters cleanly and embeds every registered visualization", () => {
     const chapters = loadAllLiveChapters();
-    expect(chapters.length).toBe(13);
+    expect(chapters.length).toBe(12);
     expect(chapters.length).toBe(LIVE_CHAPTERS.length);
 
     const embeddedViz = new Set<string>();
@@ -49,23 +49,6 @@ describe("Field Guide content and copy guardrails", () => {
     expect(crewCatalog?.summary).toContain(formatRosterNames(DOCS_ROSTER));
   });
 
-  it("marks Range orders as On hold rather than Coming soon", () => {
-    const item = getCatalogItem("range-orders");
-    const chapter = loadDocChapter("range-orders");
-    expect(item?.statusTag).toBe("hold");
-    expect(chapter?.statusTag).toBe("hold");
-
-    const html = renderToStaticMarkup(
-      createElement(DocsShell, {
-        currentSlug: "range-orders",
-        currentTitle: chapter?.title,
-      }, chapter ? createElement(DocsChapterView, { chapter }) : null),
-    );
-    expect(html).toContain("On hold");
-    expect(html).toContain("We built and tested range orders.");
-    expect(html).not.toContain("Earning fees while waiting");
-  });
-
   it("enforces strict copy rules: zero parentheses, zero em dashes, no scarecrow, no hype, and AI at most once plain", () => {
     const stripTags = (html: string) => html.replace(/<[^>]+>/g, " ");
     const extractTagText = (html: string, tagPattern: string) => {
@@ -83,13 +66,13 @@ describe("Field Guide content and copy guardrails", () => {
     for (const item of DOCS_CATALOG) {
       const meta = `${item.title} ${item.summary} ${item.vizLabel ?? ""}`;
       expect(meta, `Catalog item ${item.slug}`).not.toMatch(/[()—]/);
-      expect(meta, `Retired name or scarecrow in ${item.slug}`).not.toMatch(/Steady Buyer|scarecrow/i);
+      expect(meta, `Retired name or scarecrow in ${item.slug}`).not.toMatch(/Steady Buyer|scarecrow|range order|liquidity band/i);
       expect(meta, `AI in catalog item ${item.slug}`).not.toMatch(/\bAI\b/);
     }
 
     const coverHtml = renderToStaticMarkup(createElement(DocsShell, { currentSlug: null }, createElement(DocsHome)));
     expect(stripTags(coverHtml)).not.toMatch(/[()—]/);
-    expect(coverHtml).not.toMatch(/price-scarecrow|scarecrow/i);
+    expect(coverHtml).not.toMatch(/price-scarecrow|scarecrow|range-orders|range order|liquidity band/i);
     expect(stripTags(coverHtml)).not.toMatch(/\bAI\b/);
 
     let totalAiCount = 0;
@@ -98,7 +81,9 @@ describe("Field Guide content and copy guardrails", () => {
       const prose = `${chapter.title}\n${chapter.eyebrow}\n${chapter.summary}\n${blocksToPlainText(chapter.blocks)}`;
       expect(prose, `Parentheses or em dash in ${chapter.slug}`).not.toMatch(/[()—]/);
       expect(prose, `Hype wording in ${chapter.slug}`).not.toMatch(/\bAPY\b|guaranteed profit|risk-free|AI-powered/i);
-      expect(prose, `Retired name or scarecrow in ${chapter.slug}`).not.toMatch(/Steady Buyer|scarecrow/i);
+      expect(prose, `Retired name or held feature in ${chapter.slug}`).not.toMatch(
+        /Steady Buyer|scarecrow|range order|liquidity band/i,
+      );
 
       const html = renderToStaticMarkup(
         createElement(
@@ -109,7 +94,9 @@ describe("Field Guide content and copy guardrails", () => {
       );
       const visible = stripTags(html);
       expect(visible, `Visible copy in ${chapter.slug}`).not.toMatch(/[()—]/);
-      expect(html, `Scarecrow reference in ${chapter.slug}`).not.toMatch(/price-scarecrow|scarecrow/i);
+      expect(html, `Scarecrow or held feature reference in ${chapter.slug}`).not.toMatch(
+        /price-scarecrow|scarecrow|range-orders|range order|liquidity band/i,
+      );
 
       for (const forbidden of extractTagText(html, "h1|h2|h3|h4|strong|button")) {
         expect(forbidden, `AI forbidden inside heading/bold/button in ${chapter.slug}`).not.toMatch(/\bAI\b/);
@@ -124,5 +111,6 @@ describe("Field Guide content and copy guardrails", () => {
 
   it("returns null for unknown slugs", () => {
     expect(loadDocChapter("non-existent-chapter")).toBeNull();
+    expect(loadDocChapter("range-orders")).toBeNull();
   });
 });

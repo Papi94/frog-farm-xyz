@@ -1,7 +1,7 @@
 ---
 slug: networks-and-test-tokens
 title: Networks and test tokens
-eyebrow: Chapter 11 · Reference
+eyebrow: Chapter 10 · Reference
 summary: Where Frog Farm is live today, which mainnets are supported but not deployed yet, and what to expect on each testnet.
 readTime: 2 min read
 art: chapterVault

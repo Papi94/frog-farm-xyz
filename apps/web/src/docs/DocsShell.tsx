@@ -46,8 +46,7 @@ function ChapterNavList({
                           {num}
                         </span>
                         <span className="docs-nav-text">{item.title}</span>
-                        {item.statusTag === "soon" && <span className="docs-nav-tag is-soon">Soon</span>}
-                        {item.statusTag === "hold" && <span className="docs-nav-tag is-hold">On hold</span>}
+                        {item.comingSoon && <span className="docs-nav-tag is-soon">Soon</span>}
                       </Link>
                     </li>
                   );
@@ -59,8 +58,8 @@ function ChapterNavList({
                         {num}
                       </span>
                       <span className="docs-nav-text">{item.title}</span>
-                      <span className={`docs-nav-tag ${item.statusTag === "soon" ? "is-soon" : item.statusTag === "hold" ? "is-hold" : ""}`}>
-                        {item.statusTag === "soon" ? "Soon" : item.statusTag === "hold" ? "On hold" : "Next"}
+                      <span className={`docs-nav-tag ${item.comingSoon ? "is-soon" : ""}`}>
+                        {item.comingSoon ? "Soon" : "Next"}
                       </span>
                     </span>
                   </li>

@@ -3,7 +3,6 @@
 import type { ComponentType } from "react";
 import { PermitCardViz } from "./PermitCardViz";
 import { PriceCheckViz } from "./PriceCheckViz";
-import { RangeOrderViz } from "./RangeOrderViz";
 import { RateWindowViz } from "./RateWindowViz";
 import { ResultsVsHoldingViz } from "./ResultsVsHoldingViz";
 import { RosterBriefView, RosterFullView } from "./RosterCards";
@@ -14,7 +13,6 @@ export const VIZ_IDS = [
   "price-check",
   "permit-card",
   "rate-window",
-  "range-orders",
   "results-vs-holding",
   "roster-full",
   "roster-brief",
@@ -27,7 +25,6 @@ const VIZ_REGISTRY: Record<VizId, ComponentType> = {
   "price-check": PriceCheckViz,
   "permit-card": PermitCardViz,
   "rate-window": RateWindowViz,
-  "range-orders": RangeOrderViz,
   "results-vs-holding": ResultsVsHoldingViz,
   "roster-full": RosterFullView,
   "roster-brief": RosterBriefView,

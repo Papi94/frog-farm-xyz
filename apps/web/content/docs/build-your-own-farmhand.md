@@ -1,7 +1,7 @@
 ---
 slug: build-your-own-farmhand
 title: Build your own Farmhand
-eyebrow: Chapter 10 · Coming soon
+eyebrow: Chapter 9 · Coming soon
 summary: Write a strategy that expresses intent only, while the Frog Farm runner handles permits, price checks, simulation, and signing.
 readTime: 2 min read
 art: chapterBuild

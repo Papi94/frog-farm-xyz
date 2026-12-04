@@ -19,7 +19,7 @@ Core principles:
 
 The Field Guide lives under `/docs` with static export routes (`/docs/` for the cover and map, `/docs/[slug]/` for each chapter via `generateStaticParams` with `trailingSlash: true`). Docs routes bypass the undeployed-network gate in `AppShell` so owners can read the guide regardless of which network is selected.
 
-### Full 13-Chapter Map
+### Full 12-Chapter Map
 
 | Order | Group | Slug | Title | Status | Embedded Viz |
 | --- | --- | --- | --- | --- | --- |
@@ -30,12 +30,11 @@ The Field Guide lives under `/docs` with static export routes (`/docs/` for the 
 | 5 | Safety and rules | `safety-and-risks` | Safety and what can go wrong | **Live** | — |
 | 6 | Crew and ledger | `meet-the-farmhands` | Meet the Farmhands | **Live** | — |
 | 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | **Live** | `results-vs-holding` |
-| 8 | Upcoming and on hold | `range-orders` | Range orders | **Live · On hold** | `range-orders` |
-| 9 | Upcoming and on hold | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
-| 10 | Upcoming and on hold | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
-| 11 | Reference | `networks-and-test-tokens` | Networks and test tokens | **Live** | — |
-| 12 | Reference | `glossary` | Glossary | **Live** | — |
-| 13 | Reference | `faq` | FAQ | **Live** | — |
+| 8 | Coming soon | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
+| 9 | Coming soon | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
+| 10 | Reference | `networks-and-test-tokens` | Networks and test tokens | **Live** | — |
+| 11 | Reference | `glossary` | Glossary | **Live** | — |
+| 12 | Reference | `faq` | FAQ | **Live** | — |
 
 ### Navigation & Discoverability
 
@@ -109,14 +108,13 @@ Because zero third-party dependencies are allowed, `src/docs/markdown.ts` implem
 
 ## 5. Interactive Visualizations
 
-All six visualizations are live, built strictly with SVG, CSS, and React, using the app's exact ink-and-parchment palette, `prefers-reduced-motion` + `.reduce-motion` support, full keyboard navigation, and explicit **"Interactive illustration · Not live data"** plates:
+All five visualizations are live, built strictly with SVG, CSS, and React, using the app's exact ink-and-parchment palette, `prefers-reduced-motion` + `.reduce-motion` support, full keyboard navigation, and explicit **"Interactive illustration · Not live data"** plates:
 
 1. **`trade-journey` — One trade's journey** (`start-here`): Farmhand switch (`Weathervane` vs rules-only `Trench Digger`), scenario switcher (`Passing trade`, `Blocked by permit`, `Blocked by price check`), wooden fence separating off-chain Farmhand promise from on-chain vault hard limits, Play/Pause and step controls.
 2. **`permit-card` — Interactive work permit** (`hiring-a-farmhand`): Wax-sealed contract card where hovering, focusing, or clicking each clause highlights what your vault checks on-chain, plus a carry-over toggle for "keep the same total".
 3. **`rate-window` — The 6-hour trade clock** (`hiring-a-farmhand`): Hand-inked 6-hour clock dial paired with 4 trade slots filling up, blocking a 5th attempt while waiting for reset, and clearing at hour 6.
 4. **`price-check` — The price check slider** (`the-price-check`): Interactive fill-price slider and spread preset toggle (`1.0%`, `1.5%`, `2.0%`) with a neutral fair-price scale vault-seal emblem and exact dollar distance from the minimum allowed fill.
 5. **`results-vs-holding` — Vault vs just holding** (`journal-and-results`): Illustrative dual-line comparison chart with both an ahead example and a losing/behind example, explicitly labelled as made-up illustration numbers.
-6. **`range-orders` — Liquidity buy band explainer** (`range-orders`, on hold): Neutral Uniswap v3/v4 buy band illustration showing fill mechanics and expiry returning funds straight to the vault, alongside the plain explanation of why range orders are on hold.
 
 Note: The Farmhand roster lives in one single data list (`src/docs/roster.ts`) shared by `Meet the Farmhands`, `Start here`, and `src/docs/catalog.ts`, with Balancer marked removable so final launch roster updates are a single-file edit.
 
@@ -127,7 +125,7 @@ Note: The Farmhand roster lives in one single data list (`src/docs/roster.ts`) s
 New spot illustrations follow the established Frog Farm Pepe-farmer style (`#162e20` hand-inked contours, flat warm matte fills, subtle vintage print stippling, genuine alpha transparency, zero text):
 
 - `public/art/docs-almanac-cover.webp` — Pepe farmer reading a linen-bound field almanac on a wooden bench (`/docs`).
-- `public/art/docs-chapter-start.webp` — Open field notebook, brass compass, wooden signpost, and seedling sprout (`start-here`, `range-orders`, `faq`).
+- `public/art/docs-chapter-start.webp` — Open field notebook, brass compass, wooden signpost, and seedling sprout (`start-here`, `faq`).
 - `public/art/docs-chapter-permit.webp` — Pepe farmer stamping a parchment permit scroll with a crimson wax seal beside a wooden hourglass (`hiring-a-farmhand`).
 - `public/art/docs-chapter-scale.webp` — Neutral antique brass two-pan balance scale on a wooden plinth beside a wrought-iron sprout vault seal (`the-price-check`).
 - `public/art/docs-chapter-crew.webp` — Brass frog weathervane, honey-wood digging shovel, wooden balance scale, and straw hat (`meet-the-farmhands`).

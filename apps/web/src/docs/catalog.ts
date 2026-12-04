@@ -1,8 +1,7 @@
 import type { DocsArtKey } from "./art";
 import { DOCS_ROSTER, formatRosterNames } from "./roster";
 
-export type DocsSectionId = "first-steps" | "safety" | "crew-and-ledger" | "upcoming-and-hold" | "reference";
-export type DocsStatusTag = "soon" | "hold";
+export type DocsSectionId = "first-steps" | "safety" | "crew-and-ledger" | "coming-soon" | "reference";
 
 export interface DocsSection {
   id: DocsSectionId;
@@ -16,7 +15,7 @@ export interface DocsCatalogItem {
   title: string;
   summary: string;
   status: "live" | "planned";
-  statusTag?: DocsStatusTag;
+  comingSoon?: boolean;
   featured?: boolean;
   art?: DocsArtKey;
   vizLabel?: string;
@@ -26,7 +25,7 @@ export const DOCS_SECTIONS: readonly DocsSection[] = [
   { id: "first-steps", title: "First steps" },
   { id: "safety", title: "Safety and rules" },
   { id: "crew-and-ledger", title: "Crew and ledger" },
-  { id: "upcoming-and-hold", title: "Upcoming and on hold" },
+  { id: "coming-soon", title: "Coming soon" },
   { id: "reference", title: "Reference" },
 ];
 
@@ -103,39 +102,28 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     vizLabel: "Vault vs holding chart",
   },
   {
-    slug: "range-orders",
-    order: 8,
-    section: "upcoming-and-hold",
-    title: "Range orders",
-    summary: "Built and tested, on hold because plain swaps are cheaper for current Farmhand sizes.",
-    status: "live",
-    statusTag: "hold",
-    art: "chapterStart",
-    vizLabel: "How range orders work",
-  },
-  {
     slug: "bring-your-own-agent",
-    order: 9,
-    section: "upcoming-and-hold",
+    order: 8,
+    section: "coming-soon",
     title: "Bring your own agent",
     summary: "Connect your own coding agent and wallet within your signed permit.",
     status: "live",
-    statusTag: "soon",
+    comingSoon: true,
     art: "chapterBuild",
   },
   {
     slug: "build-your-own-farmhand",
-    order: 10,
-    section: "upcoming-and-hold",
+    order: 9,
+    section: "coming-soon",
     title: "Build your own Farmhand",
     summary: "Write strategies that express intent while the runner enforces limits and signing.",
     status: "live",
-    statusTag: "soon",
+    comingSoon: true,
     art: "chapterBuild",
   },
   {
     slug: "networks-and-test-tokens",
-    order: 11,
+    order: 10,
     section: "reference",
     title: "Networks and test tokens",
     summary: "Base Sepolia, Hedera testnet, tUSDC, tWBTC, and upcoming mainnets.",
@@ -144,7 +132,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   },
   {
     slug: "glossary",
-    order: 12,
+    order: 11,
     section: "reference",
     title: "Glossary",
     summary: "Every plain word paired with its farm word.",
@@ -153,7 +141,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   },
   {
     slug: "faq",
-    order: 13,
+    order: 12,
     section: "reference",
     title: "FAQ",
     summary: "Straight answers to common questions about keys, permits, and testnets.",

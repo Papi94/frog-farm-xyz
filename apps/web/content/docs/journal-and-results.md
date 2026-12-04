@@ -45,4 +45,4 @@ Your farm plot and Activity ledger use six plain statuses so you always know wha
 
 ## Next step
 
-Read why [Range orders](/docs/range-orders) are on hold, or explore [Bring your own agent](/docs/bring-your-own-agent).
+Explore how external coding agents will connect to your vault in [Bring your own agent](/docs/bring-your-own-agent).

@@ -1,7 +1,7 @@
 ---
 slug: bring-your-own-agent
 title: Bring your own agent
-eyebrow: Chapter 9 · Coming soon
+eyebrow: Chapter 8 · Coming soon
 summary: Point your own coding agent at our hosted skill using a wallet you bring yourself, bounded strictly by your vault permit.
 readTime: 2 min read
 art: chapterBuild

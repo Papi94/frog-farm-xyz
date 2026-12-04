@@ -1,7 +1,7 @@
 ---
 slug: faq
 title: FAQ
-eyebrow: Chapter 13 · Reference
+eyebrow: Chapter 12 · Reference
 summary: Straight answers to common questions about keys, permits, losses, Farmhands, and testnets.
 readTime: 3 min read
 art: chapterStart

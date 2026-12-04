@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DocsArtKey } from "./art";
 import { docsArt } from "./art";
-import { LIVE_CHAPTERS, getCatalogItem, type DocsStatusTag } from "./catalog";
+import { LIVE_CHAPTERS, getCatalogItem } from "./catalog";
 import { parseMarkdown, type DocBlock, type DocHeading } from "./markdown";
 import { DOCS_ROSTER, formatRosterNames } from "./roster";
 
@@ -15,7 +15,7 @@ export interface DocChapter {
   summary: string;
   readTime: string;
   art?: DocsArtKey;
-  statusTag?: DocsStatusTag;
+  comingSoon?: boolean;
   ctaLabel?: string;
   ctaHref?: string;
   blocks: DocBlock[];
@@ -35,12 +35,6 @@ function resolveDocsDir(): string {
 
 function isDocsArtKey(value: string | undefined): value is DocsArtKey {
   return Boolean(value && Object.prototype.hasOwnProperty.call(docsArt, value));
-}
-
-function parseStatusTag(fm: Record<string, string>, fallback?: DocsStatusTag): DocsStatusTag | undefined {
-  if (fm.statusTag === "hold" || fm.statusTag === "soon") return fm.statusTag;
-  if (fm.comingSoon === "true") return "soon";
-  return fallback;
 }
 
 export function getLiveDocSlugs(): string[] {
@@ -83,7 +77,7 @@ export function loadDocChapter(slug: string): DocChapter | null {
     summary,
     readTime: fm.readTime || "2 min read",
     art: artKey,
-    statusTag: parseStatusTag(fm, entry.statusTag),
+    comingSoon: fm.comingSoon === "true" || Boolean(entry.comingSoon),
     ctaLabel: fm.ctaLabel || undefined,
     ctaHref: fm.ctaHref || undefined,
     blocks: parsed.blocks,
