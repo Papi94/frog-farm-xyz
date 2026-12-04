@@ -44,13 +44,15 @@ type vecInput struct {
 	} `json:"stables"`
 	Grants   []vecGrant `json:"grants"`
 	Settings []struct {
-		TxHash       common.Hash    `json:"txHash"`
-		Block        uint64         `json:"block"`
-		BlockTime    string         `json:"blockTime"`
-		Farmhand     string         `json:"farmhand"`
-		Schema       string         `json:"schema"`
-		SettingsHash common.Hash    `json:"settingsHash"`
-		Stable       common.Address `json:"stable"`
+		Status       string          `json:"status"`
+		Error        *string         `json:"error"`
+		TxHash       common.Hash     `json:"txHash"`
+		Block        uint64          `json:"block"`
+		BlockTime    string          `json:"blockTime"`
+		Farmhand     *string         `json:"farmhand"`
+		Schema       *string         `json:"schema"`
+		SettingsHash *common.Hash    `json:"settingsHash"`
+		Stable       *common.Address `json:"stable"`
 	} `json:"settings"`
 	Reports []struct {
 		GrantID       string  `json:"grantId"`
@@ -72,6 +74,8 @@ type vecWant struct {
 	Kind           *string       `json:"kind"`
 	Farmhand       *string       `json:"farmhand"`
 	SettingsHash   *string       `json:"settingsHash"`
+	SettingsStatus *string       `json:"settingsStatus"`
+	SettingsCode   *string       `json:"settingsInvalidCode"`
 	State          *string       `json:"state"`
 	Activity       *string       `json:"activity"`
 	EndReason      *string       `json:"endReason"`
@@ -132,8 +136,14 @@ func (v vecInput) toInput(t *testing.T) PlanInput {
 		})
 	}
 	for _, s := range v.Settings {
-		in.Settings = append(in.Settings, PlanSettingsInput{TxHash: s.TxHash, Block: s.Block, BlockTime: mustU64(t, s.BlockTime),
-			Farmhand: s.Farmhand, Schema: s.Schema, SettingsHash: s.SettingsHash, Stable: s.Stable})
+		ps := PlanSettingsInput{Status: s.Status, TxHash: s.TxHash, Block: s.Block, BlockTime: mustU64(t, s.BlockTime)}
+		if s.Error != nil {
+			ps.Error = *s.Error
+		}
+		if s.Farmhand != nil {
+			ps.Farmhand, ps.Schema, ps.SettingsHash, ps.Stable = *s.Farmhand, *s.Schema, *s.SettingsHash, *s.Stable
+		}
+		in.Settings = append(in.Settings, ps)
 	}
 	for _, r := range v.Reports {
 		pr := PlanReportInput{GrantID: r.GrantID, Sequence: mustU64(t, r.Sequence), Kind: r.Kind, SchemaVersion: r.SchemaVersion,
@@ -183,6 +193,7 @@ func gotWant(vp VaultPlans) vecWant {
 	}
 	w.PlanID, w.Kind, w.Farmhand = hexp(&p.PlanID), strp(p.Kind), nonEmpty(p.Farmhand)
 	w.SettingsHash, w.State = hexp(p.SettingsHash), strp(p.State)
+	w.SettingsStatus, w.SettingsCode = nonEmpty(p.SettingsStatus), nonEmpty(p.SettingsInvalidCode)
 	w.Activity, w.EndReason = nonEmpty(p.Activity), nonEmpty(p.EndReason)
 	w.ReplacedPlanID = hexp(p.ReplacedPlanID)
 	l := &vecLiveness{Status: p.Liveness.Status}
@@ -314,5 +325,27 @@ func TestVaultEventCap(t *testing.T) {
 	}
 	if ix.gen[v] != MaxVaultEvents+1 {
 		t.Errorf("gen %d", ix.gen[v])
+	}
+}
+
+func TestRevokedBy(t *testing.T) {
+	tx, other := common.Hash{1}, common.Hash{2}
+	g := func(revoked bool, block uint64, by *common.Hash) PlanGrant {
+		return PlanGrant{PlanGrantInput: PlanGrantInput{Revoked: revoked, RevokedBlock: block, RevokedTx: by}}
+	}
+	for _, c := range []struct {
+		name string
+		g    PlanGrant
+		want bool
+	}{
+		{"live", g(false, 0, nil), false},
+		{"revoked in an earlier block", g(true, 9, &other), true},
+		{"revoked by this transaction", g(true, 10, &tx), true},
+		{"revoked later in the same block", g(true, 10, &other), false},
+		{"revoked in a later block", g(true, 11, &other), false},
+	} {
+		if got := revokedBy(c.g, 10, tx); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
 	}
 }

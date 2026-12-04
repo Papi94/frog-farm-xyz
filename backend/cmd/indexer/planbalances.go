@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"context"
 	"log/slog"
 	"math/big"
@@ -22,53 +23,76 @@ var selBalanceOf = []byte{0x70, 0xa0, 0x82, 0x31}
 // Limits for the plan balance reader.
 const (
 	planBalanceTimeout = 5 * time.Second
+	// planBalanceMaxKeys bounds the cache; the least recently asked (vault, token) is evicted first.
 	planBalanceMaxKeys = 4096
+	// A failed read is retried after planBalanceBackoff, doubling per consecutive failure up to planBalanceMaxBackoff.
+	planBalanceBackoff    = 5 * time.Second
+	planBalanceMaxBackoff = 5 * time.Minute
 )
 
-// planBalances is store.PlanConfig.Balances for the read API: a vault's stable balance at the indexed head, read
-// with at most one eth_call per (vault, token) per indexed block. A heartbeat never waits for the RPC: it gets the
-// last answer, which is at most a few blocks old, and a newer head starts one background read. Before the first
-// answer the balance is unknown, so no-cash is simply not reported yet.
+// planBalances is store.PlanConfig.Balances for the read API: a vault's stable balance as of the block the plan
+// snapshot was taken at, with at most one eth_call per (vault, token) per block. A heartbeat never waits for the
+// RPC. It gets the newest answer at or before that block and, if that answer is older, starts one background read
+// at exactly that block. The answer can therefore trail the plan snapshot by the time one read takes (about a
+// block); no-cash is advisory, so that skew is accepted. Before the first answer the balance is unknown and
+// no-cash is not reported.
 type planBalances struct {
 	calls  contractCaller
-	head   func() (uint64, bool)
 	logger *slog.Logger
+	now    func() time.Time
 
-	mu       sync.Mutex
-	cache    map[[2]common.Address]planBalance
-	inflight map[[2]common.Address]bool
-	wg       sync.WaitGroup
+	mu      sync.Mutex
+	entries map[[2]common.Address]*list.Element
+	lru     *list.List // front: most recently asked
+	wg      sync.WaitGroup
 }
 
 type planBalance struct {
-	block uint64
-	value *big.Int
+	key      [2]common.Address
+	block    uint64
+	value    *big.Int // nil before the first answer
+	inflight bool
+	failures int
+	retryAt  time.Time
 }
 
-func newPlanBalances(calls contractCaller, head func() (uint64, bool), logger *slog.Logger) *planBalances {
-	return &planBalances{calls: calls, head: head, logger: logger,
-		cache: map[[2]common.Address]planBalance{}, inflight: map[[2]common.Address]bool{}}
+func newPlanBalances(calls contractCaller, logger *slog.Logger) *planBalances {
+	return &planBalances{calls: calls, logger: logger, now: time.Now,
+		entries: map[[2]common.Address]*list.Element{}, lru: list.New()}
+}
+
+// entryLocked returns the key's entry, creating it and evicting the least recently asked entry when full.
+func (b *planBalances) entryLocked(k [2]common.Address) *planBalance {
+	if el := b.entries[k]; el != nil {
+		b.lru.MoveToFront(el)
+		return el.Value.(*planBalance)
+	}
+	if b.lru.Len() >= planBalanceMaxKeys {
+		old := b.lru.Back()
+		b.lru.Remove(old)
+		delete(b.entries, old.Value.(*planBalance).key)
+	}
+	e := &planBalance{key: k}
+	b.entries[k] = b.lru.PushFront(e)
+	return e
 }
 
 // Balance implements store.BalanceFunc.
-func (b *planBalances) Balance(vault, token common.Address) (*big.Int, bool) {
-	head, ok := b.head()
+func (b *planBalances) Balance(vault, token common.Address, block uint64) (*big.Int, bool) {
 	k := [2]common.Address{vault, token}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	cur, have := b.cache[k]
-	if ok && (!have || cur.block < head) && !b.inflight[k] {
-		if len(b.cache) >= planBalanceMaxKeys && !have {
-			b.cache = map[[2]common.Address]planBalance{}
-		}
-		b.inflight[k] = true
+	e := b.entryLocked(k)
+	if block > 0 && (e.value == nil || e.block < block) && !e.inflight && !b.now().Before(e.retryAt) {
+		e.inflight = true
 		b.wg.Add(1)
-		go b.refresh(k, head)
+		go b.refresh(k, block)
 	}
-	if !have {
+	if e.value == nil || e.block > block {
+		// Unknown, or only known for a newer block than the plan snapshot.
 		return nil, false
 	}
-	return new(big.Int).Set(cur.value), true
+	return new(big.Int).Set(e.value), true
 }
 
 func (b *planBalances) refresh(k [2]common.Address, block uint64) {
@@ -80,15 +104,25 @@ func (b *planBalances) refresh(k [2]common.Address, block uint64) {
 	res, err := b.calls.CallContract(ctx, ethereum.CallMsg{To: &token, Data: data}, new(big.Int).SetUint64(block))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.inflight, k)
+	// A completed read is not a use: it does not move the entry in the LRU, and an entry evicted meanwhile is gone.
+	el := b.entries[k]
+	if el == nil {
+		return
+	}
+	e := el.Value.(*planBalance)
+	e.inflight = false
 	if err != nil || len(res) != 32 {
-		// Keep the previous answer; the next heartbeat after a new block retries.
+		// Keep the previous answer and back off, so a failing RPC is not asked again on every heartbeat.
+		e.failures++
+		wait := planBalanceBackoff << min(e.failures-1, 10)
+		e.retryAt = b.now().Add(min(wait, planBalanceMaxBackoff))
 		if b.logger != nil {
-			b.logger.Debug("plan balance read failed", "token", token.Hex(), "block", block)
+			b.logger.Debug("plan balance read failed", "token", token.Hex(), "block", block, "failures", e.failures)
 		}
 		return
 	}
-	if cur, have := b.cache[k]; !have || cur.block < block {
-		b.cache[k] = planBalance{block: block, value: new(big.Int).SetBytes(res)}
+	e.failures, e.retryAt = 0, time.Time{}
+	if e.value == nil || e.block < block {
+		e.block, e.value = block, new(big.Int).SetBytes(res)
 	}
 }

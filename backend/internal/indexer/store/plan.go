@@ -86,9 +86,17 @@ type Stable struct {
 	Decimals uint8
 }
 
-// BalanceFunc returns a vault's balance of token at the indexed head, or false when it is not known. The store calls
-// it without holding its lock.
-type BalanceFunc func(vault, token common.Address) (*big.Int, bool)
+// BalanceFunc returns a vault's balance of token as of block, the indexed head the plan snapshot was taken at, or
+// false when it is not known. A reader may answer from a slightly older block while it refreshes; no-cash is
+// advisory and only ever that far behind. The store calls it without holding its lock.
+type BalanceFunc func(vault, token common.Address, block uint64) (*big.Int, bool)
+
+// Settings statuses of a hosted plan (summary.v1 settingsStatus). A BYO plan has none.
+const (
+	SettingsVerified = "verified"
+	SettingsMissing  = "missing"
+	SettingsInvalid  = "invalid"
+)
 
 // PlanConfig is the indexer configuration the plan index reads. The zero value has no house operators, no stables,
 // the default minimum trade, and no balances, so no-cash is never reported.
@@ -118,7 +126,9 @@ func (s *Store) SetPlanConfig(c PlanConfig) {
 
 // PlanInput is everything the state machine reads for one vault.
 type PlanInput struct {
-	Now            uint64
+	Now uint64
+	// Head is the indexed block the input was read at; balances are asked for at this block.
+	Head           uint64
 	MinTradeUsdE6  *big.Int
 	HouseOperators []common.Address
 	Stables        []Stable
@@ -146,13 +156,18 @@ type PlanGrantInput struct {
 	Revoked           bool
 	RevokedBlock      uint64
 	RevokedAt         uint64
-	CreatedTx         common.Hash
-	CreatedBlock      uint64
-	CreatedAt         uint64
+	// RevokedTx is the revoking transaction, when revoked.
+	RevokedTx    *common.Hash
+	CreatedTx    common.Hash
+	CreatedBlock uint64
+	CreatedAt    uint64
 }
 
-// PlanSettingsInput is one valid settings record.
+// PlanSettingsInput is one settings record, valid or invalid.
 type PlanSettingsInput struct {
+	// Status is settings.StatusValid or settings.StatusInvalid; Error is the verifier code when invalid.
+	Status       string
+	Error        string
 	TxHash       common.Hash
 	Block        uint64
 	BlockTime    uint64
@@ -195,9 +210,14 @@ type Plan struct {
 	SettingsHash *common.Hash
 	// SettingsSchema is the schema id of that record, such as trench-digger.v2.
 	SettingsSchema string
-	HiredBlock     uint64
-	HiredAt        uint64
-	Grants         []PlanGrant
+	// SettingsStatus is verified, missing (the hire carried no settings), or invalid for a hosted plan, from the
+	// settings record of the hire transaction; empty for BYO. SettingsInvalidCode is the verifier code when invalid.
+	// Only a verified plan has a Farmhand and a settingsHash.
+	SettingsStatus      string
+	SettingsInvalidCode string
+	HiredBlock          uint64
+	HiredAt             uint64
+	Grants              []PlanGrant
 	// Stable is the plan's cash token when known; StableDecimals is nil when the decimals are not configured.
 	Stable         *common.Address
 	StableDecimals *uint8
@@ -281,14 +301,28 @@ func groupPlans(in *PlanInput) []*Plan {
 				hire = &in.Settings[j]
 			}
 		}
-		if hire != nil && p.Kind == PlanHosted {
+		if p.Kind == PlanHosted {
+			switch {
+			case hire == nil:
+				p.SettingsStatus = SettingsMissing
+			case hire.Status != settings.StatusValid:
+				p.SettingsStatus, p.SettingsInvalidCode = SettingsInvalid, hire.Error
+				if p.SettingsInvalidCode == "" {
+					// The indexer always records a code with an invalid record; a record without one cannot be read.
+					p.SettingsInvalidCode = settings.CodeSchemaInvalid
+				}
+			default:
+				p.SettingsStatus = SettingsVerified
+			}
+		}
+		if p.SettingsStatus == SettingsVerified {
 			p.Farmhand = hire.Farmhand
 			h := hire.SettingsHash
 			p.HireSettingsHash = &h
 			cur := hire
 			for j := range in.Settings {
 				r := &in.Settings[j]
-				if r.Farmhand == hire.Farmhand && r.Block >= p.HiredBlock && r.Block < nextBlock {
+				if r.Status == settings.StatusValid && r.Farmhand == hire.Farmhand && r.Block >= p.HiredBlock && r.Block < nextBlock {
 					cur = r
 				}
 			}
@@ -741,6 +775,9 @@ func (ix *planIndex) reportInput(r *Report) PlanReportInput {
 func (s *Store) planInputLocked(v *vaultState, now uint64) PlanInput {
 	cfg := s.planCfg
 	in := PlanInput{Now: now, MinTradeUsdE6: cfg.MinTradeUsdE6, HouseOperators: cfg.HouseOperators, Stables: cfg.Stables}
+	if s.st.cursor != nil {
+		in.Head = s.st.cursor.Block
+	}
 	for _, id := range v.grantOrder {
 		g := v.grants[id]
 		maxPer, _ := new(big.Int).SetString(g.MaxAmountPerTrade, 10)
@@ -748,7 +785,7 @@ func (s *Store) planInputLocked(v *vaultState, now uint64) PlanInput {
 		in.Grants = append(in.Grants, PlanGrantInput{
 			GrantID: g.GrantID, Operator: g.Operator, TokenIn: g.TokenIn, TokenOut: g.TokenOut,
 			MaxAmountPerTrade: maxPer, TotalBudget: budget, Spent: new(big.Int).Set(g.spent), Expiry: g.Expiry,
-			Revoked: g.Revoked, RevokedBlock: g.RevokedBlock, RevokedAt: g.RevokedAt,
+			Revoked: g.Revoked, RevokedBlock: g.RevokedBlock, RevokedAt: g.RevokedAt, RevokedTx: g.RevokedTx,
 			CreatedTx: g.CreatedTx, CreatedBlock: g.CreatedBlock, CreatedAt: g.CreatedAt,
 		})
 		if l := s.st.plan.latest[StreamKey{Vault: v.Address, GrantID: g.GrantID, Operator: g.Operator}]; l != nil {
@@ -761,11 +798,15 @@ func (s *Store) planInputLocked(v *vaultState, now uint64) PlanInput {
 		}
 	}
 	for _, rec := range v.settings.history {
+		ps := PlanSettingsInput{Status: rec.Status, Error: rec.Error, TxHash: rec.TxHash, Block: rec.Block,
+			BlockTime: rec.BlockTime, Farmhand: rec.Farmhand}
 		if rec.Status != settings.StatusValid || rec.SettingsHash == nil {
+			// An invalid record keeps only its identity and code; nothing in it is trusted.
+			ps.Status, ps.Farmhand = settings.StatusInvalid, ""
+			in.Settings = append(in.Settings, ps)
 			continue
 		}
-		ps := PlanSettingsInput{TxHash: rec.TxHash, Block: rec.Block, BlockTime: rec.BlockTime, Farmhand: rec.Farmhand,
-			SettingsHash: *rec.SettingsHash}
+		ps.SettingsHash = *rec.SettingsHash
 		var doc struct {
 			SchemaVersion string `json:"schemaVersion"`
 			Stable        string `json:"stable"`
@@ -796,7 +837,7 @@ func fillBalances(in *PlanInput, vault common.Address, balances BalanceFunc) {
 		if _, done := in.Balances[*p.Stable]; done {
 			continue
 		}
-		if b, ok := balances(vault, *p.Stable); ok && b != nil {
+		if b, ok := balances(vault, *p.Stable, in.Head); ok && b != nil {
 			in.Balances[*p.Stable] = new(big.Int).Set(b)
 		}
 	}

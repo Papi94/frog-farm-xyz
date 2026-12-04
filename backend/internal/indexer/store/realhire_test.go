@@ -99,9 +99,10 @@ func TestRealHederaHire(t *testing.T) {
 		common.HexToHash("0x53592bdcecfb9f4f3ed76ecd826b31f345f2fb8c55255ad4593eee0b764952dd")
 	cur := plans.Current
 	// The second hire did not revoke the first plan's grants, so it replaced a live plan, which stays live (an
-	// overlap for B5). Both are hosted plans without settings. The decision has the same checkedAt as the hold
+	// overlap for B5). Both are hosted plans whose hires carried no settings suffix: settingsStatus missing. The decision has the same checkedAt as the hold
 	// and a later receivedAt, so it drives the activity.
 	if cur == nil || cur.PlanID != second || cur.Kind != store.PlanHosted || cur.Farmhand != "" || cur.SettingsHash != nil ||
+		cur.SettingsStatus != store.SettingsMissing || cur.SettingsInvalidCode != "" ||
 		cur.ReplacedPlanID == nil || *cur.ReplacedPlanID != first || cur.State != store.StateRunning ||
 		cur.Activity != store.ActivityBuying || cur.Latest == nil || cur.Latest.Sequence != 2 ||
 		len(plans.Previous) != 1 || plans.Previous[0].PlanID != first || plans.Previous[0].EndReason != store.EndReplaced ||
