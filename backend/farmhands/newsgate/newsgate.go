@@ -1,6 +1,6 @@
 // Package newsgate is the News Gate: a shared, restrict-only SDK guard that holds new buys around systemic news, from
-// the Town Crier study's rules TC-R1 to TC-R3 (/tmp/ff-strat-news/STRATEGY.md). Weathervane and Trench Digger both
-// use it, on by default with a settings toggle.
+// the Town Crier news study's rules TC-R1 to TC-R3, summarized under News Gate in design.md. Weathervane and Trench
+// Digger both use it, on by default with a settings toggle.
 //
 // It holds a buy:
 //

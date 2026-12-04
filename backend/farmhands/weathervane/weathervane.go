@@ -1,6 +1,9 @@
 // Package weathervane is Weathervane 2, the trend rider (rulebook regime-switch-2.0.0), built on the Farmhand SDK. It
 // replaces Weathervane 1.1, the almanac accumulator.
 //
+// STRATEGY.md, cited by section below, is the Weathervane 2 strategy study's spec; it is not in this repository, and
+// design.md's Weathervane and Farmhand SDK sections summarize what is implemented.
+//
 // The rule, from STRATEGY.md: the trend is on while the asset's completed daily close is in a confirmed uptrend
 // against its 50-day simple moving average, with a 3% hysteresis buffer, and off after a close more than 3% below it.
 // While the trend is on, Weathervane holds 60% of the field in the asset; while it is off, it holds 0%. It rebalances
@@ -10,7 +13,11 @@
 // still-forming day is never used. The trend state is rebuilt from the candles on every tick, so it persists across
 // ticks and restarts without being stored. A new state is acted on from the first tick after 00:00 UTC.
 //
-// Guide rules R1 to R9 hold a trade before it is sized; safeguards G1 to G8 pause buys or park. A park latches until
+// Guide rules R1 to R9 hold a trade before it is sized; safeguards G1, G2, G3, G5, G6, and G8 pause buys or park. The
+// spec defines no G4. G7, which counts failed decision model calls, waits for the model call, which is not wired
+// (decisionModel on is refused), and each invalid reading already vetoes the buy. R28, the spec's pre-trade quote cost
+// check, is not implemented: every fill is bounded by the vault's oracle floor as minAmountOut, which the simulation
+// also enforces, and the fill cost alert and G8 act on measured fills. A park latches until
 // the owner sends new settings, such as one that only raises resumeNonce. With onPark exit-to-cash, a parked
 // Weathervane first sells to 0% within the permit's limits. Risk-off sells are never held by volatility or buy pauses.
 //
