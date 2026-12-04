@@ -24,7 +24,7 @@ export function PreviewView({ preview, showWarnings = true }: { preview: SetupPr
             {preview.signature} [{preview.selector}]
           </strong>
           <p className="small muted">
-            to <span className="mono break">{preview.target}</span> on {preview.chainName} (chain {preview.chainId}), {preview.calls.length} calls, value 0
+            to <span className="mono break">{preview.target}</span> on {preview.chainName}, chain {preview.chainId}, {preview.calls.length} calls, value 0
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-small" onClick={copy}>
@@ -60,13 +60,13 @@ export function PreviewView({ preview, showWarnings = true }: { preview: SetupPr
             </div>
           ))}
           <details className="flow-envelope">
-            <summary>Raw calldata ({(call.data.length - 2) / 2} bytes)</summary>
+            <summary>Raw calldata · {(call.data.length - 2) / 2} bytes</summary>
             <pre className="ff-raw" tabIndex={0} role="region" aria-label={`Raw calldata for call ${call.index + 1}`}>{call.data}</pre>
           </details>
         </section>
       ))}
       <details className="flow-envelope">
-        <summary>Raw multicall calldata ({(preview.data.length - 2) / 2} bytes)</summary>
+        <summary>Raw multicall calldata · {(preview.data.length - 2) / 2} bytes</summary>
         <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw multicall bytes">{preview.data}</pre>
       </details>
     </div>

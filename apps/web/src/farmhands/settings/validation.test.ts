@@ -1,17 +1,21 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import snapshot from "../../../../../schemas/farmhands/settings-snapshot.json";
-import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
+import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, settingsBasket, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
 
-function fixtureFiles(name: typeof families[number], group: "valid" | "invalid" | "rules") {
-  const dir = new URL(`schemas/examples/farmhands/${name}.v1/${group}/`, root);
+function jsonFilesIn(dir: URL) {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((file) => file.endsWith(".json")).sort()
     .map((file) => ({ file, json: JSON.parse(readFileSync(new URL(file, dir), "utf8")) as unknown }));
+}
+
+function fixtureFiles(name: typeof families[number], group: "valid" | "invalid" | "rules") {
+  return jsonFilesIn(new URL(`schemas/examples/farmhands/${name}.v1/${group}/`, root));
 }
 
 it("keeps every shared settings file byte-identical to the committed upstream blob", () => {
@@ -66,7 +70,6 @@ it("rejects a trailing newline on a lowercase locator or public note", () => {
   expect(readFarmhandSettings({ ...fixture, notes: "owner note\n" })).toMatchObject({ ok: false });
 });
 
-
 it("exposes News Gate on by default and preserves existing Trench Digger settings", () => {
   const settings = fixtureFiles("trench-digger", "valid")[0].json as Record<string, unknown>;
   expect(TRENCH_DIGGER_DEFAULTS.newsGate).toBe("on");
@@ -75,4 +78,56 @@ it("exposes News Gate on by default and preserves existing Trench Digger setting
     expect(readFarmhandSettings({ ...settings, newsGate })).toMatchObject({ ok: true, settings: { newsGate } });
   }
   expect(readFarmhandSettings({ ...settings, newsGate: "maybe" })).toMatchObject({ ok: false });
+});
+
+describe("weathervane.v2 and trench-digger newsGate parity fixtures", () => {
+  const wv2Dirs = [
+    new URL("backend/farmhands/weathervane/testdata/", root),
+    new URL("schemas/examples/farmhands/weathervane.v2/", root),
+  ];
+  for (const base of wv2Dirs) {
+    if (!existsSync(base)) continue;
+    for (const fixture of jsonFilesIn(new URL("valid/", base))) {
+      it(`accepts weathervane.v2 valid/${fixture.file}`, () => {
+        const result = readFarmhandSettings(fixture.json);
+        expect(result).toMatchObject({ ok: true });
+        if (result.ok) {
+          expect(settingsBasket(result.settings, 6)).toEqual([
+            { token: (fixture.json as { asset: string }).asset, weight: (fixture.json as { riskOnSharePct: number }).riskOnSharePct, sides: ["buy", "sell"] },
+          ]);
+        }
+      });
+    }
+    for (const fixture of jsonFilesIn(new URL("invalid/", base))) {
+      it(`rejects weathervane.v2 invalid/${fixture.file}`, () => {
+        expect(readFarmhandSettings(fixture.json)).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+      });
+    }
+    for (const fixture of jsonFilesIn(new URL("rules/", base))) {
+      it(`matches weathervane.v2 rules/${fixture.file}`, () => {
+        const raw = fixture.json as Record<string, unknown>;
+        if ("settings" in raw && "expect" in raw) {
+          const { settings, permit, expect: expected } = raw as {
+            settings: unknown; permit?: SettingsPermitContext; expect: { code: string; path: string }[];
+          };
+          const result = readFarmhandSettings(settings, { permit });
+          expect(result.ok ? [] : result.issues.map(({ code, path }) => ({ code, path }))).toEqual(expected);
+        } else {
+          expect(readFarmhandSettings(raw)).toMatchObject({ ok: false, issues: [{ code: "asset-is-stable", path: "/asset" }] });
+        }
+      });
+    }
+  }
+
+  const tdDir = new URL("backend/farmhands/trenchdigger/testdata/", root);
+  for (const fixture of jsonFilesIn(new URL("valid/", tdDir))) {
+    it(`accepts trench-digger backend valid/${fixture.file}`, () => {
+      expect(readFarmhandSettings(fixture.json)).toMatchObject({ ok: true });
+    });
+  }
+  for (const fixture of jsonFilesIn(new URL("invalid/", tdDir))) {
+    it(`rejects trench-digger backend invalid/${fixture.file}`, () => {
+      expect(readFarmhandSettings(fixture.json)).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
+    });
+  }
 });

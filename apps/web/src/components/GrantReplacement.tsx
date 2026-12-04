@@ -5,6 +5,7 @@ import { isAddressEqual } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
+import { art } from "@/art/manifest";
 import { adapterInfo } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
@@ -14,6 +15,7 @@ import {
   remainingPermitBudget, replacementBudgetText, replacementReviewError, replacementSnapshot, type ReplacementSnapshot,
 } from "@/lib/grantReplacement";
 import { useActivity } from "@/lib/hooks";
+import { extractConfirmedGrants, nextStepAfter } from "@/lib/journey";
 import {
   editPermitLimits, grantCreationRoutes, permitProtection, permitSentence, protectionText, readPermitLimits,
   replacementGrant, replacementPermitDiff, storedPermitSentence,
@@ -25,6 +27,7 @@ import { buildFloorSimulation, decodeFloorSimulation, validateGrant, type FloorR
 import { OwnerTxDialog } from "./OwnerTxDialog";
 import { PermitSideEditor } from "./PermitSideEditor";
 import { PreviewView } from "./PreviewView";
+import { FlowDoneScene } from "./SignedFlowState";
 import { FieldLoading, ReadError, type VaultScope } from "./VaultGate";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "./ui";
 
@@ -240,7 +243,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
             <small className="muted">{amountText(unused, input)} left from the original budget. The trade cap is limited to this amount.</small>
           </div>
           <label className="field">
-            <span>Expiry (UTC)</span>
+            <span>Expiry UTC</span>
             <input {...fieldErrorProps(expiryId, expiryError)} type="datetime-local" step={1} value={expiry} onChange={(event) => setExpiry(event.target.value)} />
             <FieldError id={expiryId} message={expiryError} />
             <small>Enter the date and time in UTC.</small>
@@ -283,9 +286,39 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
           keepOpenWhileBusy
           showRawCalldata={false}
           seal="granted"
+          artwork={art.contractScrollSeal}
           send={send}
           onClose={closeReview}
-          onSubmitted={() => { submitted.current = true; }}
+          onCheckAgain={() => void scope.state.refetch()}
+          unconfirmedFallback={nextStepAfter("change-limits", vault).primary}
+          onSubmitted={(outcome) => {
+            submitted.current = true;
+            if (outcome.kind === "confirmed") void scope.state.refetch();
+          }}
+          renderConfirmed={(outcome) => {
+            const links = nextStepAfter("change-limits", vault);
+            const created = extractConfirmedGrants(outcome.receipt, vault)[0];
+            const newId = created?.grantId ?? review.snapshot.nextGrantId;
+            return (
+              <FlowDoneScene
+                config={config}
+                hash={outcome.hash}
+                eyebrow="Limits updated on-chain"
+                title={`Grant #${newId.toString()} is live`}
+                artwork={art.contractScrollSeal}
+                summary={
+                  <p>
+                    Retired grant <strong>#{original.id.toString()}</strong> and sealed grant{" "}
+                    <strong>#{newId.toString()}</strong>: {review.after}
+                  </p>
+                }
+                details={<p className="small muted">{review.budgetText}</p>}
+                primary={links.primary}
+                secondary={links.secondary}
+                onNavigate={closeReview}
+              />
+            );
+          }}
         >
           <Notice kind="warning">
             The first trade on the new grant opens a window for up to {review.runs} trades.

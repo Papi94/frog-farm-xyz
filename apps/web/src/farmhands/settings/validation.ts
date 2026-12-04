@@ -4,15 +4,16 @@ import { formatTokenAmount, parseAmount } from "@/lib/format";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
-  validateBalancerShape, validateTrenchDiggerShape, validateWeathervaneShape,
-  type BalancerSettings, type TrenchDiggerSettings, type WeathervaneSettings,
+  validateBalancerShape, validateTrenchDiggerShape, validateWeathervaneShape, validateWeathervaneV2Shape,
+  type BalancerSettings, type TrenchDiggerSettings, type WeathervaneSettings, type WeathervaneV2Settings,
 } from "./generated";
 import type { SettingsIssue } from "./schemaRules";
 
-export type FarmhandSettings = TrenchDiggerSettings | BalancerSettings | WeathervaneSettings;
+export type FarmhandSettings = TrenchDiggerSettings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings;
 export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
   revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
+  adapterEnabled?: boolean;
 };
 export type SettingsPermitToken = {
   address: string;
@@ -21,7 +22,7 @@ export type SettingsPermitToken = {
   feed: string;
   maxSpreadBps: number;
   maxStaleness: number;
-} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string });
+} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string; feedRoundValid?: boolean });
 export type SettingsPermitContext = {
   chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
   tokens?: readonly SettingsPermitToken[];
@@ -39,17 +40,23 @@ export function sanitizeFarmhandNotes(text: string): string {
   return [...withoutFormatting.trim()].slice(0, 280).join("").trimEnd();
 }
 
-const checks = {
-  "trench-digger": validateTrenchDiggerShape,
-  balancer: validateBalancerShape,
-  weathervane: validateWeathervaneShape,
-};
+function shapeIssues(input: Record<string, unknown>): SettingsIssue[] | undefined {
+  if (input.farmhand === "trench-digger") return validateTrenchDiggerShape(input);
+  if (input.farmhand === "balancer") return validateBalancerShape(input);
+  if (input.farmhand === "weathervane") {
+    return input.schemaVersion === "2" ? validateWeathervaneV2Shape(input) : validateWeathervaneShape(input);
+  }
+  return undefined;
+}
 
 function getTypedSettings(input: unknown): SettingsValidation {
-  if (!object(input) || typeof input.farmhand !== "string" || !Object.hasOwn(checks, input.farmhand)) {
+  if (!object(input) || typeof input.farmhand !== "string") {
     return { ok: false, issues: [{ code: "schema-invalid", path: "/farmhand", message: "Choose a supported Farmhand." }] };
   }
-  const issues = checks[input.farmhand as keyof typeof checks](input);
+  const issues = shapeIssues(input);
+  if (!issues) {
+    return { ok: false, issues: [{ code: "schema-invalid", path: "/farmhand", message: "Choose a supported Farmhand." }] };
+  }
   if (issues.length) {
     const first = issues[0];
     return { ok: false, issues: [{
@@ -66,7 +73,7 @@ const tokenRules = {
   "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
   "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
   "feed-stale": "The token’s price feed is stale.",
-  "feed-answer-invalid": "The token’s price feed must return a positive answer.",
+  "feed-answer-invalid": "The token’s price feed must return a valid round with a positive answer.",
 } as const;
 
 function permitTokenIssues(
@@ -94,8 +101,10 @@ function permitTokenIssues(
       add("staleness-above-default", path);
     }
     if (setting.feedUpdatedAt !== undefined) {
-      if (setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) add("feed-stale", path);
-      if (BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
+      if (setting.feedUpdatedAt === 0 || setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) {
+        add("feed-stale", path);
+      }
+      if (setting.feedRoundValid === false || BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
     }
   }
   // Backend issues are ordered by rule, with the stable first and then assets in document order.
@@ -112,8 +121,11 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
   const stableDecimals = permit?.stableDecimals ?? context.stableDecimals;
   const issues: SettingsIssue[] = [];
   const issue = (code: string, path: string, message: string) => issues.push({ code, path, message });
-  const assets = settings.farmhand === "trench-digger" ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
-    : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
+  const assets = settings.farmhand === "trench-digger"
+    ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
+    : settings.farmhand === "weathervane" && settings.schemaVersion === "2"
+      ? [{ token: settings.asset, path: "/asset" }]
+      : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
   const seen = new Set<string>();
   for (const { token, path } of assets) if (token === settings.stable) issue("asset-is-stable", path, "Choose an asset other than the settlement token.");
   for (const { token, path } of assets) {
@@ -134,7 +146,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     const total = settings.basket.reduce((sum, { targetPct }) => sum + targetPct, settings.stableTargetPct);
     if (total !== 100) issue("basket-sum", "/basket", "Asset and stable targets must add up to 100%.");
   }
-  if (settings.farmhand === "weathervane") {
+  if (settings.farmhand === "weathervane" && settings.schemaVersion === "1") {
     if (settings.basket.reduce((sum, { targetPct }) => sum + targetPct, 0) > 90) {
       issue("basket-target-total", "/basket", "Basket targets can use up to 90%.");
     }
@@ -149,7 +161,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
       }
     });
   }
-  if (settings.farmhand === "weathervane" && settings.execution === "orders") {
+  if (settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.execution === "orders") {
     issue("execution-unavailable", "/execution", "Range orders require a vault that supports them.");
   }
 
@@ -194,6 +206,12 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     }
   }
   issues.push(...permitTokenIssues(settings.stable, assets, permit));
+  assets.forEach(({ token, path }, i) => {
+    const sell = settings.farmhand === "trench-digger" ? undefined : live(token, settings.stable);
+    if (buys[i]?.adapterEnabled === false || sell?.adapterEnabled === false) {
+      issue("adapter-disabled", path, "Enable the swap adapter used by the active permit for this asset.");
+    }
+  });
   return issues.length ? { ok: false, issues } : parsed;
 }
 
@@ -211,6 +229,9 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
     if (raw === undefined) throw new Error("The buy size must fit the settlement token’s precision.");
     const amount = formatTokenAmount(deeperBuySize(raw, settings.deeperDipMultiplier), stableDecimals);
     return settings.assets.map((token) => ({ token, sides: ["buy"], requiredBuyStable: amount }));
+  }
+  if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
+    return [{ token: settings.asset, weight: settings.riskOnSharePct, sides: ["buy", "sell"] }];
   }
   return settings.basket.map(({ asset, targetPct }) => ({
     token: asset, weight: targetPct, sides: ["buy", "sell"],

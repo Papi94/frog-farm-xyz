@@ -143,14 +143,14 @@ const BASE_USDC_USD_FEED: PriceFeed = {
 
 const BASE_NVDA_FEED: PriceFeed = {
   address: "0x04689a41629776563E6822F76f2e57D148d28513",
-  description: "Chainlink Coinbase NVDA token / USD (incl. multiplier, 24/5 market hours)",
+  description: "Chainlink Coinbase NVDA token / USD · 24/5 market hours",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
 
 const BASE_GOOGL_FEED: PriceFeed = {
   address: "0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2",
-  description: "Chainlink Coinbase GOOGL token / USD (incl. multiplier, 24/5 market hours)",
+  description: "Chainlink Coinbase GOOGL token / USD · 24/5 market hours",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
@@ -177,7 +177,7 @@ export const baseConfig: ChainConfig = {
       ? [
           {
             address: baseV3Adapter,
-            label: "Uniswap v3 adapter (SwapRouter02)",
+            label: "Uniswap v3 adapter · SwapRouter02",
             kind: "uniswap-v3",
             routeEncoding: "uniswap-v3-path",
           } as const,
@@ -187,7 +187,7 @@ export const baseConfig: ChainConfig = {
       ? [
           {
             address: baseV4Adapter,
-            label: "Uniswap v4 adapter (PoolManager)",
+            label: "Uniswap v4 adapter · PoolManager",
             kind: "uniswap-v4",
             routeEncoding: "uniswap-v4-poolkey",
           } as const,
@@ -285,13 +285,13 @@ const SEPOLIA_USDC: Address = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 const SEPOLIA_WETH: Address = "0x4200000000000000000000000000000000000006";
 const SEPOLIA_USDC_FEED: PriceFeed = {
   address: "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
-  description: "Chainlink USDC / USD (testnet)",
+  description: "Chainlink USDC / USD · testnet",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
 const SEPOLIA_ETH_FEED: PriceFeed = {
   address: "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
-  description: "Chainlink ETH / USD (testnet)",
+  description: "Chainlink ETH / USD · testnet",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
@@ -315,13 +315,13 @@ export const baseSepoliaConfig: ChainConfig = {
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseSepoliaUniswapV3Adapter) ??
       getAddress(baseSepoliaDeployment.uniswapV3Adapter),
-    label: "Uniswap v3 adapter (SwapRouter02)",
+    label: "Uniswap v3 adapter · SwapRouter02",
     kind: "uniswap-v3",
     routeEncoding: "uniswap-v3-path",
   }],
   tokens: [
-    { address: SEPOLIA_USDC, symbol: "USDC", name: "USD Coin (testnet)", decimals: 6, kind: "stable", feed: SEPOLIA_USDC_FEED },
-    { address: SEPOLIA_WETH, symbol: "WETH", name: "Wrapped ETH (testnet)", decimals: 18, kind: "crypto", feed: SEPOLIA_ETH_FEED },
+    { address: SEPOLIA_USDC, symbol: "USDC", name: "USD Coin · testnet", decimals: 6, kind: "stable", feed: SEPOLIA_USDC_FEED },
+    { address: SEPOLIA_WETH, symbol: "WETH", name: "Wrapped ETH · testnet", decimals: 18, kind: "crypto", feed: SEPOLIA_ETH_FEED },
   ],
   feeds: [SEPOLIA_USDC_FEED, SEPOLIA_ETH_FEED],
   uniswapV3: {
@@ -335,7 +335,7 @@ export const baseSepoliaConfig: ChainConfig = {
     ],
   },
   stockTrader: { stableToken: SEPOLIA_USDC, stockToken: SEPOLIA_WETH, v3Fee: 100 },
-  routeUnavailable: "Base Sepolia liquidity is uneven. WETH buys fell below Price Guard at every fee tier with a quote. On the default route, a small WETH sell passed, but a 1 WETH sell fell below the floor. Review the live quote for the route and size you choose.",
+  routeUnavailable: "Base Sepolia liquidity is uneven. WETH buys fell below the price check at every fee tier with a quote. On the default route, a small WETH sell passed, but a 1 WETH sell fell below the floor. Review the live quote for the route and size you choose.",
   farmhand: "hash",
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
     getAddress(baseSepoliaDeployment.farmhandOperator),
@@ -350,13 +350,13 @@ const hederaTwbtc = optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS", 
 
 const HEDERA_BTC_USD_FEED: PriceFeed = {
   address: getAddress(hederaDeployment.btcUsdFeed),
-  description: "Chainlink BTC / USD (testnet)",
+  description: "Chainlink BTC / USD · testnet",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
 const HEDERA_USDC_USD_FEED: PriceFeed = {
   address: getAddress(hederaDeployment.usdcUsdFeed),
-  description: "Chainlink USDC / USD (testnet)",
+  description: "Chainlink USDC / USD · testnet",
   decimals: 8,
   heartbeatSeconds: 24 * HOUR,
 };
@@ -379,7 +379,7 @@ export const hederaTestnetConfig: ChainConfig = {
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS", rawEnv.hederaTestnetSwapAdapter) ??
       getAddress(hederaDeployment.oracleSwapAdapter),
-    label: "OracleSwapAdapter (testnet)",
+    label: "OracleSwapAdapter · testnet",
     kind: "oracle-swap",
     routeEncoding: "token-pair",
     demoOnly: true,

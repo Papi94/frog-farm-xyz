@@ -119,18 +119,20 @@ export function Avatar({
   size = "md",
   status,
   src,
+  alt,
 }: {
   farmhand?: FarmhandId;
   size?: "sm" | "md" | "lg";
   status?: { label: string; kind: StatusKind };
   src?: string;
+  alt?: string;
 }) {
   const f = farmhands[farmhand];
   const image = src ?? (size === "lg" ? f.portrait.src : f.avatar.src);
   return (
     <span className={`pf-avatar pf-avatar-${size}`}>
       {/* eslint-disable-next-line @next/next/no-img-element -- static art, sized by CSS */}
-      <img src={image} alt={`${f.name} portrait`} loading="lazy" />
+      <img src={image} alt={alt ?? `${f.name} portrait`} loading="lazy" />
       {status && (
         <span className={`pf-avatar-state pf-avatar-state-${status.kind}`} role="img" aria-label={status.label}>
           <Icon name={status.kind === "success" ? "check" : status.kind === "danger" ? "close" : "clock"} />
@@ -274,7 +276,7 @@ export function ExecutionsMeter({
   const elapsed = inactive ? undefined : windowProgress(nowSeconds, windowResetsAt, windowSeconds);
   const resetAt = fullReset ? formatUtc(windowResetsAt).replace("T", " ").replace(/Z$/, " UTC") : formatUtcShort(windowResetsAt);
   const reset = open
-    ? `Window resets ${resetAt} (${relative(windowResetsAt, nowSeconds)})`
+    ? `Window resets ${resetAt} · ${relative(windowResetsAt, nowSeconds)}`
     : "No window open: the next execution starts one";
   return (
     <div className={`pf-budget ff-exec ${remaining === 0n && open ? "pf-budget-over" : ""}`}>
@@ -650,9 +652,9 @@ export function TxStatus({ config, state, seal }: { config: ChainConfig; state: 
     pending: "Submitted. Waiting for confirmation…",
     confirmed: "Confirmed on-chain.",
     failed: `Did not complete: ${state.status === "failed" ? state.error : ""}`,
-    unconfirmed: `Submitted, but the confirmation could not be read (${
+    unconfirmed: `Submitted, but the confirmation could not be read: ${
       state.status === "unconfirmed" ? state.error : ""
-    }). Check the transaction in the explorer before doing anything again; it may still be mined.`,
+    }. Check the transaction in the explorer before doing anything again; it may still be mined.`,
   }[state.status];
   const phases = ["signing", "pending", "confirmed"];
   const phase = phases.indexOf(state.status);

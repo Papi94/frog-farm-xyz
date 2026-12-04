@@ -66,3 +66,20 @@ it("refuses a zero weight even alongside a positive target and an explicit sell 
   ], { comfort: "Standard", overrides: { [second.address]: { sell: { budgetUsd: "20" } } } }))
     .toThrow(/positive allocation weight.*Other/);
 });
+
+it("threads explicit expiryDays and windowSeconds onto every grant and rejects out-of-range values", () => {
+  const custom = buildBasketFromIntent(registry, snapshot, settings, intent, {
+    comfort: "Standard",
+    expiryDays: 14,
+    windowSeconds: 12 * 3_600,
+  });
+  for (const grant of custom.grants) {
+    expect(grant.params.expiry).toBe(snapshot.nowSeconds + 14n * 86_400n);
+    expect(grant.params.windowSeconds).toBe(12 * 3_600);
+  }
+  expect(custom.limits.statement).toContain("12 hours");
+  expect(() => buildBasketFromIntent(registry, snapshot, settings, intent, { comfort: "Standard", expiryDays: 0 }))
+    .toThrow(/Expiry/);
+  expect(() => buildBasketFromIntent(registry, snapshot, settings, intent, { comfort: "Standard", windowSeconds: 60 }))
+    .toThrow(/Rate window/);
+});

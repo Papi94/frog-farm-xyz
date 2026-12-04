@@ -8,7 +8,7 @@ import { MAX_GRANTS_SHOWN } from "@/lib/chainReads";
 import { amountText } from "@/lib/tokens";
 import { buildFloorSimulation, decodeFloorSimulation, type FloorResult, type VaultCall } from "@/lib/vaultCalls";
 import type { BuiltGrant } from "../stockTrader";
-import type { SettingsPermitContext, SettingsPermitGrant } from "./validation";
+import type { SettingsPermitContext, SettingsPermitGrant, SettingsPermitToken } from "./validation";
 
 const v3FactoryAbi = parseAbi(["function getPool(address tokenA, address tokenB, uint24 fee) view returns (address)"]);
 const factoryReaderAbi = parseAbi(["function factory() view returns (address)"]);
@@ -115,14 +115,23 @@ export async function readHireSnapshot(
 }
 
 type ExpectedPair = { in: Address; out: Address };
+type ActivePermitGrant = SettingsPermitGrant & { adapter: Address };
+type ActiveHirePermit = SettingsPermitContext & {
+  grants: readonly (ActivePermitGrant & { adapterEnabled: boolean })[];
+  tokens: readonly SettingsPermitToken[];
+  updateAdapterEnabled: boolean;
+};
 
-/** Read the newest live permit for each selected pair, in bounded groups. */
+/** Read the newest live permit for each selected pair and its current price protections at one block. */
 export async function readActiveHirePermit(
   client: PublicClient,
-  request: { vault: Address; operator: Address; chainId: number; stableDecimals: number; pairs: readonly ExpectedPair[] },
-): Promise<SettingsPermitContext | undefined> {
+  request: { vault: Address; operator: Address; chainId: number; stableDecimals: number; pairs: readonly ExpectedPair[]; updateAdapter: Address },
+): Promise<ActiveHirePermit | undefined> {
   const pairKey = (from: Address, to: Address) => `${from.toLowerCase()}:${to.toLowerCase()}`;
   const needed = new Set(request.pairs.map((pair) => pairKey(pair.in, pair.out)));
+  const tokenAddresses = new Map(request.pairs.flatMap(({ in: from, out }) =>
+    [[from.toLowerCase(), from], [out.toLowerCase(), out]] as const));
+  if (tokenAddresses.size > MAX_HIRE_ASSETS + 1 || needed.size > MAX_HIRE_ASSETS * 2) return undefined;
   const fallback = () => undefined;
   return withRouteDeadline((async () => {
     try {
@@ -131,7 +140,7 @@ export async function readActiveHirePermit(
       const scoped = { address: request.vault, abi: frogVaultAbi, blockNumber: block.number } as const;
       const nextGrantId = await client.readContract({ ...scoped, functionName: "nextGrantId" });
       const first = nextGrantId > MAX_GRANTS_SHOWN ? nextGrantId - MAX_GRANTS_SHOWN : 1n;
-      const grants: SettingsPermitGrant[] = [];
+      const grants: ActivePermitGrant[] = [];
       for (let end = nextGrantId; end > first && needed.size > 0;) {
         const count = Number(end - first > 6n ? 6n : end - first);
         const ids = Array.from({ length: count }, (_, i) => end - 1n - BigInt(i));
@@ -141,13 +150,35 @@ export async function readActiveHirePermit(
           if (!sameToken(request.operator, grant.operator) || grant.revoked || grant.expiry <= block.timestamp ||
               !needed.delete(pairKey(grant.tokenIn, grant.tokenOut))) return;
           grants.push({
-            grantId: ids[i].toString(), in: grant.tokenIn, out: grant.tokenOut, maxAmountPerTrade: grant.maxAmountPerTrade.toString(),
+            grantId: ids[i].toString(), in: grant.tokenIn, out: grant.tokenOut, adapter: grant.adapter,
+            maxAmountPerTrade: grant.maxAmountPerTrade.toString(),
             totalBudget: grant.totalBudget.toString(), expiry: Number(grant.expiry), revoked: false,
             maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds,
           });
         });
       }
-      return { chainId: request.chainId, now: Number(block.timestamp), stableDecimals: request.stableDecimals, grants };
+      const adapters = new Set([request.updateAdapter, ...grants.map(({ adapter }) => adapter)]
+        .map((address) => address.toLowerCase() as Address));
+      const [tokens, enabled] = await Promise.all([
+        Promise.all([...tokenAddresses.values()].map(async (address): Promise<SettingsPermitToken> => {
+          const config = await client.readContract({ ...scoped, functionName: "getToken", args: [address] });
+          if (!config.allowed || config.oracleCheckDisabled || config.feed === zeroAddress) return { address, ...config };
+          const [round, answer, , updatedAt, answeredInRound] = await client.readContract({
+            address: config.feed, abi: aggregatorV3Abi, blockNumber: scoped.blockNumber, functionName: "latestRoundData",
+          });
+          return { address, ...config, feedUpdatedAt: Number(updatedAt), feedAnswer: answer.toString(),
+            feedRoundValid: round > 0n && answeredInRound >= round };
+        })),
+        Promise.all([...adapters].map(async (adapter) => [adapter, await client.readContract({
+          ...scoped, functionName: "isAdapterEnabled", args: [adapter],
+        })] as const)),
+      ]);
+      const enabledByAdapter = new Map<string, boolean>(enabled);
+      return {
+        chainId: request.chainId, now: Number(block.timestamp), stableDecimals: request.stableDecimals, tokens,
+        updateAdapterEnabled: enabledByAdapter.get(request.updateAdapter.toLowerCase()) === true,
+        grants: grants.map((grant) => ({ ...grant, adapterEnabled: enabledByAdapter.get(grant.adapter.toLowerCase()) === true })),
+      };
     } catch {
       return undefined;
     }

@@ -7,17 +7,21 @@ import { checkIndexerChain, readIndexerJson } from "@/lib/reports/indexer";
 import { object } from "@/lib/reports/json";
 import { withRouteDeadline } from "@/lib/routeAvailability";
 import { HIRE_READ_TIMEOUT_MS } from "./chainFacts";
+import { MIRROR_TIMEOUT_MS, settingsOwnerMatcher } from "./sender";
 import type { FarmhandSettings } from "./validation";
 import { decodeSettingsCalldata } from "./transaction";
 
 const MAX_ACTIVITY_CANDIDATES = 8;
 const MAX_SETTINGS_RESPONSE_BYTES = 256 * 1024;
+const resolvedAliases = new Map<string, Address>();
 const ownerEvents = [
   getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
   getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
 ] as const;
 const ownerTopics: readonly Hex[] = ownerEvents.map((event) => toEventSelector(event));
 type SettingsReader = Pick<PublicClient, "getTransaction" | "getTransactionReceipt" | "getBlockNumber" | "getLogs" | "readContract">;
+export type SettingsChainConfig = ChainConfig & { mirrorUrl?: string };
+type OwnerMatcher = ReturnType<typeof settingsOwnerMatcher>["match"];
 
 type Farmhand = FarmhandSettings["farmhand"];
 const currentFarmhands = HIRE_ROSTER.flatMap((entry) => entry.mode === "basket" ? [entry.id] : []);
@@ -30,8 +34,16 @@ export type CurrentFarmhandSettings<T> = {
   transactionIndex: number;
   source: "indexer" | "chain";
 };
+type Candidate<T> = CurrentFarmhandSettings<T> | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex"> & { source: "retry" });
+
+export class SettingsOwnerCheckRetryError extends Error {
+  constructor() {
+    super("Couldn’t check the settings sender. Try again.");
+    this.name = "SettingsOwnerCheckRetryError";
+  }
+}
 export type ReadCurrentSettings<T> = {
-  config: ChainConfig;
+  config: SettingsChainConfig;
   vault: Address;
   /** Supply the confirmed hire or settings-update hash when available. */
   transactionHash?: Hex;
@@ -62,9 +74,9 @@ async function readIndexerHints(config: ChainConfig, vault: Address, farmhand: F
 }
 
 async function readCandidate<T>(
-  client: SettingsReader, vault: Address, hint: IndexedHint,
+  client: SettingsReader, vault: Address, hint: IndexedHint, matchesOwner: OwnerMatcher,
   source: CurrentFarmhandSettings<T>["source"], validate: (value: unknown) => T,
-): Promise<CurrentFarmhandSettings<T> | undefined> {
+): Promise<Candidate<T> | undefined> {
   try {
     const [tx, receipt] = await Promise.all([
       client.getTransaction({ hash: hint.hash }),
@@ -76,17 +88,22 @@ async function readCandidate<T>(
     const provesOwnerCall = receipt.logs.some((log) => log.address.toLowerCase() === vault.toLowerCase() &&
       log.topics[0] !== undefined && ownerTopics.includes(log.topics[0]));
     if (!provesOwnerCall) return undefined;
-    const owner = await client.readContract({
-      address: vault, abi: frogVaultAbi, functionName: "owner", blockTag: "latest",
-    });
-    if (tx.from.toLowerCase() !== owner.toLowerCase() || receipt.from.toLowerCase() !== owner.toLowerCase()) return undefined;
     const decoded = decodeSettingsCalldata(tx.input);
     if (hint.settingsHash && hint.settingsHash.toLowerCase() !== decoded.settingsHash.toLowerCase()) return undefined;
     const farmhand = object(decoded.value) ? decoded.value.farmhand : undefined;
     if (hint.farmhand ? farmhand !== hint.farmhand : !currentFarmhands.some((id) => id === farmhand)) return undefined;
+    const settings = validate(decoded.value);
+    const owner = await client.readContract({
+      address: vault, abi: frogVaultAbi, functionName: "owner", blockTag: "latest",
+    });
+    const sender = await matchesOwner(tx.from, owner);
+    if (sender === "not-owner") return undefined;
+    const receiptSender = tx.from.toLowerCase() === receipt.from.toLowerCase() ? sender : await matchesOwner(receipt.from, owner);
+    if (receiptSender === "not-owner") return undefined;
+    const position = { blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex };
+    if (sender === "retry" || receiptSender === "retry") return { ...position, source: "retry" };
     return {
-      settings: validate(decoded.value), settingsHash: decoded.settingsHash,
-      transactionHash: hint.hash, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, source,
+      ...position, settings, settingsHash: decoded.settingsHash, transactionHash: hint.hash, source,
     };
   } catch {
     return undefined;
@@ -109,22 +126,26 @@ export async function readCurrentFarmhandSettings<T>(
   client: SettingsReader,
   { config, vault, transactionHash, farmhand, activity = [], validate, signal }: ReadCurrentSettings<T>,
 ): Promise<CurrentFarmhandSettings<T> | null> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(HIRE_READ_TIMEOUT_MS)]);
-  let available: CurrentFarmhandSettings<T> | null = null;
-  const fallback = () => available;
+  const timeout = config.id === 295 || config.id === 296 ? HIRE_READ_TIMEOUT_MS + MIRROR_TIMEOUT_MS : HIRE_READ_TIMEOUT_MS;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+  const { match, hasPending } = settingsOwnerMatcher(config, deadline, resolvedAliases);
+  let available: Candidate<T> | null = null;
   const hints = new Set(activity.filter(({ kind }) => kind === "GrantCreated" || kind === "AdapterSet")
     .flatMap(({ transactionHash }) => transactionHash ? [transactionHash] : []));
   const hashes = [...(transactionHash ? [transactionHash] : []), ...[...hints].slice(0, MAX_ACTIVITY_CANDIDATES)];
   const candidates = [...new Map(hashes.map((hash) => [hash.toLowerCase(), hash])).values()];
-  const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, "chain", validate)));
-  const newest = (found: readonly (CurrentFarmhandSettings<T> | undefined)[]) =>
-    found.reduce<CurrentFarmhandSettings<T> | null>((best, current) =>
-      current && (!best || current.blockNumber > best.blockNumber ||
-        (current.blockNumber === best.blockNumber && current.transactionIndex > best.transactionIndex)) ? current : best, null);
-  const indexer = withRouteDeadline(readIndexerHints(config, vault, farmhand, deadline)
-    .then(async (hints) => newest(await Promise.all(hints.map((hint) => readCandidate(client, vault, hint, "indexer", validate)))))
-    .catch(() => null), () => null, 3_000);
-  return withRouteDeadline(Promise.all([verify(candidates), indexer]).then(async ([found, indexed]) => {
+  const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, match, "chain", validate)));
+  const newest = (found: readonly (Candidate<T> | undefined)[]) =>
+    found.reduce<Candidate<T> | null>((best, current) => {
+      if (!current) return best;
+      if (!best) return current;
+      if (current.blockNumber !== best.blockNumber) return current.blockNumber > best.blockNumber ? current : best;
+      if (current.transactionIndex !== best.transactionIndex) return current.transactionIndex > best.transactionIndex ? current : best;
+      return best.source === "retry" ? current : best;
+    }, null);
+  const indexer = withRouteDeadline(readIndexerHints(config, vault, farmhand, deadline).catch(() => []), () => [], 3_000)
+    .then(async (hints) => newest(await Promise.all(hints.map((hint) => readCandidate(client, vault, hint, match, "indexer", validate)))));
+  const current = await withRouteDeadline<Candidate<T> | null | "retry">(Promise.all([verify(candidates), indexer]).then(async ([found, indexed]) => {
     signal.throwIfAborted();
     available = newest([indexed ?? undefined, ...found]);
     if (indexed || activity.length) return available;
@@ -134,5 +155,8 @@ export async function readCurrentFarmhandSettings<T>(
     } catch {
       return available;
     }
-  }), fallback, HIRE_READ_TIMEOUT_MS);
+  }), () => hasPending() ? "retry" : available, timeout);
+  signal.throwIfAborted();
+  if (current === "retry" || current?.source === "retry") throw new SettingsOwnerCheckRetryError();
+  return current;
 }

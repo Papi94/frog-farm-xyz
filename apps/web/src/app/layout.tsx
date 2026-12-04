@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-// Order matters: the prototype's base styles, its page modules, then the shared component layer, then app additions.
+import { ClientShell } from "@/components/ClientShell";
+// Order matters: base tokens, legacy screen styles, then our cohesive game world shell & home layer.
 import "@/styles/base.css";
 import "@/styles/flows.css";
 import "@/styles/workspace.css";
@@ -10,19 +11,29 @@ import "@/styles/farm.css";
 import "@/styles/permit-management.css";
 import "@/styles/ledger.css";
 import "@/styles/home.css";
+import "@/styles/game.css";
 
 export const metadata: Metadata = {
-  title: "Frog Farm · Your farm. Your rules.",
-  description: "User-owned smart vaults. Your keys, your funds, delegated actions only.",
+  title: "Frog Farm · Automated crypto trading",
+  description: "Your own on-chain vault, plus automated trading agents called Farmhands that can only trade inside limits you set.",
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 
-export const viewport: Viewport = { themeColor: "#173b28" };
+export const viewport: Viewport = { themeColor: "#162e20" };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <head>
+        <link rel="preload" as="image" href="/art/farm-world-bg-home.webp" fetchPriority="high" />
+        <link rel="preload" as="image" href="/art/farmer-welcome.webp" fetchPriority="high" />
+        <link rel="preload" as="image" href="/art/vault-barn-chest.webp" />
+        <link rel="preload" as="image" href="/art/farmhand-weathervane.webp" />
+        <link rel="preload" as="image" href="/art/contract-scroll-seal.webp" />
+      </head>
+      <body>
+        <ClientShell>{children}</ClientShell>
+      </body>
     </html>
   );
 }

@@ -42,26 +42,26 @@ export function OwnerActionNote({ scope }: { scope: VaultScope }) {
 export function VaultGate({ scope, children }: { scope: VaultScope; children: (state: VaultState) => ReactNode }) {
   const watched = useWatchedVaults(scope.config.id, scope.account);
   if (!scope.vault) {
-    if (scope.account && scope.discovery.isLoading) return <Skeleton label="Finding your fields" />;
+    if (scope.account && scope.discovery.isLoading) return <Skeleton label="Finding your vaults" />;
     if (scope.account && scope.discovery.error) {
-      return <ReadError title="Could not find your fields" retrying={scope.discovery.isFetching} onRetry={() => void scope.discovery.refetch()}>
+      return <ReadError title="Could not find your vaults" retrying={scope.discovery.isFetching} onRetry={() => void scope.discovery.refetch()}>
         {errorMessage(scope.discovery.error)}
       </ReadError>;
     }
     const partial = scope.discovery.data?.partial === true;
     return (
       <EmptyState
-        eyebrow="A field of your own"
-        title={partial ? "No farms found in the scanned blocks" : scope.account ? "Plant your first farm" : "Connect to see your farms"}
+        eyebrow="Your vault"
+        title={partial ? "No vaults found in the scanned blocks" : scope.account ? "Create your first vault" : "Connect to see your vaults"}
         description={
-          partial ? "Farm discovery covered recent blocks. Older farms may be missing."
+          partial ? "Vault discovery covered recent blocks. Older vaults may be missing."
             : scope.account
             ? "Create a vault through the factory, or add a vault the factory created for you."
-            : "Connect the owner wallet. Your fields come from the factory's VaultCreated events."
+            : "Connect the owner wallet. Your vaults come from the factory's VaultCreated events."
         }
         actions={
           <Link className="btn btn-primary" href={scope.account ? "/deploy" : "/connect"}>
-            {partial ? "Create a vault" : scope.account ? "Plant your first farm" : "Connect wallet"}
+            {partial ? "Create a vault" : scope.account ? "Create your first vault" : "Connect wallet"}
           </Link>
         }
       />
@@ -92,8 +92,8 @@ export function VaultGate({ scope, children }: { scope: VaultScope; children: (s
               Forget this address
             </button>
           )}
-          <Link className="btn btn-secondary" href="/farm">
-            Back to the farm
+          <Link className="btn btn-secondary" href="/">
+            Back to your vaults
           </Link>
         </div>
       </section>

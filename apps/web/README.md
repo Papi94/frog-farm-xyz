@@ -32,28 +32,29 @@ pnpm install --frozen-lockfile
 pnpm dev                     # http://localhost:3000
 pnpm lint                    # ESLint, zero warnings allowed
 pnpm test                    # Vitest unit tests
-pnpm build                   # production build
+pnpm build                   # static production export into out/
 pnpm typecheck               # tsc --noEmit
 ```
 
-The landing page is public. Connect an injected wallet to discover the farms it owns. Base Sepolia opens by default, with Hedera testnet available from the network picker.
+Home (`/`) opens straight into the app: new visitors see the onboarding scene and connect an injected wallet to discover vaults they own on-chain. Base Sepolia opens by default, with Hedera testnet available from the network picker. Because `next.config.ts` uses `output: "export"`, serve production builds from `out/` with a static file server rather than `pnpm start`.
 
 ## Screens
 
 | Route | Screen |
 | --- | --- |
-| `/` | Landing: hero, ownership strip, crew, how it works, farm preview, chains |
-| `/connect` | Owner wallet, network choice, first-field state |
+| `/` | Home: onboarding for disconnected wallets, live vaults map and list once connected |
+| `/connect` | Owner wallet, network choice, first-vault state |
 | `/deploy` | Review and simulate the exact `factory.createVault(owner)` call, or add an existing vault by address after a factory check |
-| `/farm` | Farm map: field cards over the farm art (Map/List), totals, noticeboard, latest activity |
+| `/farm` | Vaults overview: live vault cards (Map/List), totals, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
-| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip for Base mainnet, Hopper for the testnets) and the schema-driven working instructions |
-| `/permissions` | Parameters → Permissions → Review & sign: adapter, token whitelist, grants with rate limits, exact preview, one `multicall` |
+| `/farmhands`, `/configure` | Farmhand directory (Weathervane, Trench Digger, Blue Chip for Base mainnet later, Bring your own agent coming soon) and strategy details |
+| `/permissions` | Hire Farmhand & permissions: strategy settings, comfort tier, per-asset limits, exact preview, simulation, one `multicall` |
 | `/revoke` | Revoke selected grants, or any older grant by id |
 | `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera testnet inventory adapter, KyberSwap pending review |
 | `/activity` | Vault events with filters, search and an event inspector |
 | `/withdraw` | `withdraw`, and under Advanced the `ownerExecute` panel |
-| `/settings` | Display preferences and chain configuration |
+| `/docs`, `/docs/[slug]` | Plain-terms guides covering vaults, agents, permissions, price check, activity, networks, and FAQ |
+| `/settings` | Display preferences and chain deployments |
 
 The header has the screen search (Cmd/Ctrl+K), a network picker, and the wallet button. Vault screens take the vault from `?vault=` and default to the owner's first field.
 
@@ -97,7 +98,7 @@ The generated files are committed so the app builds without a Solidity toolchain
   3. Grants: a buy and a sell field permit with operator, per-trade cap, budget, expiry, route, and a rate limit: **Max executions** (default 4) per window (1 h, 6 h default, 24 h, or a custom number of hours). Limits faster than 4 per 6 hours are flagged.
   4. Review: an exact preview of every call and field, including `maxExecutionsPerWindow`, `windowSeconds` and the `GrantRateLimitSet(grantId, max, window)` event each grant emits, raw route hashes with their decoded routes, per-call and full raw calldata, and the oracle floor for one max-size trade per grant from an `eth_call` of `multicall([...setup, priceFloor(...)])`. The preview also flags a grant that repeats an active one. On Base Sepolia, it compares the configured QuoterV2 result for the exact route and per-trade cap against the vault floor at the same block. If the sell cap fails the comparison, it checks a small sell separately. Editing the form or rebuilding clears the acknowledgement, and a submitted batch needs a fresh preview.
 - **Revoke.** Select loaded grants, or look up any grant by id (including grants older than the newest 50) and add it, then review `revoke(ids)` in a receipt with simulation.
-- **Deposit.** From Balances, review an ERC-20 `transfer(vault, amount)` or a native-value deposit. The app checks the vault's current owner and token whitelist, then simulates the exact wallet request. Native currency can be recovered through Advanced owner call.
+- **Deposit.** From Balances, review an ERC-20 `transfer(vault, amount)` or a native-value deposit. Every ERC-20 deposit requires the vault's current owner and an active on-chain token whitelist entry (`getToken(token).allowed === true`) before simulating and signing the exact wallet request. Native currency can be recovered through Advanced owner call.
 - **Withdraw and owner calls.** `withdraw` reviewed in a receipt and simulated before signing. Under **Advanced**, the `ownerExecute` panel with warnings, decoding of common ERC-20 selectors, risk flags, raw calldata and a required `eth_call` simulation.
 - **Revert decoding.** Simulation errors are decoded against FrogVault (including PriceFloor and OpenZeppelin errors) and every adapter, naming the contracts that declare the error. `RateLimited(windowResetsAt)` reads "rate limit reached; the window resets at …".
 
@@ -105,7 +106,7 @@ Model output, API responses, and operator requests never reach this app's signin
 
 ## Hire settings
 
-The hire registry lists Weathervane, Trench Digger, Blue Chip, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. Blue Chip is planned for Base mainnet. Bring your own agent opens custom operator permissions. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
+The hire registry lists Weathervane, Trench Digger, Blue Chip, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. Blue Chip is planned for Base mainnet. Bring your own agent is coming soon; as an advanced path today, `/permissions?operator=custom` still lets an owner set permissions for a separate operator address manually with full on-chain limits and confirmations. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
 
 The UI can use [`src/farmhands/settings/hooks.ts`](src/farmhands/settings/hooks.ts):
 
@@ -161,7 +162,7 @@ Start the app and run the standalone smoke with Python Playwright, Chromium and 
 
 ```sh
 pnpm build
-pnpm start -H 127.0.0.1 -p 3436
+python3 -m http.server 3436 --bind 127.0.0.1 --directory out
 CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
 ```
 

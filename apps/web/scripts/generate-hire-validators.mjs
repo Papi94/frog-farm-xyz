@@ -1,6 +1,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-const variants = ["trench-digger", "balancer", "weathervane"];
+const variants = [
+  { file: "trench-digger.v1", name: "TrenchDigger" },
+  { file: "balancer.v1", name: "Balancer" },
+  { file: "weathervane.v1", name: "Weathervane" },
+  { file: "weathervane.v2", name: "WeathervaneV2" },
+];
 const metadata = new Set(["$schema", "$id", "title", "description", "$comment", "examples", "default"]);
 const children = new Set(["$defs", "properties"]);
 const branches = new Set(["additionalProperties", "not", "items"]);
@@ -42,10 +47,9 @@ const body = [
   'import { schemaIssues } from "./schemaRules";',
   "",
 ];
-for (const variant of variants) {
-  const source = new URL(`../../../schemas/farmhands/${variant}.v1.schema.json`, import.meta.url);
+for (const { file, name } of variants) {
+  const source = new URL(`../../../schemas/farmhands/${file}.schema.json`, import.meta.url);
   const schema = JSON.parse(readFileSync(source, "utf8"));
-  const name = variant.replace(/(^|-)([a-z])/g, (_, _prefix, letter) => letter.toUpperCase());
   body.push(
     `export type ${name}Settings = ${typeText(schema, schema)};`,
     `const ${name}Schema = ${JSON.stringify(validationNode(schema, schema), null, 2)} as const;`,

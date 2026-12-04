@@ -2,230 +2,345 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
-import { art, farmhands } from "@/art/manifest";
+import { art } from "@/art/manifest";
 import { vaultHref } from "@/components/FarmContext";
+import { HireWorkspace, type HireCompletionState, type HireReviewSnapshot } from "@/components/HireWorkspace";
 import { Icon } from "@/components/icons";
-import { PreviewView } from "@/components/PreviewView";
-import { PermitSideEditor } from "@/components/PermitSideEditor";
 import { SpotArt } from "@/components/SpotArt";
-import { PermitStamp } from "@/components/PermitStamp";
-import {
-  AddressText,
-  FieldError,
-  fieldErrorProps,
-  Notice,
-  PoliteStatus,
-  Receipt,
-  TxStatus,
-} from "@/components/ui";
+import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
+import { useCurrentFarmhandSettings, useHireFarmhand } from "@/farmhands/settings/hooks";
+import type { HireReview } from "@/farmhands/settings/prepare";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
+import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
+import { describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
-import { useTx } from "@/lib/hooks";
-import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, type PermitPreset } from "@/lib/permit";
-import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
+import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import {
+  buildBasketPermitOptions,
+  buildCanonicalSettings,
+  createInitialHireDraft,
+  type HireFarmhandId,
+  type HireSettingsDraft,
+} from "@/lib/hireSettings";
+import { useActivity, useTx } from "@/lib/hooks";
+import { extractConfirmedGrants, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
+import { buildSetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
-import { tokenMeta as reportTokenMeta } from "@/lib/tokens";
-import { checkSetupRouteAvailability, routeAvailabilityText, type RouteAvailability } from "@/lib/routeAvailability";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
-import { wasSubmitted } from "@/lib/tx";
-import { buildFloorSimulation, buildSetupCalls, decodeFloorSimulation, encodeMulticall, type FloorResult, type VaultCall } from "@/lib/vaultCalls";
+import { checkSetupRouteAvailability, type RouteAvailability } from "@/lib/routeAvailability";
+import { wasSubmitted, type TxOutcome } from "@/lib/tx";
+import {
+  buildFloorSimulation,
+  buildSetupCalls,
+  decodeFloorSimulation,
+  encodeMulticall,
+  type FloorResult,
+  type SetupInput,
+  type VaultCall,
+} from "@/lib/vaultCalls";
 import {
   buildWizardSetup,
   initialWizardForm,
   routesByHash,
-  wizardExpiry,
-  type WizardBuild,
   type WizardForm,
   type WizardTokenRow,
 } from "@/lib/wizard";
 
-interface Review {
-  formKey: string;
-  build: WizardBuild;
+const ENCODING_LABEL: Record<RouteEncoding, string> = {
+  "uniswap-v3-path": "Uniswap v3 packed path · tokenIn | fee | tokenOut",
+  "uniswap-v4-poolkey": "Uniswap v4 exact PoolKey · 160 bytes",
+  "token-pair": "OracleSwapAdapter pair · tokenIn + tokenOut",
+};
+
+interface BuiltReview extends HireReviewSnapshot {
   calls?: VaultCall[];
-  preview?: SetupPreview;
-  routeChecks?: RouteAvailability[];
-  simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
+  hireReview?: HireReview;
 }
 
-const ENCODING_LABEL: Record<RouteEncoding, string> = {
-  "uniswap-v3-path": "Uniswap v3 packed path (tokenIn | fee | tokenOut)",
-  "uniswap-v4-poolkey": "Uniswap v4 exact PoolKey (abi.encode, 160 bytes)",
-  "token-pair": "OracleSwapAdapter pair (abi.encodePacked(tokenIn, tokenOut))",
-};
+function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
+  if (customOperator || !hasKnownOperator) return "custom";
+  if (rawFarmhand === "weathervane" || rawFarmhand === "trench-digger" || rawFarmhand === "blue-chip" || rawFarmhand === "custom") {
+    return rawFarmhand;
+  }
+  return "weathervane";
+}
 
 export function PermissionsScreen() {
   const scope = useVaultScope();
-  const customOperator = useSearchParams().get("operator") === "custom";
+  const search = useSearchParams();
+  const customOperator = search.get("operator") === "custom";
+  const rawFarmhand = search.get("farmhand");
+
   return (
     <>
-      <header className="permit-page-heading">
-        <div>
-          <h1>Set Farmhand permissions</h1>
-          {scope.vault && <p>{scope.name} <span aria-hidden="true">·</span> {scope.config.name}</p>}
+      <header className="permit-page-heading permit-hero-banner">
+        <div className="permit-hero-lead">
+          <SpotArt asset={art.contractScrollSeal} className="permit-hero-scroll" />
+          <div>
+            <p className="eyebrow">PERMISSIONS</p>
+            <h1>Hire a Farmhand</h1>
+            {scope.vault && (
+              <p>
+                Set your basket, strategy settings, and on-chain permissions in one signature for vault{" "}
+                <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}
+              </p>
+            )}
+          </div>
         </div>
         {scope.vault && (
-          <Link className="btn btn-secondary btn-small" href={vaultHref("/revoke", scope.vault)}>Revoke existing grants</Link>
+          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/revoke", scope.vault)}>
+            <Icon name="gate" /> Revoke permissions
+          </Link>
         )}
       </header>
       <VaultGate scope={scope}>
-        {(state) => <Wizard key={`${scope.config.id}:${state.address}:${customOperator}`} scope={scope} state={state} customOperator={customOperator} />}
+        {(state) => (
+          <HireController
+            key={`${scope.config.id}:${state.address}:${customOperator}:${rawFarmhand ?? ""}`}
+            scope={scope}
+            state={state}
+            customOperator={customOperator}
+            rawFarmhand={rawFarmhand}
+          />
+        )}
       </VaultGate>
     </>
   );
 }
 
-function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: VaultState; customOperator: boolean }) {
+function HireController({
+  scope,
+  state,
+  customOperator,
+  rawFarmhand,
+}: {
+  scope: VaultScope;
+  state: VaultState;
+  customOperator: boolean;
+  rawFarmhand: string | null;
+}) {
   const { config } = scope;
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
-  const farmhand = farmhands[config.farmhand];
-  const operatorAddress = config.farmhandOperator;
-  const knownOperator = operatorAddress?.toLowerCase() === scope.account?.toLowerCase() || operatorAddress?.toLowerCase() === state.address.toLowerCase()
-    ? undefined : operatorAddress;
-  const [operatorMode, setOperatorMode] = useState<"known" | "custom">(customOperator || !knownOperator ? "custom" : "known");
-  const [form, setForm] = useState<WizardForm>(() => {
-    const initial = initialWizardForm(config);
-    applyPermitPreset(initial, "Standard");
-    if (!customOperator && knownOperator) initial.grant.operator = knownOperator;
-    return initial;
+  const hire = useHireFarmhand({
+    config,
+    vault: state.address,
+    account: scope.account,
+    ownerActions: scope.ownerActions,
   });
-  const [preset, setPreset] = useState<PermitPreset | "Custom">("Standard");
-  const reviewPanel = useRef<HTMLElement>(null);
-  const transactionStatus = useRef<HTMLDivElement>(null);
+  const activity = useActivity(config, state.address);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
+    activity: activity.data?.items,
+  });
   const fieldId = useId();
-  const adjust = useRef<HTMLDetailsElement>(null);
-  const advanced = useRef<HTMLDetailsElement>(null);
-  const exactReceipt = useRef<HTMLDetailsElement>(null);
-  const [review, setReview] = useState<Review | null>(null);
+
+  const operatorAddress = config.farmhandOperator;
+  const knownOperator =
+    operatorAddress?.toLowerCase() === scope.account?.toLowerCase() ||
+    operatorAddress?.toLowerCase() === state.address.toLowerCase()
+      ? undefined
+      : operatorAddress;
+
+  const initialFarmhand = parseInitialFarmhand(rawFarmhand, customOperator, Boolean(knownOperator));
+  const stableDefault = hire.registry.settlement ?? config.tokens.find((t) => /USD/i.test(t.symbol)) ?? config.tokens[0];
+  const initialAssets =
+    hire.registry.assets.length > 0
+      ? hire.registry.assets.slice(0, 1)
+      : config.tokens.filter((t) => t.address.toLowerCase() !== stableDefault?.address.toLowerCase()).slice(0, 1);
+
+  const [draft, setDraft] = useState<HireSettingsDraft>(() =>
+    createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
+  );
+  const [customOperatorAddress, setCustomOperatorAddress] = useState("");
+  const [advancedForm, setAdvancedForm] = useState<WizardForm>(() => initialWizardForm(config));
+  const [advancedConfirmed, setAdvancedConfirmed] = useState(false);
+  const [review, setReview] = useState<BuiltReview | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const [acknowledged, setAcknowledged] = useState(false);
+  const [completion, setCompletion] = useState<HireCompletionState>(null);
+  const [checkingAgain, setCheckingAgain] = useState(false);
 
-  const formKey = JSON.stringify(form);
-  const current = review?.formKey === formKey ? review : null;
-  const errors = current?.build.errors ?? [];
-  const operatorError = errors.find((error) => error.startsWith("Grant: enter the Farmhand operator") || error.startsWith("Grant: the operator cannot"));
-  const stableError = errors.find((error) => error.startsWith("Grant: choose a stable token"));
-  const assetError = errors.find((error) => error.startsWith("Grant: choose a stock token"));
-  const expiryError = errors.find((error) => error.startsWith("Grant: expiry"));
-  const adapterError = errors.find((error) => error.startsWith("Adapter:") || error.startsWith("setAdapter:"));
-  const included = form.tokens.filter((t) => t.include);
-  const findIncluded = (address: string) => included.find((row) => row.address.toLowerCase() === address.toLowerCase());
-  const stable = findIncluded(form.grant.stableToken);
-  const asset = findIncluded(form.grant.stockToken);
-  const activePair = [stable, stable === asset ? undefined : asset].filter((row): row is WizardTokenRow => row !== undefined);
-  const name = operatorMode === "custom" ? "Your operator" : farmhand.name;
-  const draftExpiry = wizardExpiry(form.grant.expiryDays, state.nowSeconds);
-  const reviewed = current?.preview ? current.build.input : undefined;
-  const protectionFor = (address: string) => reviewed?.tokens.find((row) => row.token.toLowerCase() === address.toLowerCase())?.config;
-  const draftProtection = (row?: WizardTokenRow) => row && ({
-    oracleCheckDisabled: row.disableOracle,
-    maxSpreadBps: row.spreadBps.trim() && isAddress(row.feed.trim(), { strict: false }) ? Number(row.spreadBps) : Number.NaN,
-  });
-  const protection = reviewed && stable && asset
-    ? permitProtection(protectionFor(stable.address), protectionFor(asset.address))
-    : permitProtection(draftProtection(stable), draftProtection(asset));
-  const summary = stable && asset && stable.address !== asset.address
-    ? (["buy", "sell"] as const).flatMap((side) => {
-        if (!form.grant[side].enabled) return [];
-        const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
-        const exact = reviewed?.grants.find((grant) => grant.tokenIn.toLowerCase() === input.address.toLowerCase());
-        const limits = exact ?? readPermitLimits(form.grant[side], input.decimals);
-        if (!limits || draftExpiry === undefined) {
-          return [{ side, text: `Enter valid ${side} limits and expiry to finish this permit.` }];
-        }
-        return [{ side, text: permitSentence({ name, limits, input, output, side, expiry: { days: form.grant.expiryDays, at: exact?.expiry ?? draftExpiry } }) }];
-      })
-    : [];
-  const otherUnprotected = included.filter((row) => row.disableOracle && (summary.length === 0 || !activePair.includes(row)));
+  const draftKey = JSON.stringify({ draft, customOperatorAddress, advancedForm, advancedConfirmed });
+  const currentReview = review?.key === draftKey ? review : null;
 
-  const update = (patch: (draft: WizardForm) => void, selectedPreset: PermitPreset | "Custom" = preset) => {
-    setPreset(selectedPreset);
-    setForm((prev) => {
+  const updateDraft = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
+    setDraft((prev) => updater(prev));
+    hire.clearReview();
+    setAcknowledged(false);
+  };
+
+  const updateAdvanced = (patch: (f: WizardForm) => void) => {
+    setAdvancedForm((prev) => {
       const next = structuredClone(prev);
       patch(next);
       return next;
     });
+    hire.clearReview();
     setAcknowledged(false);
   };
 
-  const openLayer = (layer: HTMLDetailsElement | null) => {
-    if (!layer) return;
-    layer.open = true;
-    layer.querySelector("summary")?.focus();
-  };
-
-  const pickOperator = (mode: "known" | "custom") => {
-    if (mode === operatorMode) return;
-    setOperatorMode(mode);
-    update((draft) => { draft.grant.operator = mode === "known" ? knownOperator ?? "" : ""; });
-  };
-
-  const pickPairToken = (key: "stableToken" | "stockToken", next: string) => update((draft) => {
-    const previous = draft.grant[key];
-    draft.grant[key] = next;
-    const stillUsed = [draft.grant.stableToken, draft.grant.stockToken];
-    for (const row of draft.tokens) {
-      if (row.address === next) row.include = true;
-      if (row.address === previous && !stillUsed.includes(previous)) row.include = false;
+  const resolveOperator = (): Address | undefined => {
+    if (draft.farmhand === "custom") {
+      const t = customOperatorAddress.trim();
+      return isAddress(t, { strict: false }) ? getAddress(t) : undefined;
     }
-  });
+    return knownOperator;
+  };
+
+  const buildSetupFromBasket = (nowSeconds: bigint) =>
+    buildCustomBasketSetup({
+      config,
+      state,
+      account: scope.account,
+      operator: resolveOperator(),
+      draft,
+      advancedForm,
+      advancedConfirmed,
+      nowSeconds,
+    });
 
   const runReview = async () => {
     setReviewing(true);
     setReview(null);
     setReviewError(undefined);
-    requestAnimationFrame(() => reviewPanel.current?.focus());
-    // A rebuilt preview can differ (expiry, grant ids, floors), so it needs a fresh acknowledgement.
     setAcknowledged(false);
     try {
+      const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+      if (isHostedBasket) {
+        const bundle = buildCanonicalSettings(draft, config.id);
+        if (!bundle) {
+          setReview({ key: draftKey, errors: ["Choose a settlement token and at least one basket asset."], warnings: [] });
+          return;
+        }
+        const options = buildBasketPermitOptions(draft, advancedForm, advancedConfirmed);
+        const hireReview = await hire.prepareHire(bundle.payload, options, knownOperator);
+        const blockingErrors = hireReview.checks
+          .filter((c) => c.severity === "blocking" && c.code !== "simulation-failed")
+          .map((c) => c.text);
+        const warnings = hireReview.checks.filter((c) => c.severity === "warning").map((c) => c.text);
+        const simFailedCheck = hireReview.checks.find((c) => c.code === "simulation-failed");
+        const simulation: BuiltReview["simulation"] =
+          hireReview.simulation === "passed"
+            ? { ok: true }
+            : hireReview.simulation === "failed"
+              ? { ok: false, error: simFailedCheck?.text ?? "Transaction simulation failed." }
+              : !scope.ownerActions
+                ? { skipped: "Connect the vault owner wallet on this network to simulate." }
+                : undefined;
+
+        let preview: BuiltReview["preview"];
+        if (hireReview.permit && hireReview.transaction && hire.registry.adapter) {
+          const setupInput: SetupInput = {
+            adapter: hire.registry.adapter.address,
+            adapterEnabled: true,
+            tokens: hireReview.permit.tokenSettings,
+            grants: hireReview.permit.grants.map((g) => g.params),
+          };
+          const tokenMeta = (t: Address) => {
+            const regTok =
+              hire.registry.settlement?.address.toLowerCase() === t.toLowerCase()
+                ? hire.registry.settlement
+                : hire.registry.assets.find((a) => a.address.toLowerCase() === t.toLowerCase());
+            const onChain = state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase());
+            const symbol = regTok?.symbol ?? onChain?.symbol;
+            return symbol ? { symbol, decimals: regTok?.decimals ?? onChain?.decimals } : undefined;
+          };
+          preview = buildSetupPreview(setupInput, {
+            chainId: config.id,
+            chainName: config.name,
+            vault: state.address,
+            nowSeconds: state.nowSeconds,
+            tokenMeta,
+            feedLabel: (f) => findFeed(config, f)?.description,
+            adapterLabel: (a) => adapterInfo(config, a)?.label,
+            routesByHash: routesByHash(hireReview.permit.grants),
+            existingTokenConfig: (t) => state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase())?.config,
+            firstGrantId: state.nextGrantId,
+            existingGrants: state.grants,
+          });
+        }
+
+        setReview({
+          key: draftKey,
+          errors: blockingErrors,
+          warnings,
+          calls: hireReview.transaction?.calls,
+          preview,
+          simulation,
+          checks: hireReview.checks,
+          limitsStatement: hireReview.permit?.limits.statement,
+          transaction: hireReview.transaction,
+          canSign: hireReview.canSign,
+          hireReview,
+        });
+        return;
+      }
+
       if (!client) throw new Error("Could not connect to the chain RPC.");
       const [nowSeconds, nextGrantId] = await Promise.all([
         client.getBlock().then((b) => b.timestamp),
         client.readContract({ address: state.address, abi: frogVaultAbi, functionName: "nextGrantId" }),
       ]);
-      const build = buildWizardSetup(form, {
-        nowSeconds,
-        config,
-        owner: scope.account,
-        vault: state.address,
-        existingAllowedTokens: new Set(state.tokens.filter((t) => t.config.allowed).map((t) => t.address.toLowerCase())),
-        existingEnabledAdapters: new Set(state.adapters.filter((a) => a.enabled).map((a) => a.address.toLowerCase())),
-      });
-      if (!build.input) {
-        setReview({ formKey, build });
+      const built = buildSetupFromBasket(nowSeconds);
+      if (!built.input) {
+        setReview({ key: draftKey, errors: built.errors, warnings: built.warnings });
         return;
       }
-      const input = build.input;
+      const input = built.input;
       const calls = buildSetupCalls(input);
 
-      let simulation: Review["simulation"];
+      let simulation: BuiltReview["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
       let routeChecks: RouteAvailability[] | undefined;
+
       if (!scope.account) {
         simulation = { skipped: "Connect the owner wallet to simulate." };
       } else {
-        // 1. The exact batch, simulated from the connected account against current state.
         try {
           await client.call({ account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) });
           simulation = { ok: true };
         } catch (e) {
           simulation = { ok: false, error: describeRevert(e) };
         }
-        const routeRead = simulation.ok ? checkSetupRouteAvailability({
-          config, owner: scope.account, vault: state.address, firstGrantId: nextGrantId, setupCalls: calls, grants: build.grants,
-        }) : undefined;
-        // 2. For each new grant, the oracle floor for one max-size trade right after setup. Simulation only.
+        if (simulation.ok && draft.basket.length === 1 && draft.stableAddress) {
+          const single = buildWizardSetup(
+            (() => {
+              const s = structuredClone(advancedForm);
+              s.grant.operator = resolveOperator() ?? "";
+              s.grant.stableToken = draft.stableAddress;
+              s.grant.stockToken = draft.basket[0].address;
+              return s;
+            })(),
+            {
+              nowSeconds,
+              config,
+              owner: scope.account,
+              vault: state.address,
+              existingAllowedTokens: new Set(state.tokens.filter((t) => t.config.allowed).map((t) => t.address.toLowerCase())),
+              existingEnabledAdapters: new Set(state.adapters.filter((a) => a.enabled).map((a) => a.address.toLowerCase())),
+            },
+          );
+          if (single.grants.length > 0) {
+            routeChecks = await checkSetupRouteAvailability({
+              config,
+              owner: scope.account,
+              vault: state.address,
+              firstGrantId: nextGrantId,
+              setupCalls: calls,
+              grants: single.grants,
+            });
+          }
+        }
         floors = await Promise.all(
           input.grants.map(async (g, i): Promise<FloorResult | { error: string }> => {
             try {
@@ -238,15 +353,15 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             }
           }),
         );
-        routeChecks = await routeRead;
       }
 
       const tokenMeta = (t: Address) => {
-        const row = form.tokens.find((r) => r.address.toLowerCase() === t.toLowerCase());
+        const row = advancedForm.tokens.find((r) => r.address.toLowerCase() === t.toLowerCase());
         const onChain = state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase());
         const symbol = row?.symbol ?? onChain?.symbol;
         return symbol ? { symbol, decimals: row?.decimals ?? onChain?.decimals } : undefined;
       };
+
       const preview = buildSetupPreview(input, {
         chainId: config.id,
         chainName: config.name,
@@ -255,13 +370,22 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         tokenMeta,
         feedLabel: (f) => findFeed(config, f)?.description,
         adapterLabel: (a) => adapterInfo(config, a)?.label,
-        routesByHash: routesByHash(build.grants),
+        routesByHash: built.routeMap,
         existingTokenConfig: (t) => state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase())?.config,
         floors,
         firstGrantId: nextGrantId,
         existingGrants: state.grants,
       });
-      setReview({ formKey, build, calls, preview, simulation, routeChecks });
+
+      setReview({
+        key: draftKey,
+        errors: built.errors,
+        warnings: built.warnings,
+        calls,
+        preview,
+        simulation,
+        routeChecks,
+      });
     } catch (e) {
       setReviewError(errorMessage(e));
     } finally {
@@ -270,450 +394,387 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   };
 
   const sign = async () => {
-    if (!current?.calls || !current.simulation || !("ok" in current.simulation) || !current.simulation.ok) return;
-    transactionStatus.current?.focus();
-    const data = current.calls.map((c) => c.data);
-    const outcome = await tx.run(config.id, () =>
-      writeContract(wagmiConfig, { chainId: config.id, address: state.address, abi: frogVaultAbi, functionName: "multicall", args: [data] }),
-    );
-    if (wasSubmitted(outcome)) {
-      // A submitted batch is spent, even when its receipt was not seen: re-signing it could create duplicate grants
-      // with a second, independent budget. Require a fresh preview against the new chain state.
+    if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
+    const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+    if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
+      setReviewError("Build and simulate a fresh transaction for this vault before signing.");
+      return;
+    }
+    if (currentReview.hireReview && !currentReview.hireReview.canSign) return;
+    setReviewError(undefined);
+    const expectedFirstId = state.nextGrantId;
+    const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
+    const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
+    const isKnownFarmhand = draft.farmhand !== "custom";
+    const bundle = buildCanonicalSettings(draft, config.id);
+
+    let outcome: TxOutcome;
+    try {
+      outcome = isHostedBasket
+        ? await hire.sign(currentReview.hireReview!)
+        : await tx.run(config.id, () =>
+            writeContract(wagmiConfig, {
+              chainId: config.id,
+              address: state.address,
+              abi: frogVaultAbi,
+              functionName: "multicall",
+              args: [currentReview.calls!.map((c) => c.data)],
+            }),
+          );
+    } catch (e) {
+      setReviewError(errorMessage(e));
       setReview(null);
       setAcknowledged(false);
+      return;
+    }
+    if (wasSubmitted(outcome)) {
+      setReview(null);
+      setAcknowledged(false);
+      if (outcome.kind === "confirmed") {
+        const grants = extractConfirmedGrants(outcome.receipt, state.address);
+        setCompletion({
+          kind: "confirmed",
+          hash: outcome.hash,
+          grants,
+          operatorName,
+          isKnownFarmhand,
+          settingsSchemaId: bundle?.schemaId,
+          settingsHash: currentReview.transaction?.settingsHash ?? bundle?.hash,
+          assetCount: draft.basket.length,
+        });
+        void scope.state.refetch();
+        void currentSettingsQuery.refetch();
+      } else if (outcome.kind === "unconfirmed") {
+        setCompletion({
+          kind: "unconfirmed",
+          hash: outcome.hash,
+          expectedFirstId,
+          operatorName,
+          isKnownFarmhand,
+          error: outcome.error,
+        });
+      } else if (outcome.kind === "reverted") {
+        setCompletion({ kind: "reverted", hash: outcome.hash, error: "Transaction reverted on-chain." });
+      }
     }
   };
 
-  const simulationOk = current?.simulation !== undefined && "ok" in current.simulation && current.simulation.ok;
-  const reviewMessage = reviewing ? "Building the exact transaction preview."
-    : reviewError ? `Preview failed: ${reviewError}`
-    : current?.simulation && "skipped" in current.simulation ? current.simulation.skipped
-    : current?.simulation && "ok" in current.simulation && !current.simulation.ok ? `Simulation reverted: ${current.simulation.error}`
-    : simulationOk ? "Simulation of the exact batch succeeded." : "";
-  const canSign = scope.ownerActions && !!current?.calls && simulationOk && acknowledged && !tx.busy && !reviewing;
-  const adapter = adapterInfo(config, form.adapter);
-  const v4Pool = config.uniswapV4?.pools[form.grant.v4Pool];
+  const checkUnconfirmed = async () => {
+    if (completion?.kind !== "unconfirmed") return;
+    setCheckingAgain(true);
+    try {
+      const refreshed = await scope.state.refetch();
+      const landed = (refreshed.data?.grants ?? []).filter((g) => g.id >= completion.expectedFirstId);
+      if (landed.length > 0) {
+        const bundle = buildCanonicalSettings(draft, config.id);
+        setCompletion({
+          kind: "confirmed",
+          hash: completion.hash,
+          grants: landed.map((g) => ({
+            grantId: g.id,
+            operator: g.operator,
+            tokenIn: g.tokenIn,
+            tokenOut: g.tokenOut,
+            maxAmountPerTrade: g.maxAmountPerTrade,
+            totalBudget: g.totalBudget,
+            expiry: g.expiry,
+            windowSeconds: g.windowSeconds,
+            maxExecutionsPerWindow: g.maxExecutionsPerWindow,
+          })),
+          operatorName: completion.operatorName,
+          isKnownFarmhand: completion.isKnownFarmhand,
+          settingsSchemaId: bundle?.schemaId,
+          settingsHash: bundle?.hash,
+          assetCount: draft.basket.length,
+        });
+      }
+    } finally {
+      setCheckingAgain(false);
+    }
+  };
 
-  return (
-    <>
-      <OwnerActionNote scope={scope} />
-      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
-      <section className="permit-slip" aria-labelledby="permit-title">
-        <div className="permit-slip-head">
-          <div>
-            <h2 id="permit-title">Work permit for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
-            <p>Choose a Farmhand and a token pair. The buy and sell limits are separate.</p>
-          </div>
-          <PermitStamp draft>{current?.preview ? "Exact preview built" : "Draft permit"}</PermitStamp>
-        </div>
-        <div className="permit-setup-fields">
-          <fieldset className="permit-farmhand-picker">
-            <legend>Farmhand</legend>
-            <div className="permit-farmhand-choice">
-              <label>
-                <input type="radio" name="permit-farmhand" checked={operatorMode === "known"} disabled={!knownOperator} onChange={() => pickOperator("known")} />
-                <SpotArt asset={config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
-                <span><strong>{farmhand.name}</strong><small>{farmhand.template}</small></span>
-              </label>
-              <div className="permit-farmhand-operator">
-                {knownOperator
-                  ? <small>Operator <AddressText address={knownOperator} /></small>
-                  : <small>Operator not configured for {config.name}.</small>}
-              </div>
-            </div>
-            <label className="permit-custom-choice">
-              <input type="radio" name="permit-farmhand" checked={operatorMode === "custom"} onChange={() => pickOperator("custom")} />
-              Bring your own operator
-            </label>
-          </fieldset>
-          <div className="form-grid permit-pair-fields">
-            <label className="field">
-              <span>Stable token</span>
-              <select {...fieldErrorProps(`${fieldId}-stable`, stableError)} value={form.grant.stableToken} onChange={(e) => pickPairToken("stableToken", e.target.value)}>
-                <option value="">Choose…</option>
-                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
-                  <option key={t.address} value={t.address}>
-                    {t.symbol}
-                  </option>
-                ))}
-              </select>
-              <FieldError id={`${fieldId}-stable`} message={stableError} />
-            </label>
-            <label className="field">
-              <span>Traded asset</span>
-              <select {...fieldErrorProps(`${fieldId}-asset`, assetError)} value={form.grant.stockToken} onChange={(e) => pickPairToken("stockToken", e.target.value)}>
-                <option value="">Choose…</option>
-                {form.tokens.filter((row) => row.include || row.feed).map((t) => (
-                  <option key={t.address} value={t.address}>
-                    {t.symbol}
-                  </option>
-                ))}
-              </select>
-              <FieldError id={`${fieldId}-asset`} message={assetError} />
-            </label>
-          </div>
-        </div>
-        <div className="permit-summary">
-          {summary.length ? (
-            <ul>
-              {summary.map((line) => <li key={line.side}>{line.text}</li>)}
-            </ul>
-          ) : <p>{stable && asset && stable.address !== asset.address ? "No trading permissions selected." : "Choose two different tokens."}</p>}
-          {summary.length > 0 && (
-            <p className={protection.kind === "unprotected" ? "permit-unprotected" : "muted"}>{protectionText(protection)}</p>
-          )}
-          {summary.length > 0 && !reviewed && <p className="small muted">The draft expiry uses the vault snapshot. Review fixes the date for signing.</p>}
-          {otherUnprotected.length > 0 && (
-            <p className="permit-unprotected">Unprotected tokens in this batch: {otherUnprotected.map((row) => row.symbol).join(", ")}. Default Farmhands refuse them.</p>
-          )}
-        </div>
-        <fieldset className="permit-presets">
-          <legend>Limits</legend>
-          <div className="ws-segment">
-            {(Object.keys(PERMIT_PRESETS) as PermitPreset[]).map((option) => (
-              <button key={option} type="button" className={`ws-segment-btn ${preset === option ? "is-active" : ""}`} aria-pressed={preset === option}
-                onClick={() => update((form) => applyPermitPreset(form, option), option)}>
-                {option}
-              </button>
-            ))}
-          </div>
-          {preset === "Custom" && <small className="muted">Custom settings</small>}
-        </fieldset>
-        <div className="permit-simple-controls">
-          <button type="button" className="btn btn-primary" onClick={runReview} disabled={reviewing || tx.busy}>
-            <Icon name="permit" /> {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Review & sign"}
-          </button>
-          <div className="permit-layer-links">
-            <button type="button" onClick={() => openLayer(adjust.current)}>Adjust</button>
-            <button type="button" disabled={reviewing || tx.busy} onClick={() => current?.preview ? openLayer(exactReceipt.current) : void runReview()}>
-              Show exactly what I&apos;m signing
-            </button>
-            <button type="button" onClick={() => openLayer(advanced.current)}>Advanced</button>
-          </div>
-        </div>
-      </section>
+  const resetForAnother = () => {
+    setCompletion(null);
+    setReview(null);
+    setAcknowledged(false);
+    hire.clearReview();
+    hire.tx.reset();
+    tx.reset();
+  };
 
-      <details className="permit-layer" ref={adjust} open={customOperator || undefined}>
-        <summary>Adjust limits</summary>
-        <div className="permit-layer-body">
-          {operatorMode === "custom" && (
-            <label className="field permit-custom-operator">
-              <span>Operator address</span>
-              <input {...fieldErrorProps(`${fieldId}-operator`, operatorError)} value={form.grant.operator} placeholder="0x… operator signer address" onChange={(e) => update((f) => void (f.grant.operator = e.target.value))} />
-              <FieldError id={`${fieldId}-operator`} message={operatorError} />
-              <small>A separate signer the Farmhand uses. Never your owner wallet.</small>
-            </label>
-          )}
-          <div className="form-grid">
-            <label className="field">
-              <span>Expiry (days from now)</span>
-              <input {...fieldErrorProps(`${fieldId}-expiry`, expiryError)} inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value), "Custom")} />
-              <FieldError id={`${fieldId}-expiry`} message={expiryError} />
-              <small>After expiry, the operator can no longer trade. Standard: {PERMIT_PRESETS.Standard.expiryDays} days.</small>
-            </label>
-            {activePair.map((row) => (
-              <label key={row.address} className="field">
-                <span>{row.symbol} spread (bps)</span>
-                <input inputMode="numeric" value={row.spreadBps}
-                  onChange={(event) => update((f) => void (f.tokens.find((token) => token.address === row.address)!.spreadBps = event.target.value), "Custom")} />
-                <small>Added to the other token&apos;s spread. Standard: {DEFAULT_SPREAD_BPS} bps per token.</small>
-              </label>
-            ))}
-          </div>
-          <div className="grid-2 permit-limit-grid">
-            <PermitSideEditor sideKey="buy" validate={errors.some((error) => /^(Buy|grant\[)/.test(error))} decimals={stable?.decimals} from={stable?.symbol ?? "stable token"} side={form.grant.buy} onChange={(patch) => update((f) => patch(f.grant.buy), "Custom")} />
-            <PermitSideEditor sideKey="sell" validate={errors.some((error) => /^(Sell|grant\[)/.test(error))} decimals={asset?.decimals} from={asset?.symbol ?? "asset"} side={form.grant.sell} onChange={(patch) => update((f) => patch(f.grant.sell), "Custom")} />
-          </div>
+  const adapter = adapterInfo(config, advancedForm.adapter);
+  const v4Pool = config.uniswapV4?.pools[advancedForm.grant.v4Pool];
+  const activeTx = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? hire.tx : tx;
+  const phase = txFlowPhase(activeTx.state);
+  const hasHighSpread = advancedForm.tokens.some((row) => Number(row.spreadBps || DEFAULT_SPREAD_BPS) > DEFAULT_SPREAD_BPS);
+
+  const advancedBody = (
+    <div className="stack">
+      <section className="card flow-form-sheet">
+        <div className="flow-form-kicker">
+          <Icon name="tools" /> STEP 1 · ADAPTER
         </div>
-      </details>
-
-      <details className="permit-layer" ref={advanced}>
-        <summary>Advanced settings</summary>
-        <div className="permit-layer-body">
-          <section className="card flow-form-sheet">
-            <div className="flow-form-kicker">
-              <Icon name="tools" /> STEP 1 · ADAPTER
-            </div>
-            <h2>Adapter and route</h2>
-            <p className="muted">
-              <code>setAdapter(adapter, true)</code>. Grants can only use enabled adapters, and the vault checks the adapter again at execution.
-            </p>
-            <div className="form-grid">
-              <label className="field">
-                <span>Adapter address</span>
-                <input
-                  {...fieldErrorProps(`${fieldId}-adapter`, adapterError)}
-                  value={form.adapter}
-                  list={`adapters-${config.id}`}
-                  placeholder="0x…"
-                  onChange={(e) =>
-                    update((f) => {
-                      f.adapter = e.target.value;
-                      const known = adapterInfo(config, e.target.value.trim());
-                      if (known) f.grant.routeEncoding = known.routeEncoding;
-                    })
-                  }
-                />
-                <datalist id={`adapters-${config.id}`}>
-                  {knownAdapters(config).map((a) => (
-                    <option key={a.address} value={a.address}>
-                      {a.label}
-                    </option>
-                  ))}
-                </datalist>
-                <FieldError id={`${fieldId}-adapter`} message={adapterError} />
-                <small>{adapter ? `${adapter.label} · ${ENCODING_LABEL[adapter.routeEncoding]}` : form.adapter ? "Not in this chain's configuration: verify the deployment." : ""}</small>
-              </label>
-              <label className="field">
-                <span>Route format</span>
-                <select
-                  value={form.grant.routeEncoding}
-                  disabled={Boolean(adapter)}
-                  onChange={(e) => update((f) => void (f.grant.routeEncoding = e.target.value as RouteEncoding))}
-                >
-                  {(Object.keys(ENCODING_LABEL) as RouteEncoding[]).map((k) => (
-                    <option key={k} value={k}>
-                      {ENCODING_LABEL[k]}
-                    </option>
-                  ))}
-                </select>
-                <small>{adapter ? "Follows the configured adapter." : "Choose the format the adapter at this address expects."}</small>
-              </label>
-            </div>
-            {knownAdapters(config).length === 0 && <Notice kind="warning">No adapter is configured for {config.name}. Set it in the environment or paste it.</Notice>}
-            {adapter?.demoOnly && <Notice kind="warning">{adapter.label} is a testnet adapter that fills from its own inventory. Never enable it in a production vault.</Notice>}
-            <div className="form-grid">
-              {form.grant.routeEncoding === "uniswap-v3-path" && (
-                <label className="field">
-                  <span>Uniswap v3 pool fee</span>
-                  <select value={form.grant.fee} onChange={(e) => update((f) => void (f.grant.fee = Number(e.target.value)))}>
-                    {V3_FEE_TIERS.map((fee) => (
-                      <option key={fee} value={fee}>
-                        {fee} ({(fee / 10_000).toFixed(2)}%)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {form.grant.routeEncoding === "uniswap-v4-poolkey" && (
-                <label className="field">
-                  <span>Uniswap v4 pool (exact PoolKey)</span>
-                  <select value={form.grant.v4Pool} onChange={(e) => update((f) => void (f.grant.v4Pool = Number(e.target.value)))}>
-                    {(config.uniswapV4?.pools ?? []).map((p, i) => (
-                      <option key={p.label} value={i}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                  {v4Pool && (
-                    <small>
-                      hooks <span className="mono break">{v4Pool.key.hooks}</span>, fee {isDynamicFee(v4Pool.key) ? "dynamic" : v4Pool.key.fee}, tickSpacing{" "}
-                      {v4Pool.key.tickSpacing}
-                    </small>
-                  )}
-                </label>
-              )}
-            </div>
-            {form.grant.routeEncoding === "uniswap-v4-poolkey" && v4Pool && (isDynamicFee(v4Pool.key) || hasHooks(v4Pool.key)) && (
-              <Notice kind="warning">
-                This pool uses hooks{isDynamicFee(v4Pool.key) ? " with a dynamic, hook-set fee" : ""}. Its hook owner can raise fees close to 100%, so only
-                the vault&apos;s oracle floor protects output. Grant it only for tokens with the oracle check enabled.
-              </Notice>
-            )}
-          </section>
-
-          <section className="card flow-form-sheet">
-            <div className="flow-form-kicker">
-              <Icon name="leaf" /> STEP 2 · TOKEN WHITELIST
-            </div>
-            <h2>Token whitelist and price feeds</h2>
-            <p className="muted">
-              <code>setTokens</code>. Per token: the Chainlink USD feed, the maximum spread below the oracle value (recommended {DEFAULT_SPREAD_BPS} bps,
-              cap {MAX_TOKEN_SPREAD_BPS}), and the maximum feed age (default {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} h: the 24 h heartbeat plus 1 h). Stock
-              feeds pause outside market hours, so trades revert until a fresh update.
-            </p>
-            <datalist id={`feeds-${config.id}`}>
-              {config.feeds.map((f) => (
-                <option key={f.address} value={f.address}>
-                  {f.description}
+        <h2>Adapter and route</h2>
+        <div className="form-grid">
+          <label className="field">
+            <span>Adapter address</span>
+            <input
+              value={advancedForm.adapter}
+              list={`adapters-${config.id}`}
+              placeholder="0x…"
+              onChange={(e) =>
+                updateAdvanced((f) => {
+                  f.adapter = e.target.value;
+                  const known = adapterInfo(config, e.target.value.trim());
+                  if (known) f.grant.routeEncoding = known.routeEncoding;
+                })
+              }
+            />
+            <datalist id={`adapters-${config.id}`}>
+              {knownAdapters(config).map((a) => (
+                <option key={a.address} value={a.address}>
+                  {a.label}
                 </option>
               ))}
             </datalist>
-            {form.tokens.map((row, i) => (
-              <TokenRowEditor key={row.address} config={config} row={row} errors={errors} onChange={(patch) => update((f) => patch(f.tokens[i]), "Custom")} />
-            ))}
-            <CustomTokenAdder config={config} existing={form.tokens.map((t) => t.address.toLowerCase())} onAdd={(row) => update((f) => void f.tokens.push(row))} />
-          </section>
-
-        </div>
-      </details>
-
-      <PoliteStatus>{reviewMessage}</PoliteStatus>
-      <section className="permit-review" ref={reviewPanel} tabIndex={-1} aria-label="Transaction review" hidden={!reviewing && !review && !reviewError && tx.state.status === "idle"}>
-        {reviewing && <Notice>Building the exact transaction preview…</Notice>}
-        {reviewError && <Notice kind="danger" announce={false}>Preview failed: {reviewError}</Notice>}
-        {review && !current && <Notice kind="info">The form changed since the last preview. Build it again.</Notice>}
-        {current && current.build.errors.length > 0 && (
-          <Notice kind="danger">
-            <strong>Fix these before signing:</strong>
-            <ul>
-              {current.build.errors.map((e) => (
-                <li key={e}>{e}</li>
+            <small>{adapter ? `${adapter.label} · ${ENCODING_LABEL[adapter.routeEncoding]}` : ""}</small>
+          </label>
+          <label className="field">
+            <span>Route format</span>
+            <select
+              value={advancedForm.grant.routeEncoding}
+              disabled={Boolean(adapter)}
+              onChange={(e) => updateAdvanced((f) => void (f.grant.routeEncoding = e.target.value as RouteEncoding))}
+            >
+              {(Object.keys(ENCODING_LABEL) as RouteEncoding[]).map((k) => (
+                <option key={k} value={k}>
+                  {ENCODING_LABEL[k]}
+                </option>
               ))}
-            </ul>
-          </Notice>
+            </select>
+          </label>
+        </div>
+        {advancedForm.grant.routeEncoding === "uniswap-v3-path" && (
+          <label className="field">
+            <span>Uniswap v3 pool fee</span>
+            <select value={advancedForm.grant.fee} onChange={(e) => updateAdvanced((f) => void (f.grant.fee = Number(e.target.value)))}>
+              {V3_FEE_TIERS.map((fee) => (
+                <option key={fee} value={fee}>
+                  {fee} · {(fee / 10_000).toFixed(2)}%
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-        {current && current.build.warnings.length > 0 && (
+        {advancedForm.grant.routeEncoding === "uniswap-v4-poolkey" && (
+          <label className="field">
+            <span>Uniswap v4 pool · exact PoolKey</span>
+            <select value={advancedForm.grant.v4Pool} onChange={(e) => updateAdvanced((f) => void (f.grant.v4Pool = Number(e.target.value)))}>
+              {(config.uniswapV4?.pools ?? []).map((p, i) => (
+                <option key={p.label} value={i}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            {v4Pool && (
+              <small>
+                hooks <span className="mono break">{v4Pool.key.hooks}</span>, fee {isDynamicFee(v4Pool.key) ? "dynamic" : v4Pool.key.fee}, tickSpacing{" "}
+                {v4Pool.key.tickSpacing}
+              </small>
+            )}
+          </label>
+        )}
+        {advancedForm.grant.routeEncoding === "uniswap-v4-poolkey" && v4Pool && (isDynamicFee(v4Pool.key) || hasHooks(v4Pool.key)) && (
           <Notice kind="warning">
-            <ul>
-              {current.build.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
+            This pool uses hooks. Only the vault&apos;s oracle floor protects output, so keep the Chainlink oracle check enabled.
           </Notice>
         )}
-        {current?.simulation && "skipped" in current.simulation && <Notice kind="info">{current.simulation.skipped}</Notice>}
-        {current?.simulation && "ok" in current.simulation && !current.simulation.ok && (
-          <Notice kind="danger" announce={false}>Simulation reverted: {current.simulation.error}</Notice>
-        )}
-        {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
-        {current?.routeChecks?.map((check) => (
-          <Notice key={check.side} kind={check.cap.kind === "passes" ? "info" : "warning"}>
-            {routeAvailabilityText(check,
-              reportTokenMeta(state, check.tokenIn, config), reportTokenMeta(state, check.tokenOut, config))}
-          </Notice>
-        ))}
-        {current?.preview?.warnings.map((warning) => <Notice key={warning} kind="danger">{warning}</Notice>)}
-        {current?.preview && (
-          <>
-            <details className="permit-layer" ref={exactReceipt} open>
-              <summary>Exact transaction receipt</summary>
-              <div className="permit-layer-body">
-                <Receipt
-                  eyebrow={`Owner transaction · ${config.name}`}
-                  title="Setup transaction"
-                  rows={[
-                    ["Signer", scope.account ? <AddressText key="s" address={scope.account} full /> : "Not connected"],
-                    ["Vault", <AddressText key="v" config={config} address={state.address} full />],
-                    ["Owner functions granted", "None"],
-                  ]}
-                  footer="Review builds the exact calldata, simulates it from your account, and computes the oracle floor for one max-size trade per grant."
-                />
-                <PreviewView preview={current.preview} showWarnings={false} />
-              </div>
-            </details>
-            <div className="permit-sign">
-              <label className="flow-check">
-                <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
-                <span>I reviewed every call, token setting, grant limit, rate limit and route hash, and want to sign exactly this batch.</span>
-              </label>
-              <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign}>Sign setup transaction</button>
-            </div>
-          </>
-        )}
-        <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
-          <TxStatus config={config} state={tx.state} seal="granted" />
-        </div>
       </section>
-    </>
+
+      <section className="card flow-form-sheet">
+        <div className="flow-form-kicker">
+          <Icon name="leaf" /> STEP 2 · TOKEN WHITELIST &amp; FEEDS
+        </div>
+        <h2>Token feeds, spreads, and staleness</h2>
+        <p className="muted">
+          Recommended spread is {DEFAULT_SPREAD_BPS} bps per token, cap is {MAX_TOKEN_SPREAD_BPS} bps, and default feed age is {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+        </p>
+        <datalist id={`feeds-${config.id}-${fieldId}`}>
+          {config.feeds.map((f) => (
+            <option key={f.address} value={f.address}>
+              {f.description}
+            </option>
+          ))}
+        </datalist>
+        {advancedForm.tokens.map((row, i) => (
+          <TokenRowEditor
+            key={row.address}
+            config={config}
+            listId={`feeds-${config.id}-${fieldId}`}
+            row={row}
+            onChange={(patch) => updateAdvanced((f) => patch(f.tokens[i]))}
+          />
+        ))}
+        {hasHighSpread && (
+          <Notice kind="warning">
+            <label className="flow-check">
+              <input
+                type="checkbox"
+                checked={advancedConfirmed}
+                onChange={(e) => {
+                  setAdvancedConfirmed(e.target.checked);
+                  hire.clearReview();
+                  setAcknowledged(false);
+                }}
+              />
+              <span>Confirm spreads above {DEFAULT_SPREAD_BPS} bps for this permission batch.</span>
+            </label>
+          </Notice>
+        )}
+        <CustomTokenAdder
+          config={config}
+          existing={advancedForm.tokens.map((t) => t.address.toLowerCase())}
+          onAdd={(row) => updateAdvanced((f) => void f.tokens.push(row))}
+        />
+      </section>
+    </div>
+  );
+
+  return (
+    <HireWorkspace
+      config={config}
+      vaultName={scope.name}
+      state={state}
+      account={scope.account}
+      ownerActions={scope.ownerActions}
+      knownOperator={knownOperator}
+      ownerNote={<OwnerActionNote scope={scope} />}
+      advancedBody={advancedBody}
+      customOperatorAddress={customOperatorAddress}
+      onCustomOperatorChange={(next) => {
+        setCustomOperatorAddress(next);
+        hire.clearReview();
+        setAcknowledged(false);
+      }}
+      draft={draft}
+      onDraftChange={updateDraft}
+      currentSettingsState={describeCurrentSettingsState(config, currentSettingsQuery)}
+      retryingCurrentSettings={currentSettingsQuery.isFetching}
+      onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
+      review={currentReview}
+      reviewing={reviewing}
+      reviewError={reviewError}
+      acknowledged={acknowledged}
+      onAcknowledgedChange={setAcknowledged}
+      onBuildReview={() => void runReview()}
+      onSign={() => void sign()}
+      txState={activeTx.state}
+      txBusy={activeTx.busy}
+      inFlightPhase={phase === "in-flight"}
+      inFlightHash={txHashOf(activeTx.state)}
+      completion={completion}
+      checkingAgain={checkingAgain}
+      onCheckAgain={() => void checkUnconfirmed()}
+      onReset={resetForAnother}
+      nextLinks={nextStepAfter("hire", state.address)}
+    />
   );
 }
 
-function TokenRowEditor({ config, row, errors, onChange }: {
-  config: ChainConfig; row: WizardTokenRow; errors: readonly string[]; onChange: (patch: (r: WizardTokenRow) => void) => void;
+function TokenRowEditor({
+  config,
+  listId,
+  row,
+  onChange,
+}: {
+  config: ChainConfig;
+  listId: string;
+  row: WizardTokenRow;
+  onChange: (patch: (r: WizardTokenRow) => void) => void;
 }) {
-  const id = useId();
-  const rowErrors = errors.filter((error) => error.startsWith(`${row.symbol || row.address}:`));
-  const feedError = rowErrors.find((error) => /feed (?:is not an address|for this token)/.test(error));
-  const spreadError = rowErrors.find((error) => error.includes("max spread"));
-  const ageError = rowErrors.find((error) => error.includes("max feed age"));
-  const confirmationError = rowErrors.find((error) => error.includes("tick the confirmation"));
   const feed = findFeed(config, row.feed);
   return (
-    <fieldset className={`flow-param-group ff-token-row ${row.include ? "" : "ff-excluded"}`}>
+    <fieldset className="flow-param-group ff-token-row">
       <legend>
-        <label className="flow-check">
-          <input type="checkbox" checked={row.include} onChange={(e) => onChange((r) => void (r.include = e.target.checked))} />
-          <span>
-            <strong>{row.symbol}</strong> <span className="mono small break">{row.address}</span>
-            {row.decimals !== undefined && <small>{row.decimals} decimals</small>}
-          </span>
-        </label>
+        <strong>{row.symbol}</strong> <span className="mono small break">{row.address}</span>
       </legend>
-      {row.note && <p className="small muted">{row.note}</p>}
-      {row.include && (
-        <>
-          <div className="grid-3">
-            <label className="field">
-              <span>Chainlink USD feed</span>
-              <input
-                {...fieldErrorProps(`${id}-feed`, feedError)}
-                value={row.feed}
-                placeholder="0x… feed address"
-                list={`feeds-${config.id}`}
-                disabled={row.disableOracle}
-                onChange={(e) => onChange((r) => void (r.feed = e.target.value))}
-              />
-              <FieldError id={`${id}-feed`} message={feedError} />
-              <small>{feed ? feed.description : row.feed ? "Not in config: verify it quotes this token in USD" : ""}</small>
-            </label>
-            <label className="field">
-              <span>Max spread</span>
-              <div className="flow-input-unit">
-                <input {...fieldErrorProps(`${id}-spread`, spreadError)} inputMode="numeric" value={row.spreadBps} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))} />
-                <span>bps</span>
-              </div>
-              <FieldError id={`${id}-spread`} message={spreadError} />
-            </label>
-            <label className="field">
-              <span>Max feed age</span>
-              <div className="flow-input-unit">
-                <input {...fieldErrorProps(`${id}-age`, ageError)} inputMode="decimal" value={row.maxAgeHours} disabled={row.disableOracle} onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))} />
-                <span>hours</span>
-              </div>
-              <FieldError id={`${id}-age`} message={ageError} />
-              <small>{Number.isFinite(Number(row.maxAgeHours)) ? `${Math.round(Number(row.maxAgeHours) * 3600)} s` : ""}</small>
-            </label>
-          </div>
-          <details className="flow-envelope">
-            <summary>Advanced</summary>
-            <div className="ff-advanced">
+      <div className="grid-3">
+        <label className="field">
+          <span>Chainlink USD feed</span>
+          <input
+            value={row.feed}
+            placeholder="0x… feed address"
+            list={listId}
+            disabled={row.disableOracle}
+            onChange={(e) => onChange((r) => void (r.feed = e.target.value))}
+          />
+          <small>{feed ? feed.description : ""}</small>
+        </label>
+        <label className="field">
+          <span>Max spread · bps</span>
+          <input
+            inputMode="numeric"
+            value={row.spreadBps}
+            disabled={row.disableOracle}
+            onChange={(e) => onChange((r) => void (r.spreadBps = e.target.value))}
+          />
+        </label>
+        <label className="field">
+          <span>Max feed age · hours</span>
+          <input
+            inputMode="decimal"
+            value={row.maxAgeHours}
+            disabled={row.disableOracle}
+            onChange={(e) => onChange((r) => void (r.maxAgeHours = e.target.value))}
+          />
+        </label>
+      </div>
+      <details className="flow-envelope">
+        <summary>Oracle opt-out · unsafe</summary>
+        <div className="ff-advanced">
+          <label className="flow-check">
+            <input
+              type="checkbox"
+              checked={row.disableOracle}
+              onChange={(e) =>
+                onChange((r) => {
+                  r.disableOracle = e.target.checked;
+                  r.confirmDisable = false;
+                })
+              }
+            />
+            <span>Disable the oracle check for {row.symbol}. Unsafe.</span>
+          </label>
+          {row.disableOracle && (
+            <Notice kind="danger">
+              <p>
+                Swaps involving {row.symbol} will have no on-chain Chainlink price floor. Default Farmhands refuse grants that use this token.
+              </p>
               <label className="flow-check">
                 <input
                   type="checkbox"
-                  checked={row.disableOracle}
-                  onChange={(e) =>
-                    onChange((r) => {
-                      r.disableOracle = e.target.checked;
-                      r.confirmDisable = false;
-                    })
-                  }
+                  checked={row.confirmDisable}
+                  onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))}
                 />
-                <span>Disable the oracle check for {row.symbol} (unsafe)</span>
+                <span>I understand swaps with {row.symbol} have no oracle price floor and default Farmhands refuse this token.</span>
               </label>
-              {row.disableOracle && (
-                <Notice kind="danger">
-                  <p>
-                    With the oracle check disabled, swaps involving {row.symbol} have <strong>no price protection</strong> from the vault. The only bound is
-                    the minimum output the operator chooses, and a pool owner or hook can take almost all of the trade. Default Farmhands will refuse every
-                    grant that uses {row.symbol}.
-                  </p>
-                  <label className="flow-check">
-                    <input {...fieldErrorProps(`${id}-confirm`, confirmationError)} type="checkbox" checked={row.confirmDisable} onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))} />
-                    <span>I understand that swaps with {row.symbol} will have no oracle price protection and that default Farmhands will refuse this token.</span>
-                    <FieldError id={`${id}-confirm`} message={confirmationError} />
-                  </label>
-                </Notice>
-              )}
-            </div>
-          </details>
-        </>
-      )}
+            </Notice>
+          )}
+        </div>
+      </details>
     </fieldset>
   );
 }
 
-function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; existing: string[]; onAdd: (row: WizardTokenRow) => void }) {
+function CustomTokenAdder({
+  config,
+  existing,
+  onAdd,
+}: {
+  config: ChainConfig;
+  existing: string[];
+  onAdd: (row: WizardTokenRow) => void;
+}) {
   const errorId = useId();
   const client = usePublicClient({ chainId: config.id });
   const [address, setAddress] = useState("");
@@ -745,7 +806,6 @@ function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; ex
         maxAgeHours: String(DEFAULT_MAX_FEED_AGE_SECONDS / 3600),
         disableOracle: false,
         confirmDisable: false,
-        note: "Custom token: symbol and decimals read from the token contract. Verify the address.",
       });
       setAddress("");
     } catch (e) {
@@ -759,10 +819,17 @@ function CustomTokenAdder({ config, existing, onAdd }: { config: ChainConfig; ex
     <div className="ff-inline-form">
       <label className="field">
         <span>Add another ERC-20</span>
-        <input {...fieldErrorProps(errorId, error)} aria-label="Custom token address" placeholder="0x… token address" value={address} readOnly={busy} onChange={(e) => {
-          setAddress(e.target.value);
-          setError(undefined);
-        }} />
+        <input
+          {...fieldErrorProps(errorId, error)}
+          aria-label="Custom token address"
+          placeholder="0x… token address"
+          value={address}
+          readOnly={busy}
+          onChange={(e) => {
+            setAddress(e.target.value);
+            setError(undefined);
+          }}
+        />
         <FieldError id={errorId} message={error} />
       </label>
       <button type="button" className="btn btn-secondary" onClick={add} aria-disabled={busy}>

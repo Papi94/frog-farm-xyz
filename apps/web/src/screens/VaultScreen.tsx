@@ -2,14 +2,20 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Address } from "viem";
+import { useSwitchChain } from "wagmi";
+import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
+import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { DepositForm } from "@/components/DepositForm";
 import { vaultHref } from "@/components/FarmContext";
-import { DepositAction } from "@/components/DepositAction";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
 import { GrantReplacement } from "@/components/GrantReplacement";
 import { Icon } from "@/components/icons";
+import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
+import { SpotArt } from "@/components/SpotArt";
 import {
   AddressText,
   ChainLabel,
@@ -17,20 +23,24 @@ import {
   Kv,
   Notice,
   OwnerNote,
-  Passport,
   Status,
   TokenChip,
 } from "@/components/ui";
-import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
+import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
-import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
+import { describeCurrentSettingsState, resolveHostedFarmhand } from "@/lib/currentSettingsState";
+import { buildDepositTokenOptions } from "@/lib/depositForm";
+import { deriveChainPerformance, deriveFarmhandStatus, latestJournalEntry } from "@/lib/farmhandRoster";
+import { FIELD_STATUS, activeGrants, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, shortAddress } from "@/lib/format";
-import { errorMessage, useActivity, useLocalStorage } from "@/lib/hooks";
+import { errorMessage, useActivity, useCustomDepositToken, useWalletTokenBalances } from "@/lib/hooks";
 import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
+import { useDeposit } from "@/lib/useDeposit";
 
 const TABS = [
   ["balances", "Balances"],
@@ -39,7 +49,16 @@ const TABS = [
   ["activity", "Activity"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
-type PermitAction = "pause" | "change";
+type PermitAction = "pause" | "fire" | "change";
+
+export function vaultUsdSummary(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
+  const usd = totalUsd(state);
+  const hasNative = state.nativeBalance !== undefined && state.nativeBalance > 0n;
+  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n) && !hasNative;
+  if (usd.value !== undefined) return { value: usd.value, partial: usd.partial || hasNative, empty };
+  if (!usd.partial && empty) return { value: 0, partial: false, empty: true };
+  return { value: undefined, partial: usd.partial || hasNative, empty };
+}
 
 export function VaultScreen() {
   const scope = useVaultScope();
@@ -47,37 +66,40 @@ export function VaultScreen() {
   const requestedTab = TABS.find(([id]) => id === search.get("tab"))?.[0] ?? "balances";
   const requestedPermit = search.getAll("permit").length === 1 ? search.get("permit") : null;
   const requestedAction = search.get("action");
-  const action = search.getAll("action").length === 1 && (requestedAction === "pause" || requestedAction === "change")
-    ? requestedAction : undefined;
+  const action =
+    search.getAll("action").length === 1 && (requestedAction === "pause" || requestedAction === "fire" || requestedAction === "change")
+      ? requestedAction
+      : undefined;
 
   return (
     <>
       <Link className="ws-back text-link" href="/farm">
-        Back to the farm
+        ← Back to your vaults
       </Link>
-      {!scope.vault && <h1>Vault detail</h1>}
+      {!scope.vault && <h1>Your vault</h1>}
       <VaultGate scope={scope}>
         {(state) => (
-          <>
-            <Summary scope={scope} state={state} />
-            <OwnerActionNote scope={scope} />
-            <VaultSections
-              key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}`}
-              scope={scope}
-              state={state}
-              initialTab={requestedTab}
-              requestedPermit={requestedPermit}
-              action={action}
-            />
-            <OwnerNote />
-          </>
+          <VaultBody
+            key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}`}
+            scope={scope}
+            state={state}
+            initialTab={requestedTab}
+            requestedPermit={requestedPermit}
+            action={action}
+          />
         )}
       </VaultGate>
     </>
   );
 }
 
-function VaultSections({ scope, state, initialTab, requestedPermit, action }: {
+function VaultBody({
+  scope,
+  state,
+  initialTab,
+  requestedPermit,
+  action,
+}: {
   scope: VaultScope;
   state: VaultState;
   initialTab: Tab;
@@ -86,14 +108,26 @@ function VaultSections({ scope, state, initialTab, requestedPermit, action }: {
 }) {
   const [tab, setTab] = useState(initialTab);
   const [directLink, setDirectLink] = useState(true);
-  const permit = directLink && requestedPermit !== null && /^\d{1,78}$/.test(requestedPermit)
-    ? parseGrantId(requestedPermit, state.nextGrantId).id : undefined;
+  const stockSection = useRef<HTMLElement>(null);
+  const permit =
+    directLink && requestedPermit !== null && /^\d{1,78}$/.test(requestedPermit)
+      ? parseGrantId(requestedPermit, state.nextGrantId).id
+      : undefined;
   const selectTab = (id: Tab) => {
     setDirectLink(false);
     setTab(id);
   };
+  const openStock = () => {
+    selectTab("balances");
+    requestAnimationFrame(() => {
+      stockSection.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      stockSection.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+    });
+  };
   return (
     <>
+      <Summary scope={scope} state={state} onStock={openStock} />
+      <OwnerActionNote scope={scope} />
       <div className="ws-tabs" role="tablist" aria-label="Vault sections">
         {TABS.map(([id, label], index) => (
           <button
@@ -125,67 +159,218 @@ function VaultSections({ scope, state, initialTab, requestedPermit, action }: {
         ))}
       </div>
       <div className="ws-vault-body" id="vault-tab-panel" role="tabpanel" aria-labelledby={`vault-tab-${tab}`}>
-        {tab === "balances" && <Balances scope={scope} state={state} />}
+        {tab === "balances" && <Balances scope={scope} state={state} stockRef={stockSection} />}
         {tab === "permissions" && <Permissions scope={scope} state={state} permit={permit} action={directLink ? action : undefined} />}
         {tab === "farmhand" && <FarmhandTab scope={scope} state={state} />}
         {tab === "activity" && <VaultActivity scope={scope} state={state} permit={permit} />}
       </div>
+      <OwnerNote />
     </>
   );
 }
 
-function Summary({ scope, state }: { scope: VaultScope; state: VaultState }) {
-  const usd = totalUsd(state);
+function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultState; onStock: () => void }) {
+  const usd = vaultUsdSummary(state);
   const status = fieldStatus(state);
   return (
     <>
-      <header className="vault-ledger vault-detail-heading">
-        <div className="vault-ledger-rail">
-          <h1><Icon name="field" /> {scope.name}</h1>
+      <header className="barn-hero-card">
+        <div className="barn-hero-rail">
+          <div className="barn-hero-id">
+            <span className="barn-kicker">
+              <Icon name="barn" /> YOUR VAULT
+            </span>
+            <h1>{scope.name}</h1>
+            <p className="barn-hero-caption">Your vault holds the tokens your Farmhands may trade. Only you can withdraw.</p>
+          </div>
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...FIELD_STATUS[status]} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
           </div>
         </div>
-        <div className="vault-detail-summary">
-          <div>
-            <strong className="vault-detail-value">{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
-            <small className="muted">{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>
-            <div className="vault-detail-address">Owner <AddressText config={scope.config} address={state.owner} /></div>
-          </div>
-          <div className="vault-owner-tools" aria-label="Owner-only actions">
-            <span className="vault-owner-label"><Icon name="lock" /> Owner only</span>
-            <div className="actions">
-              <Link className="btn btn-primary btn-small" href={vaultHref("/withdraw", state.address)}>Withdraw</Link>
-              <Link className="btn btn-secondary btn-small" href={`${vaultHref("/withdraw", state.address)}&ownerCall=1#owner-call`}>Advanced owner call</Link>
-              <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", state.address)}>Revoke access</Link>
+
+        <div className="barn-hero-body">
+          <div className="barn-hero-chest">
+            <SpotArt asset={art.vaultBarnChest} className="barn-chest-art" />
+            <div>
+              <small className="barn-balance-label">Vault balance</small>
+              <strong className="barn-hero-value">{usd.value !== undefined ? formatUsd(usd.value) : "-"}</strong>
+              <small className="muted">
+                {usd.empty
+                  ? "Empty vault · Chainlink USD estimate"
+                  : usd.value !== undefined
+                    ? usd.partial
+                      ? "Partial Chainlink USD estimate"
+                      : "Chainlink USD estimate"
+                    : "Live on-chain token balances"}
+              </small>
+              <div className="vault-detail-address">
+                Owner <AddressText config={scope.config} address={state.owner} />
+              </div>
             </div>
+          </div>
+
+          <div className="barn-owner-actions" aria-label="Owner-only actions">
+            <span className="vault-owner-label">
+              <Icon name="lock" /> Owner keys only
+            </span>
+            <div className="actions">
+              <button
+                type="button"
+                className="game-btn game-btn-gold game-btn-sm"
+                title="Deposit tokens into your vault"
+                onClick={onStock}
+              >
+                <Icon name="sprout" /> Deposit
+              </button>
+              <Link
+                className="game-btn game-btn-wood game-btn-sm"
+                title="Withdraw tokens back to your wallet"
+                href={vaultHref("/withdraw", state.address)}
+              >
+                <Icon name="crate" /> Withdraw
+              </Link>
+              <Link
+                className="game-btn game-btn-wood game-btn-sm"
+                title="Hire a Farmhand or set new trading permissions"
+                href={vaultHref("/permissions", state.address)}
+              >
+                <Icon name="permit" /> Set permissions
+              </Link>
+              <Link
+                className="btn btn-danger btn-small"
+                title="Permanently revoke Farmhand trading access"
+                href={vaultHref("/revoke", state.address)}
+              >
+                <Icon name="gate" /> Revoke access
+              </Link>
+            </div>
+            <Link className="text-link small" href={`${vaultHref("/withdraw", state.address)}&ownerCall=1#owner-call`}>
+              Advanced owner call →
+            </Link>
           </div>
         </div>
       </header>
-      {status === "paused" && <Notice kind="warning">The adapter for the active grants is disabled. They cannot execute until the owner enables it.</Notice>}
-      {status === "revoked" && (
-        <Notice kind="danger">Operator access is revoked. Every later execution with these grants is blocked. You keep ownership and withdrawal control.</Notice>
+
+      {status === "paused" && (
+        <Notice kind="warning">The swap adapter for these active permissions is switched off. Enable it under Swap adapters before trades can run.</Notice>
       )}
-      {status === "expired" && <Notice kind="warning">The grants have expired. The operator cannot execute with them. Review and sign new grants to continue.</Notice>}
+      {status === "revoked" && (
+        <Notice kind="danger">
+          Farmhand permissions are revoked. Every later trade under them is blocked on-chain. Your tokens stay safe in your vault and only you can withdraw.
+        </Notice>
+      )}
+      {status === "expired" && (
+        <Notice kind="warning">These permissions have expired. Sign new permissions if you want a Farmhand to trade again.</Notice>
+      )}
     </>
   );
 }
 
-function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
+function StockBarnCard({
+  scope,
+  state,
+  sectionRef,
+}: {
+  scope: VaultScope;
+  state: VaultState;
+  sectionRef: React.RefObject<HTMLElement | null>;
+}) {
+  const { config, account, canSign, verified, isOwner, ownerActions } = scope;
+  const { mutate: switchChain } = useSwitchChain();
+  const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
+  const [customAddress, setCustomAddress] = useState("");
+  const depositableAddresses = useMemo(() => {
+    const seen = new Set<string>();
+    const addrs: Address[] = [];
+    for (const t of config.tokens) {
+      const k = t.address.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    for (const t of state.tokens) {
+      const k = t.address.toLowerCase();
+      if (t.config.allowed && t.decimals !== undefined && !seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    return addrs;
+  }, [config.tokens, state.tokens]);
+  const walletBalances = useWalletTokenBalances(config, account, depositableAddresses);
+  const customQuery = useCustomDepositToken(config, state.address, account, customAddress);
+  const depositTokens = useMemo(
+    () => buildDepositTokenOptions(state.tokens, walletBalances.data, config.tokens),
+    [state.tokens, walletBalances.data, config.tokens],
+  );
+  const hasActiveFarmhand = activeGrants(state).length > 0;
+
+  const refresh = useCallback(() => {
+    void scope.state.refetch();
+    void walletBalances.refetch();
+    if (customAddress.trim()) void customQuery.refetch();
+  }, [scope.state, walletBalances, customQuery, customAddress]);
+
+  return (
+    <DepositForm
+      config={config}
+      vault={state.address}
+      vaultName={scope.name}
+      vaultOwner={state.owner}
+      account={account}
+      onChain={canSign}
+      verified={verified}
+      isOwner={isOwner}
+      hasActiveFarmhand={hasActiveFarmhand}
+      tokens={depositTokens}
+      walletBalancesLoading={walletBalances.isLoading}
+      customAddress={customAddress}
+      onCustomAddressChange={setCustomAddress}
+      customToken={customQuery.data ?? null}
+      customLoading={customQuery.isFetching}
+      customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
+      prepare={prepare}
+      simulate={simulate}
+      send={send}
+      onConfirmed={refresh}
+      onRefresh={refresh}
+      onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
+      sectionRef={sectionRef}
+    />
+  );
+}
+
+function Balances({
+  scope,
+  state,
+  stockRef,
+}: {
+  scope: VaultScope;
+  state: VaultState;
+  stockRef: React.RefObject<HTMLElement | null>;
+}) {
   const tx = useAdapterToggle(scope);
   return (
     <>
-      <section className="vault-ledger" aria-label="Balances">
+      <StockBarnCard scope={scope} state={state} sectionRef={stockRef} />
+
+      <section className="vault-ledger" role="region" aria-label="Balances">
         <header className="vault-ledger-rail">
-          <h2><Icon name="crate" /> Balances</h2>
+          <h2>
+            <Icon name="crate" /> Tokens in your vault
+          </h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
         </header>
-        <DepositAction key={`${scope.config.id}:${state.address}:${scope.account}`} scope={scope} state={state} />
         <table className="vault-balance-table">
           <thead>
-            <tr><th scope="col">Asset</th><th scope="col">Balance</th><th scope="col">USD estimate</th></tr>
+            <tr>
+              <th scope="col">Token</th>
+              <th scope="col">Balance</th>
+              <th scope="col">USD estimate</th>
+            </tr>
           </thead>
           <tbody>
             {state.nativeBalance !== undefined && scope.config.chain.nativeCurrency && (
@@ -207,19 +392,20 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
             ))}
           </tbody>
         </table>
-        {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available.</p>}
+        {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available on this network yet.</p>}
         <p className="vault-ledger-note">
-          USD values use each token&apos;s Chainlink feed when it is fresh. They are estimates for display; swaps are bounded by the vault&apos;s oracle floor.
+          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain price check.
         </p>
       </section>
+
       <section className="card">
         <div className="card-head">
           <div>
-            <span className="eyebrow">ORACLE SETTINGS</span>
-            <h2>Token whitelist</h2>
+            <span className="eyebrow">PRICE CHECK RULES</span>
+            <h2>Allowed tokens</h2>
           </div>
-          <Link className="btn btn-secondary btn-small" href={vaultHref("/permissions", scope.vault)}>
-            Change settings
+          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
+            Adjust rules
           </Link>
         </div>
         <div className="table-wrap vault-whitelist-table" role="region" aria-label="Token whitelist" tabIndex={0}>
@@ -227,9 +413,9 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
             <thead>
               <tr>
                 <th>Token</th>
-                <th>Whitelist</th>
+                <th>Price check</th>
                 <th>Chainlink feed</th>
-                <th>Spread</th>
+                <th>Max spread</th>
                 <th>Max age</th>
               </tr>
             </thead>
@@ -245,14 +431,14 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Oracle check DISABLED" kind="danger" />
+                        <Status label="Price check off" kind="danger" />
                       ) : (
-                        <Status label="Oracle checked" kind="success" />
+                        <Status label="Price check on" kind="success" />
                       )}
                     </td>
-                    <td>{c.allowed && !c.oracleCheckDisabled ? (findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed)) : "—"}</td>
-                    <td>{c.allowed ? formatBps(c.maxSpreadBps) : "—"}</td>
-                    <td>{c.allowed ? formatDuration(c.maxStaleness) : "—"}</td>
+                    <td>{c.allowed && !c.oracleCheckDisabled ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed) : "-"}</td>
+                    <td>{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
+                    <td>{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>
                   </tr>
                 );
               })}
@@ -260,11 +446,12 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
           </table>
         </div>
       </section>
+
       <section className="card ws-vault-details">
         <div className="card-head">
           <div>
-            <span className="eyebrow">OWNERSHIP RECORD</span>
-            <h2>Vault details</h2>
+            <span className="eyebrow">VAULT RECORD · LAND DEED</span>
+            <h2>Vault details &amp; swap adapters</h2>
           </div>
           <span className="ws-record-seal">
             <Icon name="shield" />
@@ -274,7 +461,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
           rows={[
             ["Vault", <AddressText key="v" config={scope.config} address={state.address} />],
             ["Owner", <AddressText key="o" config={scope.config} address={state.owner} />],
-            ["Chain", `${scope.config.name} · ${scope.config.id}`],
+            ["Network", `${scope.config.name} · chain ${scope.config.id}`],
             [
               "Factory origin",
               scope.origin.data?.status === "verified"
@@ -282,11 +469,11 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
                 : "Not verified",
             ],
             ["Native fee token", scope.config.nativeSymbol],
-            ["Grants issued", formatIssuedGrants(state.nextGrantId)],
+            ["Permissions issued", state.nextGrantId <= 1n ? "No permits yet" : formatIssuedGrants(state.nextGrantId)],
           ]}
         />
-        <h3>Adapters</h3>
-        {state.adapters.length === 0 && <p className="muted small">No adapters configured or granted.</p>}
+        <h3>Swap adapters</h3>
+        {state.adapters.length === 0 && <p className="muted small">No swap tools enabled on this vault yet.</p>}
         {state.adapters.map((a) => (
           <div key={a.address} className="ff-adapter-row">
             <span>
@@ -295,7 +482,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
             <Status label={a.enabled ? "Enabled" : "Disabled"} kind={a.enabled ? "success" : "neutral"} />
             {a.enabled && (
               <button type="button" className="btn btn-danger btn-small" onClick={() => tx.open(a.address, false)}>
-                Disable adapter
+                Disable tool
               </button>
             )}
           </div>
@@ -314,7 +501,11 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
     if (pauseTrigger.current?.isConnected) pauseTrigger.current.focus();
     else document.getElementById("vault-tab-permissions")?.focus();
   }, []);
-  const revoke = useRevoke(scope, state, { pause: true, initial: action === "pause" ? activeTarget : undefined, restoreFocus: restorePauseFocus });
+  const revoke = useRevoke(scope, state, {
+    pause: true,
+    initial: action === "pause" || action === "fire" ? activeTarget : undefined,
+    restoreFocus: restorePauseFocus,
+  });
   const [changing, setChanging] = useState(action === "change" ? activeTarget?.id : undefined);
   const changeGrant = state.grants.find((grant) => grant.id === changing);
   const replacement = useRef<HTMLDivElement>(null);
@@ -327,111 +518,138 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
     if (changeTrigger.current?.isConnected) changeTrigger.current.focus();
     else document.getElementById("vault-tab-permissions")?.focus();
   }, []);
+
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="No delegated authority"
+        eyebrow="No signed contracts yet"
         title="Hire your first Farmhand"
-        description="Start with the Standard permit and review the exact permission limits before you sign."
+        description="Start with Careful, Standard, or Busy limits and read the exact on-chain fine print before you seal the permit."
         art="permission-gate"
         actions={
-          <Link className="btn btn-primary" href={vaultHref("/permissions", scope.vault)}>
+          <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
             Hire a Farmhand
           </Link>
         }
       />
     );
   }
+
+  const ordered = target ? [target, ...state.grants.filter((grant) => grant.id !== target.id)] : state.grants;
+  const activeList = ordered.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+  const retiredList = ordered.filter((g) => grantStatus(g, state.nowSeconds) !== "active");
+
+  const renderCard = (g: VaultState["grants"][number]) => (
+    <GrantCard
+      key={g.id.toString()}
+      grant={g}
+      state={state}
+      config={scope.config}
+      selected={g.id === permit}
+      footer={
+        <div className="read-permit-actions">
+          {grantStatus(g, state.nowSeconds) === "active" && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                onClick={(event) => {
+                  changeTrigger.current = event.currentTarget;
+                  setChanging(g.id);
+                }}
+              >
+                Change limits
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger btn-small"
+                title="Permanently revoke this permission on-chain"
+                onClick={(event) => {
+                  pauseTrigger.current = event.currentTarget;
+                  revoke.open([g]);
+                }}
+              >
+                Revoke
+              </button>
+            </>
+          )}
+          <Link className="text-link" href={permitHref(state.address, g.id, "activity")}>
+            See activity
+          </Link>
+        </div>
+      }
+    />
+  );
+
   return (
     <>
       <div className="ws-grants-intro">
         <div>
-          <h2>Work permits</h2>
-          <p className="muted">Review each grant’s limits and current usage. The vault reports spending and trades remaining.</p>
+          <h2>Trading permissions</h2>
+          <p className="muted">Active permissions show exact on-chain spend and trade limits remaining. Change limits or revoke a Farmhand permanently anytime.</p>
         </div>
-        <Link className="btn btn-primary" href={vaultHref("/permissions", scope.vault)}>
-          New work permit
-        </Link>
+        <div className="actions">
+          <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
+            <Icon name="permit" /> New permission
+          </Link>
+          <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", scope.vault)}>
+            <Icon name="gate" /> Revoke access
+          </Link>
+        </div>
       </div>
+
       {state.omittedGrants > 0n && (
         <Notice kind="warning">
-          Showing the newest grants. {state.omittedGrants.toString()} older grant(s) are not loaded here.{" "}
+          Showing the newest permits. {state.omittedGrants.toString()} older {state.omittedGrants === 1n ? "permit is" : "permits are"} not listed here.{" "}
           <Link className="text-link" href={vaultHref("/revoke", scope.vault)}>
-            Look up and revoke an older grant by id
+            Look up and revoke an older permit by ID
           </Link>
           .
         </Notice>
       )}
       {action && !activeTarget && (
-        <Notice kind="warning">The requested grant is not active or is outside the grants loaded here.</Notice>
+        <Notice kind="warning">That permit isn&apos;t active or is outside the newest permits loaded here.</Notice>
       )}
       {changeGrant && (
         <div ref={replacement} className="permit-replacement-focus" tabIndex={-1} role="region" aria-label="Change permit limits">
           <GrantReplacement key={changeGrant.id.toString()} scope={scope} state={state} grant={changeGrant} onClose={closeReplacement} />
         </div>
       )}
-      <div className="ws-grant-cards">
-        {(target ? [target, ...state.grants.filter((grant) => grant.id !== target.id)] : state.grants).map((g) => (
-          <GrantCard
-            key={g.id.toString()}
-            grant={g}
-            state={state}
-            config={scope.config}
-            selected={g.id === permit}
-            footer={
-              <div className="read-permit-actions">
-                {grantStatus(g, state.nowSeconds) === "active" && (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      onClick={(event) => {
-                        changeTrigger.current = event.currentTarget;
-                        setChanging(g.id);
-                      }}
-                    >
-                      Change limits
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-small"
-                      onClick={(event) => {
-                        pauseTrigger.current = event.currentTarget;
-                        revoke.open([g]);
-                      }}
-                    >
-                      Pause
-                    </button>
-                  </>
-                )}
-                <Link className="text-link" href={permitHref(state.address, g.id, "activity")}>See activity</Link>
-              </div>
-            }
-          />
-        ))}
-      </div>
+      {activeList.length > 0 && (
+        <div className="ws-grant-cards">{activeList.map(renderCard)}</div>
+      )}
+      {retiredList.length > 0 && (
+        <section className="barn-retired-section" aria-label="Retired permits">
+          <div className="barn-retired-head">
+            <h3>{activeList.length > 0 ? `Retired permits · ${retiredList.length}` : "Retired permits · archived"}</h3>
+            <span className="small muted">No remaining budget or trading authority</span>
+          </div>
+          <div className="ws-grant-cards">{retiredList.map(renderCard)}</div>
+        </section>
+      )}
       {revoke.dialog}
     </>
   );
 }
 
 function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState }) {
-  const [stored] = useLocalStorage(`frogfarm:params:${scope.config.id}:${state.address.toLowerCase()}:stock-trader:v1`);
-  let params: Record<string, unknown> | undefined;
-  try {
-    params = stored ? (JSON.parse(stored) as Record<string, unknown>) : undefined;
-  } catch {
-    params = undefined;
-  }
+  const activityQuery = useActivity(scope.config, state.address);
+  const activity = activityQuery.data?.items ?? [];
+  const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, state.address, { activity });
+  const currentSettingsState = describeCurrentSettingsState(scope.config, currentSettingsQuery);
+  const liveStatus = deriveFarmhandStatus({ config: scope.config, state, activity });
+  const perf = deriveChainPerformance({ config: scope.config, state, activity });
+  const journal = latestJournalEntry({ config: scope.config, state, activity });
+
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="Your crew starts here"
-        title="A new field needs a Farmhand."
-        description="Choose a predefined strategy and set its operating parameters. Grants remain a separate owner decision."
+        eyebrow="Your Farmhands"
+        title="No Farmhand hired yet."
+        description="Hire a Farmhand or grant permissions to your own agent when you are ready."
         actions={
-          <Link className="btn btn-primary" href={vaultHref("/farmhands", scope.vault)}>
-            Meet the Farmhands
+          <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
+            Hire a Farmhand
           </Link>
         }
       />
@@ -439,70 +657,122 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   }
   const operators = [...new Set(state.grants.map((g) => g.operator))];
   const knownFarmhand = operators.some((operator) => operator.toLowerCase() === scope.config.farmhandOperator?.toLowerCase());
+  const hostedIdentity = resolveHostedFarmhand(currentSettingsState, liveStatus.pose);
+  const characterArt = knownFarmhand ? hostedIdentity.art : art.customAgentFarmhand;
+  const characterName = knownFarmhand ? hostedIdentity.name : "Outside agent";
+
   return (
-    <>
-      <section className="ws-assignment-passport">
-        {knownFarmhand && <Passport
-          farmhand={scope.config.farmhand}
-          chain={scope.config}
-          status={{ label: "Not working yet", kind: "neutral" }}
-          actions={
-            <Link className="btn btn-primary" href={vaultHref("/configure", scope.vault)}>
-              Edit operating parameters
+    <div className="stack">
+      <CurrentSettingsNotice
+        state={currentSettingsState}
+        retrying={currentSettingsQuery.isFetching}
+        onRetry={() => void currentSettingsQuery.refetch()}
+        context="status"
+      />
+      <section className="fh-glance-card" aria-label="Farmhand status">
+        <div className="fh-glance-character">
+          <SpotArt asset={characterArt} className="fh-glance-art" />
+          <Status label={liveStatus.label} kind={liveStatus.kind} />
+          <strong>{characterName}</strong>
+          <small className="muted mono">{operators.map((o) => shortAddress(o)).join(", ")}</small>
+        </div>
+
+        <div className="fh-glance-grid">
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">1. WHAT IS IT DOING RIGHT NOW?</span>
+            <h3>{liveStatus.label}</h3>
+            <p className="muted small">{liveStatus.sentence}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">2. WHAT DID IT DO AND WHY?</span>
+            <h3>{journal.title}</h3>
+            <p className="muted small">{journal.summary}</p>
+            <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=activity`}>
+              Open full activity <Icon name="arrow" />
             </Link>
-          }
-        />}
-        <p className="ws-passport-note">
-          On-chain grants name {operators.map((o) => shortAddress(o)).join(", ")} as operator.
-          {knownFarmhand && " The Farmhand service is not running yet."}
-        </p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">3. HOW IS IT DOING?</span>
+            <h3>{perf.headline}</h3>
+            <p className="muted small">{perf.detail}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">4. WHAT CAN I DO?</span>
+            <h3>Owner controls</h3>
+            <p className="muted small">Adjust caps, revoke permissions permanently, or withdraw tokens to your wallet.</p>
+            <div className="fh-qa-actions">
+              <Link className="game-btn game-btn-wood game-btn-sm" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
+                Change limits
+              </Link>
+              <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", state.address)}>
+                Revoke
+              </Link>
+              <Link className="text-link small" href={vaultHref("/withdraw", state.address)}>
+                Withdraw
+              </Link>
+            </div>
+          </article>
+        </div>
       </section>
+
       <div className="grid-2">
         <section className="card">
-          <span className="eyebrow">WORKING INSTRUCTIONS</span>
-          <h3>Operating parameters</h3>
-          {params ? (
-            <Kv rows={Object.entries(params).map(([k, v]) => [k, String(v)])} />
-          ) : (
-            <p className="muted">No parameters saved in this browser yet.</p>
+          <span className="eyebrow">HOW IT DECIDES</span>
+          <h3>{knownFarmhand ? hostedIdentity.howItDecidesTitle : "Outside operator"}</h3>
+          <p className="muted small">
+            {knownFarmhand
+              ? hostedIdentity.howItDecidesBody
+              : "This operator address is not run by Frog Farm. Your vault still enforces every limit and Chainlink price floor on-chain."}
+          </p>
+          {knownFarmhand && hostedIdentity.showWeathervaneGuide && (
+            <Link className="text-link small" href={vaultHref("/configure", state.address)}>
+              Read how Weathervane works <Icon name="arrow" />
+            </Link>
           )}
-          <p className="ws-support-copy">These instructions guide the strategy. They do not grant permission.</p>
         </section>
         <section className="card ws-permission-note">
           <span className="ws-record-seal">
             <Icon name="lock" />
           </span>
           <span className="eyebrow">VAULT-ENFORCED LIMITS</span>
-          <h3>Execution permissions</h3>
-          <p>Owner-approved grants limit the operator independently of the Farmhand&apos;s settings, including how often it may execute.</p>
-          <Link className="btn btn-secondary" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
-            View work permits
+          <h3>On-chain fence</h3>
+          <p className="small">Signed permits cap per-trade spend, total budget, trades per window, expiry, and the Chainlink price floor on-chain.</p>
+          <Link className="game-btn game-btn-wood game-btn-sm" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
+            View signed permits
           </Link>
-          <p className="ws-support-copy">Changing a portrait never changes authority.</p>
         </section>
       </div>
-    </>
+    </div>
   );
 }
 
 function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: VaultState; permit?: bigint }) {
   const activity = useActivity(scope.config, state.address);
-  if (activity.error) return <ReadError title="Activity scan failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>;
+  if (activity.error)
+    return (
+      <ReadError title="Ledger read failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>
+        {errorMessage(activity.error)}
+      </ReadError>
+    );
   if (!activity.data) return <Skeleton label="Reading vault events" />;
   const items = permit === undefined ? activity.data.items : activity.data.items.filter((entry) => entry.args.grantId === permit);
   return (
     <>
       {permit !== undefined && (
         <div className="permit-activity-header">
-          <h2>Activity for grant #{permit.toString()}</h2>
-          <Link className="text-link" href={`${vaultHref("/vault", state.address)}&tab=activity`}>See all vault activity</Link>
+          <h2>Ledger for permit #{permit.toString()}</h2>
+          <Link className="text-link" href={`${vaultHref("/vault", state.address)}&tab=activity`}>
+            See full vault ledger
+          </Link>
         </div>
       )}
       <p className="muted small">
-        Vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
+        On-chain vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
       </p>
       <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} permit={permit} config={scope.config} />
     </>
   );
 }
-

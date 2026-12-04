@@ -48,8 +48,14 @@ export function GrantCard({
     { label: tIn.symbol, config: cfgIn },
     { label: tOut.symbol, config: cfgOut },
   ]);
+  const retired = status !== "active";
   return (
-    <article className="card ws-grant-card read-permit" data-selected={selected || undefined} aria-label={`Grant #${g.id}`}>
+    <article
+      className="card ws-grant-card read-permit"
+      data-selected={selected || undefined}
+      data-retired={retired || undefined}
+      aria-label={`Grant #${g.id}`}
+    >
       <div className="ws-grant-heading">
         <div>
           <PermitStamp>Grant #{g.id.toString()}</PermitStamp>
@@ -71,8 +77,8 @@ export function GrantCard({
             ["Total budget", amountText(g.totalBudget, tIn)],
             ["Spent", amountText(g.spent, tIn)],
             ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
-            ["Expiry (UTC)", `${formatUtc(g.expiry)} (${formatRelative(g.expiry, state.nowSeconds)})`],
-            ["Output recipient", "This vault (enforced by the adapter and the vault)"],
+            ["Expiry UTC", `${formatUtc(g.expiry)} · ${formatRelative(g.expiry, state.nowSeconds)}`],
+            ["Output recipient", "This vault, enforced by both the adapter and the vault"],
             ["Default Farmhand", eligibility.eligible ? "Eligible" : `Will refuse: ${eligibility.reasons.join(" ")}`],
           ]}
         />
