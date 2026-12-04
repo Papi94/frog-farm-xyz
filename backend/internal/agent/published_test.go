@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // The hosted manifest pins exactly what the binary pins, checked mechanically (F-G2).
@@ -26,7 +29,17 @@ func TestCheckPublishedMatchesHostedManifest(t *testing.T) {
 	if bad, _ := Pinned().CheckPublished(view); len(bad) != 0 {
 		t.Fatalf("own view: %v", bad)
 	}
-	if !strings.Contains(string(view), `"houseOperators": []`) {
+	// Every deployed chain now pins the house operator, so check the empty-list encoding on a copy without one.
+	noHouse := Pinned()
+	noHouse.Chains = slices.Clone(noHouse.Chains)
+	for i := range noHouse.Chains {
+		noHouse.Chains[i].HouseOperators = []common.Address{}
+	}
+	emptyView, err := EncodePublished(noHouse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(emptyView), `"houseOperators": []`) {
 		t.Fatal("an empty houseOperators list must print as [], as the generated manifest does")
 	}
 	var doc map[string]any
