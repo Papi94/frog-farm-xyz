@@ -265,21 +265,29 @@ func isRevert(err error) bool {
 }
 
 // readTokenMeta reads symbol and decimals of up to MetaPerStep tracked tokens without stored metadata. A revert or
-// an unusable answer is stored as unreadable; a transport error is retried on a later step.
+// an unusable answer is stored as unreadable; a transport error is retried on a later step. Each step starts after
+// the last token the previous step tried, so tokens whose reads keep failing cannot starve the others.
 func (f *Follower) readTokenMeta(ctx context.Context) {
 	mc := f.cfg.Money
 	if mc.Calls == nil {
 		return
 	}
-	n := 0
-	for _, t := range f.trackedTokens(nil) {
-		if n >= mc.MetaPerStep {
-			return
+	all := f.trackedTokens(nil)
+	start := 0
+	for i, t := range all {
+		if t == f.metaLast {
+			start = i + 1
+			break
 		}
+	}
+	tried := 0
+	for n := 0; n < len(all) && tried < mc.MetaPerStep; n++ {
+		t := all[(start+n)%len(all)]
 		if _, ok := f.st.TokenMeta(t); ok {
 			continue
 		}
-		n++
+		tried++
+		f.metaLast = t
 		m, err := ReadTokenMeta(ctx, mc.Calls, t)
 		if err != nil {
 			f.logger.Warn("token metadata read failed; retrying later", "token", t.Hex(), "error", f.cfg.RedactError(err))

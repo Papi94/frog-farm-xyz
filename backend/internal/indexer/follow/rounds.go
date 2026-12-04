@@ -60,6 +60,8 @@ type RoundWalker struct {
 	// ended marks feeds whose history ended (a revert or the phase start) before the need was met, so the walker
 	// does not ask again in this process.
 	ended map[common.Address]bool
+	// pending holds a feed's fetched rounds whose commit failed, to commit before anything else at the next sync.
+	pending map[common.Address]*walk
 }
 
 // NewRoundWalker returns a walker.
@@ -85,10 +87,12 @@ func NewRoundWalker(c Caller, st *store.Store, cfg RoundConfig, logger *slog.Log
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &RoundWalker{calls: c, st: st, cfg: cfg, logger: logger, ended: map[common.Address]bool{}}
+	return &RoundWalker{calls: c, st: st, cfg: cfg, logger: logger, ended: map[common.Address]bool{},
+		pending: map[common.Address]*walk{}}
 }
 
-// Calls returns the eth_calls the walker made: the history budget used and the total.
+// Calls returns the history budget used, which counts only getRoundData calls whose rounds were stored, and the
+// total number of eth_calls made.
 func (w *RoundWalker) Calls() (history, total int) { return w.used, w.total }
 
 // Run syncs every Poll until ctx ends. Errors are logged and retried at the next sync.
@@ -128,20 +132,30 @@ type walk struct {
 	feed     common.Address
 	decimals uint8
 	buf      []store.RoundEntry
-	need     uint64
+	// hist counts the history calls whose rounds are in buf. They are charged to the budget once stored.
+	hist int
+	need uint64
 }
 
+// flush commits the buffered rounds. Only a successful commit clears the buffer and charges its history calls to
+// the budget; after a failed one the walker keeps the buffer and commits it first at the next sync.
 func (k *walk) flush() error {
 	if len(k.buf) == 0 {
 		return nil
 	}
-	_, err := k.w.st.CommitRounds(store.RoundBatch{Feed: k.feed, Decimals: k.decimals, Rounds: k.buf})
-	k.buf = nil
-	return err
+	if _, err := k.w.st.CommitRounds(store.RoundBatch{Feed: k.feed, Decimals: k.decimals, Rounds: k.buf}); err != nil {
+		k.w.pending[k.feed] = k
+		return err
+	}
+	delete(k.w.pending, k.feed)
+	k.w.used += k.hist
+	k.buf, k.hist = nil, 0
+	return nil
 }
 
-// fetch reads one round. It returns ok false at the end of the data: a revert, or a round never updated.
-func (k *walk) fetch(ctx context.Context, id *big.Int) (store.RoundEntry, bool, error) {
+// fetch reads one round. It returns ok false at the end of the data: a revert, or a round never updated. A history
+// fetch counts toward the budget once its round is stored.
+func (k *walk) fetch(ctx context.Context, id *big.Int, history bool) (store.RoundEntry, bool, error) {
 	k.w.total++
 	r, err := k.w.roundData(ctx, k.feed, selGetRoundData, id)
 	if err != nil {
@@ -154,6 +168,9 @@ func (k *walk) fetch(ctx context.Context, id *big.Int) (store.RoundEntry, bool, 
 		return store.RoundEntry{}, false, nil
 	}
 	k.buf = append(k.buf, r)
+	if history {
+		k.hist++
+	}
 	if len(k.buf) >= k.w.cfg.CommitEvery {
 		if err := k.flush(); err != nil {
 			return r, false, err
@@ -163,6 +180,11 @@ func (k *walk) fetch(ctx context.Context, id *big.Int) (store.RoundEntry, bool, 
 }
 
 func (w *RoundWalker) syncFeed(ctx context.Context, ft FeedTokens) error {
+	if p := w.pending[ft.Feed]; p != nil {
+		if err := p.flush(); err != nil {
+			return err
+		}
+	}
 	need, ok := w.st.EarliestTransfer(ft.Tokens)
 	if !ok {
 		return nil // no vault has moved these tokens: no price is needed yet
@@ -201,9 +223,9 @@ func (w *RoundWalker) syncFeed(ctx context.Context, ft FeedTokens) error {
 			// Walk up from the newest cached round, so the cache never has a gap.
 			id := new(big.Int).Add(newestID, big.NewInt(1))
 			for n := 0; id.Cmp(latestID) <= 0 && n < w.cfg.MaxForward; n++ {
-				if _, ok, err := k.fetch(ctx, id); err != nil || !ok {
+				if _, ok, err := k.fetch(ctx, id, false); err != nil || !ok {
 					if err != nil {
-						return err
+						return errors.Join(err, k.flush())
 					}
 					break
 				}
@@ -233,10 +255,10 @@ func (w *RoundWalker) syncFeed(ctx context.Context, ft FeedTokens) error {
 // back walks from id down until a round with updatedAt ≤ k.need, the start of the phase, the end of the data, or
 // the history budget.
 func (w *RoundWalker) back(ctx context.Context, k *walk, id *big.Int) error {
-	start := w.used
+	start := w.used + k.hist
 	defer func() {
-		if w.used > start {
-			w.logger.Info("Chainlink round walk", "feed", k.feed.Hex(), "calls", w.used-start, "budgetUsed", w.used,
+		if n := w.used + k.hist - start; n > 0 {
+			w.logger.Info("Chainlink round walk", "feed", k.feed.Hex(), "calls", n, "budgetUsed", w.used,
 				"budget", w.cfg.MaxCalls, "need", k.need)
 		}
 	}()
@@ -245,7 +267,7 @@ func (w *RoundWalker) back(ctx context.Context, k *walk, id *big.Int) error {
 			w.ended[k.feed] = true
 			break
 		}
-		if w.used >= w.cfg.MaxCalls {
+		if w.used+k.hist >= w.cfg.MaxCalls {
 			if !w.warned {
 				w.warned = true
 				w.logger.Warn("Chainlink round walk budget exhausted; older flows stay unpriced", "feed", k.feed.Hex(),
@@ -253,16 +275,16 @@ func (w *RoundWalker) back(ctx context.Context, k *walk, id *big.Int) error {
 			}
 			return k.flush()
 		}
-		w.used++
-		r, ok, err := k.fetch(ctx, id)
+		r, ok, err := k.fetch(ctx, id, true)
 		if err != nil {
-			return err
+			// Keep what was fetched before the failure; only stored rounds count toward the budget.
+			return errors.Join(err, k.flush())
 		}
 		if !ok {
 			w.ended[k.feed] = true
 			break
 		}
-		if w.used%w.cfg.ProgressEvery == 0 {
+		if (w.used+k.hist)%w.cfg.ProgressEvery == 0 {
 			w.logger.Info("walking Chainlink rounds", "feed", k.feed.Hex(), "budgetUsed", w.used, "budget", w.cfg.MaxCalls,
 				"round", r.RoundID, "updatedAt", r.UpdatedAt, "need", k.need)
 		}

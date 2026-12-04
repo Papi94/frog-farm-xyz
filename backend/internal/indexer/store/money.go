@@ -436,8 +436,9 @@ func (s *Store) coverageLocked(token common.Address) uint64 {
 	return s.meta.StartBlock
 }
 
-// TrackedTokens returns every token named in a vault's TokenSet or a grant, in vault creation order and then event
-// order, without duplicates.
+// TrackedTokens returns every token named in a vault's TokenSet, a grant, or a Withdrawn event, in vault creation
+// order and then event order, without duplicates. A token the owner withdrew is tracked so that the transfers that
+// brought it into the vault are fetched too.
 func (s *Store) TrackedTokens() []common.Address {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -458,11 +459,14 @@ func (s *Store) TrackedTokens() []common.Address {
 			add(v.grants[id].TokenIn)
 			add(v.grants[id].TokenOut)
 		}
+		for _, w := range v.money.withdrawals {
+			add(*w.Token)
+		}
 	}
 	return out
 }
 
-// TokensInLogs returns the tokens named by TokenSet and GrantCreated logs among logs, in log order.
+// TokensInLogs returns the tokens named by TokenSet, GrantCreated, and Withdrawn logs among logs, in log order.
 func TokensInLogs(logs []RawLog) []common.Address {
 	var out []common.Address
 	for _, l := range logs {
@@ -470,8 +474,8 @@ func TokensInLogs(logs []RawLog) []common.Address {
 			continue
 		}
 		switch vaultEventByID[l.Topics[0]] {
-		case evTokenSet:
-			if len(l.Topics) == 2 {
+		case evTokenSet, evWithdrawn:
+			if len(l.Topics) >= 2 {
 				if a, err := topicAddress(l.Topics[1]); err == nil {
 					out = append(out, a)
 				}

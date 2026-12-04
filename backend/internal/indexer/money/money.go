@@ -69,6 +69,9 @@ const (
 	ReasonBalanceMismatch = "balance-replay-mismatch"
 	// ReasonBalanceUnread: balanceOf was not read for a token, so its replayed balance stands in.
 	ReasonBalanceUnread = "balance-unread"
+	// ReasonHoldUnpriced: the held-deposits comparison needs a price, at a withdrawal or now, of a token the vault
+	// held only in the comparison, and it is not fresh there. The comparison fields are null.
+	ReasonHoldUnpriced = "hold-unpriced"
 )
 
 // Unix is a time in unix seconds, a decimal string in JSON.
