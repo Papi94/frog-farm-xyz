@@ -53,7 +53,7 @@ import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import { reviewPairingFragment, type GrantTightening, type ReviewContext } from "@/lib/byo/proposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyPairingBundle, type VerifiedPairing } from "@/lib/byo/verify";
-import { GRANT_PAGE_SIZE, fetchGrant } from "@/lib/chainReads";
+import { GRANT_PAGE_SIZE, fetchGrant, verifyVaultOrigin } from "@/lib/chainReads";
 import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { shortAddress } from "@/lib/format";
 import { useActivity, useTx, useVaultState } from "@/lib/hooks";
@@ -141,22 +141,48 @@ function gasPresetsFor(symbol: string): readonly string[] {
   return symbol === "HBAR" ? ["1", "2.5", "5"] : ["0.005", "0.01", "0.02"];
 }
 
-/** Read-only check for live vault grants before a wallet is connected so owners see replace warnings upfront. */
-async function readVaultHasRunningPlan(
-  client: Pick<PublicClient, "readContract" | "getBlock">,
+/** Upper bound on grant IDs scanned during pre-connect preview; over-limit vaults return false without paging. */
+export const MAX_PREVIEW_GRANT_SCAN = 200n;
+
+/**
+ * Read-only check for live vault grants before a wallet is connected so owners see replace warnings upfront.
+ * Verifies the vault came from the pinned FrogVaultFactory FIRST (matching loadReviewContext), bounds the scan,
+ * and honours the abort signal; an unverified vault never triggers nextGrantId/getGrant reads or influences the UI.
+ */
+export async function readVaultHasRunningPlan(
+  client: Pick<PublicClient, "getChainId" | "getCode" | "getBlockNumber" | "getLogs" | "readContract" | "getBlock">,
+  config: ChainConfig,
   vault: Address,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   try {
+    if (signal?.aborted) return false;
+    const deployment = pinnedDeployment(config.id);
+    if (!deployment || !config.factory || !same(deployment.factory.address, config.factory)) {
+      return false;
+    }
+    if ((await client.getChainId()) !== config.id) return false;
+    if (signal?.aborted) return false;
+
+    const origin = await verifyVaultOrigin(client as PublicClient, config, vault);
+    if (signal?.aborted || origin.status !== "verified") return false;
+
     const [nextGrantId, block] = await Promise.all([
       client.readContract({ address: vault, abi: frogVaultAbi, functionName: "nextGrantId" }),
       client.getBlock(),
     ]);
+    if (signal?.aborted || nextGrantId <= 1n) return false;
+
+    if (nextGrantId - 1n > MAX_PREVIEW_GRANT_SCAN) return false;
+
     for (let id = 1n; id < nextGrantId; id += BigInt(GRANT_PAGE_SIZE)) {
+      if (signal?.aborted) return false;
       const page: bigint[] = [];
       for (let cursor = id; cursor < nextGrantId && page.length < GRANT_PAGE_SIZE; cursor++) {
         page.push(cursor);
       }
       const grants = await Promise.all(page.map((grantId) => fetchGrant(client, vault, grantId)));
+      if (signal?.aborted) return false;
       if (grants.some((g) => g && !g.revoked && g.expiry >= block.timestamp)) {
         return true;
       }
@@ -1274,7 +1300,7 @@ export function PairAgentScreen() {
 
       if (!account || !canSign || !client) {
         const hasRunningPlan = client
-          ? await readVaultHasRunningPlan(client, verified.pairing.vault)
+          ? await readVaultHasRunningPlan(client, config, verified.pairing.vault, controller.signal)
           : false;
         if (!active || controller.signal.aborted) return;
         const targetChainName = getChainConfig(verified.chainId)?.name ?? "the link's network";

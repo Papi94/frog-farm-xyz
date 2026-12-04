@@ -558,11 +558,31 @@ export function readManifestNetworks(): ManifestChainStatus[] {
   });
 }
 
+export interface ByoBuildPlatform {
+  os: "darwin" | "linux" | "windows";
+  arch: "arm64" | "amd64";
+}
+
+/**
+ * Formats the manifest's reproducible `go build` command without literal `<os>`/`<arch>` placeholders.
+ * Defaults to the native build command from `references/install.md` (Go targets the current machine),
+ * or substitutes explicit `GOOS`/`GOARCH` when a platform is provided.
+ */
+export function formatByoBuildCommand(
+  buildTemplate = manifest.binary.source.build,
+  platform?: ByoBuildPlatform,
+): string {
+  if (platform) {
+    return buildTemplate.replace("<os>", platform.os).replace("<arch>", platform.arch);
+  }
+  return buildTemplate.replace(/\s*GOOS=<os>\s+GOARCH=<arch>\s*/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export function readManifestMeta() {
   return {
     releaseVersion: manifest.releaseVersion,
     binaryName: manifest.binary.name,
-    buildCommand: manifest.binary.source.build,
+    buildCommand: formatByoBuildCommand(manifest.binary.source.build),
     goToolchain: manifest.binary.source.goToolchain,
     skillBasePath: manifest.skill.basePath,
     skillSha256: manifest.skill.files["SKILL.md"],
@@ -571,8 +591,9 @@ export function readManifestMeta() {
   };
 }
 
-export function buildByoSetupSnippets(vault?: string) {
+export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform) {
   const vaultArg = vault ?? "0xVAULT";
+  const buildCommand = formatByoBuildCommand(manifest.binary.source.build, platform);
   const claudeMcp = JSON.stringify(
     {
       mcpServers: {
@@ -594,7 +615,7 @@ export function buildByoSetupSnippets(vault?: string) {
 
   const manualCli = [
     `# Build ${manifest.binary.name} v${manifest.releaseVersion} from source`,
-    `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${manifest.binary.source.build}`,
+    `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${buildCommand}`,
     `# Check balances, prices, and live permissions`,
     `./${manifest.binary.name} status --chain 296 --vault ${vaultArg}`,
     `# List exact input schemas for all 11 tools`,

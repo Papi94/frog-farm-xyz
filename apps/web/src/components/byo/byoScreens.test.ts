@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import type { Address, Hex } from "viem";
-import { describe, expect, it } from "vitest";
+import type { Address, Hex, PublicClient } from "viem";
+import { describe, expect, it, vi } from "vitest";
 import byoVectors from "../../../../../schemas/byo/vectors.json";
 import manifest from "../../../public/agents/v1/manifest.json";
 import heartbeatByoQuiet from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/byo-quiet.json";
@@ -17,7 +17,12 @@ import { ByoError, decodeFragment, type GrantFields } from "@/lib/byo/bundle";
 import type { BlockCode } from "@/lib/byo/risk";
 import { verifyPairingBundle, verifyProposalRequest } from "@/lib/byo/verify";
 import { InboxView, type InboxReviewState } from "@/screens/InboxScreen";
-import { PairAgentView, type PairReviewState } from "@/screens/PairAgentScreen";
+import {
+  MAX_PREVIEW_GRANT_SCAN,
+  PairAgentView,
+  readVaultHasRunningPlan,
+  type PairReviewState,
+} from "@/screens/PairAgentScreen";
 import {
   ByoBadge,
   ByoCard,
@@ -29,6 +34,7 @@ import {
   clearByoFragment,
   describeOperatorGasBalance,
   draftFromGrant,
+  formatByoBuildCommand,
   formatReplacedPlanSentence,
   readInitialByoFragment,
   resolveScopedValue,
@@ -132,6 +138,19 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(snippets.manualCli).toContain("call propose_permission");
     expect(snippets.manualCli).not.toContain("propose permission");
     expect(installDoc).toContain("frogfarm-agent call propose_permission");
+
+    // Manual CLI build command must not leak literal <os>/<arch> placeholders and matches native install.md build
+    expect(snippets.manualCli).not.toContain("<os>");
+    expect(snippets.manualCli).not.toContain("<arch>");
+    expect(snippets.manualCli).toContain(
+      "CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
+    );
+    expect(formatByoBuildCommand(undefined, { os: "darwin", arch: "arm64" })).toContain(
+      "GOOS=darwin GOARCH=arm64 go build",
+    );
+    expect(buildByoSetupSnippets(vault, { os: "linux", arch: "amd64" }).manualCli).toContain(
+      "GOOS=linux GOARCH=amd64",
+    );
   });
 
   it("renders ByoCard reusing shared plan/* and money/* components from S0 BYO fixtures", () => {
@@ -1272,6 +1291,111 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
         transaction: baseTx,
       }).outcome,
     ).toBe("changed");
+  });
+
+  it("readVaultHasRunningPlan verifies FrogVaultFactory origin first, bounds grant scans, and respects AbortSignal", async () => {
+    const vault = "0x1111111111111111111111111111111111111111" as Address;
+    const owner = "0x2222222222222222222222222222222222222222" as Address;
+    const operator = "0x3333333333333333333333333333333333333333" as Address;
+    const factory = hederaConfig.factory!;
+    const deployBlock = hederaConfig.factoryDeployBlock ?? 100n;
+    const nowTs = 1_800_000_000n;
+
+    type PreviewClient = Pick<
+      PublicClient,
+      "getChainId" | "getCode" | "getBlockNumber" | "getLogs" | "readContract" | "getBlock"
+    >;
+
+    const makeClient = (opts: {
+      chainId?: number;
+      code?: Hex | undefined;
+      factoryVerified?: boolean;
+      nextGrantId?: bigint;
+      grantActive?: boolean;
+    }) => {
+      const readContract = vi.fn(async (req: { functionName: string; args?: readonly unknown[] }) => {
+        if (req.functionName === "nextGrantId") return opts.nextGrantId ?? 2n;
+        if (req.functionName === "getGrant") {
+          return {
+            operator,
+            adapter: pinned296.adapters[0].address as Address,
+            tokenIn: pinned296.tokens.tUSDC.address as Address,
+            tokenOut: pinned296.tokens.tWBTC.address as Address,
+            maxAmountPerTrade: 10_000_000n,
+            totalBudget: 30_000_000n,
+            spent: 0n,
+            expiry: opts.grantActive ? nowTs + 3_600n : nowTs - 10n,
+            revoked: false,
+            maxExecutionsPerWindow: 2,
+            windowSeconds: 21_600,
+            windowStart: 0n,
+            executionsInWindow: 0,
+          };
+        }
+        if (req.functionName === "executionsRemaining") return [2n, 0n] as const;
+        throw new Error(`Unexpected readContract: ${req.functionName}`);
+      });
+      const getBlock = vi.fn(async () => ({ timestamp: nowTs, number: deployBlock + 5n }));
+      const getCode = vi.fn(async () => opts.code ?? ("0x6080" as Hex));
+      const getBlockNumber = vi.fn(async () => deployBlock + 5n);
+      const getLogs = vi.fn(async () =>
+        opts.factoryVerified
+          ? [
+              {
+                removed: false,
+                address: factory,
+                args: { vault, owner },
+                blockNumber: deployBlock + 1n,
+                transactionHash: ("0x" + "aa".repeat(32)) as Hex,
+              },
+            ]
+          : [],
+      );
+      const getChainId = vi.fn(async () => opts.chainId ?? hederaConfig.id);
+      return {
+        client: { getChainId, getCode, getBlockNumber, getLogs, readContract, getBlock } as unknown as PreviewClient,
+        spies: { getChainId, getCode, getBlockNumber, getLogs, readContract, getBlock },
+      };
+    };
+
+    // 1. Unverified vault (no factory VaultCreated log): returns false and NEVER reads nextGrantId/getGrant/getBlock
+    const unverified = makeClient({ factoryVerified: false, nextGrantId: 999_999n, grantActive: true });
+    expect(await readVaultHasRunningPlan(unverified.client, hederaConfig, vault)).toBe(false);
+    expect(unverified.spies.readContract).not.toHaveBeenCalled();
+    expect(unverified.spies.getBlock).not.toHaveBeenCalled();
+
+    // 2. Wrong chain ID on client: returns false and NEVER queries code/logs/contract
+    const wrongChain = makeClient({ chainId: 84532, factoryVerified: true, grantActive: true });
+    expect(await readVaultHasRunningPlan(wrongChain.client, hederaConfig, vault)).toBe(false);
+    expect(wrongChain.spies.getCode).not.toHaveBeenCalled();
+    expect(wrongChain.spies.readContract).not.toHaveBeenCalled();
+
+    // 3. Verified factory vault with an active grant: returns true
+    const active = makeClient({ factoryVerified: true, nextGrantId: 2n, grantActive: true });
+    expect(await readVaultHasRunningPlan(active.client, hederaConfig, vault)).toBe(true);
+    expect(active.spies.readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "nextGrantId" }));
+
+    // 4. Verified factory vault with only expired grants: returns false
+    const expired = makeClient({ factoryVerified: true, nextGrantId: 2n, grantActive: false });
+    expect(await readVaultHasRunningPlan(expired.client, hederaConfig, vault)).toBe(false);
+
+    // 5. Verified vault whose nextGrantId exceeds MAX_PREVIEW_GRANT_SCAN: returns false without paging getGrant
+    const huge = makeClient({
+      factoryVerified: true,
+      nextGrantId: MAX_PREVIEW_GRANT_SCAN + 50n,
+      grantActive: true,
+    });
+    expect(await readVaultHasRunningPlan(huge.client, hederaConfig, vault)).toBe(false);
+    expect(huge.spies.readContract).toHaveBeenCalledTimes(1);
+    expect(huge.spies.readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "nextGrantId" }));
+
+    // 6. Aborted signal: returns false immediately with zero RPC calls
+    const abortedController = new AbortController();
+    abortedController.abort();
+    const aborted = makeClient({ factoryVerified: true, nextGrantId: 2n, grantActive: true });
+    expect(await readVaultHasRunningPlan(aborted.client, hederaConfig, vault, abortedController.signal)).toBe(false);
+    expect(aborted.spies.getChainId).not.toHaveBeenCalled();
+    expect(aborted.spies.readContract).not.toHaveBeenCalled();
   });
 });
 
