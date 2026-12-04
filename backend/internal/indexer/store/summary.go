@@ -25,13 +25,6 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
-// Settings statuses of a hosted plan (summary.v1 plan.settingsStatus).
-const (
-	SettingsVerified = "verified"
-	SettingsMissing  = "missing"
-	SettingsInvalid  = "invalid"
-)
-
 // ReasonNativeUnread is a partial pricing reason: the vault's native balance could not be read, so
 // nativeExcluded.balanceRaw is 0 for want of a number.
 const ReasonNativeUnread = "native-unread"
@@ -235,11 +228,10 @@ type summarySnap struct {
 	tokens []common.Address
 	grants map[string]Grant
 	execs  map[string][]Execution
-	// settings are the valid records; hireStatus is the status and error code of each settings transaction.
-	settings   []settings.Record
-	hireStatus map[common.Hash]settings.Record
-	meta       map[common.Address]TokenMeta
-	priced     map[common.Address]PricedToken
+	// settings are the valid settings records.
+	settings []settings.Record
+	meta     map[common.Address]TokenMeta
+	priced   map[common.Address]PricedToken
 }
 
 func (s *Store) snapshot(addr common.Address) (*summarySnap, bool) {
@@ -250,8 +242,7 @@ func (s *Store) snapshot(addr common.Address) (*summarySnap, bool) {
 		return nil, false
 	}
 	sn := &summarySnap{chainID: s.meta.ChainID, vault: v.Vault, grants: map[string]Grant{}, execs: map[string][]Execution{},
-		hireStatus: map[common.Hash]settings.Record{},
-		meta:       map[common.Address]TokenMeta{}, priced: map[common.Address]PricedToken{}}
+		meta: map[common.Address]TokenMeta{}, priced: map[common.Address]PricedToken{}}
 	if s.st.cursor != nil {
 		sn.cursor, sn.hasCursor = s.st.cursor.Block, true
 	}
@@ -278,7 +269,6 @@ func (s *Store) snapshot(addr common.Address) (*summarySnap, bool) {
 		if rec.Status == settings.StatusValid && rec.SettingsHash != nil {
 			sn.settings = append(sn.settings, rec)
 		}
-		sn.hireStatus[rec.TxHash] = settings.Record{Status: rec.Status, Error: rec.Error}
 	}
 	for a, m := range s.st.money.meta {
 		sn.meta[a] = m
@@ -449,24 +439,20 @@ func (b *bookCtx) plan(p *Plan, now uint64) *SummaryPlan {
 	if p.Latest != nil {
 		out.Latest = &SummaryLatest{GrantID: p.Latest.GrantID, Sequence: u64s(p.Latest.Sequence), ReasonCode: p.Latest.ReasonCode}
 	}
-	set := b.settings(p)
+	// settingsStatus and settingsInvalidCode are B3's (Store.Plans); only a verified plan has a Farmhand and settings.
+	var set *planSettings
 	if p.Kind == PlanHosted {
-		status := SettingsMissing
-		switch rec, ok := b.sn.hireStatus[p.PlanID]; {
-		case set != nil:
-			status = SettingsVerified
-			out.Settings = &set.view
-		case ok && rec.Status == settings.StatusInvalid && rec.Error != "":
-			status = SettingsInvalid
-			code := rec.Error
+		status := p.SettingsStatus
+		out.SettingsStatus = &status
+		if p.SettingsStatus == SettingsInvalid {
+			code := p.SettingsInvalidCode
 			out.SettingsInvalidCode = &code
 		}
-		out.SettingsStatus = &status
-		if status != SettingsVerified {
-			out.Farmhand = nil
+		if p.SettingsStatus == SettingsVerified {
+			if set = b.settings(p); set != nil {
+				out.Settings = &set.view
+			}
 		}
-	} else {
-		set = nil
 	}
 	for _, g := range p.Grants {
 		if len(out.Grants) == maxPlanGrants {

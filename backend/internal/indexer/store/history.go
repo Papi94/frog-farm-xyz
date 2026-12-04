@@ -56,6 +56,9 @@ type History struct {
 	Feeds    []HistoryFeed   `json:"feeds"`
 	Points   []money.Point   `json:"points"`
 	Markers  []HistoryMarker `json:"markers"`
+	// PartialReasons are money.Series' codes for the partial points, sorted. history.v1 has no member for them yet,
+	// so they are not served.
+	PartialReasons []string `json:"-"`
 }
 
 // HistoryFeed is a priced token's feed.
@@ -127,19 +130,14 @@ func (s *Store) History(ctx context.Context, vault common.Address, rng string, n
 	if !ok {
 		return History{}, false, nil
 	}
-	points, err := money.Series(in, HistoryTimes(from, to))
+	// money.Series marks the points itself: stale or missing prices, unpriced flows, a negative replayed balance,
+	// an unpriceable shadow, and the store's history-incomplete and token-meta-missing, which mark every point.
+	points, reasons, err := money.Series(in, HistoryTimes(from, to))
 	if err != nil {
 		return History{}, true, err
 	}
-	// A token whose transfer history is still being backfilled, or that has no metadata, makes every point
-	// uncertain, not just the stale ones.
-	if len(in.ExtraPartialReasons) > 0 {
-		for i := range points {
-			points[i].Partial, points[i].HoldDepositsUsdE6 = true, nil
-		}
-	}
 	out := History{ChainID: sn.chainID, Vault: lowerAddr(vault), Range: rng, FromTime: u64s(from), ToTime: u64s(to),
-		Feeds: []HistoryFeed{}, Points: points, Markers: []HistoryMarker{}}
+		Feeds: []HistoryFeed{}, Points: points, Markers: []HistoryMarker{}, PartialReasons: reasons}
 	for _, t := range in.Tokens {
 		if t.Feed != nil && t.MaxStaleness > 0 && len(out.Feeds) < maxHistoryFeeds {
 			out.Feeds = append(out.Feeds, HistoryFeed{Token: lowerAddr(t.Address), Symbol: t.Symbol, Feed: lowerAddr(*t.Feed),
@@ -285,7 +283,7 @@ func valueMarkers(in money.Input, ms []HistoryMarker) error {
 	value := map[uint64]*string{}
 	for len(times) > 0 {
 		n := min(len(times), money.MaxPoints)
-		pts, err := money.Series(in, times[:n])
+		pts, _, err := money.Series(in, times[:n])
 		if err != nil {
 			return err
 		}
