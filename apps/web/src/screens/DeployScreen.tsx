@@ -260,7 +260,13 @@ export function DeployScreen() {
                 <Icon name="search" /> Add an existing vault
               </h2>
             </header>
-            <div className="ledger-form-body">
+            <form
+              className="ledger-form-body"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!checking && account && config.factory) void add();
+              }}
+            >
               <p className="small muted">
                 Already deployed a FrogVault on {config.name}? Paste its address here. We verify the factory&apos;s VaultCreated log and confirm your wallet owns it.
               </p>
@@ -268,11 +274,11 @@ export function DeployScreen() {
                 <span>Vault address</span>
                 <input value={manual} placeholder="0x…" onChange={(e) => setManual(e.target.value)} />
               </label>
-              <button type="button" className="game-btn game-btn-wood" onClick={add} disabled={checking || !account || !config.factory}>
+              <button type="submit" className="game-btn game-btn-wood" disabled={checking || !account || !config.factory}>
                 {checking ? "Checking the factory…" : "Verify and add"}
               </button>
               {addError && <Notice kind="danger">{addError}</Notice>}
-            </div>
+            </form>
           </section>
         </aside>
       </div>

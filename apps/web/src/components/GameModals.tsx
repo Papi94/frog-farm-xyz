@@ -473,7 +473,13 @@ export function PlantFarmModal({
                   <p className="small muted">
                     Paste an existing vault address to add it here. We verify it against the factory&apos;s on-chain VaultCreated log and confirm your wallet owns it.
                   </p>
-                  <div className="game-inline-add">
+                  <form
+                    className="game-inline-add"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!checking && account) void addExisting();
+                    }}
+                  >
                     <label className="sr-only" htmlFor="game-existing-vault">
                       Existing vault address
                     </label>
@@ -484,14 +490,13 @@ export function PlantFarmModal({
                       onChange={(e) => setManual(e.target.value)}
                     />
                     <button
-                      type="button"
+                      type="submit"
                       className="game-btn game-btn-wood game-btn-sm"
-                      onClick={addExisting}
                       disabled={checking || !account}
                     >
                       {checking ? "Checking…" : "Verify & add"}
                     </button>
-                  </div>
+                  </form>
                   {addError && <Notice kind="danger">{addError}</Notice>}
                 </div>
               </details>
