@@ -558,12 +558,15 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	if !s.checkStateChanging(w, r) {
 		return
 	}
+	// Like verify, logout takes only JSON, so no HTML form can reach it. The body is {} or {"all": true}.
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "bad-content-type")
+		return
+	}
 	var req logoutRequest
-	if r.ContentLength != 0 {
-		if err := decodeStrict(r.Body, maxLogoutBody, &req); err != nil {
-			writeError(w, http.StatusBadRequest, "bad-request")
-			return
-		}
+	if err := decodeStrict(r.Body, maxLogoutBody, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "bad-request")
+		return
 	}
 	c, err := r.Cookie(s.cookie)
 	if err == nil {

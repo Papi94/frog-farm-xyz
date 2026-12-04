@@ -419,10 +419,21 @@ func TestCSRFAndCORS(t *testing.T) {
 
 	// Logout needs the session's CSRF token.
 	cookie := c.Name + "=" + c.Value
-	if rec := r.do(http.MethodPost, PathLogout, nil, "Origin", testOrigin, HeaderAuth, "1", "Cookie", cookie); errCode(rec) != "csrf-token-mismatch" {
+	empty := []byte("{}")
+	for _, ct := range []string{"", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"} {
+		if rec := r.do(http.MethodPost, PathLogout, empty, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf, "Cookie", cookie,
+			"Content-Type", ct); errCode(rec) != "bad-content-type" {
+			t.Fatalf("logout as %q: %s", ct, rec.Body)
+		}
+	}
+	if rec := r.do(http.MethodPost, PathLogout, nil, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf, "Cookie", cookie,
+		"Content-Type", "application/json"); errCode(rec) != "bad-request" {
+		t.Fatalf("logout without a body: %s", rec.Body)
+	}
+	if rec := r.do(http.MethodPost, PathLogout, empty, "Origin", testOrigin, HeaderAuth, "1", "Cookie", cookie, "Content-Type", "application/json"); errCode(rec) != "csrf-token-mismatch" {
 		t.Fatalf("logout without token: %s", rec.Body)
 	}
-	if rec := r.do(http.MethodPost, PathLogout, nil, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf+"x", "Cookie", cookie); errCode(rec) != "csrf-token-mismatch" {
+	if rec := r.do(http.MethodPost, PathLogout, empty, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf+"x", "Cookie", cookie, "Content-Type", "application/json"); errCode(rec) != "csrf-token-mismatch" {
 		t.Fatalf("logout with a wrong token: %s", rec.Body)
 	}
 	if rec := r.do(http.MethodPost, PathLogout, nil, "Origin", "https://evil.example", HeaderAuth, "1", HeaderCSRF, csrf, "Cookie", cookie); errCode(rec) != "origin-not-allowed" {
@@ -431,7 +442,7 @@ func TestCSRFAndCORS(t *testing.T) {
 	if _, ok := r.svc.SessionFrom(withCookie(c)); !ok {
 		t.Fatal("a refused logout ended the session")
 	}
-	rec = r.do(http.MethodPost, PathLogout, nil, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf, "Cookie", cookie)
+	rec = r.do(http.MethodPost, PathLogout, empty, "Origin", testOrigin, HeaderAuth, "1", HeaderCSRF, csrf, "Cookie", cookie, "Content-Type", "application/json")
 	if rec.Code != http.StatusOK || decodeSession(t, rec).SignedIn || !strings.Contains(rec.Header().Get("Set-Cookie"), "Max-Age=0") {
 		t.Fatalf("logout %d %s %v", rec.Code, rec.Body, rec.Header())
 	}
@@ -541,6 +552,35 @@ type revertErr struct{}
 
 func (revertErr) Error() string          { return "execution reverted" }
 func (revertErr) ErrorData() interface{} { return "0x" }
+
+// magicCaller answers isValidSignature with fixed bytes.
+type magicCaller []byte
+
+func (m magicCaller) CallContract(context.Context, ethereum.CallMsg, *big.Int) ([]byte, error) {
+	return m, nil
+}
+
+func TestERC1271ReturnShapes(t *testing.T) {
+	wallet := common.HexToAddress("0x5afe00000000000000000000000000000000cafe")
+	word := func(b ...byte) []byte { return append(append([]byte{}, b...), make([]byte, 32-len(b))...) }
+	for name, c := range map[string]struct {
+		out  []byte
+		good bool
+	}{
+		"abi word":         {word(0x16, 0x26, 0xba, 0x7e), true},
+		"bare bytes4":      {[]byte{0x16, 0x26, 0xba, 0x7e}, true},
+		"empty (an EOA)":   {nil, false},
+		"wrong magic":      {word(0xff, 0xff, 0xff, 0xff), false},
+		"dirty padding":    {append(word(0x16, 0x26, 0xba, 0x7e)[:31], 1), false},
+		"short":            {[]byte{0x16, 0x26, 0xba}, false},
+		"bytes4 plus junk": {[]byte{0x16, 0x26, 0xba, 0x7e, 0}, false},
+	} {
+		err := verifySignature(context.Background(), magicCaller(c.out), wallet, common.Hash{1}, []byte{1, 2, 3})
+		if (err == nil) != c.good {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
 
 func TestIsValidSignatureEncoding(t *testing.T) {
 	h := common.HexToHash("0x01")
