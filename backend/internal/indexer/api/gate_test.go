@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -347,5 +351,239 @@ func TestSignInRoutesOnTheReadAPI(t *testing.T) {
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("POST %s: %d", p, rec.Code)
 		}
+	}
+}
+
+// encodeAll percent-encodes every byte of s.
+func encodeAll(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		fmt.Fprintf(&b, "%%%02X", s[i])
+	}
+	return b.String()
+}
+
+// TestGateAddressEncodings: however the {vault} segment is spelled, a gated route either withholds (the same vault,
+// decoded as the mux decodes it), refuses, or does not route; it never serves payloads to a stranger.
+func TestGateAddressEncodings(t *testing.T) {
+	g := newGateRig(t, api.GateReports, api.GateProposals)
+	ownerKey, ownerAddr := testKey(t, "gate owner")
+	g.owners.owner = ownerAddr
+	owner := g.signIn(t, ownerKey)
+	hex := indexertest.VectorVault.Hex()
+	lower, upper := strings.ToLower(hex), "0x"+strings.ToUpper(hex[2:])
+	cases := []struct {
+		vault, suffix string
+		want          int // the stranger's status
+	}{
+		{hex, "/heartbeat", http.StatusOK},
+		{lower, "/heartbeat", http.StatusOK},
+		{upper, "/activity", http.StatusOK},
+		{encodeAll(hex), "/heartbeat", http.StatusOK},
+		{"0x" + encodeAll(hex[2:]), "/grants/1/reports", http.StatusOK},
+		{"0X" + hex[2:], "/heartbeat", http.StatusBadRequest},
+		{hex[2:], "/heartbeat", http.StatusBadRequest},
+		{hex + "0", "/heartbeat", http.StatusBadRequest},
+		{"0x0" + hex[2:], "/heartbeat", http.StatusBadRequest},
+		{hex[:41], "/heartbeat", http.StatusBadRequest},
+		{"%20" + hex, "/heartbeat", http.StatusBadRequest},
+		{hex + "%20", "/heartbeat", http.StatusBadRequest},
+		{hex + "%00", "/heartbeat", http.StatusBadRequest},
+		{hex + "%2F", "/heartbeat", http.StatusBadRequest},
+		{hex + "%2Fgrants%2F1", "/reports", http.StatusNotFound},
+		{hex, "/heartbeat/", http.StatusNotFound},
+		{hex, "/grants/1/reports/", http.StatusNotFound},
+		{hex, "/grants/01/reports", http.StatusBadRequest},
+		{hex, "/proposals", http.StatusUnauthorized},
+		{upper, "/proposals", http.StatusUnauthorized},
+		{encodeAll(hex), "/proposals", http.StatusUnauthorized},
+		{"0X" + hex[2:], "/proposals", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		path := "/v1/vaults/" + c.vault + c.suffix
+		rec := g.get(t, path)
+		if rec.Code != c.want {
+			t.Errorf("%s: HTTP %d, want %d: %s", path, rec.Code, c.want, rec.Body)
+		}
+		if rec.Code == http.StatusOK {
+			if rec.Header().Get("X-Frogfarm-View") != "public" {
+				t.Errorf("%s: served ungated", path)
+			}
+			for _, p := range payloads(t, rec.Body.Bytes()) {
+				if p != "" {
+					t.Errorf("%s: payload served to a stranger", path)
+				}
+			}
+			// The owner gets the owner view through the same spelling.
+			if own := g.get(t, path, "Cookie", owner); own.Header().Get("X-Frogfarm-View") != "owner" {
+				t.Errorf("%s: owner view %q", path, own.Header().Get("X-Frogfarm-View"))
+			}
+		}
+	}
+	// Unclean paths resolve to a gated pattern but carry no readable vault segment: refused, with no data.
+	for _, path := range []string{"/v1/vaults//" + hex + "/heartbeat", "/v1/vaults/x/../" + hex + "/heartbeat", "/v1/./vaults/" + hex + "/activity"} {
+		rec := g.get(t, path)
+		if (rec.Code != http.StatusBadRequest && rec.Code != http.StatusMovedPermanently) || strings.Contains(rec.Body.String(), "payloadBase64") {
+			t.Errorf("%s: HTTP %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// payloadFacts are the payloads the fixture's reports carry, from the owner's view: the base64 text, the raw bytes,
+// the member names, and the free-text and numeric values inside.
+type payloadFacts struct {
+	base64, raw, keys, values []string
+}
+
+func collectPayloads(t *testing.T, g *gateRig, ownerCookie string) payloadFacts {
+	t.Helper()
+	var f payloadFacts
+	seen := map[string]bool{}
+	add := func(list *[]string, s string) {
+		if !seen[s] {
+			seen[s] = true
+			*list = append(*list, s)
+		}
+	}
+	for _, p := range payloads(t, g.get(t, reportRoutes[0], "Cookie", ownerCookie).Body.Bytes()) {
+		b, err := base64.StdEncoding.DecodeString(p)
+		if err != nil || len(b) == 0 {
+			t.Fatalf("owner payload %q", p)
+		}
+		add(&f.base64, p)
+		add(&f.raw, string(b))
+		var v any
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		var walk func(any)
+		walk = func(x any) {
+			switch y := x.(type) {
+			case map[string]any:
+				for k, val := range y {
+					add(&f.keys, k)
+					walk(val)
+				}
+			case []any:
+				for _, val := range y {
+					walk(val)
+				}
+			case string:
+				add(&f.values, y)
+			case float64:
+				add(&f.values, strconv.FormatFloat(y, 'f', -1, 64))
+			}
+		}
+		walk(v)
+	}
+	if len(f.raw) < 3 {
+		t.Fatalf("fixture has %d payloads", len(f.raw))
+	}
+	return f
+}
+
+// A stranger may see a payload-derived value only as a catalog reason code or plan state, which the activity and
+// heartbeat skeletons carry by design (design.md, "What is gated"), or when it is also a chain fact or a signed
+// envelope field: an address, hash, or decimal. Everything else inside a payload, such as the strategy and provider
+// names, the model, the confidence, and every free-text summary and note, must not appear.
+var chainValue = regexp.MustCompile(`^(0x[0-9a-fA-F]+|[0-9]+)$`)
+
+// TestWithheldViewsCarryNoPayloadContent walks every gated response a stranger gets and checks that nothing of any
+// payload remains: no base64 text or raw bytes under any member, no payload member name the envelope does not also
+// use, and no payload value other than the public skeleton above.
+func TestWithheldViewsCarryNoPayloadContent(t *testing.T) {
+	g := newGateRig(t, api.GateReports)
+	ownerKey, ownerAddr := testKey(t, "gate owner")
+	g.owners.owner = ownerAddr
+	ownerCookie := g.signIn(t, ownerKey)
+	facts := collectPayloads(t, g, ownerCookie)
+
+	// Member names a served record or projection uses for its own fields; a payload key outside this set must never
+	// appear in a public body.
+	envelope := map[string]bool{"schemaVersion": true, "kind": true, "txHash": true, "grantId": true, "vault": true,
+		"operator": true, "reporter": true, "sequence": true, "state": true, "reasonCode": true, "settingsHash": true,
+		"amountIn": true, "amountOut": true, "minAmountOut": true, "tokenIn": true, "tokenOut": true, "checks": true,
+		"nonce": true, "expiresAt": true}
+	paths := append([]string{}, reportRoutes...)
+	paths = append(paths, vaultPath+"/activity?limit=1", vaultPath+"/grants/1/reports?offset=1&limit=1")
+	var sawHold bool
+	for _, p := range paths {
+		body := g.get(t, p).Body.Bytes()
+		text := string(body)
+		for _, b := range facts.base64 {
+			if strings.Contains(text, b) {
+				t.Errorf("%s: payload base64 served", p)
+			}
+		}
+		for _, r := range facts.raw {
+			if strings.Contains(text, r) {
+				t.Errorf("%s: raw payload served", p)
+			}
+		}
+		var v any
+		if err := json.Unmarshal(body, &v); err != nil {
+			t.Fatal(err)
+		}
+		keys := map[string]bool{}
+		values := map[string]bool{}
+		skeleton := map[string]bool{}
+		var walk func(string, any)
+		walk = func(parent string, x any) {
+			switch y := x.(type) {
+			case map[string]any:
+				for k, val := range y {
+					keys[k] = true
+					walk(k, val)
+				}
+			case []any:
+				for _, val := range y {
+					walk(parent, val)
+				}
+			case string:
+				values[y] = true
+				// side is the grant's on-chain role (buy or sell), which can equal a payload's choice.
+				if parent == "reasonCode" || parent == "state" || parent == "side" {
+					skeleton[y] = true
+				}
+			case float64:
+				values[strconv.FormatFloat(y, 'f', -1, 64)] = true
+			}
+		}
+		walk("", v)
+		for _, k := range facts.keys {
+			if keys[k] && !envelope[k] {
+				t.Errorf("%s: payload member %q served", p, k)
+			}
+		}
+		for _, val := range facts.values {
+			if values[val] && !chainValue.MatchString(val) && !skeleton[val] {
+				t.Errorf("%s: payload value %q served", p, val)
+			}
+		}
+		if values["market-hours"] {
+			sawHold = true
+		}
+	}
+	// The free text the fixture's payloads carry, spelled out, so a regression names it.
+	for _, s := range []string{"market closed", "submitted after a passing simulation", "jev-1.14.0", "0.82"} {
+		found := false
+		for _, val := range facts.values {
+			found = found || strings.Contains(val, s)
+		}
+		if !found {
+			t.Fatalf("fixture lost %q", s)
+		}
+		for _, p := range paths {
+			if strings.Contains(g.get(t, p).Body.String(), s) {
+				t.Errorf("%s serves %q", p, s)
+			}
+		}
+	}
+	// The owner's view does carry the payloads, so the walk above is not vacuous.
+	if own := g.get(t, reportRoutes[0], "Cookie", ownerCookie).Body.String(); !strings.Contains(own, facts.base64[0]) {
+		t.Error("owner view lacks the payload")
+	}
+	if !sawHold {
+		t.Error("no hold reason code in any skeleton; the skeleton assertion did not run")
 	}
 }

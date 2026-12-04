@@ -29,6 +29,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 func main() {
@@ -268,7 +269,8 @@ func moneyFollowing(cfg config.Config, eth *ethclient.Client, st *store.Store, r
 
 // setupAuth turns on "Sign in with your wallet" when the config has an auth section: the /v1/auth/ endpoints and the
 // configured gates. Without the section the read API is unchanged.
-func setupAuth(cfg config.Config, read *api.Handler, st *store.Store, eth *ethclient.Client, logger *slog.Logger) error {
+// caller is the chain RPC: *ethclient.Client in production. It answers owner() and the ERC-1271 checks.
+func setupAuth(cfg config.Config, read *api.Handler, st *store.Store, caller vault.Caller, logger *slog.Logger) error {
 	a := cfg.Auth
 	if a == nil {
 		return nil
@@ -279,13 +281,13 @@ func setupAuth(cfg config.Config, read *api.Handler, st *store.Store, eth *ethcl
 		Logger: logger,
 	}
 	if !a.DisableERC1271 {
-		ac.Caller = eth
+		ac.Caller = caller
 	}
 	svc, err := auth.New(ac)
 	if err != nil {
 		return err
 	}
-	owners := auth.NewOwnerCache(eth, func(v common.Address) (common.Address, bool) {
+	owners := auth.NewOwnerCache(caller, func(v common.Address) (common.Address, bool) {
 		info, ok := st.Vault(v)
 		return info.Owner, ok
 	}, a.OwnerTTL(), 5*time.Second, nil)

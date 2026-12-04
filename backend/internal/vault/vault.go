@@ -47,14 +47,24 @@ const (
 	CodePoolHistoryShort      = "pool-history-short"
 	CodePoolNotFound          = "pool-not-found"
 	CodeOutputBelowFloor      = "output-below-floor"
+	CodeOracleCheckRequired   = "oracle-check-required"
+	CodeInputNotReceived      = "input-not-received"
+	CodeTokenDecimals         = "token-decimals-unsupported"
+	CodeFeedDecimals          = "feed-decimals-unsupported"
+	CodePoolQuoteOverflow     = "pool-quote-overflow"
 )
 
 // revertCodes maps custom error names and Error(string) reasons to their simulation error code.
 var revertCodes = map[string]string{
-	"PoolSpotTwapDeviation": CodePoolSpotTwapDeviation,
-	"PoolOracleDeviation":   CodePoolOracleDeviation,
-	"ObservationTooShort":   CodePoolHistoryShort,
-	"PoolNotFound":          CodePoolNotFound,
+	"PoolSpotTwapDeviation":    CodePoolSpotTwapDeviation,
+	"PoolOracleDeviation":      CodePoolOracleDeviation,
+	"ObservationTooShort":      CodePoolHistoryShort,
+	"PoolNotFound":             CodePoolNotFound,
+	"OracleCheckRequired":      CodeOracleCheckRequired,
+	"InputNotReceived":         CodeInputNotReceived,
+	"UnsupportedTokenDecimals": CodeTokenDecimals,
+	"UnsupportedFeedDecimals":  CodeFeedDecimals,
+	"QuoteOverflow":            CodePoolQuoteOverflow,
 	// The vault's own output check, and SwapRouter02's minimum check, which the guarded adapter raises to its TWAP
 	// floor. The reason does not say which floor bound.
 	"InsufficientOutput":  CodeOutputBelowFloor,
@@ -63,8 +73,9 @@ var revertCodes = map[string]string{
 
 // SimulationCodes lists every code SimulationCode can return, sorted.
 func SimulationCodes() []string {
-	return []string{CodeOutputBelowFloor, CodePoolHistoryShort, CodePoolNotFound, CodePoolOracleDeviation,
-		CodePoolSpotTwapDeviation}
+	return []string{CodeFeedDecimals, CodeInputNotReceived, CodeOracleCheckRequired, CodeOutputBelowFloor,
+		CodePoolHistoryShort, CodePoolNotFound, CodePoolOracleDeviation, CodePoolQuoteOverflow,
+		CodePoolSpotTwapDeviation, CodeTokenDecimals}
 }
 
 // SimulationCode names a revert in err's chain by a simulation error code, such as pool-spot-twap-deviation for the

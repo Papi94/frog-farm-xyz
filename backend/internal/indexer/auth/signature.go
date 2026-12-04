@@ -76,12 +76,15 @@ func verifySignature(ctx context.Context, caller Caller, addr common.Address, ha
 		}
 		return errChainUnavailable
 	}
-	// An EOA or a contract without the function answers with no data or a revert. The magic value is
-	// left-aligned in a 32-byte word.
-	if len(out) < 32 || !bytes.Equal(out[:4], erc1271Magic[:]) || !allZero(out[4:32]) {
-		return errBadSignature
+	// An EOA or a contract without the function answers with no data or a revert. The magic value is the ABI
+	// bytes4, left-aligned in a 32-byte word; a few wallets return the bare 4 bytes, which is accepted too.
+	switch {
+	case len(out) == 4 && bytes.Equal(out, erc1271Magic[:]):
+		return nil
+	case len(out) >= 32 && bytes.Equal(out[:4], erc1271Magic[:]) && allZero(out[4:32]):
+		return nil
 	}
-	return nil
+	return errBadSignature
 }
 
 // packIsValidSignature ABI-encodes isValidSignature(bytes32 hash, bytes signature).

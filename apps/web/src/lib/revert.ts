@@ -44,10 +44,12 @@ export function revertData(error: unknown): Hex | undefined {
  * PriceFloor library and OpenZeppelin errors it can raise) and the swap adapters, whose reverts bubble up through
  * `execute`. Errors with the same signature in several contracts share one selector, so all sources are kept.
  */
-const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[] }[] = [
+const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[]; ownErrorsOnly?: boolean }[] = [
   { source: "FrogVault", abi: frogVaultAbi },
   { source: "UniswapV3Adapter", abi: uniswapV3AdapterAbi },
-  { source: "GuardedUniswapV3Adapter", abi: guardedUniswapV3AdapterAbi },
+  // The guarded adapter re-raises the vault's PriceFloor and OpenZeppelin errors (StalePrice, ...). Those keep the
+  // vault's attribution, so an ordinary vault revert never names the adapter; only its own errors list it.
+  { source: "GuardedUniswapV3Adapter", abi: guardedUniswapV3AdapterAbi, ownErrorsOnly: true },
   { source: "UniswapV4Adapter", abi: uniswapV4AdapterAbi },
   { source: "OracleSwapAdapter", abi: oracleSwapAdapterErrorsAbi },
 ];
@@ -61,12 +63,15 @@ interface KnownError {
 
 const errorsBySelector: ReadonlyMap<Hex, KnownError> = (() => {
   const map = new Map<Hex, KnownError>();
-  for (const { source, abi } of ERROR_SOURCES) {
+  const vaultSelectors = new Set<Hex>();
+  for (const { source, abi, ownErrorsOnly } of ERROR_SOURCES) {
     for (const item of abi as readonly { type: string }[]) {
       if (item.type !== "error") continue;
       const error = item as AbiError;
       // Error selectors are computed exactly like function selectors from the canonical signature.
       const selector = toFunctionSelector(toFunctionSignature({ ...error, type: "function", outputs: [], stateMutability: "nonpayable" }));
+      if (source === "FrogVault") vaultSelectors.add(selector);
+      if (ownErrorsOnly && vaultSelectors.has(selector)) continue;
       const entry = map.get(selector);
       if (!entry) map.set(selector, { item: error, sources: [source] });
       else if (!entry.sources.includes(source)) entry.sources.push(source);
@@ -120,6 +125,13 @@ const HINTS: Record<string, (args: readonly unknown[]) => string | undefined> = 
       : undefined,
   NotVaultOwner: () => "only the vault owner can change its pool protections",
   InvalidGuardConfig: () => "a pool protection setting is outside its allowed range",
+  OracleCheckRequired: () =>
+    "this adapter requires the Chainlink check, and the vault has it turned off for a token in this trade",
+  OracleOptOutNotAllowed: () => "this adapter's Chainlink check cannot be turned off",
+  UnsupportedTokenDecimals: () => "a token's decimals are outside the range the pool check supports",
+  UnsupportedFeedDecimals: () => "a Chainlink feed's decimals are outside the range the pool check supports",
+  InputNotReceived: () => "the adapter received less input than sent (fee-on-transfer token?)",
+  QuoteOverflow: () => "the pool price is too extreme to quote",
 };
 
 /** Formats a basis-point revert argument as a percentage, such as 512n as 5.12%. */

@@ -381,6 +381,40 @@ func TestReportsBoundToOnchainGrant(t *testing.T) {
 	}
 }
 
+// With the indexer's reports gate on, an agent (which never holds a session) reads records with payloadBase64 ""
+// (withheld). The reports tool counts them as dropped and never presents a withheld record as a report.
+func TestWithheldReportsAreDropped(t *testing.T) {
+	payload := []byte(`{"schemaVersion":"2","reasonCode":"byo-waiting-signal"}`)
+	good, err := agenttest.SignedReport(2, 1, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withheld, err := agenttest.SignedReport(2, 2, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(withheld, &rec); err != nil {
+		t.Fatal(err)
+	}
+	rec["payloadBase64"] = ""
+	withheld, _ = json.Marshal(rec)
+	a, _, ix := newAgent(t, agent.Keys{})
+	ix.Routes["/v1/vaults/0xc27ee903d5dba3bb844a3aa15f303231ed9a1272/grants/2/reports?limit=25"] = agenttest.Response{Status: 200,
+		Body: `{"items":[` + string(good) + `,` + string(withheld) + `],"total":2,"nextOffset":null}`}
+	res := call(t, a, agent.ToolActivity, `{"grantId":"2"}`)
+	var env struct {
+		Result agent.Activity `json:"result"`
+	}
+	if err := json.Unmarshal(res.Text, &env); err != nil {
+		t.Fatal(err)
+	}
+	r := env.Result.Reports[0]
+	if len(r.Items) != 1 || r.Dropped != 1 || r.Items[0].Sequence != "1" {
+		t.Fatalf("reports = %+v", r)
+	}
+}
+
 // Without /fills (the live indexer before #36), fills come from /executions.
 func TestFillsFallback(t *testing.T) {
 	a, _, ix := newAgent(t, agent.Keys{})

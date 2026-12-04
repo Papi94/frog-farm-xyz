@@ -57,7 +57,7 @@ contract BaseSepoliaGuardedV3ForkTest is Test {
         if (!vm.envOr("BASE_SEPOLIA_FORK_TESTS", false)) vm.skip(true);
         vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), FORK_BLOCK);
 
-        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(SWAP_ROUTER_02), FACTORY, POOL_INIT_CODE_HASH);
+        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(SWAP_ROUTER_02), FACTORY, POOL_INIT_CODE_HASH, false);
         tUSDC = new MockERC20("Test USDC", "tUSDC", 6);
         tWBTC = new MockERC20("Test WBTC", "tWBTC", 8);
         pool = _createPool(100);
@@ -232,6 +232,179 @@ contract BaseSepoliaGuardedV3ForkTest is Test {
         vm.prank(operator);
         uint256 g = gasleft();
         vault.execute(id, 1_000e6, 0, buyPath, block.timestamp);
+        used = g - gasleft();
+    }
+}
+
+/// @notice The guarded adapter, production profile, against the live Frog Farm tUSDC/tWBTC 0.05% pool on Base Sepolia,
+/// whose keeper re-centres it to Chainlink every 5 minutes and whose observation cardinality is 100, with the real
+/// Chainlink feeds the vault uses. Pinned to a block just after a keeper move: the spot sits about 1.2% below its
+/// 300 s TWAP, inside the 2% spot/TWAP bound.
+/// @dev BASE_SEPOLIA_FORK_TESTS=true forge test --match-contract BaseSepoliaLivePoolForkTest -vv
+contract BaseSepoliaLivePoolForkTest is Test {
+    uint256 internal constant FORK_BLOCK = 67_473_539;
+    address internal constant FACTORY = 0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24;
+    address internal constant SWAP_ROUTER_02 = 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4;
+    bytes32 internal constant POOL_INIT_CODE_HASH = 0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54;
+    address internal constant POOL = 0x4561155Fb461E7556006aA4172EC57a90CBb2321;
+    address internal constant T_USDC = 0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4;
+    address internal constant T_WBTC = 0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5;
+    address internal constant USDC_FEED = 0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165;
+    address internal constant WBTC_FEED = 0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298;
+    uint24 internal constant FEE = 500;
+
+    address internal owner = makeAddr("owner");
+    address internal operator = makeAddr("operator");
+    address internal attacker = makeAddr("attacker");
+
+    FrogVault internal vault;
+    GuardedUniswapV3Adapter internal adapter;
+    bytes internal buyPath = abi.encodePacked(T_USDC, FEE, T_WBTC);
+    bytes internal sellPath = abi.encodePacked(T_WBTC, FEE, T_USDC);
+    uint256 internal buyGrant;
+    uint256 internal sellGrant;
+
+    function setUp() public {
+        if (!vm.envOr("BASE_SEPOLIA_FORK_TESTS", false)) vm.skip(true);
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), FORK_BLOCK);
+        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(SWAP_ROUTER_02), FACTORY, POOL_INIT_CODE_HASH, true);
+        vault = new FrogVaultFactory(address(0)).createVault(owner);
+        deal(T_USDC, address(vault), 10_000e6);
+        deal(T_WBTC, address(vault), 1e8);
+
+        FrogVault.TokenSetting[] memory tokens = new FrogVault.TokenSetting[](2);
+        tokens[0] = _setting(T_USDC, USDC_FEED);
+        tokens[1] = _setting(T_WBTC, WBTC_FEED);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](2);
+        ps[0] = _grant(T_USDC, T_WBTC, buyPath, 1_000e6);
+        ps[1] = _grant(T_WBTC, T_USDC, sellPath, 0.01e8);
+        bytes[] memory setup = new bytes[](3);
+        setup[0] = abi.encodeCall(FrogVault.setAdapter, (address(adapter), true));
+        setup[1] = abi.encodeCall(FrogVault.setTokens, (tokens));
+        setup[2] = abi.encodeCall(FrogVault.grant, (ps));
+        vm.prank(owner);
+        uint256[] memory ids = abi.decode(vault.multicall(setup)[2], (uint256[]));
+        (buyGrant, sellGrant) = (ids[0], ids[1]);
+    }
+
+    function _setting(address token, address feed) internal pure returns (FrogVault.TokenSetting memory) {
+        return FrogVault.TokenSetting({
+            token: token,
+            config: FrogVault.TokenConfig({
+                allowed: true, oracleCheckDisabled: false, feed: feed, maxSpreadBps: 100, maxStaleness: 90_000
+            })
+        });
+    }
+
+    function _grant(address tokenIn, address tokenOut, bytes memory path, uint256 perTrade)
+        internal
+        view
+        returns (FrogVault.GrantParams memory)
+    {
+        bytes32[] memory routes = new bytes32[](1);
+        routes[0] = keccak256(path);
+        return FrogVault.GrantParams({
+            operator: operator,
+            adapter: address(adapter),
+            tokenIn: tokenIn,
+            tokenOut: tokenOut,
+            maxAmountPerTrade: perTrade,
+            totalBudget: perTrade * 10,
+            expiry: uint64(block.timestamp + 1 days),
+            maxExecutionsPerWindow: 10,
+            windowSeconds: 1 hours,
+            routeHashes: routes
+        });
+    }
+
+    function _ticks() internal view returns (int24 spot, int24 twap, uint16 cardinality) {
+        (, spot,, cardinality,,,) = IUniswapV3PoolState(POOL).slot0();
+        uint32[] memory ago = new uint32[](2);
+        ago[0] = 300;
+        (int56[] memory c,) = IUniswapV3PoolState(POOL).observe(ago);
+        twap = int24((c[1] - c[0]) / 300);
+    }
+
+    function test_live_poolHistoryCoversTheWindows() public {
+        (int24 spot, int24 twap, uint16 cardinality) = _ticks();
+        console.log("cardinality", cardinality);
+        console.log("spot tick / 300 s TWAP tick");
+        console.logInt(spot);
+        console.logInt(twap);
+        assertGe(cardinality, 100);
+        assertEq(adapter.poolAddress(T_USDC, T_WBTC, FEE), POOL);
+        (uint256 twapOut, uint256 minOut) = adapter.twapQuote(address(vault), buyPath, 1_000e6);
+        assertGt(minOut, 0);
+        assertLt(minOut, twapOut);
+        // An hour of history is also there for owners who choose the longest window.
+        GuardedUniswapV3Adapter.GuardConfig memory c = adapter.defaultConfig();
+        c.twapWindow = 3_600;
+        vm.prank(owner);
+        adapter.setGuardConfig(address(vault), c);
+        adapter.twapQuote(address(vault), buyPath, 1_000e6);
+    }
+
+    function test_live_sellAboveTwapPasses() public {
+        // The spot is below the TWAP, so selling tWBTC now pays more tUSDC than the TWAP price: above the floor.
+        (uint256 twapOut, uint256 floor) = adapter.previewSwap(address(vault), T_WBTC, T_USDC, 0.01e8, sellPath);
+        vm.prank(operator);
+        uint256 out = vault.execute(sellGrant, 0.01e8, 0, sellPath, block.timestamp);
+        assertGe(out, floor);
+        assertGt(out, twapOut);
+        console.log("sell 0.01 tWBTC: out / TWAP out / floor", out, twapOut, floor);
+    }
+
+    function test_live_buyBelowTwapIsHeldByTheFloor() public {
+        // Buying tWBTC right after the keeper moved the spot ~1.2% against buyers: every deviation check passes, but
+        // the fill is more than 50 bps under the TWAP price, so the router minimum refuses it until the TWAP catches up.
+        adapter.previewSwap(address(vault), T_USDC, T_WBTC, 100e6, buyPath);
+        vm.prank(operator);
+        vm.expectRevert(bytes("Too little received"));
+        vault.execute(buyGrant, 100e6, 0, buyPath, block.timestamp);
+    }
+
+    function test_live_sameBlockPushReverts() public {
+        deal(T_USDC, attacker, 2_000_000e6);
+        vm.startPrank(attacker);
+        IERC20(T_USDC).approve(SWAP_ROUTER_02, 2_000_000e6);
+        ISwapRouter02(SWAP_ROUTER_02)
+            .exactInput(
+                ISwapRouter02.ExactInputParams({
+                    path: buyPath, recipient: attacker, amountIn: 2_000_000e6, amountOutMinimum: 0
+                })
+            );
+        vm.stopPrank();
+        (int24 spot, int24 twap,) = _ticks();
+        console.log("after a 2M tUSDC push: spot tick / TWAP tick");
+        console.logInt(spot);
+        console.logInt(twap);
+        vm.prank(operator);
+        vm.expectPartialRevert(GuardedUniswapV3Adapter.PoolSpotTwapDeviation.selector);
+        vault.execute(sellGrant, 0.01e8, 0, sellPath, block.timestamp);
+    }
+
+    function test_live_gas() public {
+        UniswapV3Adapter plain = new UniswapV3Adapter(ISwapRouter02(SWAP_ROUTER_02));
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grant(T_WBTC, T_USDC, sellPath, 0.01e8);
+        ps[0].adapter = address(plain);
+        vm.startPrank(owner);
+        vault.setAdapter(address(plain), true);
+        uint256 plainGrant = vault.grant(ps)[0];
+        vm.stopPrank();
+        uint256 snap = vm.snapshotState();
+        uint256 plainGas = _gasOf(plainGrant);
+        vm.revertToState(snap);
+        uint256 guardedGas = _gasOf(sellGrant);
+        console.log("live pool execute gas, UniswapV3Adapter", plainGas);
+        console.log("live pool execute gas, GuardedUniswapV3Adapter (production profile)", guardedGas);
+        console.log("guard overhead", guardedGas - plainGas);
+    }
+
+    function _gasOf(uint256 id) internal returns (uint256 used) {
+        vm.prank(operator);
+        uint256 g = gasleft();
+        vault.execute(id, 0.01e8, 0, sellPath, block.timestamp);
         used = g - gasleft();
     }
 }

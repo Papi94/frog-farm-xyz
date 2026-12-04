@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -141,13 +142,26 @@ func (h *Handler) viewerOwns(r *http.Request, v common.Address) (bool, bool, err
 	return true, owner == sess.Address, nil
 }
 
-// pathVault returns the {vault} segment of a /v1/vaults/{vault}/... path.
-func pathVault(path string) (common.Address, bool) {
-	parts := strings.Split(path, "/")
-	if len(parts) < 4 || !hexAddress.MatchString(parts[3]) {
+// pathVault returns the {vault} segment of a /v1/vaults/{vault}/... request, decoded the way ServeMux matches it:
+// the escaped path split on "/", each segment unescaped. So the gate sees exactly the value the routed handler would
+// see as r.PathValue("vault"), however the client encoded it.
+func pathVault(r *http.Request) (common.Address, bool) {
+	segs := strings.Split(r.URL.EscapedPath(), "/")
+	if len(segs) < 5 || segs[0] != "" {
 		return common.Address{}, false
 	}
-	return common.HexToAddress(parts[3]), true
+	var dec [4]string
+	for i := 1; i < 4; i++ {
+		s, err := url.PathUnescape(segs[i])
+		if err != nil {
+			return common.Address{}, false
+		}
+		dec[i] = s
+	}
+	if dec[1] != "v1" || dec[2] != "vaults" || !hexAddress.MatchString(dec[3]) {
+		return common.Address{}, false
+	}
+	return common.HexToAddress(dec[3]), true
 }
 
 // serveGated serves a gated route. The handler's answer is buffered so a withheld view gets its own ETag and an
@@ -156,9 +170,11 @@ func (h *Handler) serveGated(w http.ResponseWriter, r *http.Request, mode gateMo
 	hdr := w.Header()
 	hdr.Add("Vary", "Cookie")
 	hdr.Set("Access-Control-Expose-Headers", "X-Frogfarm-View")
-	v, good := pathVault(r.URL.Path)
+	// Every gated pattern is /v1/vaults/{vault}/...; a vault segment the gate cannot read is refused here, never
+	// handed to the ungated handler.
+	v, good := pathVault(r)
 	if !good {
-		h.mux.ServeHTTP(w, r) // answers bad-address
+		fail(w, http.StatusBadRequest, "bad-address")
 		return
 	}
 	signedIn, owns, err := h.viewerOwns(r, v)

@@ -87,3 +87,13 @@ func (g *GuardedAdapter) TwapQuote(ctx context.Context, vault common.Address, ro
 	}
 	return TwapQuote{TwapAmountOut: vals[0].(*big.Int), MinAmountOut: vals[1].(*big.Int)}, nil
 }
+
+// OracleRequired reports the adapter's profile: true for the production profile, where the Chainlink cross-check
+// cannot be turned off and swaps revert OracleCheckRequired while the vault has a swap token's oracle check off.
+func (g *GuardedAdapter) OracleRequired(ctx context.Context) (bool, error) {
+	vals, err := g.call(ctx, "oracleRequired")
+	if err != nil {
+		return false, err
+	}
+	return vals[0].(bool), nil
+}

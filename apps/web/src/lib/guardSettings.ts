@@ -56,9 +56,18 @@ export const GUARD_BOUNDS: Readonly<Record<NumericField, { min: number; max: num
   twapWindow: { min: 120, max: 3_600 },
 });
 
-/** Field errors for values the adapter would reject. Every value is checked, even for a check that is opted out of. */
-export function validateGuardConfig(config: GuardConfig): Partial<Record<NumericField, string>> {
-  const errors: Partial<Record<NumericField, string>> = {};
+/**
+ * Field errors for values the adapter would reject. Every value is checked, even for a check that is opted out of. On
+ * a production-profile adapter (`oracleRequired`), the Chainlink opt-out is rejected too.
+ */
+export function validateGuardConfig(
+  config: GuardConfig,
+  profile: { oracleRequired?: boolean } = {},
+): Partial<Record<NumericField | "oracleCheckDisabled", string>> {
+  const errors: Partial<Record<NumericField | "oracleCheckDisabled", string>> = {};
+  if (profile.oracleRequired && config.oracleCheckDisabled) {
+    errors.oracleCheckDisabled = "this adapter requires the Chainlink check";
+  }
   for (const field of Object.keys(GUARD_BOUNDS) as NumericField[]) {
     const { min, max } = GUARD_BOUNDS[field];
     const value = config[field];
@@ -69,8 +78,16 @@ export function validateGuardConfig(config: GuardConfig): Partial<Record<Numeric
   return errors;
 }
 
-function args(config: GuardConfig) {
-  const errors = validateGuardConfig(config);
+/**
+ * The adapter's profile, from `readGuardProfile`. Write helpers require it so a client never sends a setting the
+ * adapter would refuse.
+ */
+export interface GuardProfile {
+  oracleRequired: boolean;
+}
+
+function args(config: GuardConfig, profile: GuardProfile) {
+  const errors = validateGuardConfig(config, profile);
   const first = Object.entries(errors)[0];
   if (first) throw new Error(`Invalid pool protection ${first[0]}: ${first[1]}`);
   return {
@@ -81,6 +98,24 @@ function args(config: GuardConfig) {
     maxSlippageBps: config.maxSlippageBps,
     twapWindow: config.twapWindow,
   };
+}
+
+/**
+ * Reads the adapter's profile. With `oracleRequired` (the production profile) the Chainlink check cannot be turned
+ * off, and swaps revert while the vault has the oracle check off for either token.
+ */
+export async function readGuardProfile(
+  client: Pick<PublicClient, "readContract">,
+  adapter: Address,
+  blockNumber?: bigint,
+): Promise<GuardProfile> {
+  const oracleRequired = await client.readContract({
+    address: adapter,
+    abi: guardedUniswapV3AdapterAbi,
+    functionName: "oracleRequired",
+    blockNumber,
+  });
+  return { oracleRequired };
 }
 
 /** Reads the settings that apply to `vault`'s swaps. */
@@ -128,11 +163,18 @@ export interface GuardTx {
   data: Hex;
 }
 
-/** The owner's direct `setGuardConfig` transaction. Throws on a value outside the adapter's bounds. */
-export function setGuardConfigTx(adapter: Address, vault: Address, config: GuardConfig): GuardTx {
+/**
+ * The owner's direct `setGuardConfig` transaction. Throws on a value outside the adapter's bounds, and on a Chainlink
+ * opt-out when the adapter's profile (read with `readGuardProfile`) requires the oracle.
+ */
+export function setGuardConfigTx(adapter: Address, vault: Address, config: GuardConfig, profile: GuardProfile): GuardTx {
   return {
     to: getAddress(adapter),
-    data: encodeFunctionData({ abi: guardedUniswapV3AdapterAbi, functionName: "setGuardConfig", args: [vault, args(config)] }),
+    data: encodeFunctionData({
+      abi: guardedUniswapV3AdapterAbi,
+      functionName: "setGuardConfig",
+      args: [vault, args(config, profile)],
+    }),
   };
 }
 
@@ -148,8 +190,13 @@ export function resetGuardConfigTx(adapter: Address, vault: Address): GuardTx {
  * Vault calldata, `ownerExecute([adapter.setGuardConfig(vault, config)])`, for one element of the owner's vault
  * `multicall`, so enabling the adapter, setting its protections, and granting can be one signature.
  */
-export function setGuardConfigVaultCall(adapter: Address, vault: Address, config: GuardConfig): Hex {
-  const inner = setGuardConfigTx(adapter, vault, config);
+export function setGuardConfigVaultCall(
+  adapter: Address,
+  vault: Address,
+  config: GuardConfig,
+  profile: GuardProfile,
+): Hex {
+  const inner = setGuardConfigTx(adapter, vault, config, profile);
   return encodeFunctionData({
     abi: frogVaultAbi,
     functionName: "ownerExecute",

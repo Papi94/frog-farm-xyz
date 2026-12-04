@@ -13,7 +13,7 @@ import {PriceFloor} from "../src/libraries/PriceFloor.sol";
 import {PoolGuardMath} from "../src/libraries/PoolGuardMath.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockAggregator} from "./mocks/MockAggregator.sol";
-import {MockV3Factory, MockV3Pool, MockSwapRouter02} from "./mocks/MockUniswapV3.sol";
+import {MockV3Factory, MockV3Pool, MockSwapRouter02, MockFeeERC20} from "./mocks/MockUniswapV3.sol";
 
 /// @notice Offline tests of GuardedUniswapV3Adapter through FrogVault.execute, with mock pools whose spot price and
 /// TWAP are scripted and Chainlink mock feeds. A "manipulated spot" is a pool whose spot moved while its TWAP did not,
@@ -63,7 +63,9 @@ contract GuardedUniswapV3AdapterTest is Test {
 
         factory = new MockV3Factory();
         router = new MockSwapRouter02(address(factory));
-        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(address(router)), address(factory), factory.initCodeHash());
+        adapter = new GuardedUniswapV3Adapter(
+            ISwapRouter02(address(router)), address(factory), factory.initCodeHash(), false
+        );
 
         usdcWbtc = factory.createPool(address(usdc), address(wbtc), 500);
         usdcWeth = factory.createPool(address(usdc), address(weth), 500);
@@ -105,8 +107,8 @@ contract GuardedUniswapV3AdapterTest is Test {
     // Helpers
     // ---------------------------------------------------------------------
 
-    /// @dev The pool tick at which `rawA` of tokenA is worth `rawB` of tokenB.
-    function _fairTick(MockV3Pool pool, address tokenA, uint256 rawA, address tokenB, uint256 rawB)
+    /// @dev The pool tick at which `rawA` of tokenA is worth `rawB` of tokenB (the pool's other token).
+    function _fairTick(MockV3Pool pool, address tokenA, uint256 rawA, address, uint256 rawB)
         internal
         view
         returns (int24)
@@ -439,9 +441,9 @@ contract GuardedUniswapV3AdapterTest is Test {
                 GuardedUniswapV3Adapter.RouterFactoryMismatch.selector, makeAddr("otherFactory"), address(factory)
             )
         );
-        new GuardedUniswapV3Adapter(ISwapRouter02(address(other)), address(factory), initCodeHash);
+        new GuardedUniswapV3Adapter(ISwapRouter02(address(other)), address(factory), initCodeHash, false);
         vm.expectRevert(GuardedUniswapV3Adapter.ZeroAddress.selector);
-        new GuardedUniswapV3Adapter(ISwapRouter02(address(router)), address(factory), bytes32(0));
+        new GuardedUniswapV3Adapter(ISwapRouter02(address(router)), address(factory), bytes32(0), false);
     }
 
     // ---------------------------------------------------------------------
@@ -583,6 +585,185 @@ contract GuardedUniswapV3AdapterTest is Test {
     }
 
     // ---------------------------------------------------------------------
+    // Production profile (oracle required)
+    // ---------------------------------------------------------------------
+
+    function _productionAdapter() internal returns (GuardedUniswapV3Adapter prod, uint256 prodGrant) {
+        prod =
+            new GuardedUniswapV3Adapter(ISwapRouter02(address(router)), address(factory), factory.initCodeHash(), true);
+        bytes32[] memory routes = new bytes32[](1);
+        routes[0] = keccak256(oneHop);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grantParams(routes);
+        ps[0].adapter = address(prod);
+        vm.startPrank(owner);
+        vault.setAdapter(address(prod), true);
+        prodGrant = vault.grant(ps)[0];
+        vm.stopPrank();
+    }
+
+    function test_production_ownerCannotOptOutOfOracle() public {
+        (GuardedUniswapV3Adapter prod,) = _productionAdapter();
+        assertTrue(prod.oracleRequired());
+        vm.prank(owner);
+        vm.expectRevert(GuardedUniswapV3Adapter.OracleOptOutNotAllowed.selector);
+        prod.setGuardConfig(address(vault), _config(false, true, 200, 300, 50, 300));
+        // Every other setting stays the owner's.
+        vm.prank(owner);
+        prod.setGuardConfig(address(vault), _config(true, false, 1000, 2000, 500, 3600));
+    }
+
+    function test_production_vaultOracleOptOutBlocksSwap() public {
+        (GuardedUniswapV3Adapter prod, uint256 prodGrant) = _productionAdapter();
+        _exec(prodGrant, oneHop, 0);
+        _vaultOracleOff(address(wbtc));
+        _expectExecRevert(
+            prodGrant,
+            oneHop,
+            1,
+            abi.encodeWithSelector(GuardedUniswapV3Adapter.OracleCheckRequired.selector, address(wbtc))
+        );
+        vm.expectRevert(abi.encodeWithSelector(GuardedUniswapV3Adapter.OracleCheckRequired.selector, address(wbtc)));
+        prod.previewSwap(address(vault), address(usdc), address(wbtc), AMOUNT, oneHop);
+    }
+
+    function test_production_persistentDislocationCaught() public {
+        // The C2 scenario: spot and TWAP both moved 5% for the whole window. The optional profile without Chainlink
+        // agrees with the distorted price (test_vaultOracleOff_multiBlockManipulationPassesOracleSkip); the production
+        // profile always compares with Chainlink.
+        (, uint256 prodGrant) = _productionAdapter();
+        int24 moved = usdcWbtc.spotTick() + (usdcWbtc.token0() == address(usdc) ? int24(-500) : int24(500));
+        usdcWbtc.setPrice(moved);
+        vm.prank(operator);
+        vm.expectPartialRevert(GuardedUniswapV3Adapter.PoolOracleDeviation.selector);
+        vault.execute(prodGrant, AMOUNT, 0, oneHop, block.timestamp);
+    }
+
+    // ---------------------------------------------------------------------
+    // Decimals and overflow
+    // ---------------------------------------------------------------------
+
+    function _pairWith(MockERC20 out, address feed) internal returns (bytes memory route, MockV3Pool pool) {
+        pool = factory.createPool(address(usdc), address(out), 500);
+        route = abi.encodePacked(address(usdc), uint24(500), address(out));
+        FrogVault.TokenSetting[] memory s = new FrogVault.TokenSetting[](1);
+        s[0] = _setting(address(out), feed, false);
+        vm.prank(owner);
+        vault.setTokens(s);
+    }
+
+    function test_highDecimalTokenWithinBoundsQuotes() public {
+        // A 36-decimal token at 1 USD: the reference amount and the Chainlink conversion use exponents up to 72.
+        MockERC20 big = new MockERC20("Big", "BIG", 36);
+        (bytes memory route, MockV3Pool pool) = _pairWith(big, address(new MockAggregator(18, 1e18)));
+        pool.setPrice(_fairTick(pool, address(usdc), 1e6, address(big), 1e36));
+        (uint256 twapOut,) = adapter.previewSwap(address(vault), address(usdc), address(big), AMOUNT, route);
+        assertApproxEqRel(twapOut, 1_000e36 * 9995 / 10_000, 2e14);
+    }
+
+    function test_unsupportedTokenDecimalsReverts() public {
+        MockERC20 huge = new MockERC20("Huge", "HUGE", 37);
+        (bytes memory route, MockV3Pool pool) = _pairWith(huge, address(new MockAggregator(8, 1e8)));
+        pool.setPrice(0);
+        vm.expectRevert(
+            abi.encodeWithSelector(GuardedUniswapV3Adapter.UnsupportedTokenDecimals.selector, address(huge), uint8(37))
+        );
+        adapter.previewSwap(address(vault), address(usdc), address(huge), AMOUNT, route);
+    }
+
+    function test_unsupportedFeedDecimalsReverts() public {
+        MockERC20 tok = new MockERC20("Tok", "TOK", 18);
+        MockAggregator feed = new MockAggregator(19, 1e19);
+        (bytes memory route, MockV3Pool pool) = _pairWith(tok, address(feed));
+        pool.setPrice(_fairTick(pool, address(usdc), 1e6, address(tok), 1e18));
+        vm.expectRevert(
+            abi.encodeWithSelector(GuardedUniswapV3Adapter.UnsupportedFeedDecimals.selector, address(feed), uint8(19))
+        );
+        adapter.previewSwap(address(vault), address(usdc), address(tok), AMOUNT, route);
+    }
+
+    function test_quoteOverflowIsExplicit() public {
+        // A pool at the top of the price range: the TWAP quote of a huge input cannot fit in 256 bits.
+        usdcWbtc.setPrice(usdcWbtc.token0() == address(usdc) ? TickMath.MAX_TICK - 1 : TickMath.MIN_TICK + 1);
+        vm.expectRevert(PoolGuardMath.QuoteOverflow.selector);
+        adapter.twapQuote(address(vault), oneHop, type(uint256).max / 2);
+    }
+
+    // ---------------------------------------------------------------------
+    // Input accounting
+    // ---------------------------------------------------------------------
+
+    function test_unconsumedInputIsRefundedToVault() public {
+        // A v3 swap that hits its price limit consumes only part of the input. The TWAP floor is for the whole
+        // input, so a fill short by more than the slippage setting reverts; a nearly complete one passes, and the
+        // unconsumed input goes back to the vault, which charges only what was spent.
+        router.setConsumeBps(6_000);
+        _expectExecRevert(grantId, oneHop, 1, bytes("Too little received"));
+        router.setConsumeBps(9_990);
+        usdc.mint(address(adapter), 123); // stray dust stays where it is
+        uint256 before = usdc.balanceOf(address(vault));
+        _exec(grantId, oneHop, 1);
+        assertEq(usdc.balanceOf(address(vault)), before - AMOUNT * 9_990 / 10_000);
+        assertEq(usdc.balanceOf(address(adapter)), 123);
+        assertEq(vault.getGrant(grantId).spent, AMOUNT * 9_990 / 10_000);
+        assertEq(usdc.allowance(address(adapter), address(router)), 0);
+    }
+
+    function test_feeOnTransferInputReverts() public {
+        MockFeeERC20 taxed = new MockFeeERC20("Taxed", "TAX", 6);
+        MockV3Pool pool = factory.createPool(address(taxed), address(wbtc), 500);
+        pool.setPrice(_fairTick(pool, address(taxed), 100_000e6, address(wbtc), 1e8));
+        bytes memory route = abi.encodePacked(address(taxed), uint24(500), address(wbtc));
+        FrogVault.TokenSetting[] memory s = new FrogVault.TokenSetting[](1);
+        s[0] = _setting(address(taxed), address(usdcFeed), false);
+        bytes32[] memory routes = new bytes32[](1);
+        routes[0] = keccak256(route);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grantParams(routes);
+        ps[0].tokenIn = address(taxed);
+        vm.startPrank(owner);
+        vault.setTokens(s);
+        uint256 id = vault.grant(ps)[0];
+        vm.stopPrank();
+        taxed.mint(address(vault), 10_000e6);
+        _expectExecRevert(
+            id,
+            route,
+            0,
+            abi.encodeWithSelector(GuardedUniswapV3Adapter.InputNotReceived.selector, AMOUNT * 99 / 100, AMOUNT)
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // The operator cannot reach the settings
+    // ---------------------------------------------------------------------
+
+    function test_operatorCannotReachSetGuardConfig() public {
+        // FrogVault.execute only ever calls ISwapAdapter.swap(tokenIn, tokenOut, amountIn, minOut, vault, route) on
+        // the grant's adapter; the operator controls only the amounts and the route bytes, which must be a granted
+        // hash. Calldata for setGuardConfig as a route is not granted...
+        bytes memory loosen = abi.encodeCall(
+            GuardedUniswapV3Adapter.setGuardConfig, (address(vault), _config(true, true, 1000, 2000, 500, 3600))
+        );
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.RouteNotAllowed.selector, keccak256(loosen)));
+        vault.execute(grantId, AMOUNT, 1, loosen, block.timestamp);
+
+        // ...and even if an owner granted those bytes, the adapter receives them as a swap path, never as a call.
+        bytes32[] memory routes = new bytes32[](1);
+        routes[0] = keccak256(loosen);
+        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps[0] = _grantParams(routes);
+        vm.prank(owner);
+        uint256 id = vault.grant(ps)[0];
+        vm.prank(operator);
+        vm.expectRevert();
+        vault.execute(id, AMOUNT, 1, loosen, block.timestamp);
+        (, bool isDefault) = adapter.guardSettings(address(vault));
+        assertTrue(isDefault);
+    }
+
+    // ---------------------------------------------------------------------
     // Gas
     // ---------------------------------------------------------------------
 
@@ -689,6 +870,21 @@ contract PoolGuardMathTest is Test {
             assertLe(dev * lo, (hi - lo) * 10_000);
             assertGt((dev + 1) * lo, (hi - lo) * 10_000);
         }
+    }
+
+    function testFuzz_mulDivCheckedMatchesMulDivOrRevertsExplicitly(uint256 x, uint256 y, uint256 d) public {
+        d = bound(d, 1, type(uint256).max);
+        (uint256 high,) = Math.mul512(x, y);
+        if (high >= d) {
+            vm.expectRevert(PoolGuardMath.QuoteOverflow.selector);
+            this.mulDivChecked(x, y, d);
+        } else {
+            assertEq(this.mulDivChecked(x, y, d), Math.mulDiv(x, y, d));
+        }
+    }
+
+    function mulDivChecked(uint256 x, uint256 y, uint256 d) external pure returns (uint256) {
+        return PoolGuardMath.mulDivChecked(x, y, d);
     }
 
     function testFuzz_lessFee(uint128 amount, uint24 fee) public pure {
