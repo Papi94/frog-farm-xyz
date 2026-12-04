@@ -187,6 +187,9 @@ type Heartbeat struct {
 	ChainID         uint64              `json:"chainId"`
 	Vault           string              `json:"vault"`
 	PlanID          *string             `json:"planId"`
+	PlanKind        *string             `json:"planKind"`
+	SettingsStatus  *string             `json:"settingsStatus"`
+	SettingsInvalid *string             `json:"settingsInvalidCode"`
 	SettingsHash    *string             `json:"settingsHash"`
 	IndexedBlock    uint64              `json:"indexedBlock"`
 	Liveness        *HeartbeatLiveness  `json:"liveness"`
@@ -195,6 +198,14 @@ type Heartbeat struct {
 }
 
 func u64s(n uint64) string { return strconv.FormatUint(n, 10) }
+
+// strPtr is nil for the empty string, which the plan model uses for an absent code.
+func strPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
 
 func hashPtr(h *common.Hash) *string {
 	if h == nil {
@@ -258,6 +269,7 @@ func (s *Store) Heartbeat(vaultAddr common.Address, now uint64) (Heartbeat, bool
 	}
 	id := lowerHex(p.PlanID[:])
 	hb.PlanID, hb.SettingsHash, hb.Liveness = &id, hashPtr(p.SettingsHash), livenessView(p.Liveness)
+	hb.PlanKind, hb.SettingsStatus, hb.SettingsInvalid = strPtr(p.Kind), strPtr(p.SettingsStatus), strPtr(p.SettingsInvalidCode)
 	var recs []*Report
 	var latest *Execution
 	for _, g := range p.Grants {
@@ -340,7 +352,10 @@ type ActivityHire struct {
 	Block          uint64             `json:"block"`
 	TxHash         string             `json:"txHash"`
 	PlanID         string             `json:"planId"`
+	PlanKind       string             `json:"planKind"`
 	Farmhand       *string            `json:"farmhand"`
+	SettingsStatus *string            `json:"settingsStatus"`
+	SettingsCode   *string            `json:"settingsInvalidCode"`
 	ReplacedPlanID *string            `json:"replacedPlanId"`
 	Grants         []string           `json:"grants"`
 	SettingsHash   *string            `json:"settingsHash"`
@@ -610,12 +625,9 @@ func (snap *activitySnapshot) build() []activityItem {
 				break
 			}
 			h := &ActivityHire{ID: "tx:" + txHash, Kind: "hire", Time: base.time, Block: base.block, TxHash: txHash,
-				PlanID: lowerHex(p.PlanID[:]), ReplacedPlanID: hashPtr(p.ReplacedPlanID), Grants: []string{},
+				PlanID: lowerHex(p.PlanID[:]), PlanKind: p.Kind, ReplacedPlanID: hashPtr(p.ReplacedPlanID), Grants: []string{},
+				Farmhand: strPtr(p.Farmhand), SettingsStatus: strPtr(p.SettingsStatus), SettingsCode: strPtr(p.SettingsInvalidCode),
 				SettingsHash: hashPtr(p.HireSettingsHash), Raw: []ActivityRawEvent{}}
-			if p.Farmhand != "" {
-				fh := p.Farmhand
-				h.Farmhand = &fh
-			}
 			for _, id := range created {
 				if len(h.Grants) < maxItemGrants {
 					h.Grants = append(h.Grants, id)

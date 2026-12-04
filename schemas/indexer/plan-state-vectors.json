@@ -2835,14 +2835,192 @@
     {
       "name": "house-plan-settings-missing",
       "description": "Grants for a houseOperators member in a tx with no settings suffix: kind hosted, settingsStatus missing, farmhand and settings null, planId the grant tx. The Farmhand holds.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "missing",
+        "settingsInvalidCode": null,
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "house-plan-settings-invalid",
       "description": "Grants for a houseOperators member whose settings fail a check, such as buy-not-granted: kind hosted, settingsStatus invalid, settingsInvalidCode set, farmhand and settings null. The Farmhand holds.",
-      "input": null,
-      "want": null
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          },
+          {
+            "grantId": "8",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "status": "invalid",
+            "error": "buy-not-granted",
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": null,
+            "schema": null,
+            "settingsHash": null,
+            "stable": null
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": null,
+        "settingsHash": null,
+        "settingsStatus": "invalid",
+        "settingsInvalidCode": "buy-not-granted",
+        "state": "running",
+        "activity": "waiting",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "5",
+          "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
     },
     {
       "name": "primary-grant-sell-only",
@@ -3803,196 +3981,6 @@
           "grantId": "7",
           "sequence": "8",
           "reasonCode": "cooldown"
-        },
-        "replacedPlanId": null,
-        "previousPlans": []
-      }
-    },
-    {
-      "name": "hosted-settings-missing",
-      "description": "House-operator grants whose hire carried no settings suffix: kind hosted, settingsStatus missing, farmhand and settingsHash null. The state machine still runs.",
-      "input": {
-        "now": "1796388600",
-        "minTradeUsdE6": "5000000",
-        "houseOperators": [
-          "0x8959000000000000000000000000000000d05b00"
-        ],
-        "stables": [
-          {
-            "address": "0x600d000000000000000000000000000000000001",
-            "decimals": 6
-          }
-        ],
-        "grants": [
-          {
-            "grantId": "7",
-            "operator": "0x8959000000000000000000000000000000d05b00",
-            "tokenIn": "0x600d000000000000000000000000000000000001",
-            "tokenOut": "0x9a65000000000000000000000000000000000002",
-            "maxAmountPerTrade": "50000000",
-            "totalBudget": "200000000",
-            "spent": "0",
-            "expiry": "1798949268",
-            "revoked": false,
-            "revokedBlock": 0,
-            "revokedAt": "0",
-            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
-            "createdBlock": 43905462,
-            "createdAt": "1796357293"
-          },
-          {
-            "grantId": "8",
-            "operator": "0x8959000000000000000000000000000000d05b00",
-            "tokenIn": "0x9a65000000000000000000000000000000000002",
-            "tokenOut": "0x600d000000000000000000000000000000000001",
-            "maxAmountPerTrade": "50000000",
-            "totalBudget": "200000000",
-            "spent": "0",
-            "expiry": "1798949268",
-            "revoked": false,
-            "revokedBlock": 0,
-            "revokedAt": "0",
-            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
-            "createdBlock": 43905462,
-            "createdAt": "1796357293"
-          }
-        ],
-        "settings": [],
-        "reports": [
-          {
-            "grantId": "7",
-            "sequence": "5",
-            "kind": "hold",
-            "schemaVersion": "2",
-            "state": "waiting",
-            "reasonCode": "no-dip",
-            "checkedAt": "1796388540",
-            "nextCheckAt": "1796388840",
-            "receivedAt": "1796388542"
-          }
-        ],
-        "balances": {}
-      },
-      "want": {
-        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
-        "kind": "hosted",
-        "farmhand": null,
-        "settingsHash": null,
-        "settingsStatus": "missing",
-        "settingsInvalidCode": null,
-        "state": "running",
-        "activity": "waiting",
-        "endReason": null,
-        "liveness": {
-          "status": "live",
-          "lastCheckAt": "1796388540",
-          "nextCheckAt": "1796388840"
-        },
-        "latest": {
-          "grantId": "7",
-          "sequence": "5",
-          "reasonCode": "no-dip"
-        },
-        "replacedPlanId": null,
-        "previousPlans": []
-      }
-    },
-    {
-      "name": "hosted-settings-invalid",
-      "description": "House-operator grants whose hire settings failed a check: settingsStatus invalid with the verifier code (buy-not-granted), farmhand and settingsHash null.",
-      "input": {
-        "now": "1796388600",
-        "minTradeUsdE6": "5000000",
-        "houseOperators": [
-          "0x8959000000000000000000000000000000d05b00"
-        ],
-        "stables": [
-          {
-            "address": "0x600d000000000000000000000000000000000001",
-            "decimals": 6
-          }
-        ],
-        "grants": [
-          {
-            "grantId": "7",
-            "operator": "0x8959000000000000000000000000000000d05b00",
-            "tokenIn": "0x600d000000000000000000000000000000000001",
-            "tokenOut": "0x9a65000000000000000000000000000000000002",
-            "maxAmountPerTrade": "50000000",
-            "totalBudget": "200000000",
-            "spent": "0",
-            "expiry": "1798949268",
-            "revoked": false,
-            "revokedBlock": 0,
-            "revokedAt": "0",
-            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
-            "createdBlock": 43905462,
-            "createdAt": "1796357293"
-          },
-          {
-            "grantId": "8",
-            "operator": "0x8959000000000000000000000000000000d05b00",
-            "tokenIn": "0x9a65000000000000000000000000000000000002",
-            "tokenOut": "0x600d000000000000000000000000000000000001",
-            "maxAmountPerTrade": "50000000",
-            "totalBudget": "200000000",
-            "spent": "0",
-            "expiry": "1798949268",
-            "revoked": false,
-            "revokedBlock": 0,
-            "revokedAt": "0",
-            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
-            "createdBlock": 43905462,
-            "createdAt": "1796357293"
-          }
-        ],
-        "settings": [
-          {
-            "status": "invalid",
-            "error": "buy-not-granted",
-            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
-            "block": 43905462,
-            "blockTime": "1796357293",
-            "farmhand": null,
-            "schema": null,
-            "settingsHash": null,
-            "stable": null
-          }
-        ],
-        "reports": [
-          {
-            "grantId": "7",
-            "sequence": "5",
-            "kind": "hold",
-            "schemaVersion": "2",
-            "state": "waiting",
-            "reasonCode": "no-dip",
-            "checkedAt": "1796388540",
-            "nextCheckAt": "1796388840",
-            "receivedAt": "1796388542"
-          }
-        ],
-        "balances": {}
-      },
-      "want": {
-        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
-        "kind": "hosted",
-        "farmhand": null,
-        "settingsHash": null,
-        "settingsStatus": "invalid",
-        "settingsInvalidCode": "buy-not-granted",
-        "state": "running",
-        "activity": "waiting",
-        "endReason": null,
-        "liveness": {
-          "status": "live",
-          "lastCheckAt": "1796388540",
-          "nextCheckAt": "1796388840"
-        },
-        "latest": {
-          "grantId": "7",
-          "sequence": "5",
-          "reasonCode": "no-dip"
         },
         "replacedPlanId": null,
         "previousPlans": []
