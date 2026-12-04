@@ -1,4 +1,5 @@
 import { getAbiItem, isHex, size, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
+import { HIRE_ROSTER } from "@/config/hireRegistry";
 import type { ChainConfig } from "@/config/chains";
 import { frogVaultAbi } from "@/abi";
 import { scanLogRanges, scanRanges, sortActivity, type ActivityItem } from "@/lib/chainReads";
@@ -19,6 +20,7 @@ const ownerTopics: readonly Hex[] = ownerEvents.map((event) => toEventSelector(e
 type SettingsReader = Pick<PublicClient, "getTransaction" | "getTransactionReceipt" | "getBlockNumber" | "getLogs" | "readContract">;
 
 type Farmhand = FarmhandSettings["farmhand"];
+const currentFarmhands = HIRE_ROSTER.flatMap((entry) => entry.mode === "basket" ? [entry.id] : []);
 type IndexedHint = { hash: Hex; settingsHash?: Hex; farmhand?: Farmhand };
 export type CurrentFarmhandSettings<T> = {
   settings: T;
@@ -50,7 +52,7 @@ async function readIndexerHints(config: ChainConfig, vault: Address, farmhand: F
   if (!object(value) || value.chainId !== config.id || typeof value.vault !== "string" ||
       value.vault.toLowerCase() !== vault.toLowerCase() || !object(value.current)) return [];
   const current = value.current;
-  const variants: readonly Farmhand[] = farmhand ? [farmhand] : ["trench-digger", "balancer", "weathervane"];
+  const variants: readonly Farmhand[] = farmhand ? [farmhand] : currentFarmhands;
   return variants.flatMap((variant): IndexedHint[] => {
     const entry = current[variant];
     if (!object(entry) || entry.status !== "valid" || entry.farmhand !== variant ||
@@ -80,7 +82,8 @@ async function readCandidate<T>(
     if (tx.from.toLowerCase() !== owner.toLowerCase() || receipt.from.toLowerCase() !== owner.toLowerCase()) return undefined;
     const decoded = decodeSettingsCalldata(tx.input);
     if (hint.settingsHash && hint.settingsHash.toLowerCase() !== decoded.settingsHash.toLowerCase()) return undefined;
-    if (hint.farmhand && (!object(decoded.value) || decoded.value.farmhand !== hint.farmhand)) return undefined;
+    const farmhand = object(decoded.value) ? decoded.value.farmhand : undefined;
+    if (hint.farmhand ? farmhand !== hint.farmhand : !currentFarmhands.some((id) => id === farmhand)) return undefined;
     return {
       settings: validate(decoded.value), settingsHash: decoded.settingsHash,
       transactionHash: hint.hash, blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, source,

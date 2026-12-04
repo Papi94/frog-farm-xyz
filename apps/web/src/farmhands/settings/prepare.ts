@@ -12,7 +12,7 @@ import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type Setting
 
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
 export type HirePreparationCheck = HireCheck | {
-  code: "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable";
+  code: "farmhand-unavailable" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable";
   severity: HireCheck["severity"];
   text: string;
 };
@@ -45,6 +45,11 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   if (!parsed.ok) return stop(parsed.issues.map(({ path, message }) => ({
     code: "settings-invalid", severity: "blocking", text: `${path === "$" ? "Settings" : path.slice(1)}. ${message}`,
   })));
+
+  const entry = registry.roster.find(({ id }) => id === parsed.settings.farmhand);
+  if (entry?.mode !== "basket" || entry.availability !== "available") {
+    return stop([{ code: "farmhand-unavailable", severity: "blocking", text: "This Farmhand is unavailable for hire on this network." }]);
+  }
 
   const cadence = hireCadenceIssue(parsed.settings);
   if (cadence) return stop([{ code: "settings-invalid", severity: "blocking", text: cadence.message }]);

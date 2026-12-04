@@ -1,10 +1,22 @@
 import { getAddress } from "viem";
 import type { ChainConfig, PriceFeed, TokenInfo, AdapterInfo } from "./chains";
 
+export const HIRE_ROSTER = [
+  { id: "weathervane", name: "Weathervane", specialty: "Trend rider", mode: "basket" },
+  { id: "trench-digger", name: "Trench Digger", specialty: "Dip buyer", mode: "basket" },
+  { id: "blue-chip", name: "Blue Chip", specialty: "Stocks", mode: "planned", chainId: 8453 },
+  { id: "bring-your-own", name: "Bring your own agent", specialty: "Custom operator", mode: "custom", href: "/permissions?operator=custom" },
+] as const;
+
+type HireRosterEntry = (typeof HIRE_ROSTER)[number] & {
+  availability: "available" | "not-deployed" | "coming-soon" | "unavailable";
+};
+
 export type HireToken = Omit<TokenInfo, "feed"> & { feed: PriceFeed };
 export type HireRegistry = {
   chainId: number;
   deployment: "deployed" | "not-deployed";
+  roster: readonly HireRosterEntry[];
   settlement?: HireToken;
   assets: readonly HireToken[];
   adapter?: AdapterInfo;
@@ -30,12 +42,23 @@ export function getHireRegistry(config: ChainConfig): HireRegistry {
   const settlement = fed.find((token) => token.address.toLowerCase() === config.stockTrader?.stableToken.toLowerCase());
   const assets = [...fed.filter((token) => token !== settlement),
     ...(config.id === 8453 ? baseExtraAssets : config.id === 296 ? hederaHireTestTokens : [])];
+  const deployment = config.factory ? "deployed" : "not-deployed";
+  const adapter = config.adapters.find(({ kind }) => kind === "uniswap-v3" || (config.testnet && kind === "oracle-swap"));
+  const roster = HIRE_ROSTER.map((entry): HireRosterEntry => {
+    let availability: HireRosterEntry["availability"];
+    if (entry.mode === "planned") availability = config.id === entry.chainId ? "coming-soon" : "unavailable";
+    else if (deployment === "not-deployed") availability = "not-deployed";
+    else if (entry.mode === "basket" && (!settlement || !adapter || assets.length === 0)) availability = "unavailable";
+    else availability = "available";
+    return { ...entry, availability };
+  });
   return {
     chainId: config.id,
-    deployment: config.factory ? "deployed" : "not-deployed",
+    deployment,
+    roster,
     settlement,
     assets,
-    adapter: config.adapters.find(({ kind }) => kind === "uniswap-v3" || (config.testnet && kind === "oracle-swap")),
+    adapter,
     v3Pools: config.uniswapV3?.pools ?? [],
   };
 }

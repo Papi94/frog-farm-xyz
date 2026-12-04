@@ -105,7 +105,7 @@ Model output, API responses, and operator requests never reach this app's signin
 
 ## Hire settings
 
-The hire data layer supports Trench Digger, Balancer, and Weathervane. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
+The hire registry lists Weathervane, Trench Digger, Blue Chip, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. Blue Chip is planned for Base mainnet. Bring your own agent opens custom operator permissions. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
 
 The UI can use [`src/farmhands/settings/hooks.ts`](src/farmhands/settings/hooks.ts):
 
