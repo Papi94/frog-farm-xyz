@@ -174,9 +174,25 @@ type poolState struct {
 	Cardinality      uint16
 }
 
+// testnetChains are the only chains poolkeeper runs on. It trades with a hot key and exists only because nobody
+// arbitrages a testnet pool; on a mainnet it would be an unattended trader, so any other chain is refused before the
+// RPC is dialled, the key is read, or a transaction is built.
+var testnetChains = map[uint64]string{84532: "Base Sepolia", 296: "Hedera testnet"}
+
+// requireTestnet refuses every chain outside testnetChains.
+func requireTestnet(chainID uint64) error {
+	if _, ok := testnetChains[chainID]; !ok {
+		return fmt.Errorf("poolkeeper is TESTNET ONLY: chain %d is not an allowed testnet (84532 Base Sepolia, 296 Hedera testnet)", chainID)
+	}
+	return nil
+}
+
 func run(ctx context.Context, o options, logger *slog.Logger) error {
 	ch, err := config.LoadChain(o.chainConfig)
 	if err != nil {
+		return err
+	}
+	if err := requireTestnet(ch.ChainID); err != nil {
 		return err
 	}
 	k := &keeper{o: o, log: logger, clock: time.Now}
@@ -193,6 +209,9 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 	}
 	if k.chain.Uint64() != ch.ChainID {
 		return fmt.Errorf("RPC chain %d, config chain %d", k.chain, ch.ChainID)
+	}
+	if err := requireTestnet(k.chain.Uint64()); err != nil {
+		return err
 	}
 	if !o.dryRun {
 		path := os.Getenv("KEEPER_KEY_FILE")
@@ -224,6 +243,13 @@ func run(ctx context.Context, o options, logger *slog.Logger) error {
 		return err
 	}
 	k.fee = fee.Int64()
+	// One run at a time per state file: a manual run during a timer run would race on nonces, router allowances and
+	// the day's totals.
+	lock, err := lockState(o.stateFile)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	return k.once(ctx)
 }
 
@@ -294,6 +320,13 @@ func (k *keeper) once(ctx context.Context) error {
 	// Expected output: exact for a full move, proportional (a lower bound on a convex curve) for a capped one.
 	expectedOut := new(big.Int).Div(new(big.Int).Mul(mv.Out, amountIn), gross)
 	minOut := fraction(expectedOut, 10_000-k.o.slippageBps)
+	if minOut.Sign() <= 0 {
+		// A move this small rounds the floor to zero; never send a swap with amountOutMinimum 0.
+		k.log.Info("poolkeeper move too small for a non-zero minimum output; no swap", append(base, "reason", reason,
+			"tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(), "expectedOut", expectedOut.String())...)
+		st.record(now, "too-small", reason, nil, false)
+		return st.save(k.o.stateFile)
+	}
 	plan := append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(),
 		"fullMoveIn", gross.String(), "capped", capped, "expectedOut", expectedOut.String(), "minOut", minOut.String(),
 		"sqrtPriceLimitX96", step.String(), "stepped", step.Cmp(target) != 0,
@@ -351,22 +384,28 @@ func (k *keeper) once(ctx context.Context) error {
 	}
 	h, gas, err := k.send(ctx, k.o.router, data)
 	st.addGas(gas)
-	clearErr := k.clearAllowances(ctx, st)
 	if err != nil {
+		_ = k.clearAllowances(ctx, st)
 		st.record(now, "failed", reason, nil, false)
 		_ = st.save(k.o.stateFile)
 		return fmt.Errorf("swap: %w", err)
 	}
-	if clearErr != nil {
+	// The swap mined: count it against the daily cap and persist that before anything else can fail.
+	st.addSpent(in, amountIn)
+	st.record(now, "swapped", reason, &h, capped)
+	if err := st.save(k.o.stateFile); err != nil {
+		_ = k.clearAllowances(ctx, st)
+		return fmt.Errorf("save state after swap %s: %w", h.Hex(), err)
+	}
+	if err := k.clearAllowances(ctx, st); err != nil {
 		_ = st.save(k.o.stateFile)
-		return clearErr
+		return err
 	}
 	after, err := k.readPool(ctx)
 	if err != nil {
+		_ = st.save(k.o.stateFile)
 		return err
 	}
-	st.addSpent(in, amountIn)
-	st.record(now, "swapped", reason, &h, capped)
 	k.log.Info("poolkeeper re-centred", append(plan, "tx", h.Hex(),
 		"poolPriceAfter", humanPrice(after.SqrtP, k.tokens[0].Decimals, k.tokens[1].Decimals),
 		"deviationBpsAfter", deviationBps(after.SqrtP, target), "stepBpsMoved", deviationBps(after.SqrtP, ps.SqrtP),
