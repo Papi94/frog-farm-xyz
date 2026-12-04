@@ -359,6 +359,12 @@ func newProvider(cfg config.Config) (provider.Provider, error) {
 			Model:   p.Model,
 			Timeout: time.Duration(cfg.Chain.Execution.ProviderTimeoutSecs) * time.Second,
 		})
+	case "openrouter":
+		return provider.NewOpenRouter(provider.OpenRouterOptions{
+			APIKey:  cfg.OpenRouterAPIKey,
+			Model:   p.Model,
+			Timeout: time.Duration(cfg.Chain.Execution.ProviderTimeoutSecs) * time.Second,
+		})
 	case "mock":
 		choice, conf, err := provider.ParseMockAnswer(cfg.MockAnswer)
 		if err != nil {
