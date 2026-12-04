@@ -165,7 +165,16 @@ type Options struct {
 	// Farmhand and Strategy label the audit records of revocations delivered at startup, before any tick. Optional.
 	Farmhand string
 	Strategy audit.Strategy
+	// Interval is the tick interval: a v2 report's nextCheckAt is its checkedAt plus Interval. Zero means
+	// DefaultInterval.
+	Interval time.Duration
+	// CoalescePath is the file that keeps each grant's hold.v2 coalesce counter across restarts, in the unit's state
+	// directory. Empty keeps it in memory.
+	CoalescePath string
 }
+
+// DefaultInterval is the tick interval when Options.Interval is zero: the fleet's default of 5 minutes.
+const DefaultInterval = 5 * time.Minute
 
 // Reporter reports ticks to the indexer in the background.
 type Reporter struct {
@@ -185,6 +194,8 @@ type Reporter struct {
 	// repeats holds, by kind and grant, the configuration error last recorded and the repeats counted since. Worker
 	// only.
 	repeats map[repeatSlot]*repeatState
+	// coalesce counts each grant's repeated v2 holds. Worker only.
+	coalesce *coalescer
 
 	mu      sync.Mutex
 	closed  bool
@@ -217,10 +228,14 @@ func New(o Options) (*Reporter, error) {
 	if o.QueueSize <= 0 {
 		o.QueueSize = DefaultQueueSize
 	}
+	if o.Interval < time.Second {
+		o.Interval = DefaultInterval
+	}
 	r := &Reporter{
 		o: o, address: addr, auths: map[string]SignedAuthorization{}, acked: map[string]bool{}, rejected: map[string]string{},
 		build: builder{red: o.Redactor}, queue: make(chan tick, o.QueueSize), done: make(chan struct{}),
 		revocations: map[string]SignedAuthorization{}, repeats: map[repeatSlot]*repeatState{},
+		coalesce: openCoalescer(o.CoalescePath),
 	}
 	for _, a := range o.Authorizations {
 		au := a.Authorization
@@ -281,7 +296,7 @@ func (r *Reporter) Enqueue(rec audit.Record) {
 			r.o.Logger.Error("reporter: enqueue failed")
 		}
 	}()
-	t, ok := summarize(rec, r.o.Pairing)
+	t, ok := summarize(rec, r.o.Pairing, int64(r.o.Interval/time.Second))
 	if !ok {
 		return
 	}
@@ -438,7 +453,23 @@ func (r *Reporter) deliverRevocations(t tick) {
 func (r *Reporter) process(t tick) {
 	switch t.kind {
 	case decision.KindHold:
-		// A hold applies to every configured grant, so it is reported once per grant.
+		if t.sdk != nil {
+			// A v2 hold is the plan's: it is reported once, on the primary grant, the buy grant or else the sell grant
+			// (PLAN D8). The grants are in that order.
+			if len(r.grants) == 0 {
+				return
+			}
+			g := r.grants[0]
+			// Every other grant is still authorized once per run, so the indexer serves a current authorization for
+			// each live grant before its first decision.
+			for _, o := range r.grants[1:] {
+				r.authorize(t, o)
+			}
+			count, since := r.coalesce.hold(grantKey(g), t.sdk.reasons[0].Code, t.sdk.state, t.sdk.checkedAt)
+			r.send(t, g, report.KindHold, func() ([]byte, error) { return r.build.holdV2(t, count, since) })
+			return
+		}
+		// A v1 hold applies to every configured grant, so it is reported once per grant.
 		for _, g := range r.grants {
 			r.send(t, g, report.KindHold, func() ([]byte, error) { return r.build.hold(t, g) })
 		}
@@ -446,12 +477,26 @@ func (r *Reporter) process(t tick) {
 		if !r.active(t.grantID) {
 			return
 		}
-		// A signed transaction always gets its execution-context report. When the decision payload does not fit the
-		// v1 schema (an SDK strategy's provider "rules"), the decision still takes its sequence, unsent, so the
-		// execution-context can name it: a visible gap, like a dropped report, which verifiers already allow.
-		seq := r.sendOpt(t, t.grantID, report.KindDecision, func() ([]byte, error) { return r.build.decision(t) }, t.txHash != "")
+		decide := func() ([]byte, error) { return r.build.decision(t) }
+		execCtx := func(seq uint64) func() ([]byte, error) {
+			return func() ([]byte, error) { return r.build.executionContext(t, seq) }
+		}
+		if t.sdk != nil {
+			// A trade ends every grant's run of repeated holds.
+			for _, g := range r.grants {
+				r.coalesce.reset(grantKey(g))
+			}
+			decide = func() ([]byte, error) { return r.build.decisionV2(t) }
+			execCtx = func(seq uint64) func() ([]byte, error) {
+				return func() ([]byte, error) { return r.build.executionContextV2(t, seq) }
+			}
+		}
+		// A signed transaction always gets its execution-context report. When the decision payload does not fit its
+		// schema, the decision still takes its sequence, unsent, so the execution-context can name it: a visible gap,
+		// like a dropped report, which verifiers already allow.
+		seq := r.sendOpt(t, t.grantID, report.KindDecision, decide, t.txHash != "")
 		if seq != 0 && t.txHash != "" {
-			r.send(t, t.grantID, report.KindExecutionContext, func() ([]byte, error) { return r.build.executionContext(t, seq) })
+			r.send(t, t.grantID, report.KindExecutionContext, execCtx(seq))
 		}
 	}
 }

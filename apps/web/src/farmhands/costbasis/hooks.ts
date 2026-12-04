@@ -29,8 +29,8 @@ export function useTakeProfitProgress(config: ChainConfig, input?: TakeProfitPos
   return {
     query,
     progress: result,
-    currentValuation: result?.currentValuation,
-    signedValuation: input ? signedTakeProfitValuation(verifiedReports, config.id, input, result?.currentValuation) : undefined,
+    atCurrentPrice: result?.atCurrentPrice,
+    signed: input ? signedTakeProfitValuation(verifiedReports, config.id, input, result?.atCurrentPrice) : undefined,
     /** Agreement about the fills only. Runner and browser prices can differ. */
     verification: result ? { ...basisVerification(result.ledger, journal), label: "Fills verification" } : undefined,
     connected: Boolean(config.indexerUrl),

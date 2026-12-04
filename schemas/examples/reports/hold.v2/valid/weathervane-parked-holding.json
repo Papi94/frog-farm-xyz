@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "weathervane",
+    "version": "2.0.0",
+    "rulebook": "regime-switch-2.0.0"
+  },
+  "provider": {
+    "name": "rules"
+  },
+  "settingsHash": "0x7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d",
+  "dryRun": false,
+  "state": "parked",
+  "reasonCode": "parked-holding",
+  "reasons": [
+    {
+      "code": "parked-holding",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        },
+        {
+          "key": "since",
+          "kind": "time",
+          "value": "1796300000"
+        },
+        {
+          "key": "held",
+          "kind": "amount",
+          "value": "293000",
+          "decimals": 8,
+          "symbol": "tWBTC"
+        }
+      ]
+    },
+    {
+      "code": "cause-loss",
+      "fields": [
+        {
+          "key": "loss",
+          "kind": "bps",
+          "value": "-820"
+        },
+        {
+          "key": "limit",
+          "kind": "bps",
+          "value": "-800"
+        }
+      ]
+    }
+  ],
+  "watch": [],
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796388900",
+  "coalesce": {
+    "count": "1",
+    "sinceAt": "1796388600"
+  },
+  "checks": []
+}

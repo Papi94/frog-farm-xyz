@@ -181,3 +181,19 @@ func distBps(close int64, sum *big.Int, n int64) int64 {
 	num.Sub(num, new(big.Int).Mul(sum, big.NewInt(10_000)))
 	return num.Quo(num, sum).Int64()
 }
+
+// BuyLineE8 is the close the trend needs to turn on: the average MAE8 x (1 + bandBps), rounded down. A close above it
+// turns the trend on, so the next daily close must clear it.
+func (r Regime) BuyLineE8(bandBps int64) int64 { return mulBps(r.MAE8, 10_000+bandBps) }
+
+// CashLineE8 is the close that turns the trend off: MAE8 x (1 - bandBps), rounded down. A close below it moves to
+// cash.
+func (r Regime) CashLineE8(bandBps int64) int64 { return mulBps(r.MAE8, 10_000-bandBps) }
+
+func mulBps(v, bps int64) int64 {
+	x := new(big.Int).Mul(big.NewInt(v), big.NewInt(bps))
+	return x.Quo(x, big.NewInt(10_000)).Int64()
+}
+
+// NextCloseAt is when the next daily close is checked: the next 00:00 UTC, when the 23:00 bar has closed.
+func NextCloseAt(now time.Time) time.Time { return now.UTC().Truncate(day).Add(day) }

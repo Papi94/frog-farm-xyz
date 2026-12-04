@@ -1,0 +1,67 @@
+# Indexer read API
+
+These are JSON Schema 2020-12 documents for the indexer's public read endpoints (PLAN 2.7). Every endpoint is `GET`, sends `Cache-Control: no-cache`, and returns codes and numbers only. The indexer never writes prose: the UI renders every sentence from [../reports/catalog.json](../reports/catalog.json).
+
+| Schema | Endpoint | Built in |
+| --- | --- | --- |
+| [heartbeat.v1.schema.json](heartbeat.v1.schema.json) | `/v1/vaults/{v}/heartbeat`: liveness, the newest `report-record.v1` per plan grant, and the latest execution | B3 |
+| [activity.v1.schema.json](activity.v1.schema.json) | `/v1/vaults/{v}/activity?limit=&cursor=`: items of kind `checks`, `trade`, `hire`, `deposit`, `withdraw`, `stop`, `settings-update`, or `owner-call` | B3 (B4 adds deposit and withdraw) |
+| [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 |
+| [history.v1.schema.json](history.v1.schema.json) | `/v1/vaults/{v}/history?range=24h\|7d\|30d\|all`: up to 240 points and the markers | B5 |
+| [plan-state-vectors.json](plan-state-vectors.json) | Case list for the plan state machine and liveness. B3 fills `input` and `want`. | S0 lists, B3 fills |
+
+`/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
+
+Value conventions:
+
+- Addresses and hashes are lowercase hex.
+- Unix times, raw token amounts, USD E6, prices E8, bps, round IDs, sequences, and grant IDs are decimal strings. Signed values (`int`) may start with `-`.
+- `chainId`, block numbers, `logIndex`, token `decimals`, `book.fills`, and the small config integers (`window.max`, `window.seconds`, `window.usedNow`, `exit.upPct`, `exit.sellSharePct`, `takeProfit.upPct`, `feeds[].maxStaleness`) are JSON integers, as in PLAN's examples.
+- The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
+
+`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these.
+
+## Plan identity: one rule everywhere
+
+A plan is **hosted** when its grants are for an operator in the indexer config's `houseOperators`, and **byo** otherwise. Only verified settings name the Farmhand. So:
+
+| Kind | `settingsStatus` | `farmhand` | settings (`settings` or `settingsHash`) | `settingsInvalidCode` |
+| --- | --- | --- | --- | --- |
+| byo | null | null | null | null |
+| hosted | `verified` | set | set | null |
+| hosted | `missing` (no settings suffix on-chain) | null | null | null |
+| hosted | `invalid` (the settings failed a check) | null | null | a settings verifier code from `backend/internal/settings/codes.go` |
+
+A hosted plan whose settings are missing or invalid is still hosted, and its Farmhand holds. The members by payload are as follows; the schemas enforce the rule on each:
+
+- **summary `plan`:** `kind`, `farmhand`, `settingsStatus`, `settingsInvalidCode`, `settings`.
+- **summary `previousPlans[]` and `overlap.plans[]`:** `kind`, `farmhand`, `settingsStatus`.
+- **heartbeat:** `planKind`, `settingsStatus`, `settingsInvalidCode`, `settingsHash`. All four are null when `planId` is null.
+- **activity `hire`:** `planKind`, `farmhand`, `settingsStatus`, `settingsInvalidCode`, `settingsHash`. The name is `planKind`, because `kind` is the item kind.
+- **history markers:** carry `farmhand` only for a hosted plan with verified settings.
+
+The UI renders the catalog plan entries `settings-missing` or `settings-invalid`, and the plan entry for the code in the fine print. Every settings verifier code has one.
+
+## Fixtures
+
+The valid fixtures tell one story. Vault 1 (`0xc27e…1272`) runs a hosted Trench Digger plan for the house operator, anvil account 1. BYO fixtures use their own vault (`0xb100…0006`) and an external operator, anvil account 3.
+
+- Embedded `report-record.v1` objects are really signed with anvil's public development keys, the same ones `schemas/reports/vectors.json` uses.
+- Money and book numbers follow from balances and prices.
+
+`backend/internal/schemas` checks this in three tests:
+
+- `TestIndexerFixtureConsistency`: signatures; each record against its item; the identity rule and house operators; the state rules, catalog codes, money identities, and the replay of each balance from cashflows and the book.
+- `TestIndexerHistoryFixtures`: points and markers are in order and in range.
+- `TestIndexerFixtureStory`: history `seven-days`, activity `every-kind`, summary `trench-digger-take-profit`, and heartbeat `live-plan` agree.
+  - Every marker is an activity item with the same transaction, time, block, and amounts.
+  - Replaying the markers reproduces each point's net deposits, each marker's vault value, and the summary's balances.
+  - Grant spend, bought units, the hire, and the latest execution match.
+
+Plan states follow PLAN 2.2: `starting`, `running` (with `activity`), `parked`, and `finished` (with `endReason`). `activity` is set only while `running`, and `endReason` only when `finished`. `replaced` appears only in `previousPlans[]`. `liveness.status` is one of `first-check-pending`, `live` (now ≤ nextCheckAt + 120), `late` (≤ + 900), or `quiet`.
+
+Fixtures are in [../examples/indexer](../examples/indexer). Run the checks with:
+
+```sh
+cd backend && go test ./internal/schemas/
+```

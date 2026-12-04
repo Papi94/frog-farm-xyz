@@ -341,6 +341,14 @@ export interface VaultState {
 export const MAX_GRANTS_SHOWN = 50n;
 /** Page size for complete operator grant scans when a vault has more than MAX_GRANTS_SHOWN grants. */
 export const GRANT_PAGE_SIZE = 50;
+export const MAX_OPERATOR_GRANT_READS = 500;
+
+export class OperatorGrantScanLimitError extends Error {
+  constructor() {
+    super("This vault has more than " + MAX_OPERATOR_GRANT_READS + " permissions. Review them individually or use another vault");
+    this.name = "OperatorGrantScanLimitError";
+  }
+}
 
 export interface CompleteOperatorGrantsResult {
   grants: GrantView[];
@@ -362,7 +370,7 @@ export async function fetchGrant(client: Pick<PublicClient, "readContract">, vau
 /**
  * Pages through every grant id issued on `vault` (1 .. nextGrantId - 1) and returns the complete set of
  * grants belonging to `operator` (newest first) alongside the current block timestamp.
- * Avoids missing older live grants when `VaultState.omittedGrants > 0n`.
+ * Rejects vaults above the scan limit before reading a page so incomplete data cannot pass the hire guard.
  */
 export async function fetchAllOperatorGrants(
   client: GrantReadClient,
@@ -370,12 +378,17 @@ export async function fetchAllOperatorGrants(
   operator: Address,
   options: { pageSize?: number } = {},
 ): Promise<CompleteOperatorGrantsResult> {
-  const pageSize = Math.max(1, Math.floor(options.pageSize ?? GRANT_PAGE_SIZE));
+  const requestedPageSize = options.pageSize ?? GRANT_PAGE_SIZE;
+  const pageSize = Number.isFinite(requestedPageSize)
+    ? Math.min(GRANT_PAGE_SIZE, Math.max(1, Math.floor(requestedPageSize)))
+    : GRANT_PAGE_SIZE;
   const contract = { address: vault, abi: frogVaultAbi } as const;
   const [nextGrantId, block] = await Promise.all([
     client.readContract({ ...contract, functionName: "nextGrantId" }),
     client.getBlock(),
   ]);
+
+  if (nextGrantId - 1n > BigInt(MAX_OPERATOR_GRANT_READS)) throw new OperatorGrantScanLimitError();
 
   const grants: GrantView[] = [];
   if (nextGrantId <= 1n) {

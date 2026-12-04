@@ -364,3 +364,26 @@ func TestSignalsOnlyWhenTheGateIsOn(t *testing.T) {
 		}
 	}
 }
+
+// The gate watches the next release whose buy pause starts within 7 days, naming when buying pauses; a release
+// already in its window, or further than 7 days off, is not a watch line.
+func TestWatchNextRelease(t *testing.T) {
+	cpi := now.Add(3 * 24 * time.Hour)
+	b := calm().Signal(newsgate.RoleCalendar, now, time.Hour, calendar(
+		newsgate.Event{Kind: newsgate.KindFOMC, At: now.Add(2 * time.Hour)}, // its window is open now
+		newsgate.Event{Kind: newsgate.KindCPI, At: cpi},
+		newsgate.Event{Kind: newsgate.KindFOMC, At: now.Add(9 * 24 * time.Hour)},
+	))
+	got := newsgate.Guard{}.Watch(context.Background(), b.Build())
+	if len(got) != 1 || got[0].Code != sdk.CodeWatchNews {
+		t.Fatalf("watch = %+v", got)
+	}
+	ev, _ := got[0].Field("event")
+	at, _ := got[0].Field("at")
+	if ev.Text != newsgate.EventCPI || at.Int != cpi.Add(-newsgate.Blackout).Unix() {
+		t.Fatalf("watch = %+v", got)
+	}
+	if got := (newsgate.Guard{}).Watch(context.Background(), calm().Build()); len(got) != 0 {
+		t.Fatalf("calm: releases 30 days away are watched: %+v", got)
+	}
+}

@@ -1,0 +1,17 @@
+{
+  "chainId": 296,
+  "vault": "0xc9ba16c1be988e2d541948dcc09f68b096872e25",
+  "planId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+  "planKind": "hosted",
+  "settingsStatus": "missing",
+  "settingsInvalidCode": null,
+  "settingsHash": null,
+  "indexedBlock": 43922302,
+  "liveness": {
+    "status": "first-check-pending",
+    "lastCheckAt": null,
+    "nextCheckAt": null
+  },
+  "reports": [],
+  "latestExecution": null
+}

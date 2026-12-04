@@ -1,0 +1,56 @@
+{
+  "chainId": 296,
+  "vault": "0xC27EE903D5DBA3BB844A3AA15F303231ED9A1272",
+  "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+  "planKind": "hosted",
+  "settingsStatus": "verified",
+  "settingsInvalidCode": null,
+  "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+  "indexedBlock": 43922302,
+  "liveness": {
+    "status": "live",
+    "lastCheckAt": "1796388600",
+    "nextCheckAt": "1796388900"
+  },
+  "reports": [
+    {
+      "authorization": {
+        "authorization": {
+          "expiresAt": "1798949268",
+          "grantId": "7",
+          "nonce": "1",
+          "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+          "reporter": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+          "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272"
+        },
+        "signature": "0x2c407c5be75d12220342cc7e9501c13ff9e2b11f28a21b607ffb4a5a47fe091219c773421f9667a8e8aa78723e74c4260500766ff8e85e413b43a0cbaa79628b1b"
+      },
+      "chainId": 296,
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweDVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWM1YzVjNWMiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6InRXQlRDIn0seyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0NyJ9LHsia2V5IjoidGFyZ2V0UGN0Iiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTAwMCJ9LHsia2V5Ijoic2hhcmUiLCJraW5kIjoiYnBzIiwidmFsdWUiOiI1MDAwIn0seyJrZXkiOiJiYXNpcyIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTUwMDAwMDAwMDAifSx7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNTUyMTk5NzMwMCJ9XX0seyJjb2RlIjoibm8tZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJ0cmlnZ2VyIiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6ImRyb3AtMjRoIn0seyJrZXkiOiJuZWVkIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6InRXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoidHJpZ2dlciIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJkcm9wLTI0aCJ9LHsia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjUxOTU4MDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6InRVU0RDIn1dfSx7ImNvZGUiOiJ3YXRjaC10YWtlLXByb2ZpdCIsImZpZWxkcyI6W3sia2V5IjoidmFsdWUiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjE2NTAwMDAwMDAwIn1dfSx7ImNvZGUiOiJ3YXRjaC1uZXdzIiwiZmllbGRzIjpbeyJrZXkiOiJldmVudCIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJ1cy1jcGkifSx7ImtleSI6ImF0Iiwia2luZCI6InRpbWUiLCJ2YWx1ZSI6IjE3OTY3NDU2MDAifV19XSwicG9zaXRpb24iOnsiYXNzZXQiOiIweDlhNjUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiLCJmaWxscyI6IjMiLCJmaW5nZXJwcmludCI6IjB4YWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiJ9LCJjaGVja2VkQXQiOiIxNzk2Mzg4NjAwIiwibmV4dENoZWNrQXQiOiIxNzk2Mzg4OTAwIiwiY29hbGVzY2UiOnsiY291bnQiOiI2Iiwic2luY2VBdCI6IjE3OTYzODcxMDAifSwiY2hlY2tzIjpbeyJuYW1lIjoicHJpY2UtZnJlc2giLCJvayI6dHJ1ZX1dfQ==",
+      "receivedAt": 1796388601,
+      "report": {
+        "grantId": "7",
+        "issuedAt": "1796388600",
+        "kind": "hold",
+        "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+        "payloadHash": "0x6f204fc8b707215ba963a0d67450d07746d074f0c8ffd2edff836f84d7196137",
+        "reporter": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+        "sequence": "126",
+        "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272"
+      },
+      "schemaVersion": "1",
+      "signature": "0x7781b78ba8bfbbb95691428dbe9d9b3eb2ae4800b1c9b7d7be474e2b40baf978683ccf45d95f95f832faf7d2a2355a2d64f868a8252a7d26b782efd8ec9b07da1b"
+    }
+  ],
+  "latestExecution": {
+    "grantId": "7",
+    "txHash": "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+    "block": 43910000,
+    "blockTime": "1796365000",
+    "tokenIn": "0x600d000000000000000000000000000000000001",
+    "tokenOut": "0x9a65000000000000000000000000000000000002",
+    "amountIn": "50000000",
+    "amountOut": "97168",
+    "minAmountOut": "96500"
+  }
+}

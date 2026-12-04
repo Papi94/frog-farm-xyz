@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1",
+  "status": "case-list",
+  "filledBy": "D3 (internal/byo, generator and cast-check.sh); C4 consumes it (lib/byo/*).",
+  "format": "Positive cases carry the typed data in eth_signTypedData_v4 form, struct hash, digest, signatures and the fragment bundle; negative cases carry expectedError. Keys are anvil's public development accounts, as in schemas/reports/vectors.json. Filled by D3.",
+  "cases": [
+    {
+      "name": "pairing-typehash",
+      "description": "AgentPairing type hash and domain separator for chain 296 and the fixed vault.",
+      "vector": null
+    },
+    {
+      "name": "pairing-no-initial-proposal",
+      "description": "Both signatures over a pairing with zero initialProposalHash.",
+      "vector": null
+    },
+    {
+      "name": "pairing-with-initial-grant",
+      "description": "A pairing whose initialProposalHash is keccak256 of the embedded permit.grant payload bytes.",
+      "vector": null
+    },
+    {
+      "name": "pairing-operator-equals-reporter",
+      "description": "Rejected: operator equals reporter.",
+      "vector": null
+    },
+    {
+      "name": "pairing-altered-operator",
+      "description": "Rejected: operator changed after signing; signer-mismatch on the operator signature.",
+      "vector": null
+    },
+    {
+      "name": "pairing-wrong-chain",
+      "description": "Rejected: signed for another chainId.",
+      "vector": null
+    },
+    {
+      "name": "pairing-high-s",
+      "description": "Rejected: high-s operator signature.",
+      "vector": null
+    },
+    {
+      "name": "pairing-nonzero-playbook",
+      "description": "Rejected: non-zero playbookHash.",
+      "vector": null
+    },
+    {
+      "name": "proposal-typehash",
+      "description": "AgentProposal type hash and domain separator.",
+      "vector": null
+    },
+    {
+      "name": "proposal-permit-grant",
+      "description": "A permit.grant proposal signed by the operator.",
+      "vector": null
+    },
+    {
+      "name": "proposal-permit-change-by-reporter",
+      "description": "A permit.change proposal signed by an authorized reporter.",
+      "vector": null
+    },
+    {
+      "name": "proposal-permit-revoke-reason",
+      "description": "A permit.revoke with reason byo-goal-reached.",
+      "vector": null
+    },
+    {
+      "name": "proposal-payload-hash-mismatch",
+      "description": "Rejected: payload bytes changed.",
+      "vector": null
+    },
+    {
+      "name": "proposal-expired",
+      "description": "Rejected: expiresAt more than 72 h after issuedAt.",
+      "vector": null
+    },
+    {
+      "name": "fingerprint-words",
+      "description": "The 4 words and operator suffix for the fixed chain, vault, operator and reporter.",
+      "vector": null
+    },
+    {
+      "name": "state-hash-permit-change",
+      "description": "stateHash over the replaced grant's struct, token configs and adapter flag at basedOnBlock.",
+      "vector": null
+    }
+  ]
+}

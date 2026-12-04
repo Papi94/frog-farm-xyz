@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:catalog:v1",
+  "title": "Reason catalog, version 1",
+  "description": "The one copy catalog (PLAN 2.1 rule 3): reason code to the template that says it in plain words, plus the typed fields the template needs. Generated from the Go journal templates by cmd/catalog (B1b) with a -check in CI; S0 ships a hand-written seed with source \"seed\". Lookup for a report reason: strategies[strategy.name][code], then shared[code]; an x- code renders custom with {code} set to the code in code style; anything else renders fallback. plan holds the plan state, activity, end reason and liveness lines; chain holds summary.chainNote lines. A name field renders names[value] when present, else the value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "source",
+    "names",
+    "fallback",
+    "custom",
+    "shared",
+    "strategies",
+    "plan"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "source": {
+      "enum": [
+        "seed",
+        "cmd/catalog"
+      ]
+    },
+    "names": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9-]{1,32}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48,
+        "pattern": "^[A-Za-z0-9 ]+$"
+      }
+    },
+    "fallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template"
+      ],
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/template"
+        }
+      }
+    },
+    "custom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template"
+      ],
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/template",
+          "pattern": "\\{code\\}"
+        }
+      }
+    },
+    "shared": {
+      "$ref": "#/$defs/codeMap"
+    },
+    "strategies": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/codeMap"
+      }
+    },
+    "plan": {
+      "$ref": "#/$defs/codeMap"
+    }
+  },
+  "$defs": {
+    "template": {
+      "description": "sdk.CheckTemplate rules: 1 to 240 bytes, no parentheses, em or en dashes, or control characters; {key} placeholders name fields.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^[^()—–\u0000-\u001f]+$"
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "group",
+        "template",
+        "fields"
+      ],
+      "properties": {
+        "group": {
+          "enum": [
+            "reason",
+            "watch",
+            "plan",
+            "chain"
+          ]
+        },
+        "template": {
+          "$ref": "#/$defs/template"
+        },
+        "fields": {
+          "description": "Every field the template needs, by key and kind, in placeholder order. A reason may carry more fields; extra ones are listed in the fine print.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"
+              },
+              "kind": {
+                "enum": [
+                  "bps",
+                  "count",
+                  "seconds",
+                  "time",
+                  "price-e8",
+                  "amount",
+                  "symbol",
+                  "name",
+                  "prob"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "codeMap": {
+      "type": "object",
+      "propertyNames": {
+        "maxLength": 48,
+        "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  }
+}

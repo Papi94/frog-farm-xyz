@@ -57,18 +57,28 @@ const VectorChainID = 8453
 // SchemasDir is the repository's schemas directory relative to a package under internal/indexer.
 const SchemasDir = "../../../../schemas"
 
+// ReportVector is one signed report of schemas/reports/vectors.json.
+type ReportVector struct {
+	Name          string          `json:"name"`
+	Payload       string          `json:"payload"`
+	PayloadBase64 string          `json:"payloadBase64"`
+	Request       json.RawMessage `json:"request"`
+}
+
 // Vectors is the part of schemas/reports/vectors.json the indexer tests use.
 type Vectors struct {
 	Authorizations []struct {
 		Name    string          `json:"name"`
 		Request json.RawMessage `json:"request"`
 	} `json:"authorizations"`
-	Reports []struct {
-		Name          string          `json:"name"`
-		Payload       string          `json:"payload"`
-		PayloadBase64 string          `json:"payloadBase64"`
-		Request       json.RawMessage `json:"request"`
-	} `json:"reports"`
+	Reports []ReportVector `json:"reports"`
+	// ReportsV2 are payload v2 reports with sequences after Reports.
+	ReportsV2 []ReportVector `json:"reportsV2"`
+	// NegativeV2 are signed v2 reports whose payloads ingest must reject with ExpectedError.
+	NegativeV2 []struct {
+		ReportVector
+		ExpectedError string `json:"expectedError"`
+	} `json:"negativeV2"`
 	Negative []struct {
 		Name                 string          `json:"name"`
 		AuthorizationRequest json.RawMessage `json:"authorizationRequest"`

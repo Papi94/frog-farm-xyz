@@ -1,7 +1,7 @@
 ---
 slug: safety-and-price-check
 title: Vault limits and the price check
-eyebrow: Guide 4 of 8
+eyebrow: Guide 5 of 8
 summary: How the built-in Chainlink price check blocks bad fills, what your vault enforces versus what Farmhand code promises, and honest risks.
 readTime: 3 min read
 art: pagePriceCheck
@@ -51,4 +51,4 @@ Farmhands can lose money. Your vault limits how much.
 
 ## Next step
 
-See how ownership, deposits, and withdrawals work in [Your vault](/docs/your-vault).
+See how trades, decision notes, and results appear in [Activity and results](/docs/activity-and-results).

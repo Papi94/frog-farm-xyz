@@ -673,3 +673,50 @@ func TestEngineRefusesUnsafeTokens(t *testing.T) {
 	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 })), sdk.CodeSpreadTooWide, "")
 	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true })), sdk.CodeOracleUnchecked, "")
 }
+
+// A trend-off tick waits in cash and watches the close that would turn the trend on: MA x 1.03 with the 3% buffer,
+// from the same tick's trend reason, and when that close is checked. While on target it holds and watches the line
+// below. Pauses and parks map to their states.
+func TestWatchLinesAndStates(t *testing.T) {
+	o := eval(t, settings(nil), mkt(now, stayOff))
+	wantHold(t, o, CodeInCash, "")
+	if o.State != sdk.StateWaiting || o.Reasons[0].Code != CodeInCash {
+		t.Fatalf("state %q reasons %+v", o.State, o.Reasons)
+	}
+	trend, ok := reason(o, CodeTrend)
+	ma, _ := trend.Field("ma")
+	if !ok || ma.Int <= 0 {
+		t.Fatalf("trend = %+v", trend)
+	}
+	if len(o.Watch) != 2 || o.Watch[0].Code != sdk.CodeWatchBuyLine || o.Watch[1].Code != sdk.CodeWatchCloseAt {
+		t.Fatalf("watch = %+v", o.Watch)
+	}
+	line, _ := o.Watch[0].Field("price")
+	if want := ma.Int * 103 / 100; line.Int != want || line.Int != ma.Int*10_300/10_000 {
+		t.Fatalf("buy line %d, want ma %d x 1.03 = %d", line.Int, ma.Int, want)
+	}
+	at, _ := o.Watch[1].Field("at")
+	if at.Int != now.UTC().Truncate(24*time.Hour).Add(24*time.Hour).Unix() {
+		t.Fatalf("close at %d", at.Int)
+	}
+
+	onTarget := mkt(now, stayOn).AssetBalance(big.NewInt(1_200_000)).StableBalance(sdktest.USDC(400))
+	o = eval(t, settings(nil), onTarget)
+	trend, _ = reason(o, CodeTrend)
+	ma, _ = trend.Field("ma")
+	if o.State != sdk.StateHolding || len(o.Watch) == 0 || o.Watch[0].Code != sdk.CodeWatchCashLine {
+		t.Fatalf("on target: state %q watch %+v", o.State, o.Watch)
+	}
+	if line, _ := o.Watch[0].Field("price"); line.Int != ma.Int*9_700/10_000 {
+		t.Fatalf("cash line %d, ma %d", line.Int, ma.Int)
+	}
+
+	spec := Spec()
+	for code, want := range map[sdk.Code]sdk.State{CodeBuyPause: sdk.StatePaused, CodeFlipPause: sdk.StatePaused,
+		CodeFillCost: sdk.StatePaused, CodeParked: sdk.StateParked, CodeParkedHolding: sdk.StateParked, CodeParkExit: sdk.StateParked,
+		CodeOnTarget: sdk.StateHolding, CodeInCash: sdk.StateWaiting, newsgate.CodeCPI: sdk.StatePaused} {
+		if got := spec.StateOf(code); got != want {
+			t.Errorf("%s: state %q, want %q", code, got, want)
+		}
+	}
+}

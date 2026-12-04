@@ -1,7 +1,7 @@
 ---
 slug: your-vault
 title: Your vault
-eyebrow: Guide 5 of 8
+eyebrow: Guide 2 of 8
 summary: Your own smart contract, deposits, owner-only withdrawals, and owner-only transactions.
 readTime: 2 min read
 art: pageVault
@@ -50,4 +50,4 @@ Vaults are live today on **Base Sepolia** and **Hedera testnet**.
 
 ## Next step
 
-See how trades, decision notes, and results appear in [Activity and results](/docs/activity-and-results).
+Once your vault is funded, read [Hiring a Farmhand](/docs/hiring-an-agent) to choose the permissions you want to grant.
