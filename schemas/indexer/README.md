@@ -19,15 +19,44 @@ Value conventions:
 - `chainId`, block numbers, `logIndex`, token `decimals`, `book.fills`, and the small config integers (`window.max`, `window.seconds`, `window.usedNow`, `exit.upPct`, `exit.sellSharePct`, `takeProfit.upPct`, `feeds[].maxStaleness`) are JSON integers, as in PLAN's examples.
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
-`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these. A hosted `hire` item has both `farmhand` and `settingsHash`; a BYO hire has both null. In `summary`, a `byo` plan has `farmhand`, `settings`, `settingsStatus`, and `settingsInvalidCode` all null. A `hosted` plan always has a `settingsStatus`:
+`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these.
 
-- `verified`: `farmhand` and `settings` are set.
-- `missing` (no settings suffix on-chain) or `invalid`: `farmhand` and `settings` are null, and the Farmhand holds.
-- `settingsInvalidCode` is set exactly when the status is `invalid`. It names the settings verifier code (`backend/internal/settings/codes.go`), such as `schema-invalid` or `buy-not-granted`.
+## Plan identity: one rule everywhere
 
-The UI renders the catalog's plan entries `settings-missing` or `settings-invalid`, plus the plan entry for the code in the fine print. Every verifier code has one. The schemas enforce these pairings.
+A plan is **hosted** when its grants are for an operator in the indexer config's `houseOperators`, and **byo** otherwise. Only verified settings name the Farmhand. So:
 
-The valid fixtures form one coherent story. Embedded `report-record.v1` objects are really signed with anvil's public development keys, the same ones `schemas/reports/vectors.json` uses. They match their fixture's vault, grant, transaction, tokens, amounts, strategy, state, and times. Money and book numbers follow from balances and prices. `backend/internal/schemas` checks all of this (`TestIndexerFixtureConsistency`).
+| Kind | `settingsStatus` | `farmhand` | settings (`settings` or `settingsHash`) | `settingsInvalidCode` |
+| --- | --- | --- | --- | --- |
+| byo | null | null | null | null |
+| hosted | `verified` | set | set | null |
+| hosted | `missing` (no settings suffix on-chain) | null | null | null |
+| hosted | `invalid` (the settings failed a check) | null | null | a settings verifier code from `backend/internal/settings/codes.go` |
+
+A hosted plan whose settings are missing or invalid is still hosted, and its Farmhand holds. The members by payload are as follows; the schemas enforce the rule on each:
+
+- **summary `plan`:** `kind`, `farmhand`, `settingsStatus`, `settingsInvalidCode`, `settings`.
+- **summary `previousPlans[]` and `overlap.plans[]`:** `kind`, `farmhand`, `settingsStatus`.
+- **heartbeat:** `planKind`, `settingsStatus`, `settingsInvalidCode`, `settingsHash`. All four are null when `planId` is null.
+- **activity `hire`:** `planKind`, `farmhand`, `settingsStatus`, `settingsInvalidCode`, `settingsHash`. The name is `planKind`, because `kind` is the item kind.
+- **history markers:** carry `farmhand` only for a hosted plan with verified settings.
+
+The UI renders the catalog plan entries `settings-missing` or `settings-invalid`, and the plan entry for the code in the fine print. Every settings verifier code has one.
+
+## Fixtures
+
+The valid fixtures tell one story. Vault 1 (`0xc27e…1272`) runs a hosted Trench Digger plan for the house operator, anvil account 1. BYO fixtures use their own vault (`0xb100…0006`) and an external operator, anvil account 3.
+
+- Embedded `report-record.v1` objects are really signed with anvil's public development keys, the same ones `schemas/reports/vectors.json` uses.
+- Money and book numbers follow from balances and prices.
+
+`backend/internal/schemas` checks this in three tests:
+
+- `TestIndexerFixtureConsistency`: signatures; each record against its item; the identity rule and house operators; the state rules, catalog codes, money identities, and the replay of each balance from cashflows and the book.
+- `TestIndexerHistoryFixtures`: points and markers are in order and in range.
+- `TestIndexerFixtureStory`: history `seven-days`, activity `every-kind`, summary `trench-digger-take-profit`, and heartbeat `live-plan` agree.
+  - Every marker is an activity item with the same transaction, time, block, and amounts.
+  - Replaying the markers reproduces each point's net deposits, each marker's vault value, and the summary's balances.
+  - Grant spend, bought units, the hire, and the latest execution match.
 
 Plan states follow PLAN 2.2: `starting`, `running` (with `activity`), `parked`, and `finished` (with `endReason`). `activity` is set only while `running`, and `endReason` only when `finished`. `replaced` appears only in `previousPlans[]`. `liveness.status` is one of `first-check-pending`, `live` (now ≤ nextCheckAt + 120), `late` (≤ + 900), or `quiet`.
 

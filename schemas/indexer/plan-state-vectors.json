@@ -2833,6 +2833,18 @@
       }
     },
     {
+      "name": "house-plan-settings-missing",
+      "description": "Grants for a houseOperators member in a tx with no settings suffix: kind hosted, settingsStatus missing, farmhand and settings null, planId the grant tx. The Farmhand holds.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "house-plan-settings-invalid",
+      "description": "Grants for a houseOperators member whose settings fail a check, such as buy-not-granted: kind hosted, settingsStatus invalid, settingsInvalidCode set, farmhand and settings null. The Farmhand holds.",
+      "input": null,
+      "want": null
+    },
+    {
       "name": "primary-grant-sell-only",
       "description": "The primary grant is the sell grant when no buy grant is live; its newest report drives activity.",
       "input": {
