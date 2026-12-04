@@ -12,17 +12,26 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
+type reportVector struct {
+	Name          string          `json:"name"`
+	PayloadBase64 string          `json:"payloadBase64"`
+	Request       json.RawMessage `json:"request"`
+}
+
 // reportVectors is the part of schemas/reports/vectors.json the schema tests use.
 type reportVectors struct {
 	Authorizations []struct {
 		Name    string          `json:"name"`
 		Request json.RawMessage `json:"request"`
 	} `json:"authorizations"`
-	Reports []struct {
-		Name          string          `json:"name"`
-		PayloadBase64 string          `json:"payloadBase64"`
-		Request       json.RawMessage `json:"request"`
-	} `json:"reports"`
+	Reports []reportVector `json:"reports"`
+	// ReportsV2 are the payload v2 vectors, kept apart so v1-only verifiers keep passing until they read v2.
+	ReportsV2 []reportVector `json:"reportsV2"`
+	// NegativeV2 are signed v2 reports whose payloads break a v2 rule.
+	NegativeV2 []struct {
+		reportVector
+		ExpectedError string `json:"expectedError"`
+	} `json:"negativeV2"`
 	Negative []struct {
 		Name                 string          `json:"name"`
 		AuthorizationRequest json.RawMessage `json:"authorizationRequest"`
@@ -76,13 +85,15 @@ func runSchema(t *testing.T, schema, dir string, kinds []string, goCheck func([]
 }
 
 func TestReportPayloadSchemaFixtures(t *testing.T) {
-	for _, kind := range []string{"decision", "hold", "execution-context"} {
-		t.Run(kind, func(t *testing.T) {
-			// report.ValidatePayload, which the reporter runs before signing, must agree with the schema on every
-			// fixture. It includes the byte-level payload rules.
-			runSchema(t, "reports/payloads/"+kind+".v1.schema.json", "reports/"+kind+".v1",
-				[]string{"valid", "invalid"}, func(b []byte) error { return report.ValidatePayload(kind, b) })
-		})
+	for _, version := range []string{"v1", "v2"} {
+		for _, kind := range []string{"decision", "hold", "execution-context"} {
+			t.Run(kind+"."+version, func(t *testing.T) {
+				// report.ValidatePayload, which the reporter runs before signing, must agree with the schema on every
+				// fixture. It includes the byte-level payload rules and chooses the schema by schemaVersion.
+				runSchema(t, "reports/payloads/"+kind+"."+version+".schema.json", "reports/"+kind+"."+version,
+					[]string{"valid", "invalid"}, func(b []byte) error { return report.ValidatePayload(kind, b) })
+			})
+		}
 	}
 }
 
@@ -136,7 +147,7 @@ func TestReportVectorsMatchSchemas(t *testing.T) {
 			t.Errorf("%s: %v", a.Name, err)
 		}
 	}
-	for _, r := range v.Reports {
+	for _, r := range append(append([]reportVector(nil), v.Reports...), v.ReportsV2...) {
 		if err := schemaValid(reqSchema, r.Request); err != nil {
 			t.Errorf("%s: %v", r.Name, err)
 		}
@@ -148,12 +159,30 @@ func TestReportVectorsMatchSchemas(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := compile(t, "reports/payloads/"+req.Report.Kind+".v1.schema.json")
+		version, err := report.PayloadVersion(payload)
+		if err != nil {
+			t.Fatalf("%s: %v", r.Name, err)
+		}
+		s := compile(t, "reports/payloads/"+req.Report.Kind+".v"+version+".schema.json")
 		if err := schemaValid(s, payload); err != nil {
 			t.Errorf("%s payload: %v", r.Name, err)
 		}
 		if err := report.ValidatePayload(req.Report.Kind, payload); err != nil {
 			t.Errorf("%s payload: Go check: %v", r.Name, err)
+		}
+	}
+	// The v2 payload negatives are schema-valid requests. Some payloads fit the JSON Schema and break only a rule
+	// it cannot express (catalog, unique keys, reasonCode); report.ValidatePayload rejects every one.
+	for _, n := range v.NegativeV2 {
+		if err := schemaValid(reqSchema, n.Request); err != nil {
+			t.Errorf("%s: %v", n.Name, err)
+		}
+		payload, err := base64.StdEncoding.DecodeString(n.PayloadBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := report.CodeOf(report.ValidatePayload(report.KindHold, payload)); got != n.ExpectedError {
+			t.Errorf("%s payload: Go check code %q, want %q", n.Name, got, n.ExpectedError)
 		}
 	}
 	for _, n := range v.Negative {
