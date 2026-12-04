@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "7fc3343bfbe3d9a5d4b513c970eacd23ff9d821f",
+  "schemaCommit": "0e9fe90623b299d04fa602eb73feedde38e28f34",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -859,7 +859,7 @@
     },
     {
       "path": "schemas/farmhands/costbasis-vectors.json",
-      "gitBlob": "3b73b3427db23922cd88e27598c3bdc4bf723e5e"
+      "gitBlob": "f55a4d13d6d8b89f84ce9b1788d1d9780ab3e67d"
     },
     {
       "path": "schemas/farmhands/trench-digger.v1.schema.json",
@@ -882,5 +882,5 @@
       "gitBlob": "f88d744921d1a58f8eb17f78b748edcb417c5b70"
     }
   ],
-  "vectorCommit": "7fc3343bfbe3d9a5d4b513c970eacd23ff9d821f"
+  "vectorCommit": "0e9fe90623b299d04fa602eb73feedde38e28f34"
 }

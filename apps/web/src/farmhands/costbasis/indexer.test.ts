@@ -52,6 +52,8 @@ it("fetches the chain-scoped Go ledger, exposes its exact position and compares 
   const progress = positionProgress(ledger!, request, prices);
   expect(progress.position).toMatchObject({ units: 45_000n, cost: 20_000_000n, realized: 2_000_000n, buysSinceSell: 0n });
   expect(progress.exit).toEqual({ open: true, start: 2, target: 90_000n, sold: 45_000n, remaining: 45_000n });
+  expect(positionProgress(ledger!, { ...request, resetAt: 1007n }, prices).exit).toEqual(progress.exit);
+  expect(positionProgress(ledger!, { ...request, resetAt: 1008n }, prices).exit).toMatchObject({ open: false });
   expect(progress).toMatchObject({ basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, targetPct: 1000n, reached: true });
   expect(progress.fills.map(({ side, txHash }) => [side, txHash])).toEqual([["buy", hashes[0]], ["buy", hashes[1]], ["sell", hashes[2]]]);
   expect(positionProgress(ledger!, request)).toMatchObject({ basisE8: undefined, valueE8: undefined, reached: undefined });

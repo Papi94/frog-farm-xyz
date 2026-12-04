@@ -5,8 +5,9 @@ import { computePosition, evaluatePosition, exitOf, fillFingerprint, sellAmount,
 
 const pricesFrom = ({ assetE8, stableE8, ...decimals }: typeof vectors.cases[number]["prices"]) =>
   ({ ...decimals, assetE8: BigInt(assetE8), stableE8: BigInt(stableE8) });
-const fillsFrom = (fills: readonly { side: string; paid: string; got: string }[]): BasisFill[] =>
-  fills.map(({ side, paid, got }) => ({ side: side as BasisFill["side"], paid: BigInt(paid), got: BigInt(got) }));
+const fillsFrom = (fills: readonly { side: string; paid: string; got: string; at?: number }[]): BasisFill[] =>
+  fills.map(({ side, paid, got, at }) => ({ side: side as BasisFill["side"], paid: BigInt(paid), got: BigInt(got),
+    at: at === undefined ? undefined : BigInt(at) }));
 
 it.each(vectors.cases)("matches cost-basis vector $name", ({ fills, prices, upPct, sellSharePct, expect: expected, error }) => {
   const run = () => {
@@ -25,8 +26,8 @@ it.each(vectors.sellGrant)("matches sell sizing vector $name", ({ buyBudget, pri
   });
 });
 
-it.each(vectors.exit)("matches exit vector $name", ({ fills, sellSharePct, expect: expected }) => {
-  expect(exitOf(fillsFrom(fills), BigInt(sellSharePct))).toMatchObject({
+it.each(vectors.exit)("matches exit vector $name", ({ fills, sellSharePct, resetAt, expect: expected }) => {
+  expect(exitOf(fillsFrom(fills), BigInt(sellSharePct), BigInt(resetAt ?? 0))).toMatchObject({
     open: expected.open, target: BigInt(expected.target), sold: BigInt(expected.sold), remaining: BigInt(expected.remaining),
   });
 });

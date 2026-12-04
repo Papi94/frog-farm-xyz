@@ -10,7 +10,7 @@ import { basisVerification, positionProgress, readCostBasisPrices, type JournalB
 export function useTakeProfitProgress(config: ChainConfig, input?: TakeProfitPosition, journal?: JournalBasisEvidence) {
   const query = useQuery({
     queryKey: ["take-profit-progress", config.id, config.rpcUrl, config.indexerUrl, input?.vault, input?.stable, input?.asset,
-      input?.buyGrantId.toString(), input?.sellGrantId.toString(), input?.upPct, input?.sellSharePct],
+      input?.buyGrantId.toString(), input?.sellGrantId.toString(), input?.upPct, input?.sellSharePct, input?.resetAt?.toString()],
     enabled: Boolean(config.indexerUrl && input),
     queryFn: async ({ signal }) => {
       if (!input) return null;

@@ -1,6 +1,6 @@
 import { concatHex, keccak256, type Hex } from "viem";
 
-export type BasisFill = { side: "buy" | "sell"; paid: bigint; got: bigint };
+export type BasisFill = { side: "buy" | "sell"; paid: bigint; got: bigint; at?: bigint };
 export type BasisPrices = { assetE8: bigint; stableE8: bigint; assetDecimals: number; stableDecimals: number };
 
 export class CostBasisError extends Error {
@@ -93,10 +93,11 @@ export function sellGrantLimits(buyBudget: bigint, prices: BasisPrices) {
   return { maxAmountPerTrade: ceilDivide(numerator * 110n, denominator), totalBudget: ceilDivide(numerator * 200n, denominator) };
 }
 
-/** A take-profit sale run is the consecutive sells after the most recent buy. */
-export function exitOf(fills: readonly BasisFill[], sharePct: bigint) {
+/** Count only trailing sells under the current settings. Earlier sales still reduce the position. */
+export function exitOf(fills: readonly BasisFill[], sharePct: bigint, resetAt = 0n) {
   let start = fills.length;
   while (start > 0 && fills[start - 1].side === "sell") start--;
+  while (start < fills.length && (fills[start].at ?? 0n) < resetAt) start++;
   if (start === fills.length) return { open: false, start: -1, target: 0n, sold: 0n, remaining: 0n };
 
   const before = computePosition(fills.slice(0, start));

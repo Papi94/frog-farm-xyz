@@ -11,6 +11,8 @@ export type TakeProfitPosition = {
   /** Whole percentage points from the signed exit settings. */
   upPct: number;
   sellSharePct?: 25 | 50 | 100;
+  /** The verified current settings transaction's block timestamp, in seconds. */
+  resetAt?: bigint;
 };
 
 /** Optional evidence from the runner's journal (`basis.book` or `position.fingerprint`). */
@@ -66,7 +68,7 @@ export function basisVerification(ledger: FillsLedger, journal?: JournalBasisEvi
 
 /** Build the indexer's position for the selected pair. Status separately records journal reconciliation. */
 export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition, prices?: BasisPrices) {
-  const { stable, asset, buyGrantId, sellGrantId, upPct, sellSharePct } = input;
+  const { stable, asset, buyGrantId, sellGrantId, upPct, sellSharePct, resetAt } = input;
   if (!Number.isInteger(upPct) || upPct < 5 || upPct > 500 || stable.toLowerCase() === asset.toLowerCase()) {
     throw new Error("Choose a valid take-profit target and token pair.");
   }
@@ -80,9 +82,10 @@ export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition,
     }
     return { ...fill, side };
   });
-  const basisFills = fills.map(({ side, amountIn, amountOut }): BasisFill => ({ side, paid: amountIn, got: amountOut }));
+  const basisFills = fills.map(({ side, amountIn, amountOut, blockTime }): BasisFill =>
+    ({ side, paid: amountIn, got: amountOut, at: blockTime }));
   const position = computePosition(basisFills);
-  const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct));
+  const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct), resetAt);
   const valued = prices ? evaluatePosition(position, prices, BigInt(upPct)) : undefined;
   return {
     ledger, fills, position, exit, prices, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
