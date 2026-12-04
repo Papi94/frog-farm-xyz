@@ -14,7 +14,7 @@ import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type Setting
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
 export type HirePreparationCheck = HireCheck | {
   code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
-    | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
+    | "token-not-allowed" | "oracle-check-disabled" | "unbounded-price" | "spread-above-default" | "staleness-above-default" | "feed-stale"
     | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable";
   severity: HireCheck["severity"];
   path?: string;

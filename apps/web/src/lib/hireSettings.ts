@@ -98,6 +98,8 @@ export interface BasketAssetCheck {
   feedDescription?: string;
   /** The vault's price check for the token, when the vault's token setting was read. */
   priceCheck?: PriceCheckState;
+  /** True when the price check is off and the swap route uses a plain adapter with no on-chain price guard. */
+  unboundedPrice?: boolean;
 }
 
 export interface HireBasketRow {

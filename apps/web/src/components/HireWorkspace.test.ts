@@ -37,8 +37,13 @@ import {
 } from "@/screens/hireSignFlow";
 import {
   applyBasketCoinToggle,
+  basketAssetBadge,
+  BasketPriceGuidance,
   extractSignedPlanView,
   formatDisplayTokenAmount,
+  hireCheckStatusBadge,
+  hireReviewChecksBadge,
+  HireReviewChecksList,
   HireWorkspace,
   isMetaMaskCancelError,
   type HireReviewSnapshot,
@@ -1494,5 +1499,86 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     );
     expect(stripTags(invalidSlippageHtml)).toContain("0.01% to 5%");
     expect(stripTags(invalidSlippageHtml)).toContain("Use the default of 0.5%");
+  });
+
+  it("renders unboundedPrice as a mainnet error badge and testnet warning, and surfaces unbounded-price in the hire review list", () => {
+    const unboundedCheck = {
+      address: wbtc.address,
+      symbol: "WETH",
+      status: "ready" as const,
+      label: "Ready",
+      detail: "Price check off for WETH; using your slippage limit of 0.75%.",
+      priceCheck: "off" as const,
+      unboundedPrice: true,
+    };
+
+    // Mainnet: error badge "No on-chain price bound" + danger guidance
+    expect(basketAssetBadge(unboundedCheck, false)).toEqual({
+      label: "No on-chain price bound",
+      kind: "danger",
+    });
+    const mainnetGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: [unboundedCheck], testnet: false }),
+    );
+    expect(mainnetGuidance).toContain("notice-danger");
+    expect(stripTags(mainnetGuidance)).toContain("No on-chain price bound for WETH.");
+
+    // Testnet: plain warning badge + warning guidance
+    expect(basketAssetBadge(unboundedCheck, true)).toEqual({
+      label: "No on-chain price bound",
+      kind: "warning",
+    });
+    const testnetGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: [unboundedCheck], testnet: true }),
+    );
+    expect(testnetGuidance).toContain("notice-warning");
+    expect(stripTags(testnetGuidance)).toContain("No on-chain price bound for WETH.");
+
+    // Guarded adapter with price check off stays neutral
+    expect(basketAssetBadge({ ...unboundedCheck, unboundedPrice: false }, false)).toEqual({
+      label: "Price check off",
+      kind: "neutral",
+    });
+
+    // Hire review list: blocking on mainnet, warning on testnet
+    const blockingChecks = [
+      {
+        code: "unbounded-price" as const,
+        severity: "blocking" as const,
+        text: "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
+      },
+    ];
+    expect(hireReviewChecksBadge(blockingChecks)).toEqual({ label: "Blocked", kind: "danger" });
+    expect(hireCheckStatusBadge(blockingChecks[0])).toEqual({
+      label: "No on-chain price bound",
+      kind: "danger",
+    });
+    const blockingHtml = renderToStaticMarkup(
+      createElement(HireReviewChecksList, { checks: blockingChecks }),
+    );
+    expect(blockingHtml).toContain('data-check-code="unbounded-price"');
+    expect(blockingHtml).toContain('data-check-severity="blocking"');
+    expect(stripTags(blockingHtml)).toContain("No on-chain price bound");
+
+    const warningChecks = [
+      {
+        code: "unbounded-price" as const,
+        severity: "warning" as const,
+        text: "This testnet swap route has no on-chain price bound.",
+      },
+      {
+        code: "simulation-passed" as const,
+        severity: "ok" as const,
+        text: "Simulated cleanly.",
+      },
+    ];
+    expect(hireReviewChecksBadge(warningChecks)).toEqual({ label: "Warning", kind: "warning" });
+    expect(hireCheckStatusBadge(warningChecks[0])).toEqual({ label: "Warning", kind: "warning" });
+    const warningHtml = renderToStaticMarkup(
+      createElement(HireReviewChecksList, { checks: warningChecks }),
+    );
+    expect(warningHtml).toContain('data-check-code="unbounded-price"');
+    expect(warningHtml).toContain('data-check-severity="warning"');
+    expect(warningHtml).toContain("badge-warning");
   });
 });

@@ -330,6 +330,106 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
   "not-deployed": "neutral",
 };
 
+export type HireBadgeDisplay = {
+  label: string;
+  kind: "success" | "warning" | "danger" | "neutral" | "info";
+};
+
+/** Resolves the basket token status badge, showing an error badge on mainnet and a plain warning on testnet when unboundedPrice is set. */
+export function basketAssetBadge(check: BasketAssetCheck, testnet: boolean): HireBadgeDisplay {
+  if (check.unboundedPrice) {
+    return {
+      label: "No on-chain price bound",
+      kind: testnet ? "warning" : "danger",
+    };
+  }
+  if (check.priceCheck === "off") {
+    return { label: "Price check off", kind: "neutral" };
+  }
+  return { label: check.label, kind: STATUS_KIND[check.status] };
+}
+
+/** Resolves the overall badge on the Live chain checks card in the hire review list. */
+export function hireReviewChecksBadge(checks: readonly HirePreparationCheck[]): HireBadgeDisplay {
+  if (checks.some((c) => c.severity === "blocking")) {
+    return { label: "Blocked", kind: "danger" };
+  }
+  if (checks.some((c) => c.severity === "warning")) {
+    return { label: "Warning", kind: "warning" };
+  }
+  return { label: "Checks ready", kind: "success" };
+}
+
+/** Resolves the per-check badge in the hire review list, surfacing unbounded-price as blocking on mainnet or warning on testnet. */
+export function hireCheckStatusBadge(chk: HirePreparationCheck): HireBadgeDisplay {
+  if (chk.code === "unbounded-price") {
+    return chk.severity === "blocking"
+      ? { label: "No on-chain price bound", kind: "danger" }
+      : { label: "Warning", kind: "warning" };
+  }
+  if (chk.severity === "ok") return { label: "Pass", kind: "success" };
+  if (chk.severity === "warning") return { label: "Warning", kind: "warning" };
+  return { label: "Blocked", kind: "danger" };
+}
+
+/** Renders basket price-check and unbounded-price guidance beneath the coin selector tray. */
+export function BasketPriceGuidance({
+  assetChecks,
+  testnet,
+}: {
+  assetChecks: readonly BasketAssetCheck[];
+  testnet: boolean;
+}) {
+  const unbounded = assetChecks.filter((check) => check.unboundedPrice);
+  const boundedOff = assetChecks.filter((check) => check.priceCheck === "off" && !check.unboundedPrice);
+  if (unbounded.length === 0 && boundedOff.length === 0) return null;
+
+  return (
+    <div className="hire-inline-guidance" role="note" aria-label="Price check status">
+      {unbounded.map((check) => (
+        <Notice key={`unbounded-${check.address}`} kind={testnet ? "warning" : "danger"}>
+          <strong>No on-chain price bound for {check.symbol}.</strong> {check.detail}
+        </Notice>
+      ))}
+      {boundedOff.map((check) => (
+        <div key={check.address} className="hire-issue-pill">
+          <span>{check.detail}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Renders the live chain checks list inside the hire review step, including blocking or warning unbounded-price checks. */
+export function HireReviewChecksList({ checks }: { checks: readonly HirePreparationCheck[] }) {
+  if (checks.length === 0) return null;
+  const headerBadge = hireReviewChecksBadge(checks);
+
+  return (
+    <section className="card" aria-label="Live chain checks">
+      <div className="card-head">
+        <h3>Live chain checks</h3>
+        <Status label={headerBadge.label} kind={headerBadge.kind} />
+      </div>
+      <ul className="flow-done-list">
+        {checks.map((chk, idx) => {
+          const itemBadge = hireCheckStatusBadge(chk);
+          return (
+            <li
+              key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}
+              data-check-code={chk.code}
+              data-check-severity={chk.severity}
+            >
+              <Status label={itemBadge.label} kind={itemBadge.kind} />{" "}
+              <span>{chk.text}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function isStableToken(token: TokenInfo): boolean {
   return /USD/i.test(token.symbol);
 }
@@ -1644,12 +1744,10 @@ export function HireWorkspace({
                       onClick={() => toggleAssetInBasket(token)}
                     >
                       <TokenChip symbol={token.symbol} size="sm" />
-                      {check && (
-                        <Status
-                          label={check.priceCheck === "off" ? "Price check off" : check.label}
-                          kind={check.priceCheck === "off" ? "neutral" : STATUS_KIND[check.status]}
-                        />
-                      )}
+                      {check && (() => {
+                        const badge = basketAssetBadge(check, config.testnet);
+                        return <Status label={badge.label} kind={badge.kind} />;
+                      })()}
                       <span className="hire-seed-mark" aria-hidden="true">
                         {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
                       </span>
@@ -1658,17 +1756,7 @@ export function HireWorkspace({
                 })}
               </div>
 
-              {assetChecks.some((check) => check.priceCheck === "off") && (
-                <div className="hire-inline-guidance" role="note" aria-label="Price check status">
-                  {assetChecks
-                    .filter((check) => check.priceCheck === "off")
-                    .map((check) => (
-                      <div key={check.address} className="hire-issue-pill">
-                        <span>{check.detail}</span>
-                      </div>
-                    ))}
-                </div>
-              )}
+              <BasketPriceGuidance assetChecks={assetChecks} testnet={config.testnet} />
 
               {draft.basket.some((row) =>
                 validationIssues.some((issue) => issue.assetAddress?.toLowerCase() === row.address.toLowerCase()),
@@ -2962,26 +3050,7 @@ export function HireWorkspace({
             ))}
 
             {review?.checks && review.checks.length > 0 && (
-              <section className="card" aria-label="Live chain checks">
-                <div className="card-head">
-                  <h3>Live chain checks</h3>
-                  <Status
-                    label={review.checks.some((c) => c.severity === "blocking") ? "Blocked" : "Checks ready"}
-                    kind={review.checks.some((c) => c.severity === "blocking") ? "danger" : "success"}
-                  />
-                </div>
-                <ul className="flow-done-list">
-                  {review.checks.map((chk, idx) => (
-                    <li key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}>
-                      <Status
-                        label={chk.severity === "ok" ? "Pass" : chk.severity === "warning" ? "Warning" : "Blocked"}
-                        kind={chk.severity === "ok" ? "success" : chk.severity === "warning" ? "warning" : "danger"}
-                      />{" "}
-                      <span>{chk.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
+              <HireReviewChecksList checks={review.checks} />
             )}
 
             {review?.preview && (
