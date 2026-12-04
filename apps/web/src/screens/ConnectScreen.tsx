@@ -17,6 +17,7 @@ export function ConnectScreen() {
   const connectors: readonly Connector[] = useConnectors();
   const { mutate: switchChain } = useSwitchChain();
   const { list, owned, checkingRemembered } = useFarmVaults();
+  const partial = owned.data?.partial === true;
 
   return (
     <>
@@ -95,10 +96,11 @@ export function ConnectScreen() {
           ) : account && (owned.isLoading || checkingRemembered) ? <Skeleton label="Finding your fields" /> : (
             <EmptyState
               eyebrow="My farms"
-              title={list.length ? `${list.length} ${list.length === 1 ? "farm" : "farms"} on ${config.name}`
-                : account ? "Plant your first farm" : "Connect to see your farms"}
+              title={list.length ? `${list.length} ${list.length === 1 ? "farm" : "farms"}${partial ? " found" : ""} on ${config.name}`
+                : partial ? "No farms found in the scanned blocks" : account ? "Plant your first farm" : "Connect to see your farms"}
               description={
-                list.length
+                partial ? "Farm discovery covered recent blocks. Older farms may be missing."
+                  : list.length
                   ? "Open the farm map to inspect balances, grants and executions remaining."
                   : account ? "Create a vault to get started." : "Connect your wallet to look up the farms you own."
               }
@@ -109,7 +111,7 @@ export function ConnectScreen() {
                       Open the farm map
                     </Link>
                   ) : account && (
-                    <Link className="btn btn-primary" href="/deploy">Plant your first farm</Link>
+                    <Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Plant your first farm"}</Link>
                   )}
                   <Link className="btn btn-secondary" href="/farmhands">
                     Meet the Farmhands

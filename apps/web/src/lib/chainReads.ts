@@ -38,14 +38,25 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return results;
 }
 
-const MAX_LOG_REQUESTS = 2_000;
+const DEFAULT_LOG_REQUEST_LIMIT = 2_000;
+
+class LogRequestLimitError extends Error {
+  constructor() {
+    super("The RPC log scan reached its request limit. Use an RPC with wider log ranges.");
+  }
+}
+
 const rangeRejected = /(?:limited to a .* range|block range|ranges over .* blocks|query (?:returned more than|exceeds)|too many (?:results|logs)|response size exceeded)/i;
 
 /** Split provider-rejected log ranges. A failed or incomplete scan does not become an empty result. */
-export async function scanLogRanges<T>(ranges: readonly BlockRange[], read: (range: BlockRange) => Promise<T[]>): Promise<T[]> {
+export async function scanLogRanges<T>(
+  ranges: readonly BlockRange[],
+  read: (range: BlockRange) => Promise<T[]>,
+  requestLimit = DEFAULT_LOG_REQUEST_LIMIT,
+): Promise<T[]> {
   let requests = 0;
   const scan = async (range: BlockRange): Promise<T[]> => {
-    if (++requests > MAX_LOG_REQUESTS) throw new Error("The RPC log scan reached its request limit. Use an RPC with wider log ranges.");
+    if (++requests > requestLimit) throw new LogRequestLimitError();
     try {
       return await read(range);
     } catch (error) {
@@ -57,14 +68,14 @@ export async function scanLogRanges<T>(ranges: readonly BlockRange[], read: (ran
   return (await mapLimit(ranges, 4, scan)).flat();
 }
 
-function factoryRanges(config: ChainConfig, latest: bigint, limit: number): BlockRange[] {
+function factoryRanges(config: ChainConfig, latest: bigint, chunkLimit: number) {
   const startBlock = config.factoryDeployBlock;
   if (startBlock !== undefined && latest < startBlock) throw new Error("The RPC head is behind the factory deployment.");
-  const span = startBlock === undefined ? config.maxScanBlocks : latest - startBlock + 1n;
-  if (span > config.logChunkBlocks * BigInt(limit)) {
-    throw new Error("Factory history exceeds the bounded log scan. Use an RPC with wider log ranges.");
-  }
-  return scanRanges(latest, { startBlock, maxScanBlocks: span, chunkBlocks: config.logChunkBlocks });
+  const boundedSpan = config.logChunkBlocks * BigInt(Math.min(chunkLimit, config.factoryScanLimits.rpcRequests));
+  const maxScanBlocks = startBlock === undefined && config.maxScanBlocks < boundedSpan ? config.maxScanBlocks : boundedSpan;
+  const ranges = scanRanges(latest, { startBlock, maxScanBlocks, chunkBlocks: config.logChunkBlocks });
+  const fromBlock = ranges[0]?.fromBlock ?? latest;
+  return { ranges, fromBlock, partial: fromBlock > (startBlock ?? 0n) };
 }
 
 const vaultCreatedEvent = getAbiItem({ abi: frogVaultFactoryAbi, name: "VaultCreated" });
@@ -80,13 +91,14 @@ export async function fetchOwnedVaults(
   client: PublicClient,
   config: ChainConfig,
   owner: Address,
-): Promise<ScanResult<{ vault: Address; blockNumber: bigint | null }>> {
+): Promise<ScanResult<{ vault: Address; blockNumber: bigint | null }> & { partial: boolean }> {
   if (!config.factory) throw new Error(`No factory configured for ${config.name}.`);
   const factory = config.factory;
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const ranges = factoryRanges(config, latest, MAX_LOG_REQUESTS);
+  const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.discoveryChunks);
   const logs = await scanLogRanges(ranges, (range) =>
     client.getLogs({ address: factory, event: vaultCreatedEvent, ...range, strict: true }),
+    config.factoryScanLimits.rpcRequests,
   );
   const candidates = new Map<string, { vault: Address; blockNumber: bigint | null }>();
   for (const log of logs) {
@@ -98,7 +110,7 @@ export async function fetchOwnedVaults(
     const nowOwnedBy = await client.readContract({ address: entry.vault, abi: frogVaultAbi, functionName: "owner" });
     return sameAddress(nowOwnedBy, owner) ? entry : undefined;
   });
-  return { items: owned.filter((entry) => entry !== undefined), fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
+  return { items: owned.filter((entry) => entry !== undefined), fromBlock, toBlock: latest, partial };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -108,10 +120,7 @@ export async function fetchOwnedVaults(
 
 export type VaultOrigin =
   | { status: "verified"; factory: Address; createdFor?: Address; blockNumber: bigint | null; transactionHash: Hex | null }
-  | { status: "unverified"; reason: string };
-
-/** Maximum configured range count for a factory origin check. Narrower provider limits can split each range. */
-export const MAX_ORIGIN_CHUNKS = 400;
+  | { status: "unverified"; reason: string; partial?: true };
 
 export async function verifyVaultOrigin(client: PublicClient, config: ChainConfig, vault: Address): Promise<VaultOrigin> {
   const factory = config.factory;
@@ -124,10 +133,17 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
   // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
   // outside the scan and mark it unverified.
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const ranges = factoryRanges(config, latest, MAX_ORIGIN_CHUNKS);
+  const { ranges, fromBlock, partial } = factoryRanges(config, latest, config.factoryScanLimits.originChunks);
   const logs = await scanLogRanges(ranges, (range) =>
     client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
-  );
+    config.factoryScanLimits.rpcRequests,
+  ).catch((error: unknown) => {
+    if (error instanceof LogRequestLimitError) return undefined;
+    throw error;
+  });
+  if (!logs) {
+    return { status: "unverified", partial: true, reason: "The factory-origin scan reached the RPC request limit." };
+  }
   const match = logs.find((log) => !log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
   if (match?.args.owner) {
     return {
@@ -138,11 +154,10 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
       transactionHash: match.transactionHash,
     };
   }
-  const from = ranges[0]?.fromBlock ?? latest;
-  return {
-    status: "unverified",
-    reason: `No VaultCreated event from the configured factory ${factory} names this address (blocks ${from}–${latest}). It may be a look-alike contract.`,
-  };
+  const reason = `No VaultCreated event from the configured factory ${factory} names this address (blocks ${fromBlock}–${latest}).`;
+  return partial
+    ? { status: "unverified", partial: true, reason: `${reason} Earlier blocks were outside the scan window.` }
+    : { status: "unverified", reason: `${reason} It may be a look-alike contract.` };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

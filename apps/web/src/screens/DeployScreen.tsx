@@ -150,7 +150,7 @@ export function DeployScreen() {
             <header className="vault-ledger-rail"><h2><Icon name="search" /> Add an existing vault</h2></header>
             <div className="ledger-form-body">
               <p className="small muted">
-                Vaults outside the scan window can be added by address. The app checks the factory&apos;s VaultCreated event and verifies that your wallet owns the vault.
+                Enter a vault address. The app looks for the factory&apos;s VaultCreated event in the origin scan window and checks that your wallet owns the vault.
               </p>
               <label className="field">
                 <span>Vault address</span>

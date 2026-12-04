@@ -10,7 +10,7 @@ import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
 import { PermitStamp } from "@/components/PermitStamp";
-import { Avatar, ChainLabel, EmptyState, OwnerNote, Status, TokenPair } from "@/components/ui";
+import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
 import { FieldLoading, ReadError, Skeleton } from "@/components/VaultGate";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import type { ChainConfig } from "@/config/chains";
@@ -36,7 +36,8 @@ export function FarmMapScreen() {
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
   const statusPending = owned.isFetching || checkingRemembered || states.some((result) => result.isPending);
   const complete = owned.isSuccess && !checkingRemembered && states.every((result) => result.isSuccess);
-  const priced = complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
+  const partial = owned.data?.partial === true;
+  const priced = !partial && complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
   const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
 
   const openList = () => {
@@ -72,12 +73,13 @@ export function FarmMapScreen() {
           </div>
           <div>
             <dt title="Fields with an active grant and enabled adapter">Permitted fields</dt>
-            <dd>{complete ? permitted : "—"}</dd>
+            <dd>{complete && !partial ? permitted : "—"}</dd>
           </div>
         </dl>
         {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
       </div>
       {owned.error && <ReadError title="Vault scan failed" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>}
+      {partial && owned.data && <Notice>Farm discovery covered blocks {owned.data.fromBlock.toString()}–{owned.data.toBlock.toString()}. Older farms may be missing.</Notice>}
 
       <div className="farm-workspace" data-view={view}>
         <section className="farm-map-pane" aria-labelledby="farm-map-title">
@@ -102,9 +104,9 @@ export function FarmMapScreen() {
             !owned.error && <Skeleton label="Scanning the farm for vaults" />
           ) : !owned.error && (
             <EmptyState
-              title="Plant your first farm"
+              title={partial ? "No farms found in the scanned blocks" : "Plant your first farm"}
               description="A vault holds your funds. You choose which Farmhand can request which actions."
-              actions={<Link className="btn btn-primary" href="/deploy">Plant your first farm</Link>}
+              actions={<Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Plant your first farm"}</Link>}
             />
           ) : view === "list" ? (
             <div className="ws-board-list">

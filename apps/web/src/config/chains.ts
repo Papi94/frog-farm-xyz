@@ -89,8 +89,16 @@ export interface ChainConfig {
   factoryDeployBlock?: bigint;
   /** Largest block range per eth_getLogs request on the configured RPC. */
   logChunkBlocks: bigint;
-  /** Largest total block range scanned for vaults or activity in one refresh. */
+  /** Recent activity window, also used for factory scans without a deployment block. */
   maxScanBlocks: bigint;
+  factoryScanLimits: {
+    /** Maximum chunks in the newest window used to verify one vault's origin. */
+    originChunks: number;
+    /** Maximum chunks in the newest window used to discover owned vaults. */
+    discoveryChunks: number;
+    /** Request cap per factory scan, including rejected requests and range splits. */
+    rpcRequests: number;
+  };
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
@@ -111,6 +119,7 @@ export interface ChainConfig {
 }
 
 const HOUR = 60 * 60;
+const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000, rpcRequests: 2_000 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Base mainnet (8453)
@@ -158,6 +167,7 @@ export const baseConfig: ChainConfig = {
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_FACTORY_DEPLOY_BLOCK", rawEnv.baseFactoryDeployBlock),
   logChunkBlocks: 10_000n,
   maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
   adapters: [
     ...(baseV3Adapter
@@ -296,6 +306,7 @@ export const baseSepoliaConfig: ChainConfig = {
     (baseSepoliaFactory ? undefined : BigInt(baseSepoliaDeployment.blockNumber)),
   logChunkBlocks: 20_000n,
   maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseSepoliaUniswapV3Adapter) ??
@@ -358,6 +369,7 @@ export const hederaTestnetConfig: ChainConfig = {
     (hederaFactory ? undefined : BigInt(hederaDeployment.blockNumber)),
   logChunkBlocks: 1_000n,
   maxScanBlocks: 50_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS", rawEnv.hederaTestnetSwapAdapter) ??
@@ -390,6 +402,7 @@ export const hederaConfig: ChainConfig = {
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK", rawEnv.hederaFactoryDeployBlock),
   logChunkBlocks: 1_000n,
   maxScanBlocks: 50_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [],
   tokens: [],

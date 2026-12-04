@@ -70,11 +70,11 @@ Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testn
 
 The same public testnet operator is configured on both testnets. The Farmhand service is currently offline. [`.env.example`](.env.example) lists optional overrides. Supply a factory's deployment block when overriding its address. Every `NEXT_PUBLIC_*` value ships in the browser bundle.
 
-Discovery scans the factory's `VaultCreated` events from deployment and checks each vault's current owner on-chain, including transferred vaults. A provider range error splits the request into smaller ranges. Scans have a request limit and show an error when the configured RPC cannot cover the requested history.
+Discovery scans the factory's `VaultCreated` events and checks current ownership on-chain, including transferred vaults. If factory history exceeds the configured window, the app scans the newest blocks and marks discovery as partial. Set `factoryScanLimits` in `src/config/chains.ts` per chain to tune the origin and discovery chunk counts and the separate RPC request cap. A provider range error splits the request into smaller ranges, within that cap.
 
 ### Vault origin
 
-Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning from the factory's deploy block (at most 400 log requests). An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
+Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning the newest blocks within the configured origin window. An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
 
 ## Contract ABIs
 
