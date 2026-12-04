@@ -107,6 +107,13 @@ type Store struct {
 
 // Open opens or creates the store in dir and replays it.
 func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
+	return OpenWithGuards(dir, meta, nil, logger)
+}
+
+// OpenWithGuards is Open with the chain's guarded adapters whose profile allows a token's price check off: the
+// settings assessment counts a grant through one as price-bounded (settings rule 21, unbounded-price). They are
+// configuration, not chain data, so they are not written to the store; replay uses the ones given here.
+func OpenWithGuards(dir string, meta Meta, guarded []common.Address, logger *slog.Logger) (*Store, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -125,6 +132,7 @@ func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger, dir: dir}
+	s.st.guarded = append([]common.Address(nil), guarded...)
 	s.st.money.start = meta.StartBlock
 	if err := s.replay(); err != nil {
 		s.Close()

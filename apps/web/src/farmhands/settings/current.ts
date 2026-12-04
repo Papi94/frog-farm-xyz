@@ -52,6 +52,8 @@ export type ReadCurrentSettings<T> = {
   transactionHash?: Hex;
   farmhand?: Farmhand;
   activity?: readonly ActivityItem[];
+  /** Verify the supplied transaction and indexer hints without scanning historical RPC logs. */
+  scanRecent?: boolean;
   validate: (value: unknown) => T;
   signal: AbortSignal;
 };
@@ -127,7 +129,7 @@ async function recentHireHashes(client: SettingsReader, config: ChainConfig, vau
 
 export async function readCurrentFarmhandSettings<T>(
   client: SettingsReader,
-  { config, vault, transactionHash, farmhand, activity = [], validate, signal }: ReadCurrentSettings<T>,
+  { config, vault, transactionHash, farmhand, activity = [], scanRecent = true, validate, signal }: ReadCurrentSettings<T>,
 ): Promise<CurrentFarmhandSettings<T> | null> {
   const timeout = config.id === 295 || config.id === 296 ? HIRE_READ_TIMEOUT_MS + MIRROR_TIMEOUT_MS : HIRE_READ_TIMEOUT_MS;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
@@ -151,7 +153,7 @@ export async function readCurrentFarmhandSettings<T>(
   const current = await withRouteDeadline<Candidate<T> | null | "retry">(Promise.all([verify(candidates), indexer]).then(async ([found, indexed]) => {
     signal.throwIfAborted();
     available = newest([indexed ?? undefined, ...found]);
-    if (indexed || activity.length) return available;
+    if (indexed || activity.length || !scanRecent) return available;
     try {
       const recent = await recentHireHashes(client, config, vault);
       return newest([available ?? undefined, ...await verify(recent.filter((hash) => !candidates.includes(hash)))]);

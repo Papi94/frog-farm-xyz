@@ -30,6 +30,8 @@ export function useTakeProfitProgress(config: ChainConfig, input?: TakeProfitPos
     query,
     progress: result,
     atCurrentPrice: result?.atCurrentPrice,
+    /** priced, or not-priced with the token and reason (such as no-feed), or unavailable. Never a zero value. */
+    valuation: result?.valuation,
     signed: input ? signedTakeProfitValuation(verifiedReports, config.id, input, result?.atCurrentPrice) : undefined,
     /** Agreement about the fills only. Runner and browser prices can differ. */
     verification: result ? { ...basisVerification(result.ledger, journal), label: "Fills verification" } : undefined,

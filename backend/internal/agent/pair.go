@@ -12,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/byo"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
@@ -281,7 +282,16 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 			if err != nil {
 				return nil, fail(CodeRPCUnavailable)
 			}
-			if cfg.Allowed && cfg.OracleCheckDisabled {
+			// A token whose price check is off has an on-chain price bound only through a guarded adapter. An agent
+			// never proposes a grant without one, on any chain: the owner may still choose it in the app.
+			if cfg.Allowed && cfg.OracleCheckDisabled && pinnedAdapter.Guarded {
+				// A guarded adapter in its production profile refuses every swap while the check is off.
+				venue := &minout.Venue{Caller: atBlock{a.o.RPC, head.Number}}
+				if required, _ := venue.OracleRequired(ctx, pinnedAdapter.Address); required {
+					return nil, &ToolError{Code: minout.HoldOracleCheckRequired, Field: "/adapter"}
+				}
+			}
+			if cfg.Allowed && cfg.OracleCheckDisabled && !pinnedAdapter.Guarded {
 				field := "/tokenIn"
 				if t == g.TokenOut {
 					field = "/tokenOut"

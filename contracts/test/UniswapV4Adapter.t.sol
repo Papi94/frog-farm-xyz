@@ -10,6 +10,8 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {UniswapV4Adapter} from "../src/adapters/UniswapV4Adapter.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockPoolManager} from "./mocks/MockPoolManager.sol";
+import {MockNoReturnERC20} from "./mocks/MockOddTokens.sol";
+import {MockFeeERC20} from "./mocks/MockUniswapV3.sol";
 
 /// @notice Unit tests for route validation and PoolManager settlement. Live pools are covered by the Base fork tests.
 contract UniswapV4AdapterTest is Test {
@@ -189,6 +191,57 @@ contract UniswapV4AdapterTest is Test {
         manager.setDelta(-100e6, 5e8);
         vm.expectRevert(abi.encodeWithSelector(UniswapV4Adapter.InsufficientOutput.selector, 5e8, 5e8 + 1));
         adapter.swap(t0, t1, 100e6, 5e8 + 1, recipient, _route());
+    }
+
+    // ---------------------------------------------------------------------
+    // Input accounting (audit C5, Gemini C-3)
+    // ---------------------------------------------------------------------
+
+    function test_zeroPoolManagerReverts() public {
+        vm.expectRevert(UniswapV4Adapter.ZeroAddress.selector);
+        new UniswapV4Adapter(IPoolManager(address(0)));
+    }
+
+    function test_feeOnTransferInputReverts() public {
+        MockFeeERC20 taxed = new MockFeeERC20("Taxed", "TAX", 6);
+        taxed.mint(address(this), 1_000e6);
+        taxed.approve(address(adapter), type(uint256).max);
+        // Dust in the adapter must not cover the shortfall.
+        taxed.mint(address(adapter), 10e6);
+        (address c0, address c1) = address(taxed) < t1 ? (address(taxed), t1) : (t1, address(taxed));
+        bytes memory route = abi.encode(_key(c0, c1, 3000, 60, address(0)));
+        vm.expectRevert(abi.encodeWithSelector(UniswapV4Adapter.InputNotReceived.selector, 99e6, 100e6));
+        adapter.swap(address(taxed), t1, 100e6, 0, recipient, route);
+    }
+
+    function testFuzz_partialFillRefundsFromBalanceAndKeepsDust(uint256 amountIn, uint256 paid, uint256 dust) public {
+        amountIn = bound(amountIn, 1, 1_000e6);
+        paid = bound(paid, 0, amountIn);
+        dust = bound(dust, 0, 1e12);
+        token0.mint(address(adapter), dust);
+        manager.setDelta(-int128(int256(paid)), 1e8);
+
+        uint256 before = token0.balanceOf(address(this));
+        adapter.swap(t0, t1, amountIn, 0, recipient, _route());
+
+        assertEq(before - token0.balanceOf(address(this)), paid);
+        assertEq(token0.balanceOf(address(adapter)), dust);
+    }
+
+    function test_noReturnTokenInputSwapsRepeatedly() public {
+        MockNoReturnERC20 usdt = new MockNoReturnERC20("Tether", "USDT", 6);
+        usdt.mint(address(this), 1_000e6);
+        usdt.approve(address(adapter), type(uint256).max);
+        (address c0, address c1) = address(usdt) < t1 ? (address(usdt), t1) : (t1, address(usdt));
+        bytes memory route = abi.encode(_key(c0, c1, 3000, 60, address(0)));
+        bool zeroForOne = address(usdt) == c0;
+        for (uint256 i; i < 3; ++i) {
+            if (zeroForOne) manager.setDelta(-70e6, 1e8);
+            else manager.setDelta(1e8, -70e6);
+            adapter.swap(address(usdt), t1, 100e6, 0, recipient, route);
+        }
+        assertEq(usdt.balanceOf(address(this)), 1_000e6 - 3 * 70e6);
+        assertEq(usdt.balanceOf(address(adapter)), 0);
     }
 
     function _assertAdapterEmpty() internal view {

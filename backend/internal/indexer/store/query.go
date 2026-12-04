@@ -212,18 +212,23 @@ func (s *Store) Reports(addr common.Address, grantID string, p Page) ([]ReportRe
 
 // Status summarizes the indexed state.
 type Status struct {
-	ChainID      uint64         `json:"chainId"`
-	Factory      common.Address `json:"factory"`
-	StartBlock   uint64         `json:"startBlock"`
-	IndexedBlock *uint64        `json:"indexedBlock"`
-	Vaults       int            `json:"vaults"`
+	ChainID        uint64         `json:"chainId"`
+	Factory        common.Address `json:"factory"`
+	StartBlock     uint64         `json:"startBlock"`
+	IndexedBlock   *uint64        `json:"indexedBlock"`
+	Vaults         int            `json:"vaults"`
+	HouseOperators []string       `json:"houseOperators"`
 }
 
 // Status returns the indexed block and counts.
 func (s *Store) Status() Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st := Status{ChainID: s.meta.ChainID, Factory: s.meta.Factory, StartBlock: s.meta.StartBlock, Vaults: len(s.st.vaultOrder)}
+	st := Status{ChainID: s.meta.ChainID, Factory: s.meta.Factory, StartBlock: s.meta.StartBlock, Vaults: len(s.st.vaultOrder),
+		HouseOperators: make([]string, 0, len(s.planCfg.HouseOperators))}
+	for _, operator := range s.planCfg.HouseOperators {
+		st.HouseOperators = append(st.HouseOperators, lowerAddr(operator))
+	}
 	if s.st.cursor != nil {
 		b := s.st.cursor.Block
 		st.IndexedBlock = &b

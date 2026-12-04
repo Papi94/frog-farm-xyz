@@ -47,7 +47,7 @@ describe("setup wizard", () => {
     ]);
   });
 
-  it("refuses a disabled oracle check without the explicit confirmation", () => {
+  it("needs the explicit confirmation to turn the price check off, then accepts it", () => {
     const unconfirmed = buildWizardSetup(
       form((f) => {
         f.tokens[1].disableOracle = true;
@@ -67,7 +67,7 @@ describe("setup wizard", () => {
     );
     expect(confirmed.errors).toEqual([]);
     expect(confirmed.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
-    expect(confirmed.warnings[0]).toMatch(/NVDAc: oracle check disabled/);
+    expect(confirmed.warnings[0]).toMatch(/NVDAc: price check off.*slippage limit/);
   });
 
   it("requires a feed for an oracle-checked token without one in config", () => {

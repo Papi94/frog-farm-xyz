@@ -225,6 +225,8 @@ type grantRef struct {
 }
 
 type state struct {
+	// guarded are the oracle-optional guarded adapters given to OpenWithGuards, for the settings permit.
+	guarded    []common.Address
 	chainID    uint64
 	factory    common.Address
 	cursor     *Cursor

@@ -261,6 +261,15 @@ contract OracleSwapAdapterTest is Test {
         new OracleSwapAdapter(owner, address(0), 1_001);
     }
 
+    function test_refusesMainnets() public {
+        uint256[3] memory mainnets = [uint256(8453), 295, 1];
+        for (uint256 i; i < mainnets.length; ++i) {
+            vm.chainId(mainnets[i]);
+            vm.expectRevert(abi.encodeWithSelector(OracleSwapAdapter.UnsupportedChain.selector, mainnets[i]));
+            new OracleSwapAdapter(owner, address(0), SPREAD_BPS);
+        }
+    }
+
     function test_withdrawInventory() public {
         vm.prank(owner);
         adapter.withdrawInventory(address(wbtc), owner, 0.4e8);

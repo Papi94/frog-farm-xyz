@@ -398,6 +398,8 @@ type ActivityOwnerCall struct {
 
 // ActivityPage is the body of GET /v1/vaults/{vault}/activity (activity.v1).
 type ActivityPage struct {
+	ChainID    uint64  `json:"chainId"`
+	Vault      string  `json:"vault"`
 	Items      []any   `json:"items"`
 	NextCursor *string `json:"nextCursor"`
 }
@@ -445,7 +447,7 @@ func (s *Store) Activity(vaultAddr common.Address, cursor string, limit int) (Ac
 	if !found {
 		return ActivityPage{}, false, nil
 	}
-	page := ActivityPage{Items: []any{}}
+	page := ActivityPage{ChainID: s.meta.ChainID, Vault: lowerAddr(vaultAddr), Items: []any{}}
 	start := 0
 	if cursor != "" {
 		start = sort.Search(len(items), func(i int) bool {

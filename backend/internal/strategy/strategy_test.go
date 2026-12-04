@@ -5,9 +5,11 @@ import (
 	"errors"
 	"math/big"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 )
 
@@ -150,7 +152,7 @@ func (f *floors) PriceFloor(_ context.Context, _, amountIn *big.Int) (bool, *big
 func TestBuildOrderUsesVaultFloor(t *testing.T) {
 	buy := Verdict{Choice: decision.ChoiceBuy, Confidence: 1, DecidedBy: "R26"}
 	fl := &floors{checked: true, floor: big.NewInt(10_900)}
-	o, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(10_000_000), fl)
+	o, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(10_000_000), fl, VenueQuote{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,20 +161,40 @@ func TestBuildOrderUsesVaultFloor(t *testing.T) {
 		t.Fatalf("order = %s", o)
 	}
 	for name, f := range map[string]*floors{
-		"unchecked": {checked: false, floor: big.NewInt(1)},
-		"zero":      {checked: true, floor: big.NewInt(0)},
-		"nil":       {checked: true},
-		"error":     {err: errors.New("rpc down")},
+		"unchecked, no quote": {checked: false, floor: big.NewInt(0)},
+		"zero":                {checked: true, floor: big.NewInt(0)},
+		"nil":                 {checked: true},
+		"error":               {err: errors.New("rpc down")},
 	} {
-		if _, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(1), f); !errors.Is(err, ErrNoFloor) {
+		if _, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(1), f, VenueQuote{}); !errors.Is(err, ErrNoFloor) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	h := Verdict{Choice: decision.ChoiceHold, Hold: HoldNotDue, DecidedBy: "R26"}
-	if _, err := BuildOrder(context.Background(), h, big.NewInt(1), big.NewInt(1), fl); err == nil {
+	if _, err := BuildOrder(context.Background(), h, big.NewInt(1), big.NewInt(1), fl, VenueQuote{}); err == nil {
 		t.Error("hold became an order")
 	}
-	if _, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(0), fl); err == nil {
+	if _, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(0), fl, VenueQuote{}); err == nil {
 		t.Error("zero amount accepted")
+	}
+}
+
+// With the vault's price check off the floor is zero, and the order's minimum is the venue quote less the owner's
+// slippage limit; with the check on the quote can only raise the floor.
+func TestBuildOrderWithPriceCheckOff(t *testing.T) {
+	buy := Verdict{Choice: decision.ChoiceBuy, Confidence: 1, DecidedBy: "R26"}
+	off := &floors{checked: false, floor: big.NewInt(0)}
+	q := VenueQuote{Quote: minout.Quote{AmountOut: big.NewInt(11_000)}, SlippageBps: 100}
+	o, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(10_000_000), off, q)
+	if err != nil || o.MinAmountOut().Int64() != 10_890 {
+		t.Fatalf("off: %v %v", o, err)
+	}
+	if _, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(10_000_000), off,
+		VenueQuote{Err: errors.New("QuoterV2 reverted")}); !errors.Is(err, ErrNoFloor) || !strings.Contains(err.Error(), "quote-unavailable") {
+		t.Fatalf("off, no quote: %v", err)
+	}
+	on := &floors{checked: true, floor: big.NewInt(10_900)}
+	if o, err := BuildOrder(context.Background(), buy, big.NewInt(1), big.NewInt(10_000_000), on, VenueQuote{Quote: minout.Quote{AmountOut: big.NewInt(12_000)}}); err != nil || o.MinAmountOut().Int64() != 11_940 {
+		t.Fatalf("on, quote above: %v %v", o, err)
 	}
 }

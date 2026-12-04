@@ -924,6 +924,11 @@ function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: Vau
       <p className="muted small">
         On-chain vault events in blocks {activity.data.fromBlock.toString()} to {activity.data.toBlock.toString()}.
       </p>
+      {activity.data.settingsReceiptsPartial && !activity.settingsReceiptsLoading && (
+        <ReadError title="Some activity is missing" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>
+          Some hire and settings transactions could not be checked on-chain.
+        </ReadError>
+      )}
       <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} permit={permit} config={scope.config} />
     </>
   );

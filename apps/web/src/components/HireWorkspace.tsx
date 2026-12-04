@@ -19,14 +19,16 @@ import {
 } from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
 import {
+  applyHirePreset,
   buildCanonicalSettings,
   buildHireContractHeadline,
   COMFORT_DEFAULTS,
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
-  splitBasketByTarget,
+  splitHireBasketByTarget,
   summarizeHireTotals,
+  trenchDiggerBuyCap,
   validateHireSettings,
   type BasketAssetCheck,
   type ComfortTier,
@@ -35,6 +37,7 @@ import {
   type HireSettingsDraft,
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -71,6 +74,7 @@ export type HireCompletionState =
       isKnownFarmhand: boolean;
       settingsSchemaId?: string;
       settingsHash?: Hex;
+      hireConfirmedAtMs?: number;
       assetCount: number;
     }
   | {
@@ -157,6 +161,10 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
  * Simple first (pick Farmhand -> drop assets into basket -> pick comfort -> read one sentence & sign),
  * with progressive disclosure for Adjust, Read the fine print (canonical JSON + hash + multicall), and Advanced.
  */
+export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChange"], tier: ComfortTier) {
+  onDraftChange((draft) => applyHirePreset(draft, tier));
+}
+
 export function HireWorkspace({
   config,
   vaultName,
@@ -232,7 +240,14 @@ export function HireWorkspace({
   const blockingIssues = validationIssues.filter((i) => i.severity === "error");
   const issueByField = (field: string) => blockingIssues.find((i) => i.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
-  const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
+  const confirmedHire = completion?.kind === "confirmed" && completion.hireConfirmedAtMs !== undefined ? completion : undefined;
+  const firstHeartbeat = useHeartbeat(config, confirmedHire ? state.address : undefined, {
+    hireConfirmedAtMs: confirmedHire?.hireConfirmedAtMs, verifiedSettingsHash: confirmedHire?.settingsHash,
+  });
+  const signedFirstCheck = confirmedHire && firstHeartbeat.data?.planId?.toLowerCase() === confirmedHire.hash.toLowerCase() &&
+    firstHeartbeat.verifiedReports.some(({ result }) => result.status === "verified" && result.settingsHash === confirmedHire.settingsHash);
+  const totals = useMemo(() => summarizeHireTotals(draft, selectedStable?.decimals), [draft, selectedStable?.decimals]);
+  const derivedBuyCap = draft.farmhand === "trench-digger" ? trenchDiggerBuyCap(draft, selectedStable?.decimals) : undefined;
   const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
   const assetChecks = useMemo(
@@ -323,27 +338,12 @@ export function HireWorkspace({
           },
         ];
       }
-      const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane");
+      const split = splitHireBasketByTarget({ ...prev, basket: nextRows });
       return {
         ...prev,
         basket: split,
       };
     });
-  };
-
-  const pickComfort = (tier: ComfortTier) => {
-    const preset = COMFORT_DEFAULTS[tier];
-    onDraftChange((prev) => ({
-      ...prev,
-      comfort: tier,
-      totalPerTradeUsd: preset.totalPerTradeUsd,
-      totalBudgetUsd: preset.totalBudgetUsd,
-      maxTradesPerWindow: preset.maxTradesPerWindow,
-      windowHours: preset.windowHours,
-      expiryDays: preset.expiryDays,
-      buySize: preset.buySize,
-      basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, prev.farmhand === "weathervane"),
-    }));
   };
 
   const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
@@ -353,7 +353,7 @@ export function HireWorkspace({
       );
       const resplit =
         patch.targetPct !== undefined
-          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane")
+          ? splitHireBasketByTarget({ ...prev, basket: updated })
           : updated;
       return { ...prev, basket: resplit };
     });
@@ -432,11 +432,17 @@ export function HireWorkspace({
                 <span className="mono">{shortAddress(completion.settingsHash)}</span>
               </p>
             )}
+            {confirmedHire && (
+              <p className="small muted" role="status">
+                {signedFirstCheck ? "First signed Farmhand check verified." : firstHeartbeat.unavailableMessage ??
+                  (firstHeartbeat.error ? "Couldn’t read the first Farmhand check." : "Waiting for the first signed Farmhand check.")}
+              </p>
+            )}
             {config.routeUnavailable ? (
               <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
             ) : (
               config.testnet &&
-              completion.isKnownFarmhand && (
+              completion.isKnownFarmhand && !confirmedHire && (
                 <p className="small muted">
                   {completion.operatorName} is set up on your vault. Waiting for the hosted testnet runner to start. Your vault enforces every limit on-chain.
                 </p>
@@ -783,7 +789,7 @@ export function HireWorkspace({
                           {draft.farmhand === "weathervane"
                             ? `${draft.maDays}-day trend · ±${draft.hysteresisPct}% band · ${draft.riskOnSharePct}% share · Cap ${row.buyCap} ${draft.stableSymbol}`
                             : draft.farmhand === "trench-digger"
-                              ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
+                              ? `Buy dips${derivedBuyCap === undefined ? "" : ` · Cap ${derivedBuyCap} ${draft.stableSymbol} per buy`}`
                               : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
                         </span>
                         <span className="hire-row-trail">
@@ -865,7 +871,12 @@ export function HireWorkspace({
                         )}
 
                         <div className="hire-cap-grid">
-                          <label className="field">
+                          {draft.farmhand === "trench-digger" ? (
+                            <div className="field">
+                              <span>Signed cap per buy · {draft.stableSymbol}</span>
+                              <output>{derivedBuyCap === undefined ? "Choose a valid buy size" : derivedBuyCap.toString()}</output>
+                            </div>
+                          ) : <label className="field">
                             <span>Buy cap per trade · {draft.stableSymbol}</span>
                             <input
                               {...fieldErrorProps(`${fieldId}-buy-cap-${key}`, rowIssues.find((i) => i.field === "buyCap")?.message)}
@@ -874,7 +885,7 @@ export function HireWorkspace({
                               onChange={(e) => updateRow(row.address, { buyCap: e.target.value, manualOverride: true })}
                             />
                             <FieldError id={`${fieldId}-buy-cap-${key}`} message={rowIssues.find((i) => i.field === "buyCap")?.message} />
-                          </label>
+                          </label>}
                           <label className="field">
                             <span>Total buy budget · {draft.stableSymbol}</span>
                             <input
@@ -944,7 +955,7 @@ export function HireWorkspace({
                 type="button"
                 className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
                 aria-pressed={draft.comfort === tier}
-                onClick={() => pickComfort(tier)}
+                onClick={() => selectHireComfort(onDraftChange, tier)}
               >
                 {COMFORT_DEFAULTS[tier].label}
               </button>
@@ -1342,7 +1353,7 @@ export function HireWorkspace({
           <section className="hire-adjust-group">
             <h3>Basket limits, window, and expiry</h3>
             <div className="form-grid">
-              <label className="field">
+              {draft.farmhand !== "trench-digger" && <label className="field">
                 <span>Combined per-trade budget · {draft.stableSymbol}</span>
                 <input
                   type="number"
@@ -1353,12 +1364,12 @@ export function HireWorkspace({
                     onDraftChange((prev) => ({
                       ...prev,
                       totalPerTradeUsd: total,
-                      basket: splitBasketByTarget(prev.basket, total, prev.totalBudgetUsd, prev.farmhand === "weathervane"),
+                      basket: splitHireBasketByTarget({ ...prev, totalPerTradeUsd: total }),
                     }));
                   }}
                 />
                 <small className="muted">Splits automatically across assets by target share.</small>
-              </label>
+              </label>}
               <label className="field">
                 <span>Combined lifetime budget · {draft.stableSymbol}</span>
                 <input
@@ -1370,7 +1381,7 @@ export function HireWorkspace({
                     onDraftChange((prev) => ({
                       ...prev,
                       totalBudgetUsd: total,
-                      basket: splitBasketByTarget(prev.basket, prev.totalPerTradeUsd, total, prev.farmhand === "weathervane"),
+                      basket: splitHireBasketByTarget({ ...prev, totalBudgetUsd: total }),
                     }));
                   }}
                 />

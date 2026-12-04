@@ -71,6 +71,22 @@ export const uniswapV3AdapterAbi = [
   },
   {
     "type": "error",
+    "name": "InputNotReceived",
+    "inputs": [
+      {
+        "name": "received",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidPath",
     "inputs": []
   },
@@ -94,5 +110,10 @@ export const uniswapV3AdapterAbi = [
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
   }
 ] as const;

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
@@ -198,7 +200,7 @@ var (
 		"max-buys-above-rate", "no-owner-event", "not-canonical", "not-owner", "oracle-check-disabled",
 		"schema-invalid", "sell-not-granted", "spread-above-default", "staleness-above-default", "suffix-missing",
 		"token-not-allowed", "too-large", "trailing-bytes", "trigger-duplicate", "trim-not-above-target", "truncated",
-		"tx-failed", "wrong-target",
+		"tx-failed", "unbounded-price", "wrong-target",
 	}
 )
 
@@ -220,14 +222,27 @@ func (v *SettingsInvalidCode) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// presentObject records only that a JSON object was there. The agent never reads or passes on its content; it
-// decodes plan.settings this way to check the schema's pairing rules.
-type presentObject struct{}
+// planSettings records that plan.settings was a JSON object, for the schema's pairing rules, and reads exactly one
+// member: maxSlippageBps, the owner's slippage limit, an integer from 1 to 500 when present. The agent never passes
+// the settings on. The indexer is untrusted, so the agent only ever uses this value to tighten its own default
+// (ownerSlippageBps).
+type planSettings struct {
+	MaxSlippageBps *int64
+}
 
-func (v *presentObject) UnmarshalJSON(b []byte) error {
+func (v *planSettings) UnmarshalJSON(b []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(b, &m); err != nil || m == nil {
 		return errInvalid
 	}
+	raw, ok := m["maxSlippageBps"]
+	if !ok {
+		return nil
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil || n < 1 || n > sdk.MaxSlippageBpsLimit {
+		return errInvalid
+	}
+	v.MaxSlippageBps = &n
 	return nil
 }

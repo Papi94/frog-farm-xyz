@@ -69,6 +69,10 @@ type fakeChain struct {
 	// priceReads counts SuggestGasPrice calls; onPrice, when set, runs (without the lock) after each one.
 	priceReads int
 	onPrice    func(n int)
+	// receiptReads and nonceReads count TransactionReceipt calls and the hot wallet's NonceAt calls, so a test can
+	// synchronise on the worker's progress instead of on wall time.
+	receiptReads, nonceReads int
+	hot                      common.Address
 }
 
 func newFakeChain(hot common.Address) *fakeChain {
@@ -78,6 +82,7 @@ func newFakeChain(hot common.Address) *fakeChain {
 		gasPrice: big.NewInt(1_900_000_000_000), receipts: map[common.Hash]*types.Receipt{}, revert: map[common.Address]bool{},
 	}
 	c.signer = types.LatestSignerForChainID(c.chainID)
+	c.hot = hot
 	c.balances[hot] = new(big.Int).Mul(big.NewInt(1000), hbar)
 	c.tokens[tUSDC][hot] = big.NewInt(200_000_000_000)
 	c.tokens[tWBTC][hot] = big.NewInt(200_000_000)
@@ -106,7 +111,19 @@ func (c *fakeChain) BalanceAt(_ context.Context, a common.Address, _ *big.Int) (
 	return new(big.Int), nil
 }
 
-func (c *fakeChain) NonceAt(context.Context, common.Address, *big.Int) (uint64, error) {
+func (c *fakeChain) NonceAt(_ context.Context, a common.Address, _ *big.Int) (uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a == c.hot {
+		c.nonceReads++ // the worker's mined-nonce reads; admission reads only the recipient's nonce
+	}
+	if c.lagNonce != nil {
+		return *c.lagNonce, nil
+	}
+	return c.nonce, nil
+}
+
+func (c *fakeChain) PendingNonceAt(context.Context, common.Address) (uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.lagNonce != nil {
@@ -115,8 +132,10 @@ func (c *fakeChain) NonceAt(context.Context, common.Address, *big.Int) (uint64, 
 	return c.nonce, nil
 }
 
-func (c *fakeChain) PendingNonceAt(ctx context.Context, a common.Address) (uint64, error) {
-	return c.NonceAt(ctx, a, nil)
+func (c *fakeChain) reads() (receipts, nonces int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.receiptReads, c.nonceReads
 }
 
 func (c *fakeChain) SuggestGasPrice(context.Context) (*big.Int, error) {
@@ -227,6 +246,7 @@ func (c *fakeChain) mineLocked(tx *types.Transaction) error {
 func (c *fakeChain) TransactionReceipt(_ context.Context, h common.Hash) (*types.Receipt, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.receiptReads++
 	if r := c.receipts[h]; r != nil && !c.hideReceipts {
 		return r, nil
 	}
@@ -1056,7 +1076,8 @@ func (h *harness) status(a common.Address) map[string]any {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Only an upper bound on waiting for the worker; generous so heavy parallel -race runs cannot time out.
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -1150,14 +1171,27 @@ func TestNonceUsedWithoutReceiptBecomesUnknown(t *testing.T) {
 		_ = h.chain.mineLocked(h.chain.sent[0])
 		delete(h.chain.receipts, h.chain.sent[0].Hash()) // the receipt never shows
 	})
-	start := h.clk.now()
-	waitFor(t, func() bool {
-		h.clk.add(30 * time.Second)
-		return h.lastStatus(to) == StatusPartial
-	})
-	// The queue is held for about the drop window, not 30 minutes; the tokens then go out at the next nonces.
-	if took := h.clk.now().Sub(start); took > 6*time.Minute {
-		t.Fatalf("held the queue for %s", took)
+	// Deterministic on the injected clock: wall time only bounds how long we wait for the worker.
+	// Before the drop window nothing is concluded. Let the worker poll for the receipt several times, then check
+	// that it never read the nonce and the transfer is still sent.
+	r0, _ := h.chain.reads()
+	waitFor(t, func() bool { r, _ := h.chain.reads(); return r >= r0+5 })
+	if _, n := h.chain.reads(); n != 0 {
+		t.Fatalf("nonce read %d times inside the drop window", n)
+	}
+	if tr := h.status(to)["lastDrip"].(map[string]any)["transfers"].([]any)[0].(map[string]any); tr["status"] != LegSent {
+		t.Fatalf("inside the drop window: %v", tr)
+	}
+	// Step the clock once, just past the drop window, and never again: the queue must clear without more time
+	// passing (not after 30 minutes). The tokens then go out at the next nonces.
+	h.clk.add(241 * time.Second)
+	stepped := h.clk.now()
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusPartial })
+	if !h.clk.now().Equal(stepped) {
+		t.Fatal("clock moved; the test must not depend on it")
+	}
+	if _, n := h.chain.reads(); n < 2 {
+		t.Fatalf("became unknown after %d nonce reads, want two consistent reads", n)
 	}
 	other := freshAddr(t)
 	if r := h.drip(other.Hex(), "good", "203.0.113.9"); r.code != 200 || r.body["status"] != StatusConfirmed {

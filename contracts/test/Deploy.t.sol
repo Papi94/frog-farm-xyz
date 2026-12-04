@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Test} from "forge-std/Test.sol";
 import {Deploy} from "../script/Deploy.s.sol";
 import {ChainConfig} from "../script/ChainConfig.sol";
+import {MockAggregator} from "./mocks/MockAggregator.sol";
 
 /// @dev Exposes the record writer, which `run` only calls while broadcasting.
 contract DeployHarness is Deploy {
@@ -80,10 +81,11 @@ contract DeployScriptTest is Test {
     }
 
     function test_deployContracts() public {
+        // The factory checks that the sequencer feed answers like an uptime feed: up, with a past start time.
+        vm.warp(1_800_000_000);
+        MockAggregator sequencer = new MockAggregator(0, 0);
         Deploy.Config memory c = Deploy.Config({
-            chainKey: "local",
-            sequencerUptimeFeed: makeAddr("sequencer"),
-            uniswapV3Router: makeAddr("router")
+            chainKey: "local", sequencerUptimeFeed: address(sequencer), uniswapV3Router: makeAddr("router")
         });
         Deploy.Deployment memory d = script.deployContracts(c);
         assertEq(d.factory.sequencerUptimeFeed(), c.sequencerUptimeFeed);

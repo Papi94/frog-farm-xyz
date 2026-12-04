@@ -52,6 +52,17 @@ it("requires Advanced confirmation for wider spreads and keeps the configured bu
     [{ ...intent[0], requiredBuyStable: "100.000001" }], { comfort: "Standard" })).toThrow("configured buy amount");
 });
 
+it("values the signed stable-token buy cap at the stable feed and keeps raw authority unchanged", () => {
+  const prices = new Map(snapshot.prices);
+  prices.set(stable.address.toLowerCase(), { answer: 90_000_000n, decimals: 8, updatedAt: 100n });
+  const review = buildBasketFromIntent(registry, { ...snapshot, prices }, settings, [{ ...intent[0], sides: ["buy"] }], {
+    comfort: "Standard", overrides: { [asset.address]: { buy: { capTokens: "50", budgetTokens: "200" } } },
+  });
+  expect(review.grants[0].params).toMatchObject({ maxAmountPerTrade: 50_000_000n, totalBudget: 200_000_000n });
+  expect(review.limits.maxReviewTradeUsd).toBe("45");
+  expect(review.limits.statement).toContain("$45 per trade");
+});
+
 
 it.each([0, -1])("refuses a nonpositive weight of %i before creating a grant", (weight) => {
   expect(() => buildBasketFromIntent(registry, snapshot, settings, [{ ...intent[0], weight }], { comfort: "Standard" }))

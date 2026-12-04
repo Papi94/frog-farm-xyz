@@ -90,6 +90,10 @@ type File struct {
 	// Storage is the high-water mark for agent records (reports, authorizations, proposals). Optional; the defaults
 	// always apply.
 	Storage Storage `json:"storage"`
+	// GuardedAdapters are the chain's GuardedUniswapV3Adapter deployments with their immutable oracleRequired()
+	// profile. Only the oracle-optional ones (oracleRequired false) bound the price of a grant whose token has the
+	// price check off, so only those reach the settings assessment (unbounded-price).
+	GuardedAdapters []GuardedAdapter `json:"guardedAdapters,omitempty"`
 }
 
 // Storage is the store's high-water mark (store.StorageLimits). Above MaxLogBytes, or with less than MinFreeBytes
@@ -109,6 +113,23 @@ const (
 // StorageLimits returns the store's high-water mark.
 func (f File) StorageLimits() store.StorageLimits {
 	return store.StorageLimits{MaxLogBytes: f.Storage.MaxLogBytes, MinFreeBytes: f.Storage.MinFreeBytes}
+}
+
+// GuardedAdapter is one guarded adapter and its profile.
+type GuardedAdapter struct {
+	Address        common.Address `json:"address"`
+	OracleRequired bool           `json:"oracleRequired"`
+}
+
+// OracleOptionalGuards lists the guarded adapters whose profile allows a token's price check off.
+func (f File) OracleOptionalGuards() []common.Address {
+	var out []common.Address
+	for _, g := range f.GuardedAdapters {
+		if !g.OracleRequired && g.Address != (common.Address{}) {
+			out = append(out, g.Address)
+		}
+	}
+	return out
 }
 
 // ChainNotes are the chain-level codes of schemas/reports/catalog.json (plan entries in group chain).
@@ -354,6 +375,16 @@ func (f File) validatePlan() error {
 			return errors.New("houseOperators has a zero or repeated address")
 		}
 		seen[a] = true
+	}
+	if len(f.GuardedAdapters) > 8 {
+		return errors.New("guardedAdapters lists more than 8 adapters")
+	}
+	seen = map[common.Address]bool{}
+	for _, g := range f.GuardedAdapters {
+		if g.Address == (common.Address{}) || seen[g.Address] {
+			return errors.New("guardedAdapters has a zero or repeated address")
+		}
+		seen[g.Address] = true
 	}
 	if len(f.Stables) > 16 {
 		return errors.New("stables lists more than 16 tokens")

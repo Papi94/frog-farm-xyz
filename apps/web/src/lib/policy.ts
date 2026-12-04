@@ -1,31 +1,65 @@
 import { DEFAULT_SPREAD_BPS } from "@/config/chains";
+import { DEFAULT_MAX_SLIPPAGE_BPS } from "@/farmhands/settings/validation";
 import type { GrantView } from "./chainReads";
+import {
+  classifyCheckOff, isMainnet, ORACLE_CHECK_REQUIRED_TEXT, priceCheckOffLine, UNBOUNDED_PRICE_MAINNET_TEXT,
+  UNBOUNDED_PRICE_TESTNET_TEXT, type GuardProfile,
+} from "./priceCheck";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface EligibilityResult {
   eligible: boolean;
   reasons: string[];
+  /** Informational lines that do not block, such as a token whose price check is off. */
+  notes: string[];
+  /**
+   * How a price-check-off grant is bounded, when a token's check is off and the route was given: guard-twap (an
+   * oracle-optional guarded adapter), unbounded-price (a plain adapter: not eligible on mainnet, a warning note on
+   * testnets), or oracle-check-required (a production-profile guard refuses the swap: not eligible on any chain).
+   */
+  checkOff?: "guard-twap" | "unbounded-price" | "oracle-check-required";
 }
 
+/** The grant's route: its chain, its adapter, and the chain's guarded adapters with their profiles. */
+export type EligibilityRoute = { chainId: number; adapter?: string; guardedAdapters: readonly GuardProfile[] };
+
 /**
- * Default Farmhands act only on grants whose tokens are both whitelisted, oracle-checked, and at or below the
- * recommended spread. The orchestrator enforces this too; the UI shows it so owners know before signing.
+ * Default Farmhands act on grants whose tokens are whitelisted. A token with the vault's price check on must be at or
+ * below the recommended spread. A token with the check off has no oracle floor; the Farmhand bounds each trade by a
+ * fresh venue quote less the owner's slippage limit. With the grant's route given, the same price-bound rule as the
+ * hire flow and the runner applies: through an oracle-optional guarded adapter it is eligible with the slippage note;
+ * through a plain adapter it is not eligible on mainnet (unbounded-price) and eligible with a plain warning on
+ * testnets; through a production-profile guard it is not eligible (oracle-check-required). Without a route only the
+ * slippage note is given. The orchestrator enforces the same rules; the UI shows them so owners know before signing.
  */
 export function defaultFarmhandEligibility(
   tokens: { label: string; config: Pick<TokenConfigInput, "allowed" | "oracleCheckDisabled" | "maxSpreadBps"> | undefined }[],
+  maxSlippageBps: number = DEFAULT_MAX_SLIPPAGE_BPS,
+  route?: EligibilityRoute,
 ): EligibilityResult {
   const reasons: string[] = [];
+  const notes: string[] = [];
+  let checkOff = false;
   for (const { label, config } of tokens) {
     if (!config || !config.allowed) {
       reasons.push(`${label} is not whitelisted.`);
       continue;
     }
-    if (config.oracleCheckDisabled) reasons.push(`${label} has the oracle check disabled.`);
+    if (config.oracleCheckDisabled) {
+      checkOff = true;
+      notes.push(priceCheckOffLine(label, maxSlippageBps));
+      continue;
+    }
     if (config.maxSpreadBps > DEFAULT_SPREAD_BPS) {
       reasons.push(`${label} spread ${config.maxSpreadBps} bps is above the ${DEFAULT_SPREAD_BPS} bps default.`);
     }
   }
-  return { eligible: reasons.length === 0, reasons };
+  if (!checkOff || !route) return { eligible: reasons.length === 0, reasons, notes };
+  const kind = classifyCheckOff(route.adapter, route.guardedAdapters);
+  if (kind === "oracle-check-required") reasons.push(ORACLE_CHECK_REQUIRED_TEXT);
+  else if (kind === "unbounded-price" && isMainnet(route.chainId)) reasons.push(UNBOUNDED_PRICE_MAINNET_TEXT);
+  else if (kind === "unbounded-price") notes.push(UNBOUNDED_PRICE_TESTNET_TEXT);
+  return { eligible: reasons.length === 0, reasons, notes, checkOff: kind };
 }
 
 /**

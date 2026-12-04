@@ -221,10 +221,15 @@ describe("BYO owner review", () => {
     ] as const) {
       expect(await reviewPairingFragment(fragment(await pairing(grant)), context)).toEqual({ risk: "Blocked", code });
     }
-    const link = fragment(await pairing());
-    expect(await reviewPairingFragment(link, rpc({ oracleDisabled: true }).context))
-      .toEqual({ risk: "Blocked", code: "oracle-policy" });
     expect(client.call).not.toHaveBeenCalled();
+  });
+
+  it("reviews a price-check-off grant through a plain adapter as unbounded-price: Dangerous on testnets", async () => {
+    // Hedera testnet's pinned adapter is a plain one, so nothing on-chain bounds the price with the check off.
+    const review = await reviewPairingFragment(fragment(await pairing()), rpc({ oracleDisabled: true }).context);
+    expect(review).toMatchObject({ risk: "Dangerous", priceBound: "unbounded" });
+    const checked = await reviewPairingFragment(fragment(await pairing()), rpc().context);
+    expect(checked).toMatchObject({ priceBound: "vault-floor" });
   });
 
   it("simulates allowed selections, classifies risk, and permits date, amount, and rate tightening only", async () => {

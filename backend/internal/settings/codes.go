@@ -43,14 +43,19 @@ const (
 	CodeAmountAboveCap       = "amount-above-cap"
 	CodeMaxBuysAboveRate     = "max-buys-above-rate"
 
-	// Token chain facts, checked when the permit includes the vault's token settings. A default Farmhand trades only
-	// oracle-checked tokens at or below the default spread and feed age.
+	// Token chain facts, checked when the permit includes the vault's token settings. For a token with the vault's
+	// price check on, a default Farmhand needs the default spread and feed age at most. A token with the check off is
+	// accepted and its spread and feed rules are skipped; CodeOracleCheckDisabled now only marks a checked token
+	// without a feed, which the vault itself refuses.
 	CodeTokenNotAllowed       = "token-not-allowed"
 	CodeOracleCheckDisabled   = "oracle-check-disabled"
 	CodeSpreadAboveDefault    = "spread-above-default"
 	CodeStalenessAboveDefault = "staleness-above-default"
 	CodeFeedStale             = "feed-stale"
 	CodeFeedAnswerInvalid     = "feed-answer-invalid"
+	// CodeUnboundedPrice: on a mainnet, a grant with a price-check-off token goes through a plain adapter, so nothing
+	// on-chain bounds its price (rule 21).
+	CodeUnboundedPrice = "unbounded-price"
 
 	// Binding: whether a transaction proves the vault owner sent the settings.
 	CodeTxFailed     = "tx-failed"
