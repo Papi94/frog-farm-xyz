@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { isAddress, type Address } from "viem";
 import { schemaIssues, type SchemaNode } from "@/farmhands/settings/schemaRules";
-import { credentialsFor } from "@/lib/auth/session";
+import { credentialsFor, sessionAddressFor, sessionScopeFor } from "@/lib/auth/session";
+import { useSessionScope } from "@/lib/auth/useWalletSession";
 import reportRecord from "../../../../../schemas/reports/envelopes/report-record.v1.schema.json";
 import { readIndexerChainStatus } from "../reports/indexer";
 import { object, strictJson } from "../reports/json";
@@ -14,8 +15,15 @@ export type VaultScope = { chainId: number; vault: Address };
 export type IndexerParser<T> = (value: unknown, scope: VaultScope) => T;
 type Endpoint = "summary" | "heartbeat" | "activity" | "history";
 
-export type IndexerSnapshot<T> = { status: "available"; data: T; etag?: string; requestKey: string; indexedBlock: number }
-  | { status: "not-configured" | "not-available" | "unknown-vault"; message: string };
+export type IndexerSnapshot<T> = {
+  status: "available";
+  data: T;
+  etag?: string;
+  requestKey: string;
+  indexedBlock: number;
+  /** Owner wallet address when fetched with credentials "include"; undefined for public omit-mode reads. */
+  sessionAddress?: Address;
+} | { status: "not-configured" | "not-available" | "unknown-vault"; message: string };
 
 export const NOT_AVAILABLE = "This indexer view is not available yet.";
 export const NOT_CONFIGURED = "The indexer is not connected on this network.";
@@ -72,7 +80,9 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   url.pathname = `${base.pathname.replace(/\/$/, "")}/v1/vaults/${vault.toLowerCase()}/${endpoint}`;
   url.search = params.toString();
   const creds = credentialsFor(base);
-  const requestKey = `${config.id}:${creds}:${url.href}`;
+  const scopeToken = sessionScopeFor(base);
+  const sessionAddress = creds === "include" ? sessionAddressFor(base) : undefined;
+  const requestKey = `${config.id}:${scopeToken}:${url.href}`;
   const cached = previous?.status === "available" && previous.requestKey === requestKey ? previous : undefined;
   const get = (etag?: string) => fetch(url, { method: "GET", signal: deadline,
     credentials: creds, cache: "no-cache", redirect: "error", referrerPolicy: "no-referrer",
@@ -105,7 +115,7 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   const body = await readBody(response, MAX_RESPONSE_BYTES);
   const data = parse(body, { chainId: config.id, vault });
   const etag = response.headers.get("etag") ?? undefined;
-  return { status: "available", data, requestKey, indexedBlock,
+  return { status: "available", data, requestKey, indexedBlock, sessionAddress,
     etag: etag && /^(?:W\/)?"[\x21\x23-\x7e]{1,128}"$/.test(etag) ? etag : undefined };
 }
 
@@ -135,7 +145,8 @@ export function useIndexerView<T>(config: IndexerConfig, vault: Address | undefi
   parse: IndexerParser<T>, poll?: () => number) {
   const cache = useQueryClient();
   const visible = useTabVisible();
-  const queryKey = ["vault-indexer", endpoint, config.id, config.indexerUrl, vault?.toLowerCase(), params.toString()] as const;
+  const sessionScope = useSessionScope(config.indexerUrl);
+  const queryKey = ["vault-indexer", endpoint, config.id, config.indexerUrl, vault?.toLowerCase(), params.toString(), sessionScope] as const;
   const query = useQuery({ queryKey, enabled: Boolean(vault && visible),
     queryFn: ({ signal }) => readVaultIndexer(config, vault!, endpoint, params, parse, signal,
       cache.getQueryData<IndexerSnapshot<T>>(queryKey)),
@@ -145,5 +156,6 @@ export function useIndexerView<T>(config: IndexerConfig, vault: Address | undefi
   });
   return { ...query, data: query.isError || query.data?.status !== "available" ? undefined : query.data.data,
     indexedBlock: query.data?.status === "available" ? query.data.indexedBlock : undefined,
+    sessionAddress: query.isError || query.data?.status !== "available" ? undefined : query.data.sessionAddress,
     availability: query.data?.status, unavailableMessage: query.data && query.data.status !== "available" ? query.data.message : undefined };
 }

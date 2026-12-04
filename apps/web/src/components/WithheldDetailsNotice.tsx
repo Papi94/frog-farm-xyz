@@ -68,7 +68,7 @@ export function WithheldDetailsNotice({
   return (
     <div
       className={`ff-withheld-box${compact ? " ff-withheld-box--compact" : ""}${className ? ` ${className}` : ""}`}
-      role="status"
+      role="note"
       data-withheld-access={access}
     >
       <span className="ff-withheld-icon" aria-hidden="true">

@@ -18,6 +18,7 @@ import { SpotArt } from "./SpotArt";
 import { AddressText, Kv, Modal, Notice, Status } from "./ui";
 import { useWalletSessionContext } from "./WalletSessionContext";
 import { WalletSignInControl } from "./WalletSignInControl";
+import type { WalletSessionState } from "@/lib/auth/session";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set([
@@ -461,6 +462,100 @@ function ChainSignpost() {
   );
 }
 
+/** Session section inside the wallet modal, handling signed-in, other-account, signing-in, signed-out, and error states explicitly. */
+export function WalletDialogSessionSection({
+  state,
+  onOpenSignIn,
+  onSignOut,
+}: {
+  state: WalletSessionState;
+  onOpenSignIn: () => void;
+  onSignOut: (everywhere?: boolean) => void;
+}) {
+  if (
+    state.status === "unavailable" ||
+    state.status === "disconnected" ||
+    state.status === "checking"
+  ) {
+    return null;
+  }
+
+  const badge =
+    state.status === "signed-in"
+      ? ({ label: "Signed in", kind: "success" } as const)
+      : state.status === "other-account"
+        ? ({ label: "Different wallet", kind: "warning" } as const)
+        : state.status === "signing-in"
+          ? ({ label: "Signing in…", kind: "info" } as const)
+          : ({ label: "Signed out", kind: "neutral" } as const);
+
+  return (
+    <div className="ff-signin-wallet-section">
+      <div className="ff-signin-wallet-head">
+        <strong>Private agent details</strong>
+        <Status label={badge.label} kind={badge.kind} />
+      </div>
+
+      {state.status === "signed-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={() => onSignOut(false)}
+          >
+            Sign out
+          </button>
+          <button
+            type="button"
+            className="game-btn game-btn-parchment game-btn-sm"
+            onClick={() => onSignOut(true)}
+          >
+            Sign out everywhere
+          </button>
+        </div>
+      ) : state.status === "other-account" ? (
+        <>
+          <p className="small muted">
+            Currently signed in as <span className="mono">{shortAddress(state.address)}</span>. Sign in with the connected wallet to view its private details.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Switch sign-in
+            </button>
+          </div>
+        </>
+      ) : state.status === "signing-in" ? (
+        <div className="actions">
+          <button
+            type="button"
+            className="game-btn game-btn-gold game-btn-sm"
+            disabled
+          >
+            <Icon name="lock" /> Signing in…
+          </button>
+        </div>
+      ) : (
+        <>
+          {state.status === "error" && <p className="small muted">{state.message}</p>}
+          <div className="actions">
+            <button
+              type="button"
+              className="game-btn game-btn-gold game-btn-sm"
+              onClick={onOpenSignIn}
+            >
+              <Icon name="lock" /> Sign in
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
   const { account, config } = useFarm();
   const { chainId } = useConnection();
@@ -478,12 +573,6 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
       </button>
     );
   }
-
-  const showSessionControls =
-    walletSession.state.status !== "unavailable" &&
-    walletSession.state.status !== "disconnected" &&
-    walletSession.state.status !== "checking";
-  const isSignedIn = walletSession.state.status === "signed-in";
 
   return (
     <>
@@ -522,52 +611,16 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
               ["Connection", "Browser wallet"],
             ]}
           />
-          {showSessionControls && (
-            <div className="ff-signin-wallet-section">
-              <div className="ff-signin-wallet-head">
-                <strong>Private agent details</strong>
-                <Status
-                  label={isSignedIn ? "Signed in" : "Signed out"}
-                  kind={isSignedIn ? "success" : "neutral"}
-                />
-              </div>
-              {isSignedIn ? (
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="game-btn game-btn-wood game-btn-sm"
-                    onClick={() => {
-                      void walletSession.signOut(false).catch(() => {});
-                    }}
-                  >
-                    Sign out
-                  </button>
-                  <button
-                    type="button"
-                    className="game-btn game-btn-parchment game-btn-sm"
-                    onClick={() => {
-                      void walletSession.signOut(true).catch(() => {});
-                    }}
-                  >
-                    Sign out everywhere
-                  </button>
-                </div>
-              ) : (
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="game-btn game-btn-gold game-btn-sm"
-                    onClick={() => {
-                      setOpen(false);
-                      walletSession.openModal();
-                    }}
-                  >
-                    <Icon name="lock" /> Sign in
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          <WalletDialogSessionSection
+            state={walletSession.state}
+            onOpenSignIn={() => {
+              setOpen(false);
+              walletSession.openModal();
+            }}
+            onSignOut={(everywhere = false) => {
+              void walletSession.signOut(everywhere).catch(() => {});
+            }}
+          />
           {config.factory && chainId !== config.id && (
             <button
               type="button"

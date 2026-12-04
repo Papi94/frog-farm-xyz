@@ -140,6 +140,7 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
   const page = selected?.grant === grant ? selected?.page : undefined;
   const reports = useReports(config, state, chainItems, grant, page);
   const reportRows = reports.isError ? [] : reports.data?.rows ?? [];
+  const reportSessionAddress = reports.isError ? undefined : reports.data?.sessionAddress;
   const executionNotes = reportRows.map((row) => ({ row, event: items.find((event) => executionMatches(row, event)) }));
   const close = useCallback(() => setOpen(null), []);
   const closeProof = useCallback(() => setProof(null), []);
@@ -156,7 +157,7 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
         grant={grant} onGrant={permit === undefined && state.grants.length > 1
           ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
         changePage={onPage} onProof={setProof}
-        walletSession={walletSession} onSignIn={openSignInModal} />
+        walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
       {groups.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> Vault activity</h2>
@@ -187,7 +188,8 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                     </span>
                   </button>
                   {groupNotes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
-                    <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)} />
+                    <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)}
+                      walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
                   </div>)}
                 </li>
               );
@@ -237,7 +239,8 @@ export function ActivityList({ items, chainItems, state, config, permit, inbound
                   </div>
                 </details>
                 {groupNotes.map(({ row }) => <div key={row.record?.signature} className="report-execution">
-                  <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)} />
+                  <ReportEntry row={row} rows={reportRows} state={state} config={config} onProof={() => setProof(row)}
+                    walletSession={walletSession} payloadSessionAddress={reportSessionAddress} onSignIn={openSignInModal} />
                 </div>)}
               </li>
             );

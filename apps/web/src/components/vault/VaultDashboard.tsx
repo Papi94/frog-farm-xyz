@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
+import type { Address } from "viem";
 import { Icon } from "@/components/icons";
 import { EndStateCard } from "@/components/money/EndStateCard";
 import { deriveEndStateKind, formatUtcDateTime } from "@/components/money/format";
@@ -67,6 +68,7 @@ export interface HeartbeatViewProps {
   verifiedLiveness: PlanLiveness | null;
   proofsPending?: boolean;
   proofError?: string;
+  sessionAddress?: Address;
   unavailableMessage?: string;
   errorMessage?: string;
   retrying?: boolean;
@@ -96,6 +98,7 @@ export interface FillsViewProps {
 export interface ActivityViewProps {
   status: ActivityFeedStatus;
   items: readonly GroupedActivityItem[];
+  sessionAddress?: Address;
   unavailableMessage?: string;
   errorMessage?: string;
   retrying?: boolean;
@@ -663,6 +666,7 @@ export function VaultOverviewContent({
           onOpenFullActivity={onOpenFullActivity}
           fullActivityHref={fullActivityHref}
           walletSession={walletSession}
+          payloadSessionAddress={activity.sessionAddress}
           onSignIn={onSignIn}
         />
       </div>
@@ -722,6 +726,8 @@ export function VaultOverviewContent({
                 : "visible"
             }
             onSignIn={onSignIn}
+            payloadSessionAddress={heartbeat.sessionAddress}
+            walletSession={walletSession}
           />
 
           {(heartbeat.status === "error" || heartbeat.proofError) && (
@@ -916,6 +922,7 @@ export function VaultOverviewContent({
         onOpenFullActivity={onOpenFullActivity}
         fullActivityHref={fullActivityHref}
         walletSession={walletSession}
+        payloadSessionAddress={activity.sessionAddress}
         onSignIn={onSignIn}
       />
     </div>

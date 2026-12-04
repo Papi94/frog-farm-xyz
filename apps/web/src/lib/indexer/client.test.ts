@@ -1,17 +1,24 @@
 import type { Address } from "viem";
 import { afterEach, expect, it, vi } from "vitest";
+import { rememberSession } from "@/lib/auth/session";
 import sampleHeartbeat from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/no-plan.json";
+import { readActivity } from "./activity";
 import { INDEXER_UNAVAILABLE_RETRY_MS, indexerRefetchInterval, NOT_AVAILABLE } from "./client";
 import { readHeartbeat } from "./heartbeat";
 
 const config = { id: 296, indexerUrl: "https://indexer.example" };
 const vault = sampleHeartbeat.vault as Address;
 const otherVault: Address = "0x4444444444444444444444444444444444444444";
+const alice: Address = "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6";
+const bob: Address = "0x00000000000000000000000000000000000000Bb";
 const status = { chainId: config.id, factory: vault, startBlock: 1, indexedBlock: 43922302, vaults: 2 };
 const signal = new AbortController().signal;
 const tagged = () => Response.json(sampleHeartbeat, { headers: { ETag: '"abc123"' } });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  rememberSession(config.indexerUrl, undefined);
+});
 
 it("sends the scoped ETag and reuses the parsed result on 304", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
@@ -76,4 +83,69 @@ it("retries temporary 404 not-available and unknown-vault snapshots while visibl
   expect(indexerRefetchInterval(true, config.indexerUrl, available)).toBe(false);
   expect(indexerRefetchInterval(false, config.indexerUrl, notAvailable, () => 60_000)).toBe(false);
   expect(indexerRefetchInterval(true, undefined, notConfigured, () => 60_000)).toBe(false);
+});
+
+it("scopes heartbeat and activity requestKeys and ETags by credentials mode and signed-in wallet", async () => {
+  const emptyActivity = { items: [], nextCursor: null };
+  const fetchMock = vi.fn()
+    // 1. Public omit-mode heartbeat
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(sampleHeartbeat, { headers: { ETag: '"pub-hb"' } }))
+    // 2. Signed-in Alice heartbeat (must NOT send pub-hb ETag)
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(sampleHeartbeat, { headers: { ETag: '"alice-hb"' } }))
+    // 3. Switched to Bob heartbeat (must NOT send alice-hb ETag)
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(sampleHeartbeat, { headers: { ETag: '"bob-hb"' } }))
+    // 4. Activity omit -> include Alice (must NOT send omit ETag)
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(emptyActivity, { headers: { ETag: '"pub-act"' } }))
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(emptyActivity, { headers: { ETag: '"alice-act"' } }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const publicHb = await readHeartbeat(config, vault, signal);
+  expect(publicHb).toMatchObject({ status: "available", etag: '"pub-hb"', sessionAddress: undefined });
+  expect(fetchMock.mock.calls[1][1].credentials).toBe("omit");
+
+  rememberSession(config.indexerUrl, {
+    signedIn: true,
+    chainId: 296,
+    address: alice,
+    expiresAt: "2999-01-01T00:00:00Z",
+    csrfToken: "a".repeat(32),
+  });
+  const aliceHb = await readHeartbeat(config, vault, signal, publicHb);
+  expect(aliceHb).toMatchObject({ status: "available", etag: '"alice-hb"', sessionAddress: alice });
+  expect(fetchMock.mock.calls[3][1].credentials).toBe("include");
+  expect(fetchMock.mock.calls[3][1].headers).not.toHaveProperty("If-None-Match");
+
+  rememberSession(config.indexerUrl, {
+    signedIn: true,
+    chainId: 296,
+    address: bob,
+    expiresAt: "2999-01-01T00:00:00Z",
+    csrfToken: "b".repeat(32),
+  });
+  const bobHb = await readHeartbeat(config, vault, signal, aliceHb);
+  expect(bobHb).toMatchObject({ status: "available", etag: '"bob-hb"', sessionAddress: bob });
+  expect(fetchMock.mock.calls[5][1].credentials).toBe("include");
+  expect(fetchMock.mock.calls[5][1].headers).not.toHaveProperty("If-None-Match");
+
+  rememberSession(config.indexerUrl, undefined);
+  const pubAct = await readActivity(config, vault, { limit: 30 }, signal);
+  expect(pubAct).toMatchObject({ status: "available", etag: '"pub-act"', sessionAddress: undefined });
+  expect(fetchMock.mock.calls[7][1].credentials).toBe("omit");
+
+  rememberSession(config.indexerUrl, {
+    signedIn: true,
+    chainId: 296,
+    address: alice,
+    expiresAt: "2999-01-01T00:00:00Z",
+    csrfToken: "a".repeat(32),
+  });
+  const aliceAct = await readActivity(config, vault, { limit: 30 }, signal, pubAct);
+  expect(aliceAct).toMatchObject({ status: "available", etag: '"alice-act"', sessionAddress: alice });
+  expect(fetchMock.mock.calls[9][1].credentials).toBe("include");
+  expect(fetchMock.mock.calls[9][1].headers).not.toHaveProperty("If-None-Match");
 });

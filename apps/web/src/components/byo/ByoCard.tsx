@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import type { ChainConfig } from "@/config/chains";
-import type { DetailsAccess } from "@/lib/auth/gated";
 import { Icon } from "@/components/icons";
 import {
   EndStateCard,
@@ -50,10 +49,6 @@ export interface ByoCardProps {
   showMoneyTiles?: boolean;
   /** Show the standalone PlanResults breakdown card in addition to PlanStory (defaults to false to avoid duplicate PlanPath). */
   showResults?: boolean;
-  /** Result of detailsAccess(withheld, session) when the latest check payload is withheld for the owner. */
-  detailsAccess?: DetailsAccess;
-  /** Opens the Wallet Sign-In prompt when detailsAccess is "sign-in" or "switch-account". */
-  onSignIn?: () => void;
   className?: string;
 }
 
@@ -75,8 +70,6 @@ export function ByoCard({
   pairHref = "/agents/pair",
   showMoneyTiles = true,
   showResults = false,
-  detailsAccess,
-  onSignIn,
   className = "",
 }: ByoCardProps) {
   const plan = summary.plan;
@@ -106,8 +99,6 @@ export function ByoCard({
           nowSeconds={nowSeconds ?? summary.asOf.time}
           config={config}
           actions={storyActions}
-          detailsAccess={detailsAccess}
-          onSignIn={onSignIn}
         />
       )}
 
