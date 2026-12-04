@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { hederaTestnetConfig } from "@/config/chains";
 import { executeTx } from "@/lib/tx";
-import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
+import { buildSetupCalls, encodeMulticall, type VaultCall } from "@/lib/vaultCalls";
 import type { HireReview, HireScope } from "./prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "./signing";
 import { buildSettingsOnlyTransaction } from "./transaction";
@@ -169,6 +169,71 @@ it("rejects a custom grant targeting the hosted Farmhand operator in useHireFarm
   expect(capturedHire).toBeDefined();
 
   const prepared = await capturedHire!.prepareCustomHire(callsWithHostedOp);
+  expect(prepared.canSign).toBe(true);
+  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/Use a hosted Farmhand plan for the Frog Farm operator/);
+  expect(mockWriteContract).not.toHaveBeenCalled();
+});
+
+it("rejects a hosted-operator grant nested inside a custom multicall in both requireHireSigningReview and useHireFarmhand.sign", async () => {
+  mockWriteContract.mockReset();
+  mockClientCall.mockReset().mockResolvedValue({ data: "0x" });
+  mockGetConnection.mockReset().mockReturnValue({ chainId: scope.config.id, address: account });
+
+  const hostedOp = scope.config.farmhandOperator!;
+  const [stableToken, assetToken] = scope.config.tokens;
+  const innerGrantCalls = buildSetupCalls({
+    adapter,
+    adapterEnabled: true,
+    tokens: [],
+    grants: [
+      {
+        operator: hostedOp,
+        adapter,
+        tokenIn: stableToken.address,
+        tokenOut: assetToken.address,
+        maxAmountPerTrade: 50_000_000n,
+        totalBudget: 200_000_000n,
+        expiry: 1_900_000_000n,
+        maxExecutionsPerWindow: 4,
+        windowSeconds: 21_600,
+        routeHashes: ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+      },
+    ],
+  });
+  const nestedCalls: VaultCall[] = [
+    {
+      functionName: "grant",
+      data: encodeMulticall(innerGrantCalls.map((call) => call.data)),
+    },
+  ];
+  const nestedInner = nestedCalls.map((call) => call.data);
+  const directNestedReview: HireReview = {
+    chainId: scope.config.id,
+    account,
+    mode: "custom",
+    canSign: true,
+    simulation: "passed",
+    checks: [],
+    customTransaction: {
+      vault,
+      calls: nestedCalls,
+      inner: nestedInner,
+      data: encodeMulticall(nestedInner),
+    },
+  };
+  const approval = captureHireSigningApproval(directNestedReview);
+  expect(approval).toBeDefined();
+  expect(() => requireHireSigningReview(scope, approval, directNestedReview)).toThrow(
+    /Use a hosted Farmhand plan for the Frog Farm operator/,
+  );
+
+  let capturedHire: ReturnType<typeof useHireFarmhand> | undefined;
+  function Harness() {
+    capturedHire = useHireFarmhand(scope);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  const prepared = await capturedHire!.prepareCustomHire(nestedCalls);
   expect(prepared.canSign).toBe(true);
   await expect(capturedHire!.sign(prepared)).rejects.toThrow(/Use a hosted Farmhand plan for the Frog Farm operator/);
   expect(mockWriteContract).not.toHaveBeenCalled();

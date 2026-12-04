@@ -20,7 +20,7 @@ import type { BasketPermitOptions } from "./basket";
 import { hireReadClient, HIRE_READ_TIMEOUT_MS, readLiveHireGrantIds } from "./chainFacts";
 import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError, type SettingsChainConfig } from "./current";
 import { prepareHireReview, type HirePreparationCheck, type HireReview, type HireScope } from "./prepare";
-import { captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
+import { assertNoHostedOperatorGrant, captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
 import { readFarmhandSettings, type FarmhandSettings } from "./validation";
 
 const receiptKey = (chain: number, vault: Address) => `frogfarm:hire-receipt:${chain}:${vault.toLowerCase()}`;
@@ -101,15 +101,10 @@ export function useHireFarmhand(scope: HireScope) {
     const outcome = await tx.run(config.id, async () => {
       const client = hireReadClient(config);
       if (approval.mode === "custom") {
-        const calls = inner.map((entry) => decodeFunctionData({ abi: frogVaultAbi, data: entry }));
-        if (calls.length === 0) throw new Error("The custom permission review has no vault calls.");
+        if (inner.length === 0) throw new Error("The custom permission review has no vault calls.");
         const hostedOp = config.farmhandOperator;
         if (hostedOp) {
-          for (const call of calls) {
-            if (call.functionName === "grant" && call.args[0].some((g) => sameToken(g.operator, hostedOp))) {
-              throw new Error("Use a hosted Farmhand plan for the Frog Farm operator.");
-            }
-          }
+          assertNoHostedOperatorGrant(inner, hostedOp);
         }
       } else if (approval.mode === "settings-only") {
         const expected = getHireRegistry(config).adapter?.address;

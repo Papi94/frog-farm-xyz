@@ -32,6 +32,24 @@ export function captureHireSigningApproval(review: HireReview): HireSigningAppro
   };
 }
 
+const MAX_CUSTOM_MULTICALL_DEPTH = 4;
+
+/** Recursively inspects custom vault calls (including nested multicalls) so no hosted-operator grant bypasses hosted review. */
+export function assertNoHostedOperatorGrant(calls: readonly Hex[], hostedOp: Address, depth = 0): void {
+  if (depth > MAX_CUSTOM_MULTICALL_DEPTH) {
+    throw new Error("Custom permission batches cannot nest multicall more than 4 levels.");
+  }
+  for (const entry of calls) {
+    const decoded = decodeFunctionData({ abi: frogVaultAbi, data: entry });
+    if (decoded.functionName === "grant" && decoded.args[0].some((g) => sameToken(g.operator, hostedOp))) {
+      throw new Error("Use a hosted Farmhand plan for the Frog Farm operator.");
+    }
+    if (decoded.functionName === "multicall") {
+      assertNoHostedOperatorGrant(decoded.args[0], hostedOp, depth + 1);
+    }
+  }
+}
+
 export function requireHireSigningReview(
   scope: HireScope, approval: HireSigningApproval | undefined, review: HireReview,
 ) {
@@ -57,12 +75,7 @@ export function requireHireSigningReview(
     }
     const hostedOp = scope.config.farmhandOperator;
     if (hostedOp) {
-      for (const entry of inner) {
-        const decoded = decodeFunctionData({ abi: frogVaultAbi, data: entry });
-        if (decoded.functionName === "grant" && decoded.args[0].some((g) => sameToken(g.operator, hostedOp))) {
-          throw new Error("Use a hosted Farmhand plan for the Frog Farm operator.");
-        }
-      }
+      assertNoHostedOperatorGrant(inner, hostedOp);
     }
     return { approval, account: approval.account, data, dataSuffix: undefined, inner };
   }
