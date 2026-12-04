@@ -75,6 +75,10 @@
           "type": "null"
         }
       ]
+    },
+    "verification": {
+      "description": "Raw inputs from the same snapshot, when requested with verify=1 and within the response limits.",
+      "$ref": "#/$defs/verification"
     }
   },
   "$defs": {
@@ -294,6 +298,10 @@
         },
         "oversell": {
           "type": "boolean"
+        },
+        "gasPaidByPlatform": {
+          "description": "B9. The fees house operators (config houseOperators) paid for this book's fills, each transaction counted once, in the native coin's 18-decimal units (wei; weibar on Hedera, the mirror node's charged fee). Optional: indexers before B9 omit it. amountRaw is null with a reason while any fill's fee is pending or unavailable, or a fill's transaction also traded outside this book; it is never 0 for unknown and never an estimate. A BYO plan's agent pays its own gas, so its amountRaw is 0 once every fee is known.",
+          "$ref": "#/$defs/gasTotal"
         }
       }
     },
@@ -462,6 +470,74 @@
         "null"
       ],
       "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "gasTotal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "decimals",
+        "amountRaw",
+        "reason"
+      ],
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "decimals": {
+          "const": 18
+        },
+        "amountRaw": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "amountRaw": {
+              "$ref": "#/$defs/uint"
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "amountRaw": {
+              "type": "null"
+            },
+            "reason": {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            }
+          }
+        }
+      ]
     },
     "grant": {
       "type": "object",
@@ -962,6 +1038,12 @@
                     "hold",
                     "exit-to-cash"
                   ]
+                },
+                "maxSlippageBps": {
+                  "description": "The document's maxSlippageBps, echoed verbatim when present: the owner's slippage limit below a fresh venue quote, in basis points. Absent means the default, 50.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500
                 }
               }
             },
@@ -1487,6 +1569,357 @@
       "description": "Unix seconds as a decimal string.",
       "type": "string",
       "pattern": "^(0|[1-9][0-9]{0,12})$"
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "keptTokens",
+        "plan"
+      ],
+      "properties": {
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vault",
+            "tokens",
+            "rounds",
+            "transfers",
+            "events",
+            "balances",
+            "native",
+            "now"
+          ],
+          "properties": {
+            "vault": {
+              "$ref": "#/$defs/address"
+            },
+            "tokens": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "address",
+                  "symbol",
+                  "decimals",
+                  "feed",
+                  "maxStaleness"
+                ],
+                "properties": {
+                  "address": {
+                    "$ref": "#/$defs/address"
+                  },
+                  "symbol": {
+                    "$ref": "#/$defs/symbol"
+                  },
+                  "decimals": {
+                    "$ref": "#/$defs/decimals"
+                  },
+                  "feed": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/address"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "maxStaleness": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "rounds": {
+              "type": "array",
+              "maxItems": 2000,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "feed",
+                  "roundId",
+                  "answer",
+                  "decimals",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "feed": {
+                    "$ref": "#/$defs/address"
+                  },
+                  "roundId": {
+                    "$ref": "#/$defs/uint"
+                  },
+                  "answer": {
+                    "$ref": "#/$defs/int"
+                  },
+                  "decimals": {
+                    "$ref": "#/$defs/decimals"
+                  },
+                  "updatedAt": {
+                    "$ref": "#/$defs/unixTime"
+                  }
+                }
+              }
+            },
+            "transfers": {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "block",
+                  "logIndex",
+                  "txHash",
+                  "time",
+                  "token",
+                  "from",
+                  "to",
+                  "amountRaw"
+                ],
+                "properties": {
+                  "block": {
+                    "$ref": "#/$defs/block"
+                  },
+                  "logIndex": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "txHash": {
+                    "$ref": "#/$defs/bytes32"
+                  },
+                  "time": {
+                    "$ref": "#/$defs/unixTime"
+                  },
+                  "token": {
+                    "$ref": "#/$defs/address"
+                  },
+                  "from": {
+                    "$ref": "#/$defs/address"
+                  },
+                  "to": {
+                    "$ref": "#/$defs/address"
+                  },
+                  "amountRaw": {
+                    "$ref": "#/$defs/uint"
+                  }
+                }
+              }
+            },
+            "events": {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "block",
+                      "logIndex",
+                      "txHash",
+                      "time",
+                      "kind",
+                      "tokenIn",
+                      "tokenOut",
+                      "amountIn",
+                      "amountOut",
+                      "grantId"
+                    ],
+                    "properties": {
+                      "block": {
+                        "$ref": "#/$defs/block"
+                      },
+                      "logIndex": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "txHash": {
+                        "$ref": "#/$defs/bytes32"
+                      },
+                      "time": {
+                        "$ref": "#/$defs/unixTime"
+                      },
+                      "kind": {
+                        "const": "executed"
+                      },
+                      "tokenIn": {
+                        "$ref": "#/$defs/address"
+                      },
+                      "tokenOut": {
+                        "$ref": "#/$defs/address"
+                      },
+                      "amountIn": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "amountOut": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "grantId": {
+                        "$ref": "#/$defs/grantId"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "block",
+                      "logIndex",
+                      "txHash",
+                      "time",
+                      "kind",
+                      "token",
+                      "to",
+                      "amountRaw"
+                    ],
+                    "properties": {
+                      "block": {
+                        "$ref": "#/$defs/block"
+                      },
+                      "logIndex": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "txHash": {
+                        "$ref": "#/$defs/bytes32"
+                      },
+                      "time": {
+                        "$ref": "#/$defs/unixTime"
+                      },
+                      "kind": {
+                        "const": "withdrawn"
+                      },
+                      "token": {
+                        "$ref": "#/$defs/address"
+                      },
+                      "to": {
+                        "$ref": "#/$defs/address"
+                      },
+                      "amountRaw": {
+                        "$ref": "#/$defs/uint"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "block",
+                      "logIndex",
+                      "txHash",
+                      "time",
+                      "kind",
+                      "target"
+                    ],
+                    "properties": {
+                      "block": {
+                        "$ref": "#/$defs/block"
+                      },
+                      "logIndex": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "txHash": {
+                        "$ref": "#/$defs/bytes32"
+                      },
+                      "time": {
+                        "$ref": "#/$defs/unixTime"
+                      },
+                      "kind": {
+                        "const": "owner-call"
+                      },
+                      "target": {
+                        "$ref": "#/$defs/address"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "balances": {
+              "type": "object",
+              "maxProperties": 64,
+              "propertyNames": {
+                "$ref": "#/$defs/address"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/uint"
+              }
+            },
+            "native": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "symbol",
+                "balanceRaw"
+              ],
+              "properties": {
+                "symbol": {
+                  "$ref": "#/$defs/symbol"
+                },
+                "balanceRaw": {
+                  "$ref": "#/$defs/uint"
+                }
+              }
+            },
+            "now": {
+              "$ref": "#/$defs/unixTime"
+            },
+            "extraPartialReasons": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "$ref": "#/$defs/code"
+              }
+            }
+          }
+        },
+        "keptTokens": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/address"
+          },
+          "uniqueItems": true
+        },
+        "plan": {
+          "description": "The current plan identifier and asset rows covered by this snapshot, or null for a vault without a plan.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "assets"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/bytes32"
+                },
+                "assets": {
+                  "type": "array",
+                  "maxItems": 16,
+                  "uniqueItems": true,
+                  "items": {
+                    "$ref": "#/$defs/address"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
     }
   }
 }

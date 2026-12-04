@@ -28,11 +28,19 @@ const CONTRACTS = [
     exportName: "uniswapV3AdapterAbi",
     file: "UniswapV3Adapter.ts",
   },
+  // Also read and written by the owner: per-vault pool guard settings (src/lib/guardSettings.ts).
+  {
+    source: "GuardedUniswapV3Adapter.sol/GuardedUniswapV3Adapter.json",
+    exportName: "guardedUniswapV3AdapterAbi",
+    file: "GuardedUniswapV3Adapter.ts",
+  },
   {
     source: "UniswapV4Adapter.sol/UniswapV4Adapter.json",
     exportName: "uniswapV4AdapterAbi",
     file: "UniswapV4Adapter.ts",
   },
+  // Testnet-only token faucet (contracts/src/TestnetFaucet.sol).
+  { source: "TestnetFaucet.sol/TestnetFaucet.json", exportName: "testnetFaucetAbi", file: "TestnetFaucet.ts" },
 ];
 
 const check = process.argv.includes("--check");

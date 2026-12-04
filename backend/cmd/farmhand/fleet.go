@@ -216,7 +216,7 @@ func runFleet(args []string) (err error) {
 	}
 
 	idx := settings.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}
-	verifier := settings.EthChain{RPC: rc, Operator: operator}
+	verifier := settings.EthChain{RPC: rc, Operator: operator, GuardedAdapters: cfg.Chain.Uniswap.GuardedAdapters}
 	if settings.IsHedera(cfg.Chain.ChainID) {
 		verifier.Mirror = settings.NewMirrorClient(cfg.Chain.ChainID, cfg.Chain.MirrorURL)
 	}
@@ -226,12 +226,12 @@ func runFleet(args []string) (err error) {
 			return err
 		}
 	}
-	fl, err := fleet.New(fleet.Config{
-		Chain: cfg.Chain, Operator: operator, Signer: signer, DryRun: dryRun, StateDir: cfg.StateDir,
-		MaxVaults: maxVaults, Window: window, VaultReserve: reserve, Sources: srcFactory, Model: model,
-		MarketFor: referenceMarket, Resolver: resolver, Redactor: red, Logger: logger, Reporting: reporting,
-		Fills: fills.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}, Logs: client,
-	}, client, idx, verifier)
+	fc := fleetSchedule(interval, window, reserve)
+	fc.Chain, fc.Operator, fc.Signer, fc.DryRun, fc.StateDir = cfg.Chain, operator, signer, dryRun, cfg.StateDir
+	fc.MaxVaults, fc.Sources, fc.Model = maxVaults, srcFactory, model
+	fc.MarketFor, fc.Resolver, fc.Redactor, fc.Logger, fc.Reporting = referenceMarket, resolver, red, logger, reporting
+	fc.Fills, fc.Logs = fills.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}, client
+	fl, err := fleet.New(fc, client, idx, verifier)
 	if err != nil {
 		return err
 	}
@@ -279,4 +279,11 @@ func fleetSources(httpSrc *sources.HTTP, caller sources.Caller, skew time.Durati
 			HTTP: httpSrc, Caller: caller, Feeds: map[string]common.Address{market: feed}, ClockSkew: skew,
 		})
 	}
+}
+
+// fleetSchedule is the tick timing the CLI gives the fleet: Interval, the --interval cadence that each tick's
+// nextCheckAt in the journal and the signed holds is one interval after; Window, the --tick-window bound on one tick;
+// and the per-unit reserve. Interval is set explicitly: left zero, the fleet would fall back to the window.
+func fleetSchedule(interval, window, reserve time.Duration) fleet.Config {
+	return fleet.Config{Interval: interval, Window: window, VaultReserve: reserve}
 }

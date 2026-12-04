@@ -61,6 +61,7 @@ type permitFixture struct {
 	StableDecimals uint8  `json:"stableDecimals"`
 	Grants         []struct {
 		GrantID                string         `json:"grantId"`
+		Adapter                common.Address `json:"adapter"`
 		In                     common.Address `json:"in"`
 		Out                    common.Address `json:"out"`
 		MaxAmountPerTrade      string         `json:"maxAmountPerTrade"`
@@ -80,6 +81,7 @@ type permitFixture struct {
 		FeedUpdatedAt       *uint64        `json:"feedUpdatedAt"`
 		FeedAnswer          *string        `json:"feedAnswer"`
 	} `json:"tokens"`
+	GuardedAdapters []common.Address `json:"guardedAdapters"`
 }
 
 func bigDec(t *testing.T, s string) *big.Int {
@@ -93,10 +95,10 @@ func bigDec(t *testing.T, s string) *big.Int {
 
 func (f *permitFixture) permit(t *testing.T) *Permit {
 	d := f.StableDecimals
-	p := &Permit{ChainID: f.ChainID, Now: f.Now, StableDecimals: &d}
+	p := &Permit{ChainID: f.ChainID, Now: f.Now, StableDecimals: &d, GuardedAdapters: f.GuardedAdapters}
 	for _, g := range f.Grants {
 		p.Grants = append(p.Grants, PermitGrant{
-			GrantID: bigDec(t, g.GrantID), In: g.In, Out: g.Out,
+			GrantID: bigDec(t, g.GrantID), Adapter: g.Adapter, In: g.In, Out: g.Out,
 			MaxAmountPerTrade: bigDec(t, g.MaxAmountPerTrade), TotalBudget: bigDec(t, g.TotalBudget),
 			Expiry: g.Expiry, Revoked: g.Revoked,
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,

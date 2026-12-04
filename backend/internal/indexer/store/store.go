@@ -2,11 +2,12 @@
 // startup. It uses only the standard library.
 //
 // Each line is "<crc32c as 8 hex digits> <JSON record>\n". A record is a chain batch (raw logs with block times and the
-// new cursor), an accepted authorization, an accepted report, or one of the money records in money.go: token
-// metadata, cached Chainlink rounds, or a backfilled range of transfer logs. Every commit writes one line and calls fsync before
-// it returns, so an acknowledged authorization or report survives a crash, and a chain batch is applied all or
-// nothing. At startup a torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the
-// indexer instead of silently dropping history.
+// new cursor), an accepted authorization, an accepted report, an accepted BYO proposal (proposals.go), or one of
+// the money records in money.go: token metadata, cached Chainlink rounds, or a backfilled range of transfer logs; or a
+// batch of fetched transaction fees (gas.go). Every commit writes one line and calls fsync before it returns, so an
+// acknowledged authorization or report survives a crash, and a chain batch is applied all or nothing. At startup a
+// torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the indexer instead of
+// silently dropping history.
 //
 // The store never holds a request's network address: records are built only from signed messages, payload bytes,
 // chain logs, and the indexer's own clock.
@@ -58,6 +59,8 @@ type record struct {
 	TokenMeta     *TokenMeta           `json:"tokenMeta,omitempty"`
 	Round         *RoundBatch          `json:"round,omitempty"`
 	Transfers     *TransferBatch       `json:"transfers,omitempty"`
+	Proposal      *ProposalRecord      `json:"proposal,omitempty"`
+	Gas           *GasBatch            `json:"gas,omitempty"`
 }
 
 const (
@@ -68,6 +71,8 @@ const (
 	recTokenMeta     = "tokenMeta"
 	recRound         = "round"
 	recTransfers     = "transfers"
+	recProposal      = "proposal"
+	recGas           = "gas"
 )
 
 // ErrDuplicate is returned by CommitAuthorization and CommitReport for an identical resubmission of a stored record.
@@ -95,6 +100,13 @@ type Store struct {
 
 // Open opens or creates the store in dir and replays it.
 func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
+	return OpenWithGuards(dir, meta, nil, logger)
+}
+
+// OpenWithGuards is Open with the chain's guarded adapters whose profile allows a token's price check off: the
+// settings assessment counts a grant through one as price-bounded (settings rule 21, unbounded-price). They are
+// configuration, not chain data, so they are not written to the store; replay uses the ones given here.
+func OpenWithGuards(dir string, meta Meta, guarded []common.Address, logger *slog.Logger) (*Store, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -113,6 +125,7 @@ func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger}
+	s.st.guarded = append([]common.Address(nil), guarded...)
 	s.st.money.start = meta.StartBlock
 	if err := s.replay(); err != nil {
 		s.Close()
@@ -253,8 +266,19 @@ func (s *Store) applyRecord(rec record, first bool) error {
 			return err
 		}
 		s.st.applyReport(r)
+	case recProposal:
+		if rec.Proposal == nil {
+			return errors.New("empty proposal record")
+		}
+		ps, err := parseProposal(*rec.Proposal)
+		if err != nil {
+			return err
+		}
+		s.st.applyProposal(ps)
 	case recTokenMeta, recRound, recTransfers:
 		return s.st.applyMoneyRecord(rec)
+	case recGas:
+		return s.st.applyGasRecord(rec.Gas)
 	default:
 		return errors.New("unknown record type")
 	}

@@ -54,10 +54,14 @@ it("fetches the chain-scoped Go ledger, exposes its exact position and compares 
   expect(progress.exit).toEqual({ open: true, start: 2, target: 90_000n, sold: 45_000n, remaining: 45_000n });
   expect(positionProgress(ledger!, { ...request, resetAt: 1007n }, prices).exit).toEqual(progress.exit);
   expect(positionProgress(ledger!, { ...request, resetAt: 1008n }, prices).exit).toMatchObject({ open: false });
-  expect(progress).toMatchObject({ basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, targetPct: 1000n, reached: true });
-  expect(progress.currentValuation).toMatchObject({ source: "current-chainlink", label: "At current Chainlink price", upNowPct: 1000n });
+  expect(progress.targetPct).toBe(1000n);
+  expect(progress.atCurrentPrice).toMatchObject({
+    source: "current-chainlink", label: "At current Chainlink price",
+    basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, reached: true,
+  });
+  for (const key of ["basisE8", "valueE8", "upNowPct"]) expect(progress).not.toHaveProperty(key);
   expect(progress.fills.map(({ side, txHash }) => [side, txHash])).toEqual([["buy", hashes[0]], ["buy", hashes[1]], ["sell", hashes[2]]]);
-  expect(positionProgress(ledger!, request)).toMatchObject({ basisE8: undefined, valueE8: undefined, reached: undefined });
+  expect(positionProgress(ledger!, request).atCurrentPrice).toBeUndefined();
 
   const journal = { count: 3, fingerprint: fillFingerprint(hashes), in: { "2": "40000000", "10": "45000" }, out: { "2": "90000", "10": "22000000" } };
   expect(basisVerification(ledger!, journal)).toEqual({ status: "verified" });

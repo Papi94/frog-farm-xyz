@@ -203,15 +203,14 @@ func TestKeyToolsKeyless(t *testing.T) {
 			t.Errorf("%s: %s", name, res.Text)
 		}
 	}
-	for _, name := range []string{agent.ToolProposePermission, agent.ToolProposeSettings} {
-		args := `{"kind":"permit.revoke","grantIds":["2"]}`
-		if name == agent.ToolProposeSettings {
-			args = `{"settings":{}}`
-		}
-		res := call(t, a, name, args)
-		if !res.IsError || !bytes.Contains(res.Text, []byte(`"code":"tool-not-built"`)) {
-			t.Errorf("%s: %s", name, res.Text)
-		}
+	// propose_permission signs with the agent's own keys too; propose_settings lands in D5.
+	if res := call(t, a, agent.ToolProposePermission, `{"kind":"permit.revoke","grantIds":["2"]}`); !res.IsError ||
+		!bytes.Contains(res.Text, []byte(`"code":"signer-not-configured"`)) {
+		t.Errorf("propose_permission: %s", res.Text)
+	}
+	if res := call(t, a, agent.ToolProposeSettings, `{"settings":{}}`); !res.IsError ||
+		!bytes.Contains(res.Text, []byte(`"code":"tool-not-built"`)) {
+		t.Errorf("propose_settings: %s", res.Text)
 	}
 }
 

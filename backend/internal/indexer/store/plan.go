@@ -290,15 +290,29 @@ func groupPlans(in *PlanInput) []*Plan {
 		}
 		p.Grants = append(p.Grants, PlanGrant{PlanGrantInput: g})
 	}
+	// hireFarmhand is the Farmhand each plan's hire settings name, valid or not ("" without one).
+	hireFarmhand := make([]string, len(plans))
 	for i, p := range plans {
-		var nextBlock uint64 = ^uint64(0)
-		if i+1 < len(plans) {
-			nextBlock = plans[i+1].HiredBlock
+		for j := range in.Settings {
+			if in.Settings[j].TxHash == p.PlanID {
+				hireFarmhand[i] = in.Settings[j].Farmhand
+			}
 		}
+	}
+	for i, p := range plans {
 		var hire *PlanSettingsInput
 		for j := range in.Settings {
 			if in.Settings[j].TxHash == p.PlanID {
 				hire = &in.Settings[j]
+			}
+		}
+		// A plan's settings run until the next hire for the same Farmhand: settings are per vault and Farmhand, so a
+		// hire of another Farmhand (or one without settings) leaves later settings-only updates to this plan.
+		var nextBlock uint64 = ^uint64(0)
+		for k := i + 1; k < len(plans); k++ {
+			if hire != nil && hireFarmhand[k] == hire.Farmhand && hire.Farmhand != "" {
+				nextBlock = plans[k].HiredBlock
+				break
 			}
 		}
 		if p.Kind == PlanHosted {
@@ -320,10 +334,19 @@ func groupPlans(in *PlanInput) []*Plan {
 			h := hire.SettingsHash
 			p.HireSettingsHash = &h
 			cur := hire
+			later := false
 			for j := range in.Settings {
 				r := &in.Settings[j]
-				if r.Status == settings.StatusValid && r.Farmhand == hire.Farmhand && r.Block >= p.HiredBlock && r.Block < nextBlock {
-					cur = r
+				if r.Block < p.HiredBlock || r.Block >= nextBlock || r.Farmhand != hire.Farmhand {
+					continue
+				}
+				switch {
+				case r.Status == settings.StatusValid:
+					cur, later = r, false
+				case laterInvalid(r):
+					// A later settings-only update for this Farmhand that failed its checks: the runner holds with
+					// settings-unverified (settings.Verify), so the plan no longer has verified settings.
+					later, p.SettingsInvalidCode = true, r.Error
 				}
 			}
 			ch := cur.SettingsHash
@@ -331,6 +354,11 @@ func groupPlans(in *PlanInput) []*Plan {
 			if cur.Stable != (common.Address{}) {
 				st := cur.Stable
 				p.Stable = &st
+			}
+			if later {
+				p.SettingsStatus, p.Farmhand, p.SettingsHash, p.SettingsSchema = SettingsInvalid, "", nil, ""
+			} else {
+				p.SettingsInvalidCode = ""
 			}
 		}
 		if p.Stable == nil {
@@ -366,6 +394,20 @@ func groupPlans(in *PlanInput) []*Plan {
 		}
 	}
 	return plans
+}
+
+// laterInvalid reports whether an invalid settings record makes the plan's verified settings unverified, as
+// settings.Verify's newer-invalid rule does: every invalid record except one that is not the owner's settings
+// transaction at all (a failed transaction, another target, another sender, or no owner event).
+func laterInvalid(r *PlanSettingsInput) bool {
+	if r.Status == settings.StatusValid || r.Error == "" {
+		return false
+	}
+	switch r.Error {
+	case settings.CodeTxFailed, settings.CodeWrongTarget, settings.CodeNotOwner, settings.CodeNoOwnerEvent:
+		return false
+	}
+	return true
 }
 
 // liveBefore reports whether old had a live grant right before next's hire transaction: not revoked before that
@@ -801,8 +843,9 @@ func (s *Store) planInputLocked(v *vaultState, now uint64) PlanInput {
 		ps := PlanSettingsInput{Status: rec.Status, Error: rec.Error, TxHash: rec.TxHash, Block: rec.Block,
 			BlockTime: rec.BlockTime, Farmhand: rec.Farmhand}
 		if rec.Status != settings.StatusValid || rec.SettingsHash == nil {
-			// An invalid record keeps only its identity and code; nothing in it is trusted.
-			ps.Status, ps.Farmhand = settings.StatusInvalid, ""
+			// An invalid record keeps only its identity, code, and the Farmhand it names (to match a later invalid
+			// update to its plan, as settings.Verify does); nothing else in it is trusted.
+			ps.Status = settings.StatusInvalid
 			in.Settings = append(in.Settings, ps)
 			continue
 		}

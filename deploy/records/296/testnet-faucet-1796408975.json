@@ -1,0 +1,26 @@
+{
+  "blockNumber": 43930652,
+  "chainId": 296,
+  "cooldownSeconds": 86400,
+  "faucet": "0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf",
+  "owner": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "schemaVersion": 1,
+  "tUSDC": {
+    "address": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+    "claimAmount": 1000000000,
+    "decimals": 6,
+    "funded": 1000000000000
+  },
+  "tWBTC": {
+    "address": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+    "claimAmount": 1000000,
+    "decimals": 8,
+    "funded": 1000000000
+  },
+  "timestamp": 1796408975,
+  "transactions": {
+    "deploy": "0x070e874365d741f146c1fab374cb17138b2bb70e83a54d21c8ad1a0900562c1f",
+    "mintTUSDC": "0x515ca3d6761a7a09f3610dcb41687a8e3260ef2d660581e5e279e41c9623e6a2",
+    "mintTWBTC": "0x94a19adbc2ca9cf9957b3cfcb8e62e63c9538462d44226ec2c552b8f5eee1141"
+  }
+}

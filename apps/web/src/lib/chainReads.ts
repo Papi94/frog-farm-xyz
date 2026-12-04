@@ -1,6 +1,7 @@
 import { getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
+import type { PriceCheckState } from "./priceCheck";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface BlockRange {
@@ -310,6 +311,12 @@ export interface GrantView {
   windowResetsAt: bigint;
 }
 
+/** How a token's USD value was read. Only "priced" carries usdValue and unitUsd. */
+export type TokenPricing =
+  | { kind: "priced"; feed: Address }
+  | { kind: "not-priced"; reason: "no-feed" }
+  | { kind: "stale" | "unavailable"; feed: Address };
+
 export interface TokenView {
   address: Address;
   symbol: string;
@@ -318,6 +325,13 @@ export interface TokenView {
   config: TokenConfigInput;
   /** Chainlink USD estimate of the vault balance, when a feed is known and fresh. Display only. */
   usdValue?: number;
+  /**
+   * Whether the token could be priced: with the vault's configured feed whenever it has one, whether or not its price
+   * check is on, else the chain config's feed. not-priced means no feed at all, so the value is unknown, never zero.
+   */
+  pricing?: TokenPricing;
+  /** The vault's price check for the token: off is a supported owner choice that never blocks trading. */
+  priceCheck?: PriceCheckState;
   /** Chainlink USD price for 1 whole token unit, derived directly from the fresh feed answer. */
   unitUsd?: number;
   priceUpdatedAt?: bigint;
@@ -341,6 +355,14 @@ export interface VaultState {
 export const MAX_GRANTS_SHOWN = 50n;
 /** Page size for complete operator grant scans when a vault has more than MAX_GRANTS_SHOWN grants. */
 export const GRANT_PAGE_SIZE = 50;
+export const MAX_OPERATOR_GRANT_READS = 500;
+
+export class OperatorGrantScanLimitError extends Error {
+  constructor() {
+    super("This vault has more than " + MAX_OPERATOR_GRANT_READS + " permissions. Review them individually or use another vault");
+    this.name = "OperatorGrantScanLimitError";
+  }
+}
 
 export interface CompleteOperatorGrantsResult {
   grants: GrantView[];
@@ -362,7 +384,7 @@ export async function fetchGrant(client: Pick<PublicClient, "readContract">, vau
 /**
  * Pages through every grant id issued on `vault` (1 .. nextGrantId - 1) and returns the complete set of
  * grants belonging to `operator` (newest first) alongside the current block timestamp.
- * Avoids missing older live grants when `VaultState.omittedGrants > 0n`.
+ * Rejects vaults above the scan limit before reading a page so incomplete data cannot pass the hire guard.
  */
 export async function fetchAllOperatorGrants(
   client: GrantReadClient,
@@ -370,12 +392,17 @@ export async function fetchAllOperatorGrants(
   operator: Address,
   options: { pageSize?: number } = {},
 ): Promise<CompleteOperatorGrantsResult> {
-  const pageSize = Math.max(1, Math.floor(options.pageSize ?? GRANT_PAGE_SIZE));
+  const requestedPageSize = options.pageSize ?? GRANT_PAGE_SIZE;
+  const pageSize = Number.isFinite(requestedPageSize)
+    ? Math.min(GRANT_PAGE_SIZE, Math.max(1, Math.floor(requestedPageSize)))
+    : GRANT_PAGE_SIZE;
   const contract = { address: vault, abi: frogVaultAbi } as const;
   const [nextGrantId, block] = await Promise.all([
     client.readContract({ ...contract, functionName: "nextGrantId" }),
     client.getBlock(),
   ]);
+
+  if (nextGrantId - 1n > BigInt(MAX_OPERATOR_GRANT_READS)) throw new OperatorGrantScanLimitError();
 
   const grants: GrantView[] = [];
   if (nextGrantId <= 1n) {
@@ -442,6 +469,13 @@ async function readUsd(
   }
 }
 
+/** Classifies a USD read: priced when a fresh unit price came back, stale when the feed answered too old a round. */
+export function tokenPricing(feed: Address | undefined, price: { unitUsd?: number; priceUpdatedAt?: bigint }): TokenPricing {
+  if (!feed) return { kind: "not-priced", reason: "no-feed" };
+  if (price.unitUsd !== undefined) return { kind: "priced", feed };
+  return { kind: price.priceUpdatedAt !== undefined ? "stale" : "unavailable", feed };
+}
+
 /** Reads owner, grants with rate-limit state, token settings, balances, USD estimates, and adapter flags for one vault. */
 export async function fetchVaultState(
   client: PublicClient,
@@ -486,15 +520,17 @@ export async function fetchVaultState(
           ? Promise.resolve(known.decimals)
           : client.readContract({ address, abi: erc20Abi, functionName: "decimals" }).catch(() => undefined),
       ]);
-      // Price with the vault's own feed when the token is oracle-checked, else the configured feed.
-      const vaultFeed = cfg.allowed && !cfg.oracleCheckDisabled && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
+      // Price with the vault's own feed whenever one is configured, whether or not its price check is on, else the
+      // chain config's feed. With neither, the token is not priced: its value is unknown, never zero.
+      const vaultFeed = cfg.allowed && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
       const feed = vaultFeed ?? known?.feed?.address;
-      const maxAge = vaultFeed ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
+      const maxAge = vaultFeed && cfg.maxStaleness > 0 ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
       const price =
         feed && decimals !== undefined
           ? await readUsd(client, feed, maxAge, block.timestamp, balance, decimals)
           : {};
-      return { address, symbol, decimals, balance, config: cfg, ...price };
+      const priceCheck: PriceCheckState | undefined = cfg.allowed ? (cfg.oracleCheckDisabled ? "off" : "on") : undefined;
+      return { address, symbol, decimals, balance, config: cfg, ...price, pricing: tokenPricing(feed, price), priceCheck };
     }),
   );
 

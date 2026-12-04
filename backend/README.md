@@ -11,15 +11,16 @@ The provider chooses only the action. Code sets everything else:
 | Field | Source |
 | --- | --- |
 | `amountIn` | `tradeSize` from the parameters. It can shrink to fit the grant's per-trade cap, the remaining budget, or the vault balance. It never grows. Sells convert the quote size to stock units with the Chainlink prices. |
-| `minAmountOut` | `vault.priceFloor(grantId, amountIn)`, read on-chain. The read must return `oracleChecked == true` and a non-zero floor. |
+| `minAmountOut` | Set by `internal/minout` from on-chain reads. With the vault's price check on for both tokens, `vault.priceFloor(grantId, amountIn)` must return `oracleChecked == true` and a non-zero floor, and the minimum is the larger of that floor and a fresh venue quote less the owner's slippage limit (the floor alone when no quote can be read). With the check off for either token, `priceFloor` returns `oracleChecked == false`, and the minimum is the venue quote less the slippage limit, raised to the guarded adapter's TWAP floor for swaps through that adapter. It is never zero: with no quote the tick holds with `quote-unavailable`. The quote comes from the adapter's own `quote` for `token-pair` routes (Hedera's OracleSwapAdapter), Uniswap QuoterV2 for `v3-path` routes, and the V4Quoter for `v4-poolkey` routes, at the `uniswap.quoterV2` and `uniswap.v4Quoter` addresses in the chain config. The slippage limit is the settings' `maxSlippageBps` (default 50, at most 500), or the guarded adapter's own per-vault `maxSlippageBps` for swaps through an adapter in `uniswap.guardedAdapters`. |
 | `route` | A Uniswap Trading API quote, converted to a packed v3 path, or the static route for the pair from the chain config, in the encoding the grant's adapter reads (see [Routes](#routes)). Either way the grant must allow the route: `isRouteAllowed(grantId, keccak256(route))` is checked on-chain. |
 | `deadline`, `expiresAt` | `execution.deadlineSeconds` and `execution.decisionTtlSeconds` in the chain config. |
 
 Policy holds with a reason in these cases:
 
-- The grant uses a token with `oracleCheckDisabled`.
-- A token's `maxSpreadBps` is above the recommended 100.
-- A token's vault feed differs from the chain config.
+- The grant uses a token with `oracleCheckDisabled` and no venue quote can be read (`quote-unavailable`). With a quote it trades; the price check is the owner's option.
+- On a mainnet, the grant uses a token with `oracleCheckDisabled` through an adapter that is not in `uniswap.guardedAdapters` (`unbounded-price`): nothing on-chain would bound its price.
+- A token with the price check on has `maxSpreadBps` above the recommended 100.
+- A token's vault feed differs from the chain config. A token with the check off and no vault feed skips this check.
 - The grant is revoked, expired, owned by another operator, or covers the wrong token pair.
 - The adapter is disabled.
 - The provider's confidence is below `minConfidence`.
@@ -66,6 +67,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `farmhands/newsgate` | The News Gate: a shared guard that holds buys, never sells, around FOMC and CPI releases, stablecoin depegs, and large CEX hacks. |
 | `examples/farmhand-template` | A minimal Farmhand to copy, with a walkthrough. See [examples/farmhand-template/README.md](examples/farmhand-template/README.md). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
+| `cmd/drip`, `internal/drip` | Testnet tester funding drip: HBAR plus demo tokens to any address, behind Turnstile and server-side rate limits and caps. See [cmd/drip/README.md](cmd/drip/README.md). |
 
 ## Usage
 
@@ -98,7 +100,7 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | `--settings` | The SDK strategy's settings document, such as a `trench-digger.v1` file. Required with `--strategy`. |
 | `--market` | The asset's reference market for SDK signals, such as `BTC-USD`. Defaults from the token symbol for BTC, ETH, HBAR, and LINK tokens and their wrapped and test forms. |
 
-The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, execution bounds, and preflight settings. [config/base.json](config/base.json) is Base mainnet, [config/base-sepolia.json](config/base-sepolia.json) is Base Sepolia, and [config/hedera-testnet.json](config/hedera-testnet.json) is Hedera testnet through hashio. Example parameters for the testnet vaults are in `../schemas/examples/farmhands/stock-trader.v1/valid/` (`hedera-testnet-twbtc.json`, `base-sepolia-weth.json`); they use the mock provider. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
+The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, execution bounds, and preflight settings. [config/base.json](config/base.json) is Base mainnet, [config/base-sepolia.json](config/base-sepolia.json) is Base Sepolia, and [config/hedera-testnet.json](config/hedera-testnet.json) is Hedera testnet through hashio. Example parameters for the testnet vaults are in `../schemas/examples/farmhands/stock-trader.v1/valid/` (`hedera-testnet-twbtc.json`, `base-sepolia-twbtc.json`); they use the mock provider. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
 
 `execution.feedFutureSkewSeconds` is how far ahead of the current time a Chainlink round or a Coinbase ticker time may be stamped and still count as current, for clock drift between hosts. It defaults to 30 seconds and may be 0 (strict) to 120. A timestamp further ahead is rejected as from the future, so the feed is unusable and the tick holds with `price-stale` or `source-stale`. The vault's own check at execution is unchanged.
 
@@ -495,7 +497,7 @@ Reporting never blocks or changes a tick. The queue never blocks, and a full que
 
 ## Vault ABI
 
-`internal/vault/abi/FrogVault.abi.json` is generated from the Foundry build:
+`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, `oracle-check-required`, `input-not-received`, `token-decimals-unsupported`, `feed-decimals-unsupported`, `pool-quote-overflow`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
 
 ```sh
 ./scripts/gen-vault-abi.sh          # regenerate

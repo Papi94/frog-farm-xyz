@@ -406,9 +406,17 @@ func TestForNeeds(t *testing.T) {
 	if _, err := ForNeeds(needs, []string{"SOL-USD"}, env); err == nil {
 		t.Fatal("missing feed accepted")
 	}
+	// A market listed with the zero feed has no Chainlink feed: no round source is built for it, and the engine and
+	// strategies do without it for a token whose price check is off.
 	env.Feeds["SOL-USD"] = common.Address{}
-	if _, err := ForNeeds(needs, []string{"SOL-USD"}, env); err == nil {
-		t.Fatal("zero feed accepted")
+	srcs, err = ForNeeds(needs, []string{"SOL-USD"}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range srcs {
+		if strings.HasPrefix(s.Name(), "chainlink.round") {
+			t.Fatalf("round source built without a feed: %s", s.Name())
+		}
 	}
 	if _, err := ForNeeds(needs, []string{"btc/usd"}, env); err == nil {
 		t.Fatal("malformed market accepted")

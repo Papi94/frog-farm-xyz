@@ -1,6 +1,6 @@
-import { decodeFunctionData, type Address, type Hex } from "viem";
+import { decodeFunctionData, zeroAddress, type Address, type Hex } from "viem";
 import { frogVaultAbi } from "@/abi";
-import type { ChainConfig } from "@/config/chains";
+import { DEFAULT_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
 import type { HireToken } from "@/config/hireRegistry";
 import { defaultTokenSetting } from "@/farmhands/settings/basket";
 import { encodeSetTokens, validateTokenSetting, type TokenConfigInput, type TokenSettingInput } from "./vaultCalls";
@@ -39,9 +39,38 @@ export function buildAllowTokenCall(config: ChainConfig, tokenAddress: Address):
   return { token: match, setting, data };
 }
 
+export interface PriceCheckOffAllowTokenPlan {
+  token: TokenInfo;
+  setting: TokenSettingInput;
+  data: Hex;
+}
+
+/**
+ * Builds a single-token `FrogVault.setTokens([setting])` owner call that allows the token with the vault's price
+ * check off: the owner's explicit choice for a token without a usable Chainlink feed, or one they do not want
+ * checked. The vault then sets no oracle floor and requires a non-zero operator minimum; Farmhands bound each trade by
+ * a fresh venue quote less the owner's slippage limit. The chain's feed stays configured when it has one, so the token
+ * is still priced for valuation and the check can be turned back on with the same feed.
+ */
+export function buildAllowTokenPriceCheckOffCall(config: ChainConfig, tokenAddress: Address): PriceCheckOffAllowTokenPlan | undefined {
+  const match = config.tokens.find((entry) => entry.address.toLowerCase() === tokenAddress.toLowerCase());
+  if (!match) return undefined;
+  const setting: TokenSettingInput = {
+    token: match.address,
+    config: {
+      allowed: true, oracleCheckDisabled: true, feed: match.feed?.address ?? zeroAddress,
+      maxSpreadBps: match.feed ? DEFAULT_SPREAD_BPS : 0, maxStaleness: match.feed ? match.feed.heartbeatSeconds + 3_600 : 0,
+    },
+  };
+  const errors = validateTokenSetting(setting);
+  if (errors.length > 0) throw new Error(errors[0]);
+  return { token: match, setting, data: encodeSetTokens([setting]) };
+}
+
 /**
  * Decodes `FrogVault.setTokens` calldata and verifies every field matches the reviewed token setting.
- * Used to display exact signed fields in the review dialog and gate signing on an exact match.
+ * Used to display exact signed fields in the review dialog and gate signing on an exact match. The price check may be
+ * on or off; it must equal the reviewed setting.
  */
 export function decodeAllowTokenCall(data: Hex, expected: TokenSettingInput): DecodedAllowTokenCall | undefined {
   try {
@@ -62,7 +91,6 @@ export function decodeAllowTokenCall(data: Hex, expected: TokenSettingInput): De
       config.allowed === expected.config.allowed &&
       config.allowed === true &&
       config.oracleCheckDisabled === expected.config.oracleCheckDisabled &&
-      config.oracleCheckDisabled === false &&
       config.feed.toLowerCase() === expected.config.feed.toLowerCase() &&
       config.maxSpreadBps === expected.config.maxSpreadBps &&
       config.maxStaleness === expected.config.maxStaleness;

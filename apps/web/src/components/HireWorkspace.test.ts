@@ -806,11 +806,11 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     // Exercise the actual coin-picker toggle path (applyBasketCoinToggle) for Weathervane single-select:
     // clicking a second market coin replaces the first instead of appending a second row, keeping the
     // story and exact agreement valid and signed through buildSignedHirePlan.
-    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth, multiStable.decimals);
+    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth);
     expect(wvPickedSecond.basket).toHaveLength(1);
     expect(wvPickedSecond.basket[0].symbol).toBe("tWETH");
     // Clicking the already-selected coin keeps it selected rather than leaving an empty basket.
-    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth, multiStable.decimals);
+    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth);
     expect(wvClickedSame.basket).toHaveLength(1);
     expect(wvClickedSame.basket[0].symbol).toBe("tWETH");
 
@@ -844,7 +844,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       stable: multiStable,
       initialAssets: [tWbtc],
     });
-    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth, multiStable.decimals);
+    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth);
     expect(tdAddedSecond.basket.map((row) => row.symbol)).toEqual(["tWBTC", "tWETH"]);
   });
 

@@ -2,6 +2,7 @@ package sdk_test
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -221,7 +222,8 @@ func TestDecodeStrictRequiresExactNames(t *testing.T) {
 	}
 }
 
-// Default Farmhands trade only oracle-checked tokens at or below the recommended spread.
+// Default Farmhands trade oracle-checked tokens only at or below the recommended spread. A token whose price check
+// the owner turned off trades too, whatever its spread: the runner bounds its minimum output by a venue quote.
 func TestSpreadCeilingAndOracleCheck(t *testing.T) {
 	var calls int
 	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls)
@@ -232,7 +234,6 @@ func TestSpreadCeilingAndOracleCheck(t *testing.T) {
 		t.Fatalf("journal %q", o.Journal)
 	}
 	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Stable.SpreadBps = 2500 }).Build()), sdk.CodeSpreadTooWide, "oracle")
-	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true }).Build()), sdk.CodeOracleUnchecked, "oracle")
 	wantBuy(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 100 }).Build()), sdktest.USDC(10), "request")
 	if calls != 1 {
 		t.Fatalf("strategy ran %d times; it must not run on a wide spread", calls)
@@ -253,4 +254,90 @@ func TestSpreadCeilingAndOracleCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantHold(t, e.Evaluate(context.Background(), snap), sdk.CodeSpreadTooWide, "oracle")
+}
+
+// The vault's price check is the owner's option. With it on, nothing changes. With it off, the token trades: the
+// outcome notes the check is off with the owner's slippage limit, the feed still prices the token when it has one, and
+// without one the token is "not priced" and the dollar minimum is skipped rather than read as zero.
+func TestPriceCheckOptional(t *testing.T) {
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls)
+	on := run(t, spec, healthy().Build())
+	wantBuy(t, on, sdktest.USDC(10), "request")
+	if len(on.Notes) != 0 || on.Order.OracleE8 != 50_000_00000000 {
+		t.Fatalf("check on: notes %+v oracle %d", on.Notes, on.Order.OracleE8)
+	}
+
+	// Off, with a feed and a spread wider than any ceiling: it trades, priced by the feed.
+	off := run(t, spec, healthy().Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.SpreadBps = true, 2500
+	}).Build())
+	wantBuy(t, off, sdktest.USDC(10), "request")
+	if len(off.Notes) != 1 || off.Notes[0].Code != sdk.CodePriceCheckOff || off.Order.OracleE8 != 50_000_00000000 {
+		t.Fatalf("check off with a feed: notes %+v oracle %d", off.Notes, off.Order.OracleE8)
+	}
+	tmpl, _ := sdk.BuiltinTemplate(sdk.CodePriceCheckOff)
+	if got, err := sdk.Render(tmpl, off.Notes[0].Fields); err != nil || got != "Price check off for tWBTC; using your slippage limit of 0.5%." {
+		t.Fatalf("note %q %v", got, err)
+	}
+
+	// Off, without a feed, for both tokens: it still trades, the asset has no oracle price, and both are not priced.
+	bare := run(t, spec, healthy().Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil
+		s.Stable.OracleCheckDisabled, s.Stable.Oracle = true, nil
+	}).Build())
+	wantBuy(t, bare, sdktest.USDC(10), "request")
+	var codes []sdk.Code
+	for _, n := range bare.Notes {
+		codes = append(codes, n.Code)
+	}
+	if fmt.Sprint(codes) != "[price-check-off not-priced price-check-off not-priced]" || bare.Order.OracleE8 != 0 {
+		t.Fatalf("check off without a feed: notes %v oracle %d", codes, bare.Order.OracleE8)
+	}
+
+	// A token with the check on still needs a usable feed, even when the other token's check is off.
+	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Stable.Oracle = true, nil
+	}).Build()), sdk.CodePriceStale, "oracle")
+	// A dust trade of a priced token still holds with too-small when its check is off.
+	dust := probeSpec(buyRequest(big.NewInt(10)), &calls)
+	wantHold(t, run(t, dust, healthy().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true }).Build()), sdk.CodeTooSmall, "minimum")
+}
+
+// The owner's slippage limit comes from the settings' maxSlippageBps: 50 bps when absent, 1 to 500 when set.
+func TestSlippageFromSettings(t *testing.T) {
+	type slip struct {
+		MaxSlippageBps int `json:"maxSlippageBps"`
+	}
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(s *sdk.Spec, _ *sdk.Parts) {
+		s.Settings = sdk.CodecFunc("probe.v1", func(raw []byte) (slip, error) {
+			var v slip
+			return v, sdk.DecodeStrict(raw, &v)
+		})
+	})
+	for raw, want := range map[string]int64{`{}`: 50, `{"maxSlippageBps":1}`: 1, `{"maxSlippageBps":500}`: 500, `{"maxSlippageBps":120}`: 120} {
+		e, err := sdk.NewEngine(spec, []byte(raw), sdk.Options{MaxSlippageBps: 9})
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if e.MaxSlippageBps() != want {
+			t.Fatalf("%s: slippage %d, want %d", raw, e.MaxSlippageBps(), want)
+		}
+		o := e.Evaluate(context.Background(), healthy().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true }).Build())
+		if len(o.Notes) != 1 || o.Notes[0].Fields[1].Int != want {
+			t.Fatalf("%s: notes %+v", raw, o.Notes)
+		}
+	}
+	for _, raw := range []string{`{"maxSlippageBps":0}`, `{"maxSlippageBps":501}`, `{"maxSlippageBps":50.5}`, `{"maxSlippageBps":"50"}`, `{"maxSlippageBps":-1}`} {
+		if _, err := sdk.NewEngine(spec, []byte(raw), sdk.Options{}); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if got := sdk.ClampSlippageBps(0); got != 50 {
+		t.Fatalf("clamp 0: %d", got)
+	}
+	if got := sdk.ClampSlippageBps(900); got != 500 {
+		t.Fatalf("clamp 900: %d", got)
+	}
 }

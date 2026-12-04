@@ -10,9 +10,15 @@ const quoterV2Abi = parseAbi([
 ]);
 const MAX_WAIT_MS = 5_000;
 
+/**
+ * passes or blocked: the quote compared with the vault's oracle floor. price-check-off: the vault has no floor for the
+ * pair, so a Farmhand bounds the trade by this quote less the owner's slippage limit; the route is usable. unavailable:
+ * no quote or no usable floor, so a Farmhand holds rather than trade blind.
+ */
 type QuoteCheck =
   | { kind: "passes" | "blocked"; input: bigint; quote: bigint; floor: bigint }
-  | { kind: "unprotected" | "unavailable"; input: bigint };
+  | { kind: "price-check-off"; input: bigint; quote: bigint }
+  | { kind: "unavailable"; input: bigint };
 export type RouteAvailability = {
   side: BuiltGrant["side"];
   tokenIn: Address;
@@ -24,8 +30,9 @@ export type RouteAvailability = {
 async function compare(input: bigint, quote: (input: bigint) => Promise<bigint>, floor: (input: bigint) => Promise<FloorResult>): Promise<QuoteCheck> {
   try {
     const [quoted, guard] = await Promise.all([quote(input), floor(input)]);
-    if (!guard.oracleChecked) return { kind: "unprotected", input };
-    if (guard.floor <= 0n || quoted <= 0n) return { kind: "unavailable", input };
+    if (quoted <= 0n) return { kind: "unavailable", input };
+    if (!guard.oracleChecked) return { kind: "price-check-off", input, quote: quoted };
+    if (guard.floor <= 0n) return { kind: "unavailable", input };
     return { kind: quoted >= guard.floor ? "passes" : "blocked", input, quote: quoted, floor: guard.floor };
   } catch {
     return { kind: "unavailable", input };
@@ -120,7 +127,7 @@ export function routeAvailabilityText(result: RouteAvailability, input: TokenMet
         : `${label}: blocked by price check at ${amount} right now (${reason}).`;
     }
     case "passes": return `${label}: quote meets price check at the ${amount} cap right now (quote ${amountText(cap.quote, output)}, floor ${amountText(cap.floor, output)}).`;
-    case "unprotected": return `${label}: Price check is off for this route.`;
+    case "price-check-off": return `${label}: price check is off for this route. Quote ${amountText(cap.quote, output)} at the ${amount} cap right now; trades use your slippage limit below a fresh quote.`;
     case "unavailable": return `${label}: could not verify the quote against the price check at ${amount}.`;
   }
 }

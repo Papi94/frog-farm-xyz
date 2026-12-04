@@ -17,26 +17,34 @@ const fields = [
 ];
 
 function report(options: { sequence?: string; status?: TakeProfitReportRow["result"]["status"]; reasonFields?: typeof fields;
-  grantId?: string; payload?: Record<string, unknown> } = {}): TakeProfitReportRow {
-  const { sequence = "10", status = "verified", reasonFields = fields, grantId = "1", payload = {} } = options;
+  grantId?: string; kind?: "hold" | "decision"; payload?: Record<string, unknown> } = {}): TakeProfitReportRow {
+  const { sequence = "10", status = "verified", reasonFields = fields, grantId = "1", kind = "hold", payload = {} } = options;
   const hash: Hex = `0x${"22".repeat(32)}`;
   const binding = { vault: position.vault, grantId, operator: position.stable, reporter: position.asset };
+  const proof = {};
+  const result: TakeProfitReportRow["result"] = status === "verified"
+    ? { status, verified: true, proof, eip712: proof, payload: { kind, value: {
+        schemaVersion: "2", dryRun: false, strategy: { name: "trench-digger" },
+        provider: { name: "rules" }, settingsHash, checkedAt: "999",
+        reasons: [{ code: "take-profit-waiting", fields: reasonFields }], ...payload,
+      } } }
+    : status === "failed" ? { status, verified: false, code: "bad-signature", failureCode: "bad-signature", proof, eip712: proof }
+    : { status, verified: false };
   return {
     record: { schemaVersion: "1", chainId: 296, receivedAt: 1001,
-      report: { ...binding, kind: "hold", sequence, issuedAt: "1000", payloadHash: hash },
+      report: { ...binding, kind, sequence, issuedAt: "1000", payloadHash: hash },
       signature: "0x", payloadBase64: "", authorization: { authorization: { ...binding, nonce: "1", expiresAt: "2000" }, signature: "0x" } },
-    result: { status, payload: { kind: "hold", value: { schemaVersion: "2", dryRun: false, strategy: { name: "trench-digger" },
-      provider: { name: "rules" }, settingsHash, checkedAt: "999", reasons: [{ code: "take-profit-waiting", fields: reasonFields }], ...payload } } },
+    result,
   };
 }
 
 it("preserves the latest verified runner valuation and flags each difference from the browser price", () => {
   const live = { basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n };
-  const latest = report({ status: "stale" });
+  const latest = report();
   const wrong = report({ sequence: "11", status: "failed", payload: { reasons: [] } });
   expect(signedTakeProfitValuation([latest, report({ sequence: "8" }), wrong], 296, position, live)).toMatchObject({
     source: "runner-signed-report", label: "At the runner’s signed check", basisE8: 2_000_000_000n, valueE8: 2_175_000_000n,
-    upNowPct: 875n, targetPct: 1000n, checkedAt: 999n, stale: true, differences: ["valueE8", "upNowPct"],
+    upNowPct: 875n, targetPct: 1000n, checkedAt: 999n, differences: ["valueE8", "upNowPct"],
   });
 });
 
@@ -52,4 +60,14 @@ it("ignores mismatched settings, grant scopes, unsigned values and numbers for a
     report({ reasonFields: [...fields, { key: "basis", kind: "price-e8", value: "4000000000" }] })];
   for (const candidate of candidates) expect(signedTakeProfitValuation([candidate], 296, position)).toBeUndefined();
   expect(signedTakeProfitValuation([report()], 84532, position)).toBeUndefined();
+});
+
+it.each(["pending", "unverified", "stale", "failed"])("keeps %s reports unsigned even when valuation fields are present", (status) => {
+  const row = report();
+  const unsigned = { ...row, result: { ...row.result, status } } as unknown as TakeProfitReportRow;
+  expect(signedTakeProfitValuation([unsigned], 296, position)).toBeUndefined();
+});
+
+it("only accepts a verified hold for signed take-profit figures", () => {
+  expect(signedTakeProfitValuation([report({ kind: "decision" }), report({ status: "pending" })], 296, position)).toBeUndefined();
 });

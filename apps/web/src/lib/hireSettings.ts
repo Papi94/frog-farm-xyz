@@ -1,18 +1,22 @@
 import { keccak256, toBytes, type Address, type Hex } from "viem";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
-import { sameToken, type HireRegistry } from "@/config/hireRegistry";
+import { getHireRegistry, sameToken, type HireRegistry } from "@/config/hireRegistry";
 import { buildBasketFromIntent, type BasketAdjust, type BasketPermit, type BasketPermitOptions } from "@/farmhands/settings/basket";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { ceilDivide } from "@/farmhands/costbasis/costbasis";
 import type { TrenchDiggerV2Settings } from "@/farmhands/settings/generated";
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import { buildSettingsTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
-import { deeperBuySize, hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, TRENCH_DIGGER_DEFAULT_EXIT,
-  type FarmhandSettings, type SettingsPermitToken, type TrenchDiggerExit } from "@/farmhands/settings/validation";
+import { DEFAULT_MAX_SLIPPAGE_BPS, deeperBuySize, hireCadenceIssue, MAX_SLIPPAGE_BPS, readFarmhandSettings, settingsBasket, settingsForNewHire,
+  TRENCH_DIGGER_DEFAULT_EXIT, type FarmhandSettings, type SettingsPermitToken, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
 import { orderedGrantIds, replacementRevokeCall } from "./grantReplacement";
 import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
+import {
+  classifyCheckOff, ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, priceBound, priceCheckOffLine, unboundedPriceSeverity,
+  unboundedPriceText, type PriceBound, type PriceCheckState,
+} from "./priceCheck";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
 import { encodeGrant, validateGrant, type GrantParamsInput, type GrantValidationContext } from "./vaultCalls";
@@ -41,6 +45,8 @@ export interface WeathervaneSettingsV2 {
   fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
   newsGate: NewsGateMode;
+  /** The owner's slippage limit below a fresh venue quote, 1 to 500 bps. Absent means 50. */
+  maxSlippageBps?: number;
 }
 
 export type TrenchDiggerTrigger =
@@ -63,6 +69,8 @@ export interface TrenchDiggerSettingsV1 {
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
   newsGate: NewsGateMode;
+  /** The owner's slippage limit below a fresh venue quote, 1 to 500 bps. Absent means 50. */
+  maxSlippageBps?: number;
 }
 
 export type FarmhandSettingsPayload =
@@ -71,6 +79,8 @@ export type FarmhandSettingsPayload =
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
 
+export { formatBpsPercent, priceBound, priceCheckOffLine, type PriceBound, type PriceCheckState } from "./priceCheck";
+
 export interface BasketAssetCheck {
   address: Address;
   symbol: string;
@@ -78,6 +88,20 @@ export interface BasketAssetCheck {
   label: string;
   detail: string;
   feedDescription?: string;
+  /** The vault's price check for the token, when the vault's token setting was read. */
+  priceCheck?: PriceCheckState;
+  /**
+   * What bounds the fill price on-chain with the price check off, through the chain's hire adapter: guard-twap for a
+   * guarded adapter, unbounded for a plain one. Absent when the check is on (the vault floor) or unknown.
+   */
+  priceBound?: PriceBound;
+  /** Set when priceBound is unbounded: error blocks the hire on mainnet, warning is a plain testnet warning. */
+  unboundedPrice?: "error" | "warning";
+  /**
+   * Set when the token's price check is off and the route's guarded adapter is in the production profile
+   * (oracleRequired true): the adapter refuses the swap, so the hire is blocked on every chain.
+   */
+  oracleCheckRequired?: true;
 }
 
 export interface HireBasketRow {
@@ -125,6 +149,12 @@ export interface HireSettingsDraft {
   maxBuysPerDay: number;
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
+  /**
+   * The owner's slippage limit below a fresh venue quote, in bps (1 to 500). undefined leaves it out of the signed
+   * settings, which means the 50 bps default. It bounds every trade's minimum output, and is the only bound when the
+   * vault's price check is off for a traded token.
+   */
+  maxSlippageBps?: number;
   exit?: TrenchDiggerExit;
 }
 
@@ -147,7 +177,7 @@ export interface HireBasketTotals {
   permitCount: number;
   maxTradesPerWindow: number;
   windowSeconds: number;
-  maxPerTradeUsd: number;
+  maxPerTradeUsd?: number;
   totalBudgetUsd: number;
   sentence: string;
 }
@@ -277,6 +307,12 @@ export function splitBasketByTarget(
   });
 }
 
+export function splitHireBasketByTarget(draft: Pick<HireSettingsDraft, "farmhand" | "basket" | "totalPerTradeUsd" | "totalBudgetUsd">): HireBasketRow[] {
+  // Trench Digger's per-buy limit comes from its strategy, so a hidden draft cap cannot inflate an auto-split budget.
+  const cap = draft.farmhand === "trench-digger" ? 0 : draft.totalPerTradeUsd;
+  return splitBasketByTarget(draft.basket, cap, draft.totalBudgetUsd, draft.farmhand === "weathervane");
+}
+
 export function createInitialHireDraft(input: {
   farmhand: HireFarmhandId;
   stable?: TokenInfo;
@@ -305,7 +341,8 @@ export function createInitialHireDraft(input: {
     sellBudget: syncSellToUsd ? defaultBudget : "5",
   }));
 
-  const basket = splitBasketByTarget(rawBasket, tier.totalPerTradeUsd, tier.totalBudgetUsd, syncSellToUsd);
+  const basket = splitHireBasketByTarget({ farmhand: input.farmhand, basket: rawBasket,
+    totalPerTradeUsd: tier.totalPerTradeUsd, totalBudgetUsd: tier.totalBudgetUsd });
 
   return {
     farmhand: input.farmhand,
@@ -346,10 +383,12 @@ export function createInitialHireDraft(input: {
 export function applyHirePreset(draft: HireSettingsDraft, comfort: ComfortTier): HireSettingsDraft {
   const preset = COMFORT_DEFAULTS[comfort];
   const trend = draft.farmhand === "weathervane" ? WEATHERVANE_PRESETS[comfort] : undefined;
+  const basket = trend ? draft.basket.map((row) => ({ ...row, targetPct: trend.riskOnSharePct,
+    trimAbovePct: Math.min(80, trend.riskOnSharePct + 15) })) : draft.basket;
   return { ...draft, comfort, expiryDays: preset.expiryDays, windowHours: preset.windowHours,
     maxTradesPerWindow: preset.maxTradesPerWindow, totalPerTradeUsd: preset.totalPerTradeUsd,
     totalBudgetUsd: preset.totalBudgetUsd, buySize: preset.buySize, ...trend,
-    basket: splitBasketByTarget(draft.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, draft.farmhand === "weathervane"),
+    basket: splitHireBasketByTarget({ ...draft, basket, totalPerTradeUsd: preset.totalPerTradeUsd, totalBudgetUsd: preset.totalBudgetUsd }),
   };
 }
 
@@ -407,6 +446,7 @@ export function buildCanonicalSettings(
       ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
+      ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
     };
     return encodeBundle("weathervane.v2", payload);
   }
@@ -427,6 +467,7 @@ export function buildCanonicalSettings(
     maxSourceGapPct: draft.maxSourceGapPct,
     newsGate: draft.newsGate,
     exit: draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT,
+    ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
   };
   return encodeBundle("trench-digger.v2", payload);
 }
@@ -438,19 +479,30 @@ export type HostedHireAdvanced = {
   confirmed?: boolean;
 };
 
+/** Whole settlement tokens signed as the cap on each Trench Digger buy grant. */
+export function trenchDiggerBuyCap(draft: Pick<HireSettingsDraft, "buySize" | "useDeeperDip" | "deeperDipMultiplier">, stableDecimals = 6): bigint | undefined {
+  if (!isValidCanonicalAmount(draft.buySize)) return undefined;
+  const rawBuySize = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
+  const multiplier = draft.useDeeperDip ? draft.deeperDipMultiplier : undefined;
+  if (!rawBuySize || (multiplier !== undefined && (!Number.isFinite(multiplier) || multiplier <= 1 || multiplier > 3))) return undefined;
+  const cap = ceilDivide(deeperBuySize(rawBuySize, multiplier), 10n ** BigInt(stableDecimals));
+  return WHOLE_AMOUNT_RE.test(cap.toString()) ? cap : undefined;
+}
+
 export function buildBasketPermitOptions(
   draft: HireSettingsDraft,
   advancedForm: WizardForm,
   advancedConfirmed = false,
+  stableDecimals = 6,
 ): BasketPermitOptions {
   return signedBasketOptions(draft, {
     spreadBps: Object.fromEntries(advancedForm.tokens.map(({ address, spreadBps }) => [address.toLowerCase(), Number(spreadBps || 100)])),
     v3Fee: advancedForm.grant.routeEncoding === "uniswap-v3-path" ? advancedForm.grant.fee : undefined,
     confirmed: advancedConfirmed,
-  }, 6, false);
+  }, stableDecimals);
 }
 
-function signedBasketOptions(draft: HireSettingsDraft, advanced: HostedHireAdvanced = {}, stableDecimals = 6, deriveTrenchCap = true): BasketPermitOptions {
+function signedBasketOptions(draft: HireSettingsDraft, advanced: HostedHireAdvanced = {}, stableDecimals = 6): BasketPermitOptions {
   const overrides: Record<string, BasketAdjust> = {};
   const spreadBps = new Map(Object.entries(advanced.spreadBps ?? {}).map(([address, bps]) => [address.toLowerCase(), bps]));
 
@@ -466,30 +518,24 @@ function signedBasketOptions(draft: HireSettingsDraft, advanced: HostedHireAdvan
   if (!Number.isInteger(draft.maxTradesPerWindow) || executionsPerWindow < 1 || executionsPerWindow > 24) {
     throw new Error("Max trades per window must be a whole number between 1 and 24.");
   }
+  const isTrenchDigger = draft.farmhand === "trench-digger";
+  const derived = isTrenchDigger ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
+  if (isTrenchDigger && derived === undefined) throw new Error("Choose a valid buy size and deeper-dip multiplier within the permit’s limits.");
 
   for (const row of draft.basket) {
     const key = row.address.toLowerCase();
-    const buyCap = normalizeDecimalAmount(row.buyCap);
+    const signedBuyCap = derived?.toString() ?? normalizeDecimalAmount(row.buyCap);
     const buyBudget = normalizeDecimalAmount(row.buyBudget);
-    const derive = deriveTrenchCap && draft.farmhand === "trench-digger";
-    if ((!derive && !WHOLE_AMOUNT_RE.test(buyCap)) || !WHOLE_AMOUNT_RE.test(buyBudget)) {
+    if (!WHOLE_AMOUNT_RE.test(signedBuyCap) || !WHOLE_AMOUNT_RE.test(buyBudget)) {
       throw new Error(`${row.symbol}: enter a positive buy cap and total buy budget in whole ${draft.stableSymbol}.`);
     }
-    if (!derive && BigInt(buyCap) > BigInt(buyBudget)) {
-      throw new Error(`${row.symbol}: buy cap cannot exceed total buy budget.`);
+    if (BigInt(signedBuyCap) > BigInt(buyBudget)) {
+      throw new Error(isTrenchDigger ? `${row.symbol}: buy budget must cover the ${signedBuyCap} ${draft.stableSymbol} signed buy cap.`
+        : `${row.symbol}: buy cap cannot exceed total buy budget.`);
     }
 
     let sell: BasketAdjust["sell"];
-    let signedBuyCap = buyCap;
-    if (draft.farmhand === "trench-digger") {
-      if (derive) {
-        const rawBuySize = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
-        if (!rawBuySize) throw new Error("Choose a positive buy size in the settlement token’s precision.");
-        const largestBuy = deeperBuySize(rawBuySize, draft.useDeeperDip ? draft.deeperDipMultiplier : undefined);
-        const wholeCap = ceilDivide(largestBuy, 10n ** BigInt(stableDecimals));
-        if (wholeCap > BigInt(buyBudget)) throw new Error(`${row.symbol}: buy budget must cover the largest configured buy.`);
-        signedBuyCap = wholeCap.toString();
-      }
+    if (isTrenchDigger) {
       if (draft.exit?.mode === "takeProfit") sell = { executionsPerWindow };
     } else {
       const sellCap = normalizeDecimalAmount(row.sellCap);
@@ -637,6 +683,8 @@ export function validateHireSettings(
     });
   }
 
+  const isTrenchDigger = draft.farmhand === "trench-digger";
+  const derivedBuyCap = isTrenchDigger ? trenchDiggerBuyCap(draft, context.stableDecimals) : undefined;
   const seen = new Set<string>();
   for (const row of draft.basket) {
     const key = row.address.toLowerCase();
@@ -664,14 +712,15 @@ export function validateHireSettings(
     }
     seen.add(key);
 
-    const buyCapNorm = normalizeDecimalAmount(row.buyCap);
+    const buyCapNorm = isTrenchDigger ? undefined : normalizeDecimalAmount(row.buyCap);
     const buyBudgetNorm = normalizeDecimalAmount(row.buyBudget);
     const hosted = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
     const validBuyLimit = (amount: string) => hosted ? WHOLE_AMOUNT_RE.test(amount) : isValidCanonicalAmount(amount) && parseAmount(amount, 6) !== undefined;
-    const buyCapValid = validBuyLimit(buyCapNorm);
+    const buyCapValid = buyCapNorm !== undefined && validBuyLimit(buyCapNorm);
     const buyBudgetValid = validBuyLimit(buyBudgetNorm);
+    const trenchBudget = isTrenchDigger && buyBudgetValid ? BigInt(buyBudgetNorm) : undefined;
 
-    if (!buyCapValid) {
+    if (!isTrenchDigger && !buyCapValid) {
       issues.push({
         id: `row-buy-cap-${key}`,
         field: "buyCap",
@@ -704,6 +753,19 @@ export function validateHireSettings(
               r.address.toLowerCase() === key ? { ...r, buyBudget: String(COMFORT_DEFAULTS[d.comfort].totalBudgetUsd) } : r,
             ),
           }),
+        },
+      });
+    } else if (derivedBuyCap !== undefined && trenchBudget !== undefined && trenchBudget < derivedBuyCap) {
+      issues.push({
+        id: `td-budget-below-buy-cap-${key}`,
+        field: "buyBudget",
+        assetAddress: row.address,
+        severity: "error",
+        message: `${row.symbol}: buy budget must cover the ${derivedBuyCap} ${draft.stableSymbol} signed buy cap.`,
+        fix: {
+          label: `Raise budget to ${derivedBuyCap} ${draft.stableSymbol}`,
+          apply: (d) => ({ ...d, basket: d.basket.map((r) => r.address.toLowerCase() === key
+            ? { ...r, buyBudget: derivedBuyCap.toString(), manualOverride: true } : r) }),
         },
       });
     } else if (buyCapValid && Number(buyCapNorm) > Number(buyBudgetNorm)) {
@@ -1014,53 +1076,28 @@ export function validateHireSettings(
       }
     });
 
-    const minAssetBuyCap = Math.min(...draft.basket.map((r) => Number(r.buyCap) || 0));
-    const buyNum = Number(draft.buySize);
-    if (!isValidCanonicalAmount(draft.buySize) || !Number.isFinite(buyNum) || buyNum <= 0) {
+    const invalidMultiplier = draft.useDeeperDip &&
+      (!Number.isFinite(draft.deeperDipMultiplier) || draft.deeperDipMultiplier <= 1 || draft.deeperDipMultiplier > 3);
+    if (invalidMultiplier) {
+      issues.push({
+        id: "td-mult-bounds",
+        field: "deeperDipMultiplier",
+        severity: "error",
+        message: "Deeper-dip multiplier must sit above 1 and at most 3.",
+        fix: { label: "Set multiplier to 1.5x", apply: (d) => ({ ...d, deeperDipMultiplier: 1.5 }) },
+      });
+    }
+    if (!trenchDiggerBuyCap(invalidMultiplier ? { ...draft, useDeeperDip: false } : draft, context.stableDecimals)) {
       issues.push({
         id: "td-buy-size-invalid",
         field: "buySize",
         severity: "error",
-        message: `Enter a positive ${draft.stableSymbol} buy amount.`,
+        message: `Enter a positive ${draft.stableSymbol} buy amount within the permit’s limit and token precision.`,
         fix: {
           label: `Set to 25 ${draft.stableSymbol}`,
           apply: (d) => ({ ...d, buySize: "25" }),
         },
       });
-    } else if (minAssetBuyCap > 0 && buyNum > minAssetBuyCap) {
-      issues.push({
-        id: "td-buy-size-cap",
-        field: "buySize",
-        severity: "error",
-        message: `Buy size of ${buyNum} ${draft.stableSymbol} exceeds the ${minAssetBuyCap} ${draft.stableSymbol} per-trade cap.`,
-        fix: {
-          label: `Match cap at ${minAssetBuyCap} ${draft.stableSymbol}`,
-          apply: (d) => ({ ...d, buySize: String(minAssetBuyCap) }),
-        },
-      });
-    } else if (draft.useDeeperDip) {
-      const worstTier = buyNum * draft.deeperDipMultiplier * draft.deeperDipMultiplier;
-      if (draft.deeperDipMultiplier <= 1 || draft.deeperDipMultiplier > 3) {
-        issues.push({
-          id: "td-mult-bounds",
-          field: "deeperDipMultiplier",
-          severity: "error",
-          message: "Deeper-dip multiplier must sit above 1 and at most 3.",
-          fix: { label: "Set multiplier to 1.5x", apply: (d) => ({ ...d, deeperDipMultiplier: 1.5 }) },
-        });
-      } else if (minAssetBuyCap > 0 && worstTier > minAssetBuyCap) {
-        const safeBuy = Math.max(1, Math.floor(minAssetBuyCap / (draft.deeperDipMultiplier * draft.deeperDipMultiplier)));
-        issues.push({
-          id: "td-mult-cap",
-          field: "deeperDipMultiplier",
-          severity: "error",
-          message: `Largest deeper-dip tier would spend ${worstTier.toFixed(2)} ${draft.stableSymbol}, above the ${minAssetBuyCap} ${draft.stableSymbol} cap.`,
-          fix: {
-            label: `Lower base buy to ${safeBuy} ${draft.stableSymbol}`,
-            apply: (d) => ({ ...d, buySize: String(safeBuy) }),
-          },
-        });
-      }
     }
 
     const roundedCooldown = Math.round(draft.cooldownHours);
@@ -1101,6 +1138,17 @@ export function validateHireSettings(
         },
       });
     }
+  }
+
+  if (draft.maxSlippageBps !== undefined &&
+      (!Number.isInteger(draft.maxSlippageBps) || draft.maxSlippageBps < 1 || draft.maxSlippageBps > MAX_SLIPPAGE_BPS)) {
+    issues.push({
+      id: "max-slippage-bounds",
+      field: "maxSlippageBps",
+      severity: "error",
+      message: `The slippage limit must be a whole number of basis points from 1 to ${MAX_SLIPPAGE_BPS} (0.01% to ${MAX_SLIPPAGE_BPS / 100}%).`,
+      fix: { label: `Use the default of ${DEFAULT_MAX_SLIPPAGE_BPS / 100}%`, apply: (d) => ({ ...d, maxSlippageBps: undefined }) },
+    });
   }
 
   if (draft.farmhand === "blue-chip") {
@@ -1161,19 +1209,23 @@ export function validateHireSettings(
 }
 
 /** Summarizes combined limits across every asset permit in the basket in plain language. */
-export function summarizeHireTotals(draft: HireSettingsDraft): HireBasketTotals {
+export function summarizeHireTotals(draft: HireSettingsDraft, stableDecimals?: number): HireBasketTotals {
   const assetCount = draft.basket.length;
-  const sidesPerAsset = draft.farmhand === "trench-digger" ? 1 : 2;
+  const isTrenchDigger = draft.farmhand === "trench-digger";
+  const sidesPerAsset = isTrenchDigger && draft.exit?.mode !== "takeProfit" ? 1 : 2;
   const permitCount = assetCount * sidesPerAsset;
   const maxTradesPerWindow = permitCount * Math.max(1, Math.round(draft.maxTradesPerWindow));
   const windowHours = Math.max(1, Math.round(draft.windowHours));
   const windowSeconds = windowHours * 3600;
-  const maxPerTradeUsd = draft.basket.reduce((sum, r) => sum + Math.max(0, Number(r.buyCap) || 0), 0);
+  const maxPerTradeUsd = isTrenchDigger ? undefined : draft.basket.reduce((sum, r) => sum + Math.max(0, Number(r.buyCap) || 0), 0);
   const totalBudgetUsd = draft.basket.reduce((sum, r) => sum + Math.max(0, Number(r.buyBudget) || 0), 0);
-  const perTradeDisplay = maxPerTradeUsd > 0 ? `$${Math.round(maxPerTradeUsd).toLocaleString("en-US")}` : "$0";
   const assetLabel = `${assetCount} ${assetCount === 1 ? "asset" : "assets"}`;
   const windowLabel = windowHours === 1 ? "1 hour" : `${windowHours} hours`;
-  const sentence = `At most ${maxTradesPerWindow} trades every ${windowLabel} across ${assetLabel}, at most ${perTradeDisplay} per trade.`;
+  const prefix = `At most ${maxTradesPerWindow} trades every ${windowLabel} across ${assetLabel}`;
+  const cap = isTrenchDigger ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
+  const sentence = isTrenchDigger
+    ? `${prefix}${cap !== undefined ? `, with a ${cap} ${draft.stableSymbol} cap per buy` : ""}.`
+    : `${prefix}, at most $${Math.round(maxPerTradeUsd ?? 0).toLocaleString("en-US")} per trade.`;
   return {
     assetCount,
     permitCount,
@@ -1203,8 +1255,10 @@ export function deriveBasketAssetChecks(input: {
   state?: VaultState;
   basket: readonly HireBasketRow[];
   routeChecks?: readonly RouteAvailability[];
+  /** The draft's slippage limit, for the price-check-off line. Absent means the default. */
+  maxSlippageBps?: number;
 }): BasketAssetCheck[] {
-  const { config, state, basket, routeChecks = [] } = input;
+  const { config, state, basket, routeChecks = [], maxSlippageBps } = input;
   const hasFactory = Boolean(config.factory);
 
   return basket.map((row) => {
@@ -1227,20 +1281,71 @@ export function deriveBasketAssetChecks(input: {
     const blockedRoute = routeChecks.find(
       (rc) =>
         (rc.tokenIn.toLowerCase() === row.address.toLowerCase() || rc.tokenOut.toLowerCase() === row.address.toLowerCase()) &&
-        rc.cap.kind !== "passes",
+        rc.cap.kind !== "passes" && rc.cap.kind !== "price-check-off",
     );
+    const priceCheck: PriceCheckState | undefined = liveToken?.config.allowed
+      ? liveToken.config.oracleCheckDisabled ? "off" : "on" : undefined;
     if (blockedRoute || config.routeUnavailable) {
       return {
         address: row.address,
         symbol: row.symbol,
         status: "blocked-price",
         label: "Blocked by the price check",
-        detail: config.routeUnavailable ?? "Current pool quote sits below the vault's Chainlink floor.",
+        detail: config.routeUnavailable ?? (blockedRoute?.cap.kind === "unavailable"
+          ? "The swap venue could not quote this route right now, so trades hold until it can."
+          : "Current pool quote sits below the vault's Chainlink floor."),
         feedDescription: feed?.description,
+        priceCheck,
       };
     }
 
-    if (liveToken && liveToken.config.allowed && !liveToken.config.oracleCheckDisabled && liveToken.balance && liveToken.balance > 0n && liveToken.usdValue === undefined) {
+    if (priceCheck === "off") {
+      // Trades are bounded by a fresh venue quote less the owner's slippage limit; the feed, if any, only prices it.
+      // That bound is on-chain only through a guarded adapter. Through a plain adapter nothing on-chain bounds the
+      // price: blocked on mainnet, a plain warning on testnets.
+      const adapter = getHireRegistry(config).adapter?.address;
+      if (classifyCheckOff(adapter, config.guardedAdapters) === "oracle-check-required") {
+        return {
+          address: row.address,
+          symbol: row.symbol,
+          status: "blocked-price",
+          label: "Route needs the price check on",
+          detail: ORACLE_CHECK_REQUIRED_TEXT,
+          feedDescription: feed?.description,
+          priceCheck,
+          oracleCheckRequired: true,
+        };
+      }
+      const bound = priceBound(false, adapter, oracleOptionalGuards(config));
+      if (bound === "unbounded") {
+        const severity = unboundedPriceSeverity(config.id);
+        return {
+          address: row.address,
+          symbol: row.symbol,
+          status: severity === "error" ? "blocked-price" : "ready",
+          label: severity === "error" ? "No on-chain price bound" : "Ready, testnet only",
+          detail: severity === "error"
+            ? unboundedPriceText(config.id)
+            : `${priceCheckOffLine(row.symbol, maxSlippageBps)} ${unboundedPriceText(config.id)}`,
+          feedDescription: feed?.description,
+          priceCheck,
+          priceBound: bound,
+          unboundedPrice: severity,
+        };
+      }
+      return {
+        address: row.address,
+        symbol: row.symbol,
+        status: "ready",
+        label: "Ready",
+        detail: priceCheckOffLine(row.symbol, maxSlippageBps),
+        feedDescription: feed?.description,
+        priceCheck,
+        priceBound: bound,
+      };
+    }
+
+    if (liveToken && priceCheck === "on" && liveToken.balance && liveToken.balance > 0n && liveToken.usdValue === undefined) {
       return {
         address: row.address,
         symbol: row.symbol,
@@ -1248,6 +1353,7 @@ export function deriveBasketAssetChecks(input: {
         label: "Feed stale",
         detail: "The Chainlink feed needs a fresh update before trades can run.",
         feedDescription: feed?.description,
+        priceCheck,
       };
     }
 
@@ -1258,6 +1364,7 @@ export function deriveBasketAssetChecks(input: {
       label: "Ready",
       detail: feed ? `Chainlink ${feed.description} active.` : "Configured for on-chain whitelist and route.",
       feedDescription: feed?.description,
+      priceCheck,
     };
   });
 }
@@ -1277,7 +1384,10 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
     const gate = draft.newsGate === "on"
       ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
       : "News Gate is off.";
-    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per buy up to ${draft.maxBuysPerDay} times a day, never selling, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${gate}`;
+    const exit = draft.exit?.mode === "takeProfit"
+      ? `Take profit at +${draft.exit.upPct}% by selling ${draft.exit.sellSharePct}% of the position, then ${draft.exit.after === "stop" ? "stop buying" : "wait for another dip"}.`
+      : "Hold the position after buying.";
+    return `${first}, spending ${draft.buySize || "0"} ${draft.stableSymbol} per base buy up to ${draft.maxBuysPerDay} times a day, cross-checked against Chainlink within ${draft.maxSourceGapPct}%. ${exit} ${gate}`;
   }
 
   if (draft.farmhand === "blue-chip") {

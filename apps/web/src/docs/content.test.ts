@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BLUE_CHIP_AVAILABILITY, BYO_AVAILABILITY, HOSTED_FARMHAND_AVAILABILITY } from "@/lib/farmhandRoster";
-import { DOCS_CATALOG, DOCS_SECTIONS, LIVE_CHAPTERS, getCatalogItem } from "./catalog";
+import { DOCS_CATALOG, DOCS_SECTIONS, LIVE_CHAPTERS, getAdjacentLiveChapters, getCatalogItem } from "./catalog";
 import { loadAllLiveChapters, loadDocChapter } from "./content";
 import { DocsChapterView } from "./DocsChapterView";
 import { DocsHome } from "./DocsHome";
@@ -139,6 +139,16 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     }
 
     expect(totalAiCount).toBeLessThanOrEqual(1);
+  });
+
+  it("puts the vault and deposit guide before the hiring guide", () => {
+    expect(LIVE_CHAPTERS.slice(0, 3).map(({ slug }) => slug)).toEqual(["what-frog-farm-is", "your-vault", "hiring-an-agent"]);
+    expect(getAdjacentLiveChapters("what-frog-farm-is").next?.slug).toBe("your-vault");
+    const intro = loadDocChapter("what-frog-farm-is")!;
+    const vault = loadDocChapter("your-vault")!;
+    expect(blocksToPlainText(intro.blocks).trimEnd()).toMatch(/Read Your vault to create and fund your vault before you hire a Farmhand\.$/);
+    expect(vault.eyebrow).toBe("Guide 2 of 8");
+    expect(blocksToPlainText(vault.blocks).trimEnd()).toMatch(/Once your vault is funded, read Hiring a Farmhand to choose the permissions you want to grant\.$/);
   });
 
   it("returns null for unknown or removed slugs", () => {

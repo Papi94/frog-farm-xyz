@@ -1,5 +1,6 @@
-// Package api serves the indexer's public, read-only API for the web UI. It has no write endpoints: any method
-// other than GET, HEAD, or a CORS preflight OPTIONS is refused before routing.
+// Package api serves the indexer's public read API for the web UI. Its only write endpoints are the optional sign-in
+// routes under /v1/auth/ (SetAuth), which change nothing but sessions; any other method than GET, HEAD, or a CORS
+// preflight OPTIONS is refused before routing.
 //
 // Responses are built only from chain facts and stored signed reports. Nothing in them comes from another request's
 // connection, so the read API never exposes a report sender's network address.
@@ -21,6 +22,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/auth"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 )
 
@@ -39,6 +41,13 @@ type Handler struct {
 	origins map[string]bool
 	mux     *http.ServeMux
 	now     func() time.Time
+	// summary configures /summary and /history (SetSummaryConfig).
+	summary           store.SummaryConfig
+	verifiedSummaries verifiedSummaryCache
+	// auth, owners, and gated are set by SetAuth (gate.go). Nil auth means no sign-in routes and nothing gated.
+	auth   *auth.Service
+	owners OwnerSource
+	gated  map[string]gateMode
 }
 
 // New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
@@ -64,6 +73,8 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
 	h.registerPlanRoutes()
+	h.registerSummaryRoutes()
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/proposals", h.proposals)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -91,13 +102,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Add("Vary", "Origin")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", "no-referrer")
+	if h.auth != nil && strings.HasPrefix(r.URL.Path, auth.PathPrefix) {
+		h.auth.ServeHTTP(w, r)
+		return
+	}
 	origin := r.Header.Get("Origin")
 	allowed := origin != "" && h.origins[origin]
 	if allowed {
 		hdr.Set("Access-Control-Allow-Origin", origin)
+		// A sign-in origin may read with credentials anywhere, so the web app can send its session cookie on every
+		// read once signed in, whichever routes are gated.
+		if h.auth != nil && h.auth.AllowedOrigin(origin) {
+			hdr.Set("Access-Control-Allow-Credentials", "true")
+		}
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
+		if mode := h.gateFor(r); mode != 0 {
+			h.serveGated(w, r, mode)
+			return
+		}
 		h.mux.ServeHTTP(w, r)
 	case http.MethodOptions:
 		if allowed && r.Header.Get("Access-Control-Request-Method") == http.MethodGet {
@@ -574,24 +598,41 @@ func (h *Handler) activity(w http.ResponseWriter, r *http.Request) {
 
 // okETag writes v with a strong ETag over its JSON body, or 304 Not Modified when If-None-Match names that ETag.
 func okETag(w http.ResponseWriter, r *http.Request, v any) {
-	body, err := json.Marshal(v)
+	body, err := encodeETag(v)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	body.write(w, r)
+}
+
+type etagBody struct {
+	data []byte
+	tag  string
+}
+
+func encodeETag(v any) (etagBody, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return etagBody{}, err
+	}
 	body = append(body, '\n')
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	return etagBody{data: body, tag: etag}, nil
+}
+
+func (body etagBody) write(w http.ResponseWriter, r *http.Request) {
 	hdr := w.Header()
 	hdr.Set("Cache-Control", "no-cache")
-	hdr.Set("ETag", etag)
-	if etagMatch(r.Header.Get("If-None-Match"), etag) {
+	hdr.Set("ETag", body.tag)
+	if etagMatch(r.Header.Get("If-None-Match"), body.tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	hdr.Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	_, _ = w.Write(body.data)
 }
 
 // etagMatch implements If-None-Match's weak comparison against a list of entity tags or "*".
@@ -603,4 +644,118 @@ func etagMatch(header, etag string) bool {
 		}
 	}
 	return false
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Money reads (PLAN 2.7, B5): GET /v1/vaults/{vault}/summary and /history. Like the plan reads they send
+// Cache-Control: no-cache and a strong ETag over the exact body, and answer a matching If-None-Match with 304. The
+// summary's body changes only with the indexed block, a stored report, a new Chainlink round, or a plan state edge,
+// so a poll every 15 s is mostly 304s.
+// ---------------------------------------------------------------------------------------------------------------
+
+// SetSummaryConfig sets the chain facts and head reads the summary and history use. Call it before serving.
+func (h *Handler) SetSummaryConfig(c store.SummaryConfig) { h.summary = c }
+
+func (h *Handler) registerSummaryRoutes() {
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/summary", h.vaultSummary)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/history", h.vaultHistory)
+}
+
+// vaultSummary serves the vault's money, its plan with the plan's own book, earlier plans, and any overlap
+// (summary.v1).
+func (h *Handler) vaultSummary(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	if r.URL.Query().Get("verify") == "1" {
+		h.vaultVerifiedSummary(w, r, v)
+		return
+	}
+	cfg := h.summary
+	cfg.IncludeVerification = false
+	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), cfg)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, sum)
+	}
+}
+
+// vaultHistory serves the vault's value over range=24h|7d|30d|all (default 7d): at most 240 points and the event
+// markers (history.v1).
+func (h *Handler) vaultHistory(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	rng := store.Range7d
+	if q := r.URL.Query(); q.Has("range") {
+		if len(q["range"]) != 1 || !store.ValidRange(q.Get("range")) {
+			fail(w, http.StatusBadRequest, "bad-range")
+			return
+		}
+		rng = q.Get("range")
+	}
+	hist, found, err := h.st.History(r.Context(), v, rng, uint64(max(h.now().Unix(), 0)), h.summary)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, hist)
+	}
+}
+
+// proposals serves the vault's BYO agent proposals, newest first (proposals.v1): status=pending (the default) or all,
+// limit up to store.ProposalMaxLimit, and cursor from the previous page. Like the plan reads it sends a strong ETag
+// and answers a matching If-None-Match with 304; the inbox polls it every 15 s.
+func (h *Handler) proposals(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	q := r.URL.Query()
+	pendingOnly := true
+	if q.Has("status") {
+		switch {
+		case len(q["status"]) == 1 && q.Get("status") == "pending":
+		case len(q["status"]) == 1 && q.Get("status") == "all":
+			pendingOnly = false
+		default:
+			fail(w, http.StatusBadRequest, "bad-status")
+			return
+		}
+	}
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return
+	}
+	limit := store.ProposalDefaultLimit
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > store.ProposalMaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return
+		}
+		limit = n
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	page, found, err := h.st.Proposals(v, pendingOnly, uint64(max(h.now().Unix(), 0)), cursor, limit)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusBadRequest, "bad-cursor")
+	default:
+		okETag(w, r, page)
+	}
 }

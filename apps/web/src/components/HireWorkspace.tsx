@@ -12,10 +12,9 @@ import {
   type TokenInfo,
 } from "@/config/chains";
 import { getHireRegistry, sameToken, type HireRegistry, type HireToken } from "@/config/hireRegistry";
-import { ceilDivide } from "@/farmhands/costbasis/costbasis";
 import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
-import { deeperBuySize, TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
+import { TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
@@ -35,9 +34,10 @@ import {
   deriveBasketAssetChecks,
   describeTrigger,
   normalizeDecimalAmount,
-  splitBasketByTarget,
+  splitHireBasketByTarget,
   summarizeHireTotals,
   TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+  trenchDiggerBuyCap,
   validateHireSettings,
   type BasketAssetCheck,
   type ComfortTier,
@@ -334,20 +334,6 @@ function findRegistryToken(registry: HireRegistry, address: Address): HireToken 
   return registry.assets.find((token) => sameToken(token.address, address));
 }
 
-function syncTrenchDiggerBuyCap(draft: HireSettingsDraft, stableDecimals: number): HireSettingsDraft {
-  if (draft.farmhand !== "trench-digger") return draft;
-  const rawBuy = parseAmount(normalizeDecimalAmount(draft.buySize), stableDecimals);
-  if (!rawBuy || rawBuy <= 0n) return draft;
-  const largest = deeperBuySize(rawBuy, draft.useDeeperDip ? draft.deeperDipMultiplier : undefined);
-  const wholeCap = ceilDivide(largest, 10n ** BigInt(stableDecimals));
-  const capStr = wholeCap.toString();
-  return {
-    ...draft,
-    totalPerTradeUsd: Number(wholeCap) * Math.max(1, draft.basket.length),
-    basket: draft.basket.map((row) => ({ ...row, buyCap: capStr })),
-  };
-}
-
 function joinAssetSymbols(symbols: readonly string[]): string {
   if (symbols.length === 0) return "tokens";
   if (symbols.length === 1) return symbols[0];
@@ -545,7 +531,6 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
 export function applyBasketCoinToggle(
   prev: HireSettingsDraft,
   token: TokenInfo,
-  stableDecimals: number,
 ): HireSettingsDraft {
   const exists = prev.basket.some((row) => row.address.toLowerCase() === token.address.toLowerCase());
   let nextRows: HireBasketRow[];
@@ -591,13 +576,8 @@ export function applyBasketCoinToggle(
       },
     ];
   }
-  const split = splitBasketByTarget(
-    nextRows,
-    prev.totalPerTradeUsd,
-    prev.totalBudgetUsd,
-    prev.farmhand === "weathervane",
-  );
-  return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
+  const split = splitHireBasketByTarget({ ...prev, basket: nextRows });
+  return { ...prev, basket: split };
 }
 
 /**
@@ -607,6 +587,10 @@ export function applyBasketCoinToggle(
  * MetaMask via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
  * behind progressive disclosure.
  */
+export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChange"], tier: ComfortTier) {
+  onDraftChange((draft) => applyHirePreset(draft, tier));
+}
+
 export function HireWorkspace({
   config,
   vaultName,
@@ -714,7 +698,8 @@ export function HireWorkspace({
   const blockingIssues = validationIssues.filter((issue) => issue.severity === "error");
   const issueByField = (field: string) => blockingIssues.find((issue) => issue.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
-  const customTotals = useMemo(() => summarizeHireTotals(draft), [draft]);
+  const customTotals = useMemo(() => summarizeHireTotals(draft, stableDecimals), [draft, stableDecimals]);
+  const derivedBuyCap = draft.farmhand === "trench-digger" ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
   const customHeadline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
   const assetChecks = useMemo(
@@ -778,24 +763,12 @@ export function HireWorkspace({
       .filter((token): token is TokenInfo => Boolean(token));
     const seedAssets = currentAssets.length > 0 ? currentAssets : marketOptions.slice(0, 1);
     onDraftChange(() =>
-      syncTrenchDiggerBuyCap(
-        createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }),
-        stable?.decimals ?? stableDecimals,
-      ),
+      createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }),
     );
   };
 
   const toggleAssetInBasket = (token: TokenInfo) => {
-    onDraftChange((prev) => applyBasketCoinToggle(prev, token, stableDecimals));
-  };
-
-  const pickComfort = (tier: ComfortTier) => {
-    onDraftChange((prev) =>
-      syncTrenchDiggerBuyCap(
-        { ...applyHirePreset(prev, tier), expiryDays: prev.expiryDays },
-        stableDecimals,
-      ),
-    );
+    onDraftChange((prev) => applyBasketCoinToggle(prev, token));
   };
 
   const setTotalBudget = (wholeAmount: number) => {
@@ -806,27 +779,26 @@ export function HireWorkspace({
           ? Math.min(prev.totalPerTradeUsd, clean)
           : prev.totalPerTradeUsd;
       const cleared = prev.basket.map((row) => ({ ...row, manualOverride: false }));
-      const split = splitBasketByTarget(cleared, nextPerTrade, clean, prev.farmhand === "weathervane");
-      return syncTrenchDiggerBuyCap(
-        {
-          ...prev,
-          totalPerTradeUsd: nextPerTrade,
-          totalBudgetUsd: clean,
-          basket: split,
-        },
-        stableDecimals,
-      );
+      const nextDraft = {
+        ...prev,
+        totalPerTradeUsd: nextPerTrade,
+        totalBudgetUsd: clean,
+        basket: cleared,
+      };
+      return {
+        ...nextDraft,
+        basket: splitHireBasketByTarget(nextDraft),
+      };
     });
   };
 
   const setTrenchBuySize = (nextRaw: string) => {
-    onDraftChange((prev) => syncTrenchDiggerBuyCap({ ...prev, buySize: nextRaw }, stableDecimals));
+    onDraftChange((prev) => ({ ...prev, buySize: nextRaw }));
   };
 
   const setTrenchExit = (nextExit: TrenchDiggerExit) => {
     onDraftChange((prev) => ({ ...prev, exit: nextExit }));
   };
-
   const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
     onDraftChange((prev) => {
       const updated = prev.basket.map((row) =>
@@ -834,7 +806,7 @@ export function HireWorkspace({
       );
       const resplit =
         patch.targetPct !== undefined
-          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane")
+          ? splitHireBasketByTarget({ ...prev, basket: updated })
           : updated;
       return { ...prev, basket: resplit };
     });
@@ -1660,7 +1632,7 @@ export function HireWorkspace({
                       type="button"
                       className={`hire-preset-card ${selected ? "is-selected" : ""}`}
                       aria-pressed={selected}
-                      onClick={() => pickComfort(tier)}
+                      onClick={() => selectHireComfort(onDraftChange, tier)}
                     >
                       <div className="hire-preset-card-head">
                         <strong>{draft.farmhand === "weathervane" ? wvMeta.label : tdMeta.label}</strong>
@@ -2246,9 +2218,7 @@ export function HireWorkspace({
                         type="checkbox"
                         checked={draft.useDeeperDip}
                         onChange={(e) =>
-                          onDraftChange((prev) =>
-                            syncTrenchDiggerBuyCap({ ...prev, useDeeperDip: e.target.checked }, stableDecimals),
-                          )
+                          onDraftChange((prev) => ({ ...prev, useDeeperDip: e.target.checked }))
                         }
                       />
                       <span>Scale up on deeper dips · {draft.deeperDipMultiplier}x</span>
@@ -2264,12 +2234,7 @@ export function HireWorkspace({
                           max={3}
                           value={draft.deeperDipMultiplier}
                           onChange={(e) =>
-                            onDraftChange((prev) =>
-                              syncTrenchDiggerBuyCap(
-                                { ...prev, deeperDipMultiplier: Number(e.target.value) },
-                                stableDecimals,
-                              ),
-                            )
+                            onDraftChange((prev) => ({ ...prev, deeperDipMultiplier: Number(e.target.value) }))
                           }
                         />
                         <FieldError id={`${fieldId}-mult`} message={issueByField("deeperDipMultiplier")} />
@@ -2420,12 +2385,7 @@ export function HireWorkspace({
                           onDraftChange((prev) => ({
                             ...prev,
                             totalPerTradeUsd: total,
-                            basket: splitBasketByTarget(
-                              prev.basket,
-                              total,
-                              prev.totalBudgetUsd,
-                              prev.farmhand === "weathervane",
-                            ),
+                            basket: splitHireBasketByTarget({ ...prev, totalPerTradeUsd: total }),
                           }));
                         }}
                       />
@@ -2485,9 +2445,11 @@ export function HireWorkspace({
                               <TokenChip symbol={row.symbol} size="sm" />
                               <span className="hire-row-summary">
                                 Buy budget {row.buyBudget} {draft.stableSymbol}
-                                {draft.farmhand !== "trench-digger"
-                                  ? ` · Cap ${row.buyCap} ${draft.stableSymbol}`
-                                  : ""}
+                                {draft.farmhand === "trench-digger"
+                                  ? derivedBuyCap === undefined
+                                    ? ""
+                                    : ` · Cap ${derivedBuyCap} ${draft.stableSymbol} per buy`
+                                  : ` · Cap ${row.buyCap} ${draft.stableSymbol}`}
                               </span>
                               <span className="hire-chevron" aria-hidden="true">
                                 {isOpen ? "▴" : "▾"}
@@ -2497,7 +2459,12 @@ export function HireWorkspace({
                           {isOpen && (
                             <div className="hire-basket-row-detail">
                               <div className="hire-cap-grid">
-                                {draft.farmhand !== "trench-digger" && (
+                                {draft.farmhand === "trench-digger" ? (
+                                  <div className="field">
+                                    <span>Signed cap per buy · {draft.stableSymbol}</span>
+                                    <output>{derivedBuyCap === undefined ? "Choose a valid buy size" : derivedBuyCap.toString()}</output>
+                                  </div>
+                                ) : (
                                   <label className="field">
                                     <span>Buy cap per trade · {draft.stableSymbol}</span>
                                     <input

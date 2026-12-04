@@ -14,7 +14,10 @@ export const rawEnv = {
   baseSepoliaFactory: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS,
   baseSepoliaFactoryDeployBlock: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK,
   baseSepoliaUniswapV3Adapter: process.env.NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS,
+  baseSepoliaTusdc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TUSDC_ADDRESS,
+  baseSepoliaTwbtc: process.env.NEXT_PUBLIC_BASE_SEPOLIA_TWBTC_ADDRESS,
   baseSepoliaFarmhandOperator: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS,
+  baseSepoliaFaucet: process.env.NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS,
   hederaRpcUrl: process.env.NEXT_PUBLIC_HEDERA_RPC_URL,
   hederaFactory: process.env.NEXT_PUBLIC_HEDERA_FACTORY_ADDRESS,
   hederaFactoryDeployBlock: process.env.NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK,
@@ -25,6 +28,7 @@ export const rawEnv = {
   hederaTestnetTusdc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TUSDC_ADDRESS,
   hederaTestnetTwbtc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS,
   hederaTestnetFarmhandOperator: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS,
+  hederaTestnetFaucet: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS,
   featureAgentProposals: process.env.NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS,
   indexerUrls: {
     8453: process.env.NEXT_PUBLIC_INDEXER_URL_8453,

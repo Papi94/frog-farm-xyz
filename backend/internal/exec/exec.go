@@ -141,6 +141,9 @@ type Simulation struct {
 	From      string   `json:"from"`
 	AmountOut *big.Int `json:"amountOut,omitempty"`
 	Error     string   `json:"error,omitempty"`
+	// ErrorCode names a revert reports can say more precisely than simulation-failed, such as the guarded Uniswap
+	// adapter's pool-spot-twap-deviation (vault.SimulationCode). Empty otherwise.
+	ErrorCode string `json:"errorCode,omitempty"`
 }
 
 // Result is the execution outcome.
@@ -289,6 +292,7 @@ func (e *Executor) simulate(ctx context.Context, msg ethereum.CallMsg, d decisio
 	if err != nil {
 		err = vault.WrapRevert(err)
 		sim.Error = bounded(err.Error())
+		sim.ErrorCode, _ = vault.SimulationCode(err)
 		if at, ok := vault.RateLimitedUntil(err); ok {
 			// Lead with the readable cause so it survives truncation.
 			sim.Error = bounded("grant rate limited until " + vault.FormatTime(at) + ": " + err.Error())

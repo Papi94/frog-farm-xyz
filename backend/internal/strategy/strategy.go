@@ -1,6 +1,6 @@
 // Package strategy holds the Farmhand strategy registry. A strategy only answers hold, buy, or sell with a confidence,
 // or a typed hold reason. It never sets a size, a price, a route, or a minimum output: code sizes the trade and the
-// minimum output is always the vault's oracle floor (see BuildOrder).
+// minimum output is always set in code from the vault's oracle floor and a venue quote (see BuildOrder).
 //
 // Two kinds are registered. Model strategies (jev, mock, openrouter) ask a decision provider. Rules strategies, such
 // as rules.dca (Hopper, the Steady Buyer), are pure functions of typed chain and market facts and never call a model.
