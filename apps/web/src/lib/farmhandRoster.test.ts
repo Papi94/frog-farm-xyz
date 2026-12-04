@@ -134,12 +134,18 @@ describe("farmhandRoster copy and pure status derivation", () => {
   });
 
   it("reports can't trade here on chains with routeUnavailable and never mentions Hedera on Base", () => {
-    const res = deriveFarmhandStatus({ config: baseSepolia, state: makeState() });
+    // Base Sepolia trades through the OracleSwapAdapter now, so the blocked-route path is exercised with an override.
+    const blocked = { ...baseSepolia, routeUnavailable: "Test pool prices sit below the oracle floor." };
+    const res = deriveFarmhandStatus({ config: blocked, state: makeState() });
     expect(res.code).toBe("blocked-price");
     expect(res.label).toBe("Can't trade here");
-    expect(routeUnavailableNotice(baseSepolia)).toContain("Base Sepolia");
+    expect(routeUnavailableNotice(blocked)).toContain("Base Sepolia");
+    expect(routeUnavailableNotice(baseSepolia)).toBeUndefined();
     expect(routeUnavailableNotice(hedera)).toBeUndefined();
-    expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("Hedera");
+    expect(hostedAvailabilityForChain(blocked)).not.toContain("Hedera");
+    expect(hostedAvailabilityForChain(baseSepolia)).toBe(
+      "Permissions are live on Base Sepolia. Hosted Farmhands start trading once the runner is live.",
+    );
     expect(hostedAvailabilityForChain(hedera)).toBe(HOSTED_FARMHAND_AVAILABILITY);
   });
 
@@ -312,7 +318,9 @@ describe("farmhandRoster copy and pure status derivation", () => {
 
     const baseHosted = describeVaultOperators(baseSepolia, [OPERATOR]);
     expect(baseHosted.isHosted).toBe(true);
-    expect(baseHosted.detail).toContain("Can't trade on Base Sepolia");
+    expect(baseHosted.detail).toContain("Waiting for runner");
+    const baseBlocked = describeVaultOperators({ ...baseSepolia, routeUnavailable: "Test pool prices are off." }, [OPERATOR]);
+    expect(baseBlocked.detail).toContain("Can't trade on Base Sepolia");
 
     const custom = describeVaultOperators(hedera, [CUSTOM_OP]);
     expect(custom.isHosted).toBe(false);
