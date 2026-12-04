@@ -1,0 +1,165 @@
+package settings
+
+import (
+	"context"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
+)
+
+var (
+	vVault  = common.HexToAddress("0x00000000000000000000000000000000000000f0")
+	vOwner  = common.HexToAddress("0x00000000000000000000000000000000000000a1")
+	vStable = common.HexToAddress("0x600d1f5c7116e9b9001fd8d633446f902c8be5fb")
+	vAsset  = common.HexToAddress("0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1")
+	vTx     = common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111")
+)
+
+const vDoc = `{"assets":["0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"],"buySize":"10","chainId":296,` +
+	`"cooldownHours":6,"farmhand":"trench-digger","maxBuysPerDay":4,"maxSourceGapPct":2,"priceSource":"coinbase",` +
+	`"rulebook":"trench-digger-1.0.0","schemaVersion":"1","stable":"0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",` +
+	`"triggers":[{"kind":"drop24hPct","pct":5}]}`
+
+type fakeChain struct {
+	id     uint64
+	tx     Tx
+	owner  common.Address
+	permit *Permit
+	err    error
+}
+
+func (f *fakeChain) ChainID(context.Context) (uint64, error) { return f.id, f.err }
+func (f *fakeChain) Transaction(_ context.Context, h common.Hash) (Tx, error) {
+	if h != f.tx.Hash {
+		return Tx{}, errors.New("not found")
+	}
+	return f.tx, nil
+}
+func (f *fakeChain) Owner(context.Context, common.Address) (common.Address, error) {
+	return f.owner, nil
+}
+func (f *fakeChain) Permit(_ context.Context, v, stable common.Address) (*Permit, error) {
+	if v != vVault || stable != vStable {
+		return nil, errors.New("unexpected permit query")
+	}
+	return f.permit, nil
+}
+
+type fakeIndexer struct {
+	vs  VaultSettings
+	err error
+}
+
+func (f *fakeIndexer) VaultSettings(context.Context, common.Address) (VaultSettings, error) {
+	return f.vs, f.err
+}
+
+func world(t *testing.T) (*fakeChain, *fakeIndexer) {
+	t.Helper()
+	inner, _ := vault.ABI.Pack("setAdapter", common.HexToAddress("0xada9"), true)
+	call, _ := vault.ABI.Pack("multicall", [][]byte{inner})
+	input, err := AppendSuffix(call, []byte(vDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := vVault
+	dec := uint8(6)
+	chain := &fakeChain{
+		id:    296,
+		owner: vOwner,
+		tx: Tx{Hash: vTx, From: vOwner, To: &v, Input: input, Status: 1, Block: 100,
+			Logs: []*types.Log{{Address: vVault, Topics: []common.Hash{vault.ABI.Events["AdapterSet"].ID, {}}}}},
+		permit: &Permit{ChainID: 296, Now: 5000, StableDecimals: &dec, Grants: []PermitGrant{{
+			GrantID: big.NewInt(1), In: vStable, Out: vAsset, MaxAmountPerTrade: big.NewInt(10_000_000),
+			TotalBudget: big.NewInt(200_000_000), Expiry: 9000, MaxExecutionsPerWindow: 1, WindowSeconds: 21600,
+		}}},
+	}
+	h := Hash([]byte(vDoc))
+	rec := Record{Farmhand: FarmhandTrenchDigger, Status: StatusValid, SettingsHash: &h, SettingsJSON: vDoc,
+		TxHash: vTx, Block: 100, From: vOwner}
+	idx := &fakeIndexer{vs: VaultSettings{ChainID: 296, Vault: vVault, Current: map[string]Record{FarmhandTrenchDigger: rec},
+		History: []Record{rec}}}
+	return chain, idx
+}
+
+func TestLoadAndVerify(t *testing.T) {
+	chain, idx := world(t)
+	s, h, err := LoadAndVerify(t.Context(), chain, idx, vVault, FarmhandTrenchDigger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h != Hash([]byte(vDoc)) || s.TrenchDigger == nil || s.TrenchDigger.BuySize != "10" {
+		t.Fatalf("got %s %+v", h, s)
+	}
+}
+
+func TestLoadAndVerifyHolds(t *testing.T) {
+	cases := map[string]struct {
+		mutate    func(*fakeChain, *fakeIndexer)
+		farmhand  string
+		reason    string
+		transient bool
+	}{
+		"indexer down":             {func(c *fakeChain, i *fakeIndexer) { i.err = errors.New("dial tcp: refused") }, "", ReasonIndexerUnreachable, true},
+		"chain down":               {func(c *fakeChain, i *fakeIndexer) { c.err = errors.New("timeout") }, "", ReasonChainUnreadable, true},
+		"no settings for farmhand": {func(*fakeChain, *fakeIndexer) {}, FarmhandWeathervane, ReasonMissing, false},
+		"indexer serves other bytes": {func(c *fakeChain, i *fakeIndexer) {
+			r := i.vs.Current[FarmhandTrenchDigger]
+			r.SettingsJSON = strings.Replace(vDoc, `"buySize":"10"`, `"buySize":"9"`, 1)
+			h := Hash([]byte(r.SettingsJSON))
+			r.SettingsHash = &h
+			i.vs.Current[FarmhandTrenchDigger] = r
+		}, "", ReasonIndexerMismatch, false},
+		"indexer serves wrong hash": {func(c *fakeChain, i *fakeIndexer) {
+			r := i.vs.Current[FarmhandTrenchDigger]
+			h := common.Hash{1}
+			r.SettingsHash = &h
+			i.vs.Current[FarmhandTrenchDigger] = r
+		}, "", ReasonIndexerMismatch, false},
+		"indexer record invalid": {func(c *fakeChain, i *fakeIndexer) {
+			r := i.vs.Current[FarmhandTrenchDigger]
+			r.Status = StatusInvalid
+			i.vs.Current[FarmhandTrenchDigger] = r
+		}, "", ReasonIndexerMismatch, false},
+		"indexer serves another vault": {func(c *fakeChain, i *fakeIndexer) { i.vs.Vault = common.Address{7} }, "", ReasonIndexerMismatch, false},
+		"other block":                  {func(c *fakeChain, i *fakeIndexer) { c.tx.Block = 101 }, "", ReasonIndexerMismatch, false},
+		"other chain":                  {func(c *fakeChain, i *fakeIndexer) { c.id = 84532 }, "", CodeChainMismatch, false},
+		"tx reverted":                  {func(c *fakeChain, i *fakeIndexer) { c.tx.Status = 0 }, "", CodeTxFailed, false},
+		"ownership moved":              {func(c *fakeChain, i *fakeIndexer) { c.owner = common.Address{9} }, "", CodeNotOwner, false},
+		"no owner event":               {func(c *fakeChain, i *fakeIndexer) { c.tx.Logs = nil }, "", CodeNoOwnerEvent, false},
+		"suffix stripped": {func(c *fakeChain, i *fakeIndexer) {
+			call, _, _ := SplitCalldata(c.tx.Input)
+			c.tx.Input = call
+		}, "", CodeSuffixMissing, false},
+		"grant revoked since": {func(c *fakeChain, i *fakeIndexer) { c.permit.Grants[0].Revoked = true }, "", CodeBuyNotGranted, false},
+		"grant expired":       {func(c *fakeChain, i *fakeIndexer) { c.permit.Now = 9000 }, "", CodeBuyNotGranted, false},
+		"cap lowered":         {func(c *fakeChain, i *fakeIndexer) { c.permit.Grants[0].MaxAmountPerTrade = big.NewInt(5) }, "", CodeAmountAboveCap, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			chain, idx := world(t)
+			c.mutate(chain, idx)
+			fh := c.farmhand
+			if fh == "" {
+				fh = FarmhandTrenchDigger
+			}
+			_, _, err := LoadAndVerify(t.Context(), chain, idx, vVault, fh)
+			var ue *UnverifiedError
+			if !errors.As(err, &ue) {
+				t.Fatalf("got %v, want an UnverifiedError", err)
+			}
+			if ue.Reason != c.reason || ue.Transient != c.transient {
+				t.Errorf("reason %s transient %v, want %s %v", ue.Reason, ue.Transient, c.reason, c.transient)
+			}
+			if !strings.HasPrefix(err.Error(), HoldCode) {
+				t.Errorf("error %q does not start with the hold code", err)
+			}
+		})
+	}
+}
