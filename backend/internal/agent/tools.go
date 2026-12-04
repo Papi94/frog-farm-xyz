@@ -59,17 +59,19 @@ const dataNote = " Every output is a frogfarm.mcp.data.v1 envelope of codes and 
 
 // Shared schema fragments.
 const (
-	vaultProp   = `"vault": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Optional. Must equal the vault the server was started with."}`
-	grantProp   = `"grantId": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
-	amountProp  = `"amountIn": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenIn base units."}`
-	minOutProp  = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor."}`
-	deadline    = `"deadlineSeconds": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180}`
-	addressProp = `{"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}`
-	uintProp    = `{"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
-	grantList   = `{"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}}`
-	reasonProp  = `"reason": {"type": "object", "additionalProperties": false, "required": ["code", "fields"], "description": "A typed report v2 reason. No free text.", "properties": {"code": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}, "fields": {"type": "object", "maxProperties": 8}}}`
-	kindProp    = `"kind": {"type": "string", "enum": ["hold", "decision", "execution-context"]}`
-	payloadProp = `"payload": {"type": "object", "description": "A report v2 payload of that kind."}`
+	vaultProp       = `"vault": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Optional. Must equal the vault the server was started with."}`
+	grantProp       = `"grantId": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
+	amountProp      = `"amountIn": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenIn base units."}`
+	minOutProp      = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor."}`
+	deadline        = `"deadlineSeconds": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180}`
+	addressProp     = `{"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}`
+	uintProp        = `{"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
+	grantList       = `{"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}}`
+	reasonProp      = `"reason": {"type": "object", "additionalProperties": false, "required": ["code", "fields"], "description": "A typed report v2 reason: a shared catalog code such as byo-goal-reached, or an x- custom code. No free text.", "properties": {"code": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}, "fields": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false, "required": ["key", "kind", "value"], "properties": {"key": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"}, "kind": {"enum": ["bps", "count", "seconds", "time", "price-e8", "amount", "symbol", "name", "prob"]}, "value": {"type": "string", "maxLength": 80}, "decimals": {"type": "integer", "minimum": 0, "maximum": 36}, "symbol": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,16}$"}}}}}}`
+	kindProp        = `"kind": {"type": "string", "enum": ["hold", "decision", "execution-context"]}`
+	payloadProp     = `"payload": {"type": "object", "description": "A report v2 payload of that kind, or with fromQuote or fromExecute only the agent's own members."}`
+	fromQuoteProp   = `"fromQuote": {"type": "object", "description": "decision only: a quote_within_grant or execute_trade result. grantId and effectiveAmountIn are used; every trade field is re-read from the chain."}`
+	fromExecuteProp = `"fromExecute": {"type": "string", "pattern": "^0x[0-9a-fA-F]{64}$", "description": "execution-context only: the execute transaction hash."}`
 )
 
 var toolDefs = []toolDef{
@@ -121,7 +123,7 @@ var toolDefs = []toolDef{
 	{
 		name:        ToolProposePermission,
 		title:       "Propose permission",
-		description: "Build an owner-reviewed permission request as a Frog Farm link: pair_and_grant, permit.change, or permit.revoke. The owner reviews and signs in the Frog Farm app; this tool never holds or uses an owner key." + dataNote,
+		description: "Build an owner-reviewed permission request as a Frog Farm link: pair_and_grant (an /agents/pair/ link signed by the agent's operator and reporter keys, with the 4-word fingerprint the owner matches), permit.change, or permit.revoke (an /inbox/ link). Grants use pinned tokens, adapter, and route only. Sends nothing to any server. The owner reviews and signs in the Frog Farm app; this tool never holds or uses an owner key." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "required": ["kind"], "properties": {` + vaultProp +
 			`, "kind": {"type": "string", "enum": ["pair_and_grant", "permit.change", "permit.revoke"]}` +
 			`, "replaceGrantIds": ` + grantList + `, "grantIds": ` + grantList +
@@ -130,7 +132,7 @@ var toolDefs = []toolDef{
 			`, "expiryDays": {"type": "integer", "minimum": 1, "maximum": 30}` +
 			`, "maxExecutionsPerWindow": {"type": "integer", "minimum": 1, "maximum": 12}` +
 			`, "windowSeconds": {"type": "integer", "minimum": 3600, "maximum": 86400}, ` + reasonProp + `}}`,
-		run: notBuilt,
+		run: (*Agent).proposePermission,
 	},
 	{
 		name:        ToolProposeSettings,
@@ -142,28 +144,30 @@ var toolDefs = []toolDef{
 	{
 		name:        ToolExecuteTrade,
 		title:       "Execute trade",
-		description: "Swap within a live grant of the agent's own operator: re-check limits, clamp, simulate, then sign with the local operator key. In practice mode it never broadcasts." + dataNote,
+		description: "Swap within a live grant of the agent's own operator: clamp to min(requested, cap, budget left, vault balance), use the vault's priceFloor as the least minAmountOut, simulate with eth_call, then sign with the local operator key. Holds in the grant's last 10 minutes, while another call holds the operator lock, and after two consecutive reverts. In practice mode it never broadcasts." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "required": ["grantId", "amountIn"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + amountProp +
 			`, ` + minOutProp + `, ` + deadline + `, "reasonCode": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}}}`,
 		key: keyOperator,
-		run: notBuilt,
+		run: (*Agent).executeTrade,
 	},
 	{
 		name:        ToolSignReport,
 		title:       "Sign report",
-		description: "Sign a report v2 (hold, decision, or execution-context) for one grant with the local reporter key. Sends nothing." + dataNote,
-		schema:      `{"type": "object", "additionalProperties": false, "required": ["grantId", "kind", "payload"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp + `}}`,
-		key:         keyReporter,
-		run:         notBuilt,
+		description: "Sign a report v2 (hold, decision, or execution-context) for one of the agent's grants with the local reporter key. provider.name must be external; reasons use shared catalog codes such as byo-waiting-signal or x- custom codes, with typed fields only. For decision, pass fromQuote (a quote_within_grant or execute_trade result) and the agent re-reads every trade field from the chain; for execution-context, pass fromExecute (the execute txHash) and it fills txHash and decisionSequence. Sends nothing." + dataNote,
+		schema: `{"type": "object", "additionalProperties": false, "required": ["grantId", "kind"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp +
+			`, ` + fromQuoteProp + `, ` + fromExecuteProp + `}}`,
+		key: keyReporter,
+		run: (*Agent).signReport,
 	},
 	{
 		name:        ToolSubmitReport,
 		title:       "Submit report",
-		description: "Submit a signed report to the Frog Farm BYO ingest, or sign and submit in one call. In practice mode it validates locally and sends nothing." + dataNote,
+		description: "Submit a report to the Frog Farm BYO ingest. Pass exactly one of: signedRequest (from sign_report); grantId and kind with payload, fromQuote, or fromExecute (sign and submit); or retryPending: true (send every request the ingest has not settled again). Live submission needs a reporter authorization the ingest accepted (authorize_reporter). An unreachable ingest is the error ingest-unreachable and the signed request is kept for retryPending. In practice mode it validates locally and sends nothing." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp +
-			`, "signedRequest": {"type": "object"}}, "oneOf": [{"required": ["signedRequest"]}, {"required": ["grantId", "kind", "payload"]}]}`,
+			`, ` + fromQuoteProp + `, ` + fromExecuteProp + `, "signedRequest": {"type": "object", "description": "A signedRequest from sign_report."}` +
+			`, "retryPending": {"type": "boolean", "description": "true sends every pending signed request again."}}}`,
 		key: keyReporter,
-		run: notBuilt,
+		run: (*Agent).submitReport,
 	},
 	{
 		name:        ToolAuthorizeReporter,
@@ -171,7 +175,7 @@ var toolDefs = []toolDef{
 		description: "Sign the reporter authorization for one of the operator's grants with the local operator key and submit it. In practice mode it sends nothing." + dataNote,
 		schema:      `{"type": "object", "additionalProperties": false, "required": ["grantId"], "properties": {` + vaultProp + `, ` + grantProp + `, "revoke": {"type": "boolean", "default": false}}}`,
 		key:         keyOperator,
-		run:         notBuilt,
+		run:         (*Agent).authorizeReporter,
 	},
 }
 
