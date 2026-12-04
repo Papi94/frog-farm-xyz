@@ -25,7 +25,7 @@ export function useAdapterToggle(scope: VaultScope) {
   const dialog = pending && scope.vault && (
     <OwnerTxDialog
       title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
-      receiptTitle={`setAdapter(${shortAddress(pending.adapter)}, ${pending.enabled})`}
+      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "setAdapter(address,bool)"],

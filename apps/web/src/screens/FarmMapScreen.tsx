@@ -869,7 +869,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
   const status = grantStatusInfo(grant, state.nowSeconds);
   const retired = status.label !== "Active";
   return (
-    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Grant #${grant.id}`}>
+    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Permission ${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
           <PermitStamp>Permission {grant.id.toString()}</PermitStamp>

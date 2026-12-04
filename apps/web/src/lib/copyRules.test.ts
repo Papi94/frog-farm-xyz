@@ -37,13 +37,11 @@ const technicalPanels = [
 const exceptions = [
   ["components/DepositAction.tsx", "transfer(vault, amount)", "Deposit review call signature"],
   ["components/ownerActions.tsx", "setAdapter(address,bool)", "Adapter review call signature"],
-  ["components/ownerActions.tsx", "setAdapter(…, …)", "Adapter receipt call signature"],
   ["components/ownerActions.tsx", "revoke(uint256[])", "Revocation review call signature"],
   ["screens/AdaptersScreen.tsx", "abi.encode(PoolKey), exactly 160 bytes", "Adapter route encoding"],
   ["screens/AdaptersScreen.tsx", "abi.encodePacked(tokenIn, tokenOut)", "Adapter route encoding"],
   ["screens/DeployScreen.tsx", "createVault(owner)", "Vault creation review call signature"],
   ["screens/WithdrawScreen.tsx", "withdraw(address,address,uint256)", "Withdrawal review call signature"],
-  ["components/HireWorkspace.tsx", "Hire another Farmhand", "TODO U1: Replace this reset action with the goal-first hire completion flow"],
 ] as const;
 
 function normalize(text: string): string {
