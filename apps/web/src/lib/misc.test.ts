@@ -173,7 +173,7 @@ describe("describeRevert", () => {
     const text = (data: `0x${string}`) => formatRevert(decodeRevert(data)!);
 
     expect(text(encodeErrorResult({ abi: uniswapV3AdapterAbi, errorName: "PathTokenMismatch" }))).toBe(
-      "PathTokenMismatch() [UniswapV3Adapter]",
+      "PathTokenMismatch() [UniswapV3Adapter or GuardedUniswapV3Adapter]",
     );
     expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "UnexpectedInputDelta", args: [-5n] }))).toBe(
       "UnexpectedInputDelta(-5) [UniswapV4Adapter]",

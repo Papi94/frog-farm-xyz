@@ -194,3 +194,125 @@ func TestParseExecutedFiltersByVault(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+func TestDecodeGuardedAdapterErrors(t *testing.T) {
+	pool := common.HexToAddress("0x00000000000000000000000000000000000000aa")
+	e := GuardedAdapterABI.Errors["PoolSpotTwapDeviation"]
+	if e.Sig != "PoolSpotTwapDeviation(address,int24,int24,uint256,uint256)" {
+		t.Fatalf("signature %s", e.Sig)
+	}
+	args, err := e.Inputs.Pack(pool, big.NewInt(-500), big.NewInt(0), big.NewInt(512), big.NewInt(200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := append(append([]byte{}, e.ID[:4]...), args...)
+	want := "PoolSpotTwapDeviation(" + pool.Hex() + ",-500,0,512,200)"
+	if got := DecodeRevert(data); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	wrapped := WrapRevert(&dataErr{hexutil.Encode(data)})
+	if code, ok := SimulationCode(wrapped); !ok || code != CodePoolSpotTwapDeviation {
+		t.Fatalf("code %q %v", code, ok)
+	}
+
+	short := GuardedAdapterABI.Errors["ObservationTooShort"]
+	args, _ = short.Inputs.Pack(pool, uint16(1), uint32(300))
+	wrapped = WrapRevert(&dataErr{hexutil.Encode(append(append([]byte{}, short.ID[:4]...), args...))})
+	if code, ok := SimulationCode(wrapped); !ok || code != CodePoolHistoryShort {
+		t.Fatalf("code %q %v", code, ok)
+	}
+	for name, want := range map[string]string{"InputNotReceived": CodeInputNotReceived, "QuoteOverflow": CodePoolQuoteOverflow,
+		"UnsupportedTokenDecimals": CodeTokenDecimals, "UnsupportedFeedDecimals": CodeFeedDecimals} {
+		e := GuardedAdapterABI.Errors[name]
+		var packed []byte
+		switch name {
+		case "InputNotReceived":
+			packed, _ = e.Inputs.Pack(big.NewInt(99), big.NewInt(100))
+		case "QuoteOverflow":
+		default:
+			packed, _ = e.Inputs.Pack(pool, uint8(37))
+		}
+		data := append(append([]byte{}, e.ID[:4]...), packed...)
+		if code, ok := SimulationCode(WrapRevert(&dataErr{hexutil.Encode(data)})); !ok || code != want {
+			t.Errorf("%s: code %q %v, want %s", name, code, ok, want)
+		}
+	}
+	reason := "0x08c379a0" +
+		"0000000000000000000000000000000000000000000000000000000000000020" +
+		"0000000000000000000000000000000000000000000000000000000000000013" +
+		"546f6f206c6974746c6520726563656976656400000000000000000000000000"
+	if code, ok := SimulationCode(WrapRevert(&dataErr{reason})); !ok || code != CodeOutputBelowFloor {
+		t.Fatalf("Too little received: %q %v", code, ok)
+	}
+	if _, ok := SimulationCode(WrapRevert(&dataErr{hexutil.Encode(ABI.Errors["BudgetExceeded"].ID.Bytes()[:4])})); ok {
+		t.Fatal("BudgetExceeded has no simulation code")
+	}
+	if _, ok := SimulationCode(errors.New("execution reverted")); ok {
+		t.Fatal("plain error has a simulation code")
+	}
+	for name := range revertCodes {
+		if _, inVault := ABI.Errors[name]; !inVault && name != "Too little received" {
+			if _, inAdapter := GuardedAdapterABI.Errors[name]; !inAdapter {
+				t.Errorf("revertCodes names %s, which no embedded ABI declares", name)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, c := range revertCodes {
+		seen[c] = true
+	}
+	if len(seen) != len(SimulationCodes()) {
+		t.Errorf("SimulationCodes lists %d codes, revertCodes maps to %d", len(SimulationCodes()), len(seen))
+	}
+	for _, c := range SimulationCodes() {
+		if !seen[c] {
+			t.Errorf("SimulationCodes lists unused %s", c)
+		}
+	}
+}
+
+func TestGuardedAdapterReads(t *testing.T) {
+	ctx := context.Background()
+	vaultAddr := common.HexToAddress("0x00000000000000000000000000000000000000bb")
+	cfg := struct {
+		TwapCheckDisabled         bool   `abi:"twapCheckDisabled"`
+		OracleCheckDisabled       bool   `abi:"oracleCheckDisabled"`
+		MaxSpotTwapDeviationBps   uint16 `abi:"maxSpotTwapDeviationBps"`
+		MaxSpotOracleDeviationBps uint16 `abi:"maxSpotOracleDeviationBps"`
+		MaxSlippageBps            uint16 `abi:"maxSlippageBps"`
+		TwapWindow                uint32 `abi:"twapWindow"`
+	}{false, true, 200, 300, 50, 300}
+	caller := guardStub{
+		"guardSettings":  {cfg, true},
+		"twapQuote":      {big.NewInt(999_500), big.NewInt(994_503)},
+		"oracleRequired": {true},
+	}
+	g := NewGuardedAdapter(caller, addr)
+	s, err := g.GuardSettings(ctx, vaultAddr)
+	if err != nil || !s.IsDefault || !s.Config.OracleCheckDisabled || s.Config.MaxSlippageBps != 50 || s.Config.TwapWindow != 300 {
+		t.Fatalf("settings %+v %v", s, err)
+	}
+	q, err := g.TwapQuote(ctx, vaultAddr, []byte{1}, big.NewInt(1_000_000_000))
+	if err != nil || q.TwapAmountOut.Int64() != 999_500 || q.MinAmountOut.Int64() != 994_503 {
+		t.Fatalf("quote %+v %v", q, err)
+	}
+	if req, err := g.OracleRequired(ctx); err != nil || !req {
+		t.Fatalf("oracleRequired %v %v", req, err)
+	}
+	for _, m := range []string{"maxSlippageBps", "twapMinOut", "previewSwap", "setGuardConfig", "resetGuardConfig"} {
+		if _, ok := GuardedAdapterABI.Methods[m]; !ok {
+			t.Errorf("adapter ABI lacks %s", m)
+		}
+	}
+}
+
+// guardStub answers guarded adapter calls with packed outputs.
+type guardStub map[string][]any
+
+func (s guardStub) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
+	m, err := GuardedAdapterABI.MethodById(msg.Data[:4])
+	if err != nil {
+		return nil, err
+	}
+	return m.Outputs.Pack(s[m.Name]...)
+}

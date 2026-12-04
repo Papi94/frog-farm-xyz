@@ -52,6 +52,10 @@ A later feature lets an agent propose a transaction for the owner to review and 
 
 The first trading integration is a Uniswap adapter on Base. The adapter uses a configured router, fixes the swap recipient to the originating vault, and enforces allowed routes, token pairs, spend limits, and a deadline. Enforce a minimum received amount from the owner's per-token oracle bound, which is independent of the model's proposal. Scope token approvals to each trade and verify the vault receives the expected output.
 
+`GuardedUniswapV3Adapter` adds pool manipulation checks that the vault owner sets and agents cannot change. Before each swap it checks every hop's pool spot price against its TWAP and the route's spot price against the vault's own Chainlink prices. It then raises the router's minimum output to the TWAP price after pool fees, less the owner's maximum slippage. In the oracle-optional profile, the Chainlink check follows the vault's oracle opt-out, and the TWAP slippage floor still applies, so a bot trading without Chainlink cannot accept a looser minimum than the owner allows. The production profile, described below, never skips the Chainlink check. Defaults are on: 2% spot/TWAP, 3% spot/Chainlink, 0.5% slippage, and a 5-minute window. Bounds prevent absurd values. The spot/TWAP check has an explicit owner opt-out in both profiles; the spot/Chainlink check has one only in the oracle-optional profile. These checks stop a same-block push of a pool's price, such as a sandwich or flash loan, and a price held away from Chainlink over several blocks. The vault's oracle floor and balance check remain the last line of defence. Residual risks: a price held for the whole TWAP window on a vault without Chainlink, Chainlink feed lag within its deviation threshold and heartbeat, and liveness. A real fast move or a pool with too little observation history makes swaps revert until the TWAP catches up.
+
+The adapter has two deployment profiles. Without Chainlink, every reference comes from the pools: a dislocation held in a thin pool for the whole window moves the spot and the TWAP together, and the pool checks agree with it. The production profile, always used on mainnet, therefore makes the Chainlink cross-check mandatory. The owner cannot opt out of it, and swaps revert while the vault has the oracle check off for a swap token. Only the oracle-optional testnet profile lets bots trade with Chainlink off. The deploy script pins the router's and factory's runtime code hashes and the pool init code hash in the chain configuration and refuses to deploy on any mismatch. The adapter verifies the input it received, returns any input the router did not consume, and rejects token and feed decimals outside the range its full-precision math supports.
+
 The Stock Trader Farmhand is the first strategy template. Choose demo assets and liquidity during integration. The demo needs a route whose output can be verified from the vault's token balance.
 
 KyberSwap and other aggregators are follow-on integrations. Before enabling one, review how each supported route sets the recipient, uses allowances, and constructs calldata. Enable a route only if the adapter can enforce the vault's recipient, input bounds, and output floor for that route.
@@ -115,7 +119,7 @@ New Farmhands are written against a public SDK, `backend/farmhand/sdk`, and regi
 3. Guards and sizers can only veto or lower a size.
 4. The minimum output is set in code for the exact amount: at least the vault's oracle floor when the price check is on, and the venue quote less the owner's slippage limit when it is off, never zero ("Price check optional").
 5. A token with the vault's price check on and a spread above the recommended 100 bps or an unusable feed, missing or stale required signals, and unusable grants hold before the strategy runs. A token with the check off does not hold there: the outcome notes it. Default-roster strategies can never be given a wider spread ceiling. A panic, a malformed reason, or an intent for another asset, a forbidden side, or a non-positive amount holds with a typed code.
-6. Holds and trades are audited with the engine's outcome and journal line. Holds are reported with their code. Swap decisions from SDK strategies carry the provider name `rules` and the rulebook id; the v1 report schemas do not list `rules`, so those decision reports are not sent until the v2 schemas add it. The decision of a signed transaction still takes its sequence, unsent (a visible gap, as for a dropped report), and the transaction's execution-context report, whose v1 payload has no provider, goes out naming that sequence as its advisory `decisionSequence`.
+6. Holds and trades are audited with the engine's outcome and journal line. Holds are reported with their code. Swap decisions from SDK strategies carry the provider name `rules` and the rulebook id. They are reported with the v2 payloads (`decision.v2`, `hold.v2`), which list `rules`; the v1 schemas do not. The transaction's `execution-context.v2` report names the decision's sequence as its advisory `decisionSequence`.
 
 **Trench Digger.** Trench Digger replaces Hopper on the default roster. It buys when the market dips by the amounts the owner sets and, unless the owner chose a take-profit exit (below), never sells: a 24-hour drop, a distance below the N-day high, or a distance below the N-day average, any one of which can fire. Optional size tiers ask for more on deeper dips, always clamped to the permit. A cooldown and a daily limit pace it. Its current price comes from Coinbase by default and is cross-checked against the asset's Chainlink round whenever the asset has a feed, whether or not the vault's price check is on; when the two differ by the owner's limit or more, it holds. An asset with no feed and the check off skips the cross-check with `cross-check-skipped`. Its history comes from Coinbase candles, and a trigger whose history is missing never fires. In a backtest on hourly BTC and ETH closes from 18 February 2025 to 4 December 2026, the default triggers bought at an average cost 12.3 percent below weekly DCA for BTC and 8.3 percent for ETH, at the same spend. Most of that came from spending more while prices fell: against the same buys moved to random hours within 15 days, the timing itself was worth 2.3 percent for BTC and 1.5 percent for ETH. It lost money whenever the market fell, like any buyer. The harness output, with every variant tried, is in [backend/farmhands/trenchdigger/backtest/RESULTS.md](backend/farmhands/trenchdigger/backtest/RESULTS.md).
 
@@ -244,6 +248,122 @@ The shared specification is in [schemas/reports](schemas/reports/README.md): the
   A compromised indexer cannot forge or alter reports. It can withhold them or serve old ones, but the UI makes withheld or stale data visible instead of presenting it as current. The browser sees only the authorizations the indexer serves. A withheld authorization, such as a newer revocation, falls under the same limitation: the UI cannot detect it, but staleness still shows once the revoked reporter stops reporting.
 - **Trust boundary.** "Verified" means the operator's authorized reporter signed the report. It does not mean the content is accurate. A compromised reporter or operator key can sign misleading reports, but it cannot move funds beyond its grants, because the vault enforces those on-chain. On-chain facts always override reports, and the UI labels reports as Farmhand claims.
 - **Report content.** Payloads use a versioned schema with an explicit field allowlist and length limits. They must not contain RPC URLs, hostnames, IP addresses, file paths, API keys, private keys, or provider credentials. Policy checks are reported by name and outcome only, without their detail text. The only free text is a short summary or note, restricted to characters and word lengths that cannot form a URL, hostname, IP address, or path, or hold a key in one word. The provider `model` is a bounded identifier, such as `jev-1.15.0-rc1` or `typesafe/jev-1.14`, of at most 64 lowercase letters, digits, `.`, `-`, `_`, and `/`. It has no `:`, `@`, or whitespace, a `.` is always followed by a digit, and each `/`-separated segment contains a letter, so it cannot form a URL, host:port, dotted hostname, or IP address. The parameter file, the provider's answer, and the decision schema use the same model rule, so every model the farmhand accepts can be reported. The redactor, not the pattern, is what keeps secrets out. The backend passes every payload through the same redactor it uses for audit records, which removes the configured RPC URL and its embedded key parts and the provider API keys. It then validates the payload against the schema and does not sign one that fails. The indexer rejects payloads with fields outside the schema.
+
+## Sign in with your wallet
+
+On-chain data is public, and the indexer keeps serving it to anyone. Sign-in exists for **off-chain owner data**: a Farmhand's report payloads (the decision detail and journal), the bring-your-own proposals inbox, and any future off-chain agent configuration. It also makes the owner's view feel personal. It never authorizes anything that moves money: every custody, permission, or execution change still needs the owner's on-chain transaction.
+
+It is off until configured. Without the indexer config's `auth` section there are no `/v1/auth/` routes and every read answers exactly as before. With the section and an empty `auth.gate`, people can sign in but nothing is gated. Each gate name then makes its routes owner-only.
+
+### Sign-in (EIP-4361)
+
+The indexer implements Sign-In with Ethereum itself, with no new Go dependency (`backend/internal/indexer/auth`). The web data layer is `apps/web/src/lib/auth/`. Both sides replay the shared vectors in `schemas/auth/siwe-vectors.json`: the examples from the EIP text, messages the web builder produces, `personal_sign` signatures by a test key, and 25 malformed messages the parser must refuse.
+
+1. `GET /v1/auth/nonce` returns a nonce of 22 alphanumeric characters (about 131 bits), plus the `issuedAt`, `expirationTime`, statement, and chain ID to sign, all from the indexer's clock, so a browser with a wrong clock still signs an acceptable message. A nonce is stored in memory, bound to the requesting `Origin`, which must be allowlisted, and expires after 5 minutes. At most 20,000 are outstanding.
+2. The browser builds the EIP-4361 message for its own origin and the connected wallet signs it with `personal_sign`. This sends no transaction and costs no gas. The statement says exactly that: "Sign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas."
+3. `POST /v1/auth/verify` takes `{message, signature}`. The checks run cheapest first:
+   - the `Origin` header is on `auth.origins` and the custom header `X-Frogfarm-Auth: 1` is present;
+   - the client is not locked out after failures, and the global and per-client buckets have tokens;
+   - the content type is JSON, the body is at most 8 KiB, and strict decoding finds exactly `message` and `signature`;
+   - the parser is strict. It requires LF line endings, ASCII only, the ABNF field order, and an EIP-55 checksummed address. Re-rendering the parsed message must reproduce the input byte for byte, so each message has exactly one accepted text;
+   - the message is bound to this indexer and this page. The domain equals the `Origin` host, and the scheme equals the origin's scheme, with an absent scheme meaning https. The URI has the same origin. The chain is the indexer's chain, the version is 1, and the statement is the configured one. A request ID or resources are refused. `issuedAt` may be at most one minute in the future. The expiration time is required, must be in the future, and may be at most the session TTL plus one minute of clock skew after `issuedAt`; the session itself still ends at most one TTL after sign-in. A not-before time must have passed;
+   - the nonce is spent: it must be known, unexpired, and issued to the same origin, and `issuedAt` must not be before the nonce was issued. The nonce is deleted before the signature check, so every message can be tried exactly once, whatever the outcome;
+   - the signature is checked. An EOA signature is checked with ecrecover over the EIP-191 hash, with `v` as 27/28 or 0/1. If that fails, a contract wallet is checked with ERC-1271: one `isValidSignature(hash, signature)` eth_call at the latest block, with a 5 s timeout and at most 8 calls at once. The call must return exactly the `0x1626ba7e` magic value, as the ABI's left-aligned 32-byte word or as the bare 4 bytes some wallets return. A revert, an empty answer, or another value is a bad signature. A transport error or timeout answers `503 signature-check-unavailable` and does not count as a failure. Undeployed (ERC-6492) wallets are not supported. `auth.disableErc1271` limits sign-in to EOAs;
+   - the session is created within its caps.
+4. `GET /v1/auth/session` answers `{signedIn, chainId, address, expiresAt, csrfToken}`, or `{signedIn: false, chainId}`.
+5. `POST /v1/auth/logout` ends the session. With `{"all": true}`, it ends every session of that address on this indexer. Logout needs the allowlisted `Origin`, `X-Frogfarm-Auth`, a JSON body (`{}` or `{"all": true}`) sent as `application/json`, and `X-Frogfarm-CSRF` equal to the session's CSRF token.
+
+Hedera note: MetaMask-style ECDSA accounts sign like EOAs. Hedera ED25519 accounts cannot produce `personal_sign` signatures and cannot sign in.
+
+### Sessions
+
+- **Cookie.** The cookie holds an opaque 256-bit random session ID. It is `HttpOnly`, `Secure`, `SameSite=Lax`, and `Path=/`, with `Max-Age` equal to the session lifetime. By default it is a **host-only `__Host-ff_session_<chainId>` cookie on the indexer's own hostname**, such as `indexer-hedera.frogfarm.xyz`. `frogfarm.xyz` and `indexer-*.frogfarm.xyz` are the same site, so a credentialed `fetch` from the app carries the cookie even under third-party-cookie blocking. Host-only is narrower than `Domain=.frogfarm.xyz`: no other subdomain, such as a preview deployment or a future marketing site, ever receives the session. `auth.cookieDomain: ".frogfarm.xyz"` is supported, as `__Secure-ff_session_<chainId>`, if the lead wants the cookie shared. Each chain's indexer has its own cookie name, so the Hedera and Base indexers never overwrite each other's session even on a shared domain.
+- **Server-side storage.** Sessions are kept in memory, keyed by the SHA-256 of the ID, so a heap dump holds no usable cookie. Each record holds the address, chain, creation time, expiry, and CSRF token. Sessions last at most 24 h (`auth.sessionTtlSeconds`, at most 86,400), and a shorter `Expiration Time` in the message shortens the session. Each address has at most 5 live sessions (`auth.maxSessionsPerAddress`); signing in again past the cap ends the oldest. At most 100,000 sessions exist at once. This global cap is an operational limit, not a fairness rule: when it is full of live sessions, new sign-ins answer `503 busy` until sessions expire. Evicting the oldest session instead would let a flood of throwaway wallets sign real owners out, so the cap refuses instead. The per-client verify bucket (10 a minute), the global bucket, and the Cloudflare rate limits in DEPLOY.md keep a flood far below the cap: sessions last at most 24 h, so one client can hold at most about 14,400 at a time, and filling the cap takes at least seven clients working for a full day. A restart signs everyone out, which is the safe failure. Revocation is logout, logout-all, or a restart.
+- **CSRF.** Only `POST /v1/auth/verify` and `POST /v1/auth/logout` change state. Both require an `Origin` on the allowlist and the custom `X-Frogfarm-Auth` header. A custom header makes any cross-origin browser request send a preflight, and the preflight succeeds only for allowlisted origins. Both routes refuse non-JSON content types, so a plain HTML form cannot reach them. Logout also requires the session's CSRF token, a synchronizer token returned in the session body and never in a cookie. Gated reads are `GET` requests, and the browser shows their answers only to allowlisted origins (exact credentialed CORS with `Vary: Origin` and `Vary: Cookie`).
+- **CORS.** For an origin on `auth.origins`, which must also be in `readApi.corsOrigins`, every read answer carries `Access-Control-Allow-Credentials: true`, so the app can send its cookie on any read once signed in. Other origins get no credentials header. The web client sends cookies (`credentials: "include"`) only to an indexer where this page holds a live session for the connected wallet. Switching or disconnecting the wallet stops cookie reads immediately and refetches gated data.
+- **Caching.** Owner views are served with `Cache-Control: private, no-store`. Withheld views are served with `private, no-cache` and their own ETag. All sign-in answers are `no-store`.
+
+### The pages.dev preview: serve it under frogfarm.xyz
+
+The preview at `ui-game-preview.frogfarm.pages.dev` is cross-site to `indexer-*.frogfarm.xyz`. Browsers that block third-party cookies (Safari, Firefox, Chrome with blocking on) will not store or send a `SameSite=Lax` indexer cookie from that page. Making the cookie `SameSite=None` would be both weaker and unreliable.
+
+**Decision: recommend serving the preview at a frogfarm.xyz subdomain, such as `preview.frogfarm.xyz` as a Pages custom domain. Do not add a bearer-token fallback.** The preview origin then joins `auth.origins`, and sign-in works there unchanged. Creating the DNS record is the lead's call; this change creates none.
+
+A bearer token for other origins was rejected for these reasons:
+
+- it would be a second credential path with its own CSRF, storage, and revocation rules;
+- the token would live in script-readable storage, so any XSS on any preview build could exfiltrate it;
+- `*.pages.dev` branch previews come and go, so each one would need allowlisting or a wildcard, and wildcards are refused.
+
+Until the preview moves, the web layer reports sign-in as `unavailable` with reason `cross-site`. Owner-only details show a "visible on frogfarm.xyz" state, and everything public keeps working. The auditor's alternative, a same-origin `/api/private` facade on each app host that proxies to the indexers, also avoids the cookie problem. It needs a Pages Function or Worker and a service credential between the facade and the indexer. Keep it as a later option if the app ever leaves the frogfarm.xyz site.
+
+### Authorization: the vault owner, read on-chain
+
+A session for address A reads owner-gated data for vault V only if `V.owner() == A`. FrogVault is `Ownable2Step`, so `owner()` is the current owner, never the pending one. The indexer reads `owner()` with one eth_call at the latest block (`auth.OwnerCache`). The answer is cached for 30 s (`auth.ownerCacheSeconds`, at most 300), and concurrent lookups of one vault share one call. Each cached answer remembers the follower's indexed owner when it was read. When the follower indexes `OwnershipTransferred`, the next lookup reads the chain again instead of waiting for the TTL. The TTL bounds the window before the follower catches up, which is its confirmations. Failed reads are never cached and fail closed: a redacting route withholds, and a denying route answers `503 owner-check-unavailable`. Requests without a session, and vaults the indexer does not know, cost no RPC call. The gate reads the `{vault}` segment exactly as the router decodes it (each escaped segment unescaped). A gated route whose segment is not `0x` plus 40 hex digits answers `400 bad-address` from the gate itself, never from the ungated handler. Mixed case and percent-encoded spellings of a valid address are the same vault and are gated the same way. An integration test runs `setupAuth` over the real store: after the follower commits `OwnershipTransferred`, the old owner is refused on the very next request, and the new owner is served. Sessions are per address, not per vault, so a transfer moves access immediately without revoking anything.
+
+### What is gated (`auth.gate`)
+
+The gate list is in the config and is **empty by default, so deploying this changes nothing**. Unknown names are refused at startup.
+
+| Gate | Routes | Without an owner session |
+| --- | --- | --- |
+| `reports` | `/v1/vaults/{v}/grants/{id}/reports`, `/heartbeat`, `/activity` | Same answer, but every `payloadBase64` is `""` (withheld), with `X-Frogfarm-View: public`. The signed report message (vault, grant, operator, reporter, sequence, issuedAt, kind, payloadHash), its signature, and the covering authorization stay public, so anyone can still check that a signed check happened and when. Only the content is private. Redaction matches the member name anywhere in the JSON, so a record embedded in a new projection is withheld too. A test walks every withheld answer and finds no payload base64, raw bytes, payload-only member names, or payload values other than the skeleton below. |
+| `proposals` | `/v1/vaults/{v}/proposals` (the BYO inbox) | `401 sign-in-required`, or `403 not-vault-owner` when signed in as someone else. |
+| `agent-config` | none yet | Reserved. On main there is no off-chain agent configuration: Farmhand settings are owner transactions (calldata, public on-chain), and reporter authorizations must stay readable (below). Adding a future route is one table entry in `api/gate.go`. |
+
+**Honest boundaries.** These stay public whatever the gates say:
+
+- everything built from chain data: vaults, tokens, grants, executions, fills, owner calls, the summary and history (money, plan state, book), and Farmhand settings, which anyone can decode from the calldata anyway;
+- the activity and heartbeat skeletons: times, sequences, kinds, catalog reason codes such as `market-hours` or `budget-used`, plan states, liveness times, and the signed envelopes. Reason codes, states, and check times are the only values derived from a payload that a stranger sees. They are catalog codes, enums, and timestamps, never free text, and the withheld-view test pins exactly that set;
+- payloads served before a gate was turned on, which cannot be made private retroactively.
+
+A stricter reading, which also hides reason codes and plan state derived from reports, would need separate public projections; it is a later option. A table test pins that no gate covers a route runners or agents read without a session: status, vaults by operator, settings, grant authorization, fills, executions, and summary.
+
+With `reports` gated, the hosted runner is unaffected. A BYO agent's own `reports` MCP tool sees withheld records and counts them as dropped; it keeps its own copies locally. If agents later need private reads, give them signed, operation-scoped EIP-712 read challenges, never cookies.
+
+**Web states.** `useWalletSession(chain)` exposes these states:
+
+- `unavailable` (cross-site, no indexer, or sign-in not enabled);
+- `disconnected`;
+- `checking`;
+- `signed-out`;
+- `signing-in`;
+- `signed-in`;
+- `other-account`;
+- `error`.
+
+Report verification shows a withheld record as the typed code `withheld` after checking its report signature, never as a hash mismatch. `detailsAccess` maps a withheld record and the session to `sign-in`, `switch-account`, `owner-only`, `unavailable-here`, or `checking`. `readGated` turns `401` and `403` answers into the same states. The UI owner writes the copy.
+
+### Agents: signatures, never cookies
+
+Agents authenticate every write with EIP-712 signatures that the indexer verifies itself. Each link is signed by the key above it:
+
+1. **Owner grant, on-chain.** The owner's transaction creates a grant naming an operator. The grant has a budget, routes, tokens, a rate limit, and an expiry, and the vault enforces all of them.
+2. **Operator.** The grant's operator key submits trades within the grant. The indexer and the browser both read `getGrant(id).operator` from the chain.
+3. **Signed reporter authorization.** The operator signs a `ReporterAuthorization` (EIP-712, bound to chain and vault) naming a separate reporter key, with a nonce and an expiry. The indexer accepts it only if `getGrant` names that operator on-chain and the nonce increases. A higher-nonce authorization with a zero reporter revokes.
+4. **Signed reports and proposals.** The reporter signs each `FarmhandReport` (sequence, issuedAt, kind, payloadHash). BYO proposals are signed by the operator, or by the reporter that the current stored authorization names. The indexer checks the signature, the current authorization, the live grant, the clock, sequence monotonicity, and the payload schema before storing anything (see [Report authenticity](#report-authenticity)).
+
+The browser re-verifies the same chain from the served signatures and the chain. SIWE sessions and agent keys are independent: revoking either never affects the other.
+
+### Anti-spam order of checks
+
+Every public endpoint orders its checks so that the cheapest check able to refuse a request does, and nothing before the last steps costs an RPC call or durable storage:
+
+1. **size limits**: body bytes and content type, and the message length;
+2. **schema**: strict JSON decoding and grammar, with no unknown members;
+3. **cheap field checks**: the chain, domain, origin, times, and the nonce or sequence format;
+4. **signature recovery**: ecrecover, which is CPU only;
+5. **state lookups**: the indexed vault, grant, authorization, and nonce, all in memory; then at most one bounded eth_call (`getGrant`, `owner()`, or ERC-1271);
+6. **rate limit and quota**: per verified signer, plus open-proposal and session caps, before anything is stored.
+
+A global token bucket before decoding protects all of them. The agent ingest keys its limits on the recovered signer, so a stranger costs no RPC call and takes no limiter slot. The sign-in endpoints have no identity before the signature, so they key on the client instead. Their per-client limits come first, then the same order:
+
+- nonces: 10 a minute with a burst of 10 per client;
+- verify: 10 a minute with a burst of 5 per client;
+- both together: a global 600 a minute with a burst of 120;
+- after 3 failed verifies, each further failure locks the client out for 1 s, then 2 s, 4 s, and so on, up to 15 min. A success or an hour without failures clears it.
+
+The client key is an HMAC of the client address under a per-process random key. IPv6 is keyed by its /64. The address comes from `RemoteAddr`, or from `CF-Connecting-IP` when `auth.clientIpHeader` is set; the config refuses that header on a public listen address. The address is never stored, logged, or echoed.
 
 ## Farmhands and interface
 

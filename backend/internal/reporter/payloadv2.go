@@ -10,6 +10,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
@@ -35,6 +36,9 @@ var runnerCodes = map[string]string{
 	"grant-not-expired": string(sdk.CodePermitExpired),
 	"operator-gas-low":  CodeOperatorGasLow,
 	"basis-unverified":  string(sdk.CodeBasisUnverified),
+	// The runner holds a price-check-off swap through a guarded adapter in its production profile before simulating;
+	// the shared simulation line says it.
+	"oracle-check-required": minout.HoldOracleCheckRequired,
 }
 
 // maxReportChecks bounds the checks a v2 report carries; the payload size test covers 24.

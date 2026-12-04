@@ -81,6 +81,9 @@ type File struct {
 	Money *Money `json:"money,omitempty"`
 	// Testnet is served as summary.testnet.
 	Testnet bool `json:"testnet,omitempty"`
+	// Auth is the optional "Sign in with your wallet" section (auth.go). Absent means no sign-in routes and every
+	// read public, exactly as before.
+	Auth *Auth `json:"auth,omitempty"`
 	// ChainNote is a chain-level catalog code served as summary.chainNote, such as chain-no-trading, or empty for
 	// none. It must be one of ChainNotes: the UI renders it from catalog.json, never as prose.
 	ChainNote string `json:"chainNote,omitempty"`
@@ -211,7 +214,11 @@ func Parse(b []byte) (File, error) {
 	}
 	f.applyDefaults()
 	f.BYOIngest.applyDefaults()
+	f.Auth.applyDefaults()
 	if err := f.Validate(); err != nil {
+		return f, err
+	}
+	if err := f.validateAuth(); err != nil {
 		return f, err
 	}
 	return f, f.validateBYO()

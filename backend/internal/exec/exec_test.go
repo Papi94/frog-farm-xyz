@@ -95,6 +95,32 @@ func TestSimulationFailurePreventsSubmission(t *testing.T) {
 	t.Log(res.Simulation.Error)
 }
 
+// A guarded adapter's pool check bubbles up through execute: the simulation names it with its error code, and the
+// trade is never signed.
+func TestSimulationGuardRevertHasErrorCode(t *testing.T) {
+	chain := testutil.New(uint64(now.Unix()))
+	e, _ := executor(t, chain, false)
+	pool := common.HexToAddress("0x00000000000000000000000000000000000000aa")
+	chain.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return nil, testutil.Revert(vault.GuardedAdapterABI, "PoolSpotTwapDeviation", pool, big.NewInt(-500),
+			big.NewInt(0), big.NewInt(512), big.NewInt(200))
+	})
+	res := e.Run(context.Background(), swap())
+	if res.Status != StatusSimulationFailed || res.Submitted || res.Signed || len(chain.Sent) != 0 {
+		t.Fatalf("guard revert reached submission: %+v", res)
+	}
+	if res.Simulation == nil || res.Simulation.ErrorCode != vault.CodePoolSpotTwapDeviation ||
+		!strings.Contains(res.Simulation.Error, "PoolSpotTwapDeviation(") {
+		t.Fatalf("simulation %+v", res.Simulation)
+	}
+	chain.Handle(vaultAddr, vault.ABI, "execute", func(ethereum.CallMsg, []any) ([]byte, error) {
+		return nil, testutil.Revert(vault.ABI, "BudgetExceeded")
+	})
+	if res := e.Run(context.Background(), swap()); res.Simulation.ErrorCode != "" {
+		t.Fatalf("BudgetExceeded error code %q", res.Simulation.ErrorCode)
+	}
+}
+
 // Another instance can use the grant's last execution after policy read executionsRemaining. The vault then reverts
 // the simulation with RateLimited, which must surface as a readable reason with the reset time and never submit.
 func TestSimulationRateLimitedRevertIsDecoded(t *testing.T) {
