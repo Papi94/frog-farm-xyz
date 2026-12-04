@@ -98,6 +98,8 @@ type Policy struct {
 	cfg    Config
 	reader Reader
 	routes Routes
+	// name, when set by ForStrategy, replaces the Stock Trader name in decisions.
+	name *decision.Strategy
 }
 
 // New validates the configuration and returns a policy.
@@ -124,6 +126,9 @@ func New(cfg Config, reader Reader, routes Routes) (*Policy, error) {
 }
 
 func (p *Policy) strategy() decision.Strategy {
+	if p.name != nil {
+		return *p.name
+	}
 	return decision.Strategy{Name: StrategyName, Version: params.StrategyVersion}
 }
 
@@ -233,9 +238,9 @@ func failedReason(res Result) string {
 	return "policy refused"
 }
 
-// Decide turns a validated provider answer into a hold or swap decision. Errors are chain read failures; every
+// decide turns a validated provider answer into a hold or swap decision. Errors are chain read failures; every
 // policy refusal is a hold with a reason.
-func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot, ans provider.Answer, trades []time.Time) (Result, error) {
+func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot, ans provider.Answer, trades []time.Time, size sizeFunc) (Result, error) {
 	var res Result
 	a := &ans
 	if err := ans.Validate(); err != nil {
@@ -316,7 +321,7 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 	}
 
 	// Size comes from the parameters, never from the provider, and only shrinks to fit the grant and balance.
-	target, err := p.targetSize(side, snap)
+	target, err := size(side, snap)
 	if err != nil {
 		res.check("size", false, err.Error())
 		return p.hold(now, res, failedReason(res), a), nil

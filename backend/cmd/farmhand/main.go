@@ -64,6 +64,7 @@ func run(args []string) (err error) {
 	fs.StringVar(&paths.AuditLog, "audit-log", "", "append-only audit JSONL (or "+config.EnvAuditLog+")")
 	fs.DurationVar(&interval, "interval", 0, "run a tick every interval; 0 runs one tick and exits")
 	fs.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
+	sdkFlags := registerSDKFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -250,6 +251,9 @@ func run(args []string) (err error) {
 		fh.Reports = reports
 	}
 
+	if err := sdkFlags.attach(fh, cfg, pol, client, logger); err != nil {
+		return err
+	}
 	logger.Info("farmhand starting", "chain", cfg.Chain.Name, "chainId", cfg.Chain.ChainID, "vault", prm.Vault.Hex(),
 		"operator", operator.Hex(), "provider", prov.Name(), "model", prov.Model(), "dryRun", dryRun, "interval", interval,
 		"reporting", reports != nil && reports.Reporting())
