@@ -594,6 +594,9 @@ export function readManifestMeta() {
 export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform) {
   const vaultArg = vault ?? "0xVAULT";
   const buildCommand = formatByoBuildCommand(manifest.binary.source.build, platform);
+  const buildLine = /^GOTOOLCHAIN=/.test(buildCommand)
+    ? `cd backend && ${buildCommand}`
+    : `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${buildCommand}`;
   const claudeMcp = JSON.stringify(
     {
       mcpServers: {
@@ -615,7 +618,7 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
 
   const manualCli = [
     `# Build ${manifest.binary.name} v${manifest.releaseVersion} from source`,
-    `cd backend && GOTOOLCHAIN=${manifest.binary.source.goToolchain} ${buildCommand}`,
+    buildLine,
     `# Check balances, prices, and live permissions`,
     `./${manifest.binary.name} status --chain 296 --vault ${vaultArg}`,
     `# List exact input schemas for all 11 tools`,

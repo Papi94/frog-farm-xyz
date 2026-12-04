@@ -139,9 +139,10 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(snippets.manualCli).not.toContain("propose permission");
     expect(installDoc).toContain("frogfarm-agent call propose_permission");
 
-    // Manual CLI build command must not leak literal <os>/<arch> placeholders and matches native install.md build
+    // Manual CLI build command must not leak literal <os>/<arch> placeholders or duplicate GOTOOLCHAIN
     expect(snippets.manualCli).not.toContain("<os>");
     expect(snippets.manualCli).not.toContain("<arch>");
+    expect(snippets.manualCli).not.toMatch(/GOTOOLCHAIN=.*GOTOOLCHAIN=/);
     expect(snippets.manualCli).toContain(
       "CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o frogfarm-agent ./cmd/frogfarm-agent",
     );

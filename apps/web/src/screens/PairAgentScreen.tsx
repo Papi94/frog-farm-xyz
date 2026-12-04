@@ -144,6 +144,34 @@ function gasPresetsFor(symbol: string): readonly string[] {
 /** Upper bound on grant IDs scanned during pre-connect preview; over-limit vaults return false without paging. */
 export const MAX_PREVIEW_GRANT_SCAN = 200n;
 
+async function scanVerifiedVaultRunningPlan(
+  client: Pick<PublicClient, "readContract" | "getBlock">,
+  vault: Address,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  const [nextGrantId, block] = await Promise.all([
+    client.readContract({ address: vault, abi: frogVaultAbi, functionName: "nextGrantId" }),
+    client.getBlock(),
+  ]);
+  if (signal?.aborted || nextGrantId <= 1n) return false;
+  if (nextGrantId - 1n > MAX_PREVIEW_GRANT_SCAN) return false;
+
+  for (let id = 1n; id < nextGrantId; id += BigInt(GRANT_PAGE_SIZE)) {
+    if (signal?.aborted) return false;
+    const page: bigint[] = [];
+    for (let cursor = id; cursor < nextGrantId && page.length < GRANT_PAGE_SIZE; cursor++) {
+      page.push(cursor);
+    }
+    const grants = await Promise.all(page.map((grantId) => fetchGrant(client, vault, grantId)));
+    if (signal?.aborted) return false;
+    if (grants.some((g) => g && !g.revoked && g.expiry >= block.timestamp)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Read-only check for live vault grants before a wallet is connected so owners see replace warnings upfront.
  * Verifies the vault came from the pinned FrogVaultFactory FIRST (matching loadReviewContext), bounds the scan,
@@ -167,30 +195,186 @@ export async function readVaultHasRunningPlan(
     const origin = await verifyVaultOrigin(client as PublicClient, config, vault);
     if (signal?.aborted || origin.status !== "verified") return false;
 
-    const [nextGrantId, block] = await Promise.all([
-      client.readContract({ address: vault, abi: frogVaultAbi, functionName: "nextGrantId" }),
-      client.getBlock(),
-    ]);
-    if (signal?.aborted || nextGrantId <= 1n) return false;
-
-    if (nextGrantId - 1n > MAX_PREVIEW_GRANT_SCAN) return false;
-
-    for (let id = 1n; id < nextGrantId; id += BigInt(GRANT_PAGE_SIZE)) {
-      if (signal?.aborted) return false;
-      const page: bigint[] = [];
-      for (let cursor = id; cursor < nextGrantId && page.length < GRANT_PAGE_SIZE; cursor++) {
-        page.push(cursor);
-      }
-      const grants = await Promise.all(page.map((grantId) => fetchGrant(client, vault, grantId)));
-      if (signal?.aborted) return false;
-      if (grants.some((g) => g && !g.revoked && g.expiry >= block.timestamp)) {
-        return true;
-      }
-    }
-    return false;
+    return await scanVerifiedVaultRunningPlan(client, vault, signal);
   } catch {
     return false;
   }
+}
+
+export interface ResolvePairScreenReviewResult {
+  state: PairReviewState;
+  operatorBalanceWei?: bigint;
+  verifiedVault?: Address;
+}
+
+/**
+ * Full pairing review state machine executed by `PairAgentScreen`.
+ * Before connecting a wallet, verifies the vault's FrogVaultFactory origin FIRST; an unverified vault
+ * immediately resolves to `blocked` (`unverified-vault`) with zero vault contract reads and zero plan data shown.
+ */
+export async function resolvePairScreenReview(opts: {
+  extractedFragment: string;
+  config: ChainConfig;
+  account?: Address;
+  canSign: boolean;
+  client?: PublicClient;
+  explicitUrlVault?: Address;
+  tighten?: GrantTightening;
+  nowSeconds?: bigint;
+  signal?: AbortSignal;
+}): Promise<ResolvePairScreenReviewResult | undefined> {
+  const { extractedFragment, config, account, canSign, client, explicitUrlVault, tighten, signal } = opts;
+  const nowSeconds = opts.nowSeconds ?? BigInt(Math.floor(Date.now() / 1000));
+  let bytes: Uint8Array | undefined;
+  let verified: VerifiedPairing;
+  try {
+    bytes = decodeFragment(extractedFragment);
+    verified = await verifyPairingBundle(bytes, config.id);
+  } catch (err) {
+    if (signal?.aborted) return undefined;
+    const code: BlockCode = err instanceof ByoError ? err.code : "malformed";
+    let targetChainId: number | undefined;
+    if (code === "chain-mismatch" && bytes) {
+      for (const candidate of chainConfigs) {
+        if (candidate.id === config.id) continue;
+        try {
+          await verifyPairingBundle(bytes, candidate.id);
+          targetChainId = candidate.id;
+          break;
+        } catch {
+          // Keep checking supported chains without parsing bundle bytes manually.
+        }
+      }
+    }
+    if (signal?.aborted) return undefined;
+    return { state: { kind: "blocked", code, targetChainId } };
+  }
+
+  try {
+    checkLinkTime(verified.pairing, nowSeconds);
+  } catch (err) {
+    if (signal?.aborted) return undefined;
+    const code: BlockCode = err instanceof ByoError ? err.code : "expired";
+    return { state: { kind: "blocked", code, pairing: verified } };
+  }
+
+  if (explicitUrlVault && !same(explicitUrlVault, verified.pairing.vault)) {
+    if (signal?.aborted) return undefined;
+    return { state: { kind: "blocked", code: "vault-mismatch", pairing: verified } };
+  }
+
+  const initialGrant =
+    verified.initial?.payload.kind === "permit.grant" ? verified.initial.payload.grant : undefined;
+  const manifestAssets = initialGrant ? resolveAssetsFromManifest(config.id, initialGrant) : undefined;
+
+  if (!account || !canSign || !client) {
+    if (!client) {
+      return { state: { kind: "blocked", code: "state-unavailable", pairing: verified } };
+    }
+    const deployment = pinnedDeployment(config.id);
+    if (!deployment || !config.factory || !same(deployment.factory.address, config.factory)) {
+      return { state: { kind: "blocked", code: "unsupported-deployment", pairing: verified } };
+    }
+    try {
+      if ((await client.getChainId()) !== config.id) {
+        return { state: { kind: "blocked", code: "chain-mismatch", pairing: verified, targetChainId: verified.chainId } };
+      }
+      if (signal?.aborted) return undefined;
+      const origin = await verifyVaultOrigin(client, config, verified.pairing.vault);
+      if (signal?.aborted) return undefined;
+      if (origin.status !== "verified") {
+        return { state: { kind: "blocked", code: "unverified-vault", pairing: verified } };
+      }
+    } catch {
+      if (signal?.aborted) return undefined;
+      return { state: { kind: "blocked", code: "state-unavailable", pairing: verified } };
+    }
+
+    const hasRunningPlan = await scanVerifiedVaultRunningPlan(client, verified.pairing.vault, signal).catch(() => false);
+    if (signal?.aborted) return undefined;
+    const targetChainName = getChainConfig(verified.chainId)?.name ?? "the link's network";
+    return {
+      state: {
+        kind: "preview-only",
+        pairing: verified,
+        reason: !account ? "connect-wallet" : "switch-network",
+        notice: !account
+          ? `Connect the wallet that owns vault ${shortAddress(verified.pairing.vault)} to finish checking on-chain state and sign.`
+          : `Use ${targetChainName} in your wallet to verify vault state and sign.`,
+        assets: manifestAssets,
+        proposedGrant: initialGrant,
+        hasRunningPlan,
+        nowSeconds,
+      },
+    };
+  }
+
+  const context: ReviewContext = {
+    client,
+    chainId: config.id,
+    vault: verified.pairing.vault,
+    account,
+    now: nowSeconds,
+    signal,
+  };
+
+  let result = await reviewPairingFragment(extractedFragment, context, { tighten });
+  let replacingGrantIds: readonly bigint[] = [];
+
+  if (result.risk === "Blocked" && result.code === "replace-required" && result.activeGrantIds?.length) {
+    replacingGrantIds = result.activeGrantIds;
+    result = await reviewPairingFragment(extractedFragment, context, {
+      tighten,
+      replaceGrantIds: replacingGrantIds,
+    });
+  }
+
+  if (signal?.aborted) return undefined;
+
+  if (result.risk === "Blocked") {
+    return { state: { kind: "blocked", code: result.code, pairing: verified } };
+  }
+
+  if (!result.transaction || !result.grant || !result.assets || !initialGrant) {
+    return {
+      state: {
+        kind: "preview-only",
+        pairing: verified,
+        reason: "no-initial-grant",
+        notice:
+          "This pairing link verified both agent wallets, but it does not carry initial trading limits. Ask your agent for a pairing link with limits, or set limits manually.",
+        nowSeconds,
+      },
+    };
+  }
+
+  const [fee, opBal] = await Promise.all([
+    estimateNetworkFee(
+      client,
+      { account: result.transaction.account, to: result.transaction.to, data: result.transaction.data },
+      config.chain.nativeCurrency,
+    ),
+    client.getBalance({ address: verified.pairing.operator }).catch(() => undefined),
+  ]);
+  if (signal?.aborted) return undefined;
+
+  return {
+    verifiedVault: verified.pairing.vault,
+    operatorBalanceWei: opBal,
+    state: {
+      kind: "ready",
+      pairing: verified,
+      risk: result.risk,
+      transaction: result.transaction,
+      proposedGrant: initialGrant,
+      effectiveGrant: result.grant,
+      assets: result.assets,
+      replacingGrantIds,
+      tightened: tighten,
+      estimatedFeeLabel: fee?.label,
+      nowSeconds,
+    },
+  };
 }
 
 function FingerprintPlaque({
@@ -1252,155 +1436,28 @@ export function PairAgentScreen() {
     let active = true;
 
     const run = async () => {
-      const nowSeconds = BigInt(Math.floor(Date.now() / 1000));
-      let bytes: Uint8Array | undefined;
-      let verified: VerifiedPairing;
-      try {
-        bytes = decodeFragment(extractedFragment);
-        verified = await verifyPairingBundle(bytes, config.id);
-      } catch (err) {
-        if (!active) return;
-        const code: BlockCode = err instanceof ByoError ? err.code : "malformed";
-        let targetChainId: number | undefined;
-        if (code === "chain-mismatch" && bytes) {
-          for (const candidate of chainConfigs) {
-            if (candidate.id === config.id) continue;
-            try {
-              await verifyPairingBundle(bytes, candidate.id);
-              targetChainId = candidate.id;
-              break;
-            } catch {
-              // Keep checking supported chains without parsing bundle bytes manually.
-            }
-          }
-        }
-        if (!active) return;
-        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code, targetChainId } });
-        return;
-      }
-
-      try {
-        checkLinkTime(verified.pairing, nowSeconds);
-      } catch (err) {
-        if (!active) return;
-        const code: BlockCode = err instanceof ByoError ? err.code : "expired";
-        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code, pairing: verified } });
-        return;
-      }
-
-      if (explicitUrlVault && !same(explicitUrlVault, verified.pairing.vault)) {
-        if (!active) return;
-        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: "vault-mismatch", pairing: verified } });
-        return;
-      }
-
-      const initialGrant =
-        verified.initial?.payload.kind === "permit.grant" ? verified.initial.payload.grant : undefined;
-      const manifestAssets = initialGrant ? resolveAssetsFromManifest(config.id, initialGrant) : undefined;
-
-      if (!account || !canSign || !client) {
-        const hasRunningPlan = client
-          ? await readVaultHasRunningPlan(client, config, verified.pairing.vault, controller.signal)
-          : false;
-        if (!active || controller.signal.aborted) return;
-        const targetChainName = getChainConfig(verified.chainId)?.name ?? "the link's network";
-        setReviewRecord({
-          key: reviewKey,
-          state: {
-            kind: "preview-only",
-            pairing: verified,
-            reason: !account ? "connect-wallet" : "switch-network",
-            notice: !account
-              ? `Connect the wallet that owns vault ${shortAddress(verified.pairing.vault)} to finish checking on-chain state and sign.`
-              : `Use ${targetChainName} in your wallet to verify vault state and sign.`,
-            assets: manifestAssets,
-            proposedGrant: initialGrant,
-            hasRunningPlan,
-            nowSeconds,
-          },
-        });
-        return;
-      }
-
-      const context: ReviewContext = {
-        client,
-        chainId: config.id,
-        vault: verified.pairing.vault,
+      const outcome = await resolvePairScreenReview({
+        extractedFragment,
+        config,
         account,
-        now: nowSeconds,
+        canSign,
+        client,
+        explicitUrlVault,
+        tighten,
         signal: controller.signal,
-      };
-
-      let result = await reviewPairingFragment(extractedFragment, context, { tighten });
-      let replacingGrantIds: readonly bigint[] = [];
-
-      if (result.risk === "Blocked" && result.code === "replace-required" && result.activeGrantIds?.length) {
-        replacingGrantIds = result.activeGrantIds;
-        result = await reviewPairingFragment(extractedFragment, context, {
-          tighten,
-          replaceGrantIds: replacingGrantIds,
-        });
-      }
-
-      if (!active || controller.signal.aborted) return;
-
-      if (result.risk === "Blocked") {
-        setReviewRecord({ key: reviewKey, state: { kind: "blocked", code: result.code, pairing: verified } });
-        return;
-      }
-
-      if (!result.transaction || !result.grant || !result.assets || !initialGrant) {
-        setReviewRecord({
-          key: reviewKey,
-          state: {
-            kind: "preview-only",
-            pairing: verified,
-            reason: "no-initial-grant",
-            notice:
-              "This pairing link verified both agent wallets, but it does not carry initial trading limits. Ask your agent for a pairing link with limits, or set limits manually.",
-            nowSeconds,
-          },
-        });
-        return;
-      }
-
-      if (listRef.current.some((item) => same(item.vault, verified.pairing.vault))) {
-        selectVault(verified.pairing.vault);
-      }
-
-      const [fee, opBal] = await Promise.all([
-        estimateNetworkFee(
-          client,
-          { account: result.transaction.account, to: result.transaction.to, data: result.transaction.data },
-          config.chain.nativeCurrency,
-        ),
-        client.getBalance({ address: verified.pairing.operator }).catch(() => undefined),
-      ]);
-      if (!active || controller.signal.aborted) return;
-
-      if (opBal !== undefined) {
-        setOperatorBalanceRecord({
-          key: `${config.id}:${verified.pairing.operator}:`,
-          wei: opBal,
-        });
-      }
-
-      setReviewRecord({
-        key: reviewKey,
-        state: {
-          kind: "ready",
-          pairing: verified,
-          risk: result.risk,
-          transaction: result.transaction,
-          proposedGrant: initialGrant,
-          effectiveGrant: result.grant,
-          assets: result.assets,
-          replacingGrantIds,
-          tightened: tighten,
-          estimatedFeeLabel: fee?.label,
-          nowSeconds,
-        },
       });
+      if (!active || controller.signal.aborted || !outcome) return;
+
+      if (outcome.verifiedVault && listRef.current.some((item) => same(item.vault, outcome.verifiedVault!))) {
+        selectVault(outcome.verifiedVault);
+      }
+      if (outcome.operatorBalanceWei !== undefined && outcome.state.kind === "ready") {
+        setOperatorBalanceRecord({
+          key: `${config.id}:${outcome.state.pairing.pairing.operator}:`,
+          wei: outcome.operatorBalanceWei,
+        });
+      }
+      setReviewRecord({ key: reviewKey, state: outcome.state });
     };
 
     void run();
