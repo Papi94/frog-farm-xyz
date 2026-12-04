@@ -1,0 +1,142 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "trench-digger",
+    "version": "2.0.0",
+    "rulebook": "trench-digger-2.0.0"
+  },
+  "provider": {
+    "name": "rules"
+  },
+  "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+  "dryRun": false,
+  "state": "waiting",
+  "reasonCode": "take-profit-waiting",
+  "reasons": [
+    {
+      "code": "take-profit-waiting",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        },
+        {
+          "key": "upNowPct",
+          "kind": "bps",
+          "value": "348"
+        },
+        {
+          "key": "targetPct",
+          "kind": "bps",
+          "value": "1000"
+        },
+        {
+          "key": "share",
+          "kind": "bps",
+          "value": "5000"
+        },
+        {
+          "key": "basis",
+          "kind": "price-e8",
+          "value": "15000000000"
+        },
+        {
+          "key": "value",
+          "kind": "price-e8",
+          "value": "15522000000"
+        }
+      ]
+    },
+    {
+      "code": "no-dip",
+      "fields": [
+        {
+          "key": "trigger",
+          "kind": "name",
+          "value": "drop-24h"
+        },
+        {
+          "key": "need",
+          "kind": "bps",
+          "value": "300"
+        },
+        {
+          "key": "depth",
+          "kind": "bps",
+          "value": "110"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        }
+      ]
+    }
+  ],
+  "watch": [
+    {
+      "code": "watch-dip",
+      "fields": [
+        {
+          "key": "trigger",
+          "kind": "name",
+          "value": "drop-24h"
+        },
+        {
+          "key": "price",
+          "kind": "price-e8",
+          "value": "9029000000000"
+        },
+        {
+          "key": "amount",
+          "kind": "amount",
+          "value": "50000000",
+          "symbol": "tUSDC"
+        }
+      ]
+    },
+    {
+      "code": "watch-take-profit",
+      "fields": [
+        {
+          "key": "value",
+          "kind": "price-e8",
+          "value": "16500000000"
+        }
+      ]
+    },
+    {
+      "code": "watch-news",
+      "fields": [
+        {
+          "key": "event",
+          "kind": "name",
+          "value": "us-cpi"
+        },
+        {
+          "key": "at",
+          "kind": "time",
+          "value": "1796745600"
+        }
+      ]
+    }
+  ],
+  "position": {
+    "asset": "0x9a65000000000000000000000000000000000002",
+    "fills": "4",
+    "fingerprint": "0xabababababababababababababababababababababababababababababababab"
+  },
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796388900",
+  "coalesce": {
+    "count": "6",
+    "sinceAt": "1796387100"
+  },
+  "checks": [
+    {
+      "name": "price-fresh",
+      "ok": true
+    }
+  ]
+}

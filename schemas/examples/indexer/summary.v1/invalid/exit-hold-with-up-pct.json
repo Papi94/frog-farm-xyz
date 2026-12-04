@@ -1,0 +1,187 @@
+{
+  "chainId": 296,
+  "testnet": true,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "owner": "0x53aa000000000000000000000000000000c092c9",
+  "asOf": {
+    "block": 43922302,
+    "time": "1796388600"
+  },
+  "chainNote": null,
+  "money": {
+    "worthTodayUsdE6": "509910000",
+    "totalDepositedUsdE6": "600000000",
+    "totalWithdrawnUsdE6": "100000000",
+    "netDepositedUsdE6": "500000000",
+    "gainLossUsdE6": "9910000",
+    "gainLossBps": "198",
+    "holdDepositsNowUsdE6": "500000000",
+    "marketMoveUsdE6": "0",
+    "planTradesEffectUsdE6": "9910000",
+    "byToken": [
+      {
+        "token": "0x600d000000000000000000000000000000000001",
+        "symbol": "tUSDC",
+        "decimals": 6,
+        "depositedRaw": "600000000",
+        "withdrawnRaw": "100000000",
+        "balanceNowRaw": "350000000",
+        "priceE8": "100000000",
+        "priceRoundId": "18446744073709552229",
+        "priceUpdatedAt": "1796388200",
+        "priceStatus": "fresh",
+        "worthTodayUsdE6": "350000000"
+      },
+      {
+        "token": "0x9a65000000000000000000000000000000000002",
+        "symbol": "tWBTC",
+        "decimals": 8,
+        "depositedRaw": "0",
+        "withdrawnRaw": "0",
+        "balanceNowRaw": "293000",
+        "priceE8": "5297610000000",
+        "priceRoundId": "18446744073709562434",
+        "priceUpdatedAt": "1796388461",
+        "priceStatus": "fresh",
+        "worthTodayUsdE6": "155219973"
+      }
+    ],
+    "pricing": {
+      "partial": false,
+      "partialReasons": [],
+      "oldestPriceAt": "1796388200"
+    },
+    "nativeExcluded": {
+      "symbol": "HBAR",
+      "balanceRaw": "0"
+    }
+  },
+  "plan": {
+    "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+    "kind": "hosted",
+    "farmhand": "trench-digger",
+    "operator": "0x8959000000000000000000000000000000d05b00",
+    "settings": {
+      "schema": "trench-digger.v2",
+      "hash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "exit": {
+        "mode": "hold",
+        "upPct": 10
+      }
+    },
+    "hiredAt": {
+      "block": 43905462,
+      "time": "1796357293"
+    },
+    "state": "running",
+    "activity": "waiting",
+    "endReason": null,
+    "endsAt": "1798949268",
+    "liveness": {
+      "status": "live",
+      "lastCheckAt": "1796388600",
+      "nextCheckAt": "1796388900"
+    },
+    "latest": {
+      "grantId": "7",
+      "sequence": "126",
+      "reasonCode": "take-profit-waiting"
+    },
+    "grants": [
+      {
+        "grantId": "7",
+        "role": "buy",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTradeRaw": "50000000",
+        "totalBudgetRaw": "200000000",
+        "spentRaw": "150000000",
+        "expiry": "1798949268",
+        "revoked": false,
+        "window": {
+          "max": 2,
+          "seconds": 21600,
+          "usedNow": 0,
+          "resetsAt": null
+        }
+      },
+      {
+        "grantId": "8",
+        "role": "sell",
+        "tokenIn": "0x9a65000000000000000000000000000000000002",
+        "tokenOut": "0x600d000000000000000000000000000000000001",
+        "maxAmountPerTradeRaw": "440000",
+        "totalBudgetRaw": "440000",
+        "spentRaw": "0",
+        "expiry": "1798949268",
+        "revoked": false,
+        "window": {
+          "max": 2,
+          "seconds": 21600,
+          "usedNow": 0,
+          "resetsAt": null
+        }
+      }
+    ],
+    "assets": [
+      {
+        "asset": {
+          "address": "0x9a65000000000000000000000000000000000002",
+          "symbol": "tWBTC",
+          "decimals": 8
+        },
+        "stable": {
+          "address": "0x600d000000000000000000000000000000000001",
+          "symbol": "tUSDC",
+          "decimals": 6
+        },
+        "book": {
+          "fills": 3,
+          "fingerprint": "0xabababababababababababababababababababababababababababababababab",
+          "units": "293000",
+          "cost": "150000000",
+          "bought": "293000",
+          "sold": "0",
+          "realized": "0",
+          "avgCostE8": "5119453924914",
+          "basisE8": "15000000000",
+          "valueE8": "15522000000",
+          "upBps": "348",
+          "resultSinceHireUsdE6": "5220000",
+          "vaultHoldsRaw": "293000",
+          "oversell": false
+        },
+        "takeProfit": {
+          "upPct": 10,
+          "targetBps": "1000",
+          "reached": false,
+          "sellAmountRaw": "146500",
+          "finished": false
+        },
+        "price": {
+          "assetE8": "5297610000000",
+          "stableE8": "100000000",
+          "roundId": "18446744073709562434",
+          "updatedAt": "1796388461"
+        }
+      }
+    ]
+  },
+  "previousPlans": [
+    {
+      "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "farmhand": "weathervane",
+      "hiredAt": {
+        "block": 43800000,
+        "time": "1796000000"
+      },
+      "endedAt": {
+        "block": 43905462,
+        "time": "1796357293"
+      },
+      "endReason": "replaced",
+      "resultSinceHireUsdE6": "-1450000"
+    }
+  ],
+  "overlap": null
+}

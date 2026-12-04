@@ -1,0 +1,388 @@
+{
+  "schemaVersion": "1",
+  "status": "case-list",
+  "filledBy": "B1b (Go, cmd/catalog template tests) and C2 (TS, catalog.ts). Each want is the exact sentence; null until filled.",
+  "format": "A case renders reason {code, fields} for strategy with catalog.json and must equal want byte for byte. Field formatting follows sdk.FormatField; the price-e8 and time renderings are fixed by B1b and C2 together when they fill want.",
+  "cases": [
+    {
+      "name": "td-take-profit-waiting",
+      "description": "bps without and with decimals: 348 and 1000 and 5000.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "take-profit-waiting",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "upNowPct",
+            "kind": "bps",
+            "value": "348"
+          },
+          {
+            "key": "targetPct",
+            "kind": "bps",
+            "value": "1000"
+          },
+          {
+            "key": "share",
+            "kind": "bps",
+            "value": "5000"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "td-no-dip-extra-field",
+      "description": "A reason carries a field the template does not use; it is ignored in the sentence.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "no-dip",
+        "fields": [
+          {
+            "key": "trigger",
+            "kind": "name",
+            "value": "drop-24h"
+          },
+          {
+            "key": "need",
+            "kind": "bps",
+            "value": "300"
+          },
+          {
+            "key": "depth",
+            "kind": "bps",
+            "value": "110"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "td-cooldown-vs-wv-cooldown-td",
+      "description": "Same code, Trench Digger template: strategy lookup wins over shared.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "cooldown",
+        "fields": [
+          {
+            "key": "every",
+            "kind": "seconds",
+            "value": "21600"
+          },
+          {
+            "key": "next",
+            "kind": "time",
+            "value": "1796410200"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "wv-cooldown",
+      "description": "Same code, Weathervane template; name field side rendered through names.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "cooldown",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "side",
+            "kind": "name",
+            "value": "buy"
+          },
+          {
+            "key": "next",
+            "kind": "time",
+            "value": "1796410200"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "wv-trend-negative-bps",
+      "description": "Negative bps and two price-e8 values.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "trend",
+        "fields": [
+          {
+            "key": "days",
+            "kind": "count",
+            "value": "50"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "state",
+            "kind": "name",
+            "value": "off"
+          },
+          {
+            "key": "close",
+            "kind": "price-e8",
+            "value": "5297610000000"
+          },
+          {
+            "key": "dist",
+            "kind": "bps",
+            "value": "-212"
+          },
+          {
+            "key": "ma",
+            "kind": "price-e8",
+            "value": "5412300000000"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "wv-parked-holding-amount",
+      "description": "amount with 8 decimals and trailing zeros trimmed.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "parked-holding",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "since",
+            "kind": "time",
+            "value": "1796300000"
+          },
+          {
+            "key": "held",
+            "kind": "amount",
+            "value": "293000",
+            "decimals": 8,
+            "symbol": "tWBTC"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "wv-model-veto-prob",
+      "description": "prob kind: 4100 and 5500.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "model-veto",
+        "fields": [
+          {
+            "key": "prob",
+            "kind": "prob",
+            "value": "4100"
+          },
+          {
+            "key": "bar",
+            "kind": "prob",
+            "value": "5500"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "shared-watch-dip",
+      "description": "Watch code from shared, amount with 6 decimals.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "watch-dip",
+        "fields": [
+          {
+            "key": "trigger",
+            "kind": "name",
+            "value": "drop-24h"
+          },
+          {
+            "key": "price",
+            "kind": "price-e8",
+            "value": "9029000000000"
+          },
+          {
+            "key": "amount",
+            "kind": "amount",
+            "value": "50000000",
+            "decimals": 6,
+            "symbol": "tUSDC"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "shared-watch-news-name",
+      "description": "name field rendered through names: us-cpi.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "watch-news",
+        "fields": [
+          {
+            "key": "event",
+            "kind": "name",
+            "value": "us-cpi"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "shared-seconds",
+      "description": "seconds kind: 5400 renders as hours and minutes.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "cooldown",
+        "fields": [
+          {
+            "key": "every",
+            "kind": "seconds",
+            "value": "5400"
+          },
+          {
+            "key": "next",
+            "kind": "time",
+            "value": "1796410200"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "byo-buy-signal",
+      "description": "BYO standard code under any strategy name.",
+      "strategy": "my-dip-agent",
+      "reason": {
+        "code": "byo-buy-signal",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          },
+          {
+            "key": "price",
+            "kind": "price-e8",
+            "value": "5297610000000"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "byo-practice-no-fields",
+      "description": "A code with no fields.",
+      "strategy": "my-dip-agent",
+      "reason": {
+        "code": "byo-practice",
+        "fields": []
+      },
+      "want": null
+    },
+    {
+      "name": "byo-custom-code",
+      "description": "x- code renders the custom template; fields are listed by key in the fine print only.",
+      "strategy": "my-dip-agent",
+      "reason": {
+        "code": "x-rsi-high",
+        "fields": [
+          {
+            "key": "rsi",
+            "kind": "bps",
+            "value": "7100"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "unknown-code-fallback",
+      "description": "A standard code with no entry renders fallback.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "brand-new-code",
+        "fields": []
+      },
+      "want": null
+    },
+    {
+      "name": "missing-field-fallback",
+      "description": "A template field the reason lacks renders fallback, never a partial sentence.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "no-dip",
+        "fields": [
+          {
+            "key": "need",
+            "kind": "bps",
+            "value": "300"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "wrong-kind-fallback",
+      "description": "A field whose kind differs from the catalog's renders fallback.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "max-buys-today",
+        "fields": [
+          {
+            "key": "count",
+            "kind": "bps",
+            "value": "3"
+          }
+        ]
+      },
+      "want": null
+    },
+    {
+      "name": "plan-sell-only",
+      "description": "Plan line with a farmhand name.",
+      "strategy": null,
+      "plan": "plan-sell-only",
+      "reason": {
+        "code": "plan-sell-only",
+        "fields": [
+          {
+            "key": "farmhand",
+            "kind": "name",
+            "value": "weathervane"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol",
+            "value": "tWBTC"
+          }
+        ]
+      },
+      "want": null
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "1",
+  "kind": "permit.change",
+  "replaceGrantIds": [
+    "2"
+  ]
+}

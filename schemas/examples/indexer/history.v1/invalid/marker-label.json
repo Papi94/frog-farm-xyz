@@ -1,0 +1,64 @@
+{
+  "chainId": 296,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "range": "7d",
+  "fromTime": "1795783800",
+  "toTime": "1796388600",
+  "feeds": [
+    {
+      "token": "0x9a65000000000000000000000000000000000002",
+      "symbol": "tWBTC",
+      "feed": "0x058f000000000000000000000000000000000003",
+      "maxStaleness": 90000
+    }
+  ],
+  "points": [
+    {
+      "t": "1795783800",
+      "vaultValueUsdE6": "400000000",
+      "netDepositedUsdE6": "400000000",
+      "holdDepositsUsdE6": "400000000",
+      "partial": false,
+      "staleTokens": []
+    },
+    {
+      "t": "1796388600",
+      "vaultValueUsdE6": null,
+      "netDepositedUsdE6": "500000000",
+      "holdDepositsUsdE6": null,
+      "partial": true,
+      "staleTokens": [
+        "0x9a65000000000000000000000000000000000002"
+      ]
+    }
+  ],
+  "markers": [
+    {
+      "t": "1795783800",
+      "kind": "deposit",
+      "txHash": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "block": 43800000,
+      "vaultValueUsdE6": "400000000",
+      "token": "0x600d000000000000000000000000000000000001",
+      "amountRaw": "400000000",
+      "priceE8": "100000000",
+      "roundId": "18446744073709552229",
+      "label": "Deposited 400.00 tUSDC"
+    },
+    {
+      "t": "1796328132",
+      "kind": "buy",
+      "farmhand": "trench-digger",
+      "grantId": "7",
+      "txHash": "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+      "block": 43891195,
+      "vaultValueUsdE6": "503200000",
+      "tokenIn": "0x600d000000000000000000000000000000000001",
+      "tokenOut": "0x9a65000000000000000000000000000000000002",
+      "amountIn": "50000000",
+      "amountOut": "97168",
+      "priceE8": "5145700000000",
+      "roundId": "18446744073709562434"
+    }
+  ]
+}

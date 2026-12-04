@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "my-dip-agent",
+    "version": "0.1.0"
+  },
+  "provider": {
+    "name": "external"
+  },
+  "dryRun": false,
+  "state": "waiting",
+  "reasonCode": "byo-waiting-signal",
+  "reasons": [
+    {
+      "code": "byo-waiting-signal",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        }
+      ]
+    },
+    {
+      "code": "x-rsi-high",
+      "fields": [
+        {
+          "key": "rsi",
+          "kind": "bps",
+          "value": "7100"
+        },
+        {
+          "key": "window",
+          "kind": "seconds",
+          "value": "86400"
+        }
+      ]
+    }
+  ],
+  "watch": [
+    {
+      "code": "x-rsi-below",
+      "fields": [
+        {
+          "key": "rsi",
+          "kind": "bps",
+          "value": "3000"
+        }
+      ]
+    }
+  ],
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796390400",
+  "coalesce": {
+    "count": "1",
+    "sinceAt": "1796388600"
+  },
+  "checks": []
+}
