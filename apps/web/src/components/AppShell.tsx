@@ -9,6 +9,8 @@ import { chainConfigs, getChainConfig } from "@/config/chains";
 import { configWarnings } from "@/config/env";
 import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
+import { dripConfig } from "@/lib/drip";
+import { faucetAddress } from "@/lib/faucet";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
@@ -18,7 +20,7 @@ import { SpotArt } from "./SpotArt";
 import { AddressText, Kv, Modal, Notice } from "./ui";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
-const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
+const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands", "/faucet"]);
 
 /**
  * Shell clearance contract (P1): keeps the top bar in normal flow so pills never overlap scrolled text,
@@ -157,6 +159,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
+  const showFaucetLink = Boolean(dripConfig(config) || faucetAddress(config));
 
   return (
     <div className="game-shell" data-stage={isWorldStage ? "world" : "folio"}>
@@ -202,6 +205,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="game-hud-right">
+          {showFaucetLink && (
+            <Link
+              href="/faucet"
+              className="game-btn game-btn-parchment game-btn-hud"
+              aria-current={route === "/faucet" ? "page" : undefined}
+              title="Get testnet funds to try Frog Farm"
+            >
+              <Icon name="sprout" />
+              <span>Test funds</span>
+            </Link>
+          )}
           <ChainSignpost />
           <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
           <button

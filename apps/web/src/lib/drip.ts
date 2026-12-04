@@ -1,4 +1,4 @@
-import { formatUnits, getAddress, isAddress, type Address, type Hex } from "viem";
+import { formatUnits, getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import { formatDuration } from "./format";
 
@@ -66,8 +66,31 @@ export interface DripResult {
 }
 
 export interface DripRequestInput {
-  address: Address;
+  address: Address | string;
   turnstileToken: string;
+}
+
+export type RecipientAddressResult =
+  | { valid: true; address: Address }
+  | { valid: false; empty: true }
+  | { valid: false; empty: false; error: string };
+
+/**
+ * Checksum-tolerant client-side validation for a typed or pasted EVM wallet address.
+ * Accepts any 0x + 40 hex character address regardless of casing and normalizes it to EIP-55 checksum.
+ * The drip server remains the authority.
+ */
+export function parseRecipientAddress(raw: string): RecipientAddressResult {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: false, empty: true };
+  if (!/^0x[0-9a-fA-F]{40}$/.test(trimmed)) {
+    return { valid: false, empty: false, error: "Enter a valid 0x wallet address, 42 characters." };
+  }
+  const normalized = getAddress(trimmed.toLowerCase());
+  if (normalized === zeroAddress) {
+    return { valid: false, empty: false, error: "Enter a non-zero 0x wallet address." };
+  }
+  return { valid: true, address: normalized };
 }
 
 /** Returns the chain's drip API config only on testnets where a drip URL is configured. Never on mainnets. */
@@ -320,13 +343,18 @@ export function parseDripResult(payload: unknown, httpStatus: number): DripResul
 /** Reads drip eligibility, cooldown time, and configured payout amounts for `address`. */
 export async function fetchDripStatus(
   config: ChainConfig,
-  address?: Address,
+  address?: Address | string,
   opts?: { fetch?: typeof globalThis.fetch; signal?: AbortSignal },
 ): Promise<DripStatus> {
   const drip = dripConfig(config);
   if (!drip) throw new Error(`No test funds drip is configured on ${config.name}.`);
   const fetchFn = opts?.fetch ?? globalThis.fetch;
-  const query = address ? `?address=${encodeURIComponent(getAddress(address))}` : "";
+  let query = "";
+  if (address !== undefined && address.trim() !== "") {
+    const parsed = parseRecipientAddress(address);
+    if (!parsed.valid) throw new Error(parsed.empty ? "Enter a wallet address." : parsed.error);
+    query = `?address=${encodeURIComponent(parsed.address)}`;
+  }
   const response = await fetchFn(`${drip.url}/v1/drip/status${query}`, {
     method: "GET",
     headers: { Accept: "application/json" },
@@ -361,6 +389,8 @@ export async function requestDrip(
 ): Promise<DripResult> {
   const drip = dripConfig(config);
   if (!drip) throw new Error(`No test funds drip is configured on ${config.name}.`);
+  const parsed = parseRecipientAddress(input.address);
+  if (!parsed.valid) throw new Error(parsed.empty ? "Enter a wallet address." : parsed.error);
   const fetchFn = opts?.fetch ?? globalThis.fetch;
   const response = await fetchFn(`${drip.url}/v1/drip`, {
     method: "POST",
@@ -369,7 +399,7 @@ export async function requestDrip(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      address: getAddress(input.address),
+      address: parsed.address,
       turnstileToken: input.turnstileToken,
     }),
     signal: opts?.signal,

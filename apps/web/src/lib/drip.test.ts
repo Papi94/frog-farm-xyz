@@ -11,6 +11,7 @@ import {
   needsVaultCreationFunds,
   parseDripResult,
   parseDripStatus,
+  parseRecipientAddress,
   requestDrip,
 } from "./drip";
 
@@ -89,6 +90,23 @@ describe("needsVaultCreationFunds and formatting", () => {
         86_400n,
       ),
     ).toBe("Get 20 HBAR, 1,000 tUSDC, and 0.01 tWBTC to try Frog Farm. Once a day. No wallet signature needed.");
+  });
+});
+
+describe("checksum-tolerant address validation", () => {
+  it("accepts lowercase, uppercase, and bad-checksum mixed-case 0x addresses and rejects invalid or zero values", () => {
+    const valid = "0x6b78579c70ea83507a79FC7c8ca881c7aC19272F";
+    const badChecksum = "0x6b78579c70ea83507a79fc7c8ca881c7ac19272F";
+    const lower = valid.toLowerCase();
+    const upper = `0x${valid.slice(2).toUpperCase()}`;
+
+    for (const candidate of [valid, badChecksum, lower, upper, `  ${badChecksum}  `]) {
+      expect(parseRecipientAddress(candidate)).toEqual({ valid: true, address: valid });
+    }
+    expect(parseRecipientAddress("   ")).toEqual({ valid: false, empty: true });
+    expect(parseRecipientAddress("0x0000000000000000000000000000000000000000")).toMatchObject({ valid: false, empty: false });
+    expect(parseRecipientAddress("0x1234")).toMatchObject({ valid: false, empty: false });
+    expect(parseRecipientAddress("not-an-address")).toMatchObject({ valid: false, empty: false });
   });
 });
 

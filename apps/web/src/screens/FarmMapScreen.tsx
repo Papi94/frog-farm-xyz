@@ -30,6 +30,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
+import { dripConfig } from "@/lib/drip";
 import { routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -532,7 +533,7 @@ function EmptyMeadowStage({
           )}
         </div>
 
-        {account && <FaucetCard variant="inline" />}
+        {(account || Boolean(dripConfig(config))) && <FaucetCard variant="inline" />}
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>

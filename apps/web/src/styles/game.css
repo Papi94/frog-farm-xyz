@@ -4903,6 +4903,40 @@ body {
   margin-top: var(--pf-space-3);
 }
 
+.faucet-address-form {
+  display: grid;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.faucet-address-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.faucet-prefill-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.faucet-address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--pf-space-2);
+  width: 100%;
+}
+
+.faucet-address-input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 .faucet-turnstile {
   display: grid;
   gap: var(--pf-space-1);

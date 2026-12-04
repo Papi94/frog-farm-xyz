@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { zeroAddress, type Address, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
@@ -11,7 +11,7 @@ import { useFarm } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { TurnstileWidget } from "@/components/TurnstileWidget";
-import { explorerUrl, Notice, Status } from "@/components/ui";
+import { explorerUrl, FieldError, fieldErrorProps, Notice, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import {
@@ -22,6 +22,7 @@ import {
   formatDripOffer,
   formatNativeBalance,
   needsVaultCreationFunds,
+  parseRecipientAddress,
   requestDrip,
   type DripConfig,
   type DripResult,
@@ -175,12 +176,17 @@ function formatWalletSummary(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Drip API mode (no wallet signature, Cloudflare Turnstile, HBAR + demo tokens on Hedera testnet)
+// Primary Drip API mode (address input, no wallet connection or signature required, Cloudflare Turnstile)
 // ---------------------------------------------------------------------------------------------------------------------
 
 export interface DripCardViewProps {
   config: ChainConfig;
-  account?: Address;
+  /** Current text in the recipient address field. Connected wallet only prefills this; wallet connection is not required. */
+  addressInput: string;
+  onAddressChange: (value: string) => void;
+  /** Optional connected wallet address, used only to offer a quick "Use connected wallet" fill button. */
+  connectedAccount?: Address;
+  onUseConnectedWallet?: () => void;
   status?: DripStatus;
   loading?: boolean;
   readError?: string;
@@ -191,7 +197,7 @@ export interface DripCardViewProps {
   requiresTurnstile?: boolean;
   turnstileReady?: boolean;
   turnstileSlot?: ReactNode;
-  /** Live wallet balances summary shown after funds arrive. */
+  /** Live recipient wallet balances summary shown after funds arrive. */
   walletBalanceSummary?: string;
   /** Optional contextual lead, e.g. low HBAR notice in the create-vault flow. */
   contextNote?: string;
@@ -201,14 +207,17 @@ export interface DripCardViewProps {
 }
 
 /**
- * Pure testnet drip card for chains with a configured drip API.
- * One primary button ("Get test funds"), no wallet signature, Turnstile-gated when configured,
- * and honest states: disconnected, eligible, sending, cooldown, sent, partially sent, failed, and paused.
+ * Primary testnet funding card for chains with a configured drip API.
+ * Type or paste any 0x wallet address (no wallet connection or signature needed) and press "Send test funds".
+ * Client-side validation is checksum-tolerant; the drip server is the authority.
  * Renders nothing unless `dripConfig(config)` is active (never on mainnets).
  */
 export function DripCardView({
   config,
-  account,
+  addressInput,
+  onAddressChange,
+  connectedAccount,
+  onUseConnectedWallet,
   status,
   loading = false,
   readError,
@@ -224,8 +233,12 @@ export function DripCardView({
   onRetry,
   variant = "card",
 }: DripCardViewProps) {
+  const inputId = useId();
+  const errorId = useId();
+
   if (!dripConfig(config)) return null;
 
+  const parsed = parseRecipientAddress(addressInput);
   const effectiveStatus =
     result?.status === "paused"
       ? "paused"
@@ -236,6 +249,8 @@ export function DripCardView({
   const dailyCooldown = (status?.cooldownSeconds ?? 86_400n) === 86_400n;
   const cooldownLabel = dailyCooldown ? "Claimed today" : "Limit reached";
   const explorerName = explorerLabel(config);
+  const receivedFunds = result?.status === "sent" || result?.status === "partial";
+  const onCooldown = parsed.valid && effectiveStatus === "cooldown";
 
   const badge: { label: string; kind: "success" | "info" | "warning" | "neutral" } = submitting
     ? { label: "Sending", kind: "info" }
@@ -245,24 +260,22 @@ export function DripCardView({
         ? { label: "Partially sent", kind: "warning" }
         : effectiveStatus === "paused"
           ? { label: "Paused", kind: "neutral" }
-          : account && effectiveStatus === "cooldown"
+          : onCooldown
             ? { label: cooldownLabel, kind: "info" }
-            : !account
-              ? { label: "Connect wallet", kind: "neutral" }
-              : loading && !status
-                ? { label: "Checking…", kind: "neutral" }
-                : effectiveStatus === "eligible"
-                  ? { label: "Ready", kind: "success" }
-                  : { label: "Testnet", kind: "info" };
+            : loading && !status
+              ? { label: "Checking…", kind: "neutral" }
+              : effectiveStatus === "eligible" || !status
+                ? { label: "Ready", kind: "success" }
+                : { label: "Testnet", kind: "info" };
 
   const offerLine =
     status && status.amounts.length > 0
       ? formatDripOffer(status.amounts, status.cooldownSeconds)
-      : `Get test funds to try Frog Farm on ${config.name}. No wallet signature needed.`;
+      : `Send test funds to any ${config.name} wallet address. No wallet connection or signature needed.`;
 
   const cooldownLine = nextEligibleAt
     ? `Come back after ${formatCooldownTime(nextEligibleAt)}.`
-    : "This wallet already received test funds recently.";
+    : "This address already received test funds recently.";
 
   const pausedLine =
     result?.status === "paused" && result.message
@@ -272,11 +285,12 @@ export function DripCardView({
         : "The test funds drip is paused right now. Try again later.";
 
   const canSubmit = Boolean(
-    account &&
-      effectiveStatus === "eligible" &&
+    parsed.valid &&
+      !loading &&
+      effectiveStatus !== "paused" &&
+      !onCooldown &&
       !submitting &&
-      result?.status !== "sent" &&
-      result?.status !== "partial" &&
+      !receivedFunds &&
       (!requiresTurnstile || turnstileReady),
   );
 
@@ -288,86 +302,138 @@ export function DripCardView({
         ? "Partially sent"
         : effectiveStatus === "paused"
           ? "Drip paused"
-          : account && effectiveStatus === "cooldown"
+          : onCooldown
             ? cooldownLabel
-            : "Get test funds";
+            : "Send test funds";
 
-  const disabledReason = !account
-    ? "Connect your wallet to get test funds."
-    : effectiveStatus === "eligible" && requiresTurnstile && !turnstileReady && result?.status !== "sent" && result?.status !== "partial"
-      ? "Complete the quick check below to get test funds."
-      : undefined;
+  const addressError = !parsed.valid && !parsed.empty ? parsed.error : undefined;
 
-  const dataState = !account
-    ? "disconnected"
-    : submitting
-      ? "submitting"
-      : result?.status === "sent"
-        ? "sent"
-        : result?.status === "partial"
-          ? "partial"
-          : effectiveStatus ?? (loading ? "loading" : readError ? "error" : "idle");
+  const disabledReason =
+    effectiveStatus === "paused" || onCooldown || receivedFunds
+      ? undefined
+      : !parsed.valid
+        ? parsed.empty
+          ? "Enter a 0x wallet address to receive test funds."
+          : undefined
+        : loading && !status
+          ? "Checking eligibility for this address…"
+          : requiresTurnstile && !turnstileReady
+            ? "Complete the quick check below to send test funds."
+            : undefined;
+
+  const showPrefillButton = Boolean(
+    connectedAccount &&
+      onUseConnectedWallet &&
+      addressInput.trim().toLowerCase() !== connectedAccount.toLowerCase(),
+  );
+
+  const dataState = submitting
+    ? "submitting"
+    : result?.status === "sent"
+      ? "sent"
+      : result?.status === "partial"
+        ? "partial"
+        : effectiveStatus === "paused"
+          ? "paused"
+          : onCooldown
+            ? "cooldown"
+            : !parsed.valid
+              ? parsed.empty
+                ? "needs-address"
+                : "invalid-address"
+              : effectiveStatus ?? (loading ? "loading" : readError ? "error" : "idle");
 
   const rootClass = variant === "inline" ? "barn-allow-step faucet-card faucet-card--inline" : "barn-hero-card faucet-card";
   const failureMessage =
     submitError ?? (result?.status === "failed" ? result.message ?? "Could not send test funds right now." : undefined);
 
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (canSubmit) onRequestDrip();
+  };
+
   return (
     <section className={rootClass} data-faucet-mode="drip" data-faucet-state={dataState} aria-label="Get test funds">
-      <div className="faucet-card-row">
-        <div className="faucet-card-main">
-          <SpotArt asset={art.seedSatchel} className="faucet-card-art" />
-          <div className="faucet-card-copy">
-            <div className="faucet-card-head">
-              <h3>Get test funds</h3>
-              <Status label={badge.label} kind={badge.kind} />
-            </div>
-
-            {contextNote && (
-              <p className="small">
-                <strong>{contextNote}</strong>
-              </p>
-            )}
-
-            {loading && !status ? (
-              <p className="small muted">Checking test funds drip on {config.name}…</p>
-            ) : readError && !status ? (
-              <p className="small muted">Could not reach the test funds drip right now.</p>
-            ) : effectiveStatus === "paused" ? (
-              <p className="small">{pausedLine}</p>
-            ) : account && effectiveStatus === "cooldown" ? (
-              <>
-                <p className="small">
-                  <strong>{cooldownLine}</strong>
-                </p>
-                <p className="small muted">{offerLine}</p>
-              </>
-            ) : (
-              <p className="small">{offerLine}</p>
-            )}
+      <div className="faucet-card-main">
+        <SpotArt asset={art.seedSatchel} className="faucet-card-art" />
+        <div className="faucet-card-copy">
+          <div className="faucet-card-head">
+            <h3>Get test funds</h3>
+            <Status label={badge.label} kind={badge.kind} />
           </div>
-        </div>
 
-        <div className="faucet-card-actions">
+          {contextNote && (
+            <p className="small">
+              <strong>{contextNote}</strong>
+            </p>
+          )}
+
+          {loading && !status ? (
+            <p className="small muted">Checking test funds drip on {config.name}…</p>
+          ) : readError && !status ? (
+            <p className="small muted">Could not reach the test funds drip right now.</p>
+          ) : effectiveStatus === "paused" ? (
+            <p className="small">{pausedLine}</p>
+          ) : onCooldown ? (
+            <>
+              <p className="small">
+                <strong>{cooldownLine}</strong>
+              </p>
+              <p className="small muted">{offerLine}</p>
+            </>
+          ) : (
+            <p className="small">{offerLine}</p>
+          )}
+        </div>
+      </div>
+
+      <form className="faucet-address-form" onSubmit={handleSubmit} noValidate>
+        <div className="faucet-address-label-row">
+          <label htmlFor={inputId} className="small">
+            <strong>Wallet address</strong>
+          </label>
+          {showPrefillButton && (
+            <button
+              type="button"
+              className="text-link small faucet-prefill-btn"
+              onClick={onUseConnectedWallet}
+            >
+              Use connected wallet
+            </button>
+          )}
+        </div>
+        <div className="faucet-address-row">
+          <input
+            id={inputId}
+            type="text"
+            className="mono faucet-address-input"
+            placeholder="0x…"
+            autoComplete="off"
+            spellCheck={false}
+            value={addressInput}
+            onChange={(event) => onAddressChange(event.target.value)}
+            disabled={submitting}
+            {...fieldErrorProps(errorId, addressError)}
+          />
           {readError && !status && onRetry ? (
             <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onRetry}>
               Try again
             </button>
           ) : (
             <button
-              type="button"
+              type="submit"
               className="game-btn game-btn-gold game-btn-sm"
               disabled={!canSubmit}
-              onClick={onRequestDrip}
             >
               <Icon name="sprout" /> {buttonLabel}
             </button>
           )}
-          {!submitting && !canSubmit && disabledReason && (
-            <small className="barn-disabled-reason">{disabledReason}</small>
-          )}
         </div>
-      </div>
+        {addressError && <FieldError id={errorId} message={addressError} />}
+        {!addressError && !submitting && !canSubmit && disabledReason && (
+          <small className="barn-disabled-reason">{disabledReason}</small>
+        )}
+      </form>
 
       {turnstileSlot}
 
@@ -435,47 +501,68 @@ function DripCardSession({
 }) {
   const client = usePublicClient({ chainId: config.id });
   const queryClient = useQueryClient();
+  const [customAddress, setCustomAddress] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<DripResult>();
+  const [result, setResult] = useState<{ recipient: Address; outcome: DripResult }>();
   const [submitError, setSubmitError] = useState<string>();
   const [turnstileToken, setTurnstileToken] = useState<string>();
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
 
+  const addressInput = customAddress ?? account ?? "";
+  const parsed = parseRecipientAddress(addressInput);
+  const recipientAddress = parsed.valid ? parsed.address : undefined;
+
+  const activeResult =
+    result && recipientAddress && result.recipient.toLowerCase() === recipientAddress.toLowerCase()
+      ? result.outcome
+      : undefined;
+
   const statusQuery = useQuery<DripStatus>({
-    queryKey: ["dripStatus", config.id, drip.url, account?.toLowerCase() ?? "guest"],
-    queryFn: ({ signal }) => fetchDripStatus(config, account, { signal }),
+    queryKey: ["dripStatus", config.id, drip.url, recipientAddress?.toLowerCase() ?? "anonymous"],
+    queryFn: ({ signal }) => fetchDripStatus(config, recipientAddress, { signal }),
   });
 
   const tokenAddresses = useMemo(() => config.tokens.map((t) => t.address), [config.tokens]);
-  const receivedFunds = result?.status === "sent" || result?.status === "partial";
-  const walletBalances = useWalletTokenBalances(config, receivedFunds ? account : undefined, tokenAddresses);
+  const receivedFunds = activeResult?.status === "sent" || activeResult?.status === "partial";
+  const walletBalances = useWalletTokenBalances(config, receivedFunds ? recipientAddress : undefined, tokenAddresses);
   const nativeBalanceQuery = useQuery<bigint>({
-    queryKey: ["dripNativeBalance", config.id, account?.toLowerCase()],
-    enabled: Boolean(client && account && receivedFunds),
-    queryFn: () => client!.getBalance({ address: account! }),
+    queryKey: ["dripNativeBalance", config.id, recipientAddress?.toLowerCase()],
+    enabled: Boolean(client && recipientAddress && receivedFunds),
+    queryFn: () => client!.getBalance({ address: recipientAddress! }),
   });
 
   const effectiveSiteKey = drip.turnstileSiteKey ?? statusQuery.data?.turnstileSiteKey;
   const effectiveStatus =
-    result?.status === "paused"
+    activeResult?.status === "paused"
       ? "paused"
-      : result?.status === "cooldown"
+      : activeResult?.status === "cooldown"
         ? "cooldown"
         : statusQuery.data?.status;
-  const showTurnstile = Boolean(account && effectiveSiteKey && effectiveStatus === "eligible" && !receivedFunds);
+  const onCooldown = Boolean(recipientAddress && effectiveStatus === "cooldown");
+  const showTurnstile = Boolean(effectiveSiteKey && effectiveStatus !== "paused" && !onCooldown && !receivedFunds);
+
+  const handleAddressChange = useCallback((next: string) => {
+    setCustomAddress(next);
+    setSubmitError(undefined);
+  }, []);
+
+  const handleUseConnectedWallet = useCallback(() => {
+    setCustomAddress(null);
+    setSubmitError(undefined);
+  }, []);
 
   const handleRequestDrip = useCallback(async () => {
-    if (!account || submitting) return;
+    if (!recipientAddress || submitting) return;
     if (effectiveSiteKey && !turnstileToken) return;
     setSubmitting(true);
     setSubmitError(undefined);
     setResult(undefined);
     try {
       const outcome = await requestDrip(config, {
-        address: account,
+        address: recipientAddress,
         turnstileToken: turnstileToken ?? "",
       });
-      setResult(outcome);
+      setResult({ recipient: recipientAddress, outcome });
       if (outcome.status === "sent" || outcome.status === "partial") {
         void queryClient.invalidateQueries();
         await Promise.all([
@@ -495,7 +582,7 @@ function DripCardSession({
       setTurnstileResetNonce((n) => n + 1);
     }
   }, [
-    account,
+    recipientAddress,
     submitting,
     effectiveSiteKey,
     turnstileToken,
@@ -514,12 +601,15 @@ function DripCardSession({
   return (
     <DripCardView
       config={config}
-      account={account}
+      addressInput={addressInput}
+      onAddressChange={handleAddressChange}
+      connectedAccount={account}
+      onUseConnectedWallet={handleUseConnectedWallet}
       status={statusQuery.data}
       loading={statusQuery.isLoading}
       readError={statusQuery.error ? errorMessage(statusQuery.error) : undefined}
       submitting={submitting}
-      result={result}
+      result={activeResult}
       submitError={submitError}
       requiresTurnstile={Boolean(effectiveSiteKey)}
       turnstileReady={Boolean(turnstileToken)}
@@ -542,7 +632,7 @@ function DripCardSession({
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// On-chain TestnetFaucet fallback mode (chains without a drip API)
+// Secondary on-chain TestnetFaucet fallback (only on chains where no drip exists)
 // ---------------------------------------------------------------------------------------------------------------------
 
 export interface FaucetCardViewProps {
@@ -563,10 +653,9 @@ export interface FaucetCardViewProps {
 }
 
 /**
- * Pure testnet token faucet card showing contract-read token amounts and honest states:
- * wallet not connected, wrong chain, ready, cooldown or limit reached, empty, paused,
- * pending, success with explorer link, and failure.
- * Renders nothing on chains without a configured testnet faucet (never on mainnets).
+ * Secondary contract-claim fallback card rendered only on testnet chains without a drip API.
+ * Framed clearly as "Already have gas? Claim test tokens directly from the faucet contract."
+ * Renders nothing on mainnets or chains without a configured faucet contract.
  */
 export function FaucetCardView({
   config,
@@ -649,7 +738,7 @@ export function FaucetCardView({
             ? "Faucet empty"
             : account && state?.status === "cooldown"
               ? cooldownLabel
-              : "Get test tokens";
+              : "Claim test tokens";
 
   const canClickClaim = Boolean(account && onChain && state?.status === "ready" && !busy);
   const showSwitchButton = Boolean(wrongChain && !blockedByContract && !busy && onSwitchChain);
@@ -674,16 +763,18 @@ export function FaucetCardView({
       className={rootClass}
       data-faucet-mode="contract"
       data-faucet-state={dataState}
-      aria-label="Get test tokens"
+      aria-label="Claim test tokens yourself"
     >
       <div className="faucet-card-row">
         <div className="faucet-card-main">
           <SpotArt asset={art.seedSatchel} className="faucet-card-art" />
           <div className="faucet-card-copy">
             <div className="faucet-card-head">
-              <h3>Get test tokens</h3>
+              <h3>Claim test tokens yourself</h3>
               <Status label={badge.label} kind={badge.kind} />
             </div>
+
+            <p className="small muted">Already have gas? Claim test tokens directly from the faucet contract.</p>
 
             {loading && !status ? (
               <p className="small muted">Checking test token faucet on {config.name}…</p>
@@ -713,7 +804,7 @@ export function FaucetCardView({
 
             {showBaseSepoliaGasLink && (
               <p className="small muted faucet-gas-line">
-                You also need a little test ETH for network fees.{" "}
+                Need test ETH for network fees?{" "}
                 <a
                   className="text-link"
                   href={BASE_SEPOLIA_GAS_FAUCET_URL}
@@ -739,7 +830,7 @@ export function FaucetCardView({
           ) : (
             <button
               type="button"
-              className="game-btn game-btn-gold game-btn-sm"
+              className="game-btn game-btn-wood game-btn-sm"
               disabled={!canClickClaim}
               onClick={onClaim}
             >
@@ -934,9 +1025,10 @@ function FaucetCardSession({
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Connected testnet funding card.
- * Uses the drip API ("Get test funds", no wallet signature) when `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured,
- * and falls back to the on-chain `TestnetFaucet.claim()` path otherwise. Renders nothing on mainnets.
+ * Connected or pre-connect testnet funding card.
+ * Uses the address-input drip API ("Send test funds", no wallet connection or signature required) when
+ * `NEXT_PUBLIC_DRIP_URL_<chainId>` is configured, and falls back to the secondary on-chain `TestnetFaucet.claim()`
+ * path only on chains where no drip exists. Renders nothing on mainnets.
  */
 export function FaucetCard({
   variant = "card",
@@ -948,13 +1040,12 @@ export function FaucetCard({
   onClaimed?: () => void;
 }) {
   const { config, account, walletChainId } = useFarm();
-  const sessionKey = `${config.id}:${account?.toLowerCase() ?? "none"}`;
 
   const drip = dripConfig(config);
   if (drip) {
     return (
       <DripCardSession
-        key={`drip:${sessionKey}`}
+        key={`drip:${config.id}`}
         config={config}
         drip={drip}
         account={account}
@@ -972,7 +1063,7 @@ export function FaucetCard({
 
   return (
     <FaucetCardSession
-      key={`faucet:${sessionKey}`}
+      key={`faucet:${config.id}:${account?.toLowerCase() ?? "none"}`}
       config={config}
       faucet={faucet}
       account={account}
@@ -985,7 +1076,7 @@ export function FaucetCard({
 
 /**
  * Create-vault helper: when Hedera testnet's drip API is enabled and the connected wallet holds
- * under 6 HBAR (vault creation costs about 5 HBAR), shows the inline "Get test funds" drip card.
+ * under 6 HBAR (vault creation costs about 5 HBAR), shows the inline "Send test funds" drip card.
  */
 export function VaultCreationDripCard({ onFunded }: { onFunded?: () => void }) {
   const { config, account } = useFarm();
