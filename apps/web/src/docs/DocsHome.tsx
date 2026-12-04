@@ -40,7 +40,7 @@ export function DocsHome() {
       <section className="docs-cover-section" aria-labelledby="docs-ready-heading">
         <div className="docs-section-head">
           <h2 id="docs-ready-heading">Start here</h2>
-          <p>Four core guides with interactive explainers.</p>
+          <p>Four guides to set up your vault and hire a Farmhand.</p>
         </div>
 
         <div className="docs-featured-grid">

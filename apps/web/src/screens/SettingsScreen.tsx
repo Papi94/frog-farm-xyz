@@ -100,7 +100,7 @@ function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: 
         />
         {!active && (
           <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onSwitch}>
-            Switch to {config.name}
+            Use {config.name}
           </button>
         )}
         <p className="small muted">Testnet deployment addresses come from the checked-in deployment records.</p>

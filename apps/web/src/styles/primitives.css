@@ -1,0 +1,415 @@
+/* ============================================================================
+   Shared Frog Farm UI Primitives (.ff-plan-path, .ff-meter, .ff-metric-*,
+   .ff-wallet-*, .ff-more-details)
+   Built strictly from existing design tokens in base.css, components.css,
+   and game.css. Zero hardcoded colors.
+   ============================================================================ */
+
+/* --- 1. Unified 3-Beat Plan Path (Started / Right now / How it ends) --- */
+
+.ff-plan-path {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--pf-space-3);
+}
+
+.ff-plan-path-step {
+  display: grid;
+  align-content: start;
+  gap: var(--pf-space-1);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 12px;
+  background: var(--ff-linen);
+  min-width: 0;
+}
+
+.ff-plan-path-step.is-active {
+  border-color: var(--ff-pine);
+  background: var(--surface);
+}
+
+.ff-plan-path-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ff-sage-ink);
+}
+
+.ff-plan-path-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+  font-size: 0.68rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.ff-plan-path-step.is-active .ff-plan-path-num {
+  background: var(--ff-gold);
+}
+
+.ff-plan-path-body {
+  margin: 0;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ff-plan-path-value {
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--ff-ink);
+  overflow-wrap: anywhere;
+}
+
+.ff-plan-path-detail {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ff-sage-ink);
+  overflow-wrap: anywhere;
+}
+
+/* --- 2. Unified Storybook Progress Meter (with optional target tick) --- */
+
+.ff-meter {
+  display: grid;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.ff-meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.ff-meter-label {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.ff-meter-value {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-meter-value-muted {
+  font-weight: 600;
+  color: var(--ff-sage-ink);
+}
+
+.ff-meter-track-wrap {
+  position: relative;
+  padding: 3px 0;
+}
+
+.ff-meter-track {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-linen);
+  overflow: hidden;
+}
+
+.ff-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--ff-moss) 0%, var(--ff-gold) 100%);
+  transition: width 240ms ease;
+}
+
+.ff-meter-fill.is-complete {
+  background: var(--ff-pine);
+}
+
+.ff-meter-fill.is-budget {
+  background: var(--ff-moss);
+}
+
+.ff-meter-fill.is-over {
+  background: var(--ff-wax);
+}
+
+.ff-meter-fill.is-share {
+  background: var(--ff-pine);
+}
+
+.ff-meter-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ff-ink);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.ff-meter-tick.is-end {
+  transform: translateX(-100%);
+}
+
+.ff-meter-captions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--pf-space-1) var(--pf-space-3);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--ff-sage-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- 3. Unified Metric Tile & Grid --- */
+
+.ff-metric-grid {
+  display: grid;
+  gap: var(--pf-space-3);
+}
+
+.ff-metric-grid--1 {
+  grid-template-columns: 1fr;
+}
+
+.ff-metric-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ff-metric-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ff-metric-grid--4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.barn-hero-card > .ff-metric-grid {
+  padding: 0 var(--pf-space-4) var(--pf-space-4);
+}
+
+.ff-metric-tile {
+  display: grid;
+  align-content: start;
+  gap: var(--pf-space-2);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 12px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.ff-metric-tile--compact {
+  gap: var(--pf-space-1);
+  padding: 10px 12px;
+}
+
+.ff-metric-tile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-1) var(--pf-space-2);
+}
+
+.ff-metric-grid--4 .ff-metric-tile-head {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.ff-metric-tile-label {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ff-sage-ink);
+}
+
+.ff-metric-tile--compact .ff-metric-tile-label {
+  font-family: var(--ff-font-body);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ff-metric-tile-value {
+  display: block;
+  font-family: var(--display);
+  font-size: 1.26rem;
+  font-weight: 700;
+  line-height: 1.18;
+  color: var(--ff-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ff-metric-tile--compact .ff-metric-tile-value {
+  font-family: var(--ff-font-body);
+  font-size: 0.98rem;
+  line-height: 1.3;
+}
+
+.ff-metric-tile-body {
+  display: grid;
+  gap: var(--pf-space-1);
+  min-width: 0;
+}
+
+.ff-metric-tile-body p {
+  margin: 0;
+}
+
+/* --- 4. Shared Wallet Preview Primitive --- */
+
+.ff-wallet-card,
+.ff-wallet-strip {
+  display: grid;
+  gap: var(--pf-space-3);
+  padding: var(--pf-space-4);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.ff-wallet-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: var(--pf-space-3) var(--pf-space-4);
+}
+
+.ff-wallet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+}
+
+.ff-wallet-strip-copy {
+  flex: 1 1 260px;
+  display: grid;
+  gap: var(--pf-space-1);
+}
+
+.ff-wallet-strip-copy p,
+.ff-wallet-card p {
+  margin: 0;
+}
+
+.ff-wallet-moves {
+  display: grid;
+  gap: var(--pf-space-1);
+}
+
+/* --- 5. Mobile-Only Secondary Disclosure ("More details") --- */
+
+.ff-more-details {
+  display: grid;
+  gap: var(--pf-space-3);
+}
+
+.ff-more-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pf-space-2);
+  width: fit-content;
+  padding: var(--pf-space-2) var(--pf-space-3);
+  border: 1.5px solid var(--ff-ink);
+  border-radius: 999px;
+  background: var(--ff-linen);
+  color: var(--ff-ink);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ff-more-details-body {
+  display: grid;
+  gap: var(--pf-space-3);
+  padding-top: var(--pf-space-2);
+}
+
+@media (min-width: 641px) {
+  .ff-more-details > summary {
+    display: none;
+  }
+
+  .ff-more-details::details-content {
+    display: block;
+    content-visibility: visible;
+  }
+
+  .ff-more-details-body {
+    padding-top: 0;
+  }
+}
+
+/* --- Responsive Breakpoints (Tablet & 390px Mobile) --- */
+
+@media (max-width: 980px) {
+  .ff-metric-grid--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .ff-plan-path {
+    grid-template-columns: 1fr;
+  }
+
+  .ff-metric-grid--3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .ff-metric-grid--2,
+  .ff-metric-grid--4 {
+    grid-template-columns: 1fr;
+  }
+
+  .barn-hero-card > .ff-metric-grid {
+    padding: 0 var(--pf-space-3) var(--pf-space-3);
+  }
+
+  .ff-metric-grid--4 .ff-metric-tile-head {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+/* --- Reduced Motion Compliance --- */
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-meter-fill {
+    transition: none !important;
+  }
+}
+
+.reduce-motion .ff-meter-fill {
+  transition: none !important;
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -116,5 +117,14 @@ func TestFleetProductionSources(t *testing.T) {
 				t.Errorf("%s: News Gate on but no %s source", name, role)
 			}
 		}
+	}
+}
+
+// The CLI gives the fleet its --interval as the tick interval, separate from --tick-window, so nextCheckAt is one
+// interval on (internal/fleet TestFleetNextCheckAtUsesInterval).
+func TestFleetScheduleSetsInterval(t *testing.T) {
+	c := fleetSchedule(5*time.Minute, 2*time.Minute, time.Minute)
+	if c.Interval != 5*time.Minute || c.Window != 2*time.Minute || c.VaultReserve != time.Minute {
+		t.Fatalf("schedule %s %s %s", c.Interval, c.Window, c.VaultReserve)
 	}
 }

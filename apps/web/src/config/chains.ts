@@ -116,12 +116,23 @@ export interface ChainConfig {
   /** Farmhand template shown for this chain. This does not indicate a running operator. */
   farmhand: "blue-chip" | "hash";
   farmhandOperator?: Address;
+  /**
+   * TestnetFaucet (contracts/src/TestnetFaucet.sol) that hands out the chain's demo tokens. Testnets only: from a
+   * public deployment record in deployments.json or an environment override. Mainnet configs never set it.
+   */
+  faucet?: Address;
   /** Native fee token, for display. */
   nativeSymbol: string;
 }
 
 const HOUR = 60 * 60;
 const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000, rpcRequests: 2_000 } as const;
+
+/** The faucet from a testnet deployment record copied into deployments.json, once one exists. */
+function deployedFaucet(deployment: object): Address | undefined {
+  const { faucet } = deployment as { faucet?: string };
+  return faucet ? getAddress(faucet) : undefined;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Base mainnet (8453)
@@ -339,6 +350,8 @@ export const baseSepoliaConfig: ChainConfig = {
   farmhand: "hash",
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseSepoliaFarmhandOperator) ??
     getAddress(baseSepoliaDeployment.farmhandOperator),
+  faucet: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FAUCET_ADDRESS", rawEnv.baseSepoliaFaucet) ??
+    deployedFaucet(baseSepoliaDeployment),
   nativeSymbol: "ETH",
 };
 
@@ -392,6 +405,8 @@ export const hederaTestnetConfig: ChainConfig = {
   farmhand: "hash",
   farmhandOperator: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS", rawEnv.hederaTestnetFarmhandOperator) ??
     getAddress(hederaDeployment.farmhandOperator),
+  faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??
+    deployedFaucet(hederaDeployment),
   nativeSymbol: "HBAR",
   feeds: [HEDERA_BTC_USD_FEED, HEDERA_USDC_USD_FEED],
 };

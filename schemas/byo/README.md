@@ -17,7 +17,7 @@ The agent proposes every value of `grant`, including `adapter`, `tokenIn`, `toke
 
 1. `tokenIn` and `tokenOut` are both manifest tokens for the chain. One is the manifest stable and the other a manifest asset; they differ, each has a manifest price feed, and the vault's oracle check is on for each (`oracleCheckDisabled == false`).
 2. `adapter` is a Frog Farm reviewed adapter listed in the manifest for the chain. Tonight that is Tier 0 only. When the vault does not have it enabled, the browser adds `setAdapter(adapter, true)` from the manifest entry, never from the proposal.
-3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list is non-empty and has no extra hashes.
+3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list is non-empty, which the schema enforces with `minItems: 1`, and has no extra hashes.
 4. Any `setTokens` the browser adds uses the manifest's token configuration (feed, spread, oracle check on), never values from the proposal.
 
 The screen shows the manifest names for the tokens and the adapter next to their addresses. A mismatch is shown as "Frog Farm will not build this." and is never silently corrected.

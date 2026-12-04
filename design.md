@@ -152,7 +152,14 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 ### Components
 
 - **Backend orchestrator (private).** It runs on a host with no inbound ports. It makes only outbound connections: to its RPC, its decision provider, and the indexer ingest endpoints.
-- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `AdapterSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, grant state, and the Farmhand settings carried by owner transactions (see [Farmhand settings](#farmhand-settings)). It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI. Token balances are deliberately deferred in the first indexer: it does not index or serve them, and the browser reads each vault's token balances directly from the chain through its own RPC.
+- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `AdapterSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, grant state, and the Farmhand settings carried by owner transactions (see [Farmhand settings](#farmhand-settings)). It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI.
+- **Indexer head reads (summary).** `GET /v1/vaults/{v}/summary` values a vault at the indexed head, so the indexer reads three things that are not logs, at exactly that block (`cmd/indexer` `summaryConfig`, `headReads`):
+  - the block's timestamp, which is the summary's `asOf.time` and the time money is priced at;
+  - `balanceOf(vault)` for the vault's tokens: those with a transfer, swap or withdrawal fact, plus each plan's stable, at most 32;
+  - the vault's native balance, which is reported beside the totals and never priced.
+
+  Each read is shared among concurrent requests: one call per block for the time, per (block, vault, token) for `balanceOf`, and per (block, vault) for the native balance. Answers are kept for the newest four blocks (at most 4096 vault and token pairs each), so requests snapshotted just before a new block still share; a failed call is not kept, and each call times out after 5 s. A vault with more than 32 tokens lists the plans' tokens and the first others in `byToken`, values only those in `worthTodayUsdE6`, and marks pricing partial with `tokens-truncated`. If `balanceOf` fails, the summary uses the balances replayed from the logs and marks pricing partial with `balance-unread`; an unread native balance adds `native-unread`. A mismatch between `balanceOf` and the replay adds `balance-replay-mismatch`. `/history` makes no balance reads: it replays balances from the logs. The browser still reads live balances itself for anything it signs.
+- **One snapshot per summary.** The summary and history copy the vault's grants, fills, settings, plan input, money facts, token metadata, and rounds under one read lock, then make the head reads at that snapshot's block. A batch committed meanwhile cannot mix two heads into one answer.
 - **On-chain facts always come from the chain.** A report can point to a transaction hash, but the indexer and the UI show executions, balances, and grant state only from chain data.
 
 ### Keeping the backend's address private
@@ -160,6 +167,21 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 - The backend pushes reports and reporter authorizations to the indexer over the private Tailscale network. The ingest endpoints, `POST /v1/ingest/reports` and `POST /v1/ingest/authorizations`, listen only on the indexer's tailnet interface. The public interface serves the read API only, so the ingest endpoints are not reachable or discoverable from the internet. By default the indexer binds the ingest listener only to its configured tailnet address, separate from the public read listener, and refuses to start ingest on a wildcard or public address unless the public fallback below is explicitly enabled. It reads at most 16 KiB of an ingest request body and rejects anything larger before decoding, with code `payload-too-large` on both ingest endpoints.
 - The indexer never stores, logs to the public API, or returns the network address of a report sender. Reports contain no hostnames, RPC URLs, keys, or provider credentials; the audit redaction rules apply.
 - Without a tailnet, the fallback is public HTTPS ingest endpoints behind the indexer's reverse proxy. The backend's address is then visible only to the indexer host, and the signature rules below still apply.
+- **Public BYO ingest.** Bring-your-own agents run on their owners' machines, so they cannot reach the house ingest. They post to a separate listener, configured by `byoIngest` and off unless configured. It binds a loopback address only and is published through the Cloudflare Tunnel on its own hostname, behind Cloudflare WAF per-IP rate limits. Its guardrails:
+  - **What is public.** Only `POST /v1/byo/authorizations` and `POST /v1/byo/reports`, with the same request bodies, `*-response.v1` answers, and signature rules as the house ingest. The house paths answer 404 there. Proposals (`POST /v1/byo/proposals`) are not served yet.
+  - **The house ingest stays private.** While `byoIngest` is on, the indexer refuses a house ingest listener that is not a loopback IP and refuses the public ingest fallback flag. A config test checks every committed indexer config.
+  - **House operators are refused.** A request naming a configured house operator, as operator or reporter, is rejected; hosted Farmhands report only on the private ingest. Holds and decisions must be payload v2 with `provider` `external`, the only provider allowed `x-` codes. Execution-context reports must be payload v2.
+  - **Check order.** The cheapest check that can refuse a request does, and nothing before the last check costs an RPC call:
+    1. body size (16 KiB) and content type;
+    2. a global token bucket;
+    3. strict decoding and the chain ID;
+    4. signature recovery, the house-operator refusal, the clock skew of a report, and the expiry of an authorization;
+    5. the follower's indexed state, with no RPC call. The vault is indexed; the grant is indexed, unrevoked, and unexpired; it names the signed operator; that operator is neither the vault's owner nor the vault; and a report's reporter holds the grant's current authorization;
+    6. a per-signer token bucket;
+    7. the payload schema and provider rules;
+    8. one on-chain `getGrant`, which must name the operator and must not be revoked, even before the follower indexes the revocation; then the durable append.
+  - **Quotas.** A request from a key that holds no live grant is refused at step 5, before the per-signer limiter, so strangers cost no RPC call and take no limiter slot. The per-signer table is also sized above what the global bucket can fill while buckets refill, so it is never full when a real signer arrives. Defaults: 300 requests a minute with a burst of 60 globally, 12 a minute with a burst of 6 per signer.
+  - **Logs.** The listener never reads client addresses or forwarding headers. Accepted requests are logged at Info; refusals and rate limits only at Debug, so public clients cannot flood the log.
 
 ### Report authenticity
 
