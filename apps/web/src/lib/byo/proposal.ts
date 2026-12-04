@@ -75,7 +75,7 @@ async function loadReviewContext(message: SignedIdentity, context: ReviewContext
   return { config, deployment, blockNumber, timestamp: block.timestamp };
 }
 
-function tighten(grant: GrantFields, limits?: GrantTightening): GrantFields | undefined {
+export function tighten(grant: GrantFields, limits?: GrantTightening): GrantFields | undefined {
   const maxAmountPerTrade = limits?.maxAmountPerTrade ?? grant.maxAmountPerTrade;
   const totalBudget = limits?.totalBudget ?? grant.totalBudget;
   const expiry = limits?.expiry ?? grant.expiry;

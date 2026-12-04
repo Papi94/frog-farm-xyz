@@ -343,9 +343,11 @@ function FarmJourney({
   if (journey.complete && !expanded) {
     const completeDetail = config.routeUnavailable
       ? `Test prices on ${config.name} are off · Trades blocked`
-      : config.testnet
-        ? "Vault funded · Waiting for runner to start"
-        : "Vault funded & Farmhand active";
+      : config.hostedRunnerLive
+        ? "Vault funded · Hosted runner live"
+        : config.testnet
+          ? "Vault funded · Waiting for runner to start"
+          : "Vault funded & Farmhand active";
     return (
       <div className="quest-complete-bar">
         <button
@@ -516,7 +518,7 @@ function EmptyMeadowStage({
                 className={`game-btn ${idx === 0 ? "game-btn-gold game-btn-hero" : "game-btn-wood"}`}
                 onClick={() => onSwitchLive(chain)}
               >
-                <Icon name="sprout" /> Switch to {chain.name}
+                <Icon name="sprout" /> Use {chain.name}
               </button>
             ))
           ) : !account ? (
@@ -689,9 +691,11 @@ export function describeVaultOperators(
     if (allHosted) {
       const statusPrefix = config.routeUnavailable
         ? `Can't trade on ${config.name} · `
-        : config.testnet
-          ? "Waiting for runner · "
-          : "";
+        : config.hostedRunnerLive
+          ? "Runner live · "
+          : config.testnet
+            ? "Waiting for runner · "
+            : "";
       return {
         label: identity.name,
         detail: `${statusPrefix}Operator ${shortAddress(operators[0])}`,
@@ -869,10 +873,10 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
   const status = grantStatusInfo(grant, state.nowSeconds);
   const retired = status.label !== "Active";
   return (
-    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Grant #${grant.id}`}>
+    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Permission ${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
-          <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+          <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
         {retired && <Status {...status} />}
@@ -976,7 +980,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
               <li key={grant.id.toString()}>
                 <div className="field-permit-heading">
                   <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
-                    <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+                    <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
                   </Link>
                   <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
                 </div>

@@ -151,6 +151,7 @@ func (e *Engine) ReviewBuy(ctx context.Context, snap Snapshot, out Outcome) Outc
 		r = r.clone()
 		o.Action, o.Hold, o.DecidedBy, o.Order = ActionHold, &r, by, nil
 		o.Journal = journalLine(e.spec, r, ctxFields)
+		o.Context, o.State = cloneFields(ctxFields), e.spec.StateOf(r.Code)
 		return o
 	}
 
@@ -212,6 +213,7 @@ func (e *Engine) ReviewBuy(ctx context.Context, snap Snapshot, out Outcome) Outc
 	if len(o.Reasons) > 0 {
 		ctxFields = append(ctxFields, Amount("amount", o.Order.AmountIn, snap.Stable.Decimals, snap.Stable.Symbol))
 		o.Journal = journalLine(e.spec, o.Reasons[0], ctxFields)
+		o.Context = cloneFields(ctxFields)
 	}
 	return o
 }
@@ -250,7 +252,8 @@ func (o Outcome) clone() Outcome {
 		}
 		return c
 	}
-	out.Reasons, out.Caps = cloneReasons(o.Reasons), cloneReasons(o.Caps)
+	out.Reasons, out.Caps, out.Watch = cloneReasons(o.Reasons), cloneReasons(o.Caps), cloneReasons(o.Watch)
+	out.Context = cloneFields(o.Context)
 	if o.Order != nil {
 		ord := o.Order.clone()
 		out.Order = &ord

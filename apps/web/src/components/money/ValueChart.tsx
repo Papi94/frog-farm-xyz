@@ -223,15 +223,20 @@ export function ValueChart({
       stepCoords.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     });
 
-    // Vault value contiguous non-null segments + single points + stale gap bands
+    // Vault value contiguous non-null segments + partial price points + stale gap bands
     const valueSegments: Array<Array<{ x: number; y: number }>> = [];
     let currentSeg: Array<{ x: number; y: number }> = [];
+    const partialPoints: Array<{ x: number; y: number; t: string; staleTokens: readonly string[] }> = [];
     const staleBands: Array<{ x1: number; x2: number; staleTokens: readonly string[] }> = [];
 
     history.points.forEach((p, idx) => {
       const x = xOf(Number(p.t));
       if (p.vaultValueUsdE6 !== null) {
-        currentSeg.push({ x, y: yOf(toDollars(p.vaultValueUsdE6)) });
+        const y = yOf(toDollars(p.vaultValueUsdE6));
+        currentSeg.push({ x, y });
+        if (p.partial) {
+          partialPoints.push({ x, y, t: p.t, staleTokens: p.staleTokens });
+        }
       } else {
         if (currentSeg.length > 0) {
           valueSegments.push(currentSeg);
@@ -281,6 +286,7 @@ export function ValueChart({
       xTicks,
       stepPoints: stepCoords.join(" "),
       valueSegments,
+      partialPoints,
       heldSegments,
       staleBands,
       plottedMarkers,
@@ -298,6 +304,18 @@ export function ValueChart({
     return [...names];
   }, [geometry, tokenLookup]);
   const hasRenderedStaleBands = (geometry?.staleBands.length ?? 0) > 0;
+
+  const partialPointTokenNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const pt of geometry?.partialPoints ?? []) {
+      for (const addr of pt.staleTokens) {
+        const meta = tokenLookup.get(addr.toLowerCase());
+        names.add(meta?.symbol ?? shortAddress(addr));
+      }
+    }
+    return [...names];
+  }, [geometry, tokenLookup]);
+  const hasRenderedPartialPoints = (geometry?.partialPoints.length ?? 0) > 0;
 
   const activeMarkerInfo = activeMarker ? describeHistoryMarker(activeMarker, tokenLookup) : null;
   const activeMarkerTxUrl = activeMarker ? formatExplorerTxUrl(explorerBaseUrl, activeMarker.txHash) : undefined;
@@ -380,6 +398,14 @@ export function ValueChart({
               </svg>
               Sell
             </span>
+            {hasRenderedPartialPoints && (
+              <span className="money-chart-legend-item">
+                <svg className="money-chart-legend-icon" viewBox="0 0 14 14" width={14} height={14} aria-hidden="true">
+                  <circle cx={7} cy={7} r={4.5} className="money-chart-partial-dot" />
+                </svg>
+                Partial price
+              </span>
+            )}
           </div>
           <span className="small muted mono">
             {formatUtcShortDate(history.fromTime)} to {formatUtcShortDate(history.toTime)} UTC
@@ -489,6 +515,18 @@ export function ValueChart({
                 );
               })}
 
+              {geometry.partialPoints.map((pt, idx) => (
+                <circle
+                  key={`partial-${pt.t}-${idx}`}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={4.5}
+                  className="money-chart-partial-dot"
+                >
+                  <title>Partial price total at {formatUtcDateTime(pt.t)}</title>
+                </circle>
+              ))}
+
               {geometry.plottedMarkers.map(({ idx, marker, x, y }) => {
                 const selected = idx === effectiveMarkerIdx;
                 const info = describeHistoryMarker(marker, tokenLookup);
@@ -567,6 +605,13 @@ export function ValueChart({
           <p className="small muted">
             Price feed stale during shaded window
             {staleBandTokenNames.length > 0 ? `: ${staleBandTokenNames.join(", ")}.` : "."} Missing prices are left blank instead of estimated.
+          </p>
+        )}
+
+        {hasRenderedPartialPoints && (
+          <p className="small muted">
+            Partial price points exclude tokens without a fresh Chainlink feed
+            {partialPointTokenNames.length > 0 ? `: ${partialPointTokenNames.join(", ")}.` : "."}
           </p>
         )}
 

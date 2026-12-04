@@ -176,6 +176,236 @@ const TrenchDiggerSchema = {
 } as const;
 export const validateTrenchDiggerShape = (value: unknown) => schemaIssues(TrenchDiggerSchema, value);
 
+export type TrenchDiggerV2Settings = { "schemaVersion": "2"; "farmhand": "trench-digger"; "rulebook": "trench-digger-2.0.0"; "chainId": number; "stable": string; "assets": ReadonlyArray<string>; "triggers": ReadonlyArray<{ "kind": "drop24hPct"; "pct": number } | { "kind": "belowHighPct"; "days": number; "pct": number } | { "kind": "belowAvgPct"; "days": number; "pct": number }>; "buySize": string; "deeperDipMultiplier"?: number; "cooldownHours": number; "maxBuysPerDay": number; "priceSource": "coinbase" | "chainlink"; "maxSourceGapPct": number; "newsGate"?: "on" | "off"; "exit"?: { "mode": "hold"; "upPct"?: never; "sellSharePct"?: never; "after"?: never } | { "mode": "takeProfit"; "upPct": number; "sellSharePct": 25 | 50 | 100; "after": "stop" | "repeat" } };
+const TrenchDiggerV2Schema = {
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "rulebook",
+    "chainId",
+    "stable",
+    "assets",
+    "triggers",
+    "buySize",
+    "cooldownHours",
+    "maxBuysPerDay",
+    "priceSource",
+    "maxSourceGapPct"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2"
+    },
+    "farmhand": {
+      "const": "trench-digger"
+    },
+    "rulebook": {
+      "enum": [
+        "trench-digger-2.0.0"
+      ]
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "stable": {
+      "$ref": "#/$defs/address"
+    },
+    "assets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/address"
+      }
+    },
+    "triggers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "drop24hPct"
+              },
+              "pct": {
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "days",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "belowHighPct"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "pct": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 80
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "days",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "belowAvgPct"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "pct": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 80
+              }
+            }
+          }
+        ]
+      }
+    },
+    "buySize": {
+      "$ref": "#/$defs/amount"
+    },
+    "deeperDipMultiplier": {
+      "type": "number",
+      "exclusiveMinimum": 1,
+      "maximum": 3
+    },
+    "cooldownHours": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 168
+    },
+    "maxBuysPerDay": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 24
+    },
+    "priceSource": {
+      "enum": [
+        "coinbase",
+        "chainlink"
+      ]
+    },
+    "maxSourceGapPct": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 10
+    },
+    "newsGate": {
+      "enum": [
+        "on",
+        "off"
+      ]
+    },
+    "exit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "hold",
+            "takeProfit"
+          ]
+        },
+        "upPct": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 500
+        },
+        "sellSharePct": {
+          "type": "integer",
+          "enum": [
+            25,
+            50,
+            100
+          ]
+        },
+        "after": {
+          "enum": [
+            "stop",
+            "repeat"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "takeProfit"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "upPct",
+          "sellSharePct",
+          "after"
+        ]
+      },
+      "else": {
+        "properties": {
+          "upPct": false,
+          "sellSharePct": false,
+          "after": false
+        }
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "amount": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 31,
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{0,17}[1-9])?$",
+      "not": {
+        "const": "0"
+      }
+    }
+  }
+} as const;
+export const validateTrenchDiggerV2Shape = (value: unknown) => schemaIssues(TrenchDiggerV2Schema, value);
+
 export type BalancerSettings = { "schemaVersion": "1"; "farmhand": "balancer"; "rulebook": "band-1.1.0"; "chainId": number; "stable": string; "stableTargetPct": number; "basket": ReadonlyArray<{ "asset": string; "targetPct": number }>; "bandPts": number; "stepUsd": string };
 const BalancerSchema = {
   "type": "object",

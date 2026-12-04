@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "frogfarm": {
+      "command": "${FROGFARM_AGENT_BIN}",
+      "args": ["mcp", "--chain", "296", "--vault", "${FROGFARM_VAULT}", "--practice", "--testnet-only"],
+      "env": {
+        "OPERATOR_KEY_FILE": "${FROGFARM_OPERATOR_KEY_FILE:-}",
+        "REPORTER_KEY_FILE": "${FROGFARM_REPORTER_KEY_FILE:-}"
+      }
+    }
+  }
+}

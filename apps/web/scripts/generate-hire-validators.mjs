@@ -2,13 +2,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const variants = [
   { file: "trench-digger.v1", name: "TrenchDigger" },
+  { file: "trench-digger.v2", name: "TrenchDiggerV2" },
   { file: "balancer.v1", name: "Balancer" },
   { file: "weathervane.v1", name: "Weathervane" },
   { file: "weathervane.v2", name: "WeathervaneV2" },
 ];
 const metadata = new Set(["$schema", "$id", "title", "description", "$comment", "examples", "default"]);
 const children = new Set(["$defs", "properties"]);
-const branches = new Set(["additionalProperties", "not", "items"]);
+const branches = new Set(["additionalProperties", "not", "items", "if", "then", "else"]);
 const rules = new Set(["$ref", "type", "const", "enum", "required", "minItems", "maxItems",
   "minLength", "maxLength", "pattern", "minimum", "maximum", "exclusiveMinimum"]);
 
@@ -30,11 +31,26 @@ function validationNode(source, root) {
 }
 
 function typeText(node, root) {
+  if (node === false) return "never";
   if (node.$ref) return typeText(root.$defs[node.$ref.slice(8)], root);
   if (node.const !== undefined) return JSON.stringify(node.const);
   if (node.enum) return node.enum.map((value) => JSON.stringify(value)).join(" | ");
   if (node.oneOf) return node.oneOf.map((option) => typeText(option, root)).join(" | ");
   if (node.type === "object") {
+    if (node.if) {
+      const [key, ...extra] = Object.keys(node.if.properties ?? {});
+      const match = node.if.properties?.[key]?.const;
+      const choices = node.properties?.[key]?.enum;
+      if (extra.length || typeof match !== "string" || !choices?.includes(match) || !node.required?.includes(key)) {
+        throw new Error("Conditional object types require a required enum discriminant.");
+      }
+      const { if: condition, then: matched, else: unmatched, ...base } = node;
+      return choices.map((choice) => {
+        const branch = choice === condition.properties[key].const ? matched : unmatched;
+        return typeText({ ...base, required: [...base.required, ...(branch?.required ?? [])],
+          properties: { ...base.properties, ...branch?.properties, [key]: { const: choice } } }, root);
+      }).join(" | ");
+    }
     return `{ ${Object.entries(node.properties ?? {}).map(([field, child]) =>
       `${JSON.stringify(field)}${node.required?.includes(field) ? "" : "?"}: ${typeText(child, root)}`).join("; ")} }`;
   }

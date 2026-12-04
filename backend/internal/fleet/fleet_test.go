@@ -584,10 +584,14 @@ func TestFleetSignedReports(t *testing.T) {
 			t.Fatalf("authorization for %s/%s: %+v", g.v, g.id, a)
 		}
 	}
-	// Weathervane held: one hold report per grant.
+	// Weathervane held: one hold.v2 report, on the plan's primary grant, the buy grant (PLAN D8). The paired sell
+	// grant is authorized above but carries no duplicate hold.
 	held, _ := w.st.Reports(vb, "1", store.Page{Limit: 50})
 	if len(held) != 1 || held[0].Report.Kind != "hold" || held[0].Report.Sequence != "1" {
 		t.Fatalf("hold reports %+v", held)
+	}
+	if sell, _ := w.st.Reports(vb, "2", store.Page{Limit: 50}); len(sell) != 0 {
+		t.Fatalf("sell grant reports %+v", sell)
 	}
 
 	// Restart: the unit's authorization file is reused, so the nonce stays 1, and the sequence continues.
@@ -605,5 +609,28 @@ func TestFleetSignedReports(t *testing.T) {
 	bad.Reporting = &Reporting{Key: w.key, OperatorKey: w.key, Ingest: client, Current: w.idx.GrantAuthorization}
 	if _, err := New(bad, w.c, w.idx, w.vchn); err == nil {
 		t.Fatal("reporter key equal to the operator key accepted")
+	}
+}
+
+// Each tick's nextCheckAt is one --interval after the tick, not one --tick-window: with a 2-minute window and a
+// 5-minute interval, the journal says five minutes. Without Interval the fleet falls back to the window.
+func TestFleetNextCheckAtUsesInterval(t *testing.T) {
+	w := newWorld(t)
+	v := vaultAddr(1)
+	w.hire(v, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
+	w.signals("BTC-USD", btcE8, 6)
+	for _, c := range []struct {
+		interval, want time.Duration
+	}{{5 * time.Minute, 5 * time.Minute}, {0, 2 * time.Minute}} {
+		cfg := w.fleetConfig()
+		cfg.StateDir = t.TempDir()
+		cfg.Window, cfg.VaultReserve, cfg.Interval = 2*time.Minute, time.Minute, c.interval
+		f := w.fleet(cfg)
+		e := tickUnit(t, f, v)
+		if e.NextCheckAt != now.Add(c.want).Unix() {
+			t.Fatalf("interval %s: nextCheckAt %s after the tick, want %s",
+				c.interval, time.Unix(e.NextCheckAt, 0).Sub(now), c.want)
+		}
+		f.Close()
 	}
 }

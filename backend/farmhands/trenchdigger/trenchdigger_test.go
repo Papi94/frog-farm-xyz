@@ -82,7 +82,8 @@ func wantBuy(t *testing.T, o sdk.Outcome, usdc int64, code sdk.Code, journal str
 
 func TestRegisteredOnRoster(t *testing.T) {
 	s, ok := sdk.Lookup(Name)
-	if !ok || !s.Roster || s.Sells {
+	if !ok || !s.Roster || !s.Sells || !s.VerifyBasis || s.SellsWith(Settings{Exit: Exit{Mode: ExitHold}}) ||
+		!s.SellsWith(Settings{Exit: Exit{Mode: ExitTakeProfit}}) {
 		t.Fatalf("spec = %+v", s)
 	}
 }
@@ -173,7 +174,7 @@ func TestSources(t *testing.T) {
 		delete(s.Signals, sdk.SignalKey(sdk.RoleCoinbaseHourly, sdktest.Market))
 		delete(s.Signals, sdk.SignalKey(sdk.RoleCoinbaseDaily, sdktest.Market))
 	})
-	wantHold(t, eval(t, settings(""), noHist), CodeNoHistory, "Held. Not enough price history to check the drop24hPct trigger.")
+	wantHold(t, eval(t, settings(""), noHist), CodeNoHistory, "Held. Not enough price history to check the drop-24h trigger.")
 	// A stale hourly series counts as missing.
 	stale := calm().Signal(sdk.SignalKey(sdk.RoleCoinbaseHourly, sdktest.Market), now.Add(-3*time.Hour), 2*time.Hour, sdk.Candles{})
 	wantHold(t, eval(t, settings(""), stale), CodeNoHistory, "")

@@ -1,7 +1,7 @@
 ---
 slug: hiring-an-agent
 title: Hiring a Farmhand
-eyebrow: Guide 2 of 8
+eyebrow: Guide 3 of 8
 summary: Every limit enforced on-chain when you hire a Farmhand, changing limits, revoking, and public on-chain settings.
 readTime: 3 min read
 art: pagePermissions

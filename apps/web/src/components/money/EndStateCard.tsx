@@ -49,14 +49,34 @@ export interface EndStateCardProps {
 }
 
 function withdrawTokenLabel(
-  token: { symbol: string; decimals: number; balanceNowRaw: string; worthTodayUsdE6: string | null } | undefined,
+  token:
+    | {
+        symbol: string;
+        decimals: number;
+        balanceNowRaw: string;
+        priceStatus: "fresh" | "stale" | "missing";
+        worthTodayUsdE6: string | null;
+      }
+    | undefined,
   fallbackSymbol: string,
 ): string {
   if (!token) return `Withdraw ${fallbackSymbol}`;
-  if (token.worthTodayUsdE6 !== null && BigInt(token.worthTodayUsdE6) > 0n) {
+  if (token.priceStatus === "fresh" && token.worthTodayUsdE6 !== null && BigInt(token.worthTodayUsdE6) > 0n) {
     return `Withdraw ${formatUsdE6(token.worthTodayUsdE6)} of ${token.symbol}`;
   }
   return `Withdraw ${formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol)}`;
+}
+
+function withdrawTokenDescription(
+  token: {
+    symbol: string;
+    decimals: number;
+    balanceNowRaw: string;
+    priceStatus: "fresh" | "stale" | "missing";
+  },
+  base: string,
+): string {
+  return token.priceStatus === "stale" ? `${base} Price unavailable right now.` : base;
 }
 
 /**
@@ -80,7 +100,8 @@ export function buildEndStateView(
 
   const hasAssetBalance = Boolean(primaryAsset && BigInt(primaryAsset.balanceNowRaw) > 0n);
   const hasStableBalance = Boolean(primaryStable && BigInt(primaryStable.balanceNowRaw) > 0n);
-  const balancesText = describeHeldBalances(summary.money.byToken);
+  const hasAnyBalance = summary.money.byToken.some((token) => BigInt(token.balanceNowRaw) > 0n);
+  const balancesText = hasAnyBalance ? describeHeldBalances(summary.money.byToken) : null;
 
   const sourceBadge = summary.money.pricing.oldestPriceAt
     ? `On-chain block ${summary.asOf.block} · Chainlink ${formatUtcTime(summary.money.pricing.oldestPriceAt)}`
@@ -105,26 +126,38 @@ export function buildEndStateView(
         : "Take my money out";
 
       const actions: EndStateActionButton[] = [];
-      if (hasStableBalance) {
+      if (hasStableBalance && primaryStable) {
         actions.push({
           id: "withdraw-stable",
           label: withdrawCashLabel,
-          description: `Moves ${formatTokenRaw(primaryStable!.balanceNowRaw, primaryStable!.decimals, stableSymbol)} straight to your wallet.`,
+          description: withdrawTokenDescription(
+            primaryStable,
+            `Moves ${formatTokenRaw(primaryStable.balanceNowRaw, primaryStable.decimals, stableSymbol)} straight to your wallet.`,
+          ),
           tone: "primary",
         });
       }
-      actions.push({
-        id: "withdraw-all",
-        label: "Take my money out",
-        description: `Moves ${balancesText} back to your wallet.`,
-        tone: hasStableBalance ? "secondary" : "primary",
-      });
-      actions.push({
-        id: "keep-holding",
-        label: "Keep holding in vault",
-        description: "Leaves your balances in your vault with zero active buying.",
-        tone: "secondary",
-      });
+      if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: hasStableBalance ? "secondary" : "primary",
+        });
+        actions.push({
+          id: "keep-holding",
+          label: "Keep holding in vault",
+          description: "Leaves your balances in your vault with zero active buying.",
+          tone: "secondary",
+        });
+      } else {
+        actions.push({
+          id: "deposit",
+          label: `Deposit ${stableSymbol}`,
+          description: `Adds ${stableSymbol} to your vault when you are ready.`,
+          tone: "primary",
+        });
+      }
 
       return {
         kind,
@@ -132,7 +165,9 @@ export function buildEndStateView(
         pillClass: "flow-stage-pill-done",
         pillLabel: "Finished · took profit",
         title,
-        body: `${farmhandName} sold ${sharePhrase} and stopped buying. Your vault holds ${balancesText}.`,
+        body: balancesText
+          ? `${farmhandName} sold ${sharePhrase} and stopped buying. Your vault holds ${balancesText}.`
+          : `${farmhandName} sold ${sharePhrase} and stopped buying. Your vault is currently empty.`,
         artwork: art.vaultBarnChest,
         sourceBadge,
         actions,
@@ -145,11 +180,14 @@ export function buildEndStateView(
           ? ` Bought ${formatTokenRaw(planAsset.book.bought, planAsset.asset.decimals, assetSymbol)} at an average of ${formatPriceE8(planAsset.book.avgCostE8)}.`
           : "";
       const actions: EndStateActionButton[] = [];
-      if (hasAssetBalance) {
+      if (hasAssetBalance && primaryAsset) {
         actions.push({
           id: "withdraw-asset",
           label: withdrawTokenLabel(primaryAsset, assetSymbol),
-          description: `Moves your ${formatTokenRaw(primaryAsset!.balanceNowRaw, primaryAsset!.decimals, assetSymbol)} to your wallet.`,
+          description: withdrawTokenDescription(
+            primaryAsset,
+            `Moves your ${formatTokenRaw(primaryAsset.balanceNowRaw, primaryAsset.decimals, assetSymbol)} to your wallet.`,
+          ),
           tone: "primary",
         });
       }
@@ -159,12 +197,21 @@ export function buildEndStateView(
         description: "Replaces your limits in one signature so buying can continue.",
         tone: hasAssetBalance ? "secondary" : "primary",
       });
-      actions.push({
-        id: "withdraw-all",
-        label: "Take my money out",
-        description: `Moves ${balancesText} back to your wallet.`,
-        tone: "secondary",
-      });
+      if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: "secondary",
+        });
+      } else {
+        actions.push({
+          id: "deposit",
+          label: `Deposit ${stableSymbol}`,
+          description: `Adds ${stableSymbol} to your vault when you are ready.`,
+          tone: "secondary",
+        });
+      }
 
       return {
         kind,
@@ -172,7 +219,9 @@ export function buildEndStateView(
         pillClass: "flow-stage-pill-warn",
         pillLabel: "Budget used up",
         title: buyBudgetText ? `${buyBudgetText} budget spent` : "Buy budget spent",
-        body: `${farmhandName} used its whole buy budget.${avgText} No new buys can run. Your tokens stay in your vault until you withdraw.`,
+        body: balancesText
+          ? `${farmhandName} used its whole buy budget.${avgText} No new buys can run. Your tokens stay in your vault until you withdraw.`
+          : `${farmhandName} used its whole buy budget.${avgText} No new buys can run. Your vault is currently empty.`,
         artwork: art.seedSatchel,
         sourceBadge,
         actions,
@@ -182,54 +231,80 @@ export function buildEndStateView(
     case "ended-on-date": {
       const endDateTitle = plan?.endsAt ? `Ended ${formatUtcDate(plan.endsAt)}` : "End date reached";
       const endDateExact = plan?.endsAt ? formatUtcDateTime(plan.endsAt) : "its end time";
+      const actions: EndStateActionButton[] = [];
+      if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: "primary",
+        });
+      }
+      actions.push({
+        id: "set-new-end-date",
+        label: "Set a new end date",
+        description: "Signs fresh limits so this plan can keep going.",
+        tone: balancesText ? "secondary" : "primary",
+      });
+      if (balancesText) {
+        actions.push({
+          id: "keep-holding",
+          label: "Keep holding in vault",
+          description: "Leaves your balances in your vault with no active plan.",
+          tone: "secondary",
+        });
+      } else {
+        actions.push({
+          id: "deposit",
+          label: `Deposit ${stableSymbol}`,
+          description: `Adds ${stableSymbol} to your vault when you are ready.`,
+          tone: "secondary",
+        });
+      }
+
       return {
         kind,
         stageClass: "flow-stage-unconfirmed",
         pillClass: "flow-stage-pill-warn",
         pillLabel: "End date reached",
         title: endDateTitle,
-        body: `Your on-chain permission passed ${endDateExact}. No more trades can run. Your ${balancesText} stay in your vault.`,
+        body: balancesText
+          ? `Your on-chain permission passed ${endDateExact}. No more trades can run. Your ${balancesText} stay in your vault.`
+          : `Your on-chain permission passed ${endDateExact}. No more trades can run. Your vault is currently empty.`,
         artwork: art.fieldRest,
         sourceBadge,
-        actions: [
-          {
-            id: "withdraw-all",
-            label: "Take my money out",
-            description: `Moves ${balancesText} back to your wallet.`,
-            tone: "primary",
-          },
-          {
-            id: "set-new-end-date",
-            label: "Set a new end date",
-            description: "Signs fresh limits so this plan can keep going.",
-            tone: "secondary",
-          },
-          {
-            id: "keep-holding",
-            label: "Keep holding in vault",
-            description: "Leaves your balances in your vault with no active plan.",
-            tone: "secondary",
-          },
-        ],
+        actions,
       };
     }
 
     case "stopped": {
       const actions: EndStateActionButton[] = [];
-      if (hasAssetBalance) {
+      if (hasAssetBalance && primaryAsset) {
         actions.push({
           id: "withdraw-asset",
           label: withdrawTokenLabel(primaryAsset, assetSymbol),
-          description: `Moves your ${formatTokenRaw(primaryAsset!.balanceNowRaw, primaryAsset!.decimals, assetSymbol)} to your wallet.`,
+          description: withdrawTokenDescription(
+            primaryAsset,
+            `Moves your ${formatTokenRaw(primaryAsset.balanceNowRaw, primaryAsset.decimals, assetSymbol)} to your wallet.`,
+          ),
           tone: "primary",
         });
       }
-      actions.push({
-        id: "withdraw-all",
-        label: "Take my money out",
-        description: `Moves ${balancesText} back to your wallet.`,
-        tone: hasAssetBalance ? "secondary" : "primary",
-      });
+      if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: hasAssetBalance ? "secondary" : "primary",
+        });
+      } else {
+        actions.push({
+          id: "deposit",
+          label: `Deposit ${stableSymbol}`,
+          description: `Adds ${stableSymbol} to your vault when you are ready.`,
+          tone: "primary",
+        });
+      }
 
       return {
         kind,
@@ -237,7 +312,9 @@ export function buildEndStateView(
         pillClass: "flow-stage-pill-danger",
         pillLabel: "Plan stopped",
         title: `${farmhandName} stopped`,
-        body: `${farmhandName} stopped. No more trades can run. Your ${balancesText} are in your vault.`,
+        body: balancesText
+          ? `${farmhandName} stopped. No more trades can run. Your ${balancesText} are in your vault.`
+          : `${farmhandName} stopped. No more trades can run. Your vault is currently empty.`,
         artwork: art.permissionGate,
         sourceBadge,
         actions,
@@ -248,7 +325,32 @@ export function buildEndStateView(
       const exitToCash = plan?.settings?.onPark === "exit-to-cash";
       const onParkSentence = exitToCash
         ? ` Per your setup, it moved back to ${stableSymbol} before pausing.`
-        : ` Your ${balancesText} stay in your vault while paused.`;
+        : balancesText
+          ? ` Your ${balancesText} stay in your vault while paused.`
+          : " Your vault is currently empty.";
+      const actions: EndStateActionButton[] = [
+        {
+          id: "resume-plan",
+          label: "Let it trade again",
+          description: "Signs a fresh permission update so trading can continue.",
+          tone: "primary",
+        },
+        {
+          id: "stop-plan",
+          label: "Stop for good",
+          description: "Revokes trading permissions on-chain permanently.",
+          tone: "danger",
+        },
+      ];
+      if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: "secondary",
+        });
+      }
+
       return {
         kind,
         stageClass: "flow-stage-reverted",
@@ -259,26 +361,7 @@ export function buildEndStateView(
         artwork: art.weathervaneResting,
         honestyNote: "Pausing is the runner's own rule. Click Stop for good to block trades on-chain right now.",
         sourceBadge,
-        actions: [
-          {
-            id: "resume-plan",
-            label: "Let it trade again",
-            description: "Signs a fresh permission update so trading can continue.",
-            tone: "primary",
-          },
-          {
-            id: "stop-plan",
-            label: "Stop for good",
-            description: "Revokes trading permissions on-chain permanently.",
-            tone: "danger",
-          },
-          {
-            id: "withdraw-all",
-            label: "Take my money out",
-            description: `Moves ${balancesText} back to your wallet.`,
-            tone: "secondary",
-          },
-        ],
+        actions,
       };
     }
 
@@ -290,18 +373,23 @@ export function buildEndStateView(
           description: "Stops remaining sell permissions on-chain right now.",
           tone: "danger",
         },
-        {
+      ];
+      if (balancesText) {
+        actions.push({
           id: "withdraw-all",
           label: "Take my money out",
           description: `Moves ${balancesText} back to your wallet.`,
           tone: "primary",
-        },
-      ];
-      if (hasAssetBalance) {
+        });
+      }
+      if (hasAssetBalance && primaryAsset) {
         actions.push({
           id: "withdraw-asset",
           label: withdrawTokenLabel(primaryAsset, assetSymbol),
-          description: `Moves your ${formatTokenRaw(primaryAsset!.balanceNowRaw, primaryAsset!.decimals, assetSymbol)} to your wallet.`,
+          description: withdrawTokenDescription(
+            primaryAsset,
+            `Moves your ${formatTokenRaw(primaryAsset.balanceNowRaw, primaryAsset.decimals, assetSymbol)} to your wallet.`,
+          ),
           tone: "secondary",
         });
       }
@@ -312,7 +400,9 @@ export function buildEndStateView(
         pillClass: "flow-stage-pill-wait",
         pillLabel: "Buying stopped",
         title: "Buying is stopped",
-        body: `Buying is stopped. ${farmhandName} can still move your ${assetSymbol} to cash. Your vault holds ${balancesText}.`,
+        body: balancesText
+          ? `Buying is stopped. ${farmhandName} can still move your ${assetSymbol} to cash. Your vault holds ${balancesText}.`
+          : `Buying is stopped. ${farmhandName} can still move your ${assetSymbol} to cash. Your vault is currently empty.`,
         artwork: art.priceGuardScale,
         sourceBadge,
         actions,
@@ -320,9 +410,6 @@ export function buildEndStateView(
     }
 
     case "no-cash": {
-      const stableLeftText = primaryStable
-        ? formatTokenRaw(primaryStable.balanceNowRaw, primaryStable.decimals, stableSymbol)
-        : `0.00 ${stableSymbol}`;
       const actions: EndStateActionButton[] = [
         {
           id: "deposit",
@@ -336,15 +423,33 @@ export function buildEndStateView(
           description: "Revokes future buy permissions on-chain right now.",
           tone: "danger",
         },
-        {
-          id: hasAssetBalance ? "withdraw-asset" : "withdraw-all",
-          label: hasAssetBalance ? withdrawTokenLabel(primaryAsset, assetSymbol) : "Take my money out",
-          description: hasAssetBalance
-            ? `Moves your ${formatTokenRaw(primaryAsset!.balanceNowRaw, primaryAsset!.decimals, assetSymbol)} straight to your wallet.`
-            : `Moves ${balancesText} back to your wallet.`,
-          tone: "secondary",
-        },
       ];
+      if (hasAssetBalance && primaryAsset) {
+        actions.push({
+          id: "withdraw-asset",
+          label: withdrawTokenLabel(primaryAsset, assetSymbol),
+          description: withdrawTokenDescription(
+            primaryAsset,
+            `Moves your ${formatTokenRaw(primaryAsset.balanceNowRaw, primaryAsset.decimals, assetSymbol)} straight to your wallet.`,
+          ),
+          tone: "secondary",
+        });
+      } else if (balancesText) {
+        actions.push({
+          id: "withdraw-all",
+          label: "Take my money out",
+          description: `Moves ${balancesText} back to your wallet.`,
+          tone: "secondary",
+        });
+      }
+
+      const body = primaryStable
+        ? balancesText
+          ? `Your vault has ${formatTokenRaw(primaryStable.balanceNowRaw, primaryStable.decimals, stableSymbol)} left, which is less than one trade needs. Deposit ${stableSymbol} to keep buying, stop buying, or withdraw.`
+          : `Your vault has ${formatTokenRaw(primaryStable.balanceNowRaw, primaryStable.decimals, stableSymbol)} left, which is less than one trade needs. Deposit ${stableSymbol} to keep buying or stop buying.`
+        : balancesText
+          ? `Cash balance unavailable for ${stableSymbol} right now. Deposit ${stableSymbol} to keep buying, stop buying, or withdraw.`
+          : `Cash balance unavailable for ${stableSymbol} right now. Deposit ${stableSymbol} to keep buying or stop buying.`;
 
       return {
         kind,
@@ -352,7 +457,7 @@ export function buildEndStateView(
         pillClass: "flow-stage-pill-wait",
         pillLabel: "Out of cash",
         title: `Less ${stableSymbol} than one buy needs`,
-        body: `Your vault has ${stableLeftText} left, which is less than one trade needs. Deposit ${stableSymbol} to keep buying, stop buying, or withdraw.`,
+        body,
         artwork: art.seedSatchel,
         sourceBadge,
         actions,

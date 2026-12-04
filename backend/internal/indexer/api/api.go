@@ -1,13 +1,17 @@
-// Package api serves the indexer's public, read-only API for the web UI. It has no write endpoints: any method
-// other than GET, HEAD, or a CORS preflight OPTIONS is refused before routing.
+// Package api serves the indexer's public read API for the web UI. Its only write endpoints are the optional sign-in
+// routes under /v1/auth/ (SetAuth), which change nothing but sessions; any other method than GET, HEAD, or a CORS
+// preflight OPTIONS is refused before routing.
 //
 // Responses are built only from chain facts and stored signed reports. Nothing in them comes from another request's
 // connection, so the read API never exposes a report sender's network address.
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,6 +21,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/auth"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 )
 
@@ -26,12 +32,21 @@ const (
 	MaxLimit     = 200
 )
 
+// MaxFillGrants is the most grant IDs one fills request may list.
+const MaxFillGrants = 16
+
 // Handler serves the read API.
 type Handler struct {
 	st      *store.Store
 	origins map[string]bool
 	mux     *http.ServeMux
 	now     func() time.Time
+	// summary configures /summary and /history (SetSummaryConfig).
+	summary store.SummaryConfig
+	// auth, owners, and gated are set by SetAuth (gate.go). Nil auth means no sign-in routes and nothing gated.
+	auth   *auth.Service
+	owners OwnerSource
+	gated  map[string]gateMode
 }
 
 // New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
@@ -53,8 +68,12 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/authorization", h.authorization)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/reports", h.reports)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/executions", h.executions)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/fills", h.fills)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
+	h.registerPlanRoutes()
+	h.registerSummaryRoutes()
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/proposals", h.proposals)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -82,13 +101,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Add("Vary", "Origin")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", "no-referrer")
+	if h.auth != nil && strings.HasPrefix(r.URL.Path, auth.PathPrefix) {
+		h.auth.ServeHTTP(w, r)
+		return
+	}
 	origin := r.Header.Get("Origin")
 	allowed := origin != "" && h.origins[origin]
 	if allowed {
 		hdr.Set("Access-Control-Allow-Origin", origin)
+		// A sign-in origin may read with credentials anywhere, so the web app can send its session cookie on every
+		// read once signed in, whichever routes are gated.
+		if h.auth != nil && h.auth.AllowedOrigin(origin) {
+			hdr.Set("Access-Control-Allow-Credentials", "true")
+		}
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
+		if mode := h.gateFor(r); mode != 0 {
+			h.serveGated(w, r, mode)
+			return
+		}
 		h.mux.ServeHTTP(w, r)
 	case http.MethodOptions:
 		if allowed && r.Header.Get("Access-Control-Request-Method") == http.MethodGet {
@@ -316,6 +348,90 @@ func (h *Handler) executions(w http.ResponseWriter, r *http.Request) {
 	ok(w, page(items, total, p))
 }
 
+// fills serves a grant set's fills on one vault as a costbasis.Ledger: GET /v1/vaults/{vault}/fills?grants=1,2. A
+// Farmhand runner reconciles its own book against the sums, count, and fingerprint before a take-profit sell, and
+// the UI lists the fills behind a cost basis. grants is required: 1 to MaxFillGrants distinct canonical decimal
+// uint256 IDs separated by commas. The ledger lists them sorted ascending by value. Every fill is returned, unpaged,
+// because the fingerprint covers all of them.
+func (h *Handler) fills(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	ids, good := fillGrants(r.URL.Query()["grants"])
+	if !good {
+		fail(w, http.StatusBadRequest, "bad-grants")
+		return
+	}
+	q := r.URL.Query()
+	list := q.Get("fills")
+	if len(q["fills"]) > 1 || (q.Has("fills") && list != "none" && list != "page") {
+		fail(w, http.StatusBadRequest, "bad-fills")
+		return
+	}
+	var p store.Page
+	if list != "none" {
+		if p, good = pagination(w, r); !good {
+			return
+		}
+	} else if q.Has("offset") || q.Has("limit") {
+		fail(w, http.StatusBadRequest, "bad-fills")
+		return
+	}
+	l, found := h.st.Fills(v, ids)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	// The totals always cover every fill. The list is one page (fills=page, the default) or empty (fills=none), so a
+	// long history never makes the answer unbounded.
+	if list == "none" {
+		l.Fills = []costbasis.LedgerFill{}
+	} else {
+		l.Fills, _ = window(l.Fills, p)
+		if next := p.Offset + len(l.Fills); next < l.Count && len(l.Fills) > 0 {
+			l.NextOffset = &next
+		}
+	}
+	ok(w, l)
+}
+
+// window returns the page p of items.
+func window[T any](items []T, p store.Page) ([]T, int) {
+	if p.Offset >= len(items) {
+		return []T{}, len(items)
+	}
+	end := min(p.Offset+p.Limit, len(items))
+	return items[p.Offset:end], len(items)
+}
+
+var canonicalUint = regexp.MustCompile(`^(0|[1-9][0-9]{0,77})$`)
+
+var maxUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+
+// fillGrants validates the grants parameter: present once, 1 to MaxFillGrants comma-separated IDs, each a canonical
+// decimal that fits uint256, with no duplicates.
+func fillGrants(vals []string) ([]string, bool) {
+	if len(vals) != 1 || vals[0] == "" {
+		return nil, false
+	}
+	ids := strings.Split(vals[0], ",")
+	if len(ids) > MaxFillGrants {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !canonicalUint.MatchString(id) || seen[id] {
+			return nil, false
+		}
+		if n, _ := new(big.Int).SetString(id, 10); n.Cmp(maxUint256) > 0 {
+			return nil, false
+		}
+		seen[id] = true
+	}
+	return ids, true
+}
+
 func (h *Handler) ownerCalls(w http.ResponseWriter, r *http.Request) {
 	v, p, good := vaultAndPage(w, r)
 	if !good {
@@ -413,4 +529,209 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Plan reads (PLAN 2.7, B3): GET /v1/vaults/{vault}/heartbeat and /activity. Both send Cache-Control: no-cache and a
+// strong ETag over the exact body, and answer a matching If-None-Match with 304. B5 adds /summary and /history in
+// its own block below this one.
+// ---------------------------------------------------------------------------------------------------------------
+
+func (h *Handler) registerPlanRoutes() {
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/heartbeat", h.heartbeat)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/activity", h.activity)
+}
+
+// heartbeat serves the vault's plan liveness, the newest signed report per plan grant, and the latest execution
+// (heartbeat.v1). The browser polls it every 2 s after a hire and every 5 s while visible.
+func (h *Handler) heartbeat(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	hb, found := h.st.Heartbeat(v, uint64(max(h.now().Unix(), 0)))
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	okETag(w, r, hb)
+}
+
+// activity serves one page of the vault's grouped activity, newest first (activity.v1). limit defaults to 30 and is
+// at most 100; cursor is the previous page's nextCursor.
+func (h *Handler) activity(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	q := r.URL.Query()
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return
+	}
+	limit := store.ActivityDefaultLimit
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > store.ActivityMaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return
+		}
+		limit = n
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	page, found, err := h.st.Activity(v, cursor, limit)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	okETag(w, r, page)
+}
+
+// okETag writes v with a strong ETag over its JSON body, or 304 Not Modified when If-None-Match names that ETag.
+func okETag(w http.ResponseWriter, r *http.Request, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	body = append(body, '\n')
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	hdr := w.Header()
+	hdr.Set("Cache-Control", "no-cache")
+	hdr.Set("ETag", etag)
+	if etagMatch(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	hdr.Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// etagMatch implements If-None-Match's weak comparison against a list of entity tags or "*".
+func etagMatch(header, etag string) bool {
+	for _, t := range strings.Split(header, ",") {
+		t = strings.TrimSpace(t)
+		if t == "*" || strings.TrimPrefix(t, "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Money reads (PLAN 2.7, B5): GET /v1/vaults/{vault}/summary and /history. Like the plan reads they send
+// Cache-Control: no-cache and a strong ETag over the exact body, and answer a matching If-None-Match with 304. The
+// summary's body changes only with the indexed block, a stored report, a new Chainlink round, or a plan state edge,
+// so a poll every 15 s is mostly 304s.
+// ---------------------------------------------------------------------------------------------------------------
+
+// SetSummaryConfig sets the chain facts and head reads the summary and history use. Call it before serving.
+func (h *Handler) SetSummaryConfig(c store.SummaryConfig) { h.summary = c }
+
+func (h *Handler) registerSummaryRoutes() {
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/summary", h.vaultSummary)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/history", h.vaultHistory)
+}
+
+// vaultSummary serves the vault's money, its plan with the plan's own book, earlier plans, and any overlap
+// (summary.v1).
+func (h *Handler) vaultSummary(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), h.summary)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, sum)
+	}
+}
+
+// vaultHistory serves the vault's value over range=24h|7d|30d|all (default 7d): at most 240 points and the event
+// markers (history.v1).
+func (h *Handler) vaultHistory(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	rng := store.Range7d
+	if q := r.URL.Query(); q.Has("range") {
+		if len(q["range"]) != 1 || !store.ValidRange(q.Get("range")) {
+			fail(w, http.StatusBadRequest, "bad-range")
+			return
+		}
+		rng = q.Get("range")
+	}
+	hist, found, err := h.st.History(r.Context(), v, rng, uint64(max(h.now().Unix(), 0)), h.summary)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, hist)
+	}
+}
+
+// proposals serves the vault's BYO agent proposals, newest first (proposals.v1): status=pending (the default) or all,
+// limit up to store.ProposalMaxLimit, and cursor from the previous page. Like the plan reads it sends a strong ETag
+// and answers a matching If-None-Match with 304; the inbox polls it every 15 s.
+func (h *Handler) proposals(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	q := r.URL.Query()
+	pendingOnly := true
+	if q.Has("status") {
+		switch {
+		case len(q["status"]) == 1 && q.Get("status") == "pending":
+		case len(q["status"]) == 1 && q.Get("status") == "all":
+			pendingOnly = false
+		default:
+			fail(w, http.StatusBadRequest, "bad-status")
+			return
+		}
+	}
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return
+	}
+	limit := store.ProposalDefaultLimit
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > store.ProposalMaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return
+		}
+		limit = n
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	page, found, err := h.st.Proposals(v, pendingOnly, uint64(max(h.now().Unix(), 0)), cursor, limit)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusBadRequest, "bad-cursor")
+	default:
+		okETag(w, r, page)
+	}
 }

@@ -2,10 +2,12 @@
 // startup. It uses only the standard library.
 //
 // Each line is "<crc32c as 8 hex digits> <JSON record>\n". A record is a chain batch (raw logs with block times and the
-// new cursor), an accepted authorization, or an accepted report. Every commit writes one line and calls fsync before
-// it returns, so an acknowledged authorization or report survives a crash, and a chain batch is applied all or
-// nothing. At startup a torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the
-// indexer instead of silently dropping history.
+// new cursor), an accepted authorization, an accepted report, an accepted BYO proposal (proposals.go), or one of
+// the money records in money.go: token metadata, cached Chainlink rounds, or a backfilled range of transfer logs; or a
+// batch of fetched transaction fees (gas.go). Every commit writes one line and calls fsync before it returns, so an
+// acknowledged authorization or report survives a crash, and a chain batch is applied all or nothing. At startup a
+// torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the indexer instead of
+// silently dropping history.
 //
 // The store never holds a request's network address: records are built only from signed messages, payload bytes,
 // chain logs, and the indexer's own clock.
@@ -54,6 +56,11 @@ type record struct {
 	Chain         *ChainBatch          `json:"chain,omitempty"`
 	Authorization *AuthorizationRecord `json:"authorization,omitempty"`
 	Report        *ReportRecord        `json:"report,omitempty"`
+	TokenMeta     *TokenMeta           `json:"tokenMeta,omitempty"`
+	Round         *RoundBatch          `json:"round,omitempty"`
+	Transfers     *TransferBatch       `json:"transfers,omitempty"`
+	Proposal      *ProposalRecord      `json:"proposal,omitempty"`
+	Gas           *GasBatch            `json:"gas,omitempty"`
 }
 
 const (
@@ -61,6 +68,11 @@ const (
 	recChain         = "chain"
 	recAuthorization = "authorization"
 	recReport        = "report"
+	recTokenMeta     = "tokenMeta"
+	recRound         = "round"
+	recTransfers     = "transfers"
+	recProposal      = "proposal"
+	recGas           = "gas"
 )
 
 // ErrDuplicate is returned by CommitAuthorization and CommitReport for an identical resubmission of a stored record.
@@ -79,6 +91,11 @@ type Store struct {
 	// persistedTo is the last block covered by a persisted chain batch, or StartBlock-1 before the first one.
 	persistedTo  uint64
 	hasPersisted bool
+	// planCfg configures the plan, heartbeat, and activity reads (SetPlanConfig); planCfgGen counts its changes.
+	planCfg    PlanConfig
+	planCfgGen uint64
+	// feeds caches each vault's built activity feed (activity.go).
+	feeds feedCache
 }
 
 // Open opens or creates the store in dir and replays it.
@@ -101,6 +118,7 @@ func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger}
+	s.st.money.start = meta.StartBlock
 	if err := s.replay(); err != nil {
 		s.Close()
 		return nil, err
@@ -240,6 +258,19 @@ func (s *Store) applyRecord(rec record, first bool) error {
 			return err
 		}
 		s.st.applyReport(r)
+	case recProposal:
+		if rec.Proposal == nil {
+			return errors.New("empty proposal record")
+		}
+		ps, err := parseProposal(*rec.Proposal)
+		if err != nil {
+			return err
+		}
+		s.st.applyProposal(ps)
+	case recTokenMeta, recRound, recTransfers:
+		return s.st.applyMoneyRecord(rec)
+	case recGas:
+		return s.st.applyGasRecord(rec.Gas)
 	default:
 		return errors.New("unknown record type")
 	}

@@ -43,6 +43,10 @@ type ChainBatch struct {
 	Logs   []RawLog    `json:"logs,omitempty"`
 	// Txs are the settings transactions among the logs' transactions, in chain order.
 	Txs []TxFact `json:"txs,omitempty"`
+	// CoversTokens are the tokens whose Transfer logs into and out of every known vault the batch includes, and
+	// CoversWithdrawn says it includes the vaults' Withdrawn events. They extend the money coverage (money.go).
+	CoversTokens    []common.Address `json:"coversTokens,omitempty"`
+	CoversWithdrawn bool             `json:"coversWithdrawn,omitempty"`
 }
 
 // Vault is an indexed vault created by the configured factory.
@@ -105,6 +109,8 @@ type Execution struct {
 	BlockTime    uint64         `json:"blockTime"`
 	TxHash       common.Hash    `json:"txHash"`
 	LogIndex     uint           `json:"logIndex"`
+	// Gas is the transaction's stored gas fact (gas.go), or nil while pending. Served through ExecutionView.
+	Gas *TxGas `json:"-"`
 }
 
 // OwnerCall is an OwnerCallExecuted event.
@@ -179,6 +185,7 @@ type vaultState struct {
 	executions []Execution
 	ownerCalls []OwnerCall
 	settings   vaultSettings
+	money      vaultMoney
 }
 
 type stream struct {
@@ -204,6 +211,13 @@ type state struct {
 	streams    map[StreamKey]*stream
 	// grantStreams lists the stream keys of each grant in creation order.
 	grantStreams map[grantRef][]StreamKey
+	// plan is the plan, heartbeat, and activity index (plan.go, activity.go).
+	plan  planIndex
+	money moneyState
+	// proposals is the BYO proposal index (proposals.go).
+	proposals proposalIndex
+	// gas indexes the transactions with executions and their stored fees (gas.go).
+	gas gasState
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -254,6 +268,7 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 			flush()
 		}
 		txLogs = append(txLogs, l)
+		st.applyMoneyLog(l)
 		if l.Address == st.factory {
 			continue
 		}
@@ -267,9 +282,21 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 		}
 		if err := st.applyVaultLog(v, name, l); err != nil {
 			logger.Warn("skipping malformed vault log", "event", name, "block", l.Block, "logIndex", l.Index)
+		} else {
+			st.plan.onVaultLog(v.Address, name, l)
 		}
 	}
 	flush()
+	st.cover(b.From, b.To, b.CoversTokens, b.CoversWithdrawn)
+	// Match proposals once the whole batch is applied, so a grant's GrantRateLimitSet, which follows its
+	// GrantCreated in the same transaction, is in place.
+	matched := map[common.Address]bool{}
+	for _, l := range b.Logs {
+		if !matched[l.Address] && len(st.proposals.byVault[l.Address]) > 0 {
+			matched[l.Address] = true
+			st.matchProposals(l.Address)
+		}
+	}
 	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
 }
 
@@ -406,6 +433,7 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 			RouteHash: e.RouteHash, Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash, LogIndex: l.Index,
 		}
 		v.executions = append(v.executions, ex)
+		st.gas.onExecution(v, l)
 		if g := v.grants[ex.GrantID]; g != nil {
 			g.Executions++
 			g.spent.Add(g.spent, e.AmountIn)
@@ -506,4 +534,5 @@ func (st *state) applyReport(r *Report) {
 	if r.Parsed.Kind == report.KindExecutionContext {
 		s.contexts[r.TxHash] = append(s.contexts[r.TxHash], r.Parsed.Sequence)
 	}
+	st.plan.onReport(r)
 }

@@ -141,6 +141,9 @@ type Simulation struct {
 	From      string   `json:"from"`
 	AmountOut *big.Int `json:"amountOut,omitempty"`
 	Error     string   `json:"error,omitempty"`
+	// ErrorCode names a revert reports can say more precisely than simulation-failed, such as the guarded Uniswap
+	// adapter's pool-spot-twap-deviation (vault.SimulationCode). Empty otherwise.
+	ErrorCode string `json:"errorCode,omitempty"`
 }
 
 // Result is the execution outcome.
@@ -182,6 +185,9 @@ type Options struct {
 	ReceiptTimeout time.Duration
 	PollInterval   time.Duration
 	Now            func() time.Time
+	// BeforeSend, when set, is called with each signed transaction and its nonce before it is broadcast, such as to
+	// record it durably. An error stops the broadcast: the transaction is never sent.
+	BeforeSend func(tx *types.Transaction, nonce uint64) error
 }
 
 // Executor simulates and submits swap decisions.
@@ -286,6 +292,7 @@ func (e *Executor) simulate(ctx context.Context, msg ethereum.CallMsg, d decisio
 	if err != nil {
 		err = vault.WrapRevert(err)
 		sim.Error = bounded(err.Error())
+		sim.ErrorCode, _ = vault.SimulationCode(err)
 		if at, ok := vault.RateLimitedUntil(err); ok {
 			// Lead with the readable cause so it survives truncation.
 			sim.Error = bounded("grant rate limited until " + vault.FormatTime(at) + ": " + err.Error())
@@ -351,6 +358,11 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 	signed, err := e.o.Signer.SignTx(tx)
 	if err != nil {
 		return fail(errors.New("sign transaction failed"))
+	}
+	if e.o.BeforeSend != nil {
+		if err := e.o.BeforeSend(signed, nonce); err != nil {
+			return fail(fmt.Errorf("before send: %w", err))
+		}
 	}
 	res.Signed = true
 	res.TxHash = signed.Hash().Hex()

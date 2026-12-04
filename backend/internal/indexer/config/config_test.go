@@ -88,3 +88,54 @@ func TestLoadRejects(t *testing.T) {
 		t.Error("accepted a plain-http remote RPC URL from the environment")
 	}
 }
+
+func TestPlanConfig(t *testing.T) {
+	base, err := os.ReadFile("../../../config/indexer.example.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc := f.PlanConfig(); len(pc.HouseOperators) != 0 || pc.MinTradeUsdE6 == nil || pc.MinTradeUsdE6.String() != "5000000" {
+		t.Fatalf("defaults: %+v", pc)
+	}
+	op, usdc := "0x8959eCE1CC5B6B330598141D82258E96c45Fd05b", "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb"
+	with := func(extra string) []byte {
+		s := strings.TrimSpace(string(base))
+		return []byte(s[:len(s)-1] + "," + extra + "}")
+	}
+	f, err = Parse(with(`"houseOperators": ["` + op + `"], "stables": [{"address": "` + usdc + `", "decimals": 6}], "minTradeUsdE6": "1000000"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc := f.PlanConfig()
+	if len(pc.HouseOperators) != 1 || pc.HouseOperators[0].Hex() != op || len(pc.Stables) != 1 || pc.Stables[0].Decimals != 6 ||
+		pc.MinTradeUsdE6.String() != "1000000" {
+		t.Fatalf("%+v", pc)
+	}
+	for name, extra := range map[string]string{
+		"zero operator":     `"houseOperators": ["0x0000000000000000000000000000000000000000"]`,
+		"repeated operator": `"houseOperators": ["` + op + `", "` + op + `"]`,
+		"repeated stable":   `"stables": [{"address": "` + usdc + `", "decimals": 6}, {"address": "` + usdc + `", "decimals": 6}]`,
+		"huge decimals":     `"stables": [{"address": "` + usdc + `", "decimals": 77}]`,
+		"missing decimals":  `"stables": [{"address": "` + usdc + `"}]`,
+		"null decimals":     `"stables": [{"address": "` + usdc + `", "decimals": null}]`,
+		"number min trade":  `"minTradeUsdE6": 5000000`,
+		"signed min trade":  `"minTradeUsdE6": "-1"`,
+		"unknown stable":    `"stables": [{"address": "` + usdc + `", "decimals": 6, "symbol": "x"}]`,
+	} {
+		if _, err := Parse(with(extra)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// An explicit 0 is a real value (a whole-unit token) and is kept.
+	f, err = Parse(with(`"stables": [{"address": "` + usdc + `", "decimals": 0}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc := f.PlanConfig(); len(pc.Stables) != 1 || pc.Stables[0].Decimals != 0 {
+		t.Fatalf("explicit 0 decimals: %+v", pc.Stables)
+	}
+}

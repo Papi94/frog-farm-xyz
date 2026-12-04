@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1",
   "status": "frozen",
-  "description": "The 256 fingerprint words (PLAN 2.9; BYO scope 3.2). keccak256(abi.encodePacked(uint256 chainId, address vault, address operator, address reporter)) gives 32 bytes; byte i for i in 0..3 picks words[byte i], and the 4 words are shown with the last 6 hex digits of the operator. Rules: 256 distinct lowercase ASCII words of 3 to 8 letters, sorted, none a prefix of another, no homophones within the list, and no Farmhand or brand names. Never reorder or edit a word: fingerprints already printed would change.",
+  "description": "The 256 fingerprint words (PLAN 2.9; BYO scope 3.2). keccak256(abi.encodePacked(uint256 chainId, address vault, address operator, address reporter)) gives 32 bytes; byte i for i in 0..3 picks words[byte i], and the 4 words are shown with the last 6 hex digits of the operator. Rules: 256 distinct lowercase ASCII words of 3 to 8 letters, sorted, none a prefix of another, no homophones within the list, and no Farmhand or brand names or parts of them, such as Hopper or Stock Trader. Never reorder or edit a word: fingerprints already printed would change.",
   "words": [
     "acorn",
     "alfalfa",
@@ -115,6 +115,7 @@
     "gravel",
     "grove",
     "hammer",
+    "harrow",
     "harvest",
     "hawk",
     "hazel",
@@ -123,7 +124,6 @@
     "hive",
     "honey",
     "hoof",
-    "hopper",
     "hound",
     "husk",
     "iris",

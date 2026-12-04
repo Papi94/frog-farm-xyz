@@ -175,6 +175,18 @@ type vectorsFile struct {
 	Authorizations   []authVector      `json:"authorizations"`
 	Reports          []reportVector    `json:"reports"`
 	Negative         []negativeVector  `json:"negative"`
+	// ReportsV2 continue the reports' sequence with payload v2 (schemaVersion "2"). They are a separate list so a
+	// v1-only verifier keeps passing on reports.
+	ReportsV2 []reportVector `json:"reportsV2"`
+	// NegativeV2 are validly signed payload v2 reports whose payload must be rejected with expectedError. Signature,
+	// payload hash, and authorization all check out; only the payload rules fail.
+	NegativeV2 []payloadNegative `json:"negativeV2"`
+}
+
+// payloadNegative is a fully signed report vector whose payload breaks a v2 payload rule.
+type payloadNegative struct {
+	reportVector
+	ExpectedError string `json:"expectedError"`
 }
 
 type gen struct {
@@ -659,5 +671,107 @@ func (g *gen) vectors() (vectorsFile, error) {
 		ExpectedError:        "reporter-not-authorized",
 	})
 	f.Negative = neg
+
+	if err := g.v2Vectors(&f, routeHash, txHash); err != nil {
+		return f, err
+	}
 	return f, nil
+}
+
+// v2Vectors adds the payload v2 reports, sequences 4 to 7 after the v1 reports, and the v2 payload negatives.
+func (g *gen) v2Vectors(f *vectorsFile, routeHash, txHash string) error {
+	settingsHash := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/settings-1")))
+	fingerprint := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/fills-3")))
+	txHash2 := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/tx-2")))
+	const (
+		usdc  = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+		asset = "0xb20000000000000000000078ee7ce2fE4908108C"
+	)
+	td := `"strategy":{"name":"trench-digger","version":"2.0.0","rulebook":"trench-digger-2.0.0"},` +
+		`"provider":{"name":"rules"},"settingsHash":"` + settingsHash + `"`
+	position := `"position":{"asset":"` + asset + `","fills":"3","fingerprint":"` + fingerprint + `"}`
+	t := func(off int) string { return fmt.Sprint(issuedAt0 + off) }
+
+	decisionV2 := `{"schemaVersion":"2",` + td + `,` +
+		`"assetIn":"` + usdc + `","assetOut":"` + asset + `","amountIn":"50000000","minAmountOut":"27024690",` +
+		`"routeHash":"` + routeHash + `","routeSource":"static","quotedAmountOut":"27300000",` +
+		`"deadline":` + t(720) + `,"expiresAt":` + t(660) + `,` +
+		`"checks":[{"name":"grant-operator","ok":true},{"name":"rate-limit","ok":true},{"name":"oracle-floor","ok":true}],` +
+		`"simulation":{"ok":true,"amountOut":"27298000"},"dryRun":false,"state":"buying",` +
+		`"reasons":[{"code":"dip-24h","fields":[{"key":"amount","kind":"amount","value":"50000000","decimals":6,"symbol":"USDC"},` +
+		`{"key":"asset","kind":"symbol","value":"WBTC"},{"key":"drop","kind":"bps","value":"-410"}]}],` +
+		`"watch":[{"code":"watch-take-profit","fields":[{"key":"value","kind":"price-e8","value":"16500000000"}]}],` +
+		position + `,"checkedAt":"` + t(595) + `","nextCheckAt":"` + t(895) + `"}`
+	executionV2 := `{"schemaVersion":"2","txHash":"` + txHash2 + `","decisionSequence":"4",` +
+		`"simulatedAmountOut":"27298000","quotedAmountOut":"27300000","settingsHash":"` + settingsHash + `"}`
+	holdV2 := `{"schemaVersion":"2",` + td + `,"dryRun":false,"state":"waiting","reasonCode":"take-profit-waiting",` +
+		`"reasons":[{"code":"take-profit-waiting","fields":[{"key":"upNowPct","kind":"bps","value":"348"},` +
+		`{"key":"asset","kind":"symbol","value":"WBTC"},{"key":"share","kind":"bps","value":"5000"},` +
+		`{"key":"targetPct","kind":"bps","value":"1000"}]},` +
+		`{"code":"no-dip","fields":[{"key":"need","kind":"bps","value":"300"},{"key":"asset","kind":"symbol","value":"WBTC"},` +
+		`{"key":"depth","kind":"bps","value":"110"}]}],` +
+		`"watch":[{"code":"watch-dip","fields":[{"key":"price","kind":"price-e8","value":"9029000000000"},` +
+		`{"key":"amount","kind":"amount","value":"50000000","decimals":6,"symbol":"USDC"}]},` +
+		`{"code":"watch-take-profit","fields":[{"key":"value","kind":"price-e8","value":"16500000000"}]},` +
+		`{"code":"watch-news","fields":[{"key":"event","kind":"name","value":"us-cpi"},{"key":"at","kind":"time","value":"` + t(86400) + `"}]}],` +
+		position + `,"checkedAt":"` + t(895) + `","nextCheckAt":"` + t(1195) + `",` +
+		`"coalesce":{"count":"1","sinceAt":"` + t(895) + `"},"checks":[{"name":"price-fresh","ok":true}]}`
+	// A bring-your-own agent: provider external, no settingsHash or rulebook, a standard BYO code and x- codes.
+	externalV2 := `{"schemaVersion":"2","strategy":{"name":"my-dip-agent","version":"0.1.0"},"provider":{"name":"external"},` +
+		`"dryRun":false,"state":"waiting","reasonCode":"byo-waiting-signal",` +
+		`"reasons":[{"code":"byo-waiting-signal","fields":[{"key":"asset","kind":"symbol","value":"WBTC"}]},` +
+		`{"code":"x-rsi-high","fields":[{"key":"rsi","kind":"bps","value":"7100"},{"key":"window","kind":"seconds","value":"86400"}]}],` +
+		`"watch":[{"code":"x-rsi-below","fields":[{"key":"rsi","kind":"bps","value":"3000"}]}],` +
+		`"checkedAt":"` + t(1195) + `","nextCheckAt":"` + t(2995) + `","coalesce":{"count":"1","sinceAt":"` + t(1195) + `"},"checks":[]}`
+
+	reports := []struct {
+		name, desc, kind string
+		off              int
+		payload          string
+	}{
+		{"report-v2-decision", "A decision.v2 report, sequence 4: a Trench Digger dip buy with provider rules, settingsHash, typed reasons, a watch line, and its position.", "decision", 600, decisionV2},
+		{"report-v2-execution-context", "An execution-context.v2 report for the v2 decision's transaction, sequence 5, with settingsHash and without note.", "execution-context", 630, executionV2},
+		{"report-v2-hold", "A hold.v2 report, sequence 6: Trench Digger waiting to take profit, with three watch lines and coalesce.", "hold", 900, holdV2},
+		{"report-v2-hold-external", "A hold.v2 report from a bring-your-own agent, sequence 7: provider external, no settingsHash, a catalog BYO code and x- custom codes.", "hold", 1200, externalV2},
+	}
+	for i, r := range reports {
+		v, err := g.reportVector(r.name, r.desc, r.kind, uint64(4+i), uint64(issuedAt0+r.off), r.payload, g.reporter)
+		if err != nil {
+			return err
+		}
+		f.ReportsV2 = append(f.ReportsV2, v)
+	}
+
+	// Negatives: each is holdV2 or externalV2 with one rule broken, signed with sequence 8.
+	negatives := []struct {
+		name, desc, payload string
+	}{
+		{"report-v2-custom-code-from-rules", "A hold.v2 with provider rules whose reason uses the x- custom code x-rsi-high. x- codes are allowed only for provider external.",
+			strings.Replace(holdV2, `"code":"no-dip"`, `"code":"x-rsi-high"`, 1)},
+		{"report-v2-custom-reason-code-from-rules", "A hold.v2 with provider rules whose decisive reasonCode and reasons[0].code are the x- code x-dip-wait.",
+			strings.ReplaceAll(holdV2, `"take-profit-waiting"`, `"x-dip-wait"`)},
+		{"report-v2-code-not-in-catalog", "A hold.v2 with provider rules whose second reason, dip-wait, has no catalog entry. Schema-valid; ingest checks the catalog.",
+			strings.Replace(holdV2, `"code":"no-dip"`, `"code":"dip-wait"`, 1)},
+		{"report-v2-code-of-other-strategy", "A Trench Digger hold.v2 naming in-cash, a Weathervane catalog code. Codes are looked up in strategies[strategy.name], then shared.",
+			strings.Replace(holdV2, `"code":"no-dip"`, `"code":"in-cash"`, 1)},
+		{"report-v2-external-uncatalogued-code", "A bring-your-own hold.v2 with a standard (non x-) code, rsi-high, that has no catalog entry. External agents must use x- for custom codes.",
+			strings.Replace(externalV2, `"code":"x-rsi-high"`, `"code":"rsi-high"`, 1)},
+		{"report-v2-reason-code-mismatch", "A hold.v2 whose reasonCode, no-dip, differs from reasons[0].code, take-profit-waiting.",
+			strings.Replace(holdV2, `"reasonCode":"take-profit-waiting"`, `"reasonCode":"no-dip"`, 1)},
+		{"report-v2-duplicate-field-key", "A hold.v2 whose first reason has the field key asset twice.",
+			strings.Replace(holdV2, `{"key":"share","kind":"bps","value":"5000"}`, `{"key":"asset","kind":"bps","value":"5000"}`, 1)},
+		{"report-v2-rules-without-settings-hash", "A hold.v2 with provider rules and no settingsHash. Only provider external may omit it.",
+			strings.Replace(holdV2, `,"settingsHash":"`+settingsHash+`"`, ``, 1)},
+	}
+	for _, n := range negatives {
+		if n.payload == holdV2 || n.payload == externalV2 {
+			return fmt.Errorf("%s: the replacement did not apply", n.name)
+		}
+		v, err := g.reportVector(n.name, n.desc, "hold", 8, uint64(issuedAt0+1500), n.payload, g.reporter)
+		if err != nil {
+			return err
+		}
+		f.NegativeV2 = append(f.NegativeV2, payloadNegative{reportVector: v, ExpectedError: "payload-invalid"})
+	}
+	return nil
 }

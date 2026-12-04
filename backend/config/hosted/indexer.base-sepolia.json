@@ -1,5 +1,6 @@
 {
   "chainId": 84532,
+  "testnet": true,
   "rpcUrl": "https://sepolia.base.org",
   "factory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
   "startBlock": 67025755,
@@ -14,5 +15,27 @@
   "readApi": {
     "listen": "0.0.0.0:8080",
     "corsOrigins": ["http://localhost:3000"]
+  },
+  "houseOperators": ["0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"],
+  "stables": [{"address": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4", "decimals": 6}],
+  "minTradeUsdE6": "5000000",
+  "money": {
+    "tokens": [
+      {
+        "address": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
+        "feed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+        "maxStalenessSeconds": 90000
+      },
+      {
+        "address": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+        "feed": "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298",
+        "maxStalenessSeconds": 90000
+      }
+    ],
+    "nativeSymbol": "ETH",
+    "roundWalk": {
+      "maxCalls": 5000,
+      "pollSeconds": 300
+    }
   }
 }

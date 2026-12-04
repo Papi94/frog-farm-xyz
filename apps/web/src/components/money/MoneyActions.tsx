@@ -73,17 +73,21 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
 
   if (hasAssetBalance && primaryAsset) {
     const amountLabel = formatTokenRaw(primaryAsset.balanceNowRaw, primaryAsset.decimals, primaryAsset.symbol);
-    const usdPrefix =
-      primaryAsset.worthTodayUsdE6 !== null && BigInt(primaryAsset.worthTodayUsdE6) > 0n
-        ? `${formatUsdE6(primaryAsset.worthTodayUsdE6)} of ${primaryAsset.symbol}`
-        : amountLabel;
+    const hasFreshWorth =
+      primaryAsset.priceStatus === "fresh" &&
+      primaryAsset.worthTodayUsdE6 !== null &&
+      BigInt(primaryAsset.worthTodayUsdE6) > 0n;
+    const usdPrefix = hasFreshWorth
+      ? `${formatUsdE6(primaryAsset.worthTodayUsdE6!)} of ${primaryAsset.symbol}`
+      : amountLabel;
+    const staleSuffix = primaryAsset.priceStatus === "stale" ? " Price unavailable right now." : "";
     options.push({
       id: "withdraw-asset",
       kicker: `TAKE BOUGHT ${primaryAsset.symbol.toUpperCase()}`,
       title: `Withdraw ${usdPrefix}`,
       description: hasLiveBuy
-        ? `Moves your ${amountLabel} straight to your wallet. Stop buying first if you want your plan to stop using remaining cash.`
-        : `Moves your ${amountLabel} straight to your wallet.`,
+        ? `Moves your ${amountLabel} straight to your wallet. Stop buying first if you want your plan to stop using remaining cash.${staleSuffix}`
+        : `Moves your ${amountLabel} straight to your wallet.${staleSuffix}`,
       buttonLabel: `Withdraw ${usdPrefix}`,
       tone: "primary",
     });
@@ -110,11 +114,14 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
           ? "Stop buying"
           : `Stop ${farmhandName ?? "plan"}`;
     const stopId: MoneyActionKind = isTrenchDigger && hasLiveBuy ? "stop-buying" : "stop-plan";
+    const heldStaySentence = hasAnyBalance
+      ? isTrenchDigger && hasLiveBuy && hasLiveSell
+        ? `Your ${heldBalances} stay in your vault until you withdraw or take profit.`
+        : `Your ${heldBalances} stay in your vault until you withdraw.`
+      : "Your vault is currently empty.";
     const stopDescription = isTrenchDigger && hasLiveBuy
-      ? hasLiveSell
-        ? `Stops all future buys on-chain right now. Your ${heldBalances} stay in your vault until you withdraw or take profit.`
-        : `Stops all future buys on-chain right now. Your ${heldBalances} stay in your vault until you withdraw.`
-      : `Stops all future trades on-chain right now. Your ${heldBalances} stay in your vault until you withdraw.`;
+      ? `Stops all future buys on-chain right now. ${heldStaySentence}`
+      : `Stops all future trades on-chain right now. ${heldStaySentence}`;
     options.push({
       id: stopId,
       kicker: "STOP THIS PLAN",

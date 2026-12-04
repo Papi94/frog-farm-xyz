@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "stock-trader",
+  "chainId": 84532,
+  "vault": "0xdaEF0Be67d14959824D99ED4Dc8B51fABd58DfaC",
+  "grantIds": {
+    "buy": "5"
+  },
+  "assets": {
+    "stock": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+    "quote": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4"
+  },
+  "tradeSize": "10",
+  "cooldownSeconds": 21600,
+  "maxTradesPerDay": 4,
+  "minConfidence": 0.7,
+  "marketHoursOnly": false,
+  "provider": {
+    "name": "mock",
+    "model": "mock-1"
+  },
+  "strategyNotes": "Practice run on a test market. Small fixed size."
+}

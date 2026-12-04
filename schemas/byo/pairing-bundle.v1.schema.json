@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:frog-farm:schemas:byo:pairing-bundle:v1",
   "title": "BYO pairing bundle, version 1",
-  "description": "The JSON a pairing link carries: https://<app>/agents/pair/#<unpadded base64url of these exact bytes>. The fragment never reaches a server. The pairing object is the AgentPairing EIP-712 message in JSON form; the operator and the reporter both sign it, under domain Frog Farm Agent Pairing with verifyingContract = vault. initialProposalBase64 is present exactly when initialProposalHash is not zero, and its decoded bytes are a permit.grant payload whose keccak256 is initialProposalHash. agentName and planNote are the agent's own words: the app shows them only inside Read the fine print, labelled as written by the agent. Schema checks cannot express operator != reporter, the 24 h expiry bound, the hash match, or the name rules; verifiers apply them in the order of README.md.",
+  "description": "The JSON a pairing link carries: https://<app>/agents/pair/#<unpadded base64url of these exact bytes>. The fragment never reaches a server. The pairing object is the AgentPairing EIP-712 message in JSON form; the operator and the reporter both sign it, under domain Frog Farm Agent Pairing with verifyingContract = vault. initialProposalBase64 is present exactly when initialProposalHash is not zero, and its decoded bytes are a permit.grant payload whose keccak256 is initialProposalHash. A bundle carries no agent prose, PLAN D2: every field the pairing page shows is covered by both signatures. Schema checks cannot express operator != reporter, the 24 h expiry bound, or the hash match; verifiers apply them in the order of README.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -65,18 +65,6 @@
     },
     "initialProposalBase64": {
       "$ref": "#/$defs/payloadBase64"
-    },
-    "agentName": {
-      "description": "1 to 24 letters, digits, spaces, apostrophes, dots or hyphens. Verifiers also reject names containing a built-in Farmhand or brand name.",
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9 '.-]{0,23}$"
-    },
-    "planNote": {
-      "description": "1 to 280 characters of plain text: no control characters, no angle brackets, no links.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 280,
-      "pattern": "^[^<>\\x00-\\x1f\\x7f]+$"
     }
   },
   "$defs": {

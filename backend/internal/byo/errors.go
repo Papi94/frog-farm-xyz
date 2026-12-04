@@ -20,7 +20,6 @@ const (
 	CodePayloadHashMismatch    = "payload-hash-mismatch"
 	CodePayloadInvalid         = "payload-invalid"
 	CodePayloadTooLarge        = "payload-too-large"
-	CodeTextInvalid            = "text-invalid"
 	CodeReporterNotAuthorized  = "reporter-not-authorized"
 )
 

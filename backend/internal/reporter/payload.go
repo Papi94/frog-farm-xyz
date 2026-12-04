@@ -14,6 +14,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
@@ -74,11 +75,16 @@ type tick struct {
 	simulation      simulationJSON
 	simulatedOut    *big.Int
 	txHash          string
+
+	// sdk is set for a tick an SDK strategy decided, which is reported in payload v2.
+	sdk *sdkTick
 }
 
 // summarize extracts a tick from an audit record. It returns false when the tick has nothing to report: no validated
-// decision (for example a snapshot or chain read failure), or a swap on a grant the Farmhand does not configure.
-func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
+// decision (for example a snapshot or chain read failure), or a swap on a grant the Farmhand does not configure. A tick
+// an SDK strategy decided carries its v2 part (summarizeSDK), with nextCheckAt interval seconds after the tick; when
+// that part cannot be built, the tick is reported in v1 as before.
+func summarize(rec audit.Record, pairing Pairing, interval int64) (tick, bool) {
 	if rec.Policy == nil || len(rec.Decision) == 0 {
 		return tick{}, false
 	}
@@ -111,6 +117,9 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 		if t.reasonCode == "rate-limit" {
 			t.rateLimitedUntil = rateLimits(rec, pairing)
 		}
+		if sdkRecord(rec) {
+			summarizeSDK(&t, rec, pairing, interval)
+		}
 		return t, true
 	case decision.KindSwap:
 		in, out, ok := pairing.assets(d.GrantID)
@@ -135,6 +144,9 @@ func summarize(rec audit.Record, pairing Pairing) (tick, bool) {
 			}
 		}
 		summarizeExecution(&t, rec.Execution)
+		if rec.SDK != nil {
+			summarizeSDK(&t, rec, pairing, interval)
+		}
 		return t, true
 	}
 	return tick{}, false
@@ -157,6 +169,10 @@ func summarizeExecution(t *tick, x *exec.Result) {
 		if sim == nil && code == "" {
 			code = "not-simulated"
 		}
+		if sim != nil && sim.ErrorCode != "" && report.IsCode(sim.ErrorCode) {
+			// A revert with its own catalog line, such as a guarded adapter pool check.
+			code = sim.ErrorCode
+		}
 		if x.RateLimitedUntil > 0 {
 			code = "rate-limited"
 			t.simulation.RateLimitedUntil = x.RateLimitedUntil
@@ -166,6 +182,15 @@ func summarizeExecution(t *tick, x *exec.Result) {
 	if (x.Signed || x.Submitted) && x.TxHash != "" {
 		t.txHash = strings.ToLower(x.TxHash)
 	}
+}
+
+// sdkRecord reports whether an SDK strategy runs the tick: the engine's outcome is recorded, or the runner held before
+// the engine ran for a unit whose provider is the rules.
+func sdkRecord(rec audit.Record) bool {
+	if rec.SDK != nil {
+		return true
+	}
+	return rec.Provider.Name == provider.NameRules
 }
 
 // holdReason names a hold by its first failing policy check, or by the provider outcome when no check failed.

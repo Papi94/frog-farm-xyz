@@ -1,9 +1,11 @@
 #!/bin/sh
 # Cross-checks schemas/reports/vectors.json with Foundry's cast, independently of the Go generator:
 #   - type hashes, domain separators, struct hashes, and digests from cast keccak and cast abi-encode;
-#   - payload hashes from the base64-decoded payload bytes;
+#   - payload hashes from the base64-decoded payload bytes, for the v1 reports, the v2 reports (reportsV2), and the
+#     v2 payload negatives (negativeV2);
 #   - signatures from cast wallet sign --data over each vector's typed data, with anvil's public dev accounts;
-#   - for negative vectors, the rebuilt digest and the address ecrecover returns for it.
+#   - for negative vectors, the rebuilt digest and the address ecrecover returns for it (cast wallet verify --no-hash,
+#     or the ecrecover precompile through chisel when this cast has no --no-hash).
 #
 # Usage: schemas/reports/cast-check.sh            (CAST=/path/to/cast to pick a binary; needs jq)
 # sign_typed passes anvil's published test phrase to cast. Its accounts protect nothing.
@@ -97,21 +99,52 @@ while [ "$i" -lt "$n" ]; do
     i=$((i + 1))
 done
 
-n=$(v '.reports | length')
-i=0
-while [ "$i" -lt "$n" ]; do
-    name=$(v ".reports[$i].name")
-    # Hash the decoded bytes through hex: command substitution would drop the hold payload's trailing newline.
-    payload_hex=0x$(v ".reports[$i].payloadBase64" | base64 -d | od -An -v -tx1 | tr -d ' \n')
-    check "$name payloadHash" "$(v ".reports[$i].payloadHash")" "$("$cast" keccak "$payload_hex")"
-    req=$(v ".reports[$i].request | tojson")
-    set -- $(report_digest "$req")
-    check "$name structHash" "$(v ".reports[$i].structHash")" "$1"
-    check "$name digest" "$(v ".reports[$i].digest")" "$2"
-    sig=$(sign_typed "$(v ".reports[$i].typedData | tojson")" "$(anvil_index "$(v ".reports[$i].signer")")")
-    check "$name signature (cast wallet sign --data)" "$(v ".reports[$i].signature.hex")" "$sig"
-    i=$((i + 1))
-done
+# check_reports <list>: payload hash, struct hash, digest, and signature of every signed report in .<list>.
+check_reports() {
+    n=$(v ".$1 | length")
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        name=$(v ".$1[$i].name")
+        # Hash the decoded bytes through hex: command substitution would drop the hold payload's trailing newline.
+        payload_hex=0x$(v ".$1[$i].payloadBase64" | base64 -d | od -An -v -tx1 | tr -d ' \n')
+        check "$name payloadHash" "$(v ".$1[$i].payloadHash")" "$("$cast" keccak "$payload_hex")"
+        req=$(v ".$1[$i].request | tojson")
+        set -- "$1" $(report_digest "$req")
+        check "$name structHash" "$(v ".$1[$i].structHash")" "$2"
+        check "$name digest" "$(v ".$1[$i].digest")" "$3"
+        sig=$(sign_typed "$(v ".$1[$i].typedData | tojson")" "$(anvil_index "$(v ".$1[$i].signer")")")
+        check "$name signature (cast wallet sign --data)" "$(v ".$1[$i].signature.hex")" "$sig"
+        i=$((i + 1))
+    done
+}
+
+check_reports reports
+# Payload v2 reports, and the v2 payload negatives: those are signed correctly, so every hash and signature must
+# match; only their payloads break a v2 rule, which the Go and TS payload checkers test.
+check_reports reportsV2
+check_reports negativeV2
+
+# ecrecover <digest> <signature> <expected> prints the address plain ecrecover returns (no low-s check, v 27 or 28).
+# Where this cast has wallet verify --no-hash, it prints <expected> if that verifies. Otherwise it calls the EVM's
+# ecrecover precompile through chisel,
+# which runs locally (CHISEL=/path/to/chisel; by default the chisel next to cast).
+ecrecover() {
+    if "$cast" wallet verify --help 2>/dev/null | grep -q -- '--no-hash'; then
+        if "$cast" wallet verify --address "$3" --no-hash "$1" "$2" >/dev/null 2>&1; then
+            printf '%s' "$3"
+        else
+            printf '(cast wallet verify failed)'
+        fi
+        return
+    fi
+    chisel=${CHISEL:-$(dirname "$(command -v "$cast")")/chisel}
+    s=${2#0x}
+    r=$(printf '%s' "$s" | cut -c1-64)
+    ss=$(printf '%s' "$s" | cut -c65-128)
+    vv=$(printf '%d' "0x$(printf '%s' "$s" | cut -c129-130)")
+    "$chisel" eval "ecrecover(bytes32($1), $vv, bytes32(0x$r), bytes32(0x$ss))" 2>/dev/null |
+        sed -n 's/.*Data: \(0x[0-9a-fA-F]*\).*/\1/p'
+}
 
 n=$(v '.negative | length')
 i=0
@@ -132,11 +165,7 @@ while [ "$i" -lt "$n" ]; do
         check "$name digest" "$want" "$2"
         rec=$(v ".negative[$i].recovered // empty")
         if [ -n "$rec" ]; then
-            if "$cast" wallet verify --address "$rec" --no-hash "$2" "$sig" >/dev/null 2>&1; then
-                check "$name ecrecover" "$(lower "$rec")" "$(lower "$rec")"
-            else
-                check "$name ecrecover" "$rec" "(cast wallet verify failed)"
-            fi
+            check "$name ecrecover" "$(lower "$rec")" "$(lower "$(ecrecover "$2" "$sig" "$rec")")"
         fi
     fi
     i=$((i + 1))

@@ -527,7 +527,7 @@ export function HireWorkspace({
           <div className="current-settings-retry">
             <span>
               {hostedGrantsHold.error
-                ? `Couldn't read all permissions on this vault (${hostedGrantsHold.error}). Retry before hiring or stopping.`
+                ? `Couldn't read all permissions on this vault: ${hostedGrantsHold.error}. Retry before hiring or stopping.`
                 : "Checking older permissions on this vault before hiring or stopping…"}
             </span>
             {hostedGrantsHold.error && (
@@ -587,7 +587,7 @@ export function HireWorkspace({
           <div>
             <strong>Price check heads-up on {config.name}</strong>
             <p>
-              This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe. You can still build, simulate, and sign permissions normally.
+              This test pool&apos;s price is far from the Chainlink price. The price check blocks buys on-chain. You can still build, simulate, and sign permissions.
             </p>
             <small className="muted">{config.routeUnavailable}</small>
           </div>

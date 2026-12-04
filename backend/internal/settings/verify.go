@@ -438,6 +438,8 @@ func tokensOf(s Settings) []common.Address {
 	switch {
 	case s.TrenchDigger != nil:
 		stable, assets = s.TrenchDigger.Stable, s.TrenchDigger.Assets
+	case s.TrenchDiggerV2 != nil:
+		stable, assets = s.TrenchDiggerV2.Stable, s.TrenchDiggerV2.Assets
 	case s.Balancer != nil:
 		stable = s.Balancer.Stable
 		for _, b := range s.Balancer.Basket {

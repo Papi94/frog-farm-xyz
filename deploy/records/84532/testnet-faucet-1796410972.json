@@ -1,0 +1,26 @@
+{
+  "blockNumber": 67445516,
+  "chainId": 84532,
+  "cooldownSeconds": 86400,
+  "faucet": "0xac2531C63a6745Bce6A65Ca20DFe1A64565d6EE4",
+  "owner": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "schemaVersion": 1,
+  "tUSDC": {
+    "address": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
+    "claimAmount": 1000000000,
+    "decimals": 6,
+    "funded": 1000000000000
+  },
+  "tWBTC": {
+    "address": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+    "claimAmount": 1000000,
+    "decimals": 8,
+    "funded": 1000000000
+  },
+  "timestamp": 1796410972,
+  "transactions": {
+    "deploy": "0xd12dcd949e83942409b7127c6a36aabf57cdbd152d05f0f7538caa979e054296",
+    "mintTUSDC": "0xba691ac71ac6d12a6c860d01698d2ad6c23659f2b1e4a770ba9964f6cf1ee5c5",
+    "mintTWBTC": "0x14bff2924a012c61c2f508d6d5108f0b8dd765c6f0874e2268185c852c852df5"
+  }
+}
