@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
@@ -35,8 +36,17 @@ const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "w
   loading: { label: "Checking…", kind: "neutral" },
 };
 
+function farmUsd(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
+  const usd = totalUsd(state);
+  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n);
+  if (usd.value !== undefined) return { value: usd.value, partial: usd.partial, empty };
+  if (!usd.partial && empty) return { value: 0, partial: false, empty: true };
+  return { value: undefined, partial: usd.partial, empty };
+}
+
 export function FarmMapScreen() {
   const { config, account, pickChain } = useFarm();
+  const search = useSearchParams();
   const { isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
   const { list, owned, checkingRemembered } = useFarmVaults();
@@ -49,12 +59,16 @@ export function FarmMapScreen() {
   const [fenceOpen, setFenceOpen] = useState(false);
   const listButton = useRef<HTMLButtonElement>(null);
 
+  const requestedVault = search.get("vault")?.toLowerCase();
   const plotIndices = mapPlotIndices(states.map((result) => result.data));
-  const selectedIndex = plotIndices.find((index) => list[index]?.vault === selectedVault) ?? plotIndices[0];
+  const selectedIndex =
+    plotIndices.find((index) => list[index]?.vault === selectedVault) ??
+    (requestedVault ? plotIndices.find((index) => list[index]?.vault.toLowerCase() === requestedVault) : undefined) ??
+    plotIndices[0];
   const selected = selectedIndex === undefined ? undefined : list[selectedIndex];
 
   const loaded = states.flatMap(({ data }) => (data ? [data] : []));
-  const values = loaded.map(totalUsd);
+  const values = loaded.map(farmUsd);
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
   const complete = owned.isSuccess && !checkingRemembered && states.every((result) => result.isSuccess);
   const priced = complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
@@ -238,6 +252,7 @@ export function FarmMapScreen() {
         <PlantFarmModal
           onClose={() => setPlantOpen(false)}
           onConnect={() => setConnectOpen(true)}
+          onPlanted={(vault) => setSelectedVault(vault)}
         />
       )}
       {fenceOpen && <FenceRulesModal onClose={() => setFenceOpen(false)} />}
@@ -489,7 +504,7 @@ interface FieldReadProps {
 
 function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, verified, unverified, info } = useFieldDisplay(entry, state, error);
-  const usd = state ? totalUsd(state) : undefined;
+  const usd = state ? farmUsd(state) : undefined;
   const permits = verified && state ? inspectorPermits(state) : [];
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
@@ -501,7 +516,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const primaryAction = !verified
     ? { href: vault, label: "Open vault" }
     : !hasFunds
-      ? { href: vault, label: "Stock the barn" }
+      ? { href: `${vault}#stock-barn`, label: "Stock the barn" }
       : permitCount === 0n
         ? { href: vaultHref("/permissions", entry.vault), label: "Hire a Farmhand" }
         : { href: vault, label: "Open the barn" };
@@ -519,7 +534,11 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
         <div className="meadow-inspector-balance">
           <small>In the barn</small>
           <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
-          {usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>}
+          {usd?.empty ? (
+            <small>Empty barn · Chainlink USD estimate</small>
+          ) : (
+            usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>
+          )}
         </div>
 
         {heldTokens.length > 0 && (
@@ -609,26 +628,27 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
 
 function InspectorPermit({ grant, state, config }: { grant: GrantView; state: VaultState; config: ChainConfig }) {
   const status = grantStatusInfo(grant, state.nowSeconds);
+  const retired = status.label !== "Active";
   return (
-    <article className="farm-inspector-permit" aria-label={`Grant #${grant.id}`}>
+    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Grant #${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
           <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
-        {status.label !== "Active" && <Status {...status} />}
+        {retired && <Status {...status} />}
       </div>
       <GrantPermit grant={grant} state={state} config={config} compact />
       <details className="farm-permit-menu">
         <summary>Permit actions</summary>
         <div className="read-permit-actions">
-          {status.label === "Active" && (
+          {!retired && (
             <>
               <Link className="btn btn-secondary btn-small" href={permitHref(state.address, grant.id, "change")}>
                 Change limits
               </Link>
               <Link className="btn btn-danger btn-small" href={permitHref(state.address, grant.id, "pause")}>
-                Pause
+                Fire
               </Link>
             </>
           )}
@@ -643,7 +663,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
 
 function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
-  const usd = state ? totalUsd(state) : undefined;
+  const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];

@@ -2288,6 +2288,251 @@ body {
   color: var(--ff-sage-ink);
 }
 
+/* Real-state 4-step Plant-a-Farm stepper */
+.plant-stepper {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #faf3e1 0%, #f1e3c3 100%);
+}
+
+.plant-step {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+  min-width: 0;
+}
+
+.plant-step-peg {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid #968764;
+  background: #fffdf6;
+  font-size: 0.72rem;
+  color: var(--ff-sage-ink);
+}
+
+.plant-step-peg .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.plant-step.is-current {
+  color: var(--ff-ink);
+}
+
+.plant-step.is-current .plant-step-peg {
+  border-color: var(--ff-ink);
+  background: var(--ff-gold);
+  color: var(--ff-ink);
+  box-shadow: 0 2px 0 rgba(22, 46, 32, 0.25);
+}
+
+.plant-step.is-done {
+  color: var(--ff-pine);
+}
+
+.plant-step.is-done .plant-step-peg {
+  border-color: var(--ff-pine);
+  background: var(--ff-moss);
+  color: #fffdf5;
+}
+
+.plant-confirmed-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 2px solid var(--ff-moss);
+  border-radius: 14px;
+  background: #edf5e1;
+}
+
+/* Barn "Stock the barn" deposit desk */
+.barn-stock-card {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fcf6e4 0%, #f5e9cc 100%);
+  box-shadow: 0 4px 0 rgba(22, 46, 32, 0.16);
+}
+
+.barn-stock-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+}
+
+.barn-stock-head h2 {
+  margin: 4px 0 4px;
+  font-family: var(--display);
+  font-size: 1.28rem;
+}
+
+.barn-stock-head p {
+  margin: 0;
+  max-width: 52ch;
+}
+
+.barn-stock-form {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1.5px dashed #c4b080;
+}
+
+.barn-stock-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.barn-stock-packet {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 10px 14px;
+  border: 2px solid #ad996e;
+  border-radius: 12px;
+  background: #fffdf6;
+  color: var(--ff-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.barn-stock-packet small {
+  font-size: 0.74rem;
+  color: var(--ff-sage-ink);
+  font-family: var(--mono);
+}
+
+.barn-stock-packet.is-selected {
+  border-color: var(--ff-ink);
+  background: #fff9e5;
+  box-shadow: inset 0 3px 0 var(--ff-gold), 0 3px 0 var(--ff-ink);
+}
+
+.barn-stock-amount-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.barn-stock-amount-row .field {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.barn-stock-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.barn-stock-preview {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1.5px solid #c9b68a;
+  border-radius: 12px;
+  background: #fffdf6;
+}
+
+.barn-stock-preview > p {
+  margin: 0;
+}
+
+/* Retired / Archived Permits — clearly no trading authority */
+.permit-retired-box {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1.5px dashed #b2a38a;
+  border-radius: 10px;
+  background: #f4f1e6;
+}
+
+.permit-retired-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 0.84rem;
+  color: #6b433b;
+}
+
+.permit-retired-zero {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #cdb8af;
+  background: #fbf3ef;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #7d291e;
+}
+
+.permit-retired-box p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.game-folio-sheet .ws-grant-card[data-retired],
+.farm-inspector-permit[data-retired] {
+  border-style: dashed;
+  border-color: #9f937c;
+  background: #f8f5ec;
+  box-shadow: none;
+}
+
+.farm-inspector-permit[data-retired] {
+  padding: 12px 14px;
+  border-width: 2px;
+  border-radius: 12px;
+}
+
+.barn-retired-section {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 2px dashed #c7b897;
+  display: grid;
+  gap: 14px;
+}
+
+.barn-retired-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.barn-retired-head h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.15rem;
+  color: var(--ff-sage-ink);
+}
+
 @media (max-width: 640px) {
   .barn-hero-body {
     padding: 16px;
@@ -2369,6 +2614,20 @@ body {
   .game-folio-sheet .flow-withdraw-sheet .flow-amount-field input {
     font-size: 1.9rem;
     min-height: 66px;
+  }
+
+  .plant-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .barn-stock-card {
+    padding: 14px;
+  }
+
+  .barn-stock-packet {
+    flex: 1 1 130px;
   }
 }
 

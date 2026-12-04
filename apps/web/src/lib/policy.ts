@@ -43,6 +43,7 @@ export function parseGrantId(text: string, nextGrantId: bigint): { id?: bigint; 
   if (!/^\d+$/.test(trimmed)) return { error: "Enter a grant id such as 7." };
   const id = BigInt(trimmed);
   if (id < 1n) return { error: "Grant ids start at 1." };
+  if (nextGrantId <= 1n) return { error: "This vault has not issued any permits yet." };
   if (id >= nextGrantId) return { error: `This vault has issued grants 1–${nextGrantId - 1n} so far.` };
   return { id };
 }

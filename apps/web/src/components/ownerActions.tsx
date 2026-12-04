@@ -67,7 +67,7 @@ export function useRevoke(
   const ids = grants?.map((g) => g.id) ?? [];
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? "Pause this permit" : "Call the Farmhand in"}
+      title={options?.pause ? "Send this Farmhand home for good?" : "Call the Farmhand in"}
       seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
@@ -80,7 +80,7 @@ export function useRevoke(
             .map((g) => `#${g.id} ${symbolOf(state, g.tokenIn, scope.config)} → ${symbolOf(state, g.tokenOut, scope.config)}, operator ${shortAddress(g.operator)}`)
             .join("; "),
         ],
-        ["Effect", "Every later execution with these grants reverts with GrantRevokedError"],
+        ["Effect", "Permanently revokes these permits on-chain; every later trade reverts with GrantRevokedError"],
         ["Funds transferred", "None"],
       ]}
       config={scope.config}
@@ -94,8 +94,12 @@ export function useRevoke(
       }
       onClose={close}
     >
-      {options?.pause && <Notice kind="warning">Pausing permanently revokes this grant and blocks every later trade under it.</Notice>}
-      <Notice kind="warning">Revocation does not undo swaps that already executed. Proposed but unexecuted actions are blocked once it confirms.</Notice>
+      {options?.pause && (
+        <Notice kind="warning">
+          <strong>This cannot be undone.</strong> Firing permanently revokes this permit on-chain and stops every future trade under it. Your tokens stay safe in the barn, and you can hire again later with a fresh permit.
+        </Notice>
+      )}
+      <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>
     </OwnerTxDialog>
   );
   return { dialog, open: setGrants };

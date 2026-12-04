@@ -13,6 +13,7 @@ import type { SupportedChainId } from "@/config/wagmi";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { useTx, useWatchedVaults } from "@/lib/hooks";
+import type { TxState } from "@/lib/tx";
 import { useFarm, vaultHref } from "./FarmContext";
 import { Icon } from "./icons";
 import { SpotArt } from "./SpotArt";
@@ -174,8 +175,48 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Real-state 4-step progress trail for planting a farm vault (driven by live tx state, never hardcoded). */
+export function PlantProgressStepper({ status, planted }: { status: TxState["status"]; planted: boolean }) {
+  const activeStep = planted || status === "confirmed" ? 4 : status === "pending" || status === "unconfirmed" ? 3 : status === "signing" ? 2 : 1;
+  const steps = [
+    { n: 1, label: "Review" },
+    { n: 2, label: "Sign" },
+    { n: 3, label: "Confirming" },
+    { n: 4, label: "Planted" },
+  ] as const;
+
+  return (
+    <ol className="plant-stepper" aria-label="Planting progress">
+      {steps.map((step) => {
+        const done = planted ? true : step.n < activeStep;
+        const current = !planted && step.n === activeStep;
+        return (
+          <li
+            key={step.n}
+            className={`plant-step ${done ? "is-done" : current ? "is-current" : "is-upcoming"}`}
+            aria-current={current ? "step" : undefined}
+          >
+            <span className="plant-step-peg" aria-hidden="true">
+              {done ? <Icon name="check" /> : step.n}
+            </span>
+            <span>{step.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** Tactile in-world planting modal: deploys a real vault via FrogVaultFactory.createVault(owner), or verifies & adds an existing one. */
-export function PlantFarmModal({ onClose, onConnect }: { onClose: () => void; onConnect: () => void }) {
+export function PlantFarmModal({
+  onClose,
+  onConnect,
+  onPlanted,
+}: {
+  onClose: () => void;
+  onConnect: () => void;
+  onPlanted?: (vault: Address) => void;
+}) {
   const { config, account, canSign, pickChain } = useFarm();
   const { isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
@@ -215,6 +256,7 @@ export function PlantFarmModal({ onClose, onConnect }: { onClose: () => void; on
     if (created) {
       watched.add(created.args.vault);
       setCreatedField({ address: created.args.vault, chainId: config.id, owner: account });
+      onPlanted?.(created.args.vault);
     }
   };
 
@@ -249,8 +291,11 @@ export function PlantFarmModal({ onClose, onConnect }: { onClose: () => void; on
       footer={
         createdHere ? (
           <>
-            <Link className="game-btn game-btn-wood" href={vaultHref("/vault", createdHere)} onClick={onClose}>
-              Open the barn
+            <Link className="game-btn game-btn-wood" href={`/?vault=${createdHere}`} onClick={onClose}>
+              See farm in meadow
+            </Link>
+            <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#stock-barn`} onClick={onClose}>
+              Stock the barn
             </Link>
             <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", createdHere)} onClick={onClose}>
               Hire a Farmhand <Icon name="arrow" />
@@ -301,13 +346,18 @@ export function PlantFarmModal({ onClose, onConnect }: { onClose: () => void; on
                 disabled={tx.busy}
               >
                 <Icon name="sprout" />
-                {tx.busy ? "Planting on-chain…" : `Plant farm on ${config.name}`}
+                {tx.state.status === "signing"
+                  ? "Confirm in wallet…"
+                  : tx.state.status === "pending"
+                    ? "Confirming on-chain…"
+                    : `Plant farm on ${config.name}`}
               </button>
             )}
           </>
         )
       }
     >
+      <PlantProgressStepper status={tx.state.status} planted={Boolean(createdHere)} />
       <div className="game-modal-intro">
         <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
         <div>

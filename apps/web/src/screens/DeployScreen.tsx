@@ -9,7 +9,7 @@ import { writeContract } from "wagmi/actions";
 import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { useFarm, vaultHref } from "@/components/FarmContext";
-import { ConnectWalletModal } from "@/components/GameModals";
+import { ConnectWalletModal, PlantProgressStepper } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, TxStatus } from "@/components/ui";
@@ -100,10 +100,13 @@ export function DeployScreen() {
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
           <div className="stack ledger-form-body">
+            <PlantProgressStepper status={tx.state.status} planted={Boolean(createdHere)} />
             <div className="game-modal-intro">
               <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
               <p className="game-modal-lead">
-                Your farm starts empty, with no swap tools enabled and no Farmhands hired. Every farm is identified cleanly by its vault address and chain.
+                {createdHere
+                  ? `Your new FrogVault is live on ${config.name}. Next, visit it in the meadow, stock your barn with tokens, or hire a Farmhand.`
+                  : "Your farm starts empty, with no swap tools enabled and no Farmhands hired. Every farm is identified cleanly by its vault address and chain."}
               </p>
             </div>
 
@@ -171,20 +174,41 @@ export function DeployScreen() {
                   onClick={create}
                   disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}
                 >
-                  <Icon name="sprout" /> Plant farm on {config.name}
+                  <Icon name="sprout" />{" "}
+                  {createdHere
+                    ? "Farm planted"
+                    : tx.state.status === "signing"
+                      ? "Confirm in wallet…"
+                      : tx.state.status === "pending"
+                        ? "Confirming on-chain…"
+                        : `Plant farm on ${config.name}`}
                 </button>
               )}
             </div>
 
             {(!createdField || createdHere) && <TxStatus config={config} state={tx.state} />}
             {createdHere && (
-              <div className="actions">
-                <Link className="game-btn game-btn-gold" href={vaultHref("/vault", createdHere)}>
-                  Stock the barn
-                </Link>
-                <Link className="game-btn game-btn-wood" href={vaultHref("/permissions", createdHere)}>
-                  Hire your first Farmhand
-                </Link>
+              <div className="plant-confirmed-card">
+                <div className="game-key-badge">
+                  <Icon name="check" />
+                  <div>
+                    <small>Your new farm is planted on {config.name}</small>
+                    <strong>
+                      <AddressText config={config} address={createdHere} />
+                    </strong>
+                  </div>
+                </div>
+                <div className="actions">
+                  <Link className="game-btn game-btn-gold" href={`/?vault=${createdHere}`}>
+                    See your farm in the meadow <Icon name="arrow" />
+                  </Link>
+                  <Link className="game-btn game-btn-wood" href={`${vaultHref("/vault", createdHere)}#stock-barn`}>
+                    Stock the barn
+                  </Link>
+                  <Link className="game-btn game-btn-wood" href={vaultHref("/permissions", createdHere)}>
+                    Hire your first Farmhand
+                  </Link>
+                </div>
               </div>
             )}
           </div>

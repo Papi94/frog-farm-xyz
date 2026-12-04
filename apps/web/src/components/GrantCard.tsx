@@ -48,8 +48,14 @@ export function GrantCard({
     { label: tIn.symbol, config: cfgIn },
     { label: tOut.symbol, config: cfgOut },
   ]);
+  const retired = status !== "active";
   return (
-    <article className="card ws-grant-card read-permit" data-selected={selected || undefined} aria-label={`Grant #${g.id}`}>
+    <article
+      className="card ws-grant-card read-permit"
+      data-selected={selected || undefined}
+      data-retired={retired || undefined}
+      aria-label={`Grant #${g.id}`}
+    >
       <div className="ws-grant-heading">
         <div>
           <PermitStamp>Grant #{g.id.toString()}</PermitStamp>
