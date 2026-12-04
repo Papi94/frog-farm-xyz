@@ -41,6 +41,8 @@ type ChainBatch struct {
 	To     uint64      `json:"to"`
 	ToHash common.Hash `json:"toHash"`
 	Logs   []RawLog    `json:"logs,omitempty"`
+	// Txs are the settings transactions among the logs' transactions, in chain order.
+	Txs []TxFact `json:"txs,omitempty"`
 }
 
 // Vault is an indexed vault created by the configured factory.
@@ -176,6 +178,7 @@ type vaultState struct {
 	grantOrder []string
 	executions []Execution
 	ownerCalls []OwnerCall
+	settings   vaultSettings
 }
 
 type stream struct {
@@ -193,6 +196,7 @@ type grantRef struct {
 }
 
 type state struct {
+	chainID    uint64
 	factory    common.Address
 	cursor     *Cursor
 	vaults     map[common.Address]*vaultState
@@ -202,8 +206,9 @@ type state struct {
 	grantStreams map[grantRef][]StreamKey
 }
 
-func newState(factory common.Address) *state {
+func newState(chainID uint64, factory common.Address) *state {
 	return &state{
+		chainID:      chainID,
 		factory:      factory,
 		vaults:       map[common.Address]*vaultState{},
 		streams:      map[StreamKey]*stream{},
@@ -220,7 +225,35 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 			}
 		}
 	}
+	facts := map[common.Hash]TxFact{}
+	for _, f := range b.Txs {
+		facts[f.Hash] = f
+	}
+	// A settings transaction is evaluated after its last log, so the grants it created count. A transaction's logs
+	// are contiguous in chain order.
+	var txLogs []RawLog
+	flush := func() {
+		if len(txLogs) == 0 {
+			return
+		}
+		last := txLogs[len(txLogs)-1]
+		if f, ok := facts[last.TxHash]; ok {
+			var own []RawLog
+			for _, l := range txLogs {
+				if l.Address == f.Vault {
+					own = append(own, l)
+				}
+			}
+			st.applySettings(f, last.BlockTime, own)
+			delete(facts, last.TxHash)
+		}
+		txLogs = txLogs[:0]
+	}
 	for _, l := range b.Logs {
+		if len(txLogs) > 0 && (txLogs[0].TxHash != l.TxHash || txLogs[0].Block != l.Block) {
+			flush()
+		}
+		txLogs = append(txLogs, l)
 		if l.Address == st.factory {
 			continue
 		}
@@ -236,6 +269,7 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 			logger.Warn("skipping malformed vault log", "event", name, "block", l.Block, "logIndex", l.Index)
 		}
 	}
+	flush()
 	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
 }
 
@@ -268,6 +302,11 @@ func (st *state) addVault(l RawLog) error {
 
 func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 	switch name {
+	case evAdapterSet:
+		// Followed only to find settings-only updates; adapter state is read from the chain where needed.
+		if len(l.Topics) != 2 {
+			return errLayout
+		}
 	case evOwnershipTransferred:
 		if len(l.Topics) != 3 {
 			return errLayout

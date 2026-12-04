@@ -1,0 +1,32 @@
+{
+  "description": "Targets of 50 and 45 sum to 95, above 90.",
+  "settings": {
+    "schemaVersion": "1",
+    "farmhand": "weathervane",
+    "rulebook": "weathervane-btc-1.1.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "basket": [
+      {
+        "asset": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "targetPct": 50,
+        "trimAbovePct": 60
+      },
+      {
+        "asset": "0x00000000000000000000000000000000000e7401",
+        "targetPct": 45,
+        "trimAbovePct": 60
+      }
+    ],
+    "comfort": "careful",
+    "decisionModel": "rules-only",
+    "newsCaution": "standard",
+    "execution": "swap"
+  },
+  "expect": [
+    {
+      "code": "basket-target-total",
+      "path": "/basket"
+    }
+  ]
+}

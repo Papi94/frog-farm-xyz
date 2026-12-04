@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:farmhands:trench-digger:v1",
+  "title": "Trench Digger settings, version 1",
+  "description": "The owner's routine for the Trench Digger: buy one or more assets whenever the market drops by the amounts the owner sets, and never sell. The settings travel in the owner's hire transaction (FFS1 suffix) and can only make the Farmhand do less than the on-chain permit allows. Grant IDs and the vault are not part of the settings: they come from the transaction.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "farmhand",
+    "rulebook",
+    "chainId",
+    "stable",
+    "assets",
+    "triggers",
+    "buySize",
+    "cooldownHours",
+    "maxBuysPerDay",
+    "priceSource",
+    "maxSourceGapPct"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "farmhand": {
+      "const": "trench-digger"
+    },
+    "rulebook": {
+      "description": "The rulebook version the settings were written for. The runner refuses settings for a rulebook it does not run.",
+      "enum": [
+        "trench-digger-1.0.0"
+      ]
+    },
+    "chainId": {
+      "description": "EVM chain ID. It must equal the chain of the transaction that carries the settings.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "stable": {
+      "description": "The stable token the Farmhand pays with and sells into: the tokenIn of its buy grants.",
+      "$ref": "#/$defs/address"
+    },
+    "assets": {
+      "description": "Tokens to buy, each once and never the stable. Each is the tokenOut of a buy grant and comes from the chain's token registry.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/address"
+      }
+    },
+    "triggers": {
+      "description": "Dip triggers, checked per asset. Any one firing makes a buy due.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "drop24hPct"
+              },
+              "pct": {
+                "description": "Fires when the price is down at least this many percent over 24 hours.",
+                "type": "number",
+                "minimum": 0.5,
+                "maximum": 50
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "days",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "belowHighPct"
+              },
+              "days": {
+                "description": "Look-back in whole days.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "pct": {
+                "description": "Fires when the price is at least this many percent below its highest price over the look-back.",
+                "type": "number",
+                "minimum": 1,
+                "maximum": 80
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "days",
+              "pct"
+            ],
+            "properties": {
+              "kind": {
+                "const": "belowAvgPct"
+              },
+              "days": {
+                "description": "Look-back in whole days.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90
+              },
+              "pct": {
+                "description": "Fires when the price is at least this many percent below its average price over the look-back.",
+                "type": "number",
+                "minimum": 1,
+                "maximum": 80
+              }
+            }
+          }
+        ]
+      }
+    },
+    "buySize": {
+      "description": "Stable spent per buy. At most every buy grant's per-trade cap.",
+      "$ref": "#/$defs/amount"
+    },
+    "deeperDipMultiplier": {
+      "description": "Optional size tiers. When the dip reaches twice the firing trigger's percentage the buy is buySize x m, and at three times it is buySize x m x m, rounded down to raw units. The largest tier must still fit every buy grant's per-trade cap.",
+      "type": "number",
+      "exclusiveMinimum": 1,
+      "maximum": 3
+    },
+    "cooldownHours": {
+      "description": "Minimum hours between two buys of the same asset.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 168
+    },
+    "maxBuysPerDay": {
+      "description": "Most buys of one asset in any 24 hours. At most what the asset's buy grant rate limit allows in a day.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 24
+    },
+    "priceSource": {
+      "description": "Price the triggers read: coinbase (the public keyless API; the UI default) or chainlink. The other source is always the cross-check.",
+      "enum": [
+        "coinbase",
+        "chainlink"
+      ]
+    },
+    "maxSourceGapPct": {
+      "description": "The Farmhand holds while the gap between Coinbase and Chainlink is at or above this many percent. The UI default is 2.",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 10
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Token address as 0x plus 40 lowercase hex digits. Lowercase only, so one token has one spelling and one settings hash.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "amount": {
+      "description": "Positive decimal amount in units of the stable token, such as \"10\" or \"12.5\". No exponent, sign, leading zeros, or trailing fractional zeros, so each amount has one spelling.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 31,
+      "pattern": "^(0|[1-9][0-9]{0,11})(\\.[0-9]{0,17}[1-9])?$",
+      "not": {
+        "const": "0"
+      }
+    }
+  }
+}
