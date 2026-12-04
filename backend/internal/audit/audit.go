@@ -60,6 +60,11 @@ type Record struct {
 	Error         string           `json:"error,omitempty"`
 	// SDK is set on ticks decided by an SDK strategy: the engine's outcome and the signal fetches.
 	SDK *SDKTick `json:"sdk,omitempty"`
+	// ParamsHash identifies the owner's parameters the tick ran under. For a hosted (fleet) tick it is the verified
+	// settingsHash, keccak256 of the canonical settings JSON in the owner's transaction, and SettingsTx is that
+	// transaction.
+	ParamsHash string `json:"paramsHash,omitempty"`
+	SettingsTx string `json:"settingsTx,omitempty"`
 
 	// Report is set only on the separate records the reporter writes for a signed-report or authorization ingest
 	// that failed, was rejected, was skipped, or needed retries. Such records carry no execution, so they never count

@@ -14,6 +14,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/trenchdigger"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 )
 
@@ -110,6 +111,45 @@ func TestPolicyClampsAnUnclampedTarget(t *testing.T) {
 	res, err = h.fh.Policy.DecideSized(context.Background(), now, snap, ans, nil, nil)
 	if err != nil || res.Kind != decision.KindHold {
 		t.Fatalf("nil target: %+v %v", res, err)
+	}
+}
+
+// seller asks to sell everything.
+type seller struct{}
+
+func (seller) Name() string    { return "greedy-test" }
+func (seller) Version() string { return "1.0.0" }
+func (seller) Decide(_ context.Context, s sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	return sdk.Sell(s.Asset.Token.Symbol, big.NewInt(1e8)), []sdk.Reason{sdk.R("want-all")}
+}
+
+// The hosted runner's fleet-wide gas hold reaches buys only: a buy the strategy decided is held with the gate's check
+// as the reason and nothing is signed, while a sell never asks the gate.
+func TestBuyGateHoldsOnlyBuys(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceHold, 1), okSim)
+	withSDK(t, h, greedySpec(false), `{}`)
+	asked := 0
+	h.fh.BuyGate = func() *policy.Check {
+		asked++
+		return &policy.Check{Name: "operator-gas-low", OK: false, Detail: "fleet: below the reserve"}
+	}
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 || rec.Policy == nil || rec.Policy.Kind != decision.KindHold || rec.Policy.Reason != "operator-gas-low" ||
+		rec.Execution != nil || len(h.chain.Sent) != 0 || rec.SDK.Outcome.Action != sdk.ActionBuy {
+		t.Fatalf("buy not held by the gate: asked %d policy %+v", asked, rec.Policy)
+	}
+
+	h = newHarness(t, provider.NewMock("mock-1", decision.ChoiceHold, 1), okSim)
+	spec := greedySpec(false)
+	spec.Sells = true
+	spec.Build = func(any) (sdk.Parts, error) { return sdk.Parts{Strategy: seller{}}, nil }
+	withSDK(t, h, spec, `{}`)
+	h.fh.BuyGate = func() *policy.Check { t.Fatal("a sell asked the buy gate"); return nil }
+	if _, err := h.fh.Tick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 
