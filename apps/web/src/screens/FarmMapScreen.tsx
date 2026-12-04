@@ -7,7 +7,6 @@ import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
-import { FarmExploreMock, type ExploreVariant } from "@/components/FarmExploreMock";
 import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
@@ -63,9 +62,6 @@ export function FarmMapScreen() {
   const listButton = useRef<HTMLButtonElement>(null);
 
   const requestedVault = search.get("vault")?.toLowerCase();
-  const rawExplore = search.get("explore")?.toUpperCase();
-  const exploreMode: ExploreVariant | undefined =
-    rawExplore === "A" || rawExplore === "B" || rawExplore === "C" ? rawExplore : undefined;
   const plotIndices = mapPlotIndices(states.map((result) => result.data));
   const selectedIndex =
     plotIndices.find((index) => list[index]?.vault === selectedVault) ??
@@ -143,24 +139,6 @@ export function FarmMapScreen() {
           </div>
           <div className="meadow-vista-spacer" aria-hidden="true" />
         </section>
-      ) : exploreMode ? (
-        <FarmExploreMock
-          mode={exploreMode}
-          config={config}
-          account={account}
-          liveChains={liveChains}
-          list={list}
-          states={states.map((result) => result.data)}
-          selected={selected}
-          selectedIndex={selectedIndex}
-          onSelectVault={(vault) => setSelectedVault(vault)}
-          onConnect={() => setConnectOpen(true)}
-          onPlant={() => setPlantOpen(true)}
-          onSwitchLive={(chain) => {
-            pickChain(chain.id);
-            if (isConnected) switchChain({ chainId: chain.id as SupportedChainId });
-          }}
-        />
       ) : isEmptyState ? (
         <EmptyMeadowStage
           account={account}

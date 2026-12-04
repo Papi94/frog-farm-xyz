@@ -375,7 +375,7 @@ const WeathervaneSchema = {
 } as const;
 export const validateWeathervaneShape = (value: unknown) => schemaIssues(WeathervaneSchema, value);
 
-export type WeathervaneV2Settings = { "schemaVersion": "2"; "farmhand": "weathervane"; "rulebook": "regime-switch-2.0.0"; "chainId": number; "stable": string; "asset": string; "maDays": number; "hysteresisPct": number; "riskOnSharePct": number; "rebalanceBandPct": number; "lossParkPct": number; "onPark": "hold" | "exit-to-cash"; "resumeNonce": number; "fillCostAlertBps"?: number; "decisionModel": "off" | "on"; "newsGate": "on" | "off" };
+export type WeathervaneV2Settings = { "schemaVersion": "2"; "farmhand": "weathervane"; "rulebook": "regime-switch-2.0.0"; "chainId": number; "stable": string; "asset": string; "maDays": number; "hysteresisPct": number; "riskOnSharePct": number; "rebalanceBandPct": number; "lossParkPct": number; "onPark": "hold" | "exit-to-cash"; "resumeNonce": number; "fillCostAlertBps"?: number; "decisionModel": "off" | "shadow" | "on"; "modelThresholdPct"?: number; "newsGate": "on" | "off" };
 const WeathervaneV2Schema = {
   "type": "object",
   "additionalProperties": false,
@@ -463,8 +463,14 @@ const WeathervaneV2Schema = {
     "decisionModel": {
       "enum": [
         "off",
+        "shadow",
         "on"
       ]
+    },
+    "modelThresholdPct": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 80
     },
     "newsGate": {
       "enum": [

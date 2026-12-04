@@ -35,7 +35,7 @@ import { buildSetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { encodeSingleHop, encodeTokenPair, encodeV4PoolKey, hasHooks, isDynamicFee, routeHash, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { checkSetupRouteAvailability, type RouteAvailability } from "@/lib/routeAvailability";
-import { wasSubmitted } from "@/lib/tx";
+import { wasSubmitted, type TxOutcome } from "@/lib/tx";
 import {
   buildFloorSimulation,
   buildSetupCalls,
@@ -567,24 +567,38 @@ function HireController({
 
   const sign = async () => {
     if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
+    const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+    if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
+      setReviewError("Build and simulate a fresh transaction for this vault before signing.");
+      return;
+    }
     if (currentReview.hireReview && !currentReview.hireReview.canSign) return;
+    setReviewError(undefined);
     const expectedFirstId = state.nextGrantId;
     const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
     const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
     const isKnownFarmhand = draft.farmhand !== "custom";
     const bundle = buildCanonicalSettings(draft, config.id);
 
-    const outcome = currentReview.hireReview
-      ? await hire.sign(currentReview.hireReview)
-      : await tx.run(config.id, () =>
-          writeContract(wagmiConfig, {
-            chainId: config.id,
-            address: state.address,
-            abi: frogVaultAbi,
-            functionName: "multicall",
-            args: [currentReview.calls!.map((c) => c.data)],
-          }),
-        );
+    let outcome: TxOutcome;
+    try {
+      outcome = isHostedBasket
+        ? await hire.sign(currentReview.hireReview!)
+        : await tx.run(config.id, () =>
+            writeContract(wagmiConfig, {
+              chainId: config.id,
+              address: state.address,
+              abi: frogVaultAbi,
+              functionName: "multicall",
+              args: [currentReview.calls!.map((c) => c.data)],
+            }),
+          );
+    } catch (e) {
+      setReviewError(errorMessage(e));
+      setReview(null);
+      setAcknowledged(false);
+      return;
+    }
     if (wasSubmitted(outcome)) {
       setReview(null);
       setAcknowledged(false);

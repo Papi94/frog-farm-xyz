@@ -83,12 +83,6 @@ export interface HireWorkspaceProps {
   ownerActions: boolean;
   knownOperator?: Address;
   initialFarmhand?: HireFarmhandId;
-  /** Optional token registry override for test harnesses (defaults strictly to live config.tokens). */
-  registryTokens?: readonly TokenInfo[];
-  /** Optional readiness override for test harnesses (defaults strictly to live chain reads). */
-  overrideChecks?: readonly BasketAssetCheck[];
-  /** Optional label banner rendered only by test-only fixture harnesses. */
-  fixtureBanner?: string;
   /** Renders existing owner-action note banner. */
   ownerNote?: ReactNode;
   /** Renders existing Advanced adapter/token-feed disclosure body wired to live state. */
@@ -145,9 +139,6 @@ export function HireWorkspace({
   account,
   ownerActions,
   knownOperator,
-  registryTokens,
-  overrideChecks,
-  fixtureBanner,
   ownerNote,
   advancedBody,
   customOperatorAddress,
@@ -187,18 +178,17 @@ export function HireWorkspace({
     [registry],
   );
   const tokens = useMemo(() => {
-    if (registryTokens) return registryTokens;
     if (draft.farmhand !== "custom" && registry.settlement) {
       return [registry.settlement, ...registry.assets];
     }
     return config.tokens;
-  }, [registryTokens, draft.farmhand, registry, config.tokens]);
+  }, [draft.farmhand, registry, config.tokens]);
   const stableOptions = useMemo(() => {
-    if (!registryTokens && draft.farmhand !== "custom" && registry.settlement) {
+    if (draft.farmhand !== "custom" && registry.settlement) {
       return [registry.settlement];
     }
     return tokens.filter(isStableToken);
-  }, [registryTokens, draft.farmhand, registry, tokens]);
+  }, [draft.farmhand, registry, tokens]);
   const marketOptions = useMemo(
     () => tokens.filter((t) => t.address.toLowerCase() !== draft.stableAddress.toLowerCase()),
     [tokens, draft.stableAddress],
@@ -215,15 +205,16 @@ export function HireWorkspace({
   const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
   const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
-  const assetChecks = useMemo(() => {
-    if (overrideChecks) return overrideChecks;
-    return deriveBasketAssetChecks({
-      config,
-      state,
-      basket: draft.basket,
-      routeChecks: review?.routeChecks,
-    });
-  }, [overrideChecks, config, state, draft.basket, review?.routeChecks]);
+  const assetChecks = useMemo(
+    () =>
+      deriveBasketAssetChecks({
+        config,
+        state,
+        basket: draft.basket,
+        routeChecks: review?.routeChecks,
+      }),
+    [config, state, draft.basket, review?.routeChecks],
+  );
 
   const checkByAddr = useMemo(
     () => new Map(assetChecks.map((c) => [c.address.toLowerCase(), c])),
@@ -474,12 +465,6 @@ export function HireWorkspace({
 
   return (
     <div className="hire-workspace">
-      {fixtureBanner && (
-        <div className="hire-fixture-banner" role="note">
-          <Icon name="eye" /> {fixtureBanner}
-        </div>
-      )}
-
       {ownerNote}
 
       {currentSettings && (
@@ -1189,11 +1174,11 @@ export function HireWorkspace({
                   <select
                     value={draft.decisionModel}
                     onChange={(e) =>
-                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "off" | "on" }))
+                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "off" | "shadow" }))
                     }
                   >
                     <option value="off">Off · fixed rules only</option>
-                    <option value="on">Shadow · checks buys only, never forces live use</option>
+                    <option value="shadow">Shadow · records buy checks without blocking trades</option>
                   </select>
                 </label>
                 <label className="field">

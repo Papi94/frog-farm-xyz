@@ -2,6 +2,7 @@ import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { getChainConfig, type TokenInfo } from "@/config/chains";
 import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
+import vectors from "../../../../schemas/farmhands/vectors.json";
 import {
   buildCanonicalSettings,
   buildHireContractHeadline,
@@ -184,5 +185,25 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(headline).toContain("50-day average");
     expect(headline).toContain("News Gate");
     expect(headline).not.toMatch(/[()—]/);
+  });
+
+  it("matches official Go weathervane.v2 settingsHash and suffixHex byte for byte on Hedera testnet", () => {
+    const hedera = getChainConfig(296)!;
+    const baseDraft = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+    const offBundle = buildCanonicalSettings(baseDraft, 296)!;
+    const goOff = vectors.settings.find((v) => v.name === "weathervane.v2/hedera-btc-defaults")!;
+    expect(offBundle.canonicalJson).toBe(goOff.canonical);
+    expect(offBundle.hash).toBe(goOff.settingsHash);
+    expect(offBundle.dataSuffix).toBe(goOff.suffixHex);
+
+    const shadowBundle = buildCanonicalSettings({ ...baseDraft, decisionModel: "shadow" }, 296)!;
+    const goShadow = vectors.settings.find((v) => v.name === "weathervane.v2/model-shadow")!;
+    expect(shadowBundle.canonicalJson).toBe(goShadow.canonical);
+    expect(shadowBundle.hash).toBe(goShadow.settingsHash);
+    expect(shadowBundle.dataSuffix).toBe(goShadow.suffixHex);
   });
 });

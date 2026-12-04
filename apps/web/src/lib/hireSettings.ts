@@ -10,7 +10,7 @@ import type { WizardForm } from "./wizard";
 
 export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
-export type DecisionModelMode = "off" | "on";
+export type DecisionModelMode = "off" | "shadow";
 export type NewsGateMode = "on" | "off";
 export type OnParkMode = "hold" | "exit-to-cash";
 export type PriceSourceMode = "coinbase" | "chainlink";
@@ -987,7 +987,7 @@ export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   const gateText = draft.newsGate === "on"
     ? "News Gate pauses new buys around Fed and CPI news, USDC depegs, and major shocks."
     : "News Gate is off.";
-  const modelText = draft.decisionModel === "on"
+  const modelText = draft.decisionModel === "shadow"
     ? "Decision model shadow check enabled before buys."
     : "Fixed rules only, decision model off.";
   return `Hold ${draft.riskOnSharePct}% in ${asset} more than ${draft.hysteresisPct}% above its ${draft.maDays}-day average, move to ${draft.stableSymbol} more than ${draft.hysteresisPct}% below, and hold steady in between. ${gateText} ${modelText}`;
