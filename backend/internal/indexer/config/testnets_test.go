@@ -19,12 +19,15 @@ func TestTestnetConfigs(t *testing.T) {
 	// blockNumber of that transaction's receipt (cast receipt <hash> blockNumber):
 	//   296:   0x9e8b934768757733ef238ace7493aa4cac0cfca53c1d6302a62d7f2877458377 -> 43891186
 	//   84532: 0xcd08fdddffbf8fbbf7cbff916f41e3b82a035d734610652c9493fca7a8aec8c8 -> 67025755
+	// Hedera has deterministic finality, so its indexer waits 3 blocks (the margin covers Hashio node lag) and a new
+	// hire reaches the indexer within seconds; Base Sepolia keeps 10.
 	cases := []struct {
-		name, record string
-		startBlock   uint64
+		name, record  string
+		startBlock    uint64
+		confirmations uint64
 	}{
-		{"indexer.hedera-testnet.json", "296/hedera-demo-1796328065.json", 43891186},
-		{"indexer.base-sepolia.json", "84532/deploy-1796327008.json", 67025755},
+		{"indexer.hedera-testnet.json", "296/hedera-demo-1796328065.json", 43891186, 3},
+		{"indexer.base-sepolia.json", "84532/deploy-1796327008.json", 67025755, 10},
 	}
 	for _, tc := range cases {
 		name, record := tc.name, tc.record
@@ -40,6 +43,9 @@ func TestTestnetConfigs(t *testing.T) {
 			// Ingest stays on loopback until the tailnet listener is set up.
 			if err := CheckIngestAddress(c.Ingest.Listen, false); err != nil {
 				t.Errorf("%s: %v", name, err)
+			}
+			if c.Confirmations != tc.confirmations {
+				t.Errorf("%s: confirmations %d, want %d", name, c.Confirmations, tc.confirmations)
 			}
 		}
 		if local.ChainID != hosted.ChainID || local.Factory != hosted.Factory || local.StartBlock != hosted.StartBlock {

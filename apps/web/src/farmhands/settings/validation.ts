@@ -4,12 +4,13 @@ import { formatTokenAmount, parseAmount } from "@/lib/format";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
-  validateBalancerShape, validateTrenchDiggerShape, validateWeathervaneShape, validateWeathervaneV2Shape,
-  type BalancerSettings, type TrenchDiggerSettings, type WeathervaneSettings, type WeathervaneV2Settings,
+  validateBalancerShape, validateTrenchDiggerShape, validateTrenchDiggerV2Shape, validateWeathervaneShape, validateWeathervaneV2Shape,
+  type BalancerSettings, type TrenchDiggerSettings, type TrenchDiggerV2Settings, type WeathervaneSettings, type WeathervaneV2Settings,
 } from "./generated";
 import type { SettingsIssue } from "./schemaRules";
 
-export type FarmhandSettings = TrenchDiggerSettings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings;
+export type FarmhandSettings = TrenchDiggerSettings | TrenchDiggerV2Settings | BalancerSettings | WeathervaneSettings | WeathervaneV2Settings;
+export type TrenchDiggerExit = NonNullable<TrenchDiggerV2Settings["exit"]>;
 export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
   revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
@@ -32,6 +33,18 @@ type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: S
 type SettingsValidation = { ok: true; settings: FarmhandSettings } | { ok: false; issues: SettingsIssue[] };
 
 export const TRENCH_DIGGER_DEFAULTS = { newsGate: "on" } as const satisfies Pick<TrenchDiggerSettings, "newsGate">;
+export const TRENCH_DIGGER_DEFAULT_EXIT = { mode: "hold" } as const satisfies TrenchDiggerExit;
+
+/** New permits use v2. Existing v1 settings still decode and validate as written. */
+export function settingsForNewHire(settings: FarmhandSettings): FarmhandSettings {
+  if (settings.farmhand !== "trench-digger") return settings;
+  const exit = settings.schemaVersion === "2" ? settings.exit : undefined;
+  return { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: exit ?? TRENCH_DIGGER_DEFAULT_EXIT };
+}
+
+function trenchDiggerTakesProfit(settings: TrenchDiggerSettings | TrenchDiggerV2Settings): boolean {
+  return settings.schemaVersion === "2" && settings.exit?.mode === "takeProfit";
+}
 
 export const PUBLIC_SETTINGS_NOTES = "Notes are public on-chain and are displayed only.";
 
@@ -41,7 +54,9 @@ export function sanitizeFarmhandNotes(text: string): string {
 }
 
 function shapeIssues(input: Record<string, unknown>): SettingsIssue[] | undefined {
-  if (input.farmhand === "trench-digger") return validateTrenchDiggerShape(input);
+  if (input.farmhand === "trench-digger") {
+    return input.schemaVersion === "2" ? validateTrenchDiggerV2Shape(input) : validateTrenchDiggerShape(input);
+  }
   if (input.farmhand === "balancer") return validateBalancerShape(input);
   if (input.farmhand === "weathervane") {
     return input.schemaVersion === "2" ? validateWeathervaneV2Shape(input) : validateWeathervaneShape(input);
@@ -171,14 +186,16 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     return !best || BigInt(grant.grantId) > BigInt(best.grantId) ? grant : best;
   }, undefined);
   const buys = assets.map(({ token }) => live(settings.stable, token));
+  const needsSell = settings.farmhand !== "trench-digger" || trenchDiggerTakesProfit(settings);
+  const sells = needsSell ? assets.map(({ token }) => live(token, settings.stable)) : [];
   if (permit) {
     assets.forEach(({ path }, i) => {
       if (!buys[i]) issue("buy-not-granted", path, "Add an active buy permit for this asset.");
     });
-    if (settings.farmhand !== "trench-digger") {
-      for (const { token, path } of assets) {
-        if (!live(token, settings.stable)) issue("sell-not-granted", path, "Add an active sell permit for this asset.");
-      }
+    if (needsSell) {
+      assets.forEach(({ path }, i) => {
+        if (!sells[i]) issue("sell-not-granted", path, "Add an active sell permit for this asset.");
+      });
     }
   }
 
@@ -206,9 +223,8 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
     }
   }
   issues.push(...permitTokenIssues(settings.stable, assets, permit));
-  assets.forEach(({ token, path }, i) => {
-    const sell = settings.farmhand === "trench-digger" ? undefined : live(token, settings.stable);
-    if (buys[i]?.adapterEnabled === false || sell?.adapterEnabled === false) {
+  assets.forEach(({ path }, i) => {
+    if (buys[i]?.adapterEnabled === false || sells[i]?.adapterEnabled === false) {
       issue("adapter-disabled", path, "Enable the swap adapter used by the active permit for this asset.");
     }
   });
@@ -228,7 +244,11 @@ export function settingsBasket(settings: FarmhandSettings, stableDecimals: numbe
     const raw = parseAmount(settings.buySize, stableDecimals);
     if (raw === undefined) throw new Error("The buy size must fit the settlement token’s precision.");
     const amount = formatTokenAmount(deeperBuySize(raw, settings.deeperDipMultiplier), stableDecimals);
-    return settings.assets.map((token) => ({ token, sides: ["buy"], requiredBuyStable: amount }));
+    const takeProfit = trenchDiggerTakesProfit(settings);
+    return settings.assets.map((token) => ({
+      token, sides: takeProfit ? ["buy", "sell"] : ["buy"], requiredBuyStable: amount,
+      sellBudgetFromBuy: takeProfit,
+    }));
   }
   if (settings.farmhand === "weathervane" && settings.schemaVersion === "2") {
     return [{ token: settings.asset, weight: settings.riskOnSharePct, sides: ["buy", "sell"] }];

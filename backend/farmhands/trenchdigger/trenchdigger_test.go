@@ -82,7 +82,8 @@ func wantBuy(t *testing.T, o sdk.Outcome, usdc int64, code sdk.Code, journal str
 
 func TestRegisteredOnRoster(t *testing.T) {
 	s, ok := sdk.Lookup(Name)
-	if !ok || !s.Roster || s.Sells {
+	if !ok || !s.Roster || !s.Sells || !s.VerifyBasis || s.SellsWith(Settings{Exit: Exit{Mode: ExitHold}}) ||
+		!s.SellsWith(Settings{Exit: Exit{Mode: ExitTakeProfit}}) {
 		t.Fatalf("spec = %+v", s)
 	}
 }

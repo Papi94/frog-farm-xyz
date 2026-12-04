@@ -172,6 +172,17 @@ type Trade struct {
 	// OracleE8 is the vault's oracle price of the asset when the order was decided, in USD with 8 decimals, or zero
 	// when unknown. With Amount and Out it gives the realized fill cost against the oracle.
 	OracleE8 int64 `json:"oracleE8,omitempty"`
+	// Filled is true when Amount and Out are the exact amountIn and amountOut of the vault's Executed event in a
+	// confirmed receipt. Only filled trades count toward a cost basis.
+	Filled bool `json:"filled,omitempty"`
+	// Pending is true for a transaction that was sent but whose receipt was not read in time: it may still land.
+	Pending bool `json:"pending,omitempty"`
+	// TxHash and Block locate the transaction, when it was sent; Block is set once its receipt was read.
+	TxHash string `json:"txHash,omitempty"`
+	Block  uint64 `json:"block,omitempty"`
+	// Nonce is the operator nonce the transaction was sent with, when known. A pending trade whose nonce the chain has
+	// since used for another transaction can never land.
+	Nonce *uint64 `json:"nonce,omitempty"`
 }
 
 // Last returns the newest trade on asset and side.
@@ -265,6 +276,10 @@ func (s Snapshot) Clone() Snapshot {
 		out.Book.Trades = make([]Trade, len(s.Book.Trades))
 		for i, t := range s.Book.Trades {
 			t.Amount, t.Out = cloneInt(t.Amount), cloneInt(t.Out)
+			if t.Nonce != nil {
+				n := *t.Nonce
+				t.Nonce = &n
+			}
 			out.Book.Trades[i] = t
 		}
 	}

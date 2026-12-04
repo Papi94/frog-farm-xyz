@@ -1,0 +1,65 @@
+{
+  "description": "A revoked sell grant does not count.",
+  "settings": {
+    "schemaVersion": "2",
+    "farmhand": "trench-digger",
+    "rulebook": "trench-digger-2.0.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "assets": [
+      "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"
+    ],
+    "triggers": [
+      {
+        "kind": "drop24hPct",
+        "pct": 5
+      }
+    ],
+    "buySize": "10",
+    "cooldownHours": 6,
+    "maxBuysPerDay": 4,
+    "priceSource": "coinbase",
+    "maxSourceGapPct": 2,
+    "exit": {
+      "mode": "takeProfit",
+      "upPct": 10,
+      "sellSharePct": 50,
+      "after": "stop"
+    }
+  },
+  "permit": {
+    "chainId": 296,
+    "now": 1798761600,
+    "stableDecimals": 6,
+    "grants": [
+      {
+        "grantId": "1",
+        "in": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "out": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "maxAmountPerTrade": "10000000",
+        "totalBudget": "200000000",
+        "expiry": 1799971200,
+        "revoked": false,
+        "maxExecutionsPerWindow": 1,
+        "windowSeconds": 21600
+      },
+      {
+        "grantId": "2",
+        "in": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "out": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "maxAmountPerTrade": "440000",
+        "totalBudget": "440000",
+        "expiry": 1799971200,
+        "revoked": true,
+        "maxExecutionsPerWindow": 1,
+        "windowSeconds": 21600
+      }
+    ]
+  },
+  "expect": [
+    {
+      "code": "sell-not-granted",
+      "path": "/assets/0"
+    }
+  ]
+}
