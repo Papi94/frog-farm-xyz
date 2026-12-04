@@ -3,7 +3,7 @@
   "rpcUrl": "https://testnet.hashio.io/api",
   "factory": "0x6b78579c70ea83507a79FC7c8ca881c7aC19272F",
   "startBlock": 43891186,
-  "confirmations": 10,
+  "confirmations": 3,
   "maxBlockRange": 1000,
   "addressesPerQuery": 50,
   "pollIntervalSeconds": 5,
