@@ -20,6 +20,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/modelid"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/units"
 )
 
@@ -118,7 +119,6 @@ var (
 	addressPattern  = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 	positivePattern = regexp.MustCompile(`^[1-9][0-9]{0,77}$`)
 	routePattern    = regexp.MustCompile(`^0x([0-9a-fA-F]{2})+$`)
-	modelPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 	strategyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	versionPattern  = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 )
@@ -287,7 +287,7 @@ func validateProvider(p Provider) error {
 	if p.Name != "jev" && p.Name != "mock" {
 		return fmt.Errorf("unknown provider %q", p.Name)
 	}
-	if !modelPattern.MatchString(p.Model) {
+	if !modelid.Valid(p.Model) {
 		return errors.New("invalid provider model")
 	}
 	if !p.Answer.Choice.Valid() {

@@ -14,4 +14,6 @@ These are JSON Schema 2020-12 documents. The version number is part of each file
 cd backend && go test ./internal/schemas/
 ```
 
+The provider `model` follows one rule in every schema that carries it: `farmhands/stock-trader.v1`, `decisions/decision.v1`, and the `decision` and `hold` report payloads define it identically (the pattern, the rule that every `/` segment contains a letter, and the 64-byte cap; see [reports](reports/README.md)), and the Go validators share `backend/internal/modelid`. So a model the parameters, the provider, and the decision accept can always be reported, and none of them accepts a dotted hostname, IP address, URL, or `host:port`. `TestModelPatternInEverySchema` checks that the definitions stay identical.
+
 Some rules depend on the current time, such as expiry, deadline windows, and `deadline >= expiresAt`. JSON Schema cannot express these, so the Go decoder in `backend/internal/decision` enforces them.

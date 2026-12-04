@@ -2,6 +2,12 @@
 // and FarmhandReport messages, their digests, signing and verification, the ingest envelopes, and the payload byte
 // checks. The backend reporter and the indexer both use it, so they agree on every hash and error code.
 //
+// SignReport and VerifyReport check payload bytes only with CheckPayload, not against the kind's JSON Schema. Callers
+// must run the kind-schema check themselves before signing or accepting a payload: the backend reporter runs
+// ValidatePayload on every payload it builds, before reserving a sequence and calling SignReport
+// (internal/reporter builder.finish), and the indexer runs its embedded JSON Schemas after verifying the signatures
+// and before storing (internal/indexer/ingest PayloadValidator.Validate, called from Handler.report).
+//
 // Hashing is written out by hand for the two fixed types instead of going through a generic typed-data encoder.
 // schemas/reports/vectors.json, produced independently with go-ethereum's apitypes and cross-checked with cast, pins
 // the results.
@@ -294,7 +300,8 @@ func SignAuthorization(chainID uint64, a Authorization, operatorKey *ecdsa.Priva
 
 // SignReport sets r.PayloadHash from payload, signs r as the reporter, and returns the ingest request carrying the
 // payload bytes verbatim. It refuses a key that is not the report's reporter and payloads that fail CheckPayload.
-// It signs only FarmhandReport digests, never caller-supplied hashes.
+// It signs only FarmhandReport digests, never caller-supplied hashes. It does not check the kind's schema; run
+// ValidatePayload first.
 func SignReport(chainID uint64, r Report, payload []byte, reporterKey *ecdsa.PrivateKey) (ReportRequest, error) {
 	if reporterKey == nil || crypto.PubkeyToAddress(reporterKey.PublicKey) != r.Reporter {
 		return ReportRequest{}, errors.New("report: signing key is not the report's reporter")
@@ -356,7 +363,7 @@ func VerifyAuthorization(chainID uint64, a Authorization, sig Signature) error {
 }
 
 // VerifyReport checks that sig over r's digest for chainID recovers to r.Reporter and that payload hashes to
-// r.PayloadHash.
+// r.PayloadHash. It does not check the payload against the kind's schema; the caller must.
 func VerifyReport(chainID uint64, r Report, sig Signature, payload []byte) error {
 	d, err := r.Digest(chainID)
 	if err != nil {

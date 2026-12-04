@@ -52,6 +52,16 @@ type Farmhand struct {
 
 	// Trades holds submitted trade times for cooldown and daily limits.
 	Trades []time.Time
+
+	// Reports, when set, receives each tick's record after it is written to the audit log. Enqueue must not block;
+	// *reporter.Reporter queues the record and signs and sends in the background, so reporting never delays or
+	// changes a tick.
+	Reports ReportQueue
+}
+
+// ReportQueue accepts written audit records for signed reporting. *reporter.Reporter satisfies it.
+type ReportQueue interface {
+	Enqueue(r audit.Record)
 }
 
 // Tick runs one decision cycle and always tries to write an audit record. The returned record is what was written.
@@ -73,6 +83,11 @@ func (f *Farmhand) Tick(ctx context.Context) (audit.Record, error) {
 	}
 	if aerr := f.Audit.Append(rec); aerr != nil {
 		return rec, fmt.Errorf("audit append: %w", aerr)
+	}
+	// Reports run after the audit record is written and outside the trade path. The queue gets its own copy of the
+	// fields it reports, and the tick's result does not depend on it.
+	if f.Reports != nil {
+		f.Reports.Enqueue(rec)
 	}
 	return rec, err
 }
