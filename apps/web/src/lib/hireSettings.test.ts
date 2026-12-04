@@ -209,12 +209,23 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(off).toMatchObject({ status: "ready", priceCheck: "off", priceBound: "unbounded", unboundedPrice: "warning",
       detail: expect.stringMatching(new RegExp(`^Price check off for ${token.symbol}; using your slippage limit of 0\\.75%\\. Testnet only: `)) });
     const adapter = getHireRegistry(hedera).adapter!.address;
-    const guarded = deriveBasketAssetChecks({ config: { ...hedera, guardedAdapters: [adapter] }, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
+    const guarded = deriveBasketAssetChecks({ config: { ...hedera, guardedAdapters: [{ address: adapter, oracleRequired: false }] }, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
     expect(guarded).toMatchObject({ status: "ready", priceBound: "guard-twap", detail: `Price check off for ${token.symbol}; using your slippage limit of 0.75%.` });
     expect(guarded.unboundedPrice).toBeUndefined();
     // On a mainnet the same plain-adapter row is blocked.
     const mainnet = deriveBasketAssetChecks({ config: { ...hedera, id: 8453 }, state: state(true), basket: draft.basket })[0];
     expect(mainnet).toMatchObject({ status: "blocked-price", label: "No on-chain price bound", unboundedPrice: "error" });
+    // A production-profile guard refuses check-off swaps: blocked as oracle-check-required on every chain.
+    for (const id of [296, 8453]) {
+      const required = deriveBasketAssetChecks({ config: { ...hedera, id, guardedAdapters: [{ address: adapter, oracleRequired: true }] },
+        state: state(true), basket: draft.basket })[0];
+      expect(required).toMatchObject({ status: "blocked-price", oracleCheckRequired: true,
+        detail: "This route's guarded adapter requires the Chainlink price check; turn the check on for this token." });
+    }
+    // An oracle-optional guard on a mainnet is allowed.
+    const mainGuarded = deriveBasketAssetChecks({ config: { ...hedera, id: 8453, guardedAdapters: [{ address: adapter, oracleRequired: false }] },
+      state: state(true), basket: draft.basket })[0];
+    expect(mainGuarded).toMatchObject({ status: "ready", priceBound: "guard-twap" });
     const on = deriveBasketAssetChecks({ config: hedera, state: state(false), basket: draft.basket })[0];
     expect(on).toMatchObject({ status: "feed-stale", priceCheck: "on" });
   });

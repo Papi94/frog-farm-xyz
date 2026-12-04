@@ -6,9 +6,11 @@ import { describeRevert } from "@/lib/revert";
 import { withRouteDeadline } from "@/lib/routeAvailability";
 import { buildBasketFromIntent, HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
 import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, type HireCheck } from "./chainFacts";
-import { unboundedPriceSeverity, unboundedPriceText } from "@/lib/priceCheck";
 import {
-  hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, unboundedPriceAssetPaths, type FarmhandSettings,
+  ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, oracleRequiredGuards, unboundedPriceSeverity, unboundedPriceText,
+} from "@/lib/priceCheck";
+import {
+  hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, unboundedPriceAssetPaths, oracleRequiredAssetPaths, type FarmhandSettings,
   type SettingsPermitContext,
 } from "./validation";
 import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type SettingsTransaction } from "./transaction";
@@ -17,7 +19,7 @@ export type HireScope = { config: ChainConfig; vault: Address; account?: Address
 export type HirePreparationCheck = HireCheck | {
   code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
     | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
-    | "feed-answer-invalid" | "adapter-disabled" | "unbounded-price";
+    | "feed-answer-invalid" | "adapter-disabled" | "unbounded-price" | "oracle-check-required";
   severity: HireCheck["severity"];
   path?: string;
   text: string;
@@ -39,13 +41,21 @@ type Request = { mode: "hire"; settings: unknown; options: BasketPermitOptions; 
   | { mode: "settings-only"; settings: unknown; operator?: Address };
 
 /**
- * unbounded-price checks for a permit context: a grant with a price-check-off token through a plain adapter has no
- * on-chain price bound. Blocking on mainnet, a plain warning on testnets. Empty without permit tokens.
+ * Price-bound checks for a permit context's price-check-off grants, by adapter:
+ * - a production-profile guarded adapter refuses the swap: oracle-check-required, blocking on every chain;
+ * - a plain adapter has no on-chain price bound: unbounded-price, blocking on mainnet and a plain warning on testnets;
+ * - an oracle-optional guarded adapter bounds the price on-chain: nothing reported.
+ * Empty without permit tokens.
  */
 export function unboundedPriceChecks(config: ChainConfig, settings: FarmhandSettings, permit: SettingsPermitContext): HirePreparationCheck[] {
   const severity = unboundedPriceSeverity(config.id) === "error" ? "blocking" : "warning";
-  return unboundedPriceAssetPaths(settings, { ...permit, guardedAdapters: config.guardedAdapters })
-    .map((path) => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) }));
+  const required = oracleRequiredAssetPaths(settings, permit, oracleRequiredGuards(config));
+  return [
+    ...required.map((path): HirePreparationCheck => ({ code: "oracle-check-required", severity: "blocking", path, text: ORACLE_CHECK_REQUIRED_TEXT })),
+    ...unboundedPriceAssetPaths(settings, { ...permit, guardedAdapters: oracleOptionalGuards(config) })
+      .filter((path) => !required.includes(path))
+      .map((path): HirePreparationCheck => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) })),
+  ];
 }
 
 export async function prepareHireReview(scope: HireScope, request: Request): Promise<HireReview> {
@@ -100,8 +110,12 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
         ? { in: stable.address, out: assets[i].address } : { in: assets[i].address, out: stable.address }));
       const current = await readActiveHirePermit(client, { vault, operator, chainId: config.id, stableDecimals: stable.decimals, pairs, updateAdapter });
       if (!current) return stop([{ code: "rpc-unavailable", severity: "blocking", text: "Could not check the active Farmhand permits." }]);
-      const bound = readFarmhandSettings(settings, { ...current, guardedAdapters: config.guardedAdapters });
-      if (!bound.ok) return stop(bound.issues.map(({ code, path, message }) => {
+      const bound = readFarmhandSettings(settings, { ...current, guardedAdapters: oracleOptionalGuards(config) });
+      const required = oracleRequiredAssetPaths(settings, current, oracleRequiredGuards(config));
+      if (!bound.ok) return stop(bound.issues.map(({ code, path, message }): HirePreparationCheck => {
+        if (code === "unbounded-price" && required.includes(path)) {
+          return { code: "oracle-check-required", path, severity: "blocking", text: ORACLE_CHECK_REQUIRED_TEXT };
+        }
         switch (code) {
           case "token-not-allowed": case "oracle-check-disabled": case "spread-above-default": case "staleness-above-default":
           case "feed-stale": case "feed-answer-invalid": case "adapter-disabled": case "unbounded-price":
@@ -113,8 +127,11 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!current.updateAdapterEnabled) return stop([{
         code: "adapter-disabled", severity: "blocking", text: "A settings-only update requires the configured swap adapter to be enabled.",
       }]);
-      // On testnets a price-check-off grant through a plain adapter is allowed, with a plain warning.
-      checks.push(...unboundedPriceChecks(config, settings, current));
+      // On testnets a price-check-off grant through a plain adapter is allowed, with a plain warning; a production
+      // guard blocks on every chain.
+      const priceChecks = unboundedPriceChecks(config, settings, current);
+      if (priceChecks.some(({ severity }) => severity === "blocking")) return stop(priceChecks);
+      checks.push(...priceChecks);
       transaction = buildSettingsOnlyTransaction(vault, updateAdapter, settings);
     } else {
       if (settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.comfort !== request.options.comfort.toLowerCase()) {
@@ -125,7 +142,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       permit = buildBasketFromIntent(registry, snapshot, settings, intents, request.options);
       const hirePermit: SettingsPermitContext = {
         chainId: config.id, now: Number(snapshot.nowSeconds), stableDecimals: stable.decimals,
-        guardedAdapters: config.guardedAdapters,
+        guardedAdapters: oracleOptionalGuards(config),
         grants: permit.grants.map(({ params }, i) => ({
           grantId: (snapshot.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut,
           adapter: params.adapter,

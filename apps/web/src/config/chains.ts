@@ -76,6 +76,9 @@ export interface AdapterInfo {
   demoOnly?: boolean;
 }
 
+/** A GuardedUniswapV3Adapter and its immutable oracleRequired() profile (PR #74). */
+export type GuardedAdapter = { address: Address; oracleRequired: boolean };
+
 export interface ChainConfig {
   chain: Chain;
   id: number;
@@ -105,12 +108,15 @@ export interface ChainConfig {
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
   /**
-   * GuardedUniswapV3Adapter deployments (PR #74). They enforce the owner's per-vault slippage limit against a TWAP quote
-   * on-chain, so a grant through one keeps an on-chain price bound with the vault's price check off. Add the address
-   * here once the adapter is deployed; until then every adapter counts as plain, and a price-check-off grant is
-   * unbounded-price (blocked on mainnet, a warning on testnets).
+   * GuardedUniswapV3Adapter deployments (PR #74), each with its immutable oracleRequired() profile. A guard enforces the
+   * owner's per-vault slippage limit against a TWAP quote on-chain. In the oracle-optional profile (oracleRequired
+   * false) a grant through it keeps an on-chain price bound with the vault's price check off. In the production
+   * profile (oracleRequired true, always on mainnet) it reverts OracleCheckRequired while a token's check is off, so a
+   * check-off grant through it is oracle-check-required. Add each adapter once deployed, with the profile read from
+   * the contract; until then every adapter counts as plain, and a price-check-off grant is unbounded-price (blocked on
+   * mainnet, a warning on testnets).
    */
-  guardedAdapters: readonly Address[];
+  guardedAdapters: readonly GuardedAdapter[];
   tokens: TokenInfo[];
   /** Feeds available for custom tokens on this chain. */
   feeds: PriceFeed[];

@@ -30,7 +30,10 @@ export type SettingsPermitToken = {
 export type SettingsPermitContext = {
   chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
   tokens?: readonly SettingsPermitToken[];
-  /** The chain's guarded adapters, which enforce a TWAP price bound on-chain (unbounded-price). */
+  /**
+   * The chain's guarded adapters in the oracle-optional profile: the only adapters that bound a price-check-off grant
+   * on-chain (unbounded-price). Production-profile guards are not listed: they refuse check-off swaps.
+   */
   guardedAdapters?: readonly string[];
 };
 type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: SettingsPermitContext }
@@ -221,15 +224,36 @@ function unboundedPricePaths(
   stable: string, assets: readonly { token: string; path: string }[], buys: readonly (SettingsPermitGrant | undefined)[],
   sells: readonly (SettingsPermitGrant | undefined)[], permit: SettingsPermitContext,
 ): string[] {
+  const guarded = permit.guardedAdapters ?? [];
+  return checkOffGrantPaths(stable, assets, buys, sells, permit, (grant) => priceBound(false, grant.adapter, guarded) === "unbounded");
+}
+
+/** Asset paths with a price-check-off stable or asset whose live buy or sell grant matches pick. */
+function checkOffGrantPaths(
+  stable: string, assets: readonly { token: string; path: string }[], buys: readonly (SettingsPermitGrant | undefined)[],
+  sells: readonly (SettingsPermitGrant | undefined)[], permit: SettingsPermitContext, pick: (grant: SettingsPermitGrant) => boolean,
+): string[] {
   const tokens = permit.tokens ?? [];
   const off = (token: string) => tokens.some(({ address, allowed, oracleCheckDisabled }) =>
     address.toLowerCase() === token.toLowerCase() && allowed && oracleCheckDisabled);
-  const guarded = permit.guardedAdapters ?? [];
   return assets.flatMap(({ token, path }, i) => {
     if (!off(stable) && !off(token)) return [];
     const grants = [buys[i], sells[i]].filter((grant): grant is SettingsPermitGrant => grant !== undefined);
-    return grants.some((grant) => priceBound(false, grant.adapter, guarded) === "unbounded") ? [path] : [];
+    return grants.some(pick) ? [path] : [];
   });
+}
+
+/**
+ * The asset paths with a price-check-off token whose live grant goes through one of requiredGuards: guarded adapters in
+ * the production profile, which refuse every check-off swap (oracle-check-required, blocked on every chain).
+ */
+export function oracleRequiredAssetPaths(settings: FarmhandSettings, permit: SettingsPermitContext, requiredGuards: readonly string[]): string[] {
+  if (!permit.tokens || requiredGuards.length === 0) return [];
+  const assets = settingsAssets(settings);
+  const { buys, sells } = liveGrants(settings, assets, permit);
+  const required = new Set(requiredGuards.map((a) => a.toLowerCase()));
+  return checkOffGrantPaths(settings.stable, assets, buys, sells, permit,
+    (grant) => grant.adapter !== undefined && required.has(grant.adapter.toLowerCase()));
 }
 
 export function readFarmhandSettings(input: unknown, context: ValidationContext = {}): SettingsValidation {

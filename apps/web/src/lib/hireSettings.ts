@@ -8,7 +8,8 @@ import type { VaultState } from "./chainReads";
 import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
 import {
-  priceBound, priceCheckOffLine, unboundedPriceSeverity, unboundedPriceText, type PriceBound, type PriceCheckState,
+  classifyCheckOff, ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, priceBound, priceCheckOffLine, unboundedPriceSeverity,
+  unboundedPriceText, type PriceBound, type PriceCheckState,
 } from "./priceCheck";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
@@ -89,6 +90,11 @@ export interface BasketAssetCheck {
   priceBound?: PriceBound;
   /** Set when priceBound is unbounded: error blocks the hire on mainnet, warning is a plain testnet warning. */
   unboundedPrice?: "error" | "warning";
+  /**
+   * Set when the token's price check is off and the route's guarded adapter is in the production profile
+   * (oracleRequired true): the adapter refuses the swap, so the hire is blocked on every chain.
+   */
+  oracleCheckRequired?: true;
 }
 
 export interface HireBasketRow {
@@ -1165,7 +1171,19 @@ export function deriveBasketAssetChecks(input: {
       // That bound is on-chain only through a guarded adapter. Through a plain adapter nothing on-chain bounds the
       // price: blocked on mainnet, a plain warning on testnets.
       const adapter = getHireRegistry(config).adapter?.address;
-      const bound = priceBound(false, adapter, config.guardedAdapters);
+      if (classifyCheckOff(adapter, config.guardedAdapters) === "oracle-check-required") {
+        return {
+          address: row.address,
+          symbol: row.symbol,
+          status: "blocked-price",
+          label: "Route needs the price check on",
+          detail: ORACLE_CHECK_REQUIRED_TEXT,
+          feedDescription: feed?.description,
+          priceCheck,
+          oracleCheckRequired: true,
+        };
+      }
+      const bound = priceBound(false, adapter, oracleOptionalGuards(config));
       if (bound === "unbounded") {
         const severity = unboundedPriceSeverity(config.id);
         return {

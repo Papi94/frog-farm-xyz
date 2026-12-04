@@ -39,6 +39,40 @@ export function priceBound(oracleChecked: boolean, adapter: Address | string | u
   return "unbounded";
 }
 
+/** A guarded adapter with its oracleRequired() profile, as ChainConfig.guardedAdapters lists it. */
+export type GuardProfile = { address: Address | string; oracleRequired: boolean };
+
+/**
+ * The guarded adapters in the oracle-optional profile: the only ones that bound a price-check-off grant on-chain. The
+ * shared settings permit context's guardedAdapters is this list (settings rule 21).
+ */
+export function oracleOptionalGuards(config: { guardedAdapters: readonly GuardProfile[] }): Address[] {
+  return config.guardedAdapters.filter(({ oracleRequired }) => !oracleRequired).map(({ address }) => address as Address);
+}
+
+/** The guarded adapters in the production profile, which refuse every swap while a token's price check is off. */
+export function oracleRequiredGuards(config: { guardedAdapters: readonly GuardProfile[] }): Address[] {
+  return config.guardedAdapters.filter(({ oracleRequired }) => oracleRequired).map(({ address }) => address as Address);
+}
+
+/**
+ * How a grant with a price-check-off token is classified by its adapter:
+ * - guard-twap: an oracle-optional guarded adapter bounds the price on-chain; allowed;
+ * - oracle-check-required: a production-profile guarded adapter will refuse the swap; blocked on every chain;
+ * - unbounded-price: a plain (or unknown) adapter; blocked on mainnet, a plain warning on testnets.
+ */
+export type CheckOffClass = "guard-twap" | "oracle-check-required" | "unbounded-price";
+
+export function classifyCheckOff(adapter: Address | string | undefined, guards: readonly GuardProfile[]): CheckOffClass {
+  const guard = adapter && adapter.toLowerCase() !== zeroAddress
+    ? guards.find(({ address }) => address.toLowerCase() === adapter.toLowerCase()) : undefined;
+  if (!guard) return "unbounded-price";
+  return guard.oracleRequired ? "oracle-check-required" : "guard-twap";
+}
+
+export const ORACLE_CHECK_REQUIRED_TEXT =
+  "This route's guarded adapter requires the Chainlink price check; turn the check on for this token.";
+
 /** Testnets, where an unbounded price is a plain warning: Hedera testnet, Base Sepolia, and a local anvil chain. */
 const TESTNET_CHAIN_IDS: ReadonlySet<number> = new Set([296, 84532, 31337]);
 
