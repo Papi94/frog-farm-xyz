@@ -63,7 +63,8 @@ type Token struct {
 	// SpreadBps is the owner's maximum spread for the token: how far below the oracle value a fill may land.
 	SpreadBps int64 `json:"spreadBps"`
 	// OracleCheckDisabled is true when the owner turned off the vault's oracle check for the token, so swaps with it
-	// have no oracle floor. The engine never trades such a token.
+	// have no oracle floor. The engine trades it, and the runner bounds the minimum output by a fresh venue quote less
+	// the owner's slippage limit.
 	OracleCheckDisabled bool `json:"oracleCheckDisabled,omitempty"`
 }
 

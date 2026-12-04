@@ -7,7 +7,8 @@
 //   - the permit and budget checks (grant live, unexpired, budget and rate window left);
 //   - sizing limits: every size request is clamped to the grant's per-trade cap, its remaining budget, and the
 //     vault's balance, or held when the strategy asks for that;
-//   - the vault price floor as minAmountOut, read on-chain for the exact amount;
+//   - minAmountOut, set from on-chain reads for the exact amount: the vault price floor, raised to a fresh venue quote
+//     less the owner's slippage limit, or that quote bound alone for a token whose vault price check is off;
 //   - preflights, simulation, and signing with the scoped operator key;
 //   - the signed reports and the audit log.
 //

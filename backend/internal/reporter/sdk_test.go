@@ -229,3 +229,48 @@ func TestCoalescer(t *testing.T) {
 		t.Fatalf("unreadable file: %d", n)
 	}
 }
+
+// A hold with a token whose price check is off carries the engine's price-check-off note after the deciding reason,
+// so the signed report says the trade bound came from the owner's slippage limit.
+func TestPriceCheckOffNoteIsReported(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	td := decision.Strategy{Name: "trench-digger", Version: "2.0.0"}
+	noDip := sdk.R("no-dip", sdk.Name("trigger", "drop-24h"), sdk.Bps("need", 500), sdk.Bps("depth", 100))
+	out := sdk.Outcome{Action: sdk.ActionHold, Hold: &noDip, DecidedBy: "strategy", Reasons: []sdk.Reason{noDip},
+		State: sdk.StateWaiting, Context: []sdk.Field{sdk.Symbol("asset", "tWBTC"), sdk.Symbol("stable", "tUSDC")},
+		Notes: []sdk.Reason{sdk.R(sdk.CodePriceCheckOff, sdk.Symbol("token", "tWBTC"), sdk.Bps("limit", 50))}}
+	r.Enqueue(sdkHold(t, td, "no-dip", out))
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	hs := holdsV2(t, got)
+	if len(rejects) != 0 || len(hs["1"]) != 1 {
+		t.Fatalf("holds %v rejects %v", hs, rejects)
+	}
+	var reasons []struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(hs["1"][0]["reasons"], &reasons); err != nil {
+		t.Fatal(err)
+	}
+	if len(reasons) != 2 || reasons[0].Code != "no-dip" || reasons[1].Code != string(sdk.CodePriceCheckOff) {
+		t.Fatalf("reasons %s", hs["1"][0]["reasons"])
+	}
+}
+
+// The runner's oracle-check-required hold, for a price-check-off swap through a guarded adapter that requires the
+// oracle, is reported with the shared simulation line's code, not as a generic runner-check.
+func TestOracleCheckRequiredHoldIsShared(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	rec := sdkHold(t, decision.Strategy{Name: "trench-digger", Version: "2.0.0"}, "oracle-check-required", sdk.Outcome{Action: sdk.ActionBuy})
+	r.Enqueue(rec)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	hs := holdsV2(t, got)
+	if len(rejects) != 0 || len(hs["1"]) != 1 || string(hs["1"][0]["reasons"]) != `[{"code":"oracle-check-required","fields":[]}]` {
+		t.Fatalf("holds %v rejects %v", hs, rejects)
+	}
+}

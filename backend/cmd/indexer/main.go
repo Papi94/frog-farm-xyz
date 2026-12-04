@@ -99,7 +99,8 @@ func run() (err error) {
 		return fmt.Errorf("RPC chain ID %s does not match config %d", chainID, cfg.ChainID)
 	}
 
-	st, err := store.Open(cfg.DataDir, store.Meta{ChainID: cfg.ChainID, Factory: cfg.Factory, StartBlock: cfg.StartBlock}, logger)
+	st, err := store.OpenWithGuards(cfg.DataDir, store.Meta{ChainID: cfg.ChainID, Factory: cfg.Factory, StartBlock: cfg.StartBlock},
+		cfg.OracleOptionalGuards(), logger)
 	if err != nil {
 		return err
 	}

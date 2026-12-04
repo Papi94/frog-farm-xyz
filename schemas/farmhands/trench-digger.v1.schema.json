@@ -42,6 +42,13 @@
       "description": "The stable token the Farmhand pays with and sells into: the tokenIn of its buy grants.",
       "$ref": "#/$defs/address"
     },
+    "maxSlippageBps": {
+      "description": "The most the Farmhand accepts below a fresh quote from the swap venue, in basis points of the quoted output. It bounds every trade's minimum output: alone when the vault's price check is off for a traded token, and together with the vault's oracle floor when it is on. Absent means 50 (0.5%). The guarded Uniswap adapter's own on-chain setting replaces it for swaps through that adapter.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 50
+    },
     "assets": {
       "description": "Tokens to buy, each once and never the stable. Each is the tokenOut of a buy grant and comes from the chain's token registry.",
       "type": "array",

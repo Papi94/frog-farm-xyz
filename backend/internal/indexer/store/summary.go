@@ -146,13 +146,14 @@ type SummaryPlan struct {
 	Assets              []SummaryAsset    `json:"assets"`
 }
 
-// SummarySettings is the plan's verified settings: the schema id, the settingsHash, and the exit (Trench Digger) or
-// onPark (Weathervane v2) echoed verbatim.
+// SummarySettings is the plan's verified settings: the schema id, the settingsHash, the exit (Trench Digger) or
+// onPark (Weathervane v2), and maxSlippageBps when the document sets it, echoed verbatim.
 type SummarySettings struct {
-	Schema string        `json:"schema"`
-	Hash   string        `json:"hash"`
-	Exit   *SettingsExit `json:"exit,omitempty"`
-	OnPark string        `json:"onPark,omitempty"`
+	Schema         string        `json:"schema"`
+	Hash           string        `json:"hash"`
+	Exit           *SettingsExit `json:"exit,omitempty"`
+	OnPark         string        `json:"onPark,omitempty"`
+	MaxSlippageBps *int64        `json:"maxSlippageBps,omitempty"`
 }
 
 // SettingsExit is trench-digger.v2 exit (PLAN D4).
@@ -692,7 +693,7 @@ type tpRule struct {
 }
 
 // settings finds the record behind p.SettingsHash: the newest valid record with that hash for the plan's Farmhand at
-// or after the hire. It echoes exit and onPark from the document.
+// or after the hire. It echoes exit, onPark, and maxSlippageBps from the document.
 func (b *bookCtx) settings(p *Plan) *planSettings {
 	if p.SettingsHash == nil || p.SettingsSchema == "" {
 		return nil
@@ -716,10 +717,14 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 			SellSharePct *int64 `json:"sellSharePct"`
 			After        string `json:"after"`
 		} `json:"exit"`
-		OnPark string `json:"onPark"`
+		OnPark         string `json:"onPark"`
+		MaxSlippageBps *int64 `json:"maxSlippageBps"`
 	}
 	if json.Unmarshal(rec.Settings, &doc) != nil {
 		return out
+	}
+	if v := doc.MaxSlippageBps; v != nil && *v >= 1 && *v <= 500 {
+		out.view.MaxSlippageBps = v
 	}
 	switch p.SettingsSchema {
 	case "trench-digger.v2":

@@ -70,7 +70,9 @@ type Token struct {
 	Symbol  string         `json:"symbol"`
 	Address common.Address `json:"address"`
 	// Feed is the Chainlink USD feed the owner is expected to configure in the vault. The orchestrator refuses to
-	// trade when the vault's configured feed differs.
+	// trade when the vault's configured feed differs. It may be omitted for a token with no Chainlink feed, which a
+	// vault can only trade with its price check off: Farmhands then skip their Chainlink cross-checks for it and bound
+	// every swap by a venue quote.
 	Feed common.Address `json:"feed"`
 }
 
@@ -85,10 +87,18 @@ type StaticRoute struct {
 	Path string `json:"path"`
 }
 
-// Uniswap configures route discovery.
+// Uniswap configures route discovery and the on-chain quoters that bound a swap's minimum output.
 type Uniswap struct {
 	TradingAPIURL string        `json:"tradingApiUrl"`
 	StaticRoutes  []StaticRoute `json:"staticRoutes"`
+	// QuoterV2 and V4Quoter are the chain's Uniswap quoters. The runner reads a fresh quote from them for every v3-path
+	// or v4-poolkey swap: it bounds the minimum output, and it is the only bound for a token whose vault price check
+	// is off. Omitted means none, and such a swap then holds with quote-unavailable.
+	QuoterV2 common.Address `json:"quoterV2,omitempty"`
+	V4Quoter common.Address `json:"v4Quoter,omitempty"`
+	// GuardedAdapters are GuardedUniswapV3Adapter deployments. For a swap through one, the runner also reads the
+	// adapter's per-vault maxSlippageBps and TWAP floor (twapMinOut), which the adapter enforces on-chain.
+	GuardedAdapters []common.Address `json:"guardedAdapters,omitempty"`
 }
 
 // MarketHours is the stock's regular session. Holidays are not modelled; stale feeds still block trades on-chain.
@@ -535,8 +545,8 @@ func (c Chain) Validate() error {
 		if !symbolPattern.MatchString(t.Symbol) {
 			return fmt.Errorf("invalid token symbol %q", t.Symbol)
 		}
-		if t.Address == (common.Address{}) || t.Feed == (common.Address{}) {
-			return fmt.Errorf("token %s needs an address and a Chainlink feed", t.Symbol)
+		if t.Address == (common.Address{}) {
+			return fmt.Errorf("token %s needs an address", t.Symbol)
 		}
 		if seen[t.Address] {
 			return fmt.Errorf("duplicate token %s", t.Address.Hex())
@@ -555,6 +565,16 @@ func (c Chain) Validate() error {
 		if !okIn || !okOut {
 			return fmt.Errorf("uniswap.staticRoutes[%d]: from and to must be configured tokens", i)
 		}
+	}
+	if len(c.Uniswap.GuardedAdapters) > 8 {
+		return errors.New("uniswap.guardedAdapters lists more than 8 adapters")
+	}
+	seenGuard := map[common.Address]bool{}
+	for _, a := range c.Uniswap.GuardedAdapters {
+		if a == (common.Address{}) || seenGuard[a] {
+			return errors.New("uniswap.guardedAdapters has a zero or duplicate address")
+		}
+		seenGuard[a] = true
 	}
 	if u, err := url.Parse(c.Uniswap.TradingAPIURL); err != nil || u.Scheme != "https" {
 		return errors.New("uniswap.tradingApiUrl must be an https URL")

@@ -264,5 +264,59 @@ func TestNewsGate(t *testing.T) {
 func TestDefaultFarmhandRefusesWideSpreads(t *testing.T) {
 	dip := func() *sdktest.Builder { return dropped24h(calm(), 53_000_00000000) }
 	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 })), sdk.CodeSpreadTooWide, "")
-	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true })), sdk.CodeOracleUnchecked, "")
+}
+
+// The vault's price check is the owner's option, and Trench Digger works either way. With the check off and a feed,
+// the Coinbase price is still cross-checked with Chainlink. With the check off and no feed, there is no round to wait
+// for: the cross-check is skipped with a typed reason and the dip buy goes ahead on the Coinbase price.
+func TestPriceCheckOptional(t *testing.T) {
+	dip := func() *sdktest.Builder { return dropped24h(calm(), 53_000_00000000) }
+	wantBuy(t, eval(t, settings(""), dip()), 10, CodeDip24h, "")
+
+	off := eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) {
+		s.Stable.OracleCheckDisabled, s.Asset.Token.OracleCheckDisabled = true, true
+	}))
+	wantBuy(t, off, 10, CodeDip24h, "")
+	if len(off.Notes) != 2 || off.Notes[0].Code != sdk.CodePriceCheckOff {
+		t.Fatalf("notes %+v", off.Notes)
+	}
+
+	// With a feed, the cross-check still runs: a wide Coinbase and Chainlink gap holds even with the check off.
+	gap := dip().Round(price*90/100, time.Hour).Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true })
+	wantHold(t, eval(t, settings(""), gap), CodeSourceGap, "")
+
+	noFeed := func(b *sdktest.Builder) *sdktest.Builder {
+		return b.Edit(func(s *sdk.Snapshot) {
+			s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil
+			delete(s.Signals, sdk.SignalKey(sdk.RoleChainlinkRound, s.Asset.Market))
+		})
+	}
+	o := eval(t, settings(""), noFeed(dip()))
+	wantBuy(t, o, 10, CodeDip24h, "")
+	if last := o.Reasons[len(o.Reasons)-1]; last.Code != sdk.CodeCrossCheckSkipped || last.Fields[0].Text != "tWBTC" {
+		t.Fatalf("reasons %+v", o.Reasons)
+	}
+	// priceSource chainlink with no feed falls back to the Coinbase price rather than holding.
+	wantBuy(t, eval(t, strings.Replace(settings(""), `"coinbase"`, `"chainlink"`, 1), noFeed(dip())), 10, CodeDip24h, "")
+	// Quiet market, no feed: an ordinary no-dip hold, with the skipped cross-check after it.
+	q := eval(t, settings(""), noFeed(calm()))
+	wantHold(t, q, CodeNoDip, "")
+	if q.Reasons[len(q.Reasons)-1].Code != sdk.CodeCrossCheckSkipped {
+		t.Fatalf("reasons %+v", q.Reasons)
+	}
+
+	// With the check on, a missing round still holds: the feed is configured, so its absence is a real fault.
+	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) {
+		delete(s.Signals, sdk.SignalKey(sdk.RoleChainlinkRound, s.Asset.Market))
+	})), sdk.CodeSourceStale, "")
+	// With the check off but a feed configured, a missing round also holds.
+	wantHold(t, eval(t, settings(""), dip().Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled = true
+		delete(s.Signals, sdk.SignalKey(sdk.RoleChainlinkRound, s.Asset.Market))
+	})), sdk.CodeSourceStale, "")
+	// A settings maxSlippageBps reaches the note.
+	sl := eval(t, settings(`,"maxSlippageBps":120`), dip().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true }))
+	if len(sl.Notes) != 1 || sl.Notes[0].Fields[1].Int != 120 {
+		t.Fatalf("notes %+v", sl.Notes)
+	}
 }

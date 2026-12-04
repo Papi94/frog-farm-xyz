@@ -1,8 +1,10 @@
 // Package policy turns a provider answer, the Farmhand parameters, and on-chain state into a decision.v1.
 //
 // The provider only picks hold, buy, or sell. Policy sets the size from the parameters (capped by the grant and the
-// vault balance), takes the minimum output from the vault's on-chain oracle floor, and uses only routes the grant
-// allows. It refuses grants whose tokens have the oracle check disabled or a spread above the recommended default.
+// vault balance), uses only routes the grant allows, and sets the minimum output with package minout: the larger of
+// the vault's on-chain oracle floor and a fresh venue quote less the owner's slippage limit, or, when the owner turned
+// the vault's price check off for a token, that quote bound alone, holding with quote-unavailable when there is no
+// quote. It refuses oracle-checked tokens with a spread above the recommended default.
 package policy
 
 import (
@@ -10,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
@@ -51,10 +55,10 @@ type PreflightRequest struct {
 	TokenIn  common.Address
 	TokenOut common.Address
 	AmountIn *big.Int
-	// MinAmountOut is the vault's oracle floor.
+	// MinAmountOut is the swap's minimum output (see package minout).
 	MinAmountOut *big.Int
-	// ExpectedOut is the output at the snapshot's Chainlink prices without any spread, or the floor when a price is
-	// unusable. It is never below MinAmountOut.
+	// ExpectedOut is the output at the snapshot's Chainlink prices without any spread, or else the venue quote, or else
+	// the minimum. It is never below MinAmountOut.
 	ExpectedOut *big.Int
 }
 
@@ -77,6 +81,14 @@ type Config struct {
 	Deadline      time.Duration
 	// Preflight, when set, runs after the oracle floor is read and before the decision is built.
 	Preflight Preflight
+	// Quotes reads a fresh venue quote for the chosen route. Nil means none: a swap with an oracle-checked pair then
+	// uses the vault floor alone, and one with the price check off holds with quote-unavailable.
+	Quotes minout.Quoter
+	// MaxSlippageBps is the owner's slippage limit from the signed settings; zero means the default, 50 bps.
+	MaxSlippageBps int64
+	// GuardedAdapters are the chain's guarded adapters. On a mainnet, a swap with a price-check-off token holds with
+	// unbounded-price unless the grant's adapter is one of them: only then does something on-chain bound its price.
+	GuardedAdapters []common.Address
 }
 
 // Check is one named policy check, recorded in the audit log.
@@ -95,7 +107,11 @@ type Result struct {
 	Route      *route.Candidate  `json:"route,omitempty"`
 	RouteNotes []string          `json:"routeNotes,omitempty"`
 	Floor      *big.Int          `json:"oracleFloor,omitempty"`
-	TargetIn   *big.Int          `json:"targetAmountIn,omitempty"`
+	// MinOut records how the minimum output was set, when the policy got that far.
+	MinOut *minout.Result `json:"minOut,omitempty"`
+	// Quote is the venue quote read for the minimum, when one was read.
+	Quote    *minout.Quote `json:"venueQuote,omitempty"`
+	TargetIn *big.Int      `json:"targetAmountIn,omitempty"`
 	// RateLimit is the chosen grant's on-chain executionsRemaining reading, read just before deciding.
 	RateLimit *vault.RateLimit `json:"rateLimit,omitempty"`
 }
@@ -322,23 +338,51 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 
-	// Refuse unsafe token settings: default Farmhands only trade oracle-checked tokens at or below the default spread.
+	// Refuse unsafe token settings: an oracle-checked token must be at or below the default spread. A token whose price
+	// check the owner turned off has no on-chain floor or spread; its swaps are bounded by a venue quote instead.
+	checkOff := false
 	for _, t := range []common.Address{tokenIn, tokenOut} {
 		tc, err := p.reader.GetToken(ctx, t)
 		if err != nil {
 			return Result{}, fmt.Errorf("read token config: %w", err)
 		}
 		name := "token " + t.Hex()
-		ok := res.observe("token-allowed", tc.Allowed, name) &&
-			res.check("token-oracle-checked", !tc.OracleCheckDisabled, name+" has the oracle check disabled") &&
-			res.check("token-spread", tc.MaxSpreadBps <= RecommendedMaxSpreadBps,
-				fmt.Sprintf("%s spread %d bps above the recommended %d", name, tc.MaxSpreadBps, RecommendedMaxSpreadBps))
-		if ok {
+		ok := res.observe("token-allowed", tc.Allowed, name)
+		if ok && tc.OracleCheckDisabled {
+			checkOff = true
+			res.observe("token-price-check-off", true, name+" has the price check off: the minimum output comes from a venue quote")
+		} else if ok {
+			ok = res.check("token-oracle-checked", true, "") &&
+				res.check("token-spread", tc.MaxSpreadBps <= RecommendedMaxSpreadBps,
+					fmt.Sprintf("%s spread %d bps above the recommended %d", name, tc.MaxSpreadBps, RecommendedMaxSpreadBps))
+		}
+		// A configured feed prices the token whether or not its check is on, so it must be the chain config's feed.
+		if ok && (!tc.OracleCheckDisabled || tc.Feed != (common.Address{})) {
 			if want, has := p.cfg.ExpectedFeeds[t]; has {
 				ok = res.check("token-feed", tc.Feed == want, name+" feed differs from the chain config")
 			}
 		}
 		if !ok {
+			return p.hold(now, res, failedReason(res), a), nil
+		}
+	}
+	// With a token's price check off, the vault enforces no floor. On a mainnet that is allowed only through a guarded
+	// adapter, whose TWAP floor is on-chain; the runner's own quote bound is never the only protection there.
+	if checkOff && minout.Mainnet(p.cfg.ChainID) {
+		bound := minout.PriceBound(false, slices.Contains(p.cfg.GuardedAdapters, g.Adapter))
+		if !res.check(minout.UnboundedPrice, bound != minout.BoundNone, "price check off and adapter "+g.Adapter.Hex()+" is not a guarded adapter") {
+			return p.hold(now, res, failedReason(res), a), nil
+		}
+	}
+	// A guarded adapter in its production profile refuses swaps while a token's check is off: hold rather than
+	// simulate a swap it will revert.
+	if or, ok := p.cfg.Quotes.(minout.OracleRequirer); ok && checkOff && slices.Contains(p.cfg.GuardedAdapters, g.Adapter) {
+		required, err := or.OracleRequired(ctx, g.Adapter)
+		detail := "the guarded adapter requires the price check on"
+		if err != nil {
+			detail = "the guarded adapter's oracleRequired() could not be read"
+		}
+		if !res.check(minout.HoldOracleCheckRequired, !required, detail) {
 			return p.hold(now, res, failedReason(res), a), nil
 		}
 	}
@@ -376,22 +420,42 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 	}
 	res.Route = chosen
 
-	// Minimum output: the vault's oracle floor, read on-chain. Never the provider's or the API's numbers.
+	// Minimum output: the vault's oracle floor read on-chain, and a fresh venue quote read on-chain less the owner's
+	// slippage limit. Never the provider's or the Trading API's numbers.
 	checked, floor, err := p.reader.PriceFloor(ctx, grantID, amountIn)
 	if err != nil {
 		res.check("oracle-floor", false, err.Error())
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 	res.Floor = floor
-	if !res.check("oracle-floor", checked && floor != nil && floor.Sign() > 0, "vault did not return an oracle-checked, non-zero floor") {
+	in := minout.Input{OracleChecked: checked, Floor: floor, SlippageBps: p.cfg.MaxSlippageBps, QuoteErr: minout.ErrNoQuoter}
+	if p.cfg.Quotes != nil {
+		q, qerr := p.cfg.Quotes.Quote(ctx, minout.Request{Adapter: g.Adapter, TokenIn: tokenIn, TokenOut: tokenOut,
+			Encoding: chosen.Encoding, Path: chosen.Path, AmountIn: amountIn})
+		in.Quote, in.QuoteErr = q, qerr
+		if qerr == nil {
+			res.Quote = &q
+		} else {
+			res.RouteNotes = append(res.RouteNotes, "venue quote: "+qerr.Error())
+		}
+	}
+	mo := minout.Compute(in)
+	res.MinOut = &mo
+	if mo.Hold != "" {
+		res.check(mo.Hold, false, mo.Detail)
 		return p.hold(now, res, failedReason(res), a), nil
 	}
+	if checked {
+		res.check("oracle-floor", true, "")
+	}
+	res.observe("min-out", true, mo.Detail)
+	minOut := mo.MinOut
 
 	if p.cfg.Preflight != nil {
 		checks, err := p.cfg.Preflight.Check(ctx, PreflightRequest{
 			Side: side, Adapter: g.Adapter, TokenIn: tokenIn, TokenOut: tokenOut,
-			AmountIn: new(big.Int).Set(amountIn), MinAmountOut: new(big.Int).Set(floor),
-			ExpectedOut: expectedOut(side, snap, amountIn, floor),
+			AmountIn: new(big.Int).Set(amountIn), MinAmountOut: new(big.Int).Set(minOut),
+			ExpectedOut: expectedOut(side, snap, amountIn, minOut, res.Quote),
 		})
 		if err != nil {
 			return Result{}, fmt.Errorf("preflight: %w", err)
@@ -410,7 +474,7 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 		Vault:        prm.Vault,
 		GrantID:      new(big.Int).Set(grantID),
 		AmountIn:     amountIn,
-		MinAmountOut: new(big.Int).Set(floor),
+		MinAmountOut: new(big.Int).Set(minOut),
 		Route:        append([]byte(nil), chosen.Path...),
 		Deadline:     deadline.Unix(),
 		ExpiresAt:    now.Add(p.cfg.DecisionTTL).Unix(),
@@ -450,15 +514,19 @@ func (p *Policy) targetSize(side string, snap market.Snapshot) (*big.Int, error)
 	return num.Quo(num, den), nil
 }
 
-// expectedOut values amountIn at the snapshot's Chainlink prices, without the adapter's or the vault's spread. It
-// falls back to the floor when a price is unusable and never returns less than the floor.
-func expectedOut(side string, snap market.Snapshot, amountIn, floor *big.Int) *big.Int {
+// expectedOut values amountIn at the snapshot's Chainlink prices, without the adapter's or the vault's spread. When a
+// price is unusable or missing, as for a token with no feed, it falls back to the venue quote, then to the minimum. It
+// never returns less than the minimum.
+func expectedOut(side string, snap market.Snapshot, amountIn, floor *big.Int, q *minout.Quote) *big.Int {
 	in, out := snap.Quote, snap.Stock
 	if side == "sell" {
 		in, out = snap.Stock, snap.Quote
 	}
 	pi, po := in.Price, out.Price
 	if pi == nil || po == nil || !pi.Usable || !po.Usable || po.Answer.Sign() <= 0 {
+		if q != nil && q.AmountOut != nil && q.AmountOut.Cmp(floor) > 0 {
+			return new(big.Int).Set(q.AmountOut)
+		}
 		return new(big.Int).Set(floor)
 	}
 	// out = in * pIn * 10^(outDec + outFeedDec) / (pOut * 10^(inDec + inFeedDec))

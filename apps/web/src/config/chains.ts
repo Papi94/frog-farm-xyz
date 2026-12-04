@@ -76,6 +76,9 @@ export interface AdapterInfo {
   demoOnly?: boolean;
 }
 
+/** A GuardedUniswapV3Adapter and its immutable oracleRequired() profile (PR #74). */
+export type GuardedAdapter = { address: Address; oracleRequired: boolean };
+
 export interface ChainConfig {
   chain: Chain;
   id: number;
@@ -104,6 +107,16 @@ export interface ChainConfig {
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
+  /**
+   * GuardedUniswapV3Adapter deployments (PR #74), each with its immutable oracleRequired() profile. A guard enforces the
+   * owner's per-vault slippage limit against a TWAP quote on-chain. In the oracle-optional profile (oracleRequired
+   * false) a grant through it keeps an on-chain price bound with the vault's price check off. In the production
+   * profile (oracleRequired true, always on mainnet) it reverts OracleCheckRequired while a token's check is off, so a
+   * check-off grant through it is oracle-check-required. Add each adapter once deployed, with the profile read from
+   * the contract; until then every adapter counts as plain, and a price-check-off grant is unbounded-price (blocked on
+   * mainnet, a warning on testnets).
+   */
+  guardedAdapters: readonly GuardedAdapter[];
   tokens: TokenInfo[];
   /** Feeds available for custom tokens on this chain. */
   feeds: PriceFeed[];
@@ -175,6 +188,7 @@ const baseV3Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRE
 const baseV4Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS", rawEnv.baseUniswapV4Adapter);
 
 export const baseConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: base,
   id: base.id,
   name: "Base",
@@ -325,6 +339,7 @@ function sepoliaDemoPool(deployment: { uniswapV3Pool: string; uniswapV3PoolFee: 
 }
 
 export const baseSepoliaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: baseSepolia,
   id: baseSepolia.id,
   name: "Base Sepolia",
@@ -387,6 +402,7 @@ const HEDERA_USDC_USD_FEED: PriceFeed = {
 };
 
 export const hederaTestnetConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hederaTestnet,
   id: hederaTestnet.id,
   name: "Hedera testnet",
@@ -426,6 +442,7 @@ export const hederaTestnetConfig: ChainConfig = {
 };
 
 export const hederaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hedera,
   id: hedera.id,
   name: "Hedera mainnet",
