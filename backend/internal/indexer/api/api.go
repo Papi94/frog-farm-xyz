@@ -39,6 +39,8 @@ type Handler struct {
 	origins map[string]bool
 	mux     *http.ServeMux
 	now     func() time.Time
+	// summary configures /summary and /history (SetSummaryConfig).
+	summary store.SummaryConfig
 }
 
 // New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
@@ -64,6 +66,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
 	h.registerPlanRoutes()
+	h.registerSummaryRoutes()
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -603,4 +606,63 @@ func etagMatch(header, etag string) bool {
 		}
 	}
 	return false
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Money reads (PLAN 2.7, B5): GET /v1/vaults/{vault}/summary and /history. Like the plan reads they send
+// Cache-Control: no-cache and a strong ETag over the exact body, and answer a matching If-None-Match with 304. The
+// summary's body changes only with the indexed block, a stored report, a new Chainlink round, or a plan state edge,
+// so a poll every 15 s is mostly 304s.
+// ---------------------------------------------------------------------------------------------------------------
+
+// SetSummaryConfig sets the chain facts and head reads the summary and history use. Call it before serving.
+func (h *Handler) SetSummaryConfig(c store.SummaryConfig) { h.summary = c }
+
+func (h *Handler) registerSummaryRoutes() {
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/summary", h.vaultSummary)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/history", h.vaultHistory)
+}
+
+// vaultSummary serves the vault's money, its plan with the plan's own book, earlier plans, and any overlap
+// (summary.v1).
+func (h *Handler) vaultSummary(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), h.summary)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, sum)
+	}
+}
+
+// vaultHistory serves the vault's value over range=24h|7d|30d|all (default 7d): at most 240 points and the event
+// markers (history.v1).
+func (h *Handler) vaultHistory(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	rng := store.Range7d
+	if q := r.URL.Query(); q.Has("range") {
+		if len(q["range"]) != 1 || !store.ValidRange(q.Get("range")) {
+			fail(w, http.StatusBadRequest, "bad-range")
+			return
+		}
+		rng = q.Get("range")
+	}
+	hist, found, err := h.st.History(r.Context(), v, rng, uint64(max(h.now().Unix(), 0)), h.summary)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusInternalServerError, "internal")
+	default:
+		okETag(w, r, hist)
+	}
 }

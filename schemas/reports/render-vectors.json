@@ -253,6 +253,27 @@
       "want": "Buying pauses for US inflation data at Dec 8 16:00 UTC."
     },
     {
+      "name": "shared-watch-news-unknown-name",
+      "description": "An unknown name falls back for the whole sentence.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "watch-news",
+        "fields": [
+          {
+            "key": "event",
+            "kind": "name",
+            "value": "unlisted-event"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Held for a reason this version does not describe yet."
+    },
+    {
       "name": "shared-seconds",
       "description": "seconds kind: 5400 renders as hours and minutes.",
       "strategy": "trench-digger",

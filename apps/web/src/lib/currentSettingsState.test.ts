@@ -8,7 +8,7 @@ import { getChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import { describeVaultOperators } from "@/screens/FarmMapScreen";
-import { fetchAllOperatorGrants, type GrantView } from "./chainReads";
+import { fetchAllOperatorGrants, MAX_OPERATOR_GRANT_READS, OperatorGrantScanLimitError, type GrantView } from "./chainReads";
 import {
   HOSTED_OPERATOR_CUSTOM_ERROR,
   checkHostedHireGuard,
@@ -426,6 +426,37 @@ describe("currentSettingsState and retry rendering", () => {
         hostedFarmhand: noneHosted,
       }),
     ).toEqual({ blocked: false });
+  });
+
+  it.each([false, true])("bounds the hosted grant scan before allowing a hire, over limit: %s", async (overLimit) => {
+    const nextGrantId = BigInt(MAX_OPERATOR_GRANT_READS) + (overLimit ? 2n : 1n);
+    const calls: bigint[] = [];
+    const client = {
+      getBlock: async () => ({ timestamp: 1000n }),
+      readContract: async ({ functionName, args }: { functionName: string; args?: readonly bigint[] }) => {
+        if (functionName === "nextGrantId") return nextGrantId;
+        if (functionName !== "getGrant") throw new Error("Unexpected read");
+        calls.push(args![0]);
+        return { operator: "0x000000000000000000000000000000000000beef" };
+      },
+    } as unknown as Parameters<typeof fetchAllOperatorGrants>[0];
+    const request = fetchAllOperatorGrants(client, hedera.tokens[0].address, HOSTED_OP, { pageSize: 1000 });
+    if (!overLimit) {
+      await expect(request).resolves.toMatchObject({ grants: [], nextGrantId });
+      expect(calls).toHaveLength(MAX_OPERATOR_GRANT_READS);
+      expect(calls.at(-1)).toBe(1n);
+      return;
+    }
+
+    await expect(request).rejects.toThrow(OperatorGrantScanLimitError);
+    expect(calls).toHaveLength(0);
+    const error = await request.catch((reason: unknown) => reason);
+    expect(checkHostedHireGuard({
+      farmhand: "trench-digger", effectiveOperator: HOSTED_OP, hostedOperator: HOSTED_OP,
+      hostedGrantsComplete: false, hostedGrantsError: (error as Error).message, hostedFarmhand: { status: "none" },
+    })).toMatchObject({ blocked: true, kind: "grants-incomplete",
+      reason: expect.stringContaining("This vault has more than " + MAX_OPERATOR_GRANT_READS + " permissions"),
+    });
   });
 
   it("pages through all grant ids with fetchAllOperatorGrants to find older live hosted grants beyond the 50-grant window", async () => {

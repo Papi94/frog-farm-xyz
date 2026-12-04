@@ -1,12 +1,30 @@
+import type { Address, Hex } from "viem";
 import { decimal, same } from "@/lib/reports/envelopes";
 import { object } from "@/lib/reports/json";
+import type { ReportKind } from "@/lib/reports/payload";
 import type { ReportRow } from "@/lib/reports/stream";
+import type { ReportProof, VerificationCode } from "@/lib/reports/verify";
 import type { TakeProfitPosition } from "./progress";
 
-/** A row from the signed-report verifier. v1 rows have no take-profit numbers. */
-export type TakeProfitReportRow = Pick<ReportRow, "record"> & {
-  result: { status: ReportRow["result"]["status"]; payload?: { kind: string; value: unknown } };
+// Mirror the C2 ProofResult contract until the shared verifier lands. Read the payload through a
+// structural view because this branch's parser still exposes only the v1 payload types.
+type ProofEnvelopeMeta = {
+  sequence?: string;
+  grantId?: string;
+  reporter?: Address;
+  operator?: Address;
+  payloadHash?: Hex;
+  settingsHash?: Hex;
 };
+type C2ReportProof = ReportProof & { signedSettingsHash?: Hex; expectedSettingsHash?: Hex | null };
+type ProofResult = ProofEnvelopeMeta & (
+  | { status: "verified"; verified: true; eip712: C2ReportProof; proof: C2ReportProof; payload: { kind: ReportKind; value: unknown } }
+  | { status: "failed"; verified: false; failureCode: VerificationCode; eip712: C2ReportProof; code: VerificationCode; proof: C2ReportProof }
+  | { status: "pending"; verified: false }
+);
+
+/** A row from the signed-report verifier. V1 rows have no take-profit numbers. */
+export type TakeProfitReportRow = Pick<ReportRow, "record"> & { result: ProofResult };
 
 const valuationFields = ["basisE8", "valueE8", "upNowPct"] as const;
 type ValuationField = typeof valuationFields[number];
@@ -27,17 +45,18 @@ function int64(value: string | undefined, allowNegative = false): bigint | undef
 }
 
 /** Project values only from the latest verified report bound to the current settings and asset. */
-export function signedTakeProfitValuation(rows: readonly TakeProfitReportRow[], chainId: number, input: TakeProfitPosition, current?: Valuation) {
+export function signedTakeProfitValuation(rows: readonly TakeProfitReportRow[], chainId: number, input: TakeProfitPosition, atCurrentPrice?: Valuation) {
   const { settingsHash, assetSymbol, primaryReportGrantId } = input;
   if (!settingsHash || !assetSymbol || !Number.isInteger(input.upPct) || input.upPct < 5 || input.upPct > 500) return undefined;
   const targetBps = BigInt(input.upPct) * 100n;
   const grants = new Set([String(input.buyGrantId), String(input.sellGrantId)]);
   if (primaryReportGrantId !== undefined) grants.add(String(primaryReportGrantId));
-  let latest: { issuedAt: bigint; checkedAt: bigint; sequence: bigint; stale: boolean; reasons: unknown[] } | undefined;
+  let latest: { issuedAt: bigint; checkedAt: bigint; sequence: bigint; reasons: unknown[] } | undefined;
   for (const { record, result } of rows) {
-    if (!record || (result.status !== "verified" && result.status !== "stale") || record.chainId !== chainId || !same(record.report.vault, input.vault) ||
+    if (!record || result.status !== "verified" || result.verified !== true ||
+        record.chainId !== chainId || record.report.kind !== "hold" || !same(record.report.vault, input.vault) ||
         !grants.has(record.report.grantId) || !decimal(record.report.issuedAt, 64) || !decimal(record.report.sequence, 64) ||
-        !result.payload || result.payload.kind !== record.report.kind) continue;
+        result.payload?.kind !== "hold") continue;
     const payload = result.payload.value;
     if (!object(payload) || payload.schemaVersion !== "2" || payload.dryRun !== false ||
         !object(payload.strategy) || payload.strategy.name !== "trench-digger" ||
@@ -48,7 +67,7 @@ export function signedTakeProfitValuation(rows: readonly TakeProfitReportRow[], 
     const checkedAt = BigInt(payload.checkedAt);
     const sequence = BigInt(record.report.sequence);
     if (checkedAt > issuedAt || (latest && (issuedAt < latest.issuedAt || (issuedAt === latest.issuedAt && sequence <= latest.sequence)))) continue;
-    latest = { issuedAt, checkedAt, sequence, stale: result.status === "stale", reasons: payload.reasons };
+    latest = { issuedAt, checkedAt, sequence, reasons: payload.reasons };
   }
   if (!latest) return undefined;
   for (const reason of latest.reasons) {
@@ -60,9 +79,9 @@ export function signedTakeProfitValuation(rows: readonly TakeProfitReportRow[], 
     const targetPct = int64(fieldValue(reason.fields, "targetPct", "bps"));
     if (basisE8 === undefined || valueE8 === undefined || upNowPct === undefined || targetPct !== targetBps) continue;
     const values = { basisE8, valueE8, upNowPct, targetPct };
-    const differences = valuationFields.filter((key) => current?.[key] !== undefined && current[key] !== values[key]);
+    const differences = valuationFields.filter((key) => atCurrentPrice?.[key] !== undefined && atCurrentPrice[key] !== values[key]);
     return { ...values, source: "runner-signed-report" as const, label: "At the runner’s signed check", checkedAt: latest.checkedAt,
-      issuedAt: latest.issuedAt, stale: latest.stale, differences,
+      issuedAt: latest.issuedAt, differences,
       avgCostE8: int64(fieldValue(reason.fields, "avgCost", "price-e8")), priceE8: int64(fieldValue(reason.fields, "price", "price-e8")) };
   }
   return undefined;

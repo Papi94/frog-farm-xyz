@@ -18,13 +18,6 @@ var byoEntries = map[string]Entry{
 
 // planEntries are the plan state, activity, end reason, liveness, settings, and chain lines.
 var planEntries = map[string]Entry{
-	"plan-starting":                entry("plan", "Your permissions are live. Your money is in your vault. Waiting for the first signed check."),
-	"plan-sell-only":               entry("plan", "Buying is stopped. {farmhand} can still move your {asset} to cash.", "farmhand", "name", "asset", "symbol"),
-	"plan-no-cash":                 entry("plan", "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.", "stable", "symbol"),
-	"plan-ended-stopped":           entry("plan", "{farmhand} stopped. No more trades can run. Your tokens are in your vault.", "farmhand", "name"),
-	"plan-ended-took-profit":       entry("plan", "{farmhand} took profit and finished. Your tokens are in your vault.", "farmhand", "name"),
-	"plan-ended-budget-used":       entry("plan", "{farmhand} used its whole budget. Your tokens are in your vault.", "farmhand", "name"),
-	"plan-ended-on-date":           entry("plan", "{farmhand} reached its end date. Your tokens are in your vault.", "farmhand", "name"),
 	"plan-exit-take-profit":        entry("plan", "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then stops buying {asset}.", "sellSharePct", "count", "asset", "symbol", "upPct", "count"),
 	"plan-exit-take-profit-repeat": entry("plan", "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then keeps buying dips with the budget left.", "sellSharePct", "count", "asset", "symbol", "upPct", "count"),
 	"plan-exit-on-park-cash":       entry("plan", "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.", "farmhand", "name", "asset", "symbol", "stable", "symbol"),
@@ -32,6 +25,13 @@ var planEntries = map[string]Entry{
 	"plan-exit-on-date":            entry("plan", "The plan ends on {endsAt}. Your tokens stay in your vault until you withdraw.", "endsAt", "time"),
 	"plan-exit-until-stopped":      entry("plan", "The plan runs until you stop it. Your tokens stay in your vault until you withdraw."),
 	"plan-parked":                  entry("plan", "{farmhand} is parked. It makes no trades until you review it and let it trade again.", "farmhand", "name"),
+	"plan-starting":                entry("plan", "Your permissions are live. Your money is in your vault. Waiting for the first signed check."),
+	"plan-sell-only":               entry("plan", "Buying is stopped. {farmhand} can still move your {asset} to cash.", "farmhand", "name", "asset", "symbol"),
+	"plan-no-cash":                 entry("plan", "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.", "stable", "symbol"),
+	"plan-ended-stopped":           entry("plan", "{farmhand} stopped. No more trades can run. Your tokens are in your vault.", "farmhand", "name"),
+	"plan-ended-took-profit":       entry("plan", "{farmhand} took profit and finished. Your tokens are in your vault.", "farmhand", "name"),
+	"plan-ended-budget-used":       entry("plan", "{farmhand} used its whole budget. Your tokens are in your vault.", "farmhand", "name"),
+	"plan-ended-on-date":           entry("plan", "{farmhand} reached its end date. Your tokens are in your vault.", "farmhand", "name"),
 	"plan-ended-replaced":          entry("plan", "{farmhand} was replaced by a new plan.", "farmhand", "name"),
 	"settings-missing":             entry("plan", "This plan's settings aren't on-chain yet, so its Farmhand holds."),
 	"settings-invalid":             entry("plan", "This plan's settings didn't pass checks, so its Farmhand holds."),

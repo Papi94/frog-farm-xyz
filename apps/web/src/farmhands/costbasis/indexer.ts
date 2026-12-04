@@ -99,7 +99,8 @@ function verifyLedger(ledger: FillsLedger): void {
     previous = fill;
   }
   const calculated = { count: ledger.fills.length, fingerprint: fillFingerprint(ledger.fills.map(({ txHash }) => txHash)), byGrant: [...sums.values()] };
-  // The Go ledger sets lastBlock only when it appends a fill, even when fromBlock is known.
+  // The /fills handler returns the store ledger as-is. The store sets lastBlock only when it appends a fill,
+  // so a known fromBlock does not change the empty ledger's zero lastBlock.
   if ((previous?.block ?? 0n) !== ledger.lastBlock || !sameFillTotals(calculated, ledger)) invalid();
 }
 

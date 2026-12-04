@@ -63,6 +63,25 @@ Use `https://mainnet.base.org` for Base and `https://testnet.hashio.io/api` for 
 
 A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
 
+## Deploying the guarded Uniswap v3 adapter
+
+`DeployGuardedAdapter.s.sol` deploys `GuardedUniswapV3Adapter` with the chain's `uniswap.v3SwapRouter02` and `uniswap.v3Factory` and the canonical pool init code hash. Set `UNISWAP_V3_POOL_INIT_CODE_HASH` to override the hash. Before deploying, it checks that the router's `factory()` is the configured factory and that the hash reproduces every USDC/WETH pool the factory reports, and it reverts if none exists. The adapter has no owner. Each vault owner opts in:
+
+1. `setAdapter(guarded, true)` on the vault.
+2. Optionally `setGuardConfig(vault, config)` on the adapter. Without it, the defaults apply. The owner can send this directly or inside the vault `multicall` as `ownerExecute([adapter.setGuardConfig(...)])`.
+3. Revoke the grants on the old adapter and grant the same routes on the guarded adapter (a revoke-and-grant `multicall`). A grant's adapter is fixed when it is created.
+4. Optionally `setAdapter(oldAdapter, false)`.
+
+Each pool in a granted route needs observation history covering the TWAP window. Call `increaseObservationCardinalityNext` on new pools; otherwise every swap reverts `ObservationTooShort`.
+
+```sh
+cd contracts
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org --account frog-deployer --broadcast
+```
+
+A broadcast writes `deploy/records/<chainId>/guarded-uniswap-v3-adapter-<timestamp>.json`.
+
 ## Hedera testnet permission demo
 
 Hedera testnet has no BTC/ETH liquidity we control, so the demo uses test assets and a demo-only adapter:
@@ -169,6 +188,23 @@ forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https:
 forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https://testnet.hashio.io/api \
   --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys a new set
 ```
+
+### Hedera testnet token faucet
+
+`contracts/src/TestnetFaucet.sol` lets a visitor get demo tokens with one transaction: `claim()` sends the caller 1,000 tUSDC and 0.01 tWBTC, at most once per address per 24 hours, and the caller pays its own gas. The owner can change the amounts (`setAmounts`), `pause`/`unpause` claims, and `sweep` any token balance. The constructor reverts on every chain except Hedera testnet (296) and Base Sepolia (84532). Never deploy it on a mainnet.
+
+`contracts/script/DeployFaucet.s.sol` reads tUSDC and tWBTC from `chains.json`, requires the broadcaster to own both DemoTokens, deploys the faucet owned by the broadcaster, and mints 1,000,000 tUSDC and 10 tWBTC to it. It takes three transactions. A forked dry run on 2026-12-05 set gas limits of about 0.85 million (faucet creation) plus 0.07 and 0.08 million (mints), about 1.0 million in total, which at the quoted 1,880 gwei costs about 1.5–1.9 HBAR. Forge checks the balance against the doubled max fee, about 3.8 HBAR.
+
+```sh
+cd contracts
+forge test --match-contract 'TestnetFaucetTest|DeployFaucetTest'
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER                       # simulation
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys and funds a faucet
+```
+
+The broadcast writes `records/296/testnet-faucet-<timestamp>.json`. Copy the transaction hashes into it as for the other records, then add its `faucet` address to `apps/web/src/config/deployments.json` under `296`; `deployments.test.ts` checks that the web app ships the latest record's faucet.
 
 ### Hedera gas and EVM notes
 

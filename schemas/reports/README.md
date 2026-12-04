@@ -43,7 +43,7 @@ The schemas alone allow a payload of about 21 KB (every array full and every fie
 
 ### Catalog lookup
 
-To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style, which the plain-text renderer writes in backticks (see the `byo-custom-code` render vector). Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
+To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style, which the plain-text renderer writes in backticks (see the `byo-custom-code` render vector). Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists and uses the sentence fallback otherwise. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
 
 ## Encoding summary
 

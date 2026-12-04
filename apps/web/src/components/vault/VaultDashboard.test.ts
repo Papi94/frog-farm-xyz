@@ -79,10 +79,10 @@ async function verifyFixtureRecord(record: ReportRecord, settingsHash: `0x${stri
       vault: report.vault,
       grantId: BigInt(report.grantId),
       operator: report.operator,
-      settingsHash,
     },
     now,
     covered,
+    async () => settingsHash,
   );
   return { record, result };
 }
@@ -996,10 +996,10 @@ describe("Live preview fixes L1, L2, L4, L5", () => {
         vault: report.vault,
         grantId: BigInt(report.grantId),
         operator: report.operator,
-        settingsHash: null,
       },
       1796380100n,
       covered,
+      async () => null,
     );
     expect(verifiedResult.status).toBe("verified");
     const verifiedEntry: HeartbeatReport = { record, result: verifiedResult };

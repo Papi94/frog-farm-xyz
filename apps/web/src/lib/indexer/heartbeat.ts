@@ -108,10 +108,10 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         if (grant.operator === zeroAddress || (heartbeat.planKind === "hosted" && config.farmhandOperator && !house) ||
             (heartbeat.planKind === "byo" && house)) return withoutEvidence("operator-mismatch");
         const evidence: GrantEvidence = { chainId: config.id, vault: heartbeat.vault, grantId, operator: grant.operator,
-          revokedAt: grant.revoked ? null : undefined,
-          settingsHash: heartbeat.planKind === "hosted" ? settingsHash : config.farmhandOperator ? null : undefined };
+          revokedAt: grant.revoked ? null : undefined };
+        const expectedSettings = heartbeat.planKind === "hosted" ? settingsHash : config.farmhandOperator ? null : undefined;
         const current = "authorization" in activeReporter ? activeReporter.authorization : null;
-        const verified = await verifyReport(request, covered, evidence, now, current);
+        const verified = await verifyReport(request, covered, evidence, now, current, async () => expectedSettings);
         if (verified.status === "verified" && verified.settingsHash &&
             (!heartbeat.settingsHash || !same(verified.settingsHash, heartbeat.settingsHash))) {
           return { record, result: failedProof("payload-invalid", verified.proof, { grantId: report.grantId, sequence: report.sequence }) };

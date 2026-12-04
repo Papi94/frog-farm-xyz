@@ -25,6 +25,8 @@ type OwnerMatcher = ReturnType<typeof settingsOwnerMatcher>["match"];
 
 type Farmhand = FarmhandSettings["farmhand"];
 const currentFarmhands = HIRE_ROSTER.flatMap((entry) => entry.mode === "basket" ? [entry.id] : []);
+const isHistoricalFarmhand = (value: unknown): value is Farmhand =>
+  value === "balancer" || currentFarmhands.some((id) => id === value);
 type IndexedHint = { hash: Hex; settingsHash?: Hex; farmhand?: Farmhand };
 export type CurrentFarmhandSettings<T> = {
   settings: T;
@@ -39,7 +41,7 @@ export type CurrentFarmhandSettings<T> = {
   farmhand?: Farmhand;
 };
 type Candidate<T> =
-  | CurrentFarmhandSettings<T>
+  | (CurrentFarmhandSettings<T> & { receipt: Awaited<ReturnType<SettingsReader["getTransactionReceipt"]>> })
   | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex" | "grantIds" | "farmhand"> & { source: "retry" });
 
 export class SettingsOwnerCheckRetryError extends Error {
@@ -137,7 +139,7 @@ async function readCandidate<T>(
     };
     if (sender === "retry" || receiptSender === "retry") return { ...position, source: "retry" };
     return {
-      ...position, settings, settingsHash: decoded.settingsHash, transactionHash: hint.hash, source,
+      ...position, settings, settingsHash: decoded.settingsHash, transactionHash: hint.hash, source, receipt,
     };
   } catch {
     return undefined;
@@ -222,5 +224,117 @@ export async function readCurrentFarmhandSettings<T>(
   }), () => hasPending() ? "retry" : available, timeout);
   signal.throwIfAborted();
   if (current === "retry" || current?.source === "retry") throw new SettingsOwnerCheckRetryError();
-  return current;
+  if (!current) return null;
+  const { settings, settingsHash, transactionHash: hash, blockNumber, transactionIndex, source, grantIds, farmhand: resolvedFarmhand } = current;
+  return {
+    settings,
+    settingsHash,
+    transactionHash: hash,
+    blockNumber,
+    transactionIndex,
+    source,
+    ...(grantIds !== undefined ? { grantIds } : {}),
+    ...(resolvedFarmhand !== undefined ? { farmhand: resolvedFarmhand } : {}),
+  };
+}
+
+type HistoryHint = Required<IndexedHint> & { block: bigint; blockTime: bigint; txIndex: number; index: number };
+const HISTORY_PAGE_SIZE = 20;
+const MAX_HISTORY_PAGES = 10;
+const nonnegativeInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+async function readSettingsHistory(base: URL, config: ChainConfig, vault: Address, signal: AbortSignal) {
+  const hints: HistoryHint[] = [];
+  let offset = 0;
+  let total: number | undefined;
+  for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
+    const value = await readIndexerJson(base, `/v1/vaults/${vault}/settings?offset=${offset}&limit=${HISTORY_PAGE_SIZE}`,
+      MAX_SETTINGS_RESPONSE_BYTES, signal);
+    if (!object(value) || value.chainId !== config.id || typeof value.vault !== "string" ||
+        value.vault.toLowerCase() !== vault.toLowerCase() || !object(value.current) || !Array.isArray(value.history) ||
+        !nonnegativeInteger(value.historyTotal) || value.historyOffset !== offset ||
+        (total !== undefined && value.historyTotal !== total) ||
+        value.history.length !== Math.min(HISTORY_PAGE_SIZE, value.historyTotal - offset)) return;
+    total = value.historyTotal;
+    for (const [index, entry] of value.history.entries()) {
+      if (!object(entry) || entry.index !== offset + index) return;
+      if (entry.status === "invalid") continue;
+      if (entry.status !== "valid" || !isHash(entry.txHash) || !isHash(entry.settingsHash) ||
+          !nonnegativeInteger(entry.block) || !nonnegativeInteger(entry.blockTime) || !nonnegativeInteger(entry.txIndex)) return;
+      const farmhand = entry.farmhand;
+      if (!isHistoricalFarmhand(farmhand)) continue;
+      hints.push({
+        hash: entry.txHash, settingsHash: entry.settingsHash, farmhand,
+        block: BigInt(entry.block), blockTime: BigInt(entry.blockTime), txIndex: entry.txIndex, index: entry.index,
+      });
+    }
+    offset += value.history.length;
+    if (offset === total) {
+      if (value.nextOffset !== null) return;
+      const current = value.current;
+      const consistent = [...currentFarmhands, "balancer"].every((farmhand) => {
+        const last = hints.findLast((hint) => hint.farmhand === farmhand);
+        const entry = current[farmhand];
+        return last ? object(entry) && entry.status === "valid" && entry.farmhand === farmhand &&
+          entry.index === last.index && entry.txHash === last.hash && entry.settingsHash === last.settingsHash : entry === undefined;
+      });
+      return consistent ? hints : undefined;
+    }
+    if (value.nextOffset !== offset) return;
+  }
+}
+
+/** The indexer supplies historical lookup hints. The RPC proves the settings, position and time of each candidate. */
+export function farmhandSettingsAt<T>(
+  client: SettingsReader & Pick<PublicClient, "getBlock">, base: URL,
+  { config, vault, validate, signal }: Pick<ReadCurrentSettings<T>, "config" | "vault" | "validate" | "signal">,
+  grantId: bigint,
+) {
+  const timeout = config.id === 295 || config.id === 296 ? HIRE_READ_TIMEOUT_MS + MIRROR_TIMEOUT_MS : HIRE_READ_TIMEOUT_MS;
+  let history: ReturnType<typeof readSettingsHistory> | undefined;
+  const load = async (farmhand: string, deadline: AbortSignal) => {
+    history ??= readSettingsHistory(base, config, vault, deadline);
+    const hints = await history;
+    if (!hints) return;
+    const { match } = settingsOwnerMatcher(config, deadline, resolvedAliases);
+    const records: { hash: Hex; at: bigint; createdGrant: boolean }[] = [];
+    let previous: HistoryHint | undefined;
+    for (const hint of hints.filter((entry) => entry.farmhand === farmhand)) {
+      deadline.throwIfAborted();
+      if (previous && (hint.block < previous.block || hint.blockTime < previous.blockTime ||
+          (hint.block === previous.block && hint.txIndex <= previous.txIndex))) return;
+      const candidate = await readCandidate(client, vault, hint, match, "indexer", validate);
+      if (!candidate || candidate.source === "retry" ||
+          candidate.blockNumber !== hint.block || candidate.transactionIndex !== hint.txIndex) return;
+      const { timestamp } = await client.getBlock({ blockHash: candidate.receipt.blockHash });
+      if (timestamp !== hint.blockTime) return;
+      const createdGrant = candidate.receipt.logs.some((log) => {
+        if (log.address.toLowerCase() !== vault.toLowerCase() || log.topics[0] !== ownerTopics[0]) return false;
+        try {
+          return decodeEventLog({ abi: frogVaultAbi, eventName: "GrantCreated", topics: log.topics, data: log.data }).args.grantId === grantId;
+        } catch {
+          return false;
+        }
+      });
+      records.push({ hash: candidate.settingsHash, at: timestamp, createdGrant });
+      previous = hint;
+    }
+    return records;
+  };
+  const byFarmhand = new Map<string, ReturnType<typeof load>>();
+  return async (farmhand: string, checkedAt: bigint): Promise<Hex | undefined> => {
+    if (!isHistoricalFarmhand(farmhand)) return;
+    let pending = byFarmhand.get(farmhand);
+    if (!pending) {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+      pending = withRouteDeadline(load(farmhand, deadline).catch(() => undefined), () => undefined, timeout);
+      byFarmhand.set(farmhand, pending);
+    }
+    const records = await pending;
+    signal.throwIfAborted();
+    const hire = records?.find((record) => record.createdGrant);
+    if (!hire || checkedAt < hire.at) return;
+    return records?.findLast((record) => record.at <= checkedAt)?.hash;
+  };
 }

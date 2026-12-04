@@ -91,12 +91,11 @@ export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition,
   const position = computePosition(basisFills);
   const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct), resetAt);
   const valued = prices ? evaluatePosition(position, prices, BigInt(upPct)) : undefined;
-  const upNowPct = valued?.hasPosition ? valued.upBps : undefined;
-  const currentValuation = valued ? { ...valued, upNowPct, targetPct: valued.targetBps, source: "current-chainlink" as const,
-    label: "At current Chainlink price" } : undefined;
-  return {
-    ledger, fills, position, exit, prices, currentValuation, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
-    // These names follow the journal. Both percentages are basis points.
-    upNowPct, targetPct: BigInt(upPct) * 100n, reached: valued?.reached,
-  };
+  const atCurrentPrice = valued ? {
+    ...valued,
+    upNowPct: valued.hasPosition ? valued.upBps : undefined,
+    source: "current-chainlink" as const,
+    label: "At current Chainlink price",
+  } : undefined;
+  return { ledger, fills, position, exit, targetPct: BigInt(upPct) * 100n, atCurrentPrice };
 }
