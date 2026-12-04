@@ -13,10 +13,12 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
@@ -46,6 +48,55 @@ type SDKRunner struct {
 	Parked  *sdk.Park
 	// ParkedDry is a park a dry run recorded; only dry runs see it.
 	ParkedDry *sdk.Park
+	// Basis reconciles the book's fills with on-chain Executed events for a VerifyBasis strategy: before every sell,
+	// and on the tick after the book gains a fill. Nil holds every sell of such a strategy with basis-unverified.
+	Basis BasisChecker
+
+	// basisDue is set when the book gained a live fill and cleared by the next matching reconciliation.
+	basisDue bool
+	// lastFillsFP is the fingerprint of the fills the last audit record listed.
+	lastFillsFP string
+}
+
+// BasisChecker reconciles a book's fills; fills.Reconciler implements it.
+type BasisChecker interface {
+	Verify(ctx context.Context, book []sdk.Trade, trigger string) fills.Result
+}
+
+// verifyBasis runs the reconciler and adopts a book it rebuilt from the chain. It reports whether the book matched.
+func (r *SDKRunner) verifyBasis(ctx context.Context, trigger string) (bool, *audit.BasisCheck) {
+	if r.Basis == nil {
+		return false, &audit.BasisCheck{Trigger: trigger, Outcome: "no-reconciler"}
+	}
+	res := r.Basis.Verify(ctx, r.Book, trigger)
+	if res.Rebuilt != nil {
+		r.Book = res.Rebuilt
+	}
+	rec := res.Record
+	return res.OK, &rec
+}
+
+// position lists the fills behind a VerifyBasis strategy's numbers: always their count and fingerprint, and the fills
+// themselves when they changed since the last record listed them or when the tick sells.
+func (r *SDKRunner) position(book sdk.Book, asset string, sell bool) *audit.Position {
+	fs := costbasis.BookFills(book.Trades, asset)
+	hashes := make([]common.Hash, 0, len(fs))
+	for _, f := range fs {
+		hashes = append(hashes, common.HexToHash(f.TxHash))
+	}
+	p := &audit.Position{Fills: len(fs), Fingerprint: costbasis.Fingerprint(hashes).Hex()}
+	if p.Fingerprint != r.lastFillsFP || sell {
+		r.lastFillsFP = p.Fingerprint
+		p.List = make([]audit.PosFill, 0, len(fs))
+		for _, t := range book.Trades {
+			if t.Asset != asset || t.Amount == nil || t.Out == nil || !(t.Filled || t.DryRun) {
+				continue
+			}
+			p.List = append(p.List, audit.PosFill{Side: string(t.Side), Paid: t.Amount.String(), Got: t.Out.String(), TxHash: t.TxHash,
+				Block: t.Block, Time: t.Time.UTC().Format(time.RFC3339)})
+		}
+	}
+	return p
 }
 
 // meta returns the names the tick's audit record and decisions carry.
@@ -57,6 +108,15 @@ func (r *SDKRunner) meta() (farmhandName string, s audit.Strategy, p audit.Provi
 // sdkTick evaluates the SDK strategy on the snapshot and hands a trade to the policy with the engine's clamped size.
 func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record, snap market.Snapshot) error {
 	r := f.SDK
+	spec := r.Engine.Spec()
+	// Only a strategy that may sell under its settings depends on a verified basis; a buy-only one never pays for it.
+	verify := spec.VerifyBasis && r.Engine.Sells()
+	var basis *audit.BasisCheck
+	if verify && r.basisDue {
+		var ok bool
+		ok, basis = r.verifyBasis(ctx, "new-fill")
+		r.basisDue = !ok
+	}
 	signals, fetches := sdk.Gather(ctx, r.Sources, r.FetchTimeout)
 	view, err := SDKSnapshot(now, snap, r.Market, signals, r.bookFor(f.DryRun), f.DryRun)
 	if err != nil {
@@ -70,8 +130,25 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		out = r.Engine.ReviewBuy(rctx, view, out)
 		cancel()
 	}
-	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches}
+	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches, Basis: basis}
 	r.latch(now, out, f.DryRun)
+
+	if out.Action == sdk.ActionSell && verify {
+		// The sale depends on the book's cost basis: the book must match the chain's fills exactly, or the sale holds.
+		ok, chk := r.verifyBasis(ctx, "pre-sell")
+		rec.SDK.Basis = chk
+		if !ok {
+			r.basisDue = true
+			rec.SDK.Position = r.position(view.Book, view.Asset.Token.Symbol, true)
+			code := string(sdk.CodeBasisUnverified)
+			res := f.Policy.Hold(now, code)
+			res.Checks = append(res.Checks, policy.Check{Name: code, OK: false, Detail: basisDetail(chk)})
+			return f.finish(ctx, now, rec, res)
+		}
+	}
+	if verify {
+		rec.SDK.Position = r.position(view.Book, view.Asset.Token.Symbol, out.Action == sdk.ActionSell)
+	}
 
 	if out.Action == sdk.ActionBuy && f.BuyGate != nil {
 		if c := f.BuyGate(); c != nil && !c.OK {
@@ -88,7 +165,6 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		return f.finish(ctx, now, rec, res)
 	}
 
-	spec := r.Engine.Spec()
 	ans := provider.Answer{Provider: provider.NameRules, Model: spec.Rulebook, Choice: decision.Choice(out.Order.Side), Confidence: 1}
 	rec.Answer = &ans
 	res, err := f.Policy.DecideSized(ctx, now, snap, ans, f.Trades, out.Order.AmountIn)
@@ -100,8 +176,23 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 	}
 	if t, ok := tradeFrom(now, out.Order, rec.Execution, f.DryRun); ok {
 		r.Book = append(r.Book, t)
+		if t.Filled && verify {
+			r.basisDue = true
+		}
 	}
 	return nil
+}
+
+// basisDetail is the policy check detail for a basis hold: the outcome and both sides' counts and fingerprints.
+func basisDetail(c *audit.BasisCheck) string {
+	s := "basis " + c.Outcome + ": book " + fmt.Sprint(c.Book.Count) + " fills " + c.Book.Fingerprint
+	if c.Indexer != nil {
+		s += ", indexer " + fmt.Sprint(c.Indexer.Count) + " fills " + c.Indexer.Fingerprint
+	}
+	if c.Chain != nil {
+		s += ", chain " + fmt.Sprint(c.Chain.Count) + " fills " + c.Chain.Fingerprint
+	}
+	return s
 }
 
 // SDKNeedsModel reports whether the strategy's settings need the decision model, so the OpenRouter client is built
@@ -202,6 +293,10 @@ func tradeFrom(now time.Time, o *sdk.Order, e *exec.Result, dryRun bool) (sdk.Tr
 	default:
 		return sdk.Trade{}, false
 	}
+	if !t.DryRun {
+		t.TxHash, t.Block = e.TxHash, e.Block
+		t.Pending = e.Status == exec.StatusPending
+	}
 	if len(e.Executed) > 0 {
 		if x := e.Executed[0]; x.AmountIn != nil && x.AmountIn.Sign() > 0 {
 			t.Amount = new(big.Int).Set(x.AmountIn)
@@ -209,6 +304,8 @@ func tradeFrom(now time.Time, o *sdk.Order, e *exec.Result, dryRun bool) (sdk.Tr
 			if x.AmountOut != nil {
 				t.Out = new(big.Int).Set(x.AmountOut)
 			}
+			// Only a confirmed receipt's Executed event makes a fill: its amounts are exact on-chain facts.
+			t.Filled = !t.DryRun && e.Status == exec.StatusConfirmed && t.Out != nil
 		}
 	}
 	return t, true

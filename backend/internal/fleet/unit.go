@@ -17,6 +17,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
@@ -255,6 +256,13 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	if err != nil {
 		return nil, err
 	}
+	// A strategy that sells on its cost basis reconciles its book of fills before every sale; its checkpoint lives in
+	// the unit's state directory, so a restart rescans the chain, if ever, only from the last agreed block.
+	var basis farmhand.BasisChecker
+	if spec.VerifyBasis && eng.Sells() && cfg.Fills != nil {
+		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
+			Logs: cfg.Logs, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
+	}
 	fh := &farmhand.Farmhand{
 		Params: prm,
 		Request: market.Request{
@@ -276,7 +284,7 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		Now:             cfg.Now,
 		Trades:          trades,
 		SDK: &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: hist.Trades,
-			BookReadable: true, ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry},
+			BookReadable: true, ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry, Basis: basis},
 		ParamsHash: ver.Settings.Hash.Hex(),
 		SettingsTx: ver.Record.TxHash.Hex(),
 		BuyGate:    f.buyGate,
@@ -289,6 +297,12 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 
 // fromRecord fills a journal entry from the unit's audit record.
 func fromRecord(e JournalEntry, rec audit.Record) JournalEntry {
+	if t := rec.SDK; t != nil {
+		e.Journal, e.Reasons, e.Position, e.Basis = t.Outcome.Journal, t.Outcome.Reasons, t.Position, t.Basis
+		if len(e.Reasons) == 0 && t.Outcome.Hold != nil {
+			e.Reasons = []sdk.Reason{*t.Outcome.Hold}
+		}
+	}
 	switch {
 	case rec.Execution != nil && (rec.Execution.Submitted || rec.Execution.Signed):
 		e.Status, e.TxHash = StatusTraded, rec.Execution.TxHash

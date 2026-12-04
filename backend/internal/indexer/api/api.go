@@ -8,6 +8,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,6 +26,9 @@ const (
 	DefaultLimit = 50
 	MaxLimit     = 200
 )
+
+// MaxFillGrants is the most grant IDs one fills request may list.
+const MaxFillGrants = 16
 
 // Handler serves the read API.
 type Handler struct {
@@ -53,6 +57,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/authorization", h.authorization)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/reports", h.reports)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/executions", h.executions)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/fills", h.fills)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
@@ -314,6 +319,56 @@ func (h *Handler) executions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, page(items, total, p))
+}
+
+// fills serves a grant set's fills on one vault as a costbasis.Ledger: GET /v1/vaults/{vault}/fills?grants=1,2. A
+// Farmhand runner reconciles its own book against the sums, count, and fingerprint before a take-profit sell, and
+// the UI lists the fills behind a cost basis. grants is required: 1 to MaxFillGrants distinct canonical decimal
+// uint256 IDs separated by commas. The ledger lists them sorted ascending by value. Every fill is returned, unpaged,
+// because the fingerprint covers all of them.
+func (h *Handler) fills(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	ids, good := fillGrants(r.URL.Query()["grants"])
+	if !good {
+		fail(w, http.StatusBadRequest, "bad-grants")
+		return
+	}
+	l, found := h.st.Fills(v, ids)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, l)
+}
+
+var canonicalUint = regexp.MustCompile(`^(0|[1-9][0-9]{0,77})$`)
+
+var maxUint256 = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+
+// fillGrants validates the grants parameter: present once, 1 to MaxFillGrants comma-separated IDs, each a canonical
+// decimal that fits uint256, with no duplicates.
+func fillGrants(vals []string) ([]string, bool) {
+	if len(vals) != 1 || vals[0] == "" {
+		return nil, false
+	}
+	ids := strings.Split(vals[0], ",")
+	if len(ids) > MaxFillGrants {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !canonicalUint.MatchString(id) || seen[id] {
+			return nil, false
+		}
+		if n, _ := new(big.Int).SetString(id, 10); n.Cmp(maxUint256) > 0 {
+			return nil, false
+		}
+		seen[id] = true
+	}
+	return ids, true
 }
 
 func (h *Handler) ownerCalls(w http.ResponseWriter, r *http.Request) {

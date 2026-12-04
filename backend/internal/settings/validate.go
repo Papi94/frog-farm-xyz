@@ -28,13 +28,14 @@ var Farmhands = []string{FarmhandTrenchDigger, FarmhandBalancer, FarmhandWeather
 
 // SchemaIDs lists every settings schema, <farmhand>.v<schemaVersion>, in a fixed order. A document selects its
 // schema by its farmhand and schemaVersion members. weathervane.v1, the basket accumulator, stays readable so its
-// settings history still verifies; weathervane.v2 is the trend rider the runner runs.
-var SchemaIDs = []string{"trench-digger.v1", "balancer.v1", "weathervane.v1", "weathervane.v2"}
+// settings history still verifies; weathervane.v2 is the trend rider the runner runs. trench-digger.v1 stays readable
+// next to trench-digger.v2, which adds the optional exit.
+var SchemaIDs = []string{"trench-digger.v1", "trench-digger.v2", "balancer.v1", "weathervane.v1", "weathervane.v2"}
 
 // schemaFS holds copies of schemas/farmhands/<schema id>.schema.json. go:embed cannot reach outside the module, so
 // TestEmbeddedSchemasMatchSpec fails when a copy differs. Refresh them from backend/ with
 //
-//	cp ../schemas/farmhands/{trench-digger.v1,balancer.v1,weathervane.v1,weathervane.v2}.schema.json internal/settings/schemas/
+//	cp ../schemas/farmhands/{trench-digger.v1,trench-digger.v2,balancer.v1,weathervane.v1,weathervane.v2}.schema.json internal/settings/schemas/
 //
 //go:embed schemas/*.schema.json
 var schemaFS embed.FS
@@ -55,7 +56,7 @@ type Trigger struct {
 	Pct  json.Number `json:"pct"`
 }
 
-// TrenchDigger is trench-digger.v1.
+// TrenchDigger is trench-digger.v1. NewsGate is "" when absent, which means on.
 type TrenchDigger struct {
 	Common
 	Assets              []string     `json:"assets"`
@@ -66,6 +67,34 @@ type TrenchDigger struct {
 	MaxBuysPerDay       int          `json:"maxBuysPerDay"`
 	PriceSource         string       `json:"priceSource"`
 	MaxSourceGapPct     json.Number  `json:"maxSourceGapPct"`
+	NewsGate            string       `json:"newsGate,omitempty"`
+}
+
+// Trench Digger exit modes.
+const (
+	ExitHold       = "hold"
+	ExitTakeProfit = "takeProfit"
+)
+
+// TrenchDiggerExit is trench-digger.v2's exit. With mode hold the other members are nil; with mode takeProfit they
+// are all set: UpPct 5 to 500, SellSharePct 25, 50 or 100, After stop or repeat.
+type TrenchDiggerExit struct {
+	Mode         string  `json:"mode"`
+	UpPct        *int    `json:"upPct,omitempty"`
+	SellSharePct *int    `json:"sellSharePct,omitempty"`
+	After        *string `json:"after,omitempty"`
+}
+
+// TakeProfit reports whether the exit is a take-profit. A nil exit, which the document omitted, is hold.
+func (e *TrenchDiggerExit) TakeProfit() bool {
+	return e != nil && e.Mode == ExitTakeProfit
+}
+
+// TrenchDiggerV2 is trench-digger.v2: every trench-digger.v1 member, with the same meaning, plus the optional exit.
+// Exit is nil when absent, which means hold.
+type TrenchDiggerV2 struct {
+	TrenchDigger
+	Exit *TrenchDiggerExit `json:"exit,omitempty"`
 }
 
 // BalancerAsset is one Balancer basket entry.
@@ -129,10 +158,11 @@ type Settings struct {
 	Canonical []byte
 	Hash      common.Hash
 
-	TrenchDigger  *TrenchDigger
-	Balancer      *Balancer
-	Weathervane   *Weathervane
-	WeathervaneV2 *WeathervaneV2
+	TrenchDigger   *TrenchDigger
+	TrenchDiggerV2 *TrenchDiggerV2
+	Balancer       *Balancer
+	Weathervane    *Weathervane
+	WeathervaneV2  *WeathervaneV2
 }
 
 // Issue is one schema or rule failure, with a JSON Pointer to the field that caused it.
@@ -283,7 +313,14 @@ func Check(doc []byte, permit *Permit) (Settings, []Issue, error) {
 			return s, nil, err
 		}
 		s.TrenchDigger = &d
-		r.trenchDigger(&d)
+		r.trenchDigger(&d, false)
+	case "trench-digger.v2":
+		var d TrenchDiggerV2
+		if err := decodeStrict(canonical, &d); err != nil {
+			return s, nil, err
+		}
+		s.TrenchDiggerV2 = &d
+		r.trenchDigger(&d.TrenchDigger, d.Exit.TakeProfit())
 	case "balancer.v1":
 		var d Balancer
 		if err := decodeStrict(canonical, &d); err != nil {
@@ -475,7 +512,9 @@ func (r *rules) grants(c Common, assets []string, needSell bool, path func(int) 
 func assetPath(i int) string  { return "/assets/" + strconv.Itoa(i) }
 func basketPath(i int) string { return "/basket/" + strconv.Itoa(i) + "/asset" }
 
-func (r *rules) trenchDigger(d *TrenchDigger) {
+// trenchDigger runs the Trench Digger rules, the same for v1 and v2. needSell is set for a v2 take-profit exit, which
+// sells each asset back to the stable, so each asset also needs a live sell grant; hold never sells and needs none.
+func (r *rules) trenchDigger(d *TrenchDigger, needSell bool) {
 	r.assets(d.Stable, d.Assets, assetPath)
 	type key struct {
 		kind string
@@ -492,7 +531,7 @@ func (r *rules) trenchDigger(d *TrenchDigger) {
 	if r.permit == nil {
 		return
 	}
-	buys := r.grants(d.Common, d.Assets, false, assetPath)
+	buys := r.grants(d.Common, d.Assets, needSell, assetPath)
 	r.tokens(d.Stable, d.Assets, assetPath)
 	if r.permit.StableDecimals != nil {
 		raw, ok := rawAmount(d.BuySize, *r.permit.StableDecimals)
