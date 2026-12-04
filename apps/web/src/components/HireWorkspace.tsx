@@ -35,6 +35,7 @@ import {
   type HireSettingsDraft,
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
@@ -71,6 +72,7 @@ export type HireCompletionState =
       isKnownFarmhand: boolean;
       settingsSchemaId?: string;
       settingsHash?: Hex;
+      hireConfirmedAtMs?: number;
       assetCount: number;
     }
   | {
@@ -232,6 +234,12 @@ export function HireWorkspace({
   const blockingIssues = validationIssues.filter((i) => i.severity === "error");
   const issueByField = (field: string) => blockingIssues.find((i) => i.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
+  const confirmedHire = completion?.kind === "confirmed" && completion.hireConfirmedAtMs !== undefined ? completion : undefined;
+  const firstHeartbeat = useHeartbeat(config, confirmedHire ? state.address : undefined, {
+    hireConfirmedAtMs: confirmedHire?.hireConfirmedAtMs, verifiedSettingsHash: confirmedHire?.settingsHash,
+  });
+  const signedFirstCheck = confirmedHire && firstHeartbeat.data?.planId?.toLowerCase() === confirmedHire.hash.toLowerCase() &&
+    firstHeartbeat.verifiedReports.some(({ result }) => result.status === "verified" && result.settingsHash === confirmedHire.settingsHash);
   const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
   const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
@@ -432,11 +440,17 @@ export function HireWorkspace({
                 <span className="mono">{shortAddress(completion.settingsHash)}</span>
               </p>
             )}
+            {confirmedHire && (
+              <p className="small muted" role="status">
+                {signedFirstCheck ? "First signed Farmhand check verified." : firstHeartbeat.unavailableMessage ??
+                  (firstHeartbeat.error ? "Couldn’t read the first Farmhand check." : "Waiting for the first signed Farmhand check.")}
+              </p>
+            )}
             {config.routeUnavailable ? (
               <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
             ) : (
               config.testnet &&
-              completion.isKnownFarmhand && (
+              completion.isKnownFarmhand && !confirmedHire && (
                 <p className="small muted">
                   {completion.operatorName} is set up on your vault. Waiting for the hosted testnet runner to start. Your vault enforces every limit on-chain.
                 </p>

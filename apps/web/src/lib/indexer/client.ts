@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { isAddress, type Address } from "viem";
 import { schemaIssues, type SchemaNode } from "@/farmhands/settings/schemaRules";
 import reportRecord from "../../../../../schemas/reports/envelopes/report-record.v1.schema.json";
-import { readIndexerChainStatus } from "../reports/indexer";
+import { IndexerStatusUnavailableError, readIndexerChainStatus } from "../reports/indexer";
 import { object, strictJson } from "../reports/json";
 
 export type IndexerConfig = { id: number; indexerUrl?: string };
@@ -62,7 +62,11 @@ export async function readVaultIndexer<T>(config: IndexerConfig, vault: Address,
   if (!isAddress(vault, { strict: false })) throw new Error("Choose a valid vault address.");
   const base = new URL(config.indexerUrl);
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT)]);
-  const status = await readIndexerChainStatus(base, config.id, deadline);
+  const status = await readIndexerChainStatus(base, config.id, deadline).catch((error: unknown) => {
+    if (error instanceof IndexerStatusUnavailableError) return undefined;
+    throw error;
+  });
+  if (!status) return { status: "not-available", message: NOT_AVAILABLE };
   const indexedBlock = status.indexedBlock;
   if (typeof indexedBlock !== "number" || !Number.isSafeInteger(indexedBlock) || indexedBlock < 0) throw new Error("The indexer returned an invalid indexed block.");
   const url = new URL(base);

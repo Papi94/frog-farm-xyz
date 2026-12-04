@@ -89,11 +89,21 @@ export class IndexerChainMismatchError extends Error {
   }
 }
 
+export class IndexerStatusUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The indexer returned an invalid chain status.", { cause });
+  }
+}
+
 export async function readIndexerChainStatus(base: URL, expected: number, signal: AbortSignal) {
-  const response = await read(base, "/v1/status", maxStatusBytes, signal);
+  const response = await read(base, "/v1/status", maxStatusBytes, signal, true).catch((error: unknown) => {
+    signal.throwIfAborted();
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) throw error;
+    throw new IndexerStatusUnavailableError(error);
+  });
   if (!("body" in response) || !exact(response.body, ["chainId", "factory", "startBlock", "indexedBlock", "vaults"]) ||
       typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
-    throw new Error("The indexer returned an invalid chain status.");
+    throw new IndexerStatusUnavailableError();
   }
   if (response.body.chainId !== expected) throw new IndexerChainMismatchError(expected, response.body.chainId);
   return response.body;

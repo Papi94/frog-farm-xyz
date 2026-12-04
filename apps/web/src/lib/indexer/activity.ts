@@ -13,7 +13,7 @@ type Page = { limit?: number; cursor?: string };
 
 export const parseActivity: IndexerParser<ActivityPage> = (value, scope) => {
   const data = checkedResponse<ActivityPage>(schema, value);
-  // activity.v1 binds chain via /status and vault via the URL. All embedded reports also bind both in the payload.
+  assertVaultScope(data, scope);
   for (const item of data.items) {
     const reports = item.kind === "checks" ? [item.latest] : item.kind === "trade" ? item.reports : [];
     for (const record of reports) {
@@ -45,6 +45,7 @@ export function useActivity(config: IndexerConfig, vault: Address | undefined, p
 }
 
 type SettingsActivity = Extract<GroupedActivityItem, { kind: "hire" | "settings-update" }>;
+type ActivityReceiptEvidence = { items: ActivityItem[]; partial: boolean };
 
 export function settingsActivity(items: readonly GroupedActivityItem[]) {
   return items.filter((item): item is SettingsActivity => item.kind === "hire" || item.kind === "settings-update");
@@ -52,15 +53,17 @@ export function settingsActivity(items: readonly GroupedActivityItem[]) {
 
 /** Legacy consumers use grant creation route hashes for owner writes. Read those from receipts, never from the indexer. */
 export async function readActivityReceipts(client: Pick<PublicClient, "getTransactionReceipt">, vault: Address,
-  items: readonly SettingsActivity[], signal: AbortSignal): Promise<ActivityItem[]> {
+  items: readonly SettingsActivity[], signal: AbortSignal): Promise<ActivityReceiptEvidence> {
   const requests = [...new Map(items.map((item) => [item.txHash, item])).values()];
   const events: ActivityItem[] = [];
+  let partial = false;
   for (let i = 0; i < requests.length; i += 4) {
     signal.throwIfAborted();
-    const group = await Promise.all(requests.slice(i, i + 4).map(async ({ txHash, block }) => {
+    const group = await Promise.all(requests.slice(i, i + 4).map(async (item): Promise<ActivityReceiptEvidence> => {
+      const { txHash, block } = item;
       const receipt = await client.getTransactionReceipt({ hash: txHash }).catch(() => undefined);
       if (!receipt || receipt.status !== "success" || receipt.transactionHash.toLowerCase() !== txHash ||
-          receipt.blockNumber !== BigInt(block) || receipt.to?.toLowerCase() !== vault.toLowerCase()) return [];
+          receipt.blockNumber !== BigInt(block) || receipt.to?.toLowerCase() !== vault.toLowerCase()) return { items: [], partial: true };
       const found: ActivityItem[] = [];
       for (const log of receipt.logs) {
         if (log.removed || log.address.toLowerCase() !== vault.toLowerCase()) continue;
@@ -73,11 +76,25 @@ export async function readActivityReceipts(client: Pick<PublicClient, "getTransa
           // Ignore events outside the vault's ABI.
         }
       }
-      return found;
+      const complete = item.kind === "hire"
+        ? item.grants.every((id) => found.some((event) => event.kind === "GrantCreated" && event.args.grantId === BigInt(id)))
+        : found.some((event) => event.kind === "AdapterSet");
+      return { items: found, partial: !complete };
     }));
-    events.push(...group.flat());
+    signal.throwIfAborted();
+    for (const checked of group) {
+      events.push(...checked.items);
+      partial ||= checked.partial;
+    }
   }
-  return events;
+  return { items: events, partial };
+}
+
+export function legacyActivityEvidence(page: ActivityPage, vault: Address, receipts?: ActivityReceiptEvidence) {
+  return {
+    items: legacyActivityItems(page, vault, receipts?.items ?? []),
+    settingsReceiptsPartial: receipts?.partial ?? settingsActivity(page.items).length > 0,
+  };
 }
 
 /** Transitional projection for existing screens. The grouped endpoint supplies deposits, never raw ERC-20 logs. */

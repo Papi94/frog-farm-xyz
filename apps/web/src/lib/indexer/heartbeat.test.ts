@@ -2,6 +2,7 @@ import { encodeAbiParameters, encodeEventTopics, getAddress, parseAbiParameters,
 import { afterEach, expect, it, vi } from "vitest";
 import { frogVaultAbi } from "@/abi";
 import { hederaTestnetConfig } from "@/config/chains";
+import * as currentSettings from "@/farmhands/settings/current";
 import fixture from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/live-plan.json";
 import { heartbeatLiveness, heartbeatPollInterval, parseHeartbeat, verifyHeartbeatReports } from "./heartbeat";
 import type { VaultScope } from "./client";
@@ -29,7 +30,10 @@ function authorize() {
   return fetch;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("runs the v2 verifier against on-chain membership and the current authorization", async () => {
   const fetch = authorize();
@@ -56,6 +60,29 @@ it("does not surface unsigned payload changes, other plans' grants or stale owne
   ]);
   await expect(verifyHeartbeatReports(client(), config, { ...heartbeat, settingsHash: otherHash }, signal, now, heartbeat.settingsHash!))
     .resolves.toMatchObject([{ result: { status: "failed", failureCode: "payload-invalid" } }]);
+});
+
+it.each([false, true])("keeps hosted proof pending without owner settings (lookup throws: %s)", async (throws) => {
+  const fetch = authorize();
+  const lookup = vi.spyOn(currentSettings, "readCurrentFarmhandSettings");
+  if (throws) lookup.mockRejectedValue(new Error("RPC unavailable"));
+  else lookup.mockResolvedValue(null);
+  const rpc = client();
+  const result = await verifyHeartbeatReports(rpc, config, heartbeat, signal, now);
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(result).toMatchObject([{ result: { status: "pending", verified: false } }]);
+  expect(result[0].result).not.toHaveProperty("payload");
+  expect(rpc.readContract).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("fails closed for a hosted plan when its house operator is missing, even with a verified settings hash", async () => {
+  const fetch = authorize();
+  const rpc = client();
+  await expect(verifyHeartbeatReports(rpc, { ...config, farmhandOperator: undefined }, heartbeat, signal, now, heartbeat.settingsHash!))
+    .resolves.toMatchObject([{ result: { status: "failed", verified: false, failureCode: "unavailable" } }]);
+  expect(rpc.readContract).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each([[0, 2000], [89999, 2000], [90000, 5000], [130000, 5000]])("polls at %i ms after hire at an interval of %i ms", (age, expected) => {

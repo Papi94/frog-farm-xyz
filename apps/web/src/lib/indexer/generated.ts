@@ -222,6 +222,8 @@ export type HeartbeatUint = string;
 export type HeartbeatUnixTime = string;
 
 export type ActivityPage = {
+  chainId: number;
+  vault: Address;
   items: ReadonlyArray<ActivityPageItemChecks | ActivityPageItemTrade | ActivityPageItemHire | ActivityPageItemDeposit | ActivityPageItemWithdraw | ActivityPageItemStop | ActivityPageItemSettingsUpdate | ActivityPageItemOwnerCall>;
   nextCursor: string | null;
 };

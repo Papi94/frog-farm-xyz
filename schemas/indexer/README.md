@@ -20,6 +20,7 @@ Value conventions:
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
 `activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these.
+Every activity page includes its `chainId` and `vault`, including empty and cursor-paginated pages.
 
 ## Plan identity: one rule everywhere
 

@@ -45,10 +45,12 @@ it.each([
   expect(() => parse(data, { ...scope, chainId: 84532 })).toThrow("different chain");
 });
 
-it("checks the activity report's vault and chain even though the page envelope only has a cursor and items", () => {
+it("checks activity page scope and the independently scoped reports it embeds", () => {
   expect(parseActivity(sampleActivity, scope)).toEqual(sampleActivity);
   expect(() => parseActivity(sampleActivity, differentVault)).toThrow("different vault");
   expect(() => parseActivity(sampleActivity, { ...scope, chainId: 84532 })).toThrow("different chain");
+  expect(() => parseActivity({ ...sampleActivity, vault: differentVault.vault }, differentVault)).toThrow("different vault");
+  expect(() => parseActivity({ ...sampleActivity, chainId: 84532 }, { ...scope, chainId: 84532 })).toThrow("different chain");
 });
 
 it("validates requested history range and rejects rounded JSON integers", () => {

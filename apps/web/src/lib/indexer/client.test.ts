@@ -53,3 +53,11 @@ it("exposes the real availability states and rejects a wrong-chain endpoint befo
   await expect(readHeartbeat(config, vault, signal)).rejects.toThrow("serves chain 84532");
   expect(fetch).toHaveBeenCalledTimes(5);
 });
+
+it.each([404, 200])("does not read a vault when /v1/status returns an unavailable HTML response (%i)", async (status) => {
+  const fetch = vi.fn().mockResolvedValue(new Response("<html>Unavailable</html>", { status, headers: { "content-type": "text/html" } }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(readHeartbeat(config, vault, signal)).resolves.toEqual({ status: "not-available", message: "This indexer view is not available yet." });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0][0].pathname).toBe("/v1/status");
+});

@@ -79,9 +79,11 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
   signal: AbortSignal, now: bigint, verifiedSettingsHash?: Hex): Promise<HeartbeatReport[]> {
   if (!heartbeat.reports.length || !heartbeat.planId || !config.indexerUrl) return [];
   const base = new URL(config.indexerUrl);
+  const hosted = heartbeat.planKind === "hosted";
+  const houseOperator = config.farmhandOperator && !same(config.farmhandOperator, zeroAddress) ? config.farmhandOperator : undefined;
   const [ids, settingsHash] = await Promise.all([
     planGrants(client, heartbeat.vault, heartbeat.planId).catch(() => undefined),
-    verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined),
+    hosted && houseOperator ? verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined) : undefined,
   ]);
   signal.throwIfAborted();
   const result: HeartbeatReport[] = [];
@@ -96,6 +98,8 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         return { record, result: code && proof.status === "pending" ? failedProof(code, {}, proof) : proof };
       };
       try {
+        if (hosted && !houseOperator) return withoutEvidence("unavailable");
+        if (hosted && !settingsHash) return withoutEvidence();
         if (!ids) return withoutEvidence();
         if (!ids.has(report.grantId)) return withoutEvidence("operator-mismatch");
         const grantId = BigInt(report.grantId);
@@ -104,16 +108,16 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
           client.readContract({ address: heartbeat.vault, abi: frogVaultAbi, functionName: "getGrant", args: [grantId] }),
           indexer.authorization(signal),
         ]);
-        const house = config.farmhandOperator && same(grant.operator, config.farmhandOperator);
-        if (grant.operator === zeroAddress || (heartbeat.planKind === "hosted" && config.farmhandOperator && !house) ||
+        const house = houseOperator && same(grant.operator, houseOperator);
+        if (same(grant.operator, zeroAddress) || (hosted && !house) ||
             (heartbeat.planKind === "byo" && house)) return withoutEvidence("operator-mismatch");
         const evidence: GrantEvidence = { chainId: config.id, vault: heartbeat.vault, grantId, operator: grant.operator,
           revokedAt: grant.revoked ? null : undefined,
-          settingsHash: heartbeat.planKind === "hosted" ? settingsHash : config.farmhandOperator ? null : undefined };
+          settingsHash: hosted ? settingsHash : houseOperator ? null : undefined };
         const current = "authorization" in activeReporter ? activeReporter.authorization : null;
         const verified = await verifyReport(request, covered, evidence, now, current);
-        if (verified.status === "verified" && verified.settingsHash &&
-            (!heartbeat.settingsHash || !same(verified.settingsHash, heartbeat.settingsHash))) {
+        if (verified.status === "verified" && hosted &&
+            (!verified.settingsHash || !heartbeat.settingsHash || !same(verified.settingsHash, heartbeat.settingsHash))) {
           return { record, result: failedProof("payload-invalid", verified.proof, { grantId: report.grantId, sequence: report.sequence }) };
         }
         return { record, result: verified };
