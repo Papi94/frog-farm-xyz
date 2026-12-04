@@ -149,21 +149,29 @@ describe("farmhandRoster copy and pure status derivation", () => {
       "Permissions are live on Base Sepolia. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
     );
     expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("once the runner is live");
-    expect(hostedAvailabilityForChain(hedera)).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(hostedAvailabilityForChain(hedera)).toBe(
+      "Permissions are live on Hedera testnet. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
+    );
+    // A testnet without a live runner still says so.
+    expect(hostedAvailabilityForChain({ ...baseSepolia, hostedRunnerLive: false })).toBe(
+      "Permissions are live on Base Sepolia. Hosted Farmhands start trading once the runner is live.",
+    );
   });
 
-  it("honestly reports waiting to start on testnet for the hosted operator", () => {
-    const res = deriveFarmhandStatus({ config: hedera, state: makeState() });
+  it("honestly reports waiting to start on a testnet whose hosted runner is not live", () => {
+    const res = deriveFarmhandStatus({ config: { ...hedera, hostedRunnerLive: false }, state: makeState() });
     expect(res.code).toBe("not-running");
     expect(res.label).toBe("Waiting to start");
     expect(res.pose).toBe("resting");
   });
 
   it("never says waiting to start where the hosted runner is live", () => {
-    const res = deriveFarmhandStatus({ config: baseSepolia, state: makeState() });
-    expect(baseSepolia.hostedRunnerLive).toBe(true);
-    expect(res.code).not.toBe("not-running");
-    expect(res.sentence).not.toContain("once the runner is live");
+    for (const config of [hedera, baseSepolia]) {
+      const res = deriveFarmhandStatus({ config, state: makeState() });
+      expect(config.hostedRunnerLive).toBe(true);
+      expect(res.code).not.toBe("not-running");
+      expect(res.sentence).not.toContain("once the runner is live");
+    }
   });
 
   it("reports working only when a non-hosted operator has executed real swaps", () => {
@@ -233,6 +241,9 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const byId = new Map(STRATEGY_ROSTER.map((p) => [p.id, p]));
     expect(byId.get("weathervane")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
     expect(byId.get("trench-digger")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(HOSTED_FARMHAND_AVAILABILITY).toContain("Hedera testnet and Base Sepolia");
+    expect(HOSTED_FARMHAND_AVAILABILITY).toContain("every 5 minutes");
+    expect(HOSTED_FARMHAND_AVAILABILITY).not.toContain("once the runner is live");
     expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
@@ -324,7 +335,10 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const hosted = describeVaultOperators(hedera, [OPERATOR]);
     expect(hosted.isHosted).toBe(true);
     expect(hosted.label).toBe("Hosted Farmhand");
-    expect(hosted.detail).toContain("Waiting for runner");
+    expect(hosted.detail).toContain("Runner live");
+    expect(hosted.detail).not.toContain("Waiting for runner");
+    const notLive = describeVaultOperators({ ...hedera, hostedRunnerLive: false }, [OPERATOR]);
+    expect(notLive.detail).toContain("Waiting for runner");
 
     const baseHosted = describeVaultOperators(baseSepolia, [OPERATOR]);
     expect(baseHosted.isHosted).toBe(true);

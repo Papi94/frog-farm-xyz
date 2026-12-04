@@ -51,8 +51,9 @@ export const WEATHERVANE_STEPS = [
   },
 ] as const;
 
+/** Shared roster and docs copy for the hosted Farmhands, true on both testnets where the hosted runner is live. */
 export const HOSTED_FARMHAND_AVAILABILITY =
-  "Permissions are live on Hedera testnet. Hosted Farmhands start trading once the runner is live.";
+  "Live on Hedera testnet and Base Sepolia. The hosted runner checks each hired vault every 5 minutes.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY = "Coming soon";
 
@@ -71,7 +72,6 @@ export function hostedAvailabilityForChain(
   const blocked = routeUnavailableNotice(config);
   if (blocked) return blocked;
   if (config.hostedRunnerLive) return hostedRunnerLiveSentence(config.name);
-  if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
   if (config.testnet) {
     return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
   }

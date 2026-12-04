@@ -118,7 +118,7 @@ export interface ChainConfig {
   farmhandOperator?: Address;
   /**
    * True when Frog Farm's hosted Farmhand fleet runs for this chain's hosted operator (frogfarm-fleet@<chainId>), so a
-   * hire is served within minutes. Hedera testnet is left unset until its copy is reviewed.
+   * hire is served within minutes: Hedera testnet (since OPS1, 2026-12-04) and Base Sepolia.
    */
   hostedRunnerLive?: boolean;
   /**
@@ -415,6 +415,8 @@ export const hederaTestnetConfig: ChainConfig = {
   ],
   stockTrader: { stableToken: hederaTusdc, stockToken: hederaTwbtc, v3Fee: 3000 },
   farmhand: "hash",
+  // frogfarm-fleet@296 serves the hosted operator; it has traded since OPS1 (2026-12-04).
+  hostedRunnerLive: true,
   farmhandOperator: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS", rawEnv.hederaTestnetFarmhandOperator) ??
     getAddress(hederaDeployment.farmhandOperator),
   faucet: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_FAUCET_ADDRESS", rawEnv.hederaTestnetFaucet) ??
