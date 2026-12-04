@@ -227,22 +227,32 @@ func TestAdapterRoute(t *testing.T) {
 	}
 }
 
-// ChainNotes are exactly the catalog's chain-level codes.
-func TestChainNotesMatchCatalog(t *testing.T) {
+// ChainNotes are exactly the catalog's chain-group codes, and SettingsInvalidCodes its plan-group settings codes.
+func TestCatalogCodeSets(t *testing.T) {
 	var cat struct {
-		Plan map[string]json.RawMessage `json:"plan"`
+		Plan map[string]struct {
+			Group string `json:"group"`
+		} `json:"plan"`
 	}
 	readJSON(t, "schemas/reports/catalog.json", &cat)
-	var want []string
-	for code := range cat.Plan {
-		if strings.HasPrefix(code, "chain-") {
-			want = append(want, code)
+	var chain, settingsCodes []string
+	for code, e := range cat.Plan {
+		switch {
+		case e.Group == "chain":
+			chain = append(chain, code)
+		case e.Group == "plan" && !strings.HasPrefix(code, "plan-") && !strings.HasPrefix(code, "liveness-") && !strings.HasPrefix(code, "settings-"):
+			settingsCodes = append(settingsCodes, code)
 		}
 	}
-	slices.Sort(want)
-	got := slices.Clone(ChainNotes)
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Fatalf("ChainNotes = %v, catalog chain codes = %v", got, want)
+	for _, c := range []struct {
+		name      string
+		got, want []string
+	}{{"ChainNotes", ChainNotes, chain}, {"SettingsInvalidCodes", SettingsInvalidCodes, settingsCodes}} {
+		got := slices.Clone(c.got)
+		slices.Sort(got)
+		slices.Sort(c.want)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s = %v, catalog = %v", c.name, got, c.want)
+		}
 	}
 }

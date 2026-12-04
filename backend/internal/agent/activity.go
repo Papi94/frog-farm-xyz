@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // Fill sources.
@@ -72,12 +73,16 @@ type ReportItem struct {
 }
 
 // GrantReports are the newest verified report records of one grant, oldest first. Dropped counts records the agent
-// could not verify; they are left out.
+// could not verify; they are left out. GrantOperator and GrantRevoked are read from the vault on chain: every kept
+// report's operator is the grant's operator. A revoked grant's reports stay listed, since the chain does not say when
+// it was revoked; the reporter's signature still binds each one.
 type GrantReports struct {
-	GrantID string       `json:"grantId"`
-	Total   int          `json:"total"`
-	Dropped int          `json:"dropped"`
-	Items   []ReportItem `json:"items"`
+	GrantID       string       `json:"grantId"`
+	GrantOperator string       `json:"grantOperator"`
+	GrantRevoked  bool         `json:"grantRevoked"`
+	Total         int          `json:"total"`
+	Dropped       int          `json:"dropped"`
+	Items         []ReportItem `json:"items"`
 }
 
 // Book is summary.v1's costbasis book, re-rendered from checked values.
@@ -469,9 +474,11 @@ type reportRecord struct {
 	} `json:"authorization"`
 }
 
-// verify checks the reporter's signature and payload hash, the operator's authorization of that reporter, and that
-// the record is for this chain, vault, and grant. It returns the item re-rendered from the verified values.
-func (a *Agent) verifyRecord(rec reportRecord, grant string) (ReportItem, bool) {
+// verifyRecord checks the reporter's signature and payload hash, the operator's authorization of that reporter, that
+// the record is for this chain, vault, and grant, that its kind is a report kind, and, against the grant read on
+// chain, that its operator is the grant's operator and it was issued by the grant's expiry. It returns the item
+// re-rendered from the verified values.
+func (a *Agent) verifyRecord(rec reportRecord, grant string, onchain vault.Grant) (ReportItem, bool) {
 	vr, err := report.ReportRequest{SchemaVersion: rec.SchemaVersion, ChainID: rec.ChainID, Report: rec.Report,
 		Signature: rec.Signature, PayloadBase64: rec.PayloadBase64}.Verify()
 	if err != nil {
@@ -483,7 +490,10 @@ func (a *Agent) verifyRecord(rec reportRecord, grant string) (ReportItem, bool) 
 		return ReportItem{}, false
 	}
 	r := vr.Report
-	if vr.ChainID != a.o.Chain.ChainID || r.Vault != a.o.Vault || r.GrantID.String() != grant {
+	if vr.ChainID != a.o.Chain.ChainID || r.Vault != a.o.Vault || r.GrantID.String() != grant || !report.ValidKind(r.Kind) {
+		return ReportItem{}, false
+	}
+	if !onchain.Exists() || r.Operator != onchain.Operator || va.Authorization.Operator != onchain.Operator || r.IssuedAt > onchain.Expiry {
 		return ReportItem{}, false
 	}
 	return ReportItem{
@@ -513,9 +523,17 @@ func (a *Agent) reports(ctx context.Context, id string, limit int) (GrantReports
 		return GrantReports{}, fail(CodeIndexerInvalid)
 	}
 	recs := page.Items[max(0, len(page.Items)-limit):]
-	out := GrantReports{GrantID: id, Total: page.Total, Items: []ReportItem{}}
+	n, terr := grantID(id)
+	if terr != nil {
+		return GrantReports{}, fail(CodeIndexerInvalid)
+	}
+	g, err := a.vault().GetGrant(ctx, n)
+	if err != nil {
+		return GrantReports{}, fail(CodeRPCUnavailable)
+	}
+	out := GrantReports{GrantID: id, GrantOperator: hexAddr(g.Operator), GrantRevoked: g.Revoked, Total: page.Total, Items: []ReportItem{}}
 	for _, rec := range recs {
-		if item, ok := a.verifyRecord(rec, id); ok {
+		if item, ok := a.verifyRecord(rec, id, g); ok {
 			out.Items = append(out.Items, item)
 		} else {
 			out.Dropped++
