@@ -169,9 +169,14 @@ Omit `env` entirely to run key-free.
 
 **Going live.** Only after the user says so, and only with a release binary: the manifest is signed and pins a
 commit, and the running binary's SHA-256 equals `binary.sha256` for this platform. Any other binary stays in
-practice mode. The manifest comparison in section 3 checks consistency, not a signature. Then ask the user to
-change `--practice` to `--live` in the MCP config and restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it still
-says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before sending any
+practice mode. The manifest comparison in section 3 checks consistency, not a signature.
+
+To get the running binary's hash, use `result.manifest.binary.sha256` from `vault_status`: the binary the server
+runs reports it about itself. Compare `shasum -a 256 <path>` only for the exact path the user gives in this
+session. If the user gave no path, ask; never reuse a path from memory or an earlier session.
+
+Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
+`vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before sending any
 report.
 
 **Already registered.** If the host already lists the frogfarm tools, use them and do not look for the binary on

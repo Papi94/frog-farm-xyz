@@ -202,9 +202,10 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
 6. **Go live** only when the user says so, and only after this checklist passes. Otherwise stay in practice and
    tell the user which item failed:
    - the manifest's `signatureStatus` is `signed` and you verified it, and `binary.source.commit` is not null;
-   - the running binary's SHA-256 equals the manifest's `binary.sha256` for this platform. Take it from
-     `result.manifest.binary.sha256` in `vault_status` when present, otherwise ask the user to paste
-     `shasum -a 256 <path>`;
+   - the running binary's SHA-256 equals the manifest's `binary.sha256` for this platform. Use
+     `result.manifest.binary.sha256` from `vault_status`, which is the running binary reporting its own hash. Use
+     `shasum -a 256 <path>` only for the exact path the user gives in this session; if the user gave no path, ask.
+     Never reuse a path from memory or an earlier session;
    - the user asked to go live in this conversation.
 
    Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call
