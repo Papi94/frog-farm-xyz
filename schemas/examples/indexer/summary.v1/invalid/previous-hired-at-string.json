@@ -61,6 +61,8 @@
     "kind": "hosted",
     "farmhand": "trench-digger",
     "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "settingsStatus": "verified",
+    "settingsInvalidCode": null,
     "settings": {
       "schema": "trench-digger.v2",
       "hash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
@@ -172,14 +174,16 @@
   "previousPlans": [
     {
       "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "hosted",
       "farmhand": "weathervane",
+      "settingsStatus": "verified",
       "hiredAt": "1796000000",
       "endedAt": {
         "block": 43905462,
         "time": "1796357293"
       },
       "endReason": "replaced",
-      "resultSinceHireUsdE6": "-1450000"
+      "resultSinceHireUsdE6": "0"
     }
   ],
   "overlap": null

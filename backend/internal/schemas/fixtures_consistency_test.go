@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,65 @@ func checkRecord(t *testing.T, where string, raw json.RawMessage) (report.Report
 
 func eq(a, b string) bool { return strings.EqualFold(a, b) }
 
+// houseOperators is the fixtures' indexer config: anvil account 1. BYO fixtures use other operators.
+var houseOperators = map[string]bool{"0x70997970c51812dc3a010c7d01b50e0d17dc79c8": true}
+
+func isHouse(op string) bool { return houseOperators[strings.ToLower(op)] }
+
+// identity is one plan's identity members, wherever they appear: summary plan, previous and overlap plans, the
+// heartbeat, and activity hire items. Absent members are nil; hasFarmhand and hasSettings say whether the payload
+// carries them.
+type identity struct {
+	kind, farmhand, status, code *string
+	hasFarmhand, hasSettings     bool
+	settingsSet                  bool
+}
+
+// checkIdentity applies the one identity rule: byo has no farmhand, settings, status, or code; hosted has a status;
+// verified has farmhand and settings; missing and invalid have neither, and invalid has a settings verifier code
+// with a catalog entry.
+func checkIdentity(t *testing.T, where string, id identity, cat catalogDoc) {
+	t.Helper()
+	val := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	kind, status := val(id.kind), val(id.status)
+	hasFarmhand := id.hasFarmhand && id.farmhand != nil
+	switch {
+	case kind == "":
+		if hasFarmhand || id.settingsSet || id.status != nil || id.code != nil {
+			t.Errorf("%s: no plan, but identity members are set", where)
+		}
+	case kind == "byo":
+		if hasFarmhand || id.settingsSet || id.status != nil || id.code != nil {
+			t.Errorf("%s: BYO with a farmhand, settings, settingsStatus, or settingsInvalidCode", where)
+		}
+	case kind != "hosted":
+		t.Errorf("%s: unknown plan kind %q", where, kind)
+	case status == "verified":
+		if (id.hasFarmhand && !hasFarmhand) || (id.hasSettings && !id.settingsSet) || id.code != nil {
+			t.Errorf("%s: verified hosted plan without farmhand or settings, or with a code", where)
+		}
+	case status == "missing" || status == "invalid":
+		if hasFarmhand || id.settingsSet {
+			t.Errorf("%s: hosted plan with %s settings has a farmhand or settings", where, status)
+		}
+		if (status == "invalid") != (id.code != nil) {
+			t.Errorf("%s: settingsInvalidCode must be set exactly when settings are invalid", where)
+		}
+	default:
+		t.Errorf("%s: hosted plan without a settingsStatus", where)
+	}
+	if id.code != nil {
+		if _, ok := cat.Plan[*id.code]; !ok || !slices.Contains(settingsCodes, *id.code) {
+			t.Errorf("%s: settingsInvalidCode %s is not a settings verifier code with a catalog entry", where, *id.code)
+		}
+	}
+}
+
 func TestIndexerFixtureConsistency(t *testing.T) {
 	var cat catalogDoc
 	readJSON(t, "reports/catalog.json", &cat)
@@ -100,11 +160,14 @@ func TestIndexerFixtureConsistency(t *testing.T) {
 	t.Run("heartbeat", func(t *testing.T) {
 		for name, b := range fixtures(t, "indexer/heartbeat.v1/valid") {
 			var hb struct {
-				ChainID      uint64            `json:"chainId"`
-				Vault        string            `json:"vault"`
-				SettingsHash *string           `json:"settingsHash"`
-				Reports      []json.RawMessage `json:"reports"`
-				Liveness     *struct {
+				ChainID             uint64            `json:"chainId"`
+				Vault               string            `json:"vault"`
+				PlanKind            *string           `json:"planKind"`
+				SettingsStatus      *string           `json:"settingsStatus"`
+				SettingsInvalidCode *string           `json:"settingsInvalidCode"`
+				SettingsHash        *string           `json:"settingsHash"`
+				Reports             []json.RawMessage `json:"reports"`
+				Liveness            *struct {
 					Status, LastCheckAt, NextCheckAt *string
 				} `json:"liveness"`
 				LatestExecution *struct {
@@ -114,12 +177,17 @@ func TestIndexerFixtureConsistency(t *testing.T) {
 			if err := json.Unmarshal(b, &hb); err != nil {
 				t.Fatal(err)
 			}
+			checkIdentity(t, name, identity{kind: hb.PlanKind, status: hb.SettingsStatus, code: hb.SettingsInvalidCode,
+				hasSettings: true, settingsSet: hb.SettingsHash != nil}, cat)
 			var newest recordPayload
 			for i, raw := range hb.Reports {
 				where := fmt.Sprintf("%s reports[%d]", name, i)
 				msg, p := checkRecord(t, where, raw)
 				if !eq(msg.Vault, hb.Vault) {
 					t.Errorf("%s: record vault %s, heartbeat vault %s", where, msg.Vault, hb.Vault)
+				}
+				if hb.PlanKind != nil && (*hb.PlanKind == "hosted") != isHouse(msg.Operator) {
+					t.Errorf("%s: a %s plan's report names operator %s", where, *hb.PlanKind, msg.Operator)
 				}
 				if p.SchemaVersion == "2" {
 					switch {
@@ -181,6 +249,30 @@ func TestIndexerFixtureConsistency(t *testing.T) {
 					}
 				}
 				switch str(it, "kind") {
+				case "hire":
+					var h struct {
+						PlanKind            *string `json:"planKind"`
+						Farmhand            *string `json:"farmhand"`
+						SettingsStatus      *string `json:"settingsStatus"`
+						SettingsInvalidCode *string `json:"settingsInvalidCode"`
+						SettingsHash        *string `json:"settingsHash"`
+						Raw                 []struct {
+							Event string
+							Args  map[string]any
+						} `json:"raw"`
+					}
+					b, _ := json.Marshal(it)
+					if err := json.Unmarshal(b, &h); err != nil {
+						t.Fatal(err)
+					}
+					checkIdentity(t, where, identity{kind: h.PlanKind, farmhand: h.Farmhand, status: h.SettingsStatus,
+						code: h.SettingsInvalidCode, hasFarmhand: true, hasSettings: true, settingsSet: h.SettingsHash != nil}, cat)
+					for _, ev := range h.Raw {
+						if op, ok := ev.Args["operator"].(string); ok && ev.Event == "GrantCreated" &&
+							h.PlanKind != nil && (*h.PlanKind == "hosted") != isHouse(op) {
+							t.Errorf("%s: a %s hire creates a grant for operator %s", where, *h.PlanKind, op)
+						}
+					}
 				case "checks":
 					msg, p := checkRecord(t, where+" latest", it["latest"])
 					sameVault(msg)
@@ -275,6 +367,9 @@ type summaryDoc struct {
 		MarketMove       *string `json:"marketMoveUsdE6"`
 		PlanTradesEffect *string `json:"planTradesEffectUsdE6"`
 		ByToken          []struct {
+			Token           string  `json:"token"`
+			DepositedRaw    *string `json:"depositedRaw"`
+			WithdrawnRaw    *string `json:"withdrawnRaw"`
 			Decimals        int     `json:"decimals"`
 			BalanceNowRaw   *string `json:"balanceNowRaw"`
 			PriceE8         *string `json:"priceE8"`
@@ -286,10 +381,26 @@ type summaryDoc struct {
 			PartialReasons []string `json:"partialReasons"`
 		} `json:"pricing"`
 	} `json:"money"`
+	PreviousPlans []struct {
+		Kind           *string `json:"kind"`
+		Farmhand       *string `json:"farmhand"`
+		SettingsStatus *string `json:"settingsStatus"`
+	} `json:"previousPlans"`
+	Overlap *struct {
+		Plans []struct {
+			Kind           *string `json:"kind"`
+			Farmhand       *string `json:"farmhand"`
+			SettingsStatus *string `json:"settingsStatus"`
+			Operator       string  `json:"operator"`
+		} `json:"plans"`
+	} `json:"overlap"`
 	Plan *struct {
-		Kind     string
-		Farmhand *string
-		Settings *struct {
+		Kind                string
+		Operator            string
+		Farmhand            *string
+		SettingsStatus      *string `json:"settingsStatus"`
+		SettingsInvalidCode *string `json:"settingsInvalidCode"`
+		Settings            *struct {
 			Exit *struct {
 				Mode  string
 				UpPct int
@@ -309,8 +420,13 @@ type summaryDoc struct {
 			Revoked bool
 		}
 		Assets []struct {
-			Asset struct{ Decimals int }
-			Book  *struct {
+			Asset struct {
+				Address  string
+				Decimals int
+			}
+			Stable struct{ Address string }
+			Book   *struct {
+				Cost, Realized                                       *string
 				Units, Bought, Sold, VaultHoldsRaw, BasisE8, ValueE8 *string
 				AvgCostE8, UpBps                                     *string
 				Oversell                                             bool
@@ -372,12 +488,50 @@ func checkSummary(t *testing.T, name string, b []byte, cat catalogDoc) {
 		t.Errorf("%s: pricing.partial disagrees with the reasons or the unpriced tokens", name)
 	}
 
+	for i, pp := range d.PreviousPlans {
+		checkIdentity(t, fmt.Sprintf("%s previousPlans[%d]", name, i), identity{kind: pp.Kind, farmhand: pp.Farmhand,
+			status: pp.SettingsStatus, hasFarmhand: true}, cat)
+	}
+	if d.Overlap != nil {
+		for i, op := range d.Overlap.Plans {
+			where := fmt.Sprintf("%s overlap.plans[%d]", name, i)
+			checkIdentity(t, where, identity{kind: op.Kind, farmhand: op.Farmhand, status: op.SettingsStatus, hasFarmhand: true}, cat)
+			if op.Kind != nil && (*op.Kind == "hosted") != isHouse(op.Operator) {
+				t.Errorf("%s: a %s plan has operator %s", where, *op.Kind, op.Operator)
+			}
+		}
+	}
+	// Replay: each balance is deposits - withdrawals plus the plan's trades, from its book. For the asset that is
+	// bought - sold; for the stable it is -(cost - realized), the stable paid for what the plan still holds less the
+	// profit it took. The fixtures' previous plans never traded.
+	for i, tk := range m.ByToken {
+		want := new(big.Int).Sub(bigOf(t, tk.DepositedRaw), bigOf(t, tk.WithdrawnRaw))
+		if d.Plan != nil {
+			for _, a := range d.Plan.Assets {
+				if a.Book == nil {
+					continue
+				}
+				if eq(a.Asset.Address, tk.Token) {
+					want.Add(want, new(big.Int).Sub(bigOf(t, a.Book.Bought), bigOf(t, a.Book.Sold)))
+				}
+				if eq(a.Stable.Address, tk.Token) {
+					want.Sub(want, new(big.Int).Sub(bigOf(t, a.Book.Cost), bigOf(t, a.Book.Realized)))
+				}
+			}
+		}
+		if !sameInt(want, tk.BalanceNowRaw, t) {
+			t.Errorf("%s byToken[%d]: balance %s, cashflows and book replay to %v", name, i, *tk.BalanceNowRaw, want)
+		}
+	}
 	p := d.Plan
 	if p == nil {
 		return
 	}
-	if (p.Kind == "byo") != (p.Farmhand == nil) || (p.Kind == "byo") != (p.Settings == nil) {
-		t.Errorf("%s: kind %s with farmhand or settings set inconsistently", name, p.Kind)
+	kind := p.Kind
+	checkIdentity(t, name+" plan", identity{kind: &kind, farmhand: p.Farmhand, status: p.SettingsStatus, code: p.SettingsInvalidCode,
+		hasFarmhand: true, hasSettings: true, settingsSet: p.Settings != nil}, cat)
+	if (p.Kind == "hosted") != isHouse(p.Operator) {
+		t.Errorf("%s: a %s plan has operator %s", name, p.Kind, p.Operator)
 	}
 	if p.State == "starting" {
 		if p.Latest != nil || p.Liveness.Status != "first-check-pending" {
@@ -399,8 +553,8 @@ func checkSummary(t *testing.T, name string, b []byte, cat catalogDoc) {
 			if _, ok := cat.lookup(*p.Farmhand, code); !ok {
 				t.Errorf("%s: latest code %s is not in the catalog for %s", name, code, *p.Farmhand)
 			}
-		} else if _, ok := cat.Shared[code]; !ok && !strings.HasPrefix(code, "x-") {
-			t.Errorf("%s: BYO latest code %s is neither a shared nor an x- code", name, code)
+		} else if _, ok := cat.Shared[code]; !ok && (p.Kind == "hosted" || !strings.HasPrefix(code, "x-")) {
+			t.Errorf("%s: latest code %s needs a shared entry, or an x- code for BYO", name, code)
 		}
 		if p.State == "parked" && code != "parked" && code != "parked-holding" && code != "park-exit" {
 			t.Errorf("%s: parked with latest code %s", name, code)

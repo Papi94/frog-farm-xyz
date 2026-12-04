@@ -1,0 +1,37 @@
+{
+  "items": [
+    {
+      "id": "tx:0x4444444444444444444444444444444444444444444444444444444444444444",
+      "kind": "hire",
+      "time": "1795700000",
+      "block": 43650000,
+      "txHash": "0x4444444444444444444444444444444444444444444444444444444444444444",
+      "planId": "0x4444444444444444444444444444444444444444444444444444444444444444",
+      "planKind": "hosted",
+      "farmhand": null,
+      "settingsStatus": "invalid",
+      "settingsInvalidCode": null,
+      "replacedPlanId": null,
+      "grants": [
+        "2"
+      ],
+      "settingsHash": null,
+      "raw": [
+        {
+          "event": "GrantCreated",
+          "logIndex": 3,
+          "args": {
+            "grantId": "2",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "routeHashes": [
+              "0x3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}
