@@ -100,6 +100,17 @@ func TestSettingsRounding(t *testing.T) {
 	}
 }
 
+func TestNewsGateDefaultsOn(t *testing.T) {
+	b, _ := os.ReadFile("testdata/valid/hedera-btc-defaults.json")
+	if s, err := DecodeSettings(b); err != nil || !s.NewsGate {
+		t.Fatalf("absent newsGate: %+v %v", s, err)
+	}
+	b, _ = os.ReadFile("testdata/valid/news-gate-off.json")
+	if s, err := DecodeSettings(b); err != nil || s.NewsGate {
+		t.Fatalf("newsGate off: %+v %v", s, err)
+	}
+}
+
 func TestSettingsRefuseHugeExponents(t *testing.T) {
 	b, _ := os.ReadFile("testdata/valid/hedera-btc-defaults.json")
 	for _, n := range []string{"5e99999999", "5e-99999999", "5E31"} {

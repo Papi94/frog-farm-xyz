@@ -36,6 +36,8 @@ type Engine struct {
 	settings Settings
 	parts    Parts
 	opts     Options
+	// signals are the spec's signals followed by the parts' own.
+	signals []SignalNeed
 	// Names are read once, at construction, so a misbehaving Name never runs on a tick.
 	guardNames []string
 	sizerName  string
@@ -87,7 +89,11 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if opts.MaxSpreadBps > MaxSpreadBpsLimit {
 		opts.MaxSpreadBps = MaxSpreadBpsLimit
 	}
-	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts}
+	signals := append(append([]SignalNeed(nil), spec.Signals...), parts.Signals...)
+	if err := checkNeeds(spec.Name, signals); err != nil {
+		return nil, err
+	}
+	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts, signals: signals}
 	for i, g := range parts.Guards {
 		if g == nil {
 			return nil, fmt.Errorf("%s: guard %d is nil", spec.Name, i)
@@ -145,10 +151,14 @@ func (e *Engine) Settings() Settings {
 	return s
 }
 
-// SignalKeys lists the signal names the strategy needs for an asset market.
+// Signals lists the signals this engine reads: the spec's, then those its settings' parts add. The runner fetches
+// these.
+func (e *Engine) Signals() []SignalNeed { return append([]SignalNeed(nil), e.signals...) }
+
+// SignalKeys lists the signal names the engine needs for an asset market.
 func (e *Engine) SignalKeys(market string) []string {
-	out := make([]string, 0, len(e.spec.Signals))
-	for _, n := range e.spec.Signals {
+	out := make([]string, 0, len(e.signals))
+	for _, n := range e.signals {
 		out = append(out, n.Key(market))
 	}
 	return out
@@ -167,6 +177,8 @@ type Order struct {
 	AmountIn  *big.Int `json:"amountIn"`
 	// LimitedBy names what set AmountIn: request, sizer, per-trade-cap, budget, balance, or guard:<name>.
 	LimitedBy string `json:"limitedBy"`
+	// OracleE8 is the vault's oracle price of the asset on the tick, kept so the book can measure the fill against it.
+	OracleE8 int64 `json:"oracleE8,omitempty"`
 }
 
 // SignalState records one needed signal's state on the tick.
@@ -259,7 +271,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 
 	// 4. signals
 	var stale *SignalState
-	for _, n := range e.spec.Signals {
+	for _, n := range e.signals {
 		if n.PerAsset && snap.Asset.Market == "" {
 			if n.Required {
 				return hold("signals", R(CodeConfigError))
@@ -391,6 +403,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Side: in.Action, Asset: snap.Asset.Token.Symbol, GrantID: cloneInt(g.ID),
 		TokenIn: tokenIn.Address, TokenOut: tokenOut.Address,
 		Requested: cloneInt(in.AmountIn), AmountIn: amount, LimitedBy: limitedBy,
+		OracleE8: snap.Asset.Token.Oracle.PriceE8,
 	}
 
 	// 10. minimum

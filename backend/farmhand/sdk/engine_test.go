@@ -425,3 +425,32 @@ func TestBookPnL(t *testing.T) {
 		t.Fatal(sdk.FormatE8(-1_234_567_89000000))
 	}
 }
+
+// Signals the built parts add are fetched and checked like the spec's own; a role listed by both is refused.
+func TestPartsSignals(t *testing.T) {
+	var calls int
+	ticker := sdk.SignalNeed{Role: sdk.RoleCoinbaseTicker, PerAsset: true, Required: true}
+	fromParts := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(_ *sdk.Spec, p *sdk.Parts) {
+		p.Signals = []sdk.SignalNeed{ticker}
+	})
+	eng, err := sdk.NewEngine(fromParts, []byte(`{}`), sdk.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := eng.Signals(); len(s) != 1 || s[0] != ticker || len(fromParts.Signals) != 0 {
+		t.Fatalf("signals %+v", s)
+	}
+	if k := eng.SignalKeys("BTC-USD"); len(k) != 1 || k[0] != "coinbase.ticker/BTC-USD" {
+		t.Fatalf("keys %v", k)
+	}
+	wantHold(t, run(t, fromParts, healthy().Build()), sdk.CodeSourceStale, "signals")
+	wantBuy(t, run(t, fromParts, healthy().Ticker(50_000_00000000, time.Minute).Build()), sdktest.USDC(10), "request")
+
+	twice := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(s *sdk.Spec, p *sdk.Parts) {
+		s.Signals = []sdk.SignalNeed{ticker}
+		p.Signals = []sdk.SignalNeed{ticker}
+	})
+	if _, err := sdk.NewEngine(twice, []byte(`{}`), sdk.Options{}); err == nil || !strings.Contains(err.Error(), "listed twice") {
+		t.Fatalf("duplicate role: %v", err)
+	}
+}
