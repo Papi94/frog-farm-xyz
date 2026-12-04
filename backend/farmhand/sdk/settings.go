@@ -57,6 +57,36 @@ func (c codecFunc[T]) Decode(raw []byte) (any, error) {
 	return v, nil
 }
 
+// VersionedCodec is a SettingsCodec that also reads earlier versions of its schema, so settings an owner signed
+// before a new version keep running. Schema is the newest id; Schemas lists every id Decode accepts; SchemaOf names
+// the one a document Decode accepted was written for.
+type VersionedCodec interface {
+	SettingsCodec
+	Schemas() []string
+	SchemaOf(raw []byte) (string, error)
+}
+
+// CodecSchemas lists every schema id the codec reads: Schemas for a VersionedCodec, else Schema alone.
+func CodecSchemas(c SettingsCodec) []string {
+	if v, ok := c.(VersionedCodec); ok {
+		return v.Schemas()
+	}
+	return []string{c.Schema()}
+}
+
+// CodecReads reports whether the codec reads documents of schema id.
+func CodecReads(c SettingsCodec, id string) bool {
+	if c == nil {
+		return false
+	}
+	for _, s := range CodecSchemas(c) {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
 // SettingsAs returns the snapshot's settings value as T.
 func SettingsAs[T any](s Snapshot) (T, bool) {
 	v, ok := s.Settings.Value.(T)
@@ -75,7 +105,13 @@ func LoadSettings(codec SettingsCodec, raw []byte) (Settings, error) {
 	if err != nil {
 		return Settings{}, fmt.Errorf("%s settings: %w", codec.Schema(), err)
 	}
-	return Settings{Schema: codec.Schema(), Hash: "0x" + hex.EncodeToString(crypto.Keccak256(raw)), Raw: append([]byte(nil), raw...), Value: v}, nil
+	schema := codec.Schema()
+	if vc, ok := codec.(VersionedCodec); ok {
+		if schema, err = vc.SchemaOf(raw); err != nil || !CodecReads(codec, schema) {
+			return Settings{}, fmt.Errorf("%s settings: unknown schema version", codec.Schema())
+		}
+	}
+	return Settings{Schema: schema, Hash: "0x" + hex.EncodeToString(crypto.Keccak256(raw)), Raw: append([]byte(nil), raw...), Value: v}, nil
 }
 
 var schemaIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}\.v[1-9][0-9]{0,2}$`)

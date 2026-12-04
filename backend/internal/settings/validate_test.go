@@ -130,7 +130,8 @@ func TestFixtures(t *testing.T) {
 			if s.Schema != fh || !strings.HasPrefix(fh, s.Farmhand+".v") {
 				t.Errorf("%s valid/%s: farmhand %q schema %q", fh, name, s.Farmhand, s.Schema)
 			}
-			if (s.TrenchDigger != nil) != (fh == "trench-digger.v1") || (s.Balancer != nil) != (fh == "balancer.v1") ||
+			if (s.TrenchDigger != nil) != (fh == "trench-digger.v1") || (s.TrenchDiggerV2 != nil) != (fh == "trench-digger.v2") ||
+				(s.Balancer != nil) != (fh == "balancer.v1") ||
 				(s.Weathervane != nil) != (fh == "weathervane.v1") || (s.WeathervaneV2 != nil) != (fh == "weathervane.v2") {
 				t.Errorf("%s valid/%s: wrong typed member", fh, name)
 			}
@@ -264,5 +265,88 @@ func TestSchemaVersionSelectsTheSchema(t *testing.T) {
 	}
 	if got := tokensOf(s); len(got) != 2 || got[1] != common.HexToAddress(s.WeathervaneV2.Asset) {
 		t.Fatalf("tokens %v", got)
+	}
+}
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(schemasDir, "examples/farmhands", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// trench-digger.v1 and trench-digger.v2 both validate, each against its own schema. v1 accepts the newsGate member
+// its schema allows, and v2 decodes the exit: absent is hold, and only takeProfit reports TakeProfit.
+func TestTrenchDiggerVersions(t *testing.T) {
+	s, err := Valid(readFixture(t, "trench-digger.v1/valid/news-gate-off.json"), nil)
+	if err != nil || s.Schema != "trench-digger.v1" || s.TrenchDigger == nil || s.TrenchDiggerV2 != nil || s.TrenchDigger.NewsGate != "off" {
+		t.Fatalf("v1: %+v %v", s, err)
+	}
+	s, err = Valid(readFixture(t, "trench-digger.v2/valid/exit-absent.json"), nil)
+	if err != nil || s.Schema != "trench-digger.v2" || s.TrenchDiggerV2 == nil || s.TrenchDigger != nil || s.Farmhand != FarmhandTrenchDigger {
+		t.Fatalf("v2: %+v %v", s, err)
+	}
+	if d := s.TrenchDiggerV2; d.Exit != nil || d.Exit.TakeProfit() || d.BuySize != "10" || d.Rulebook != "trench-digger-2.0.0" {
+		t.Fatalf("exit-absent: %+v", d)
+	}
+	if st, as := s.Assets(); st != common.HexToAddress(s.TrenchDiggerV2.Stable) || len(as) != 1 ||
+		as[0] != common.HexToAddress(s.TrenchDiggerV2.Assets[0]) {
+		t.Fatalf("assets %v %v", st, as)
+	}
+	s, err = Valid(readFixture(t, "trench-digger.v2/valid/hold-explicit.json"), nil)
+	if err != nil || s.TrenchDiggerV2.Exit == nil || s.TrenchDiggerV2.Exit.Mode != ExitHold || s.TrenchDiggerV2.Exit.TakeProfit() ||
+		s.TrenchDiggerV2.Exit.UpPct != nil {
+		t.Fatalf("hold: %+v %v", s.TrenchDiggerV2, err)
+	}
+	s, err = Valid(readFixture(t, "trench-digger.v2/valid/take-profit-stop.json"), nil)
+	e := s.TrenchDiggerV2.Exit
+	if err != nil || !e.TakeProfit() || *e.UpPct != 10 || *e.SellSharePct != 50 || *e.After != "stop" {
+		t.Fatalf("takeProfit: %+v %v", e, err)
+	}
+	again, err := Valid(s.Canonical, nil)
+	if err != nil || !bytes.Equal(again.Canonical, s.Canonical) || !reflect.DeepEqual(again.TrenchDiggerV2, s.TrenchDiggerV2) {
+		t.Fatal("canonical form is not stable")
+	}
+}
+
+// A take-profit exit needs a live sell grant for each asset; hold and an absent exit need none.
+func TestTrenchDiggerExitSellGrant(t *testing.T) {
+	var c struct {
+		Permit permitFixture `json:"permit"`
+	}
+	if err := json.Unmarshal(readFixture(t, "trench-digger.v2/rules/take-profit-sell-not-granted.json"), &c); err != nil {
+		t.Fatal(err)
+	}
+	buyOnly := c.Permit.permit(t)
+	for name, want := range map[string][]Issue{
+		"exit-absent.json":                   nil,
+		"hold-explicit.json":                 nil,
+		"take-profit-stop.json":              {{CodeSellNotGranted, "/assets/0"}},
+		"take-profit-repeat-bounds-min.json": {{CodeSellNotGranted, "/assets/0"}},
+	} {
+		_, issues, err := Check(readFixture(t, "trench-digger.v2/valid/"+name), buyOnly)
+		if err != nil || !reflect.DeepEqual(issues, want) {
+			t.Errorf("%s: %v %v, want %v", name, issues, err, want)
+		}
+	}
+	// The same settings as v1, which never sells, need no sell grant either.
+	if _, issues, err := Check(readFixture(t, "trench-digger.v1/valid/hedera-btc-drop.json"), buyOnly); err != nil || len(issues) != 0 {
+		t.Errorf("v1: %v %v", issues, err)
+	}
+}
+
+// The exit's schema failures point at the member that caused them.
+func TestTrenchDiggerExitSchemaPaths(t *testing.T) {
+	for name, path := range map[string]string{
+		"up-4.json": "/exit/upPct", "up-fraction.json": "/exit/upPct", "share-30.json": "/exit/sellSharePct",
+		"after-unknown.json": "/exit/after", "hold-with-uppct.json": "/exit/upPct", "mode-unknown.json": "/exit/mode",
+		"takeprofit-missing-after.json": "/exit", "exit-extra-member.json": "/exit",
+	} {
+		_, issues, err := Check(readFixture(t, "trench-digger.v2/invalid/"+name), nil)
+		if err != nil || len(issues) != 1 || issues[0] != (Issue{CodeSchemaInvalid, path}) {
+			t.Errorf("%s: %v %v, want %s", name, issues, err, path)
+		}
 	}
 }

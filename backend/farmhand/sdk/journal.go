@@ -31,12 +31,14 @@ var builtinJournal = map[Code]string{
 	CodeConfigError:     "Held. The settings or inputs are not set up correctly.",
 	CodeSpreadTooWide:   "Held. The vault lets {token} fill up to {spread} below its oracle price, more than the {limit} this Farmhand accepts.",
 	CodeOracleUnchecked: "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
+	CodeBasisUnverified: "Held the sale. The past trades behind the cost of {asset} could not be matched with the chain yet.",
 }
 
 // BuiltinCodes lists the engine's own codes, which always have templates.
 func BuiltinCodes() []Code {
 	return []Code{CodeNoPermit, CodePermitExpired, CodeBudgetSpent, CodeWindow, CodePriceStale, CodeSourceStale,
-		CodeTooSmall, CodeOverCap, CodeInvalidIntent, CodeStrategyError, CodeConfigError, CodeSpreadTooWide, CodeOracleUnchecked}
+		CodeTooSmall, CodeOverCap, CodeInvalidIntent, CodeStrategyError, CodeConfigError, CodeSpreadTooWide, CodeOracleUnchecked,
+		CodeBasisUnverified}
 }
 
 // CheckTemplate checks a template: printable text without parentheses, em or en dashes, or control characters, at
