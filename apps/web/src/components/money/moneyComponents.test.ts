@@ -99,14 +99,14 @@ describe("MoneyTiles", () => {
     const text = stripTags(html);
 
     expect(text).toContain("Testnet USD · no real value");
-    expect(text).toContain("$509.91");
+    expect(text).toContain("$505.22");
     expect(text).toContain("$500.00");
     expect(text).toContain("Put in $600.00 · Taken out $100.00");
-    expect(text).toContain("Up $9.91");
-    expect(text).toContain("+1.98%");
-    expect(text).toContain("Ahead $9.91");
+    expect(text).toContain("Up $5.22");
+    expect(text).toContain("+1.04%");
+    expect(text).toContain("Ahead $5.22");
     expect(text).toContain("Market move on deposits");
-    expect(text).toContain("+$9.91");
+    expect(text).toContain("+$5.22");
     expect(text).toContain("350.00 tUSDC");
     expect(text).toContain("0.00293 tWBTC");
     expect(text).toContain("$52,976.10");
@@ -123,7 +123,7 @@ describe("MoneyTiles", () => {
 
     // Gain pill uses neutral badge colour, never green success (DMS 8b).
     expect(html).toContain('class="badge pf-status badge-neutral"');
-    expect(html).not.toMatch(/badge-success[^>]*>[^<]*Up \$9\.91/);
+    expect(html).not.toMatch(/badge-success[^>]*>[^<]*Up \$5\.22/);
   });
 
   it("hides the comparison tile when marketMoveUsdE6 is null and surfaces partial pricing plus chainNote", () => {
@@ -188,7 +188,7 @@ describe("PlanResults", () => {
 
     expect(text).toContain("Trench Digger");
     expect(text).toContain("You've accumulated 0.00293 tWBTC at an average of $51,194.54");
-    expect(text).toContain("Progress to take profit · +3.48% of +10%");
+    expect(text).toContain("Progress to take profit · +3.47% of +10%");
     expect(text).toContain("Sell 50% · then stop");
     expect(text).toContain("Now $155.22 · Cost basis $150.00");
     expect(text).toContain("Buy budget used");
@@ -196,26 +196,43 @@ describe("PlanResults", () => {
     expect(text).toContain("200 tUSDC");
     expect(text).toContain("TRADES BEHIND THE NUMBER");
     expect(text).toContain("50.00 tUSDC");
-    expect(text).toContain("0.00097168 tWBTC");
-    expect(text).toContain("$51,457.27");
+    expect(text).toContain("0.00097912 tWBTC");
+    expect(text).toContain("$51,066.26");
     expect(text).toContain("Previous plans · 1");
   });
 
-  it("renders Weathervane in-market stance, comparison against holding, oversell note, and sell-only copy", () => {
+  it("renders Weathervane in-market stance, comparison against holding, average cost, sell-only copy, and oversell fallback", () => {
     const summary = loadSummaryFixture("weathervane-sell-only");
     const html = renderToStaticMarkup(createElement(PlanResults, { summary }));
     const text = stripTags(html);
 
     expect(text).toContain("Weathervane");
     expect(text).toContain("In the market");
-    expect(text).toContain("30% tWBTC");
-    expect(text).toContain("70% tUSDC");
+    expect(text).toContain("50% tWBTC");
+    expect(text).toContain("50% tUSDC");
     expect(text).toContain("Too few trades to judge yet");
-    expect(text).toContain("Up $5.22 since hire");
-    expect(text).toContain("Ahead $9.91 compared with holding deposits");
-    expect(text).toContain("Sold tWBTC that was already in your vault before hire.");
+    expect(text).toContain("Up $6.61 since hire");
+    expect(text).toContain("Ahead $6.61 compared with holding deposits");
+    expect(text).toContain("$51,282.05");
     expect(text).toContain("Buying is stopped. Weathervane can still move your tWBTC to cash.");
     expect(text).toContain("Loss stop rule:");
+
+    // Verify oversell fallback when pre-existing vault tokens were sold.
+    const oversellSummary: VaultSummaryV1 = {
+      ...summary,
+      plan: summary.plan
+        ? {
+            ...summary.plan,
+            assets: summary.plan.assets.map((entry) => ({
+              ...entry,
+              book: entry.book ? { ...entry.book, oversell: true, avgCostE8: null } : null,
+            })),
+          }
+        : null,
+    };
+    const oversellText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: oversellSummary })));
+    expect(oversellText).toContain("Not applicable");
+    expect(oversellText).toContain("Sold tWBTC that was already in your vault before hire.");
   });
 
   it("renders Weathervane in-cash state when asset balance is zero", () => {
@@ -283,25 +300,26 @@ describe("EndStateCard", () => {
       const text = stripTags(html);
 
       expect(html).toContain(`data-end-state="${kind}"`);
-      expect(text).toContain("On-chain block 43922302");
+      expect(text).toContain(`On-chain block ${source.asOf.block}`);
 
       // Never operator jargon, grant IDs, or "switch to another Farmhand".
       expect(text).not.toMatch(/switch\s+to/i);
       expect(text).not.toMatch(/grant\s*#/i);
       expect(text).not.toContain("resumeNonce");
       expect(text).not.toContain("0x8959");
+      expect(text).not.toContain("0x7099");
       expect(text).not.toMatch(/\bsafe(?:ly)?\b/i);
       expect(text).not.toMatch(/[()—–]/);
     }
 
     // Spot-check specific state money labels.
     expect(buildEndStateView(tookProfitFixture, "took-profit")!.actions.map((a) => a.label)).toEqual([
-      "Withdraw $350.00 of tUSDC",
+      "Withdraw $432.63 of tUSDC",
       "Take my money out",
       "Keep holding in vault",
     ]);
     expect(buildEndStateView(tookProfitFixture, "budget-used")!.actions.map((a) => a.label)).toEqual([
-      "Withdraw $155.22 of tWBTC",
+      "Withdraw $82.63 of tWBTC",
       "Add more budget",
       "Take my money out",
     ]);
@@ -313,12 +331,12 @@ describe("EndStateCard", () => {
     expect(buildEndStateView(sellOnlyFixture, "sell-only")!.actions.map((a) => a.label)).toEqual([
       "Stop Weathervane",
       "Take my money out",
-      "Withdraw $155.22 of tWBTC",
+      "Withdraw $206.61 of tWBTC",
     ]);
     expect(buildEndStateView(tookProfitFixture, "no-cash")!.actions.map((a) => a.label)).toEqual([
       "Deposit tUSDC",
       "Stop buying",
-      "Withdraw $155.22 of tWBTC",
+      "Withdraw $82.63 of tWBTC",
     ]);
   });
 });
