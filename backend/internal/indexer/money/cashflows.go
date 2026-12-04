@@ -92,21 +92,22 @@ func sortFacts(transfers []Transfer, events []Event) ([]fact, error) {
 }
 
 // Cashflows derives the vault's external deposits and withdrawals from its transfer logs and vault events, in chain
-// order. For each transaction and token:
+// order. Transfers from the vault to itself are ignored. Each Withdrawn event is one withdrawal (vault-withdraw).
 //
-//	in        = Σ transfers to the vault from another address
-//	out       = Σ transfers from the vault to another address
-//	swapOut   = Σ Executed.amountOut of that token; swapIn = Σ Executed.amountIn of it
-//	withdrawn = Σ Withdrawn.amount of that token (to another address)
-//	residual  = in − out − swapOut + swapIn + withdrawn
+// A transaction's logs are split into segments, each ending at a vault event: a token's Transfer logs inside a vault
+// call come before the event that call emits. When every segment ending at an Executed event moves exactly the
+// swap's amounts (in − out = −amountIn of tokenIn, +amountOut of tokenOut, 0 of anything else; Executed amounts are
+// the vault's own balance deltas, so refunds are included) and every segment ending at a Withdrawn event moves
+// exactly the withdrawal, those transfers are legs and give no cashflow. Every other transfer is one cashflow of its
+// full amount: inbound ones are deposits (erc20-transfer); outbound ones are withdrawals with source owner-call in a
+// segment that ends at an OwnerCallExecuted, and transfer-out otherwise. So a swap output is never a deposit, a
+// swap input is never an owner-call outflow, and a deposit and an outflow in one transaction stay gross.
 //
-// Executed amounts are the vault's own balance deltas, so a swap's legs, refunds included, cancel exactly and a swap
-// output is never a deposit. Every Withdrawn event is one withdrawal (vault-withdraw). A positive residual, at most
-// in, is deposited by the inbound transfers in log order, those from addresses the vault did not pay in the same
-// transaction first; each transfer gives at most one deposit of at most its value. A negative residual, at most out,
-// is withdrawn the same way by the outbound transfers, those to addresses that neither paid the vault in the
-// transaction nor received a Withdrawn first, with source owner-call when the transaction has an OwnerCallExecuted
-// and transfer-out otherwise. Transfers from the vault to itself are ignored.
+// If a segment does not balance (a token moved in a way its event does not account for), the transaction falls
+// back to netting per token: residual = in − out − swapOut + swapIn + withdrawn. A positive residual, at most in, is
+// deposited by the inbound transfers in log order, those from addresses the vault did not pay in the transaction
+// first; a negative one, at most out, is withdrawn by the outbound transfers, those to addresses that neither paid
+// the vault, received a swap input, nor received a Withdrawn first.
 func Cashflows(vault common.Address, transfers []Transfer, events []Event) ([]Cashflow, error) {
 	facts, err := sortFacts(transfers, events)
 	if err != nil {
@@ -129,6 +130,116 @@ type tokenSums struct {
 }
 
 func txCashflows(vault common.Address, tx []fact) []Cashflow {
+	var flows []Cashflow
+	for _, f := range tx {
+		if f.ev != nil && f.ev.Kind == EventWithdrawn && *f.ev.To != vault && f.amt.Sign() != 0 {
+			flows = append(flows, newFlow(KindWithdraw, SourceVaultWithdraw, *f.ev.Token, *f.ev.To, f.amt, f.l))
+		}
+	}
+	gross, ok := segmentFlows(vault, tx)
+	if !ok {
+		gross = residualFlows(vault, tx)
+	}
+	flows = append(flows, gross...)
+	sort.SliceStable(flows, func(i, j int) bool { return flows[i].LogIndex < flows[j].LogIndex })
+	return flows
+}
+
+// segmentFlows classifies the transfers by the vault event that ends their segment. It reports false when a swap or
+// withdrawal segment does not balance.
+func segmentFlows(vault common.Address, tx []fact) ([]Cashflow, bool) {
+	var flows []Cashflow
+	var seg []fact
+	for i := 0; i <= len(tx); i++ {
+		if i < len(tx) && tx[i].tr != nil {
+			seg = append(seg, tx[i])
+			continue
+		}
+		var ev *Event
+		var f fact
+		if i < len(tx) {
+			f = tx[i]
+			ev = f.ev
+		}
+		switch {
+		case ev != nil && ev.Kind == EventExecuted:
+			want := map[common.Address]*big.Int{*ev.TokenIn: new(big.Int).Neg(f.amt)}
+			if *ev.TokenOut == *ev.TokenIn {
+				want[*ev.TokenIn].Add(want[*ev.TokenIn], f.amt2)
+			} else {
+				want[*ev.TokenOut] = new(big.Int).Set(f.amt2)
+			}
+			if !balances(vault, seg, want) {
+				return nil, false
+			}
+		case ev != nil && ev.Kind == EventWithdrawn:
+			want := map[common.Address]*big.Int{}
+			if *ev.To != vault {
+				want[*ev.Token] = new(big.Int).Neg(f.amt)
+			}
+			if !balances(vault, seg, want) {
+				return nil, false
+			}
+		default:
+			// An OwnerCallExecuted, or the transfers after the last vault event.
+			src := SourceTransferOut
+			if ev != nil && ev.Kind == EventOwnerCall {
+				src = SourceOwnerCall
+			}
+			for _, g := range seg {
+				t := g.tr
+				switch {
+				case t.From == vault && t.To == vault, g.amt.Sign() == 0:
+				case t.To == vault:
+					flows = append(flows, newFlow(KindDeposit, SourceTransfer, t.Token, t.From, g.amt, g.l))
+				case t.From == vault:
+					flows = append(flows, newFlow(KindWithdraw, src, t.Token, t.To, g.amt, g.l))
+				}
+			}
+		}
+		seg = seg[:0]
+	}
+	return flows, true
+}
+
+// balances reports whether the segment's transfers change the vault's balance of each token by exactly want.
+func balances(vault common.Address, seg []fact, want map[common.Address]*big.Int) bool {
+	got := map[common.Address]*big.Int{}
+	for _, g := range seg {
+		t := g.tr
+		if t.From == vault && t.To == vault {
+			continue
+		}
+		d := got[t.Token]
+		if d == nil {
+			d = new(big.Int)
+			got[t.Token] = d
+		}
+		if t.To == vault {
+			d.Add(d, g.amt)
+		} else if t.From == vault {
+			d.Sub(d, g.amt)
+		}
+	}
+	for tok, d := range got {
+		w := want[tok]
+		if w == nil {
+			w = new(big.Int)
+		}
+		if d.Cmp(w) != 0 {
+			return false
+		}
+	}
+	for tok, w := range want {
+		if got[tok] == nil && w.Sign() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// residualFlows nets each token over the whole transaction (see Cashflows).
+func residualFlows(vault common.Address, tx []fact) []Cashflow {
 	var order []common.Address
 	sums := map[common.Address]*tokenSums{}
 	get := func(t common.Address) *tokenSums {
@@ -143,9 +254,10 @@ func txCashflows(vault common.Address, tx []fact) []Cashflow {
 	paid := map[common.Address]bool{}       // addresses the vault sent tokens to
 	payers := map[common.Address]bool{}     // addresses that sent tokens to the vault
 	recipients := map[common.Address]bool{} // Withdrawn recipients
+	swapTo := map[common.Address]bool{}     // recipients of a swap's tokenIn before its Executed event
 	ownerCall := false
 	var flows []Cashflow
-	for _, f := range tx {
+	for i, f := range tx {
 		switch {
 		case f.tr != nil:
 			t := f.tr
@@ -163,6 +275,11 @@ func txCashflows(vault common.Address, tx []fact) []Cashflow {
 			s.swapIn.Add(s.swapIn, f.amt)
 			s = get(*f.ev.TokenOut)
 			s.swapOut.Add(s.swapOut, f.amt2)
+			for _, g := range tx[:i] {
+				if g.tr != nil && g.tr.From == vault && g.tr.Token == *f.ev.TokenIn {
+					swapTo[g.tr.To] = true
+				}
+			}
 		case f.ev.Kind == EventWithdrawn:
 			if *f.ev.To == vault || f.amt.Sign() == 0 {
 				continue
@@ -170,7 +287,6 @@ func txCashflows(vault common.Address, tx []fact) []Cashflow {
 			s := get(*f.ev.Token)
 			s.withdrawn.Add(s.withdrawn, f.amt)
 			recipients[*f.ev.To] = true
-			flows = append(flows, newFlow(KindWithdraw, SourceVaultWithdraw, *f.ev.Token, *f.ev.To, f.amt, f.l))
 		case f.ev.Kind == EventOwnerCall:
 			ownerCall = true
 		}
@@ -201,13 +317,12 @@ func txCashflows(vault common.Address, tx []fact) []Cashflow {
 			}
 			flows = append(flows, allocate(tx, r, func(t *Transfer) (bool, bool) {
 				ok := t.Token == tok && t.From == vault && t.To != vault
-				return ok, ok && !payers[t.To] && !recipients[t.To]
+				return ok, ok && !payers[t.To] && !recipients[t.To] && !swapTo[t.To]
 			}, func(t *Transfer, a *big.Int, l Loc) Cashflow {
 				return newFlow(KindWithdraw, src, tok, t.To, a, l)
 			})...)
 		}
 	}
-	sort.SliceStable(flows, func(i, j int) bool { return flows[i].LogIndex < flows[j].LogIndex })
 	return flows
 }
 

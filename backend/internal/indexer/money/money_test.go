@@ -30,6 +30,10 @@ func TestVectorNumbersByHand(t *testing.T) {
 		"hold-comparison-cross-token-withdrawal": {"775000000", "1000000000", "300000000", "700000000", "75000000", "1071", "700000000", "0", "75000000"},
 		// 0.01 tWBTC in at $50,000; half sold for 260; now $48,000.
 		"market-move-and-plan-effect": {"500000000", "500000000", "0", "500000000", "0", "0", "480000000", "-20000000", "20000000"},
+		// 0.01 tWBTC in at $50,000, all sold for 500 tUSDC; tWBTC's price now is stale, so no comparison.
+		"hold-unpriced": {"500000000", "500000000", "0", "500000000", "0", "0", "", "", ""},
+		// 500 + 10 tUSDC in, 30 out by the owner call; the swap legs give nothing.
+		"swap-and-owner-call-same-tx": {"480327295", "510000000", "30000000", "480000000", "327295", "6", "480000000", "0", "327295"},
 		// 1234357 + 50664513 + 0, each rounded toward zero before summing.
 		"rounding": {"51898870", "51898870", "0", "51898870", "0", "0", "51898870", "0", "0"},
 	}
@@ -146,8 +150,9 @@ func randomHistory(r *rand.Rand) (money.Input, map[common.Address]*big.Int, map[
 		default:
 			a := 1 + r.Int63n(bal[tok].Int64())
 			tk := tok
-			in.Events = append(in.Events, money.Event{Kind: money.EventOwnerCall, Target: &tk, Loc: loc()})
+			// The token's Transfer comes before the OwnerCallExecuted the vault emits after the call.
 			tr(tok, vault, owner, a)
+			in.Events = append(in.Events, money.Event{Kind: money.EventOwnerCall, Target: &tk, Loc: loc()})
 			bal[tok].Sub(bal[tok], big.NewInt(a))
 			ext[tok].Sub(ext[tok], big.NewInt(a))
 		}
@@ -178,6 +183,9 @@ func TestRandomHistories(t *testing.T) {
 				net[c.TokenAddress()].Add(net[c.TokenAddress()], c.Amount())
 			} else {
 				net[c.TokenAddress()].Sub(net[c.TokenAddress()], c.Amount())
+				if c.Source != money.SourceVaultWithdraw && c.Source != money.SourceOwnerCall {
+					t.Fatalf("history %d: outflow with source %s", n, c.Source)
+				}
 			}
 		}
 		for a := range ext {
@@ -250,7 +258,83 @@ func TestRejectsBadInput(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := money.Series(money.Input{Vault: vault}, []uint64{2, 1}); err == nil {
+	if _, _, err := money.Series(money.Input{Vault: vault}, []uint64{2, 1}); err == nil {
 		t.Error("decreasing times accepted")
+	}
+}
+
+// TestSwapAndOwnerCallSameTx (review finding 5): in a transaction that swaps, makes an owner-call outflow of the
+// swap's input token, and receives a deposit of it, the outflow goes to the owner call's recipient, not to the swap's
+// counterparty, and the deposit and the outflow stay gross instead of netting to one flow.
+func TestSwapAndOwnerCallSameTx(t *testing.T) {
+	doc := loadVectors(t)
+	for _, c := range doc.Cases {
+		if c.Name != "swap-and-owner-call-same-tx" {
+			continue
+		}
+		var in caseInput
+		decodeStrict(t, c.Input, &in)
+		flows, err := money.Cashflows(in.Vault, in.Transfers, in.Events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range flows {
+			got = append(got, f.Kind+" "+f.Source+" "+f.AmountRaw+" "+f.Counterparty[:6])
+		}
+		want := []string{"deposit erc20-transfer 500000000 0x53aa", "withdraw owner-call 30000000 0x3333",
+			"deposit erc20-transfer 10000000 0x53aa"}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		return
+	}
+	t.Fatal("case not found")
+}
+
+// TestSeriesPartialReasons (review finding 2): ExtraPartialReasons mark every point, and a negative replayed balance
+// makes a point partial with a null value and reports balance-replay-mismatch.
+func TestSeriesPartialReasons(t *testing.T) {
+	doc := loadVectors(t)
+	seen := 0
+	for _, c := range doc.Cases {
+		var in caseInput
+		decodeStrict(t, c.Input, &in)
+		times := make([]uint64, len(in.Times))
+		for i, x := range in.Times {
+			times[i] = uint64(x)
+		}
+		switch c.Name {
+		case "value-series-history-incomplete":
+			seen++
+			pts, why, err := money.Series(in.Input, times)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range pts {
+				if !p.Partial || p.HoldDepositsUsdE6 != nil {
+					t.Fatalf("point %+v is not partial during backfill", p)
+				}
+			}
+			if fmt.Sprint(why) != "[history-incomplete]" {
+				t.Fatalf("reasons %v", why)
+			}
+		case "value-series-negative-balance":
+			seen++
+			pts, why, err := money.Series(in.Input, times)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := pts[len(pts)-1]
+			if !last.Partial || last.VaultValueUsdE6 != nil || pts[0].Partial {
+				t.Fatalf("points %+v", pts)
+			}
+			if fmt.Sprint(why) != "[balance-replay-mismatch]" {
+				t.Fatalf("reasons %v", why)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatal("series cases not found")
 	}
 }

@@ -98,6 +98,10 @@ type chainFake struct {
 	calls    map[string]int
 	feeds    map[common.Address]map[string][3]*big.Int // roundId -> answer, updatedAt, id
 	latest   map[common.Address]*big.Int
+	// failRoundAt makes the getRoundData call with this number fail once with a transport error.
+	failRoundAt int
+	// failMeta makes symbol and decimals reads of these tokens fail with a transport error.
+	failMeta map[common.Address]bool
 }
 
 func newChainFake(d *fixtureDoc) *chainFake {
@@ -211,6 +215,12 @@ func (c *chainFake) CallContract(_ context.Context, msg ethereum.CallMsg, block 
 	defer c.mu.Unlock()
 	sel := hexutil.Encode(msg.Data[:4])
 	c.calls[sel]++
+	if sel == "0x9a6fc8f5" && c.calls[sel] == c.failRoundAt {
+		return nil, errors.New("connection reset by peer")
+	}
+	if c.failMeta[*msg.To] && (sel == "0x313ce567" || sel == "0x95d89b41") {
+		return nil, errors.New("connection reset by peer")
+	}
 	for _, t := range c.d.Tokens {
 		if *msg.To != t.Address {
 			continue
@@ -659,3 +669,147 @@ func TestTransfersFallBackPerVault(t *testing.T) {
 		t.Fatalf("fallback made %d getLogs, OR-lists %d", nPer, nOR)
 	}
 }
+
+// TestRoundWalkKeepsRoundsOnRPCError (review finding 1): a transport error in the middle of a history walk stores
+// the rounds fetched before it, charges the budget only for stored rounds, and the next sync resumes below them, so
+// the walk ends with the same rounds and the same budget as one without the error.
+func TestRoundWalkKeepsRoundsOnRPCError(t *testing.T) {
+	d := loadFixture(t)
+	run := func(failAt int) (string, int, int) {
+		chain := newChainFake(d)
+		chain.failRoundAt = failAt
+		st := openFixtureStore(t, d, t.TempDir())
+		defer st.Close()
+		f, err := follow.New(chain, st, moneyConfig(d, chain), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drainAll(t, f)
+		w := follow.NewRoundWalker(chain, st, follow.RoundConfig{Feeds: feedsOf(d)}, nil)
+		err = w.Sync(context.Background())
+		if failAt > 0 {
+			if err == nil {
+				t.Fatal("the injected RPC error was not reported")
+			}
+			hist, _ := w.Calls()
+			// The calls before the failure are stored and charged; the failed call is not.
+			stored := 0
+			for _, tk := range d.Tokens {
+				stored += len(st.Rounds(tk.Feed))
+			}
+			if hist != failAt-1 || stored < failAt {
+				t.Fatalf("after the error: history charged %d, rounds stored %d, failed call %d", hist, stored, failAt)
+			}
+			err = w.Sync(context.Background())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rounds []string
+		for _, tk := range d.Tokens {
+			b, _ := json.Marshal(st.Rounds(tk.Feed))
+			rounds = append(rounds, string(b))
+		}
+		hist, _ := w.Calls()
+		return strings.Join(rounds, "\n"), hist, chain.count("0x9a6fc8f5")
+	}
+	clean, cleanHist, cleanCalls := run(0)
+	t.Logf("clean walk: %d history calls, %d getRoundData calls", cleanHist, cleanCalls)
+	// The clean tWBTC walk takes 117 calls. Fail at call 110: after the first commit of 100 rounds, with 10 rounds
+	// buffered since.
+	if cleanCalls <= 110 {
+		t.Fatalf("the clean walk is too short for the test: %d calls", cleanCalls)
+	}
+	got, hist, calls := run(110)
+	if got != clean || hist != cleanHist {
+		t.Fatalf("after an RPC error: budget %d (clean %d), rounds equal %v", hist, cleanHist, got == clean)
+	}
+	if calls != cleanCalls+1 {
+		t.Fatalf("getRoundData calls %d, want the clean %d plus the failed one", calls, cleanCalls)
+	}
+}
+
+// TestTokenMetaRotates (review finding 3): tokens whose metadata reads keep failing do not starve the others.
+func TestTokenMetaRotates(t *testing.T) {
+	d := loadFixture(t)
+	chain := newChainFake(d)
+	chain.failMeta = map[common.Address]bool{d.Tokens[0].Address: true, d.Tokens[1].Address: true}
+	st := openFixtureStore(t, d, t.TempDir())
+	defer st.Close()
+	c := moneyConfig(d, chain)
+	c.Money.MetaPerStep = 2
+	f, err := follow.New(chain, st, c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		if _, err := f.Step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, tk := range d.Tokens {
+		_, ok := st.TokenMeta(tk.Address)
+		if ok != (i >= 2) {
+			t.Fatalf("%s: metadata stored %v", tk.Symbol, ok)
+		}
+	}
+}
+
+// TestWithdrawnTokenIsTracked (review finding 4): a token the vault names only in a Withdrawn event is tracked, so the
+// transfer that brought it in is backfilled and its history is complete.
+func TestWithdrawnTokenIsTracked(t *testing.T) {
+	d := loadFixture(t)
+	other := common.HexToAddress("0x0000000000000000000000000000000000c0ffee")
+	owner := d.Txs[0].From
+	at := func(n uint64) common.Hash {
+		return crypto.Keccak256Hash([]byte("fixture"), new(big.Int).SetUint64(n).Bytes())
+	}
+	in := types.Log{Address: other, BlockNumber: 43900001, BlockHash: at(43900001), TxHash: common.HexToHash("0xd1"),
+		Topics: []common.Hash{store.TransferTopic, common.BytesToHash(owner.Bytes()), common.BytesToHash(d.Vault.Bytes())},
+		Data:   word(big.NewInt(9))}
+	wdata, _ := abi.Arguments{{Type: abiUint}}.Pack(big.NewInt(4))
+	outT := types.Log{Address: other, BlockNumber: 43920001, BlockHash: at(43920001), TxHash: common.HexToHash("0xd2"),
+		Topics: []common.Hash{store.TransferTopic, common.BytesToHash(d.Vault.Bytes()), common.BytesToHash(owner.Bytes())},
+		Data:   word(big.NewInt(4))}
+	wd := types.Log{Address: d.Vault, BlockNumber: 43920001, BlockHash: at(43920001), TxHash: common.HexToHash("0xd2"), Index: 1,
+		Topics: []common.Hash{store.WithdrawnTopic, common.BytesToHash(other.Bytes()), common.BytesToHash(owner.Bytes())},
+		Data:   wdata}
+	d.Logs = append(d.Logs, in, outT, wd)
+	sort.SliceStable(d.Logs, func(i, j int) bool {
+		if d.Logs[i].BlockNumber != d.Logs[j].BlockNumber {
+			return d.Logs[i].BlockNumber < d.Logs[j].BlockNumber
+		}
+		return d.Logs[i].Index < d.Logs[j].Index
+	})
+	chain := newChainFake(d)
+	st := openFixtureStore(t, d, t.TempDir())
+	defer st.Close()
+	f, err := follow.New(chain, st, moneyConfig(d, chain), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainAll(t, f)
+	if !slices.Contains(st.TrackedTokens(), other) {
+		t.Fatal("the withdrawn token is not tracked")
+	}
+	cur, _ := st.Cursor()
+	if st.Coverage(other) != cur.Block+1 {
+		t.Fatalf("coverage %d, cursor %d", st.Coverage(other), cur.Block)
+	}
+	facts, _ := st.MoneyFacts(d.Vault)
+	n := 0
+	for _, tr := range facts.Transfers {
+		if tr.Token == other {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("transfers of the withdrawn token: %d, want the deposit and the withdrawal", n)
+	}
+	in2, _ := st.MoneyInput(d.Vault, store.MoneyParams{})
+	if slices.Contains(in2.ExtraPartialReasons, store.ReasonHistoryIncomplete) {
+		t.Fatalf("history still incomplete: %v", in2.ExtraPartialReasons)
+	}
+}
+
+var abiUint, _ = abi.NewType("uint256", "", nil)

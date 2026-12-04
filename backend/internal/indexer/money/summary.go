@@ -151,8 +151,9 @@ func (r reasons) list() []string {
 //   - netDeposited = totalDeposited − totalWithdrawn, gainLoss = worthToday − netDeposited, and gainLossBps =
 //     gainLoss × 10000 / netDeposited rounded toward zero, null unless netDeposited > 0;
 //   - holdDepositsNow is the pro-rata shadow portfolio (Hold); marketMove = holdDepositsNow − netDeposited and
-//     planTradesEffect = worthToday − holdDepositsNow. All three are null when pricing is partial, when the shadow
-//     cannot be priced, or when it is negative (the owner took out more than the held deposits were worth).
+//     planTradesEffect = worthToday − holdDepositsNow. All three are null when pricing is partial; when the shadow
+//     needs a price that is not fresh, which adds hold-unpriced; and when it is negative (the owner took out more
+//     than the held deposits were worth), the one case where they are null with pricing not partial.
 //
 // A held token (balance > 0) without a fresh price adds price-missing or price-stale and has a null worth. A token
 // whose replayed balance (deposits − withdrawals + swap outputs − swap inputs) differs from balanceOf adds
@@ -278,14 +279,18 @@ func Summarize(in Input) (Money, error) {
 		bps := new(big.Int).Mul(gain, big.NewInt(10000))
 		m.GainLossBps = strPtr(bps.Quo(bps, net))
 	}
-	m.Pricing = Pricing{Partial: len(why) > 0, PartialReasons: why.list(), OldestPriceAt: oldest}
-	if !m.Pricing.Partial {
-		if hold := p.hold(p.flows, now); hold != nil && hold.Sign() >= 0 {
+	if len(why) == 0 {
+		hold := p.hold(p.flows, now)
+		switch {
+		case hold == nil:
+			why[ReasonHoldUnpriced] = true
+		case hold.Sign() >= 0:
 			m.HoldDepositsNowUsdE6 = strPtr(hold)
 			m.MarketMoveUsdE6 = strPtr(new(big.Int).Sub(hold, net))
 			m.PlanTradesEffectUsdE6 = strPtr(new(big.Int).Sub(worth, hold))
 		}
 	}
+	m.Pricing = Pricing{Partial: len(why) > 0, PartialReasons: why.list(), OldestPriceAt: oldest}
 	return m, nil
 }
 

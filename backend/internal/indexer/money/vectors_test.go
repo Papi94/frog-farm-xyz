@@ -27,7 +27,9 @@ type caseWant struct {
 	Cashflows []money.Cashflow `json:"cashflows,omitempty"`
 	Money     *money.Money     `json:"money,omitempty"`
 	Points    []money.Point    `json:"points,omitempty"`
-	Result    *money.Result    `json:"result,omitempty"`
+	// PointsPartialReasons are Series' reasons, set with points.
+	PointsPartialReasons []string      `json:"pointsPartialReasons,omitempty"`
+	Result               *money.Result `json:"result,omitempty"`
 }
 
 type vectorCase struct {
@@ -96,7 +98,7 @@ func run(t *testing.T, in caseInput) caseWant {
 		for i, x := range in.Times {
 			times[i] = uint64(x)
 		}
-		if w.Points, err = money.Series(in.Input, times); err != nil {
+		if w.Points, w.PointsPartialReasons, err = money.Series(in.Input, times); err != nil {
 			t.Fatal(err)
 		}
 	}

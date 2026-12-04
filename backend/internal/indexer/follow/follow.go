@@ -148,6 +148,8 @@ type Follower struct {
 	now         func() time.Time
 	// perVault is set once an OR-list of vault topics was rejected and a single-vault transfer query worked.
 	perVault bool
+	// metaLast is the token whose metadata read was tried last.
+	metaLast common.Address
 }
 
 // New returns a follower. The store's meta must match cfg.Factory and cfg.StartBlock.
