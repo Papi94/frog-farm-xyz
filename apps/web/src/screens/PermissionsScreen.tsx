@@ -346,7 +346,7 @@ function HireController({
           plan: summaryPlan,
           stableAddress: draft.stableAddress,
         }) ??
-        "buy";
+        "swap";
       return {
         side: resolvedSide,
         amountInLabel,

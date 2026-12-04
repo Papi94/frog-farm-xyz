@@ -8,6 +8,7 @@ import { writeContract } from "wagmi/actions";
 import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { useFarm, useFarmVaults, vaultHref } from "@/components/FarmContext";
+import { VaultCreationDripCard } from "@/components/FaucetCard";
 import { ConnectWalletModal, PlantProgressStepper } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
@@ -140,6 +141,8 @@ export function DeployScreen() {
                 )}
               </Notice>
             )}
+
+            {!createdHere && <VaultCreationDripCard />}
 
             <details className="game-fine-print">
               <summary>

@@ -210,6 +210,16 @@ export interface StaleSummaryInfo {
   detail: string | null;
 }
 
+/**
+ * Resolves the comparison clock (unix seconds) for stale-summary detection and relative timestamps.
+ * Prefers live on-chain block time when RPC state is loaded, and falls back to the browser wall clock
+ * (never summary.asOf.time itself) so disconnected visitors still see time-lag staleness warnings.
+ */
+export function resolveVaultNowSeconds(rpcNowSeconds: bigint | undefined, wallClockMs: number): bigint {
+  if (rpcNowSeconds !== undefined && rpcNowSeconds > 0n) return rpcNowSeconds;
+  return wallClockMs > 0 ? BigInt(Math.floor(wallClockMs / 1000)) : 0n;
+}
+
 export function detectStaleSummary(
   summary: VaultSummary,
   nowSeconds: bigint,
