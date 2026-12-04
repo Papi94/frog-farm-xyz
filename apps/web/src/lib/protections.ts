@@ -43,6 +43,10 @@ import {
 export const CHAINLINK_OFF_LINE =
   "Trades use your slippage limit and the pool safety checks instead of Chainlink.";
 
+/** Honest plain line shown whenever a vault does not have a guarded Uniswap adapter enabled. */
+export const POOL_SAFETY_UNAVAILABLE_LINE =
+  "Pool safety: available with the guarded Uniswap adapter";
+
 /** Five contract-enforced invariants that are always on and never editable. */
 export const ALWAYS_ON_PROTECTIONS = [
   "Your agent can only make the price limit stricter, never looser",
@@ -881,8 +885,8 @@ export async function probeVaultGuardSettings(
       status: "coming",
       plainAdapterLabel: firstPlain,
       detail: firstPlain
-        ? `Pool safety checks are coming for ${config.name}. Your vault currently uses ${firstPlain}.`
-        : `Pool safety checks are coming for ${config.name}. No guarded Uniswap adapter is enabled on this vault yet.`,
+        ? `${POOL_SAFETY_UNAVAILABLE_LINE}. Your vault currently uses ${firstPlain}.`
+        : `${POOL_SAFETY_UNAVAILABLE_LINE}. No guarded Uniswap adapter is enabled on this vault yet.`,
     };
   }
 
@@ -924,6 +928,6 @@ export async function probeVaultGuardSettings(
   return {
     status: "coming",
     plainAdapterLabel: plainLabel,
-    detail: `Pool safety checks are coming for this vault. Your vault currently uses the plain ${plainLabel}.`,
+    detail: `${POOL_SAFETY_UNAVAILABLE_LINE}. Your vault currently uses the plain ${plainLabel}.`,
   };
 }

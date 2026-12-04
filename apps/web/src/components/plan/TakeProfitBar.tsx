@@ -8,11 +8,18 @@ import { Status } from "../ui";
 import { formatBpsPercent, formatPriceE8, formatUtcClock } from "./catalogAdapter";
 import type { PlanAssetSummary, PlanExitRule } from "./types";
 
+export type TakeProfitValuationState =
+  | { kind: "priced" }
+  | { kind: "not-priced"; tokenSymbol?: string; reason?: string }
+  | { kind: "unavailable" };
+
 export interface TakeProfitBarProps {
   /** Asset entry from /summary plan.assets. Returns null when takeProfit is null. */
   asset: PlanAssetSummary;
   /** Optional exit rule from plan.settings.exit for sell share and repeat/stop labeling. */
   exitRule?: PlanExitRule;
+  /** Optional typed valuation state from cost-basis progress when a token has no feed (not-priced). */
+  valuation?: TakeProfitValuationState;
   /** Unix seconds from the signed v2 report checkedAt, kept separate from indexer price.updatedAt. */
   reportCheckedAt?: string | null;
   className?: string;
@@ -42,6 +49,7 @@ function computeProgressPct(upBpsRaw: string | null | undefined, targetBpsRaw: s
 export function TakeProfitBar({
   asset,
   exitRule,
+  valuation,
   reportCheckedAt,
   className = "",
 }: TakeProfitBarProps) {
@@ -51,7 +59,9 @@ export function TakeProfitBar({
   const book = asset.book;
   const hasFills = Boolean(book && book.fills > 0);
   const hasUpBps = book?.upBps !== null && book?.upBps !== undefined;
-  const priceUnavailable = hasFills && !hasUpBps;
+  const notPriced = valuation?.kind === "not-priced";
+  const notPricedToken = valuation?.kind === "not-priced" ? valuation.tokenSymbol ?? asset.asset.symbol : asset.asset.symbol;
+  const priceUnavailable = hasFills && !hasUpBps && !notPriced;
 
   const reachedOrFinished = tp.finished || tp.reached;
   const progressPct = computeProgressPct(book?.upBps, tp.targetBps, reachedOrFinished);
@@ -65,15 +75,19 @@ export function TakeProfitBar({
       ? { label: "Target reached", kind: "info" as const }
       : !hasFills
         ? { label: "Waiting for buys", kind: "neutral" as const }
-        : priceUnavailable
-          ? { label: "Price unavailable right now", kind: "warning" as const }
-          : { label: "Tracking", kind: "neutral" as const };
+        : notPriced
+          ? { label: "Not priced", kind: "neutral" as const }
+          : priceUnavailable
+            ? { label: "Price unavailable right now", kind: "warning" as const }
+            : { label: "Tracking", kind: "neutral" as const };
 
   const leftMeterLabel = hasUpBps
     ? formatNeutralUpLabel(book!.upBps!)
     : !hasFills
       ? "No fills on this plan yet"
-      : "Price unavailable right now";
+      : notPriced
+        ? `Not priced · ${notPricedToken}`
+        : "Price unavailable right now";
   const rightMeterLabel = `Target +${formatBpsPercent(tp.targetBps)}`;
   const sellShareNote =
     exitRule?.mode === "takeProfit"
@@ -117,9 +131,11 @@ export function TakeProfitBar({
           value={
             book?.valueE8
               ? formatPriceE8(book.valueE8)
-              : hasFills
-                ? "Price unavailable right now"
-                : "None yet"
+              : notPriced
+                ? `Not priced · ${notPricedToken}`
+                : hasFills
+                  ? "Price unavailable right now"
+                  : "None yet"
           }
         />
         <MetricTile

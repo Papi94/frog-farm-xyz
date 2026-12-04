@@ -2,10 +2,12 @@
 
 import "@/styles/protections.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useCallback, useId, useMemo, useState } from "react";
 import { BaseError, UserRejectedRequestError, type Address } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { sendTransaction } from "wagmi/actions";
+import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import {
   AddressText,
@@ -29,6 +31,7 @@ import { estimateNetworkFee } from "@/lib/networkFee";
 import {
   ALWAYS_ON_PROTECTIONS,
   CHAINLINK_OFF_LINE,
+  POOL_SAFETY_UNAVAILABLE_LINE,
   PROTECTION_PRESETS,
   applyProtectionPreset,
   buildProtectionsPlan,
@@ -207,14 +210,14 @@ export function VaultProtectionsView({
             guardActive ? (
               <Status label="Guarded pool" kind="success" />
             ) : guardProbe.status === "coming" ? (
-              <Status label="Plain adapter" kind="info" />
+              <Status label="Plain adapter" kind="neutral" />
             ) : undefined
           }
         >
           <p className="small muted">
             {guardActive
               ? "Enforced below the pool's recent average, Chainlink on or off."
-              : "Pool safety checks are coming for this network."}
+              : POOL_SAFETY_UNAVAILABLE_LINE}
           </p>
         </MetricTile>
         <MetricTile
@@ -510,7 +513,19 @@ export function VaultProtectionsView({
                       )}
                     </>
                   ) : (
-                    <p className="ff-prot-off-line">{CHAINLINK_OFF_LINE}</p>
+                    <div className="ff-prot-off-line">
+                      <p className="ff-prot-rule-line">{CHAINLINK_OFF_LINE}</p>
+                      <div className="ff-prot-feed-row">
+                        <span>
+                          {row.feed && /^0x[0-9a-fA-F]{40}$/.test(row.feed)
+                            ? `Valuation feed · ${row.feedDescription ?? "Chainlink USD price feed"}`
+                            : "Not priced · no Chainlink feed configured"}
+                        </span>
+                        {row.feed && /^0x[0-9a-fA-F]{40}$/.test(row.feed) && (
+                          <AddressText config={config} address={row.feed as Address} />
+                        )}
+                      </div>
+                    </div>
                   )}
                 </article>
               );
@@ -554,11 +569,21 @@ export function VaultProtectionsView({
         {guardProbe.status === "coming" && (
           <div className="ff-prot-coming-box" data-testid="pool-safety-coming">
             <p>
-              <strong>{guardProbe.detail}</strong>
+              <strong>{POOL_SAFETY_UNAVAILABLE_LINE}</strong>
             </p>
             <p className="ff-prot-rule-sub">
-              On networks with the guarded Uniswap adapter, every swap checks the pool&apos;s live price against its recent average and against Chainlink before executing, and enforces your max slippage limit on-chain starting at 0.5% up to 5%.
+              {guardProbe.plainAdapterLabel
+                ? `Your vault currently uses ${guardProbe.plainAdapterLabel}. Until a guarded Uniswap adapter is deployed on ${config.name}, your Farmhand enforces its signed slippage limit below a fresh venue quote.`
+                : guardProbe.detail}
             </p>
+            <p className="ff-prot-rule-sub">
+              With the guarded Uniswap adapter, every swap also checks the pool&apos;s live price against its recent average and against Chainlink on-chain, with max slippage from 0.01% to 5% and a 0.5% default.
+            </p>
+            <div className="actions">
+              <Link className="text-link small" href={vaultHref("/permissions", state.address)}>
+                Set Farmhand slippage limit in Hire →
+              </Link>
+            </div>
           </div>
         )}
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isAddress, keccak256, toBytes, type Address } from "viem";
+import { isAddress, keccak256, toBytes, zeroAddress, type Address } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
@@ -956,7 +956,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...statusBadge} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="info" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="neutral" />}
           </div>
         </div>
 
@@ -1193,11 +1193,15 @@ function Balances({
                 </th>
                 <td>{t.balance === undefined ? "Unavailable" : amountText(t.balance, t)}</td>
                 <td>
-                  {t.usdValue !== undefined
-                    ? formatUsd(t.usdValue)
-                    : t.balance === 0n
-                      ? "$0.00"
-                      : "No fresh price"}
+                  {t.pricing?.kind === "not-priced"
+                    ? "Not priced"
+                    : t.usdValue !== undefined
+                      ? formatUsd(t.usdValue)
+                      : t.pricing?.kind === "stale"
+                        ? "No fresh price"
+                        : t.balance === 0n
+                          ? "$0.00"
+                          : "Price unavailable"}
                 </td>
               </tr>
             ))}
@@ -1248,15 +1252,15 @@ function Balances({
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Price check off" kind="info" />
+                        <Status label="Price check off" kind="neutral" />
                       ) : (
                         <Status label="Price check on" kind="success" />
                       )}
                     </td>
                     <td>
-                      {c.allowed && !c.oracleCheckDisabled
+                      {c.allowed && c.feed !== zeroAddress
                         ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed)
-                        : "-"}
+                        : "No feed"}
                     </td>
                     <td>{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
                     <td>{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>

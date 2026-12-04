@@ -34,6 +34,7 @@ import {
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
+  formatBpsPercent,
   normalizeDecimalAmount,
   splitBasketByTarget,
   summarizeHireTotals,
@@ -716,6 +717,13 @@ export function HireWorkspace({
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
+  const [slippageDraftInput, setSlippageDraftInput] = useState<{ raw: string; bps: number | undefined } | null>(null);
+  const slippageInputValue =
+    slippageDraftInput && Object.is(slippageDraftInput.bps, draft.maxSlippageBps)
+      ? slippageDraftInput.raw
+      : draft.maxSlippageBps === undefined
+        ? ""
+        : String(Number((draft.maxSlippageBps / 100).toFixed(2)));
 
   const registry = useMemo(() => getHireRegistry(config), [config]);
   const rosterById = useMemo(
@@ -786,8 +794,9 @@ export function HireWorkspace({
         state,
         basket: draft.basket,
         routeChecks: review?.routeChecks,
+        maxSlippageBps: draft.maxSlippageBps,
       }),
-    [config, state, draft.basket, review?.routeChecks],
+    [config, state, draft.basket, review?.routeChecks, draft.maxSlippageBps],
   );
   const checkByAddr = useMemo(
     () => new Map(assetChecks.map((check) => [check.address.toLowerCase(), check])),
@@ -1635,7 +1644,12 @@ export function HireWorkspace({
                       onClick={() => toggleAssetInBasket(token)}
                     >
                       <TokenChip symbol={token.symbol} size="sm" />
-                      {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
+                      {check && (
+                        <Status
+                          label={check.priceCheck === "off" ? "Price check off" : check.label}
+                          kind={check.priceCheck === "off" ? "neutral" : STATUS_KIND[check.status]}
+                        />
+                      )}
                       <span className="hire-seed-mark" aria-hidden="true">
                         {inBasket ? <Icon name="check" /> : isSingleSelect ? null : <Icon name="plus" />}
                       </span>
@@ -1643,6 +1657,18 @@ export function HireWorkspace({
                   );
                 })}
               </div>
+
+              {assetChecks.some((check) => check.priceCheck === "off") && (
+                <div className="hire-inline-guidance" role="note" aria-label="Price check status">
+                  {assetChecks
+                    .filter((check) => check.priceCheck === "off")
+                    .map((check) => (
+                      <div key={check.address} className="hire-issue-pill">
+                        <span>{check.detail}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
 
               {draft.basket.some((row) =>
                 validationIssues.some((issue) => issue.assetAddress?.toLowerCase() === row.address.toLowerCase()),
@@ -2590,6 +2616,45 @@ export function HireWorkspace({
                     />
                     <small>Driven by How long? above · 14, 30, or 60 days.</small>
                   </label>
+                  {(draft.farmhand === "trench-digger" || draft.farmhand === "weathervane") && (
+                    <label className="field">
+                      <span>Slippage limit · % optional</span>
+                      <input
+                        {...fieldErrorProps(`${fieldId}-max-slippage`, issueByField("maxSlippageBps"))}
+                        inputMode="decimal"
+                        placeholder="Default 0.5%"
+                        value={slippageInputValue}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const trimmed = raw.trim().replace(/%$/, "").trim();
+                          if (trimmed === "") {
+                            setSlippageDraftInput(null);
+                            onDraftChange((prev) => ({ ...prev, maxSlippageBps: undefined }));
+                            return;
+                          }
+                          const parsed = /^\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+                          const bps = Number.isFinite(parsed) ? Number((parsed * 100).toFixed(6)) : Number.NaN;
+                          setSlippageDraftInput({ raw, bps });
+                          onDraftChange((prev) => ({ ...prev, maxSlippageBps: bps }));
+                        }}
+                      />
+                      <small>Empty means 0.5%. Range 0.01% to 5%. Saved only when you set it.</small>
+                      <FieldError id={`${fieldId}-max-slippage`} message={issueByField("maxSlippageBps")} />
+                      {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix && (
+                        <button
+                          type="button"
+                          className="hire-fix-btn"
+                          onClick={() => {
+                            const fix = blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix;
+                            setSlippageDraftInput(null);
+                            if (fix) onDraftChange(fix.apply);
+                          }}
+                        >
+                          {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")!.fix!.label}
+                        </button>
+                      )}
+                    </label>
+                  )}
                 </div>
 
                 {draft.basket.length > 0 && (
@@ -2784,6 +2849,12 @@ export function HireWorkspace({
                           ] as [string, ReactNode][])
                         : []),
                       ["Combined limits", review?.limitsStatement ?? planView?.limitsStatement ?? customTotals.sentence],
+                      [
+                        "Slippage limit",
+                        draft.maxSlippageBps !== undefined && Number.isInteger(draft.maxSlippageBps)
+                          ? `${formatBpsPercent(draft.maxSlippageBps)} · custom`
+                          : "0.5% · default",
+                      ],
                     ]}
                   />
                   <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">

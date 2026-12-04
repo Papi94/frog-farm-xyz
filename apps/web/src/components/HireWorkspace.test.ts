@@ -1460,4 +1460,39 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(section).not.toMatch(/\brgba?\s*\(/i);
     expect(section).not.toMatch(/\bbox-shadow\s*:/i);
   });
+
+  it("renders Slippage limit input, shows neutral Price check off with slippage line, and links to Protections", () => {
+    const draft = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable,
+      initialAssets: [wbtc],
+    });
+    const withSlippage: HireSettingsDraft = { ...draft, maxSlippageBps: 125 };
+    const baseVaultState = makeVaultState();
+    const offState: VaultState = {
+      ...baseVaultState,
+      tokens: baseVaultState.tokens.map((token) =>
+        token.address.toLowerCase() === wbtc.address.toLowerCase()
+          ? { ...token, config: { ...token.config, oracleCheckDisabled: true } }
+          : token,
+      ),
+    };
+    const html = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(withSlippage, { state: offState })),
+    );
+    const text = stripTags(html);
+
+    expect(text).toContain("Slippage limit · % optional");
+    expect(text).toContain("Price check off");
+    expect(text).toContain("Price check off for tWBTC; using your slippage limit of 1.25%.");
+    expect(text).toContain("1.25% · custom");
+    expect(html).toContain("&amp;tab=protections");
+    expect(text).not.toContain("will not trade");
+
+    const invalidSlippageHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps({ ...draft, maxSlippageBps: 501 })),
+    );
+    expect(stripTags(invalidSlippageHtml)).toContain("0.01% to 5%");
+    expect(stripTags(invalidSlippageHtml)).toContain("Use the default of 0.5%");
+  });
 });

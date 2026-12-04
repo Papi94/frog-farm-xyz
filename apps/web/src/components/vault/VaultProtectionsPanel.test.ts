@@ -8,6 +8,7 @@ import { DEFAULT_GUARD_CONFIG } from "@/lib/guardSettings";
 import {
   ALWAYS_ON_PROTECTIONS,
   CHAINLINK_OFF_LINE,
+  POOL_SAFETY_UNAVAILABLE_LINE,
   applyProtectionPreset,
   buildProtectionsPlan,
   createProtectionsDraft,
@@ -15,6 +16,7 @@ import {
   detectProtectionChoice,
   type GuardProbeState,
 } from "@/lib/protections";
+import { TakeProfitBar } from "@/components/plan/TakeProfitBar";
 import { VaultProtectionsView, type VaultProtectionsViewProps } from "./VaultProtectionsPanel";
 
 const VAULT = "0x4444444444444444444444444444444444444444" as Address;
@@ -107,7 +109,7 @@ const activeGuard: GuardProbeState = {
 const comingGuard: GuardProbeState = {
   status: "coming",
   plainAdapterLabel: "OracleSwapAdapter · testnet",
-  detail: "Pool safety checks are coming for Hedera testnet. Your vault currently uses OracleSwapAdapter · testnet.",
+  detail: `${POOL_SAFETY_UNAVAILABLE_LINE}. Your vault currently uses OracleSwapAdapter · testnet.`,
 };
 
 const noop = () => {};
@@ -181,12 +183,13 @@ describe("VaultProtectionsView", () => {
 
     expect(html).toContain(CHAINLINK_OFF_LINE);
     expect(html).toContain("Chainlink price check: Off");
+    expect(html).toContain("Valuation feed · Chainlink Coinbase NVDA token / USD");
     expect(html).not.toContain("I understand");
     expect(html).not.toContain("will not trade");
     expect(html).not.toContain("refuse");
   });
 
-  it("shows an honest Coming state on plain adapters with zero fake pool safety inputs or toggles", () => {
+  it("shows an honest unavailable state on plain adapters with zero fake pool safety inputs or toggles", () => {
     const html = renderToStaticMarkup(
       createElement(
         VaultProtectionsView,
@@ -199,10 +202,46 @@ describe("VaultProtectionsView", () => {
     );
 
     expect(html).toContain('data-testid="pool-safety-coming"');
-    expect(html).toContain("Pool safety checks are coming for Hedera testnet.");
+    expect(html).toContain(POOL_SAFETY_UNAVAILABLE_LINE);
+    expect(html).toContain("OracleSwapAdapter · testnet");
+    expect(html).toContain("Set Farmhand slippage limit in Hire");
     expect(html).not.toContain("Pause if the Base sequencer is down");
     expect(html).not.toContain("Check pool live price against recent average");
     expect(html).not.toContain("Max slippage quick choices");
+  });
+
+  it("renders TakeProfitBar as Not priced and names the token when valuation is not-priced", () => {
+    const html = renderToStaticMarkup(
+      createElement(TakeProfitBar, {
+        asset: {
+          asset: { address: hederaTestnetConfig.tokens[1].address, symbol: "tWBTC", decimals: 8 },
+          stable: { address: hederaTestnetConfig.tokens[0].address, symbol: "tUSDC", decimals: 6 },
+          price: null,
+          book: {
+            fills: 1,
+            fingerprint: "0x1111111111111111111111111111111111111111111111111111111111111111",
+            units: "1000000",
+            cost: "100000000",
+            bought: "1000000",
+            sold: "0",
+            realized: "0",
+            avgCostE8: "10000000000",
+            basisE8: "10000000000",
+            valueE8: null,
+            upBps: null,
+            resultSinceHireUsdE6: "0",
+            vaultHoldsRaw: "1000000",
+            oversell: false,
+          },
+          takeProfit: { upPct: 20, targetBps: "2000", reached: false, finished: false, sellAmountRaw: "500000" },
+        },
+        valuation: { kind: "not-priced", tokenSymbol: "tWBTC", reason: "no-feed" },
+      }),
+    );
+
+    expect(html).toContain("Not priced");
+    expect(html).toContain("Not priced · tWBTC");
+    expect(html).not.toContain("Price unavailable right now");
   });
 
   it("renders WalletPreview, exact decoded fine print, and gates signing on verified simulation", () => {

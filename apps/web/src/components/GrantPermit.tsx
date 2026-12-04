@@ -44,7 +44,7 @@ export function GrantPermit({ grant, config, state, compact = false }: {
         ) : (
           <p>{retired && <strong>Retired contract: </strong>}{storedPermitSentence("The operator", grant, state, config)}</p>
         )}
-        <p className={`small ${protection.kind === "unprotected" ? "permit-unprotected" : "muted"}`}>{protectionText(protection)}</p>
+        <p className="small muted">{protectionText(protection)}</p>
       </div>
       {retired ? (
         <div className="permit-retired-box" role="note" aria-label={`Retired permit #${grant.id.toString()} summary`}>
