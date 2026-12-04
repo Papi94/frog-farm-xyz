@@ -56,6 +56,15 @@ The provider receives only the input required for its decision. It has no filesy
 
 A later release can ask independent providers to approve the same canonical action by quorum. Bind approvals to the chain, vault, action, limits, expiry, and nonce. Keep on-chain authorization and risk checks in place for quorum-approved actions.
 
+### Execution safeguards
+
+- **Routes are typed.** Each configured route states how its adapter reads it: a packed Uniswap v3 path, a 40-byte token pair for the demo oracle adapter, or a 160-byte Uniswap v4 pool key. The orchestrator validates the bytes strictly for the swap's tokens and offers only routes whose keccak256 hash the grant allows, so it never guesses an encoding or sends a route the vault would reject.
+- **Fees match the chain.** Chains with a working fee market use EIP-1559 pricing. Relays without one, such as Hedera's, use a legacy gas price taken from the relay. In both modes a configured fee cap and a per-chain gas cap bound what one transaction can cost. When the chain needs more than either cap allows, the signer refuses instead of sending an underpriced or oversized transaction.
+- **Preflights hold before simulation.** The orchestrator holds, with the failing check as the reason, when it cannot price gas within the cap, when the operator's balance would not cover several trades at the gas cap, or when an adapter that pays from its own inventory holds less than the trade's expected output. These are operational holds: they keep a Farmhand from wasting gas on a trade that cannot land, and the vault's on-chain checks still apply.
+- **One signer per operator.** A signing process takes an exclusive per-operator lock and refuses to start when another process holds it, so two instances never race on nonces or share a rate-limit window. Dry runs never sign and take no lock.
+- **Keys stay encrypted at rest.** The operator key can be an encrypted keystore with its password in a separate owner-only file, which fits a service manager's credential store. It is decrypted only in the orchestrator's memory, and neither the key nor the password reaches logs, audit records, reports, or the provider.
+- **Market hours follow the asset.** Stock pairs keep the exchange session. Crypto pairs are configured as always open, so they are never held for being outside stock hours.
+
 ## Indexer and backend reporting
 
 The web UI reads from an indexer, never from the backend. The backend never accepts inbound connections.
