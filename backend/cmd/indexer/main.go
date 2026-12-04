@@ -72,6 +72,9 @@ func run() (err error) {
 	if err := config.CheckIngestAddress(cfg.Ingest.Listen, allowPublicIngest); err != nil {
 		return err
 	}
+	if err := config.CheckBYOIngest(cfg.File, allowPublicIngest); err != nil {
+		return err
+	}
 	if allowPublicIngest {
 		logger.Warn("ingest may listen on a public address; put it behind an HTTPS reverse proxy")
 	}
@@ -147,6 +150,12 @@ func run() (err error) {
 	go func() { errc <- serve(readSrv, readLn, "read API") }()
 	go func() { errc <- fol.Run(ctx) }()
 	logger.Info("indexer started", "chainId", cfg.ChainID, "ingest", cfg.Ingest.Listen, "readApi", cfg.ReadAPI.Listen)
+	// BYO ingest (D2): the public bring-your-own-agent listener, off unless the config has byoIngest.
+	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, logger, errc)
+	if err != nil {
+		return err
+	}
+	defer stopBYO()
 
 	select {
 	case <-ctx.Done():

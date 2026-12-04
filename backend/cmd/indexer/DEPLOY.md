@@ -23,6 +23,7 @@ Before you build, set `readApi.corsOrigins` in each file in `backend/config/host
 | --- | --- | --- |
 | Read API and chain data | Yes | Yes |
 | Signed reports (ingest) | **No.** Ingest is unreachable. | Yes, from processes on the same VPS. |
+| BYO agent reports (`byoIngest`) | **No.** | Yes, through the tunnel ([BYO ingest](#byo-ingest-public-signature-gated)). |
 
 Use the Docker option only for chain data. The hosted config binds ingest to `127.0.0.1:8081` inside the container, which is the container's own loopback. Neither the VPS nor another container can reach it, and publishing it would defeat the loopback-only rule. Activity and grants work, but the Farmhand reports ledger stays empty. When signed reports are needed, use the systemd option: runners on the same VPS post to the indexer's ingest on the host loopback, and nothing else can reach it.
 
@@ -59,6 +60,8 @@ For Base Sepolia, use `frogfarm-indexer-84532`, `/etc/frogfarm/indexer.base-sepo
 
 ## Option B: static binary under systemd (chain data and reports)
 
+This is how the VPS runs today: one template unit, one instance per chain, under a static system user.
+
 Build a static binary and copy it to the VPS:
 
 ```sh
@@ -66,18 +69,22 @@ cd backend
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w -buildid=' -o indexer ./cmd/indexer
 ```
 
-Install it as `/usr/local/bin/frogfarm-indexer`. Write `/etc/frogfarm/indexer-296.json` from `config/indexer.hedera-testnet.json`, with these changes:
+Install it as `/opt/frogfarm/bin/indexer`, owned by root with mode 0755. The service runs as the static system user `frogfarm-indexer`, which has no shell and cannot write the binary.
+
+Write `/etc/frogfarm/indexer-296.json` from `config/indexer.hedera-testnet.json`, with these changes:
 
 - `dataDir`: `/var/lib/frogfarm-indexer-296`;
 - `readApi.listen`: `127.0.0.1:8787`;
 - `ingest.listen`: `127.0.0.1:8781`;
 - `readApi.corsOrigins`: the production origins.
 
-Then add `/etc/systemd/system/frogfarm-indexer-296.service`:
+`/etc/frogfarm` is root-only (0750), so the service user cannot read the file directly. systemd hands it over with `LoadCredential=` and the unit passes `--config %d/indexer.json`, where `%d` is the credentials directory. LoadCredential copies the file on every start, so after editing it, restart the unit.
+
+Add the template unit `/etc/systemd/system/frogfarm-indexer@.service`; `%i` is the chain ID:
 
 ```ini
 [Unit]
-Description=Frog Farm indexer (chain 296)
+Description=Frog Farm indexer (chain %i)
 After=network-online.target
 Wants=network-online.target
 # Stop restarting after 5 failures in 10 minutes, so a deep reorg leaves the unit failed instead of looping.
@@ -85,11 +92,13 @@ StartLimitIntervalSec=600
 StartLimitBurst=5
 
 [Service]
-ExecStart=/usr/local/bin/frogfarm-indexer --config /etc/frogfarm/indexer-296.json
+User=frogfarm-indexer
+Group=frogfarm-indexer
+LoadCredential=indexer.json:/etc/frogfarm/indexer-%i.json
+ExecStart=/opt/frogfarm/bin/indexer --config %d/indexer.json
 # Optional, root-only file with INDEXER_RPC_URL=...
-EnvironmentFile=-/etc/frogfarm/indexer-296.env
-DynamicUser=yes
-StateDirectory=frogfarm-indexer-296
+EnvironmentFile=-/etc/frogfarm/indexer-%i.env
+StateDirectory=frogfarm-indexer-%i
 StateDirectoryMode=0700
 Restart=on-failure
 RestartSec=10
@@ -107,13 +116,64 @@ LimitNOFILE=4096
 WantedBy=multi-user.target
 ```
 
-Run `systemctl daemon-reload && systemctl enable --now frogfarm-indexer-296`. Repeat for 84532 with ports 8788 and 8782. `StateDirectory` creates `/var/lib/frogfarm-indexer-<chain>`, owned by the service's dynamic user.
+Run `systemctl daemon-reload && systemctl enable --now frogfarm-indexer@296`. Repeat for 84532 with `/etc/frogfarm/indexer-84532.json`, ports 8788 and 8782, and `systemctl enable --now frogfarm-indexer@84532`. `StateDirectory` creates `/var/lib/frogfarm-indexer-<chain>` and gives it to `frogfarm-indexer`; that directory is the `dataDir`.
 
 Runners on the same VPS post signed reports and authorizations to `http://127.0.0.1:8781` (296) or `http://127.0.0.1:8782` (84532). Never route these ports through the tunnel.
 
+## BYO ingest (public, signature-gated)
+
+Bring-your-own agents (`frogfarm-agent`) run on their owners' machines, so they cannot reach the house ingest. They post to a third listener, `byoIngest`, which only the tunnel publishes, on its own hostname. It serves exactly two routes, with the same request bodies and `*-response.v1` answers as the house ingest:
+
+- `POST /v1/byo/authorizations`: an operator-signed `authorization-request.v1`;
+- `POST /v1/byo/reports`: a reporter-signed `report-request.v1`.
+
+The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house ingest stays on loopback, never in the tunnel. The listener is off unless the config has a `byoIngest` section. Add it to `/etc/frogfarm/indexer-296.json`:
+
+```json
+"byoIngest": {
+  "listen": "127.0.0.1:8785",
+  "houseOperators": ["<every house Farmhand operator address>"]
+}
+```
+
+| Field | Default | Rule |
+| --- | --- | --- |
+| `listen` | required | A loopback IP and port, different from `ingest.listen` and `readApi.listen`. |
+| `houseOperators` | required | 1 to 64 addresses: every hosted Farmhand operator, the same list the agent manifest publishes. Requests that name one as operator or reporter are refused. |
+| `signerPerMinute`, `signerBurst` | 12, 6 | Token bucket per verified signer: the operator for authorizations, the reporter for reports. |
+| `globalPerMinute`, `globalBurst` | 300, 60 | Token bucket for every BYO request, taken before decoding. |
+| `maxSigners` | computed | Signers tracked at once. It must be at least `globalBurst + globalPerMinute × ceil(signerBurst / signerPerMinute)`, 360 with the defaults, so strangers can never fill the table and lock real agents out. |
+
+While `byoIngest` is on, the config is refused unless `ingest.listen` is a loopback IP, and the indexer refuses `--allow-public-ingest`. The Docker image cannot serve it (Option A).
+
+Each request goes through these checks in order. The cheapest check that can refuse a request does, and nothing before the last step makes an RPC call:
+
+1. Body at most 16384 bytes (413 `payload-too-large`), JSON content type.
+2. The global bucket (429 `rate-limited`).
+3. Strict decoding and `chainId` (400 `unsupported-chain`).
+4. Signature recovery (403 `signer-mismatch` or `bad-signature`). A house operator as operator or reporter is refused (403 `operator-mismatch`), as is a report outside the 5-minute clock skew or an expired authorization.
+5. The per-signer bucket, keyed by the recovered signer (429 `rate-limited`).
+6. The follower store, with zero RPC calls. The vault must be indexed (404 `unknown-vault`). The grant must be indexed, unrevoked and unexpired, and must name the signed operator, and that operator must be neither the vault's owner nor the vault (403 `operator-mismatch`, or `grant-revoked` for a report). A report's reporter must hold the grant's current authorization (403 `reporter-not-authorized`).
+7. Reports only: the payload is v2 and fits its schema. Holds and decisions must name `provider: external`, the only provider allowed `x-` codes (400 `payload-invalid`).
+8. The on-chain `getGrant`, then the fsync append, exactly as on the house ingest.
+
+A stranger therefore gets 403 without costing an RPC call. A brand-new grant is refused with `operator-mismatch` until the follower has indexed it, about `confirmations` blocks after the owner's transaction; the agent retries.
+
+### Publishing it
+
+The hostname goes live only in the deployment step (OPS1), after the owner's approval, never from a code change. The steps:
+
+1. Add `byoIngest` to `/etc/frogfarm/indexer-296.json` and run `systemctl restart frogfarm-indexer@296`. The log shows `BYO ingest started`.
+2. Check it on the VPS. `curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8785/v1/byo/reports` answers 400 `malformed`, and `/v1/ingest/reports` on port 8785 answers 404.
+3. Add the tunnel ingress rule and DNS route below.
+4. In the Cloudflare dashboard, add a WAF rate-limiting rule for the hostname, for example 30 requests per minute per IP on `POST /v1/byo/*`, and block every other method and path. This rule limits per IP, which the indexer never sees.
+5. Repeat the check in step 2 against `https://ingest-hedera.<domain>`.
+
+To take it offline, remove the ingress rule, or remove `byoIngest` and restart.
+
 ## Cloudflare Tunnel
 
-Route each read API hostname to its loopback port. Do not add an ingress rule for any ingest port. A locally managed `cloudflared` config looks like this:
+Route each read API hostname to its loopback port, and the BYO ingest hostname to the `byoIngest` port once it is published. Never add an ingress rule for a house ingest port (8781, 8782). A locally managed `cloudflared` config looks like this:
 
 ```yaml
 tunnel: <tunnel-id>
@@ -123,6 +183,9 @@ ingress:
     service: http://127.0.0.1:8787
   - hostname: indexer-base.<domain>
     service: http://127.0.0.1:8788
+  # BYO ingest (byoIngest.listen), only after the owner approves publishing it.
+  - hostname: ingest-hedera.<domain>
+    service: http://127.0.0.1:8785
   - service: http_status:404
 ```
 
@@ -130,7 +193,7 @@ Then run `cloudflared tunnel route dns <tunnel-name> indexer-hedera.<domain>`, a
 
 The read API only answers `GET`, `HEAD`, and CORS preflights. It never reads client addresses or forwarding headers. Its responses send `Cache-Control: no-cache`, so Cloudflare does not cache them by default.
 
-Public report ingest, for backends that cannot reach the VPS loopback, is future work. It will run through the tunnel on a separate hostname, with Cloudflare WAF rate limiting in front and `--allow-public-ingest` on the indexer. Until then, keep ingest on loopback.
+The BYO ingest answers only `POST` on its two routes. It never reads client addresses or forwarding headers either, and its responses send `Cache-Control: no-store`. Signed reports from processes that cannot reach the VPS loopback go through the BYO ingest; the house ingest and `--allow-public-ingest` are not for that.
 
 ## Health check
 
@@ -153,7 +216,7 @@ The process exits non-zero in two different cases:
 To recover from a deep reorg, stop the service, replace the data directory, and start again:
 
 - **Docker:** `docker stop` and `docker rm` the container, then `docker volume rm` its volume, or keep it under another name for inspection. Create a fresh volume and run the same `docker run` command.
-- **systemd:** run `systemctl stop frogfarm-indexer-<chain>`. Move `/var/lib/private/frogfarm-indexer-<chain>` aside, which is where `DynamicUser` keeps the state directory. Then run `systemctl reset-failed frogfarm-indexer-<chain>` and `systemctl start frogfarm-indexer-<chain>`.
+- **systemd:** run `systemctl stop frogfarm-indexer@<chain>`. Move `/var/lib/frogfarm-indexer-<chain>` aside. Then run `systemctl reset-failed frogfarm-indexer@<chain>` and `systemctl start frogfarm-indexer@<chain>`; `StateDirectory` creates a fresh directory.
 
 Consider raising `confirmations` first. The new directory re-indexes from `startBlock`, and the backend must resubmit its authorizations (see the README).
 
