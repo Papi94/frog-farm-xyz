@@ -73,7 +73,10 @@ function ChainCard({ config }: { config: ChainConfig }) {
             ["Adapters", config.adapters.length ? config.adapters.map((a) => a.label).join(", ") : "None configured"],
             ["Tokens", config.tokens.length ? config.tokens.map((t) => t.symbol).join(", ") : "None configured"],
             ["Native fee token", config.nativeSymbol],
-            ["Log scan", `${config.logChunkBlocks} blocks per request, at most ${config.maxScanBlocks} per refresh`],
+            ["Log scan", `${config.logChunkBlocks} blocks per request`],
+            ["Farm search", `Up to ${config.factoryScanLimits.discoveryChunks} log requests back from the newest block`],
+            ["Origin check", `Up to ${config.factoryScanLimits.originChunks} log requests back from the newest block`],
+            ["Scan request limit", `${config.factoryScanLimits.rpcRequests} requests per factory scan, retries included`],
           ]}
         />
         <p className="small muted">Testnet deployment addresses come from the checked-in deployment records.</p>
