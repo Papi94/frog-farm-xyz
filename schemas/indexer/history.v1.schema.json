@@ -148,7 +148,7 @@
       "maximum": 4294967295
     },
     "farmhand": {
-      "description": "Hosted Farmhand name, such as trench-digger or weathervane. null for a BYO plan.",
+      "description": "The hosted Farmhand's name from the plan's verified settings, such as trench-digger or weathervane. null for a BYO plan, and for a hosted plan whose settingsStatus is missing or invalid: the Farmhand is known only from verified settings.",
       "type": [
         "string",
         "null"
@@ -235,6 +235,7 @@
           "$ref": "#/$defs/uint"
         }
       },
+      "description": "One event. priceE8 and roundId price the deposited or withdrawn token, or for buy and sell the non-stable asset. vaultValueUsdE6 is the vault's value right after the event. farmhand is present only for a hosted plan with verified settings.",
       "allOf": [
         {
           "if": {

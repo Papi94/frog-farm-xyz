@@ -18,6 +18,13 @@ var byoEntries = map[string]Entry{
 
 // planEntries are the plan state, activity, end reason, liveness, settings, and chain lines.
 var planEntries = map[string]Entry{
+	"plan-exit-take-profit":        entry("plan", "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then stops buying {asset}.", "sellSharePct", "count", "asset", "symbol", "upPct", "count"),
+	"plan-exit-take-profit-repeat": entry("plan", "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then keeps buying dips with the budget left.", "sellSharePct", "count", "asset", "symbol", "upPct", "count"),
+	"plan-exit-on-park-cash":       entry("plan", "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.", "farmhand", "name", "asset", "symbol", "stable", "symbol"),
+	"plan-exit-on-park-hold":       entry("plan", "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.", "farmhand", "name", "asset", "symbol"),
+	"plan-exit-on-date":            entry("plan", "The plan ends on {endsAt}. Your tokens stay in your vault until you withdraw.", "endsAt", "time"),
+	"plan-exit-until-stopped":      entry("plan", "The plan runs until you stop it. Your tokens stay in your vault until you withdraw."),
+	"plan-parked":                  entry("plan", "{farmhand} is parked. It makes no trades until you review it and let it trade again.", "farmhand", "name"),
 	"plan-starting":                entry("plan", "Your permissions are live. Your money is in your vault. Waiting for the first signed check."),
 	"plan-sell-only":               entry("plan", "Buying is stopped. {farmhand} can still move your {asset} to cash.", "farmhand", "name", "asset", "symbol"),
 	"plan-no-cash":                 entry("plan", "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.", "stable", "symbol"),

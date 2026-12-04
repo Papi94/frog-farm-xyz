@@ -1,7 +1,7 @@
 {
   "chainId": 296,
   "testnet": true,
-  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "vault": "0xb100000000000000000000000000000000000006",
   "owner": "0x53aa000000000000000000000000000000c092c9",
   "asOf": {
     "block": 43922302,
@@ -47,7 +47,7 @@
     "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
     "kind": "byo",
     "farmhand": null,
-    "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
     "settingsStatus": null,
     "settingsInvalidCode": null,
     "settings": {
