@@ -1,5 +1,6 @@
 import { isAddress, zeroAddress, type Address } from "viem";
 import { isAuthorizationRequest } from "./envelopes";
+import { credentialsFor } from "@/lib/auth/session";
 import { exact, object, strictJson } from "./json";
 
 const timeoutMs = 8000;
@@ -33,7 +34,8 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal, a
   url.search = search ?? "";
   const response = await fetch(url, {
     method: "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-    credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+    // Cookies go only to an indexer this page is signed in to, so the owner sees withheld report payloads.
+    credentials: credentialsFor(base), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json" },
   });
   if (allowMissingEndpoint && response.status === 404) {

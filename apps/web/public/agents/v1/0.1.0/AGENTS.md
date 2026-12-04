@@ -201,10 +201,16 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
    practice mode it runs every check and answers `dryRun: true`, `broadcast: false`. Show the user the result.
 6. **Go live** only when the user says so, and only after this checklist passes. Otherwise stay in practice and
    tell the user which item failed:
-   - the manifest's `signatureStatus` is `signed` and you verified it, and `binary.source.commit` is not null;
-   - the running binary's SHA-256 equals the manifest's `binary.sha256` for this platform. Take it from
-     `result.manifest.binary.sha256` in `vault_status` when present, otherwise ask the user to paste
-     `shasum -a 256 <path>`;
+   - the `manifest.json` you verified in section 2 has `signatureStatus` `signed` and a non-null
+     `binary.source.commit`;
+   - the pinned hash is `binary.sha256["<os>-<arch>"]` in that file, for the user's platform: `darwin-arm64`,
+     `darwin-amd64`, `linux-amd64` or `linux-arm64`. It must be present;
+   - the binary's self-report matches it: `vault_status` returns `result.manifest.binary.sha256`, which the running
+     binary computes from its own executable. A self-report alone is not proof, because a modified binary can
+     report any value;
+   - the user's own hash matches it too: ask the user to paste `shasum -a 256 <path>` for the exact path their MCP
+     config runs, in this session. Never reuse a path from memory or an earlier session. If the user gives no path
+     or no hash, stay in practice;
    - the user asked to go live in this conversation.
 
    Then ask the user to change `--practice` to `--live` in the MCP config and restart the host session. Call

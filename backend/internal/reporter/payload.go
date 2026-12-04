@@ -169,6 +169,10 @@ func summarizeExecution(t *tick, x *exec.Result) {
 		if sim == nil && code == "" {
 			code = "not-simulated"
 		}
+		if sim != nil && sim.ErrorCode != "" && report.IsCode(sim.ErrorCode) {
+			// A revert with its own catalog line, such as a guarded adapter pool check.
+			code = sim.ErrorCode
+		}
 		if x.RateLimitedUntil > 0 {
 			code = "rate-limited"
 			t.simulation.RateLimitedUntil = x.RateLimitedUntil
