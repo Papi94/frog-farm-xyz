@@ -135,21 +135,35 @@ describe("farmhandRoster copy and pure status derivation", () => {
   });
 
   it("reports can't trade here on chains with routeUnavailable and never mentions Hedera on Base", () => {
-    const res = deriveFarmhandStatus({ config: baseSepolia, state: makeState() });
+    // Base Sepolia trades through UniswapV3Adapter and Frog Farm's own pool at the Chainlink price now, so the
+    // blocked-route path is exercised with an override.
+    const blocked = { ...baseSepolia, routeUnavailable: "Test pool prices sit below the oracle floor." };
+    const res = deriveFarmhandStatus({ config: blocked, state: makeState() });
     expect(res.code).toBe("blocked-price");
     expect(res.label).toBe("Can't trade here");
-    expect(routeUnavailableNotice(baseSepolia)).toContain("Base Sepolia");
+    expect(routeUnavailableNotice(blocked)).toContain("Base Sepolia");
+    expect(routeUnavailableNotice(baseSepolia)).toBeUndefined();
     expect(routeUnavailableNotice(hedera)).toBeUndefined();
-    expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("Hedera");
-    expect(hostedAvailabilityForChain(hedera)).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(hostedAvailabilityForChain(blocked)).not.toContain("Hedera");
+    // frogfarm-fleet@84532 is live, so Base Sepolia never says the runner is still to come.
+    expect(hostedAvailabilityForChain(baseSepolia)).toBe(
+      "Permissions are live on Base Sepolia. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
+    );
+    expect(hostedAvailabilityForChain(baseSepolia)).not.toContain("once the runner is live");
+    expect(hostedAvailabilityForChain(hedera)).toBe(
+      "Permissions are live on Hedera testnet. The hosted Farmhand runner is live and checks each hired vault every 5 minutes.",
+    );
+    // A testnet without a live runner still says so.
+    expect(hostedAvailabilityForChain({ ...baseSepolia, hostedRunnerLive: false })).toBe(
+      "Permissions are live on Base Sepolia. Hosted Farmhands start trading once the runner is live.",
+    );
   });
 
-  it("reports watching when no swaps exist and working as soon as a hosted testnet swap executes", () => {
-    const idle = deriveFarmhandStatus({ config: hedera, state: makeState() });
-    expect(idle.code).toBe("resting");
-    expect(idle.label).toBe("Watching");
-    expect(idle.sentence).not.toMatch(/runner is live/i);
-    expect(idle.pose).toBe("resting");
+  it("honestly reports waiting to start on a testnet whose hosted runner is not live", () => {
+    const res = deriveFarmhandStatus({ config: { ...hedera, hostedRunnerLive: false }, state: makeState() });
+    expect(res.code).toBe("not-running");
+    expect(res.label).toBe("Waiting to start");
+    expect(res.pose).toBe("resting");
 
     const swap: ActivityItem = {
       kind: "Executed",
@@ -169,6 +183,15 @@ describe("farmhandRoster copy and pure status derivation", () => {
 
     const trench = STRATEGY_ROSTER.find((s) => s.id === "trench-digger")!;
     expect(`${trench.tagline} ${trench.howItDecides} ${trench.riskLine}`.toLowerCase()).not.toContain("never sells");
+  });
+
+  it("never says waiting to start where the hosted runner is live", () => {
+    for (const config of [hedera, baseSepolia]) {
+      const res = deriveFarmhandStatus({ config, state: makeState() });
+      expect(config.hostedRunnerLive).toBe(true);
+      expect(res.code).not.toBe("not-running");
+      expect(res.sentence).not.toContain("once the runner is live");
+    }
   });
 
   it("reports working only when a non-hosted operator has executed real swaps", () => {
@@ -238,6 +261,9 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const byId = new Map(STRATEGY_ROSTER.map((p) => [p.id, p]));
     expect(byId.get("weathervane")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
     expect(byId.get("trench-digger")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(HOSTED_FARMHAND_AVAILABILITY).toContain("Hedera testnet and Base Sepolia");
+    expect(HOSTED_FARMHAND_AVAILABILITY).toContain("every 5 minutes");
+    expect(HOSTED_FARMHAND_AVAILABILITY).not.toContain("once the runner is live");
     expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
@@ -361,12 +387,17 @@ describe("farmhandRoster copy and pure status derivation", () => {
     const hosted = describeVaultOperators(hedera, [OPERATOR]);
     expect(hosted.isHosted).toBe(true);
     expect(hosted.label).toBe("Hosted Farmhand");
+    expect(hosted.detail).toContain("Runner live");
     expect(hosted.detail).not.toContain("Waiting for runner");
-    expect(hosted.detail).toContain("Operator ");
+    const notLive = describeVaultOperators({ ...hedera, hostedRunnerLive: false }, [OPERATOR]);
+    expect(notLive.detail).toContain("Waiting for runner");
 
     const baseHosted = describeVaultOperators(baseSepolia, [OPERATOR]);
     expect(baseHosted.isHosted).toBe(true);
-    expect(baseHosted.detail).toContain("Can't trade on Base Sepolia");
+    expect(baseHosted.detail).toContain("Runner live");
+    expect(baseHosted.detail).not.toContain("Waiting for runner");
+    const baseBlocked = describeVaultOperators({ ...baseSepolia, routeUnavailable: "Test pool prices are off." }, [OPERATOR]);
+    expect(baseBlocked.detail).toContain("Can't trade on Base Sepolia");
 
     const custom = describeVaultOperators(hedera, [CUSTOM_OP]);
     expect(custom.isHosted).toBe(false);

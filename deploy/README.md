@@ -61,11 +61,21 @@ forge script script/Deploy.s.sol:Deploy --rpc-url https://sepolia.base.org --acc
 
 Use `https://mainnet.base.org` for Base and `https://testnet.hashio.io/api` for Hedera testnet (add `--slow` on Hedera; see the gotchas below). `--private-key` also works for throwaway keys, but never paste a funded key into a command line.
 
-A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
+A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record (see [records/](records/README.md); `scripts/record-transactions.mjs` does it for the testnet scripts) and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
 
 ## Deploying the guarded Uniswap v3 adapter
 
-`DeployGuardedAdapter.s.sol` deploys `GuardedUniswapV3Adapter` with the chain's `uniswap.v3SwapRouter02` and `uniswap.v3Factory` and the canonical pool init code hash. Set `UNISWAP_V3_POOL_INIT_CODE_HASH` to override the hash. Before deploying, it checks that the router's `factory()` is the configured factory and that the hash reproduces every USDC/WETH pool the factory reports, and it reverts if none exists. The adapter has no owner. Each vault owner opts in:
+`DeployGuardedAdapter.s.sol` deploys `GuardedUniswapV3Adapter` with values pinned in `chains.json` under `uniswap`:
+
+- the router and factory addresses;
+- the keccak256 of their runtime code (`v3SwapRouter02CodeHash`, `v3FactoryCodeHash`);
+- the pool init code hash (`v3PoolInitCodeHash`).
+
+Before deploying, the script checks both code hashes, that the router's `factory()` is the pinned factory, and that the init code hash reproduces every USDC/WETH pool the factory reports. It reverts on a mismatch, a missing pin, or no pool to check against.
+
+The profile follows the chain's `testnet` flag. Mainnets always deploy the production profile, where the Chainlink cross-check cannot be turned off, and `GUARD_ORACLE_REQUIRED=false` reverts there. Testnets default to the oracle-optional profile; set `GUARD_ORACLE_REQUIRED=true` to deploy the production profile.
+
+The adapter has no owner. Each vault owner opts in:
 
 1. `setAdapter(guarded, true)` on the vault.
 2. Optionally `setGuardConfig(vault, config)` on the adapter. Without it, the defaults apply. The owner can send this directly or inside the vault `multicall` as `ownerExecute([adapter.setGuardConfig(...)])`.
@@ -73,6 +83,8 @@ A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [
 4. Optionally `setAdapter(oldAdapter, false)`.
 
 Each pool in a granted route needs observation history covering the TWAP window. Call `increaseObservationCardinalityNext` on new pools; otherwise every swap reverts `ObservationTooShort`.
+
+On the Base Sepolia test pool, the keeper re-centres the price to Chainlink every 5 minutes. Right after a move, the spot sits up to about 1% from the 300 s TWAP. Trades on the side the move went against then fail the 50 bps TWAP floor until the TWAP catches up, while the other side passes. The live-pool fork test pins one such block. Smaller, more frequent keeper steps, or a wider owner slippage setting on testnet, reduce these holds.
 
 ```sh
 cd contracts

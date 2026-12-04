@@ -17,12 +17,10 @@
     "market-hours": "outside market hours",
     "max-trades-per-day": "daily trade limit reached",
     "min-confidence": "confidence too low",
-    "min-out": "minimum output not set",
     "off": "off",
     "on": "on",
     "oracle-floor": "no fair price floor",
     "policy-refused": "trade refused",
-    "quote-unavailable": "no fresh quote from the swap route",
     "route-allowed": "route not allowed",
     "sell": "sell",
     "sequencer": "network not ready",
@@ -31,7 +29,6 @@
     "token-allowed": "token not allowed",
     "token-feed": "price feed differs",
     "token-oracle-checked": "vault price check turned off",
-    "token-price-check-off": "vault price check turned off",
     "token-spread": "spread above the default",
     "trench-digger": "Trench Digger",
     "us-cpi": "US inflation data",
@@ -170,15 +167,15 @@
       "template": "Held. The settings or inputs are not set up correctly.",
       "fields": []
     },
-    "cross-check-skipped": {
+    "feed-decimals-unsupported": {
       "group": "reason",
-      "template": "Did not cross-check the {token} price with Chainlink. It has no feed and its price check is off.",
-      "fields": [
-        {
-          "key": "token",
-          "kind": "symbol"
-        }
-      ]
+      "template": "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports.",
+      "fields": []
+    },
+    "input-not-received": {
+      "group": "reason",
+      "template": "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer.",
+      "fields": []
     },
     "invalid-intent": {
       "group": "reason",
@@ -301,24 +298,19 @@
         }
       ]
     },
-    "not-priced": {
-      "group": "reason",
-      "template": "{token} has no price feed, so its value is not priced.",
-      "fields": [
-        {
-          "key": "token",
-          "kind": "symbol"
-        }
-      ]
-    },
     "operator-gas-low": {
       "group": "reason",
       "template": "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue.",
       "fields": []
     },
+    "oracle-check-required": {
+      "group": "reason",
+      "template": "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade.",
+      "fields": []
+    },
     "oracle-unchecked": {
       "group": "reason",
-      "template": "Held. The vault price check was off for {token}, and this Farmhand version did not trade such tokens.",
+      "template": "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
       "fields": [
         {
           "key": "token",
@@ -361,24 +353,15 @@
       "template": "Held. The pool price was too far from the Chainlink price, so your vault's pool check refused the trade.",
       "fields": []
     },
+    "pool-quote-overflow": {
+      "group": "reason",
+      "template": "Held. A pool price on this route is too extreme for your vault's pool check to quote.",
+      "fields": []
+    },
     "pool-spot-twap-deviation": {
       "group": "reason",
       "template": "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade.",
       "fields": []
-    },
-    "price-check-off": {
-      "group": "reason",
-      "template": "Price check off for {token}; using your slippage limit of {limit}.",
-      "fields": [
-        {
-          "key": "token",
-          "kind": "symbol"
-        },
-        {
-          "key": "limit",
-          "kind": "bps"
-        }
-      ]
     },
     "price-stale": {
       "group": "reason",
@@ -431,6 +414,11 @@
     "strategy-error": {
       "group": "reason",
       "template": "Held. The rules failed to run.",
+      "fields": []
+    },
+    "token-decimals-unsupported": {
+      "group": "reason",
+      "template": "Held. A token in this trade uses more decimals than your vault's pool check supports.",
       "fields": []
     },
     "too-small": {
@@ -1645,7 +1633,7 @@
     },
     "oracle-check-disabled": {
       "group": "plan",
-      "template": "A token in the settings has the vault price check on but no price feed.",
+      "template": "The vault price check is off for a token in the settings.",
       "fields": []
     },
     "plan-ended-budget-used": {

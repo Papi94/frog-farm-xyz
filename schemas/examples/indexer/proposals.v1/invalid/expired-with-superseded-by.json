@@ -1,0 +1,165 @@
+{
+  "chainId": 296,
+  "items": [
+    {
+      "executed": null,
+      "expiresAt": "1796403600",
+      "grantIds": [],
+      "id": "0x12c27fbcd7a338c3872d9b880d61519ee0586047bac3dbf9e02070aa8695232c",
+      "issuedAt": "1796400000",
+      "kind": "permit.grant",
+      "nonce": "4",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposerRole": "operator",
+      "receivedAt": "1796400005",
+      "request": {
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMjAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmdyYW50Iiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796403600",
+          "issuedAt": "1796400000",
+          "kind": "permit.grant",
+          "nonce": "4",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0x0cc690bf7875825f5dc18e3277ce92fbda8d760a582124496a5e379e318c8209",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0xd79a9cbb6f709f9a4ec4730f0452f6660a70271183043bc4cdd5a75f99437d3c603f320eb7abc117fed78671346877d60d305df3f982a78d0c633c76368c59c41b"
+      },
+      "status": "expired",
+      "supersededBy": "0x12c27fbcd7a338c3872d9b880d61519ee0586047bac3dbf9e02070aa8695232c"
+    },
+    {
+      "executed": null,
+      "expiresAt": "1796659200",
+      "grantIds": [
+        "7"
+      ],
+      "id": "0x1dcdb709cc9c522ba98a098e329d54e0b3839fe233fc7412d17457b8564e3cca",
+      "issuedAt": "1796400000",
+      "kind": "permit.change",
+      "nonce": "3",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+      "proposerRole": "reporter",
+      "receivedAt": "1796400005",
+      "request": {
+        "authorization": {
+          "authorization": {
+            "expiresAt": "1796486400",
+            "grantId": "7",
+            "nonce": "1",
+            "operator": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+            "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+            "vault": "0xB100000000000000000000000000000000000006"
+          },
+          "chainId": 296,
+          "schemaVersion": "1",
+          "signature": "0x27bc277816d10971c0435e5be0e348741d51a5ea7df994dba25fac476c61f4011e15530ccf44122844294bcb238fe9f636b1b6126a7daf32ab319a0331a9217c1c"
+        },
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMjAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmNoYW5nZSIsInJlcGxhY2VHcmFudElkcyI6WyI3Il0sInNjaGVtYVZlcnNpb24iOiIxIn0=",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796659200",
+          "issuedAt": "1796400000",
+          "kind": "permit.change",
+          "nonce": "3",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0xa8d04cf0f492393f64c64376c33d6ad39a28fd459143c28c8a06b85eadf8ea5d",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0x9a1421e27826cb944b11a2232b3a0435ef1a8c674cff9f4cefd651b63f28ee0e4b28402a2597bc91fc749194389b613b1a5bae61fbae9eefaf16aa21aa3199851c"
+      },
+      "status": "pending",
+      "supersededBy": null
+    },
+    {
+      "executed": null,
+      "expiresAt": "1796486400",
+      "grantIds": [],
+      "id": "0x4b2ecd13e4b3e0472abf7ef70c0e4822a5d5f9abcdbcf53b1f191205a9847741",
+      "issuedAt": "1796400000",
+      "kind": "permit.grant",
+      "nonce": "2",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposerRole": "operator",
+      "receivedAt": "1796400005",
+      "request": {
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMzAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmdyYW50Iiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796486400",
+          "issuedAt": "1796400000",
+          "kind": "permit.grant",
+          "nonce": "2",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0x434308448e720e884c0d483a206f33e0570901b25ac56a046819fb028e58a920",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0x92b9929286903a6766c89134ec2868416998f9516d87f6322a201e7bf2f8a54f444a932febbc23e14961b3f650614e1de02e0baaae7367db6442fce820445d681c"
+      },
+      "status": "superseded",
+      "supersededBy": "0x12c27fbcd7a338c3872d9b880d61519ee0586047bac3dbf9e02070aa8695232c"
+    },
+    {
+      "executed": {
+        "block": 43920400,
+        "time": "1796400200",
+        "txHash": "0xe0f48170072388e874243c0bf756d132de866b3cfc5cb34bf95d333259858b76"
+      },
+      "expiresAt": "1796486400",
+      "grantIds": [
+        "8"
+      ],
+      "id": "0xc7a0dd0214e45889a6e9117768d76a4d9983a607eb90383444f7800beba0a4c7",
+      "issuedAt": "1796400000",
+      "kind": "permit.revoke",
+      "nonce": "1",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposerRole": "operator",
+      "receivedAt": "1796400005",
+      "request": {
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudElkcyI6WyI4Il0sImtpbmQiOiJwZXJtaXQucmV2b2tlIiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796486400",
+          "issuedAt": "1796400000",
+          "kind": "permit.revoke",
+          "nonce": "1",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0xf6b983633661d87e8702ee0eeb0f8cd3b3951c0e385c82b24470f8c96b414ed1",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0xeec5ae363f4a7cd2dba5e38ce4245f25e3d0ef3bdbb8371041019337e8588a4b329c52771d7b361f7a05bc4e4b1f83e6155302a505a19a51e954d60b7e176a6b1c"
+      },
+      "status": "executed",
+      "supersededBy": null
+    }
+  ],
+  "nextCursor": null,
+  "status": "all",
+  "vault": "0xb100000000000000000000000000000000000006"
+}

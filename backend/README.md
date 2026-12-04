@@ -66,6 +66,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `farmhands/newsgate` | The News Gate: a shared guard that holds buys, never sells, around FOMC and CPI releases, stablecoin depegs, and large CEX hacks. |
 | `examples/farmhand-template` | A minimal Farmhand to copy, with a walkthrough. See [examples/farmhand-template/README.md](examples/farmhand-template/README.md). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
+| `cmd/drip`, `internal/drip` | Testnet tester funding drip: HBAR plus demo tokens to any address, behind Turnstile and server-side rate limits and caps. See [cmd/drip/README.md](cmd/drip/README.md). |
 
 ## Usage
 
@@ -98,7 +99,7 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | `--settings` | The SDK strategy's settings document, such as a `trench-digger.v1` file. Required with `--strategy`. |
 | `--market` | The asset's reference market for SDK signals, such as `BTC-USD`. Defaults from the token symbol for BTC, ETH, HBAR, and LINK tokens and their wrapped and test forms. |
 
-The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, execution bounds, and preflight settings. [config/base.json](config/base.json) is Base mainnet, [config/base-sepolia.json](config/base-sepolia.json) is Base Sepolia, and [config/hedera-testnet.json](config/hedera-testnet.json) is Hedera testnet through hashio. Example parameters for the testnet vaults are in `../schemas/examples/farmhands/stock-trader.v1/valid/` (`hedera-testnet-twbtc.json`, `base-sepolia-weth.json`); they use the mock provider. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
+The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, execution bounds, and preflight settings. [config/base.json](config/base.json) is Base mainnet, [config/base-sepolia.json](config/base-sepolia.json) is Base Sepolia, and [config/hedera-testnet.json](config/hedera-testnet.json) is Hedera testnet through hashio. Example parameters for the testnet vaults are in `../schemas/examples/farmhands/stock-trader.v1/valid/` (`hedera-testnet-twbtc.json`, `base-sepolia-twbtc.json`); they use the mock provider. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
 
 `execution.feedFutureSkewSeconds` is how far ahead of the current time a Chainlink round or a Coinbase ticker time may be stamped and still count as current, for clock drift between hosts. It defaults to 30 seconds and may be 0 (strict) to 120. A timestamp further ahead is rejected as from the future, so the feed is unusable and the tick holds with `price-stale` or `source-stale`. The vault's own check at execution is unchanged.
 
@@ -495,7 +496,7 @@ Reporting never blocks or changes a tick. The queue never blocks, and a full que
 
 ## Vault ABI
 
-`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
+`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, `oracle-check-required`, `input-not-received`, `token-decimals-unsupported`, `feed-decimals-unsupported`, `pool-quote-overflow`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
 
 ```sh
 ./scripts/gen-vault-abi.sh          # regenerate
