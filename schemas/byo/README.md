@@ -1,6 +1,6 @@
 # Bring your own agent
 
-These files cover pairing an outside agent with a vault and the agent's permission requests (PLAN 2.7, D10, D2). The owner never signs any of them. The agent's operator and reporter keys sign pairings, and the operator or an authorized reporter signs proposals. The owner's only signature is the on-chain transaction the browser rebuilds from typed fields. Tonight, proposals travel as fragment deep links (`/agents/pair/#…`, `/inbox/#…`). The indexer-backed `POST /v1/byo/proposals` comes in wave 3 and takes the same `proposal-request.v1` body.
+These files cover pairing an outside agent with a vault and the agent's permission requests (PLAN 2.7, D10, D2). The owner never signs any of them. The agent's operator and reporter keys sign pairings, and the operator or an authorized reporter signs proposals. The owner's only signature is the on-chain transaction the browser rebuilds from typed fields. Tonight, proposals travel as fragment deep links (`/agents/pair/#…`, `/inbox/#…`). The indexer-backed `POST /v1/byo/proposals` (D4) takes the same `proposal-request.v1` body and answers with `proposal-response.v1`; the owner's inbox reads them back from `GET /v1/vaults/{v}/proposals` ([../indexer/proposals.v1.schema.json](../indexer/proposals.v1.schema.json)).
 
 | File | Contents | Status |
 | --- | --- | --- |
@@ -10,6 +10,8 @@ These files cover pairing an outside agent with a vault and the agent's permissi
 | [proposal.permit.revoke.v1.schema.json](proposal.permit.revoke.v1.schema.json) | `grantIds` to revoke. | Frozen in S0 |
 | [pairing-bundle.v1.schema.json](pairing-bundle.v1.schema.json) | The JSON a pairing link carries. | D3 |
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
+| [tighten-vectors.json](tighten-vectors.json) | The "Tighten and sign" rule as vectors: which built grants match a proposed one. `byo.Tightens` (the indexer's executed matching) and the browser's `tighten` both run them. | D4 |
+| [proposal-response.v1.schema.json](proposal-response.v1.schema.json) | The answer of `POST /v1/byo/proposals`: a status and a code, never an echo of the request. | D4 |
 | [wordlist.json](wordlist.json) | The 256 fingerprint words. Never reorder or edit them. | D3 |
 | [vectors.json](vectors.json) | Shared vectors: EIP-712 hashes and signatures, bundles, links, rejection codes, fingerprints, `stateHash`. | D3 |
 | [gen/main.go](gen/main.go) | Writes `vectors.json` with go-ethereum's `apitypes` and ABI packer, independently of `backend/internal/byo`. | D3 |
