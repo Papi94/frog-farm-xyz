@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:payloads:order-cancelled:v1",
+  "title": "Farmhand report payload: range order cancelled, version 1",
+  "description": "Signed with kind \"order-cancelled\". A range order was closed before it fully filled. Non-authoritative, like execution-context: the indexer and UI show it only next to the matching on-chain PositionClosed event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts come only from that event. Integers that can exceed 2^53 (amounts, prices, USD values, ids, block numbers) are decimal strings; bounded small integers (basis points, ticks, fee pips, seconds, unix times) are JSON integers. No free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "txHash",
+    "positionId",
+    "reason",
+    "fillBps",
+    "closedBy"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "txHash": {
+      "description": "The closing transaction.",
+      "$ref": "#/$defs/bytes32"
+    },
+    "positionId": {
+      "$ref": "#/$defs/positiveUint"
+    },
+    "reason": {
+      "description": "ttl: the order's time limit (R33). rule-block, guard, parked: the order's side became blocked (R34, R37). revoked, expired: the grant ended. keeper-unwind: closed through the permissionless unwind. owner: closed by the vault owner. restart: closed while rebuilding after a restart.",
+      "enum": [
+        "ttl",
+        "rule-block",
+        "guard",
+        "parked",
+        "revoked",
+        "expired",
+        "keeper-unwind",
+        "owner",
+        "restart"
+      ]
+    },
+    "decidedBy": {
+      "description": "The rule, guard, or stage id that decided the cancel, such as R33, R2, G4, PARKED, or S2.",
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]{0,15}$"
+    },
+    "fillBps": {
+      "description": "The filled share of the deposit at the close.",
+      "$ref": "#/$defs/bps"
+    },
+    "closedBy": {
+      "$ref": "#/$defs/closedBy"
+    }
+  },
+  "$defs": {
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "closedBy": {
+      "description": "Who sent the closing transaction: the grant's operator, the Frog Farm keeper, another address, or the vault owner.",
+      "enum": [
+        "operator",
+        "keeper",
+        "anyone",
+        "owner"
+      ]
+    }
+  }
+}

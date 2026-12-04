@@ -8,6 +8,10 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [payloads/decision.v1.schema.json](payloads/decision.v1.schema.json) | Payload for kind `decision`: a swap decision that passed policy, with its simulation outcome. |
 | [payloads/hold.v1.schema.json](payloads/hold.v1.schema.json) | Payload for kind `hold`: a reason code, an optional restricted summary, and the policy checks. |
 | [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the advisory `decisionSequence`, and advisory amounts. |
+| [payloads/order-placed.v1.schema.json](payloads/order-placed.v1.schema.json) | Payload for kind `order-placed`: a range order's pool, band, anchor, oracle and REF prices, size, time limit, gas estimate, and the R30 to R37 rows. |
+| [payloads/order-filled.v1.schema.json](payloads/order-filled.v1.schema.json) | Payload for kind `order-filled`: the fill share, the cross, detection, and close blocks, who collected it, and whether the price came back first. |
+| [payloads/order-cancelled.v1.schema.json](payloads/order-cancelled.v1.schema.json) | Payload for kind `order-cancelled`: why an order closed before it fully filled, the deciding rule, and the fill share. |
+| [payloads/fees-collected.v1.schema.json](payloads/fees-collected.v1.schema.json) | Payload for kind `fees-collected`: fees in raw asset and quote units, and whether they came with the close or a separate collect. |
 | [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
 | [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
 | [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization as this whole object, with `schemaVersion`, `chainId`, `authorization`, and `signature` as accepted, and it can be a revocation. |
@@ -24,7 +28,8 @@ Fixtures for every schema are in [../examples/reports](../examples/reports). `ba
 - Both domains are `EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)`. `verifyingContract` is the vault, and `chainId` is the chain the verifier indexes.
 - `ReporterAuthorization(address vault,uint256 grantId,address operator,address reporter,uint64 nonce,uint64 expiresAt)` uses the domain "Frog Farm Reporter Authorization", version "1".
 - `FarmhandReport(address vault,uint256 grantId,address operator,address reporter,uint64 sequence,uint64 issuedAt,string kind,bytes32 payloadHash)` uses the domain "Frog Farm Report", version "1".
-- `kind` is an EIP-712 `string`: `decision`, `hold`, or `execution-context`. EIP-712 hashes it as `keccak256(bytes(kind))`.
+- `kind` is an EIP-712 `string`: `decision`, `hold`, `execution-context`, or one of the range-order kinds `order-placed`, `order-filled`, `order-cancelled`, and `fees-collected`. EIP-712 hashes it as `keccak256(bytes(kind))`.
+- Range-order payloads are non-authoritative in the same way as `execution-context`: each names the `txHash` of its vault transaction, and readers show it only beside the matching `PositionOpened`, `PositionClosed`, or `FeesCollected` event from that transaction, for the same vault, grant, and operator. Amounts come from the event. They carry no free text. Values that can exceed 2^53 (amounts, prices, USD values, ids, block numbers) are decimal strings; bounded small values (basis points, ticks, fee pips, seconds, unix times) are JSON integers.
 - `payloadHash` is `keccak256` of the exact payload bytes. Requests carry them as standard padded base64 (`payloadBase64`), and decoders reject non-canonical padding. A payload is 2 to 8192 bytes of UTF-8 holding one JSON object, without a byte order mark or repeated member names. Whitespace is allowed and hashed as sent; the `report-hold` vector is pretty-printed for that reason.
 - In JSON, `grantId`, `nonce`, `expiresAt`, `sequence`, and `issuedAt` are decimal strings, so JavaScript never rounds them. `chainId` is a JSON integer. Addresses are all lowercase or EIP-55 checksummed.
 - A signature is 65 bytes, `r || s || v`, as lowercase hex. `v` must be 27 or 28 and `s` at most n/2. Common libraries, including the EVM `ecrecover`, also accept `v` 0 or 1 and high `s`. Verifiers must check both before recovering; the `report-v-zero` and `report-high-s` vectors cover this.
@@ -64,7 +69,7 @@ These keys are public and protect nothing. Never fund them on a live network.
 The file holds the type hashes and domain separators, then:
 
 - `authorizations`: an authorization (nonce 1) and a revocation (nonce 2, zero-address reporter);
-- `reports`: one report for each kind, with sequences 1 to 3;
+- `reports`: one report for each kind, with sequences 1 to 7: a decision, its execution context, and a hold, then an order placed, fees collected at its close, the fill, and a cancelled order;
 - `negative`: requests that must be rejected with `expectedError`. They cover a wrong chain, grant, kind, or vault, an altered payload, a report signed by the operator, an authorization signed by the reporter, high-s and `v` 0 signatures, a report issued after the authorization expired, and a report checked against a revocation. All negative requests are schema-valid, so a schema check alone never catches them.
 
 Each vector includes the typed data in `eth_signTypedData_v4` form, the struct hash, the digest, the signature (`r`, `s`, `v`, and hex), and the full ingest request. Report vectors also hold the payload text, its base64 form, and `payloadHash`. Negative vectors that fail at signature recovery list the digest a verifier rebuilds and the address that plain `ecrecover` returns.

@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:payloads:order-filled:v1",
+  "title": "Farmhand report payload: range order filled, version 1",
+  "description": "Signed with kind \"order-filled\". A range order was closed after the price crossed it, by the runner or by the keeper, or it crossed and came back before collection (recrossed). Non-authoritative, like execution-context: the indexer and UI show it only next to the matching on-chain PositionClosed event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts come only from that event. Integers that can exceed 2^53 (amounts, prices, USD values, ids, block numbers) are decimal strings; bounded small integers (basis points, ticks, fee pips, seconds, unix times) are JSON integers. No free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "txHash",
+    "positionId",
+    "fillBps",
+    "crossedAtBlock",
+    "detectedAtBlock",
+    "closedAtBlock",
+    "latencyS",
+    "closedBy",
+    "recrossed",
+    "slaMet"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "txHash": {
+      "description": "The closing transaction.",
+      "$ref": "#/$defs/bytes32"
+    },
+    "positionId": {
+      "$ref": "#/$defs/positiveUint"
+    },
+    "fillBps": {
+      "description": "The filled share of the deposit, as in PositionClosed.",
+      "$ref": "#/$defs/bps"
+    },
+    "crossedAtBlock": {
+      "description": "The earliest block in which the cross can have happened.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "detectedAtBlock": {
+      "description": "The block at which the runner first saw the order crossed.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "closedAtBlock": {
+      "$ref": "#/$defs/positiveUint"
+    },
+    "latencyS": {
+      "description": "Seconds from detection to the close.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1099511627775
+    },
+    "closedBy": {
+      "$ref": "#/$defs/closedBy"
+    },
+    "avgFillE8": {
+      "description": "Average fill price in quote per asset, scaled by 1e8. Absent when nothing filled.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "recrossed": {
+      "description": "The price crossed the band and came back before collection, so the order un-filled.",
+      "type": "boolean"
+    },
+    "slaMet": {
+      "description": "The close landed within the configured time after the cross was detected.",
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "closedBy": {
+      "description": "Who sent the closing transaction: the grant's operator, the Frog Farm keeper, another address, or the vault owner.",
+      "enum": [
+        "operator",
+        "keeper",
+        "anyone",
+        "owner"
+      ]
+    }
+  }
+}

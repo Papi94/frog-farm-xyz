@@ -76,7 +76,7 @@ func runSchema(t *testing.T, schema, dir string, kinds []string, goCheck func([]
 }
 
 func TestReportPayloadSchemaFixtures(t *testing.T) {
-	for _, kind := range []string{"decision", "hold", "execution-context"} {
+	for _, kind := range []string{"decision", "hold", "execution-context", "order-placed", "order-filled", "order-cancelled", "fees-collected"} {
 		t.Run(kind, func(t *testing.T) {
 			// report.ValidatePayload, which the reporter runs before signing, must agree with the schema on every
 			// fixture. It includes the byte-level payload rules.

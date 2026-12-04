@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:payloads:fees-collected:v1",
+  "title": "Farmhand report payload: range order fees collected, version 1",
+  "description": "Signed with kind \"fees-collected\". Trading fees a range order earned were collected into the vault. Non-authoritative, like execution-context: the indexer and UI show it only next to the matching on-chain FeesCollected event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts come only from that event. Integers that can exceed 2^53 (amounts, prices, USD values, ids, block numbers) are decimal strings; bounded small integers (basis points, ticks, fee pips, seconds, unix times) are JSON integers. No free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "txHash",
+    "positionId",
+    "assetFees",
+    "quoteFees",
+    "during"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "txHash": {
+      "$ref": "#/$defs/bytes32"
+    },
+    "positionId": {
+      "$ref": "#/$defs/positiveUint"
+    },
+    "assetFees": {
+      "description": "Fees in raw units of the asset.",
+      "$ref": "#/$defs/uint"
+    },
+    "quoteFees": {
+      "description": "Fees in raw units of the quote token.",
+      "$ref": "#/$defs/uint"
+    },
+    "feesE6": {
+      "description": "Advisory USD value of the fees at the oracle, scaled by 1e6.",
+      "$ref": "#/$defs/uint"
+    },
+    "during": {
+      "description": "close: collected as part of closing the order. collect: a separate collectFees.",
+      "enum": [
+        "close",
+        "collect"
+      ]
+    }
+  },
+  "$defs": {
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "uint": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    }
+  }
+}

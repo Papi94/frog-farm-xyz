@@ -61,7 +61,11 @@
   "kinds": {
     "decision": "payloads/decision.v1.schema.json",
     "hold": "payloads/hold.v1.schema.json",
-    "execution-context": "payloads/execution-context.v1.schema.json"
+    "execution-context": "payloads/execution-context.v1.schema.json",
+    "order-placed": "payloads/order-placed.v1.schema.json",
+    "order-filled": "payloads/order-filled.v1.schema.json",
+    "order-cancelled": "payloads/order-cancelled.v1.schema.json",
+    "fees-collected": "payloads/fees-collected.v1.schema.json"
   },
   "signature": {
     "encoding": "65 bytes r || s || v as 0x-prefixed lowercase hex.",

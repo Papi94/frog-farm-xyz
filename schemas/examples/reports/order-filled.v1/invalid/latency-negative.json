@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "1",
+  "txHash": "0x9c22ff5f21f0b81b113e63f7db6da94fedef11b2119b4088b89664fb9a3cb658",
+  "positionId": "7",
+  "fillBps": 10000,
+  "crossedAtBlock": "23001200",
+  "detectedAtBlock": "23001201",
+  "closedAtBlock": "23001202",
+  "latencyS": -1,
+  "closedBy": "operator",
+  "avgFillE8": "297500000000",
+  "recrossed": false,
+  "slaMet": true
+}

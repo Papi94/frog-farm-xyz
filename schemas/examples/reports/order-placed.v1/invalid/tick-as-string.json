@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1",
+  "txHash": "0x9c22ff5f21f0b81b113e63f7db6da94fedef11b2119b4088b89664fb9a3cb658",
+  "positionId": "7",
+  "decisionSequence": "41",
+  "side": "buy",
+  "venue": "uniswap-v3",
+  "poolId": "0x000000000000000000000000d0b53d9277642d899df5c87a3966a349a798f224",
+  "feePips": 500,
+  "tickLower": "-197310",
+  "tickUpper": -197260,
+  "bandLowE8": "295000000000",
+  "bandHighE8": "300000000000",
+  "anchor": {
+    "src": "chainlink",
+    "priceE8": "300700000000"
+  },
+  "oracle": {
+    "feed": "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70",
+    "roundId": "18446744073709562001",
+    "priceE8": "300700000000"
+  },
+  "ref": {
+    "priceE8": "300650000000",
+    "ageS": 42
+  },
+  "poolGapBps": 4,
+  "nearOffsetBps": 30,
+  "widthBps": 50,
+  "amountIn": "50000000",
+  "notionalE6": "50000000",
+  "ttlS": 86400,
+  "cancelAt": 1798848000,
+  "gasEstE6": "21000",
+  "paramsHash": "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c7f1a3c1d3a57f4f0b2e8a6c1",
+  "rules": [
+    {
+      "id": "R30",
+      "ok": true
+    },
+    {
+      "id": "R31",
+      "ok": true
+    },
+    {
+      "id": "R32",
+      "ok": true
+    },
+    {
+      "id": "R33",
+      "ok": true
+    },
+    {
+      "id": "R34",
+      "ok": true
+    },
+    {
+      "id": "R35",
+      "ok": true
+    },
+    {
+      "id": "R36",
+      "ok": true
+    },
+    {
+      "id": "R37",
+      "ok": true
+    }
+  ]
+}

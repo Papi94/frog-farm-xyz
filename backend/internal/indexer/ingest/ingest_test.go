@@ -228,7 +228,9 @@ func TestDevAccounts(t *testing.T) {
 }
 
 func TestEmbeddedPayloadSchemasMatchSpec(t *testing.T) {
-	for _, name := range []string{"decision.v1.schema.json", "hold.v1.schema.json", "execution-context.v1.schema.json"} {
+	for _, name := range []string{"decision.v1.schema.json", "hold.v1.schema.json", "execution-context.v1.schema.json",
+		"order-placed.v1.schema.json", "order-filled.v1.schema.json", "order-cancelled.v1.schema.json",
+		"fees-collected.v1.schema.json"} {
 		spec, err := os.ReadFile(filepath.Join(indexertest.SchemasDir, "reports", "payloads", name))
 		if err != nil {
 			t.Fatal(err)
@@ -250,7 +252,9 @@ func TestPayloadValidatorMatchesExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := map[string]string{"decision.v1": report.KindDecision, "hold.v1": report.KindHold, "execution-context.v1": report.KindExecutionContext}
+	kinds := map[string]string{"decision.v1": report.KindDecision, "hold.v1": report.KindHold, "execution-context.v1": report.KindExecutionContext,
+		"order-placed.v1": report.KindOrderPlaced, "order-filled.v1": report.KindOrderFilled,
+		"order-cancelled.v1": report.KindOrderCancelled, "fees-collected.v1": report.KindFeesCollected}
 	for dir, kind := range kinds {
 		for _, want := range []string{"valid", "invalid"} {
 			files, err := filepath.Glob(filepath.Join(indexertest.SchemasDir, "examples", "reports", dir, want, "*.json"))
