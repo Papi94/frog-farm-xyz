@@ -124,6 +124,16 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	// Gas per trade (B9): the fee of every execution's transaction, fetched once and stored. On Hedera it is the
+	// mirror node's charged fee, from mirrorUrl or the public mirror node.
+	gasFetcher, err := follow.NewGasFetcher(rc, st, follow.GasConfig{
+		ChainID:     cfg.ChainID,
+		Mirror:      follow.NewHederaFees(cfg.ChainID, cfg.MirrorURL),
+		RedactError: red.Error,
+	}, logger)
+	if err != nil {
+		return err
+	}
 	ing, err := ingest.New(ingest.Config{
 		ChainID:           cfg.ChainID,
 		ReporterPerMinute: cfg.Ingest.ReporterPerMinute,
@@ -154,7 +164,7 @@ func run() (err error) {
 		`{"schemaVersion":"1","status":"retry","code":"unavailable","retryAfterSeconds":30}`))
 	readSrv := newServer(http.TimeoutHandler(read, handlerTimeout, `{"error":"timeout"}`))
 
-	errc := make(chan error, 4)
+	errc := make(chan error, 5)
 	if walker != nil {
 		go func() {
 			if err := walker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -165,6 +175,11 @@ func run() (err error) {
 	go func() { errc <- serve(ingestSrv, ingestLn, "ingest") }()
 	go func() { errc <- serve(readSrv, readLn, "read API") }()
 	go func() { errc <- fol.Run(ctx) }()
+	go func() {
+		if err := gasFetcher.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errc <- err
+		}
+	}()
 	logger.Info("indexer started", "chainId", cfg.ChainID, "ingest", cfg.Ingest.Listen, "readApi", cfg.ReadAPI.Listen)
 	// BYO ingest (D2): the public bring-your-own-agent listener, off unless the config has byoIngest.
 	stopBYO, err := startBYO(cfg, st, ingest.ChainGrants{Caller: eth}, logger, errc)
