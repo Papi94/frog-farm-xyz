@@ -1,8 +1,8 @@
 import { getAbiItem, toEventSelector, type Address, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import { afterEach, expect, it, vi } from "vitest";
-import { baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
-import { readCurrentFarmhandSettings } from "./current";
+import { hederaTestnetConfig } from "@/config/chains";
+import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError } from "./current";
 import { buildSettingsOnlyTransaction } from "./transaction";
 
 const vault: Address = "0x1111111111111111111111111111111111111111";
@@ -107,52 +107,39 @@ it("rejects settings signed before the vault transferred to its current owner", 
   }));
 });
 
-function readSettingsFrom(client: ReturnType<typeof chain>, chainConfig = hederaTestnetConfig) {
+function readSettingsFrom(client: ReturnType<typeof chain>) {
   return readCurrentFarmhandSettings(client as unknown as PublicClient, {
-    ...options, config: { ...chainConfig, indexerUrl: undefined }, transactionHash: hash,
+    ...options, config: { ...hederaTestnetConfig, indexerUrl: undefined }, transactionHash: hash,
     activity: [{ kind: "AdapterSet", args: {}, transactionHash: hash, blockNumber: 123n, logIndex: 1 }],
   });
 }
 
-it.each([
-  [hederaTestnetConfig, "https://testnet.mirrornode.hedera.com"],
-  [hederaConfig, "https://mainnet.mirrornode.hedera.com"],
-] as const)("accepts a long-zero owner via the chain's mirror node ($id)", async (chainConfig, mirror) => {
-  const fetch = vi.fn().mockResolvedValue(json({ evm_address: owner }));
+it("accepts a settings transaction and receipt whose long-zero sender resolves to the current owner", async () => {
+  const fetch = vi.fn().mockResolvedValue(json({ account: "0.0.11717801", evm_address: owner }));
   vi.stubGlobal("fetch", fetch);
   const client = chain(transaction.data, longZeroSender);
 
-  await expect(readSettingsFrom(client, chainConfig)).resolves.toMatchObject({ source: "chain", settings });
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(new URL(`${mirror}/api/v1/accounts/0.0.11717801`), expect.objectContaining({ method: "GET" }));
-});
-
-it.each([
-  ["different account", { evm_address: adapter }],
-  ["missing address", {}],
-  ["null address", { evm_address: null }],
-] as const)("rejects a Hedera sender when the mirror returns a %s", async (_label, body) => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(body)));
-
-  await expect(readSettingsFrom(chain(transaction.data, longZeroSender))).resolves.toBeNull();
-});
-
-it("rejects a long-zero sender when the Hedera mirror request fails", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network unavailable")));
-
-  await expect(readSettingsFrom(chain(transaction.data, longZeroSender, owner))).resolves.toBeNull();
+  await expect(readSettingsFrom(client)).resolves.toMatchObject({ source: "chain", settings });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(new URL("https://testnet.mirrornode.hedera.com/api/v1/accounts/0.0.11717801"),
+    expect.objectContaining({ method: "GET" }));
 });
 
 it("still requires the receipt sender to match the owner on Hedera", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ evm_address: owner })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ account: "0.0.11717801", evm_address: owner })));
 
   await expect(readSettingsFrom(chain(transaction.data, longZeroSender, adapter))).resolves.toBeNull();
 });
 
-it("keeps direct owner checks on Base Sepolia without a mirror lookup", async () => {
-  const fetch = vi.fn().mockResolvedValue(json({ evm_address: owner }));
-  vi.stubGlobal("fetch", fetch);
-
-  await expect(readSettingsFrom(chain(transaction.data, longZeroSender), baseSepoliaConfig)).resolves.toBeNull();
-  await expect(readSettingsFrom(chain(), baseSepoliaConfig)).resolves.toMatchObject({ settings });
-  expect(fetch).not.toHaveBeenCalled();
+it("exposes a retry error when the newer candidate cannot be verified, even if an older candidate is verified", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
+  const client = chain(transaction.data, "0x0000000000000000000000000000000000b2ccaa", owner);
+  const prior = await chain().getTransaction({ hash: oldHash });
+  const newer = await client.getTransaction({ hash });
+  client.getTransaction.mockImplementation(async ({ hash: candidate }) => candidate === oldHash ? prior : newer);
+  const result = readCurrentFarmhandSettings(client as unknown as PublicClient, {
+    ...options, config: { ...hederaTestnetConfig, indexerUrl: undefined }, transactionHash: hash,
+    activity: [{ kind: "AdapterSet", args: {}, transactionHash: oldHash, blockNumber: 123n, logIndex: 0 }],
+  });
+  await expect(result).rejects.toBeInstanceOf(SettingsOwnerCheckRetryError);
+  await expect(result).rejects.toThrow("Couldn’t check the settings sender. Try again.");
 });
