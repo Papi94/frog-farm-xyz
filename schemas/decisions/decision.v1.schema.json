@@ -77,7 +77,8 @@
         "name": {
           "enum": [
             "jev",
-            "mock"
+            "mock",
+            "openrouter"
           ]
         },
         "model": {
