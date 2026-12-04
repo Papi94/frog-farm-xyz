@@ -146,7 +146,7 @@ var journal = map[sdk.Code]string{
 	CodeWindowFull: "Held back a {asset} {side}. Weathervane already made {count} of them in the last 6 hours, the most allowed.",
 	CodeBuyPause:   "Paused new {asset} buys until {until} after a {drop} daily drop in the vault. Protective sells remain active.",
 	CodeFlipPause:  "Paused new {asset} buys until {until} after 3 recent direction changes.",
-	CodeFillCost:   "Held new {asset} buys and trims until {until}. The last fill landed {gap} below the Chainlink price, at or beyond the {limit} alert line.",
+	CodeFillCost:   "Held new {asset} buys and trims until {until}. A recent fill landed {gap} below the Chainlink price, at or beyond the {limit} alert line.",
 
 	CodeCloseMismatch:  "Held. The {asset} daily close of {hourly} from hourly data differs from the daily candle of {daily} by {gap}, so the close cannot be trusted.",
 	CodeClosePending:   "Held. The {asset} daily close for {day} is not published yet.",
