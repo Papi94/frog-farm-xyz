@@ -150,6 +150,7 @@ func readPaths() []string {
 	return []string{
 		"/v1/status",
 		"/v1/owners/" + indexertest.Owner.Hex() + "/vaults",
+		"/v1/operators/0x00000000000000000000000000000000000000ff/vaults?active=true",
 		vaultPath,
 		vaultPath + "/tokens",
 		vaultPath + "/grants",
@@ -396,6 +397,87 @@ func TestVaultsByOwnerCursorIsStableAcrossTransfers(t *testing.T) {
 		if rec := f.get(t, path+"?"+q); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: HTTP %d", q, rec.Code)
 		}
+	}
+}
+
+// The hosted runner discovers its vaults by operator. Only the operator's grants are listed; with active=true, revoked
+// and expired grants are dropped, and so are vaults left without one. The cursor pages in creation order.
+func TestVaultsByOperator(t *testing.T) {
+	f := newFixture(t)
+	op := indexertest.DevAddress(t, 1)
+	other := indexertest.DevAddress(t, 2)
+	tokenIn, tokenOut := common.HexToAddress("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), common.HexToAddress("0xb20000000000000000000078ee7ce2fE4908108C")
+	vb := common.HexToAddress("0x00000000000000000000000000000000000000b0")
+	vc := common.HexToAddress("0x00000000000000000000000000000000000000c0")
+	vd := common.HexToAddress("0x00000000000000000000000000000000000000d0")
+	ve := common.HexToAddress("0x00000000000000000000000000000000000000e0")
+	const t0 = 1798770000
+	// GrantCreated in the test helper expires one day after its block time.
+	if err := f.st.CommitChain(store.ChainBatch{From: 6, To: 9, ToHash: indexertest.BlockHash(9), Logs: []store.RawLog{
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vb, indexertest.At{Block: 6, Time: t0}),
+		indexertest.GrantCreated(t, vb, 1, op, tokenIn, tokenOut, indexertest.At{Block: 6, Index: 1, Time: t0}),
+		indexertest.GrantCreated(t, vb, 2, other, tokenIn, tokenOut, indexertest.At{Block: 6, Index: 2, Time: t0}),
+		indexertest.GrantCreated(t, vb, 3, op, tokenOut, tokenIn, indexertest.At{Block: 6, Index: 3, Time: t0}),
+		// vc: the operator's only grant is revoked.
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vc, indexertest.At{Block: 7, Time: t0}),
+		indexertest.GrantCreated(t, vc, 1, op, tokenIn, tokenOut, indexertest.At{Block: 7, Index: 1, Time: t0}),
+		indexertest.GrantRevoked(vc, 1, indexertest.At{Block: 7, Index: 2, Time: t0}),
+		// vd: only another operator's grant.
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, vd, indexertest.At{Block: 8, Time: t0}),
+		indexertest.GrantCreated(t, vd, 1, other, tokenIn, tokenOut, indexertest.At{Block: 8, Index: 1, Time: t0}),
+		// ve: the operator's grant expired long ago (block time far in the past).
+		indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, ve, indexertest.At{Block: 9, Time: 1000}),
+		indexertest.GrantCreated(t, ve, 1, op, tokenIn, tokenOut, indexertest.At{Block: 9, Index: 1, Time: 1000}),
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+	f.read.(*api.Handler).SetClock(func() time.Time { return time.Unix(1798850000, 0) }) // the vector vault's grant expired at 1798846410
+	type opPage struct {
+		Items []struct {
+			Address common.Address    `json:"address"`
+			Owner   common.Address    `json:"owner"`
+			Grants  []store.GrantView `json:"grants"`
+		} `json:"items"`
+		Total      int  `json:"total"`
+		NextCursor *int `json:"nextCursor"`
+	}
+	path := "/v1/operators/" + strings.ToLower(op.Hex()) + "/vaults"
+	var all opPage
+	f.getJSON(t, path, &all)
+	// Without the filter: the vector vault (grant 1, expired by now but listed), vb, vc, and ve.
+	if all.Total != 4 || len(all.Items) != 4 || all.NextCursor != nil {
+		t.Fatalf("all: %+v", all)
+	}
+	if b := all.Items[1]; b.Address != vb || b.Owner != indexertest.Owner || len(b.Grants) != 2 ||
+		b.Grants[0].GrantID != "1" || b.Grants[1].GrantID != "3" {
+		t.Fatalf("vb lists only the operator's grants: %+v", b)
+	}
+	var active opPage
+	f.getJSON(t, path+"?active=true", &active)
+	if active.Total != 1 || len(active.Items) != 1 || active.Items[0].Address != vb || len(active.Items[0].Grants) != 2 {
+		t.Fatalf("active: %+v", active)
+	}
+	var p1, p2 opPage
+	f.getJSON(t, path+"?limit=2", &p1)
+	if p1.Total != 4 || len(p1.Items) != 2 || p1.NextCursor == nil {
+		t.Fatalf("first page: %+v", p1)
+	}
+	f.getJSON(t, path+"?limit=2&cursor="+strconv.Itoa(*p1.NextCursor), &p2)
+	if len(p2.Items) != 2 || p2.Items[0].Address != vc || p2.Items[1].Address != ve || p2.NextCursor != nil {
+		t.Fatalf("second page: %+v", p2)
+	}
+	var none opPage
+	f.getJSON(t, "/v1/operators/0x00000000000000000000000000000000000000ff/vaults?active=true", &none)
+	if none.Total != 0 || len(none.Items) != 0 || none.NextCursor != nil {
+		t.Fatalf("unknown operator: %+v", none)
+	}
+	for _, q := range []string{"active=yes", "active=", "offset=1", "cursor=-1", "limit=0"} {
+		if rec := f.get(t, path+"?"+q); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: HTTP %d", q, rec.Code)
+		}
+	}
+	if rec := f.get(t, "/v1/operators/0x12/vaults"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad address: HTTP %d", rec.Code)
 	}
 }
 

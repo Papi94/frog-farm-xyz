@@ -31,6 +31,14 @@ func TestTestnetChainConfigs(t *testing.T) {
 			routeHashes: map[string]string{
 				"tUSDC>tWBTC": "0xc2c225540bedd21069b704edef7247759da198ab012fcb8b0d147835f74a4190",
 				"tWBTC>tUSDC": "0xcf0b3b5b9efb0e541091c4485548947ea46962e6b1640dce49d37716126ddb5f",
+				// The basket tokens from deploy/chains.json (demo), for hosted Trench Digger and Weathervane hires:
+				// keccak256 of the 40-byte token-pair route, the hash a hire grants for the OracleSwapAdapter.
+				"tUSDC>tWETH": "0x5999b212d5cb85d643573ce1a9e9ef3ff7449ff3b0861ab8fbcd939cde742e39",
+				"tWETH>tUSDC": "0x70685755375022a4f6680ca7676db1947101c1af2cfcb2adb3cd9ed8103ce373",
+				"tUSDC>tHBAR": "0x82d41c3dd6b33c636d9079764212234ee920f1835b48a7456bad75bfa09c2cbe",
+				"tHBAR>tUSDC": "0x1e7d194eb18e37ee9f01da4f6038621c6f8bf0d63a2901082d44867804ecd94d",
+				"tUSDC>tLINK": "0x0c3a02811762903a9a31cd6a1d6143b8ac536bfe0e85cc9b405dcf2249bcc4d6",
+				"tLINK>tUSDC": "0xe1a2f836e3a3054d4d027079b855e08c6f1ea501a126664f9c9ea7af58ac43de",
 			},
 			inventory: []common.Address{common.HexToAddress("0xcfe85927E3A426608A8a69B5e907aF6349E172Ee")},
 		},

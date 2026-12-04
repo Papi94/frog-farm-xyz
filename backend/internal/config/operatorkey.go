@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/accounts/keystore"
@@ -27,7 +28,7 @@ const maxKeystoreBytes = 16 << 10
 
 // OperatorKey says where the operator's private key comes from: a hex key file, or an encrypted Web3 Secret Storage
 // (v3) keystore with its password in a separate file. Every file must be a regular file that group and others cannot
-// read, such as a 0600 file or a systemd LoadCredential= credential.
+// read, such as a 0600 file, or a systemd LoadCredential= credential, which may be 0440 inside $CREDENTIALS_DIRECTORY.
 type OperatorKey struct {
 	KeyFile      string
 	KeystoreFile string
@@ -123,6 +124,40 @@ func ReadKeystore(keystorePath, passwordPath string) (*ecdsa.PrivateKey, error) 
 	return key.PrivateKey, nil
 }
 
+// EnvCredentialsDirectory is the directory systemd exposes a unit's LoadCredential= files in.
+const EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
+
+// systemdCredential reports whether a secret file with mode perm may be read although its group can read it: only a
+// mode of exactly 0440, and only for a file inside $CREDENTIALS_DIRECTORY. systemd 259 exposes LoadCredential= files as 0440, owned by root and the unit's group, in
+// a per-unit directory no other unit can read. Both paths are resolved through symlinks first, so a link inside the
+// directory cannot vouch for a file elsewhere. Every other group- or world-readable secret is still refused.
+func systemdCredential(path string, perm os.FileMode) bool {
+	if perm != 0o440 {
+		return false
+	}
+	dir := os.Getenv(EnvCredentialsDirectory)
+	if dir == "" || !filepath.IsAbs(dir) {
+		return false
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realDir, realPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
+}
+
 // readSecret reads a credential file of at most limit bytes without trimming it. It refuses files that are not
 // regular or that group or others can read.
 func readSecret(path string, limit int64) ([]byte, error) {
@@ -138,8 +173,8 @@ func readSecret(path string, limit int64) ([]byte, error) {
 	if !st.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("file mode %o is readable by other users; use 0600", st.Mode().Perm())
+	if perm := st.Mode().Perm(); perm&0o077 != 0 && !systemdCredential(path, perm) {
+		return nil, fmt.Errorf("file mode %o is readable by other users; use 0600", perm)
 	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {

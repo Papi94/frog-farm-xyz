@@ -226,3 +226,52 @@ func (s *Store) Status() Status {
 	}
 	return st
 }
+
+// OperatorVault is a vault with the grants it gave one operator, in creation order.
+type OperatorVault struct {
+	Vault
+	Grants []GrantView `json:"grants"`
+}
+
+// VaultsByOperator returns up to p.Limit vaults, in creation order with a creation index of at least p.From, that
+// gave operator at least one grant, each with only that operator's grants. With activeAt set, it keeps only grants
+// that are not revoked and expire after activeAt (unix seconds), and only vaults that still have one. total counts
+// every matching vault. next is the From of the following page, or nil when no matching vault follows.
+//
+// This is the hosted runner's discovery list. It is advisory: the runner re-reads every grant on-chain before it
+// trades, so a stale or wrong list can only make it skip a vault or hold.
+func (s *Store) VaultsByOperator(operator common.Address, activeAt uint64, p OwnerPage) (items []OperatorVault, total int, next *int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	items = []OperatorVault{}
+	last := -1
+	for i, a := range s.st.vaultOrder {
+		v := s.st.vaults[a]
+		var grants []GrantView
+		for _, id := range v.grantOrder {
+			g := v.grants[id]
+			if g.Operator != operator {
+				continue
+			}
+			if activeAt != 0 && (g.Revoked || g.Expiry <= activeAt) {
+				continue
+			}
+			grants = append(grants, s.grantViewLocked(v, g))
+		}
+		if len(grants) == 0 {
+			continue
+		}
+		total++
+		if i < p.From {
+			continue
+		}
+		if len(items) < p.Limit {
+			items = append(items, OperatorVault{Vault: v.Vault, Grants: grants})
+			last = i
+		} else if next == nil && last >= 0 {
+			n := last + 1
+			next = &n
+		}
+	}
+	return items, total, next
+}

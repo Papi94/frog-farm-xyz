@@ -56,6 +56,16 @@ type Farmhand struct {
 	// SDK, when set, decides each tick with an SDK strategy instead of Provider. The rest of the tick is unchanged.
 	SDK *SDKRunner
 
+	// ParamsHash and SettingsTx, when set, are recorded on every tick: the verified settingsHash of the owner's
+	// settings the hosted runner runs, and the transaction that carries them.
+	ParamsHash string
+	SettingsTx string
+
+	// BuyGate, when set, is asked before an SDK buy reaches the policy. A non-nil failing check holds the buy with that
+	// check as the reason; sells and holds never reach it. The hosted runner holds every buy this way while the
+	// operator's gas is below the reserve, so the gas left pays for protective sells.
+	BuyGate func() *policy.Check
+
 	// Reports, when set, receives each tick's record after it is written to the audit log. Enqueue must not block;
 	// *reporter.Reporter queues the record and signs and sends in the background, so reporting never delays or
 	// changes a tick.
@@ -71,14 +81,16 @@ type ReportQueue interface {
 func (f *Farmhand) Tick(ctx context.Context) (audit.Record, error) {
 	now := f.Now()
 	rec := audit.Record{
-		Time:     now.UTC(),
-		Farmhand: params.Farmhand,
-		Strategy: audit.Strategy{Name: policy.StrategyName, Version: params.StrategyVersion},
-		Provider: audit.Provider{Name: f.Provider.Name(), Model: f.Provider.Model()},
-		ChainID:  f.Params.ChainID,
-		Vault:    f.Params.Vault.Hex(),
-		Operator: f.Operator,
-		DryRun:   f.DryRun,
+		Time:       now.UTC(),
+		Farmhand:   params.Farmhand,
+		Strategy:   audit.Strategy{Name: policy.StrategyName, Version: params.StrategyVersion},
+		Provider:   audit.Provider{Name: f.Provider.Name(), Model: f.Provider.Model()},
+		ChainID:    f.Params.ChainID,
+		Vault:      f.Params.Vault.Hex(),
+		Operator:   f.Operator,
+		DryRun:     f.DryRun,
+		ParamsHash: f.ParamsHash,
+		SettingsTx: f.SettingsTx,
 	}
 	if f.SDK != nil {
 		rec.Farmhand, rec.Strategy, rec.Provider = f.SDK.meta()

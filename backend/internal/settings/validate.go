@@ -191,11 +191,19 @@ type PermitGrant struct {
 }
 
 // live returns the live grant in → out with the highest grant ID, or nil.
-func (p *Permit) live(in, out common.Address) *PermitGrant {
+func (p *Permit) live(in, out common.Address) *PermitGrant { return p.Live(in, out, nil) }
+
+// Live returns the live grant in → out with the highest grant ID among the permit's grants for which keep returns
+// true (all of them when keep is nil), or nil. A grant is live when it is not revoked and expires after the permit's
+// time.
+func (p *Permit) Live(in, out common.Address, keep func(id *big.Int) bool) *PermitGrant {
 	var best *PermitGrant
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		if g.Revoked || g.Expiry <= p.Now || g.In != in || g.Out != out || g.GrantID == nil {
+			continue
+		}
+		if keep != nil && !keep(g.GrantID) {
 			continue
 		}
 		if best == nil || g.GrantID.Cmp(best.GrantID) > 0 {

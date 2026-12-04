@@ -43,7 +43,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/config` | Chain config JSON, Farmhand parameters, and environment. Secrets are wrapped so they never print. |
 | `internal/params` | Strict loader for `schemas/farmhands/stock-trader.v1` (superseded by the settings schemas; kept for the current orchestrator). |
 | `internal/settings/jcs` | Strict I-JSON parser (no duplicate names, lone surrogates, invalid UTF-8, out-of-range numbers, or deep nesting) and RFC 8785 canonical serialization. |
-| `internal/settings` | Farmhand settings ([schemas/farmhands](../schemas/farmhands/README.md)): canonical form and `settingsHash`, the `FFS1` calldata suffix codec, validation against the embedded schemas and the ordered cross-field rules, the owner binding check, and `LoadAndVerify`, which a runner calls before each tick to re-verify the indexer's current settings against the chain, including the operator's grants and every basket token's vault setting and feed (whitelisted, oracle-checked, default spread and feed age, a fresh positive answer), and hold with `settings-unverified` and a typed reason on any failure. Shared with the indexer. Not yet wired into `cmd/farmhand`. |
+| `internal/settings` | Farmhand settings ([schemas/farmhands](../schemas/farmhands/README.md)): canonical form and `settingsHash`, the `FFS1` calldata suffix codec, validation against the embedded schemas and the ordered cross-field rules, the owner binding check, and `LoadAndVerify`, which a runner calls before each tick to re-verify the indexer's current settings against the chain, including the operator's grants and every basket token's vault setting and feed (whitelisted, oracle-checked, default spread and feed age, a fresh positive answer), and hold with `settings-unverified` and a typed reason on any failure. Shared with the indexer. `Verify` also returns the transaction and permit it checked, and `GrantsCreated` reads a hire's grant IDs from its `GrantCreated` events. Wired into `farmhand fleet` (see [Hosted fleet](#hosted-fleet-farmhand-fleet)); the single-vault `farmhand` still reads `--settings` files. |
 | `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
 | `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
 | `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
@@ -58,7 +58,8 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/farmhand` | One tick, wiring the packages above, and the bridge that runs an SDK strategy inside it. |
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
-| `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. `plugins.go` links in the SDK strategies. |
+| `internal/fleet` | The hosted runner behind `farmhand fleet`: discovery, on-chain settings verification, one farmhand per vault, Farmhand, and asset with its own state directory, the shared nonce manager, the fleet-wide gas guard, the tick bounds, and the per-vault journal. |
+| `cmd/farmhand` | CLI, including `farmhand authorize-reporter` and `farmhand fleet`. `plugins.go` links in the SDK strategies. |
 | `cmd/settings` | Settings tool that never signs: `calldata` builds a settings-only update (`multicall([setAdapter(adapter, true)])` plus the suffix), `check-tx` checks a mined transaction's binding and suffix and compares its input with the signed calldata byte for byte, and `verify` runs `LoadAndVerify` against a live indexer and RPC. |
 | `farmhand/sdk`, `farmhand/sdk/sources`, `farmhand/sdk/guards`, `farmhand/sdk/sdktest` | The public Farmhand SDK: interfaces, the pure engine, Coinbase and Chainlink signal sources, reusable guards, and test helpers. See [farmhand/sdk/README.md](farmhand/sdk/README.md). |
 | `farmhands/trenchdigger`, `farmhands/weathervane`, `farmhands/schedulebuyer` | SDK Farmhands: Trench Digger and Weathervane 2, the trend rider, on the default roster, and the schedule buyer, Hopper's port and the smallest example. |
@@ -136,6 +137,70 @@ After the oracle floor is read and before simulation, the policy runs these chec
 - `operator-gas-low`: the operator's native balance covers `preflight.operatorGasTrades` trades (default 5, at most 100), each at `execution.maxGas` and the current gas price.
 - `adapter-inventory`: for an adapter listed in `preflight.inventoryAdapters`, such as the demo `OracleSwapAdapter`, the adapter holds at least the trade's expected output of `tokenOut`. The expected output is the input valued at the snapshot's Chainlink prices with no spread, and never less than the vault floor. Pool adapters are not listed and are not checked.
 
+### Hosted fleet (`farmhand fleet`)
+
+`farmhand fleet` is the hosted runner for the web app's hires. An owner creates a vault and hires Weathervane or Trench Digger in one transaction: `vault.multicall` with grants to the chain's Farmhand operator (`farmhandOperator` in `apps/web/src/config/chains.ts`) and the settings as the `FFS1` suffix. One fleet process per chain, holding that operator's key, then serves every such vault. There is no parameter file and no settings file: each vault's parameters are its owner's settings, read from the indexer and verified on-chain.
+
+Each tick, at the `--interval` cadence:
+
+1. **Discover.** `GET /v1/operators/{operator}/vaults?active=true` on the indexer lists the vaults that gave the operator a grant that is neither revoked nor expired. The list is advisory; everything below is checked on-chain.
+2. **Verify, one vault at a time.** For each Farmhand in the vault's current settings, `settings.Verify` re-fetches the settings transaction and receipt, checks that the vault's current owner sent it with an owner-only event, re-decodes the suffix, requires the indexer's bytes, hash, and block, and re-validates the document against its schema, the rules, and the operator's live permit read at one block (caps in the stable's decimals, the token whitelist, the oracle check, the default spread and feed age, and a fresh positive feed answer). Any failure holds that Farmhand with `settings-unverified:<reason>`, such as `settings-missing`, `not-owner`, `newer-settings-invalid`, `amount-above-cap`, `buy-not-granted`, or `indexer-unreachable`. It never falls back to older settings. A Farmhand whose `farmhand` and `schemaVersion` do not select a default-roster SDK strategy (Trench Digger v1 or Weathervane v2) holds with `strategy-unsupported`.
+3. **Grants.** A Farmhand trades only on grants its **own** hires created: the `GrantCreated` events for this operator in its current settings transaction and in every earlier transaction of its settings history (`settings.HireGrants`). Each earlier transaction is fetched from the chain again and counts only if it binds to the current owner and carries a suffix for the same Farmhand. One that cannot be used, for example because the RPC cannot serve it now, is skipped with a typed reason (`hire-tx-unavailable`, `hire-tx-block-mismatch`, `hire-sender-unresolved`, `hire-not-owner`, `hire-not-settings`) listed in the unit's journal entry as `hiresSkipped`; skipping only removes grants. The current settings transaction is still required. For each asset the highest live one for the pair is used. There is no fallback: when all of them are revoked or expired the unit holds with `no-live-grant`, because revoking is the owner's stop, and a grant another Farmhand's hire created, or unverified or unsupported settings created, is never used by anyone else. A settings-only update keeps trading on the grants of the Farmhand's earlier hire.
+4. **Trade.** Each (vault, Farmhand, asset) is a unit: the same farmhand as `--strategy`, with the policy gate, the SDK engine, the buy review, `Policy.DecideSized` with every on-chain check again, the vault's oracle floor as the minimum output, the preflights, the strict decision round trip, simulation, signing, and the audit record. Trench Digger runs one unit per asset in its `assets`; Weathervane runs one for its `asset`, with its buy and sell grants. A unit is rebuilt when its settings hash or grants change.
+5. **Journal.** Every unit's outcome, and every vault-level hold or skip, is appended to the vault's journal with a typed status and reason. Fleet-level events, a discovery failure (`discovery-failed`) or a fleet-wide buy hold (`buys:operator-gas-low`), go to `<chainId>/fleet.jsonl`.
+6. **Retire.** A cached unit that a vault pass no longer serves, such as an asset the owner removed from the settings or a Farmhand that is no longer verified, is retired: its reporter drains and its audit log closes. Its state stays on disk.
+
+**Isolation and restart.** State lives under `--state-dir`: `<chainId>/<vault>/journal.jsonl` per vault, and `<chainId>/<vault>/<farmhand>/<asset>/audit.jsonl` per unit. A unit's book, its reset time, and any Weathervane park are restored from its own audit log, keyed by `settingsHash` as for `--strategy`. A restart therefore resumes every vault where it was, and new owner settings remain the only resume. Every audit record carries `paramsHash`, the verified `settingsHash`, and `settingsTx`.
+
+**One key, one nonce source.** The fleet takes the per-operator lock, so run exactly one process per chain. Vaults are served one at a time through a single nonce manager. A nonce the node accepted is never handed out again while the node still reports it as pending (Hedera's relay reports only mined nonces). The node's count wins again after 10 minutes without a send, so a dropped transaction cannot stall the key. One vault's error, panic, or unreadable chain state is journaled for that vault, and the others continue.
+
+**Gas guard.** Before serving vaults, the fleet compares the operator's balance with the per-trade reserve: `preflight.operatorGasTrades` trades at `execution.maxGas` and the current gas price. Below it, or when the balance or price cannot be read, every buy is held fleet-wide with `operator-gas-low` (or `gas-price`), and an `ALERT fleet gas guard` line is logged at error level. Sells continue: each unit's preflight requires gas for one sell instead of the full reserve, so the buy reserve never strands a Weathervane risk-off exit.
+
+**Bounds.** Everything in a tick runs under one context that ends with `--tick-window`. Discovery has its own 30-second timeout and the gas guard's reads 15 seconds. `--max-vaults` caps the vaults served per tick; the rest are served on the following ticks in rotation. No vault, and within a vault no unit (each asset of a basket), starts once less than the per-unit reserve is left of `--tick-window`; a unit that does not fit is journaled as `skipped` with `tick-window`. The reserve is the receipt timeout plus the provider timeout plus 15 s for signal fetches. Every vault's calls end at the window. Every vault left out is logged at warn level and journaled as `skipped` with `max-vaults`, `tick-window`, or `canceled`.
+
+**Hedera senders.** On chains 295 and 296, a settings transaction whose `from` is the owner's long-zero address is resolved through the mirror node (`mirrorUrl` in the chain config, defaulting to the public mirror node), as described under "Hedera senders" in [design.md](../design.md). An unreachable mirror node holds the vault with a transient `settings-unverified:not-owner`.
+
+**Decision model.** It is built only when some vault's settings need it (`farmhand.SDKNeedsModel`, the Reviewer probe), from `OPENROUTER_API_KEY_FILE` or `OPENROUTER_API_KEY`, never from a flag. A vault whose settings need it while no key is configured holds with `model-unavailable`; other vaults are unaffected.
+
+```sh
+farmhand fleet --chain-config config/hedera-testnet.json --indexer-url https://indexer.example \
+  --state-dir /var/lib/frogfarm/fleet-296 --interval 5m
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--chain-config` | Chain config JSON (or `FARMHAND_CHAIN_CONFIG`). Its tokens list every stable and asset the fleet trades, with feeds and static routes. An asset missing from it holds with `token-not-configured`. `config/hedera-testnet.json` lists tUSDC, tWBTC, tWETH, tHBAR, and tLINK. |
+| `--indexer-url` | The indexer read API origin (or `FARMHAND_INDEXER_URL`): `https`, or `http` on loopback or a `100.64.0.0/10` tailnet address. |
+| `--state-dir` | Absolute directory for every vault's journal and audit logs (or `FARMHAND_STATE_DIR`). |
+| `--lock-dir` | Absolute directory for the per-operator lock (or `FARMHAND_LOCK_DIR`). Default: the state directory. |
+| `--interval` | Tick cadence, at least 30s. Default `5m`. |
+| `--tick-window` | The most one tick may take, at most `--interval` and above the per-unit reserve. Default: the interval. |
+| `--max-vaults` | Vaults served per tick. Default 50. |
+| `--operator` | Expected operator address. It is checked against the key, and required with `--dry-run` when no key is set. |
+| `--dry-run` | Simulate only. Never signs or submits, and takes no lock. |
+| `--once` | Run one tick, then exit. |
+
+Under systemd, the operator keystore and the OpenRouter key are credentials. systemd 259 exposes them as `0440` files in `$CREDENTIALS_DIRECTORY`, which the farmhand accepts there and nowhere else:
+
+```ini
+[Service]
+ExecStart=/opt/frogfarm/bin/farmhand fleet --chain-config /etc/frogfarm/hedera-testnet.json \
+  --indexer-url http://100.101.102.103:8080 --state-dir /var/lib/frogfarm/fleet-296 --interval 5m
+LoadCredential=operator.keystore:/etc/frogfarm/operator.keystore.json
+LoadCredential=operator.password:/etc/frogfarm/operator.password
+LoadCredential=openrouter.key:/etc/frogfarm/openrouter.key
+Environment=OPERATOR_KEYSTORE_FILE=%d/operator.keystore
+Environment=OPERATOR_PASSWORD_FILE=%d/operator.password
+Environment=OPENROUTER_API_KEY_FILE=%d/openrouter.key
+# Optional signed reports:
+LoadCredential=reporter.key:/etc/frogfarm/reporter.key
+Environment=REPORTER_KEY_FILE=%d/reporter.key
+Environment=INDEXER_INGEST_URL=http://100.101.102.103:8081
+StateDirectory=frogfarm/fleet-296
+```
+
+**Signed reports.** With `REPORTER_KEY_FILE` and `INDEXER_INGEST_URL` set, every unit's ticks are reported as for one farmhand ([Signed reports](#signed-reports)), with no authorization file and no owner signature: a `ReporterAuthorization` is signed by the grant's operator, which is the fleet's own key. For each unit's grants the fleet reuses the newest authorization that names its reporter and has a third of its lifetime left, from the unit's `reporter-authorizations.json` or the indexer's `GET /v1/vaults/{vault}/grants/{grantId}/authorization`; otherwise it signs one with the next nonce, valid for 30 days, and writes the file before submitting it. Each vault keeps one `report-sequences.json` for all its units. `REPORTER_AUTHORIZATION_FILE` is refused, and so is reporting with `--dry-run`, which takes no lock and may run beside the live fleet. A unit whose authorizations cannot be prepared, for example while the indexer is unreachable, trades without reports and tries again every 10 minutes. Decision reports for SDK strategies are not sent until the v2 report schemas accept the `rules` provider; holds are reported with their typed code, and every signed transaction gets its execution-context report. Retired units drain their reports together, bounded by the tick window.
+
 ### One process per operator
 
 A signing farmhand takes an exclusive `flock` on `farmhand-<chainId>-<operator>.lock` in `--lock-dir` (or `FARMHAND_LOCK_DIR`, default the audit log's directory) before its first tick, and refuses to start when another process holds it. Two signers on one key would race on nonces and could both spend one rate-limit window. The kernel drops the lock when the process exits, even after a crash, so a leftover file never blocks a restart. Point every instance on a host at the same lock directory. Under systemd with `PrivateTmp=`, do not use a directory under `/tmp`. Dry runs never sign, take no lock, and can run beside a live farmhand. Platforms without `flock` refuse to start a signing farmhand.
@@ -151,6 +216,7 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | `OPERATOR_KEY_FILE` | Path to a `0600` file holding the scoped operator's hex private key. Set this or the keystore pair below; one is required unless `--dry-run`. |
 | `OPERATOR_KEYSTORE_FILE`, `OPERATOR_PASSWORD_FILE` | An encrypted Web3 Secret Storage (v3) keystore for the operator key and a file holding its password. Set both or neither, and never together with `OPERATOR_KEY_FILE`. See [Operator keystore](#operator-keystore). |
 | `FARMHAND_LOCK_DIR` | Directory for the per-operator lock. `--lock-dir` overrides it. |
+| `FARMHAND_INDEXER_URL`, `FARMHAND_STATE_DIR` | `farmhand fleet` only: the indexer read API origin and the state directory. Flags override them. |
 | `TYPESAFE_API_KEY` or `TYPESAFE_API_KEY_FILE` | JEV API key. Required when the provider is `jev`. |
 | `TYPESAFE_API_URL` | Default `https://api.typesafe.ai`. |
 | `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY_FILE` | OpenRouter key. Required when the provider is `openrouter`. Use a dedicated key with a low credit cap. |
@@ -161,11 +227,11 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | `REPORTER_AUTHORIZATION_FILE` | The operator-signed authorization file written by `farmhand authorize-reporter`. |
 | `INDEXER_INGEST_URL` | Base URL of the indexer's private ingest listener, such as `http://100.101.102.103:8081`. `https` is required unless the host is loopback or a `100.64.0.0/10` tailnet address. No credentials, query, or fragment. |
 
-Secret files must not be readable by group or others. Signed reporting is on only when `REPORTER_KEY_FILE`, `REPORTER_AUTHORIZATION_FILE`, and `INDEXER_INGEST_URL` are all set. Setting only some of them is a startup error.
+Secret files must not be readable by group or others. The one exception is a `0440` file inside `$CREDENTIALS_DIRECTORY`, where systemd 259 puts `LoadCredential=` files; see [Operator keystore](#operator-keystore). Signed reporting is on only when `REPORTER_KEY_FILE`, `REPORTER_AUTHORIZATION_FILE`, and `INDEXER_INGEST_URL` are all set. Setting only some of them is a startup error.
 
 ### Operator keystore
 
-Instead of a plain hex key, the operator key can stay encrypted at rest. The farmhand and `farmhand authorize-reporter` read the keystore and the password file, decrypt the key in memory with go-ethereum's keystore code, and never log or record either. Both files must be regular files that group and others cannot read. The password is the file's content minus one trailing newline, so spaces are kept. An empty password file is refused, and so is a keystore whose `address` field differs from the decrypted key. The files fit systemd's credential mechanism, which provides them as `0400` files private to the unit:
+Instead of a plain hex key, the operator key can stay encrypted at rest. The farmhand and `farmhand authorize-reporter` read the keystore and the password file, decrypt the key in memory with go-ethereum's keystore code, and never log or record either. Both files must be regular files that group and others cannot read, with one exception for systemd credentials, below. The password is the file's content minus one trailing newline, so spaces are kept. An empty password file is refused, and so is a keystore whose `address` field differs from the decrypted key. The files fit systemd's credential mechanism. systemd 259 provides `LoadCredential=` files as `0440`, owned by root and the unit's group, in a per-unit `$CREDENTIALS_DIRECTORY`; the farmhand accepts mode `0440` only for a file whose resolved path is inside that directory, and still refuses every other group- or world-readable secret:
 
 ```ini
 [Service]
@@ -372,7 +438,7 @@ After a tick's audit record is written, the farmhand hands the record to a bound
 | --- | --- |
 | Hold | One `hold` per configured grant with a current authorization: the failing policy check name as `reasonCode` (or `provider-hold`, `provider-error`, `invalid-provider-answer`, `policy-refused`), the provider answer when it was valid (otherwise the optional `provider` block is omitted), the checks by name and outcome, and the rate-limit reset time for a `rate-limit` hold. |
 | Swap decision | A `decision` for the decision's grant: the provider answer, assets, amounts, route hash and source, advisory quote, deadline, expiry, checks, simulation result with an error code only, and `dryRun`. |
-| Signed transaction | Also an `execution-context` with `txHash`, the decision report's sequence, and the simulated and quoted outputs. |
+| Signed transaction | Also an `execution-context` with `txHash`, the decision report's sequence, and the simulated and quoted outputs. When the decision payload does not fit the v1 schema, as for an SDK strategy's provider `rules`, the decision is not sent but still takes its sequence, so the execution-context can name it. |
 | No validated decision, for example a snapshot error | Nothing. |
 
 The provider model follows one rule everywhere: the `provider.model` parameter, the provider's answer, the decision, and the report payloads all accept the same identifiers (`backend/internal/modelid`, the pattern in [schemas/reports/README.md](../schemas/reports/README.md)), such as `jev-1.15.0-rc1` or `typesafe/jev-1.14`, and reject dotted hostnames, IP addresses, URLs, `host:port`, and `@`. A validated model is therefore reported as is. The reporter still checks it after redaction, as defence in depth: a model that no longer fits, which happens only when it holds a value the redactor removes, is never sent. A hold then omits its optional `provider` block, and a decision, whose `provider` block is required, reports the model as `unreportable-model`, so a confirmed swap always produces its `decision` and `execution-context` reports.
@@ -381,7 +447,7 @@ Payloads come from an explicit field allowlist. No free text is copied: reasons,
 
 ### Sequences
 
-Each grant has its own counter in `<audit-log>.report-sequences.json`, next to the audit log, mode `0600`. Before signing, the reporter commits the incremented counter: it writes a temporary file, fsyncs it, renames it over the old file, and fsyncs the directory. A crash can leave a gap but never reuses a sequence, and a restart or a reporter key rotation continues from the stored value. The file also keeps the last `issuedAt`, so `issuedAt` never goes backwards when the clock does. The farmhand refuses to start on a file it cannot parse and never resets it. As with the audit log, one process owns the file. A report that is skipped uses no sequence: every skip, such as a report waiting for an authorization, a payload that fails its schema, or an authorization that has expired, happens before the counter is committed. That includes the case where the clock went backwards and the `issuedAt` the reporter would assign, never below the stored one, is after the authorization's `expiresAt`. Only a failure after the commit, such as a signing error, leaves a gap, as a crash does.
+Each grant has its own counter in `<audit-log>.report-sequences.json`, next to the audit log, mode `0600`. Before signing, the reporter commits the incremented counter: it writes a temporary file, fsyncs it, renames it over the old file, and fsyncs the directory. A crash can leave a gap but never reuses a sequence, and a restart or a reporter key rotation continues from the stored value. The file also keeps the last `issuedAt`, so `issuedAt` never goes backwards when the clock does. The farmhand refuses to start on a file it cannot parse and never resets it. As with the audit log, one process owns the file. A report that is skipped uses no sequence, with one exception: the decision of a signed transaction whose payload fails its schema reserves its sequence unsent, audited as skipped `payload-invalid` with that sequence, so the execution-context report can name it; verifiers see a gap there, as for a dropped report. Every other skip, such as a report waiting for an authorization, a payload that fails its schema, or an authorization that has expired, happens before the counter is committed. That includes the case where the clock went backwards and the `issuedAt` the reporter would assign, never below the stored one, is after the authorization's `expiresAt`. Only a failure after the commit, such as a signing error, leaves a gap, as a crash does.
 
 ### Delivery and failures
 

@@ -73,6 +73,13 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches}
 	r.latch(now, out, f.DryRun)
 
+	if out.Action == sdk.ActionBuy && f.BuyGate != nil {
+		if c := f.BuyGate(); c != nil && !c.OK {
+			res := f.Policy.Hold(now, c.Name)
+			res.Checks = append(res.Checks, *c)
+			return f.finish(ctx, now, rec, res)
+		}
+	}
 	if out.Action == sdk.ActionHold {
 		// The hold's code becomes the failing check, so the signed hold report carries it as its reason code.
 		code := string(out.Hold.Code)
@@ -95,6 +102,22 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		r.Book = append(r.Book, t)
 	}
 	return nil
+}
+
+// SDKNeedsModel reports whether the strategy's settings need the decision model, so the OpenRouter client is built
+// only for a Farmhand that uses it and a bad OpenRouter configuration cannot stop an unrelated one. Spec.Reviewer's
+// contract makes the probe safe: with no model it returns nil for no review and an error when the settings need one.
+// Settings that do not decode report false; NewEngine then refuses them with the decoder's error.
+func SDKNeedsModel(spec sdk.Spec, raw []byte) bool {
+	if spec.Reviewer == nil {
+		return false
+	}
+	set, err := sdk.LoadSettings(spec.Settings, raw)
+	if err != nil {
+		return false
+	}
+	_, err = spec.Reviewer(set.Value, nil)
+	return err != nil
 }
 
 // reviewTimeout bounds a buy review: the provider timeout, or 20 seconds.

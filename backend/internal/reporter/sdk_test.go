@@ -10,6 +10,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
 // An SDK strategy's hold is reported with its typed code as the reason. Its swap carries provider "rules", which the
@@ -57,6 +58,28 @@ func TestSDKStrategyReports(t *testing.T) {
 	}
 	if skipped == 0 {
 		t.Fatalf("outcomes %+v", s.audit.outcomes())
+	}
+	// The swap's transaction still gets its execution-context report, naming the sequence the unsent decision took.
+	var ec *struct {
+		DecisionSequence string `json:"decisionSequence"`
+		TxHash           string `json:"txHash"`
+	}
+	for _, g := range got {
+		if g.Verified.Report.Kind == report.KindExecutionContext {
+			ec = &struct {
+				DecisionSequence string `json:"decisionSequence"`
+				TxHash           string `json:"txHash"`
+			}{}
+			if err := json.Unmarshal(g.Verified.Payload, ec); err != nil {
+				t.Fatal(err)
+			}
+			if g.Verified.Report.Sequence <= 1 {
+				t.Fatalf("execution-context sequence %d", g.Verified.Report.Sequence)
+			}
+		}
+	}
+	if ec == nil || ec.DecisionSequence == "" || ec.TxHash != txHash {
+		t.Fatalf("no execution-context for the SDK swap: %+v", ec)
 	}
 	t.Logf("sent %d reports; outcomes %+v", len(got), s.audit.outcomes())
 }

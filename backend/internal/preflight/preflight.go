@@ -48,6 +48,9 @@ type Config struct {
 	MaxGas uint64
 	// GasTrades is how many trades' worth of gas the operator must hold. It must be at least 1.
 	GasTrades uint64
+	// SellGasTrades, when set, is the reserve for sells instead: at least 1 and at most GasTrades. The hosted runner
+	// sets it to 1, so a gas balance too low for buys still pays for a protective sell. Zero uses GasTrades.
+	SellGasTrades uint64
 	// InventoryAdapters are adapters that pay out from their own token balance.
 	InventoryAdapters []common.Address
 }
@@ -68,6 +71,9 @@ func New(cfg Config, chain Chain, pricer Pricer) (*Checker, error) {
 	if cfg.Operator == (common.Address{}) || cfg.MaxGas == 0 || cfg.GasTrades == 0 {
 		return nil, errors.New("preflight needs an operator, maxGas, and at least one trade of gas")
 	}
+	if cfg.SellGasTrades > cfg.GasTrades {
+		return nil, errors.New("preflight sell gas reserve is above the buy reserve")
+	}
 	inv := map[common.Address]bool{}
 	for _, a := range cfg.InventoryAdapters {
 		inv[a] = true
@@ -84,8 +90,11 @@ func (c *Checker) Check(ctx context.Context, r policy.PreflightRequest) ([]polic
 	}
 	out = append(out, policy.Check{Name: CheckGasPrice, OK: true})
 
-	need := new(big.Int).Mul(price, new(big.Int).SetUint64(c.cfg.MaxGas))
-	need.Mul(need, new(big.Int).SetUint64(c.cfg.GasTrades))
+	trades := c.cfg.GasTrades
+	if r.Side == "sell" && c.cfg.SellGasTrades > 0 {
+		trades = c.cfg.SellGasTrades
+	}
+	need := Reserve(price, c.cfg.MaxGas, trades)
 	bal, err := c.chain.BalanceAt(ctx, c.cfg.Operator, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read operator balance: %w", err)
@@ -93,7 +102,7 @@ func (c *Checker) Check(ctx context.Context, r policy.PreflightRequest) ([]polic
 	ok := bal.Cmp(need) >= 0
 	out = append(out, policy.Check{Name: CheckOperatorGas, OK: ok, Detail: fmt.Sprintf(
 		"operator holds %s wei, needs %s wei for %d trades at maxGas %d and %s wei per gas",
-		bal, need, c.cfg.GasTrades, c.cfg.MaxGas, price)})
+		bal, need, trades, c.cfg.MaxGas, price)})
 	if !ok {
 		return out, nil
 	}
@@ -110,6 +119,12 @@ func (c *Checker) Check(ctx context.Context, r policy.PreflightRequest) ([]polic
 			"adapter holds %s of token %s, expected output %s", inv, r.TokenOut.Hex(), r.ExpectedOut)})
 	}
 	return out, nil
+}
+
+// Reserve is the operator gas reserve: trades transactions at maxGas each, priced at price wei per gas.
+func Reserve(price *big.Int, maxGas, trades uint64) *big.Int {
+	need := new(big.Int).Mul(price, new(big.Int).SetUint64(maxGas))
+	return need.Mul(need, new(big.Int).SetUint64(trades))
 }
 
 func (c *Checker) balanceOf(ctx context.Context, token, owner common.Address) (*big.Int, error) {

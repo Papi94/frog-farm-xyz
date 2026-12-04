@@ -25,6 +25,17 @@ const MaxPermitGrants = 256
 type EthChain struct {
 	RPC      *rpc.Client
 	Operator common.Address
+	// Mirror resolves Hedera long-zero senders (see ResolveSender). Leave it nil on other chains; on Hedera a nil
+	// Mirror holds such senders as a transient not-owner.
+	Mirror *MirrorClient
+}
+
+// AccountEVMAddress implements AccountResolver through Mirror.
+func (c EthChain) AccountEVMAddress(ctx context.Context, num uint64) (common.Address, error) {
+	if c.Mirror == nil {
+		return common.Address{}, errors.New("mirror node: no mirror URL configured")
+	}
+	return c.Mirror.AccountEVMAddress(ctx, num)
 }
 
 // ChainID returns eth_chainId.
