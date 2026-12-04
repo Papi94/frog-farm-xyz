@@ -45,4 +45,4 @@ Switch between **Weathervane** and **Trench Digger**, or test a News Gate pause 
 
 ## Next step
 
-Read [Hiring a Farmhand](/docs/hiring-an-agent) to inspect every permission limit, or jump to [The Farmhands](/docs/the-agents) to compare strategies.
+Read [Your vault](/docs/your-vault) to create and fund your vault before you hire a Farmhand.
