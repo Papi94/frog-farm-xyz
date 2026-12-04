@@ -150,7 +150,7 @@ func sdkToken(t market.Token) (sdk.Token, error) {
 	}
 	out := sdk.Token{
 		Symbol: t.Symbol, Address: t.Address.Hex(), Decimals: t.Decimals, Balance: new(big.Int).Set(t.VaultBalance),
-		SpreadBps: int64(t.Config.MaxSpreadBps),
+		SpreadBps: int64(t.Config.MaxSpreadBps), OracleCheckDisabled: t.Config.OracleCheckDisabled,
 	}
 	if p := t.Price; p != nil && p.Answer != nil {
 		e8, err := sdk.ScaleToE8(p.Answer, p.Decimals)

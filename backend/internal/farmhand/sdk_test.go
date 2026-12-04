@@ -208,3 +208,27 @@ func TestSDKBookFromAuditLog(t *testing.T) {
 		t.Fatal("a corrupt line before the end must fail")
 	}
 }
+
+// The bridge passes the vault's oracle-check flag and spread to the engine, which then holds before the strategy.
+func TestSDKSnapshotCarriesTokenSafetySettings(t *testing.T) {
+	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceHold, 1), okSim)
+	snap, _ := h.fh.Snapshots.Read(context.Background(), h.fh.Request)
+	snap.Stock.Config.OracleCheckDisabled = true
+	snap.Quote.Config.MaxSpreadBps = 250
+	v, err := SDKSnapshot(now, snap, "NVDA-USD", nil, sdk.Book{Readable: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Asset.Token.OracleCheckDisabled || v.Stable.SpreadBps != 250 || v.Stable.OracleCheckDisabled {
+		t.Fatalf("tokens %+v %+v", v.Asset.Token, v.Stable)
+	}
+	h.fh.Snapshots = fixedSnapshot{snap}
+	withSDK(t, h, greedySpec(false), `{}`)
+	rec, err := h.fh.Tick(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.SDK == nil || rec.SDK.Outcome.Hold == nil || rec.SDK.Outcome.Hold.Code != sdk.CodeOracleUnchecked || len(h.chain.Sent) != 0 {
+		t.Fatalf("outcome %+v", rec.SDK)
+	}
+}

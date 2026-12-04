@@ -18,23 +18,25 @@ import (
 const MaxTemplateBytes = 240
 
 var builtinJournal = map[Code]string{
-	CodeNoPermit:      "Held. There is no live permit to trade {asset}.",
-	CodePermitExpired: "Held. The permit to trade {asset} has ended or was revoked.",
-	CodeBudgetSpent:   "Held. The permit budget for {asset} is used up. Renew the permit to keep going.",
-	CodeWindow:        "Held. The permit allows no more trades in this window.",
-	CodePriceStale:    "Held. The vault price feed for {asset} is out of date, so a fair price cannot be checked.",
-	CodeSourceStale:   "Held. Price data from {source} is missing or out of date.",
-	CodeTooSmall:      "Held. The trade would be too small to be worth making.",
-	CodeOverCap:       "Held. The trade is larger than the permit allows.",
-	CodeInvalidIntent: "Held. The answer from the rules did not pass the runner checks.",
-	CodeStrategyError: "Held. The rules failed to run.",
-	CodeConfigError:   "Held. The settings or inputs are not set up correctly.",
+	CodeNoPermit:        "Held. There is no live permit to trade {asset}.",
+	CodePermitExpired:   "Held. The permit to trade {asset} has ended or was revoked.",
+	CodeBudgetSpent:     "Held. The permit budget for {asset} is used up. Renew the permit to keep going.",
+	CodeWindow:          "Held. The permit allows no more trades in this window.",
+	CodePriceStale:      "Held. The vault price feed for {asset} is out of date, so a fair price cannot be checked.",
+	CodeSourceStale:     "Held. Price data from {source} is missing or out of date.",
+	CodeTooSmall:        "Held. The trade would be too small to be worth making.",
+	CodeOverCap:         "Held. The trade is larger than the permit allows.",
+	CodeInvalidIntent:   "Held. The answer from the rules did not pass the runner checks.",
+	CodeStrategyError:   "Held. The rules failed to run.",
+	CodeConfigError:     "Held. The settings or inputs are not set up correctly.",
+	CodeSpreadTooWide:   "Held. The vault lets {token} fill up to {spread} below its oracle price, more than the {limit} this Farmhand accepts.",
+	CodeOracleUnchecked: "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
 }
 
 // BuiltinCodes lists the engine's own codes, which always have templates.
 func BuiltinCodes() []Code {
 	return []Code{CodeNoPermit, CodePermitExpired, CodeBudgetSpent, CodeWindow, CodePriceStale, CodeSourceStale,
-		CodeTooSmall, CodeOverCap, CodeInvalidIntent, CodeStrategyError, CodeConfigError}
+		CodeTooSmall, CodeOverCap, CodeInvalidIntent, CodeStrategyError, CodeConfigError, CodeSpreadTooWide, CodeOracleUnchecked}
 }
 
 // CheckTemplate checks a template: printable text without parentheses, em or en dashes, or control characters, at

@@ -45,6 +45,9 @@ type Token struct {
 	Oracle *OraclePrice `json:"oracle,omitempty"`
 	// SpreadBps is the owner's maximum spread for the token: how far below the oracle value a fill may land.
 	SpreadBps int64 `json:"spreadBps"`
+	// OracleCheckDisabled is true when the owner turned off the vault's oracle check for the token, so swaps with it
+	// have no oracle floor. The engine never trades such a token.
+	OracleCheckDisabled bool `json:"oracleCheckDisabled,omitempty"`
 }
 
 // OraclePrice is a Chainlink USD reading normalised to 8 decimals.

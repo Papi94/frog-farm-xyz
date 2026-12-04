@@ -18,7 +18,8 @@ import (
 //  1. input: the snapshot names a time and a focus asset;
 //  2. permit: the grant for a side the strategy may trade is live, unexpired, has budget, and has a trade left in
 //     its rate window;
-//  3. oracle: the vault's price feeds for the asset and the stable are usable;
+//  3. oracle: the asset and the stable are oracle-checked, their spreads are at most the ceiling (100 bps, the
+//     recommended default, and never more for a default-roster strategy), and their price feeds are usable;
 //  4. signals: every required signal is present and fresh;
 //  5. guards, pre: each guard may veto or cap;
 //  6. strategy: Decide returns hold or a trade with a size request;
@@ -45,6 +46,9 @@ type Options struct {
 	// MinTradeE8 is the smallest trade worth making, in USD with 8 decimals, valued at the vault's oracle price of the
 	// token spent. Zero means one dollar.
 	MinTradeE8 int64
+	// MaxSpreadBps is the highest per-token spread the engine trades through. Zero means RecommendedMaxSpreadBps. A
+	// default-roster strategy never gets more than RecommendedMaxSpreadBps, whatever is set here.
+	MaxSpreadBps int64
 }
 
 // NewEngine decodes the settings with the spec's codec and builds the strategy, guards, and sizer.
@@ -76,6 +80,12 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	}
 	if opts.MinTradeE8 <= 0 {
 		opts.MinTradeE8 = 100_000_000
+	}
+	if opts.MaxSpreadBps <= 0 || (spec.Roster && opts.MaxSpreadBps > RecommendedMaxSpreadBps) {
+		opts.MaxSpreadBps = RecommendedMaxSpreadBps
+	}
+	if opts.MaxSpreadBps > MaxSpreadBpsLimit {
+		opts.MaxSpreadBps = MaxSpreadBpsLimit
 	}
 	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts}
 	for i, g := range parts.Guards {
@@ -234,8 +244,14 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		}
 	}
 
-	// 3. oracle: the floor needs both feeds.
+	// 3. oracle: the floor needs both tokens oracle-checked, within the spread ceiling, with usable feeds.
 	for _, t := range []Token{snap.Asset.Token, snap.Stable} {
+		if t.OracleCheckDisabled {
+			return hold("oracle", R(CodeOracleUnchecked, Symbol("token", t.Symbol)))
+		}
+		if t.SpreadBps < 0 || t.SpreadBps > e.opts.MaxSpreadBps {
+			return hold("oracle", R(CodeSpreadTooWide, Symbol("token", t.Symbol), Bps("spread", t.SpreadBps), Bps("limit", e.opts.MaxSpreadBps)))
+		}
 		if t.Oracle == nil || !t.Oracle.Usable || t.Oracle.PriceE8 <= 0 {
 			return hold("oracle", R(CodePriceStale, Symbol("token", t.Symbol)))
 		}
