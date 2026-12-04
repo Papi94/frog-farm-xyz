@@ -20,6 +20,36 @@ export const docsArt = {
     height: 580,
     alt: "Pepe frog farmer at a wooden desk sealing a parchment permit scroll beside a small hourglass.",
   },
+  chapterScale: {
+    src: "/art/docs-chapter-scale.webp",
+    width: 519,
+    height: 560,
+    alt: "Antique brass two-pan balance scale on a wooden plinth beside a wrought-iron sprout vault seal.",
+  },
+  chapterCrew: {
+    src: "/art/docs-chapter-crew.webp",
+    width: 560,
+    height: 540,
+    alt: "Frog weathervane, wooden digging shovel, balance scale, and woven straw hat.",
+  },
+  chapterJournal: {
+    src: "/art/docs-chapter-journal.webp",
+    width: 560,
+    height: 407,
+    alt: "Open stitched farm ledger book with green checkmarks beside a dip pen, inkwell, and magnifying glass.",
+  },
+  chapterVault: {
+    src: art.vaultBarnChest.src,
+    width: art.vaultBarnChest.width,
+    height: art.vaultBarnChest.height,
+    alt: art.vaultBarnChest.alt,
+  },
+  chapterGate: {
+    src: art.permissionGate.src,
+    width: art.permissionGate.width,
+    height: art.permissionGate.height,
+    alt: "Closed wooden farm gate representing owner-set on-chain permission boundaries.",
+  },
   chapterBuild: {
     src: art.customAgentFarmhand.src,
     width: art.customAgentFarmhand.width,

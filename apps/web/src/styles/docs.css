@@ -3,11 +3,17 @@
    Extends the storybook ink, parchment, and carved-wood tokens from game.css.
    ============================================================================ */
 
+/* Ensure docs pages always have generous clearance above the fixed bottom dock */
+.game-stage-folio:has(.docs-layout) {
+  padding-bottom: 152px;
+}
+
 .docs-layout {
   display: grid;
   grid-template-columns: 256px minmax(0, 1fr);
   gap: clamp(18px, 2.5vw, 30px);
   align-items: start;
+  padding-bottom: 40px;
 }
 
 .docs-mobile-bar {
@@ -33,6 +39,15 @@
   background: linear-gradient(180deg, #f8f0db 0%, var(--ff-linen) 100%);
   box-shadow: inset 0 0 0 3px rgba(255, 253, 245, 0.55), 0 5px 0 var(--ff-ink);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 236px);
+}
+
+.docs-bookplate > nav {
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .docs-bookplate-head {
@@ -970,13 +985,25 @@ a.docs-map-row:hover {
 
 .docs-viz-plate {
   margin: 6px 0;
-  padding: 18px 20px 16px;
+  padding: 15px 18px 14px;
   border: 2.5px solid var(--ff-ink);
   border-radius: 18px;
   background: linear-gradient(180deg, #fffdf6 0%, #f8efd9 100%);
   box-shadow: inset 0 0 0 3px rgba(214, 189, 138, 0.3), 0 6px 0 var(--ff-ink);
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+  scroll-margin-top: 90px;
+  scroll-margin-bottom: 140px;
+}
+
+.docs-viz-control-stack {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
 }
 
 .docs-viz-head {
@@ -1506,11 +1533,274 @@ a.docs-map-row:hover {
   background: #fcebe4;
 }
 
-.docs-price-scarecrow {
+.docs-price-emblem {
   width: 78px;
-  height: auto;
+  height: 78px;
   flex-shrink: 0;
-  filter: drop-shadow(0 4px 5px rgba(22, 46, 32, 0.16));
+  filter: drop-shadow(0 3px 4px rgba(22, 46, 32, 0.14));
+}
+
+.docs-svg-scale-beam {
+  transition: transform 220ms cubic-bezier(0.22, 0.8, 0.25, 1);
+}
+
+/* ============================================================================
+   Permit Card, Rate Window Clock, Range Order, and Results Chart Viz Styles
+   ============================================================================ */
+
+.docs-permit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.docs-permit-scroll {
+  padding: 13px 16px;
+  border: 2px solid var(--ff-ink);
+  border-top: 6px solid var(--ff-wax);
+  border-radius: 15px;
+  background: #fbf5e6;
+  box-shadow: 0 4px 0 rgba(22, 46, 32, 0.16);
+  display: grid;
+  gap: 10px;
+}
+
+.docs-permit-scroll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1.5px dashed #c8b68c;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ff-sage-ink);
+}
+
+.docs-permit-wax {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-wax);
+  color: #fffdf5;
+  display: grid;
+  place-items: center;
+}
+
+.docs-permit-wax .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.docs-permit-sentence {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.75;
+  color: var(--ff-ink);
+}
+
+.docs-clause-token {
+  display: inline;
+  padding: 2px 7px;
+  border: 1.5px solid #bfa97a;
+  border-radius: 7px;
+  background: #fffdf6;
+  color: var(--ff-ink);
+  font-weight: 700;
+  font-size: 0.9rem;
+  line-height: 1.3;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.docs-clause-token:hover,
+.docs-clause-token.is-active {
+  border-color: var(--ff-ink);
+  background: var(--ff-gold-hi);
+  box-shadow: 0 2px 0 var(--ff-ink);
+}
+
+.docs-permit-clause-pills {
+  display: grid;
+  gap: 6px;
+}
+
+.docs-clause-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1.5px solid #cbb98d;
+  border-radius: 9px;
+  background: #fffdf6;
+  color: var(--ff-ink);
+  font-size: 0.83rem;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.docs-clause-row:hover {
+  border-color: var(--ff-ink);
+}
+
+.docs-clause-row.is-active {
+  border-color: var(--ff-ink);
+  background: #fdf2cc;
+  box-shadow: inset 3px 0 0 var(--ff-pine), 0 2px 0 var(--ff-ink);
+}
+
+.docs-permit-inspector {
+  padding: 16px 18px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 15px;
+  background: #fffdf6;
+  display: grid;
+  gap: 10px;
+}
+
+.docs-permit-outcomes {
+  display: grid;
+  gap: 8px;
+}
+
+.docs-permit-carry {
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1.5px dashed #cbb98d;
+  display: grid;
+  gap: 8px;
+}
+
+.docs-permit-carry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.docs-permit-carry-copy {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ff-sage-ink);
+}
+
+/* 6-hour rate window clock */
+.docs-window-grid {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+.docs-window-clock-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 2px solid #c5b48c;
+  border-radius: 14px;
+  background: #fbf5e6;
+}
+
+.docs-window-clock {
+  width: 168px;
+  height: 168px;
+  display: block;
+}
+
+.docs-svg-clock-hour {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  fill: #445940;
+}
+
+.docs-window-clock-caption {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+  text-align: center;
+}
+
+.docs-window-detail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.docs-window-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.92rem;
+}
+
+.docs-window-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.docs-slot-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 2px solid #bfa97a;
+  border-radius: 11px;
+  background: #fffdf6;
+}
+
+.docs-slot-card.is-used {
+  border-color: var(--ff-ink);
+  background: #edf4e1;
+}
+
+.docs-slot-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-linen);
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.docs-slot-card.is-used .docs-slot-dot {
+  background: var(--ff-moss);
+  color: #fffdf5;
+}
+
+.docs-slot-card strong {
+  display: block;
+  font-size: 0.8rem;
+  line-height: 1.15;
+}
+
+.docs-slot-card small {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--ff-sage-ink);
+}
+
+.docs-day-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .docs-price-verdict-body {
@@ -1788,8 +2078,23 @@ a.docs-map-row:hover {
     align-items: flex-start;
   }
 
-  .docs-price-scarecrow {
+  .docs-price-emblem {
     width: 64px;
+    height: 64px;
+  }
+
+  .docs-permit-grid,
+  .docs-window-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .docs-window-slots {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .docs-viz-control-stack {
+    align-items: stretch;
+    width: 100%;
   }
 
   .docs-price-metrics {
@@ -1810,6 +2115,12 @@ a.docs-map-row:hover {
   }
 }
 
+@media (max-width: 640px) {
+  .game-stage-folio:has(.docs-layout) {
+    padding-bottom: 132px;
+  }
+}
+
 @media (max-width: 480px) {
   .docs-viz-plate {
     padding: 14px 12px;
@@ -1817,12 +2128,13 @@ a.docs-map-row:hover {
 
   .docs-viz-controls {
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
   }
 
   .docs-seg-btn {
-    padding: 6px 6px;
+    flex: 1 1 auto;
+    padding: 6px 8px;
     font-size: 0.74rem;
     text-align: center;
   }
@@ -1868,7 +2180,8 @@ a.docs-map-row:hover {
   }
 
   .docs-svg-puck,
-  .docs-svg-fill-marker {
+  .docs-svg-fill-marker,
+  .docs-svg-scale-beam {
     animation: none !important;
     transition: none !important;
   }
@@ -1888,7 +2201,8 @@ a.docs-map-row:hover {
 }
 
 .reduce-motion .docs-svg-puck,
-.reduce-motion .docs-svg-fill-marker {
+.reduce-motion .docs-svg-fill-marker,
+.reduce-motion .docs-svg-scale-beam {
   animation: none !important;
   transition: none !important;
 }
