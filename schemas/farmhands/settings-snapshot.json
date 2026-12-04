@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "41dbd03eb97d0775a84fb7bead72e4b90c5a0bf8",
+  "schemaCommit": "9b06f0deb07bc04f2bd83c01df28d46ec5c2cbdb",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -735,7 +735,7 @@
     },
     {
       "path": "schemas/farmhands/README.md",
-      "gitBlob": "9b1166bb99c6132cd78ebad91564194231920c7c"
+      "gitBlob": "d37dbbe7cf647b53a78cbfb6f3fbb6aa8532767f"
     },
     {
       "path": "schemas/farmhands/balancer.v1.schema.json",
@@ -758,5 +758,5 @@
       "gitBlob": "f88d744921d1a58f8eb17f78b748edcb417c5b70"
     }
   ],
-  "vectorCommit": "41dbd03eb97d0775a84fb7bead72e4b90c5a0bf8"
+  "vectorCommit": "9b06f0deb07bc04f2bd83c01df28d46ec5c2cbdb"
 }
