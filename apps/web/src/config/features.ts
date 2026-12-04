@@ -1,6 +1,7 @@
 import { flag, rawEnv } from "./env";
 
-/** Reserved for agent-proposed owner transactions. Its component renders nothing regardless of the flag. */
+/** Unreleased risky or Vault v2 features stay strictly off by default until explicitly enabled. */
 export const features = {
   agentProposals: flag(rawEnv.featureAgentProposals),
+  rangeOrders: flag(rawEnv.featureRangeOrders),
 } as const;

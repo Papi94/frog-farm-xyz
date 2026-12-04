@@ -4,8 +4,10 @@ import Link from "next/link";
 import { art } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
+import { RangeOrderLadder } from "@/components/RangeOrderLadder";
 import { SpotArt } from "@/components/SpotArt";
 import { PageHeading, Status } from "@/components/ui";
+import { features } from "@/config/features";
 import {
   deriveChainPerformance,
   deriveFarmhandStatus,
@@ -14,12 +16,23 @@ import {
   WEATHERVANE_STEPS,
 } from "@/lib/farmhandRoster";
 import { useActivity, useVaultState } from "@/lib/hooks";
+import type { RangeOrderHookAdapter } from "@/lib/rangeOrders";
+
+export interface FarmhandsScreenProps {
+  /** Optional FrogVault v2 range-order adapter rendered only when NEXT_PUBLIC_FEATURE_RANGE_ORDERS is enabled. */
+  rangeOrders?: {
+    adapter: RangeOrderHookAdapter;
+    marketSymbol?: string;
+    marketPriceUsd: number;
+    previewNotice?: string;
+  };
+}
 
 /**
  * Simplified Farmhands hub centered on one strategy family (Weathervane + Trench Digger + Balancer + Bring your own).
  * Answers the four live questions at a glance for the selected vault: status, journal, result vs holding, and actions.
  */
-export function FarmhandsScreen() {
+export function FarmhandsScreen({ rangeOrders }: FarmhandsScreenProps = {}) {
   const { config } = useFarm();
   const { vault } = useSelectedVault();
   const stateQuery = useVaultState(config, vault);
@@ -113,6 +126,16 @@ export function FarmhandsScreen() {
           </article>
         </div>
       </section>
+
+      {/* Feature-flagged FrogVault v2 Range Orders price fence ladder (off by default) */}
+      {features.rangeOrders && rangeOrders && (
+        <RangeOrderLadder
+          adapter={rangeOrders.adapter}
+          marketSymbol={rangeOrders.marketSymbol}
+          marketPriceUsd={rangeOrders.marketPriceUsd}
+          previewNotice={rangeOrders.previewNotice}
+        />
+      )}
 
       {/* One strategy family roster */}
       <section className="stack" aria-label="Farmhand roster">
