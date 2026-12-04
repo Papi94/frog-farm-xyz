@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 )
@@ -248,11 +250,20 @@ func number(raw json.RawMessage) (*json.Number, error) {
 	return &n, nil
 }
 
+// rat converts a JSON number, refusing an exponent beyond 30 in magnitude before converting, because big.Rat would
+// expand an exponent such as 1e99999999 into a huge integer.
 func rat(n json.Number) (*big.Rat, bool) {
-	if len(n) > 32 {
+	s := n.String()
+	if len(s) > 32 {
 		return nil, false
 	}
-	return new(big.Rat).SetString(n.String())
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.Atoi(strings.TrimLeft(s[i+1:], "+"))
+		if err != nil || e > 30 || e < -30 {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(s)
 }
 
 // integer accepts a JSON number with an integral value within [lo, hi], as JSON Schema's "integer" does (6.0 counts).

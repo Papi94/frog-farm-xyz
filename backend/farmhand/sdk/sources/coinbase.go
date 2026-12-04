@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
@@ -172,6 +173,9 @@ func (s CoinbaseCandles) Fetch(ctx context.Context) (sdk.Reading[sdk.Candles], e
 // must have exactly six numbers, a start aligned to the interval, positive prices with low and high bounding open and
 // close, and a non-negative volume. Rows come back newest first; the result is sorted oldest first.
 func ParseCoinbaseCandles(body []byte, interval time.Duration) (sdk.Candles, error) {
+	if len(body) > MaxCandleBodyBytes {
+		return nil, fmt.Errorf("%w: candles body over %d bytes", ErrFetch, MaxCandleBodyBytes)
+	}
 	var raw [][]json.RawMessage
 	if err := decodeOne(body, &raw); err != nil {
 		return nil, err
@@ -203,8 +207,9 @@ func ParseCoinbaseCandles(body []byte, interval time.Duration) (sdk.Candles, err
 				return nil, err
 			}
 		}
-		// Volume is only checked to be a non-negative number: it can exceed what prices fit in, and is not used.
-		if vol, ok := new(big.Rat).SetString(r[5].String()); !ok || vol.Sign() < 0 || len(r[5]) > 64 {
+		// Volume is only checked to be a bounded, non-negative number: it can exceed what prices fit in, and is not
+		// used, so it is never converted.
+		if !boundedNumber(string(r[5])) {
 			return nil, fmt.Errorf("%w: malformed volume", ErrFetch)
 		}
 		low, high, open, cls := v[0], v[1], v[2], v[3]
@@ -238,8 +243,12 @@ func completed(cs sdk.Candles, start, now time.Time) (sdk.Candles, error) {
 // numberE8 converts a JSON number to an integer with 8 decimals, truncating toward zero. It accepts exponents, which
 // Coinbase may use for very small prices, and rejects negative values and values that do not fit.
 func numberE8(n json.Number) (int64, error) {
+	// Check the shape first: big.Rat would expand an exponent such as 1e99999999 into a huge integer.
+	if !boundedNumber(n.String()) {
+		return 0, fmt.Errorf("%w: malformed number", ErrFetch)
+	}
 	r, ok := new(big.Rat).SetString(n.String())
-	if !ok || r.Sign() < 0 || len(n) > 40 {
+	if !ok || r.Sign() < 0 {
 		return 0, fmt.Errorf("%w: malformed number", ErrFetch)
 	}
 	r.Mul(r, new(big.Rat).SetInt64(100_000_000))
@@ -248,6 +257,30 @@ func numberE8(n json.Number) (int64, error) {
 		return 0, fmt.Errorf("%w: number out of range", ErrFetch)
 	}
 	return q.Int64(), nil
+}
+
+// MaxCandleBodyBytes bounds one candles response. A full page of 300 bars is about 30 KB.
+const MaxCandleBodyBytes = 128 << 10
+
+// maxExponent bounds a number's decimal exponent, so converting it stays cheap.
+const maxExponent = 30
+
+var numberShape = regexp.MustCompile(`^[0-9]{1,40}(\.[0-9]{1,40})?([eE][-+]?[0-9]{1,3})?$`)
+
+// boundedNumber reports whether s is a non-negative JSON number of at most 40 integer and 40 fractional digits and an
+// exponent of at most 30 in magnitude. It never converts s.
+func boundedNumber(s string) bool {
+	m := numberShape.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	if exp := m[2]; exp != "" {
+		e, err := strconv.Atoi(strings.TrimLeft(exp[1:], "+"))
+		if err != nil || e > maxExponent || e < -maxExponent {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeOne decodes exactly one JSON value, using json.Number for numbers.
