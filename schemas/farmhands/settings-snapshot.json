@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "0e9fe90623b299d04fa602eb73feedde38e28f34",
+  "schemaCommit": "8f2ab6f3e93339cd244caecfe7403bf02df22f43",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -850,8 +850,36 @@
       "gitBlob": "c935bf19fb7826460e6fc0b35aaef9dc3c34158f"
     },
     {
+      "path": "schemas/examples/farmhands/weathervane.v3/invalid/exit-null.json",
+      "gitBlob": "56d897e3d9930fbdc1fc9c30a68dd446527511e2"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/invalid/exit-number.json",
+      "gitBlob": "906f4e8fca7c6e55d1ec08b487c49ba2ada2de1d"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/invalid/exit-string.json",
+      "gitBlob": "af3d0453f1c3f1acbeb5b87e6632a23c7a2a10f9"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/rules/asset-is-stable.json",
+      "gitBlob": "10457da190f81cf54e602522e885b1b3326357cd"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/valid/exit-before-expiry.json",
+      "gitBlob": "778aeac0b3ae87590c86811ccd8aee79e1937550"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/valid/exit-disabled.json",
+      "gitBlob": "d2330baabbb430140ec7302bfa4d77795c24895b"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v3/valid/hedera-btc-defaults.json",
+      "gitBlob": "49c70925a834dffd0bb4ac892651f614dc540e06"
+    },
+    {
       "path": "schemas/farmhands/README.md",
-      "gitBlob": "2832747c9034d0f91c42f0a8a7ef196ae02fa366"
+      "gitBlob": "246a5a7766580dc64f8ca098daa17213d959d8b3"
     },
     {
       "path": "schemas/farmhands/balancer.v1.schema.json",
@@ -871,7 +899,7 @@
     },
     {
       "path": "schemas/farmhands/vectors.json",
-      "gitBlob": "43c4f1cd61186c91a5032cd7dab755fba1e3b8e7"
+      "gitBlob": "9cf06d1217b4ffd8ab8aa35e7b067af6181f1c03"
     },
     {
       "path": "schemas/farmhands/weathervane.v1.schema.json",
@@ -880,7 +908,11 @@
     {
       "path": "schemas/farmhands/weathervane.v2.schema.json",
       "gitBlob": "f88d744921d1a58f8eb17f78b748edcb417c5b70"
+    },
+    {
+      "path": "schemas/farmhands/weathervane.v3.schema.json",
+      "gitBlob": "59459da4ae73a8153d13f4f936ddc4892b18524c"
     }
   ],
-  "vectorCommit": "0e9fe90623b299d04fa602eb73feedde38e28f34"
+  "vectorCommit": "8f2ab6f3e93339cd244caecfe7403bf02df22f43"
 }
