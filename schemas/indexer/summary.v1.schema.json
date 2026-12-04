@@ -787,6 +787,8 @@
         "kind",
         "farmhand",
         "operator",
+        "settingsStatus",
+        "settingsInvalidCode",
         "settings",
         "hiredAt",
         "state",
@@ -813,6 +815,26 @@
         },
         "operator": {
           "$ref": "#/$defs/address"
+        },
+        "settingsStatus": {
+          "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check, and farmhand and settings are set. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. For missing and invalid, farmhand and settings are null and the Farmhand holds.",
+          "enum": [
+            "verified",
+            "missing",
+            "invalid",
+            null
+          ]
+        },
+        "settingsInvalidCode": {
+          "description": "The settings verifier code (backend/internal/settings), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/code"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "settings": {
           "description": "The verified owner-signed settings of a hosted plan. null for BYO.",
@@ -945,6 +967,117 @@
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsStatus": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              },
+              "settings": {
+                "type": "object"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settingsStatus"
+            ],
+            "properties": {
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settingsStatus"
+            ],
+            "properties": {
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "string"
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": {

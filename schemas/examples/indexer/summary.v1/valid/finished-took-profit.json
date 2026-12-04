@@ -4,20 +4,20 @@
   "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
   "owner": "0x53aa000000000000000000000000000000c092c9",
   "asOf": {
-    "block": 43922302,
-    "time": "1796388600"
+    "block": 43930000,
+    "time": "1796400000"
   },
   "chainNote": null,
   "money": {
-    "worthTodayUsdE6": "509910000",
+    "worthTodayUsdE6": "515252000",
     "totalDepositedUsdE6": "600000000",
     "totalWithdrawnUsdE6": "100000000",
     "netDepositedUsdE6": "500000000",
-    "gainLossUsdE6": "9910000",
-    "gainLossBps": "198",
+    "gainLossUsdE6": "15252000",
+    "gainLossBps": "305",
     "holdDepositsNowUsdE6": "500000000",
     "marketMoveUsdE6": "0",
-    "planTradesEffectUsdE6": "9910000",
+    "planTradesEffectUsdE6": "15252000",
     "byToken": [
       {
         "token": "0x600d000000000000000000000000000000000001",
@@ -25,12 +25,12 @@
         "decimals": 6,
         "depositedRaw": "600000000",
         "withdrawnRaw": "100000000",
-        "balanceNowRaw": "350000000",
+        "balanceNowRaw": "432626000",
         "priceE8": "100000000",
         "priceRoundId": "18446744073709552229",
-        "priceUpdatedAt": "1796388200",
+        "priceUpdatedAt": "1796399800",
         "priceStatus": "fresh",
-        "worthTodayUsdE6": "350000000"
+        "worthTodayUsdE6": "432626000"
       },
       {
         "token": "0x9a65000000000000000000000000000000000002",
@@ -38,18 +38,18 @@
         "decimals": 8,
         "depositedRaw": "0",
         "withdrawnRaw": "0",
-        "balanceNowRaw": "293000",
-        "priceE8": "5297610000000",
-        "priceRoundId": "18446744073709562434",
-        "priceUpdatedAt": "1796388461",
+        "balanceNowRaw": "146500",
+        "priceE8": "5640000000000",
+        "priceRoundId": "18446744073709562490",
+        "priceUpdatedAt": "1796399900",
         "priceStatus": "fresh",
-        "worthTodayUsdE6": "155219973"
+        "worthTodayUsdE6": "82626000"
       }
     ],
     "pricing": {
       "partial": false,
       "partialReasons": [],
-      "oldestPriceAt": "1796388200"
+      "oldestPriceAt": "1796399800"
     },
     "nativeExcluded": {
       "symbol": "HBAR",
@@ -60,7 +60,9 @@
     "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
     "kind": "hosted",
     "farmhand": "trench-digger",
-    "operator": "0x8959000000000000000000000000000000d05b00",
+    "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "settingsStatus": "verified",
+    "settingsInvalidCode": null,
     "settings": {
       "schema": "trench-digger.v2",
       "hash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
@@ -81,13 +83,13 @@
     "endsAt": "1798949268",
     "liveness": {
       "status": "live",
-      "lastCheckAt": "1796388600",
-      "nextCheckAt": "1796388900"
+      "lastCheckAt": "1796400000",
+      "nextCheckAt": "1796400300"
     },
     "latest": {
       "grantId": "7",
-      "sequence": "126",
-      "reasonCode": "take-profit-waiting"
+      "sequence": "140",
+      "reasonCode": "finished-took-profit"
     },
     "grants": [
       {
@@ -112,9 +114,9 @@
         "role": "sell",
         "tokenIn": "0x9a65000000000000000000000000000000000002",
         "tokenOut": "0x600d000000000000000000000000000000000001",
-        "maxAmountPerTradeRaw": "440000",
-        "totalBudgetRaw": "440000",
-        "spentRaw": "0",
+        "maxAmountPerTradeRaw": "322300",
+        "totalBudgetRaw": "322300",
+        "spentRaw": "146500",
         "expiry": "1798949268",
         "revoked": false,
         "window": {
@@ -138,33 +140,33 @@
           "decimals": 6
         },
         "book": {
-          "fills": 3,
-          "fingerprint": "0xabababababababababababababababababababababababababababababababab",
-          "units": "293000",
-          "cost": "150000000",
+          "fills": 4,
+          "fingerprint": "0xefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "units": "146500",
+          "cost": "75000000",
           "bought": "293000",
-          "sold": "0",
-          "realized": "0",
+          "sold": "146500",
+          "realized": "7626000",
           "avgCostE8": "5119453924914",
-          "basisE8": "15000000000",
-          "valueE8": "15522000000",
-          "upBps": "348",
-          "resultSinceHireUsdE6": "5220000",
-          "vaultHoldsRaw": "293000",
+          "basisE8": "7500000000",
+          "valueE8": "8262600000",
+          "upBps": "1016",
+          "resultSinceHireUsdE6": "15252000",
+          "vaultHoldsRaw": "146500",
           "oversell": false
         },
         "takeProfit": {
           "upPct": 10,
           "targetBps": "1000",
-          "reached": false,
+          "reached": true,
           "sellAmountRaw": "146500",
-          "finished": false
+          "finished": true
         },
         "price": {
-          "assetE8": "5297610000000",
+          "assetE8": "5640000000000",
           "stableE8": "100000000",
-          "roundId": "18446744073709562434",
-          "updatedAt": "1796388461"
+          "roundId": "18446744073709562490",
+          "updatedAt": "1796399900"
         }
       }
     ]
