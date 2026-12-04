@@ -86,6 +86,9 @@ type Settings struct {
 	Exit Exit `json:"exit"`
 	// Schema is the schema id the document was written for.
 	Schema string `json:"schema"`
+	// MaxSlippageBps is the owner's slippage limit below a fresh venue quote: maxSlippageBps, or
+	// sdk.DefaultMaxSlippageBps when the document omits it.
+	MaxSlippageBps int64 `json:"maxSlippageBps"`
 }
 
 type wire struct {
@@ -94,6 +97,7 @@ type wire struct {
 	Rulebook            *string           `json:"rulebook"`
 	ChainID             json.RawMessage   `json:"chainId"`
 	Stable              *string           `json:"stable"`
+	MaxSlippageBps      json.RawMessage   `json:"maxSlippageBps"`
 	Assets              []string          `json:"assets"`
 	Triggers            []json.RawMessage `json:"triggers"`
 	BuySize             *string           `json:"buySize"`
@@ -150,7 +154,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 	nums := map[string]*json.Number{}
 	for name, raw := range map[string]json.RawMessage{
 		"chainId": w.ChainID, "deeperDipMultiplier": w.DeeperDipMultiplier, "cooldownHours": w.CooldownHours,
-		"maxBuysPerDay": w.MaxBuysPerDay, "maxSourceGapPct": w.MaxSourceGapPct,
+		"maxBuysPerDay": w.MaxBuysPerDay, "maxSourceGapPct": w.MaxSourceGapPct, "maxSlippageBps": w.MaxSlippageBps,
 	} {
 		n, err := number(raw)
 		if err != nil {
@@ -163,6 +167,12 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		return Settings{}, fmt.Errorf("chainId: %w", err)
 	}
 	s.ChainID = uint64(chain)
+	s.MaxSlippageBps = sdk.DefaultMaxSlippageBps
+	if n := nums["maxSlippageBps"]; n != nil {
+		if s.MaxSlippageBps, err = integer(*n, 1, sdk.MaxSlippageBpsLimit); err != nil {
+			return Settings{}, fmt.Errorf("maxSlippageBps: %w", err)
+		}
+	}
 	if !addressPattern.MatchString(*w.Stable) {
 		return Settings{}, errors.New("stable must be a lowercase 0x address")
 	}

@@ -60,7 +60,7 @@ var planEntries = map[string]Entry{
 	"amount-above-cap":             entry("plan", "A buy size in the settings is above the permit's cap for one trade."),
 	"max-buys-above-rate":          entry("plan", "The daily buy limit in the settings is above what the permit window allows."),
 	"token-not-allowed":            entry("plan", "A token in the settings is not allowed on this vault."),
-	"oracle-check-disabled":        entry("plan", "The vault price check is off for a token in the settings."),
+	"oracle-check-disabled":        entry("plan", "A token in the settings has the vault price check on but no price feed."),
 	"spread-above-default":         entry("plan", "A token's allowed spread is above the default of 1 percent."),
 	"staleness-above-default":      entry("plan", "A token's price feed may be older than the default allows."),
 	"feed-stale":                   entry("plan", "A token's price feed is out of date."),

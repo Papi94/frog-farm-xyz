@@ -1,5 +1,5 @@
 {
-  "description": "The token rules cover every basket asset.",
+  "description": "The token rules cover every basket asset; an asset with the price check off is accepted.",
   "settings": {
     "schemaVersion": "1",
     "farmhand": "weathervane",
@@ -69,10 +69,5 @@
       }
     ]
   },
-  "expect": [
-    {
-      "code": "oracle-check-disabled",
-      "path": "/basket/0/asset"
-    }
-  ]
+  "expect": []
 }

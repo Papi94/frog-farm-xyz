@@ -189,14 +189,16 @@ export function buildCustomBasketSetup({
     const spread = Number(row.spreadBps || DEFAULT_SPREAD_BPS);
     const maxAge = Math.round(Number(row.maxAgeHours || DEFAULT_MAX_FEED_AGE_SECONDS / 3600) * 3600);
     if (row.disableOracle) {
-      warnings.push(`${row.symbol}: Chainlink price check is disabled.`);
+      warnings.push(`${row.symbol}: Chainlink price check is off. Trades use your slippage limit below a fresh venue quote.`);
     }
     tokenInputs.push({
       token: getAddress(row.address),
       config: {
         allowed: true,
         oracleCheckDisabled: row.disableOracle,
-        feed: row.disableOracle ? "0x0000000000000000000000000000000000000000" : getAddress(row.feed.trim()),
+        // A feed the owner entered stays configured with the check off, so the token is still priced for display.
+        feed: row.disableOracle && !isAddress(row.feed.trim(), { strict: false })
+          ? "0x0000000000000000000000000000000000000000" : getAddress(row.feed.trim()),
         maxSpreadBps: spread,
         maxStaleness: maxAge,
       },

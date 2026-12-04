@@ -57,6 +57,28 @@ it("compares the Hedera adapter quote and its inventory with the vault floor", a
   expect(call).toHaveBeenCalledWith(expect.objectContaining({ account: owner, to: vault, blockNumber: 100n }));
 });
 
+it("treats a price check that is off as a quote-bounded pass, and a missing floor read as unavailable", async () => {
+  const snapshot: HireSnapshot = { blockNumber: 100n, nowSeconds: 1_000n, owner, vault, operator, firstGrantId: 1n, prices: new Map(), checks: [] };
+  const route = encodeTokenPair(stable.address, asset.address);
+  const grant: BuiltGrant = { side: "buy", route, encoding: "token-pair", params: {
+    tokenIn: stable.address, tokenOut: asset.address, operator, adapter: registry.adapter!.address,
+    expiry: 6_000n, routeHashes: [routeHash(route)], windowSeconds: 21_600, maxExecutionsPerWindow: 1,
+    maxAmountPerTrade: 1_000_000n, totalBudget: 5_000_000n,
+  } };
+  const floor = encodeFunctionResult({ abi: frogVaultAbi, functionName: "priceFloor", result: [false, 0n] });
+  const data = encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall", result: [floor] });
+  const readContract = vi.fn(async ({ functionName }: { functionName: string }) =>
+    functionName === "feeds" ? [asset.feed.address, 90_000] : functionName === "quote" ? 90n : 1_000n);
+  const off = await checkHireRoutes({ call: vi.fn().mockResolvedValue({ data }), readContract } as unknown as PublicClient,
+    hederaTestnetConfig, registry, snapshot, [], [grant]);
+  expect(off.map(({ code, severity }) => [code, severity])).toEqual([["route-exists", "ok"], ["price-check-off", "ok"]]);
+  expect(off[1].text).toContain("Price check off for tWBTC buys; trades use your slippage limit below a fresh quote.");
+
+  const failed = await checkHireRoutes({ call: vi.fn().mockRejectedValue(new Error("rpc")), readContract } as unknown as PublicClient,
+    hederaTestnetConfig, registry, snapshot, [], [grant]);
+  expect(failed.map(({ code }) => code)).toEqual(["route-exists", "quote-unavailable"]);
+});
+
 it("finds the newest active grant for a settings-only update and skips revoked or foreign grants", async () => {
   const now = 1_000n;
   const adapter = registry.adapter!.address;

@@ -187,7 +187,7 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
               label: "oracleCheckDisabled",
               value: String(c.oracleCheckDisabled),
               warning: c.oracleCheckDisabled
-                ? "Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink."
+                ? "Price check off: the vault sets no Chainlink floor for this token. Farmhands bound each trade by a fresh venue quote less your slippage limit."
                 : undefined,
             },
             {
@@ -209,7 +209,7 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
             { label: "maxStaleness", value: `${c.maxStaleness} s (${formatDuration(c.maxStaleness)})` },
           ];
           if (c.oracleCheckDisabled) {
-            warnings.push(`${symbolOf(ctx, s.token)}: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.`);
+            warnings.push(`${symbolOf(ctx, s.token)}: price check off. Swaps have no on-chain oracle floor; Farmhands use your slippage limit below a fresh venue quote.`);
           }
           return { title: `settings[${i}]`, fields };
         }),
@@ -269,8 +269,8 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
         if (floor && "error" in floor) {
           floorValue = `unavailable: ${floor.error}`;
         } else if (floor && !floor.oracleChecked) {
-          floorValue = "none (oracle check disabled for a token in this grant)";
-          floorWarning = "No oracle floor: the operator's own minimum is the only output protection.";
+          floorValue = "none (price check off for a token in this grant)";
+          floorWarning = "No oracle floor: each trade's minimum output comes from a fresh venue quote less your slippage limit, and the vault requires it to be above zero.";
         } else if (floor) {
           floorValue = `${formatRawAmount(floor.floor, outMeta?.decimals, outMeta?.symbol)} for ${formatRawAmount(
             g.maxAmountPerTrade,
@@ -286,7 +286,9 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
         ]);
         fields.push({
           label: "default Farmhand",
-          value: eligibility.eligible ? "eligible" : "will refuse this grant",
+          value: eligibility.eligible
+            ? eligibility.notes.length ? `eligible. ${eligibility.notes.join(" ")}` : "eligible"
+            : "will refuse this grant",
           warning: eligibility.eligible ? undefined : eligibility.reasons.join(" "),
         });
 

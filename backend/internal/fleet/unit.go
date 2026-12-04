@@ -20,6 +20,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
@@ -198,7 +199,9 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	}
 	feeds := map[common.Address]common.Address{}
 	for _, t := range chain.Tokens {
-		feeds[t.Address] = t.Feed
+		if t.Feed != (common.Address{}) {
+			feeds[t.Address] = t.Feed
+		}
 	}
 	exe := chain.Execution
 	var maxFee *big.Int
@@ -235,6 +238,11 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		ChainID: chain.ChainID, Params: prm, Operator: cfg.Operator, ExpectedFeeds: feeds, MarketOpen: chain.MarketHours.IsOpen,
 		DecisionTTL: time.Duration(exe.DecisionTTLSeconds) * time.Second, Deadline: time.Duration(exe.DeadlineSeconds) * time.Second,
 		Preflight: checker,
+		// The minimum output: the vault floor and a fresh on-chain venue quote less the owner's slippage limit from
+		// the signed settings, or the quote bound alone for a token whose price check is off.
+		Quotes: &minout.Venue{Caller: f.backend, Vault: k.vault, QuoterV2: chain.Uniswap.QuoterV2, V4Quoter: chain.Uniswap.V4Quoter,
+			Guarded: chain.Uniswap.GuardedAdapters},
+		MaxSlippageBps: eng.MaxSlippageBps(),
 	}, vc, cfg.Resolver)
 	if err != nil {
 		return nil, err
@@ -327,7 +335,7 @@ func fromRecord(e JournalEntry, rec audit.Record, interval time.Duration) Journa
 		if len(e.Reasons) == 0 && t.Outcome.Hold != nil {
 			e.Reasons = []sdk.Reason{*t.Outcome.Hold}
 		}
-		e.State, e.Watch = string(t.Outcome.State), t.Outcome.Watch
+		e.State, e.Watch, e.Notes = string(t.Outcome.State), t.Outcome.Watch, t.Outcome.Notes
 	}
 	switch {
 	case rec.Execution != nil && (rec.Execution.Submitted || rec.Execution.Signed):

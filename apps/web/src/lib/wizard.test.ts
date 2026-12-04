@@ -47,7 +47,7 @@ describe("setup wizard", () => {
     ]);
   });
 
-  it("allows turning the Chainlink price check off without double-confirmation friction", () => {
+  it("allows turning the price check off without double-confirmation friction", () => {
     const off = buildWizardSetup(
       form((f) => {
         f.tokens[1].disableOracle = true;
@@ -57,9 +57,7 @@ describe("setup wizard", () => {
     );
     expect(off.errors).toEqual([]);
     expect(off.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
-    expect(off.warnings[0]).toBe(
-      "NVDAc: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.",
-    );
+    expect(off.warnings[0]).toMatch(/NVDAc: price check off.*slippage limit/);
   });
 
   it("requires a feed for an oracle-checked token without one in config", () => {

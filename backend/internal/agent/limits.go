@@ -19,6 +19,10 @@ const (
 	BlockAdapterDisabled  = "adapter-disabled"
 	BlockAdapterNotPinned = "adapter-not-pinned"
 	BlockTokenNotPinned   = "token-not-pinned"
+	BlockTokenNotAllowed  = "token-not-allowed"
+	// BlockOracleUnchecked is no longer listed: a token whose vault price check is off trades with its minimum output
+	// bounded by a fresh venue quote less the slippage limit (quote_within_grant), and quote-unavailable blocks when
+	// there is no quote. The code stays reserved so older clients still parse.
 	BlockOracleUnchecked  = "oracle-unchecked"
 	BlockBudgetUsed       = "budget-used"
 	BlockWindowFull       = "window-full"
@@ -51,32 +55,36 @@ type TokenRef struct {
 // GrantLimits is the grant_limits result. Raw amounts are tokenIn base units as decimal strings; times are unix
 // seconds as decimal strings.
 type GrantLimits struct {
-	GrantID                string   `json:"grantId"`
-	Block                  uint64   `json:"block"`
-	BlockTime              string   `json:"blockTime"`
-	Operator               string   `json:"operator"`
-	OperatorKind           string   `json:"operatorKind"`
-	Adapter                string   `json:"adapter"`
-	AdapterEnabled         bool     `json:"adapterEnabled"`
-	AdapterPinned          bool     `json:"adapterPinned"`
-	AdapterTier            *int     `json:"adapterTier"`
-	TokenIn                TokenRef `json:"tokenIn"`
-	TokenOut               TokenRef `json:"tokenOut"`
-	OracleChecked          bool     `json:"oracleChecked"`
-	MaxAmountPerTradeRaw   string   `json:"maxAmountPerTradeRaw"`
-	TotalBudgetRaw         string   `json:"totalBudgetRaw"`
-	SpentRaw               string   `json:"spentRaw"`
-	RemainingBudgetRaw     string   `json:"remainingBudgetRaw"`
-	VaultTokenInBalanceRaw string   `json:"vaultTokenInBalanceRaw"`
-	MaxExecutableNowRaw    string   `json:"maxExecutableNowRaw"`
-	Expiry                 string   `json:"expiry"`
-	SecondsUntilExpiry     string   `json:"secondsUntilExpiry"`
-	Revoked                bool     `json:"revoked"`
-	Expired                bool     `json:"expired"`
-	MaxExecutionsPerWindow uint32   `json:"maxExecutionsPerWindow"`
-	WindowSeconds          uint32   `json:"windowSeconds"`
-	ExecutionsRemaining    string   `json:"executionsRemaining"`
-	WindowResetsAt         string   `json:"windowResetsAt"`
+	GrantID        string   `json:"grantId"`
+	Block          uint64   `json:"block"`
+	BlockTime      string   `json:"blockTime"`
+	Operator       string   `json:"operator"`
+	OperatorKind   string   `json:"operatorKind"`
+	Adapter        string   `json:"adapter"`
+	AdapterEnabled bool     `json:"adapterEnabled"`
+	AdapterPinned  bool     `json:"adapterPinned"`
+	AdapterTier    *int     `json:"adapterTier"`
+	TokenIn        TokenRef `json:"tokenIn"`
+	TokenOut       TokenRef `json:"tokenOut"`
+	// OracleChecked is true when the vault's price check is on for both tokens, so FrogVault.priceFloor gives a floor.
+	OracleChecked bool `json:"oracleChecked"`
+	// PriceCheck is "on" when OracleChecked, else "off": the minimum output then comes from a fresh venue quote less
+	// the slippage limit, and the vault only requires it to be non-zero.
+	PriceCheck             string `json:"priceCheck"`
+	MaxAmountPerTradeRaw   string `json:"maxAmountPerTradeRaw"`
+	TotalBudgetRaw         string `json:"totalBudgetRaw"`
+	SpentRaw               string `json:"spentRaw"`
+	RemainingBudgetRaw     string `json:"remainingBudgetRaw"`
+	VaultTokenInBalanceRaw string `json:"vaultTokenInBalanceRaw"`
+	MaxExecutableNowRaw    string `json:"maxExecutableNowRaw"`
+	Expiry                 string `json:"expiry"`
+	SecondsUntilExpiry     string `json:"secondsUntilExpiry"`
+	Revoked                bool   `json:"revoked"`
+	Expired                bool   `json:"expired"`
+	MaxExecutionsPerWindow uint32 `json:"maxExecutionsPerWindow"`
+	WindowSeconds          uint32 `json:"windowSeconds"`
+	ExecutionsRemaining    string `json:"executionsRemaining"`
+	WindowResetsAt         string `json:"windowResetsAt"`
 	// Route is the pinned route the agent would use, null when the adapter or a token is not pinned. RouteAllowed is
 	// FrogVault.isRouteAllowed for its hash.
 	Route        *string `json:"route"`
@@ -179,15 +187,22 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 			return nil, fail(CodeRPCUnavailable)
 		}
 	}
-	oracleChecked := true
+	oracleChecked, allowed := true, true
 	for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
 		cfg, err := vc.GetToken(ctx, t)
 		if err != nil {
 			return nil, fail(CodeRPCUnavailable)
 		}
+		if !cfg.Allowed {
+			allowed = false
+		}
 		if !cfg.Allowed || cfg.OracleCheckDisabled {
 			oracleChecked = false
 		}
+	}
+	priceCheck := "on"
+	if !oracleChecked {
+		priceCheck = "off"
 	}
 	now := head.Time
 	st := &limitsState{id: id, grant: g, head: head, balance: balance}
@@ -202,6 +217,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		TokenIn:                a.tokenRef(g.TokenIn),
 		TokenOut:               a.tokenRef(g.TokenOut),
 		OracleChecked:          oracleChecked,
+		PriceCheck:             priceCheck,
 		MaxAmountPerTradeRaw:   dec(g.MaxAmountPerTrade),
 		TotalBudgetRaw:         dec(g.TotalBudget),
 		SpentRaw:               dec(g.Spent),
@@ -257,7 +273,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	add(!inPinned || !outPinned, BlockTokenNotPinned)
 	add(o.Route == nil, BlockRouteNotPinned)
 	add(o.Route != nil && !o.RouteAllowed, BlockRouteNotAllowed)
-	add(!oracleChecked, BlockOracleUnchecked)
+	add(!allowed, BlockTokenNotAllowed)
 	add(g.Remaining().Sign() == 0, BlockBudgetUsed)
 	add(rl.Remaining == 0, BlockWindowFull)
 	add(balance.Sign() == 0, BlockNoVaultBalance)

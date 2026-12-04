@@ -80,6 +80,11 @@ type Chain struct {
 	Owner common.Address
 	// NoDeadline counts header reads whose context had no deadline.
 	NoDeadline int
+	// PriceCheckOff lists tokens whose vault price check the owner turned off: priceFloor then returns (false, 0) for
+	// a grant with one, and execute requires a non-zero minimum, as FrogVault does.
+	PriceCheckOff map[common.Address]bool
+	// QuoteReverts makes OracleSwapAdapter.quote revert, as with a feed missing on the adapter.
+	QuoteReverts bool
 }
 
 // Unpinned is a token no manifest pins. Grant 3 buys it.
@@ -204,6 +209,9 @@ func (c *Chain) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int
 			return nil, err
 		}
 		c.count(m.Name)
+		if c.QuoteReverts {
+			return nil, revert("MinOutputRequired") // any custom error: the adapter's own errors are not in the vault ABI
+		}
 		return pack(m, fair(args[0].(common.Address), args[1].(common.Address), args[2].(*big.Int), 50)), nil
 	default:
 		// Any other address answers as an ERC-20; pinned tokens outside the fixture hold nothing.
@@ -246,10 +254,14 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 	case "getToken":
 		t := args[0].(common.Address)
 		feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC}[t]
-		cfg := vault.TokenConfig{Allowed: feed != (common.Address{}), Feed: feed, MaxSpreadBps: 100, MaxStaleness: 90000}
+		cfg := vault.TokenConfig{Allowed: feed != (common.Address{}), Feed: feed, MaxSpreadBps: 100, MaxStaleness: 90000,
+			OracleCheckDisabled: c.PriceCheckOff[t]}
 		return pack(m, cfg), nil
 	case "priceFloor":
 		g, _ := grant(0)
+		if c.PriceCheckOff[g.TokenIn] || c.PriceCheckOff[g.TokenOut] {
+			return pack(m, false, new(big.Int)), nil
+		}
 		return pack(m, true, fair(g.TokenIn, g.TokenOut, args[1].(*big.Int), 100)), nil
 	case "isRouteAllowed":
 		g, _ := grant(0)
@@ -268,6 +280,8 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 			return nil, revert("AmountAboveTradeLimit")
 		case amountIn.Cmp(g.Remaining()) > 0:
 			return nil, revert("BudgetExceeded")
+		case minOut.Sign() == 0 && (c.PriceCheckOff[g.TokenIn] || c.PriceCheckOff[g.TokenOut]):
+			return nil, revert("MinOutputRequired")
 		}
 		out := fair(g.TokenIn, g.TokenOut, amountIn, 50)
 		if out.Cmp(minOut) < 0 {

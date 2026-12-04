@@ -721,8 +721,11 @@ type JournalEntry struct {
 	Basis    *audit.BasisCheck `json:"basis,omitempty"`
 	// State is the strategy's state after the tick (sdk.State, such as waiting, paused, or buying), Watch what would
 	// make it act next, and NextCheckAt the unix time of the next scheduled tick, as the signed v2 report carries them.
-	State       string       `json:"state,omitempty"`
-	Watch       []sdk.Reason `json:"watch,omitempty"`
+	State string       `json:"state,omitempty"`
+	Watch []sdk.Reason `json:"watch,omitempty"`
+	// Notes are the engine's facts about the traded tokens: price-check-off with the owner's slippage limit for a
+	// token whose vault price check is off, and not-priced for one of those without a feed.
+	Notes       []sdk.Reason `json:"notes,omitempty"`
 	NextCheckAt int64        `json:"nextCheckAt,omitempty"`
 	// Trigger is what started the serve: tick, or hire from the hire watcher.
 	Trigger string `json:"trigger,omitempty"`

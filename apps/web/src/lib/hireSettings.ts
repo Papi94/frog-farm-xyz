@@ -7,12 +7,24 @@ import { ceilDivide } from "@/farmhands/costbasis/costbasis";
 import type { TrenchDiggerV2Settings } from "@/farmhands/settings/generated";
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import { buildSettingsTransaction, type SettingsTransaction } from "@/farmhands/settings/transaction";
-import { deeperBuySize, hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, TRENCH_DIGGER_DEFAULT_EXIT,
-  type FarmhandSettings, type SettingsPermitToken, type TrenchDiggerExit } from "@/farmhands/settings/validation";
+import {
+  DEFAULT_MAX_SLIPPAGE_BPS,
+  deeperBuySize,
+  hireCadenceIssue,
+  MAX_SLIPPAGE_BPS,
+  readFarmhandSettings,
+  settingsBasket,
+  settingsForNewHire,
+  TRENCH_DIGGER_DEFAULT_EXIT,
+  type FarmhandSettings,
+  type SettingsPermitToken,
+  type TrenchDiggerExit,
+} from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
 import { orderedGrantIds, replacementRevokeCall } from "./grantReplacement";
 import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
+import { priceCheckOffLine, type PriceCheckState } from "./priceCheck";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
 import { encodeGrant, validateGrant, type GrantParamsInput, type GrantValidationContext } from "./vaultCalls";
@@ -41,6 +53,8 @@ export interface WeathervaneSettingsV2 {
   fillCostAlertBps?: number;
   decisionModel: DecisionModelMode;
   newsGate: NewsGateMode;
+  /** The owner's slippage limit below a fresh venue quote, 1 to 500 bps. Absent means 50. */
+  maxSlippageBps?: number;
 }
 
 export type TrenchDiggerTrigger =
@@ -63,6 +77,8 @@ export interface TrenchDiggerSettingsV1 {
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
   newsGate: NewsGateMode;
+  /** The owner's slippage limit below a fresh venue quote, 1 to 500 bps. Absent means 50. */
+  maxSlippageBps?: number;
 }
 
 export type FarmhandSettingsPayload =
@@ -71,6 +87,8 @@ export type FarmhandSettingsPayload =
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
 
+export { formatBpsPercent, priceCheckOffLine, type PriceCheckState } from "./priceCheck";
+
 export interface BasketAssetCheck {
   address: Address;
   symbol: string;
@@ -78,6 +96,8 @@ export interface BasketAssetCheck {
   label: string;
   detail: string;
   feedDescription?: string;
+  /** The vault's price check for the token, when the vault's token setting was read. */
+  priceCheck?: PriceCheckState;
 }
 
 export interface HireBasketRow {
@@ -126,6 +146,12 @@ export interface HireSettingsDraft {
   priceSource: PriceSourceMode;
   maxSourceGapPct: number;
   exit?: TrenchDiggerExit;
+  /**
+   * The owner's slippage limit below a fresh venue quote, in bps (1 to 500). undefined leaves it out of the signed
+   * settings, which means the 50 bps default. It bounds every trade's minimum output, and is the only bound when the
+   * vault's price check is off for a traded token.
+   */
+  maxSlippageBps?: number;
 }
 
 export interface HireValidationFix {
@@ -420,6 +446,7 @@ export function buildCanonicalSettings(
       ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
+      ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
     };
     return encodeBundle("weathervane.v2", payload);
   }
@@ -440,6 +467,7 @@ export function buildCanonicalSettings(
     maxSourceGapPct: draft.maxSourceGapPct,
     newsGate: draft.newsGate,
     exit: draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT,
+    ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
   };
   return encodeBundle("trench-digger.v2", payload);
 }
@@ -1116,6 +1144,17 @@ export function validateHireSettings(
     }
   }
 
+  if (draft.maxSlippageBps !== undefined &&
+      (!Number.isInteger(draft.maxSlippageBps) || draft.maxSlippageBps < 1 || draft.maxSlippageBps > MAX_SLIPPAGE_BPS)) {
+    issues.push({
+      id: "max-slippage-bounds",
+      field: "maxSlippageBps",
+      severity: "error",
+      message: `The slippage limit must be a whole number of basis points from 1 to ${MAX_SLIPPAGE_BPS} (0.01% to ${MAX_SLIPPAGE_BPS / 100}%).`,
+      fix: { label: `Use the default of ${DEFAULT_MAX_SLIPPAGE_BPS / 100}%`, apply: (d) => ({ ...d, maxSlippageBps: undefined }) },
+    });
+  }
+
   if (draft.farmhand === "blue-chip") {
     issues.push({
       id: "bc-coming-later",
@@ -1216,8 +1255,10 @@ export function deriveBasketAssetChecks(input: {
   state?: VaultState;
   basket: readonly HireBasketRow[];
   routeChecks?: readonly RouteAvailability[];
+  /** The draft's slippage limit, for the price-check-off line. Absent means the default. */
+  maxSlippageBps?: number;
 }): BasketAssetCheck[] {
-  const { config, state, basket, routeChecks = [] } = input;
+  const { config, state, basket, routeChecks = [], maxSlippageBps } = input;
   const hasFactory = Boolean(config.factory);
 
   return basket.map((row) => {
@@ -1240,20 +1281,38 @@ export function deriveBasketAssetChecks(input: {
     const blockedRoute = routeChecks.find(
       (rc) =>
         (rc.tokenIn.toLowerCase() === row.address.toLowerCase() || rc.tokenOut.toLowerCase() === row.address.toLowerCase()) &&
-        rc.cap.kind !== "passes",
+        rc.cap.kind !== "passes" && rc.cap.kind !== "price-check-off",
     );
+    const priceCheck: PriceCheckState | undefined = liveToken?.config.allowed
+      ? liveToken.config.oracleCheckDisabled ? "off" : "on" : undefined;
     if (blockedRoute || config.routeUnavailable) {
       return {
         address: row.address,
         symbol: row.symbol,
         status: "blocked-price",
         label: "Blocked by the price check",
-        detail: config.routeUnavailable ?? "Current pool quote sits below the vault's Chainlink floor.",
+        detail: config.routeUnavailable ?? (blockedRoute?.cap.kind === "unavailable"
+          ? "The swap venue could not quote this route right now, so trades hold until it can."
+          : "Current pool quote sits below the vault's Chainlink floor."),
         feedDescription: feed?.description,
+        priceCheck,
       };
     }
 
-    if (liveToken && liveToken.config.allowed && !liveToken.config.oracleCheckDisabled && liveToken.balance && liveToken.balance > 0n && liveToken.usdValue === undefined) {
+    if (priceCheck === "off") {
+      // Trades are bounded by a fresh venue quote less the owner's slippage limit; the feed, if any, only prices it.
+      return {
+        address: row.address,
+        symbol: row.symbol,
+        status: "ready",
+        label: "Ready",
+        detail: priceCheckOffLine(row.symbol, maxSlippageBps),
+        feedDescription: feed?.description,
+        priceCheck,
+      };
+    }
+
+    if (liveToken && priceCheck === "on" && liveToken.balance && liveToken.balance > 0n && liveToken.usdValue === undefined) {
       return {
         address: row.address,
         symbol: row.symbol,
@@ -1261,6 +1320,7 @@ export function deriveBasketAssetChecks(input: {
         label: "Feed stale",
         detail: "The Chainlink feed needs a fresh update before trades can run.",
         feedDescription: feed?.description,
+        priceCheck,
       };
     }
 
@@ -1271,6 +1331,7 @@ export function deriveBasketAssetChecks(input: {
       label: "Ready",
       detail: feed ? `Chainlink ${feed.description} active.` : "Configured for on-chain whitelist and route.",
       feedDescription: feed?.description,
+      priceCheck,
     };
   });
 }

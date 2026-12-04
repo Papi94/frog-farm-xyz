@@ -11,15 +11,15 @@ The provider chooses only the action. Code sets everything else:
 | Field | Source |
 | --- | --- |
 | `amountIn` | `tradeSize` from the parameters. It can shrink to fit the grant's per-trade cap, the remaining budget, or the vault balance. It never grows. Sells convert the quote size to stock units with the Chainlink prices. |
-| `minAmountOut` | `vault.priceFloor(grantId, amountIn)`, read on-chain. The read must return `oracleChecked == true` and a non-zero floor. |
+| `minAmountOut` | Set by `internal/minout` from on-chain reads. With the vault's price check on for both tokens, `vault.priceFloor(grantId, amountIn)` must return `oracleChecked == true` and a non-zero floor, and the minimum is the larger of that floor and a fresh venue quote less the owner's slippage limit (the floor alone when no quote can be read). With the check off for either token, `priceFloor` returns `oracleChecked == false`, and the minimum is the venue quote less the slippage limit, raised to the guarded adapter's TWAP floor for swaps through that adapter. It is never zero: with no quote the tick holds with `quote-unavailable`. The quote comes from the adapter's own `quote` for `token-pair` routes (Hedera's OracleSwapAdapter), Uniswap QuoterV2 for `v3-path` routes, and the V4Quoter for `v4-poolkey` routes, at the `uniswap.quoterV2` and `uniswap.v4Quoter` addresses in the chain config. The slippage limit is the settings' `maxSlippageBps` (default 50, at most 500), or the guarded adapter's own per-vault `maxSlippageBps` for swaps through an adapter in `uniswap.guardedAdapters`. |
 | `route` | A Uniswap Trading API quote, converted to a packed v3 path, or the static route for the pair from the chain config, in the encoding the grant's adapter reads (see [Routes](#routes)). Either way the grant must allow the route: `isRouteAllowed(grantId, keccak256(route))` is checked on-chain. |
 | `deadline`, `expiresAt` | `execution.deadlineSeconds` and `execution.decisionTtlSeconds` in the chain config. |
 
 Policy holds with a reason in these cases:
 
-- The grant uses a token with `oracleCheckDisabled`.
-- A token's `maxSpreadBps` is above the recommended 100.
-- A token's vault feed differs from the chain config.
+- The grant uses a token with `oracleCheckDisabled` and no venue quote can be read (`quote-unavailable`). With a quote it trades; the price check is the owner's option.
+- A token with the price check on has `maxSpreadBps` above the recommended 100.
+- A token's vault feed differs from the chain config. A token with the check off and no vault feed skips this check.
 - The grant is revoked, expired, owned by another operator, or covers the wrong token pair.
 - The adapter is disabled.
 - The provider's confidence is below `minConfidence`.

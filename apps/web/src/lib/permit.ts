@@ -56,6 +56,11 @@ export function editPermitLimits(limits: PermitLimits, decimals: number): Wizard
   };
 }
 
+/**
+ * The on-chain price protection of a permit's token pair. "unprotected" means the vault's price check is off for a
+ * token, so the vault enforces no Chainlink floor: it is a supported owner choice, and Farmhands then bound each trade's
+ * minimum output by a fresh venue quote less the owner's slippage limit. The kind name stays for existing consumers.
+ */
 export type PermitProtection =
   | { kind: "protected"; spreadBps: number }
   | { kind: "unprotected" }
@@ -72,7 +77,7 @@ export function permitProtection(first?: OracleSetting, second?: OracleSetting):
 
 export function protectionText(protection: PermitProtection): string {
   switch (protection.kind) {
-    case "unprotected": return "Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.";
+    case "unprotected": return "Price check off. The vault sets no Chainlink price floor, so Farmhands bound each trade by a fresh venue quote less your slippage limit.";
     case "unknown": return "Price protection could not be determined.";
     case "protected": return `The Chainlink price floor allows up to ${(protection.spreadBps / 100).toFixed(2)}% below the oracle value.`;
   }

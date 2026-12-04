@@ -9,6 +9,8 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -30,17 +32,31 @@ type Quote struct {
 	RouteHash         *string `json:"routeHash"`
 	RouteAllowed      bool    `json:"routeAllowed"`
 	OracleChecked     bool    `json:"oracleChecked"`
-	// OracleFloorOut is FrogVault.priceFloor for the effective amount: the least tokenOut an execute may accept.
+	// PriceCheck is "on" when the vault's price check is on for both tokens, else "off".
+	PriceCheck string `json:"priceCheck"`
+	// OracleFloorOut is FrogVault.priceFloor for the effective amount: the least tokenOut an execute may accept. It is
+	// null when the price check is off.
 	OracleFloorOut  *string `json:"oracleFloorOut"`
 	QuotedAmountOut *string `json:"quotedAmountOut"`
+	// MinAmountOut is the minimum output an execute should carry: the larger of the oracle floor and the venue quote
+	// less MaxSlippageBps, or with the price check off that quote bound alone. Null when a blocker leaves none.
+	MinAmountOut *string `json:"minAmountOut"`
+	// MinOutBasis names what set MinAmountOut: oracle-floor, venue-quote, or guard-twap.
+	MinOutBasis    *string `json:"minOutBasis"`
+	MaxSlippageBps int64   `json:"maxSlippageBps"`
 	// AdapterInventoryRaw is the adapter's tokenOut balance, for adapters that pay out of inventory.
 	AdapterInventoryRaw *string `json:"adapterInventoryRaw"`
 	GasLimit            string  `json:"gasLimit"`
 	GasPriceWei         *string `json:"gasPriceWei"`
 	// MaxGasCostWei is gasLimit × gasPriceWei, an upper bound for the operator's fee. Hedera bills at least 80% of it.
-	MaxGasCostWei *string  `json:"maxGasCostWei"`
-	WouldPass     bool     `json:"wouldPass"`
-	Blockers      []string `json:"blockers"`
+	MaxGasCostWei *string `json:"maxGasCostWei"`
+	// GasPriceGwei and MaxGasCostNative restate the wei values exactly: gwei is 10^9 wei, native is 10^18 wei of
+	// NativeSymbol (HBAR on Hedera's JSON-RPC, ETH on Base).
+	GasPriceGwei     *string  `json:"gasPriceGwei"`
+	MaxGasCostNative *string  `json:"maxGasCostNative"`
+	NativeSymbol     string   `json:"nativeSymbol"`
+	WouldPass        bool     `json:"wouldPass"`
+	Blockers         []string `json:"blockers"`
 }
 
 type quoteArgs struct {
@@ -82,7 +98,10 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 		Block:             st.out.Block,
 		RequestedAmountIn: requested.String(),
 		OracleChecked:     st.out.OracleChecked,
+		PriceCheck:        st.out.PriceCheck,
+		MaxSlippageBps:    sdk.DefaultMaxSlippageBps,
 		GasLimit:          u64(a.o.Chain.ExecuteGasLimit),
+		NativeSymbol:      a.o.Chain.NativeSymbol,
 		Blockers:          slices.Clone(st.out.Blockers),
 	}
 	add := func(code string) {
@@ -112,45 +131,20 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 	q.Route, q.RouteHash, q.RouteAllowed = st.out.Route, st.out.RouteHash, st.out.RouteAllowed
 	_, outPinned := a.o.Chain.Token(g.TokenOut)
 
-	var floor, quoted *big.Int
 	// priceFloor runs the grant's tokens' feeds inside the vault, so it too waits for a pinned route.
 	if effective.Sign() > 0 && st.route != nil {
-		checked, f, err := a.vault().PriceFloor(ctx, id, effective)
-		switch {
-		case err != nil:
-			if _, isRevert := revertCode(err); !isRevert {
-				return nil, fail(CodeRPCUnavailable)
-			}
-			add(BlockPriceUnavailable)
-		case !checked:
-			add(BlockOracleUnchecked)
-		default:
-			floor = f
-			q.OracleFloorOut = decPtr(f)
+		m, terr := a.minOut(ctx, id, g, st.adapter, outPinned, st.route, effective)
+		if terr != nil {
+			return nil, terr
 		}
-		// The adapter and tokenOut are called only when the manifest pins them.
-		if st.adapter != nil && st.adapter.Quote == QuoteOracleSwap && outPinned && st.route != nil {
-			vals, err := a.call(ctx, oracleSwap, g.Adapter, "quote", g.TokenIn, g.TokenOut, effective)
-			if err != nil {
-				if _, isRevert := revertCode(err); !isRevert {
-					return nil, fail(CodeRPCUnavailable)
-				}
-				add(BlockQuoteUnavailable)
-			} else {
-				quoted = vals[0].(*big.Int)
-				q.QuotedAmountOut = decPtr(quoted)
-			}
-			inv, err := a.balanceOf(ctx, g.TokenOut, g.Adapter)
-			if err != nil {
-				return nil, fail(CodeRPCUnavailable)
-			}
-			q.AdapterInventoryRaw = decPtr(inv)
-			if quoted != nil && inv.Cmp(quoted) < 0 {
-				add(BlockInventoryShort)
-			}
+		q.OracleFloorOut, q.QuotedAmountOut, q.AdapterInventoryRaw = decPtr(m.floor), decPtr(m.quoted), decPtr(m.inventory)
+		for _, b := range m.blockers {
+			add(b)
 		}
-		if quoted != nil && floor != nil && quoted.Cmp(floor) < 0 {
-			add(BlockBelowFloor)
+		if m.res.Hold == "" && m.floorRead {
+			q.MinAmountOut, q.MaxSlippageBps = decPtr(m.res.MinOut), m.res.SlippageBps
+			basis := m.res.Basis
+			q.MinOutBasis = &basis
 		}
 	} else if effective.Sign() == 0 {
 		add(BlockNoVaultBalance)
@@ -158,9 +152,86 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 	if price, err := a.o.RPC.SuggestGasPrice(ctx); err == nil && price != nil {
 		q.GasPriceWei = decPtr(price)
 		q.MaxGasCostWei = decPtr(new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit)))
+		q.GasPriceGwei, q.MaxGasCostNative = a.gasUnits(price)
 	}
 	q.WouldPass = len(q.Blockers) == 0
 	return q, nil
+}
+
+// minOutRead is the minimum output read for one grant and amount.
+type minOutRead struct {
+	checked, floorRead bool
+	floor, quoted      *big.Int
+	inventory          *big.Int
+	res                minout.Result
+	blockers           []string
+}
+
+// minOut reads FrogVault.priceFloor and the pinned adapter's venue quote and applies minout.Compute with the default
+// slippage limit, sdk.DefaultMaxSlippageBps, or a guarded adapter's own per-vault setting. A non-revert RPC failure
+// is a tool error; a revert becomes a blocker. The adapter and tokenOut are called only when the manifest pins them.
+func (a *Agent) minOut(ctx context.Context, id *big.Int, g vault.Grant, ad *Adapter, outPinned bool, path []byte, amountIn *big.Int) (minOutRead, *ToolError) {
+	var m minOutRead
+	checked, f, err := a.vault().PriceFloor(ctx, id, amountIn)
+	switch {
+	case err != nil:
+		if _, isRevert := revertCode(err); !isRevert {
+			return m, fail(CodeRPCUnavailable)
+		}
+		m.blockers = append(m.blockers, BlockPriceUnavailable)
+	case checked:
+		m.floor, m.checked, m.floorRead = f, true, true
+	default:
+		m.floorRead = true
+	}
+	var vq minout.Quote
+	qerr := minout.ErrNoQuoter
+	if ad != nil && outPinned {
+		switch ad.Quote {
+		case QuoteOracleSwap:
+			vals, err := a.call(ctx, oracleSwap, g.Adapter, "quote", g.TokenIn, g.TokenOut, amountIn)
+			if err != nil {
+				if _, isRevert := revertCode(err); !isRevert {
+					return m, fail(CodeRPCUnavailable)
+				}
+				m.blockers, qerr = append(m.blockers, BlockQuoteUnavailable), err
+			} else {
+				m.quoted, qerr = vals[0].(*big.Int), nil
+				vq.AmountOut = m.quoted
+			}
+			inv, err := a.balanceOf(ctx, g.TokenOut, g.Adapter)
+			if err != nil {
+				return m, fail(CodeRPCUnavailable)
+			}
+			m.inventory = inv
+			if m.quoted != nil && inv.Cmp(m.quoted) < 0 {
+				m.blockers = append(m.blockers, BlockInventoryShort)
+			}
+		case QuoteUniswapV3:
+			venue := &minout.Venue{Caller: a.o.RPC, Vault: a.o.Vault, QuoterV2: a.o.Chain.QuoterV2}
+			vq, qerr = venue.Quote(ctx, minout.Request{Adapter: g.Adapter, TokenIn: g.TokenIn, TokenOut: g.TokenOut,
+				Encoding: ad.Encoding, Path: path, AmountIn: amountIn})
+			if qerr == nil {
+				m.quoted = vq.AmountOut
+			}
+		}
+	}
+	if m.quoted != nil && m.floor != nil && m.quoted.Cmp(m.floor) < 0 {
+		m.blockers = append(m.blockers, BlockBelowFloor)
+	}
+	if !m.floorRead {
+		return m, nil
+	}
+	m.res = minout.Compute(minout.Input{OracleChecked: m.checked, Floor: m.floor, Quote: vq, QuoteErr: qerr, SlippageBps: sdk.DefaultMaxSlippageBps})
+	switch m.res.Hold {
+	case minout.HoldQuoteUnavailable:
+		if !slices.Contains(m.blockers, BlockQuoteUnavailable) {
+			m.blockers = append(m.blockers, BlockQuoteUnavailable)
+		}
+	case minout.HoldOracleFloor:
+		m.blockers = append(m.blockers, BlockPriceUnavailable)
+	}
+	return m, nil
 }
 
 // Simulation is the simulate_trade result.
@@ -176,11 +247,17 @@ type Simulation struct {
 	RouteHash             string  `json:"routeHash"`
 	Deadline              string  `json:"deadline"`
 	SimulatedAmountOut    *string `json:"simulatedAmountOut"`
+	// Blocker is set, and the call not run, when the vault's price check is off and no venue quote bounds the minimum:
+	// quote-unavailable. The agent never simulates or trades blind.
+	Blocker *string `json:"blocker"`
 	// RevertCode is the vault's custom error name, such as AmountAboveTradeLimit, or error-string or unknown-revert.
-	RevertCode    *string `json:"revertCode"`
-	GasLimit      string  `json:"gasLimit"`
-	GasPriceWei   *string `json:"gasPriceWei"`
-	MaxGasCostWei *string `json:"maxGasCostWei"`
+	RevertCode       *string `json:"revertCode"`
+	GasLimit         string  `json:"gasLimit"`
+	GasPriceWei      *string `json:"gasPriceWei"`
+	MaxGasCostWei    *string `json:"maxGasCostWei"`
+	GasPriceGwei     *string `json:"gasPriceGwei"`
+	MaxGasCostNative *string `json:"maxGasCostNative"`
+	NativeSymbol     string  `json:"nativeSymbol"`
 }
 
 type simulateArgs struct {
@@ -243,24 +320,30 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 		return nil, fail(CodeRouteUnavailable)
 	}
 	s := Simulation{
-		GrantID:   id.String(),
-		Operator:  hexAddr(g.Operator),
-		Block:     head.Number.Uint64(),
-		AmountIn:  amountIn.String(),
-		Route:     hexutil.Encode(route),
-		RouteHash: vault.RouteHash(route).Hex(),
-		GasLimit:  u64(a.o.Chain.ExecuteGasLimit),
+		GrantID:      id.String(),
+		Operator:     hexAddr(g.Operator),
+		Block:        head.Number.Uint64(),
+		AmountIn:     amountIn.String(),
+		Route:        hexutil.Encode(route),
+		RouteHash:    vault.RouteHash(route).Hex(),
+		GasLimit:     u64(a.o.Chain.ExecuteGasLimit),
+		NativeSymbol: a.o.Chain.NativeSymbol,
 	}
-	// The effective minimum is never below the vault's own oracle floor: a lower minAmountOut cannot weaken it.
-	if checked, f, err := vc.PriceFloor(ctx, id, amountIn); err == nil && checked {
-		s.OracleFloorOut = decPtr(f)
-		if f.Cmp(minOut) > 0 {
-			minOut = new(big.Int).Set(f)
-		}
-	} else if err != nil {
-		if _, isRevert := revertCode(err); !isRevert {
-			return nil, fail(CodeRPCUnavailable)
-		}
+	// The effective minimum is never below the vault's own oracle floor or the venue quote less the slippage limit: a
+	// lower minAmountOut cannot weaken it. With the price check off and no quote, nothing bounds it: the call is not run.
+	m, terr := a.minOut(ctx, id, g, &ad, outPinned, route, amountIn)
+	if terr != nil {
+		return nil, terr
+	}
+	s.OracleFloorOut = decPtr(m.floor)
+	if m.res.Hold == minout.HoldQuoteUnavailable && !m.checked {
+		code := BlockQuoteUnavailable
+		s.Blocker, s.EffectiveMinAmountOut = &code, minOut.String()
+		s.Deadline = new(big.Int).SetUint64(head.Time + uint64(deadlineSeconds)).String()
+		return s, nil
+	}
+	if m.res.MinOut != nil && m.res.MinOut.Cmp(minOut) > 0 {
+		minOut = new(big.Int).Set(m.res.MinOut)
 	}
 	s.EffectiveMinAmountOut = minOut.String()
 	deadline := new(big.Int).SetUint64(head.Time + uint64(deadlineSeconds))
@@ -287,6 +370,7 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 	if price, err := a.o.RPC.SuggestGasPrice(ctx); err == nil && price != nil {
 		s.GasPriceWei = decPtr(price)
 		s.MaxGasCostWei = decPtr(new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit)))
+		s.GasPriceGwei, s.MaxGasCostNative = a.gasUnits(price)
 	}
 	return s, nil
 }

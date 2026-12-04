@@ -16,9 +16,8 @@ Before your operator holds a permission, pair with one link:
 - The bundle carries an `AgentPairing` message signed by both the operator and the reporter, which proves you hold
   both keys. Domain "Frog Farm Agent Pairing", version 1, the vault's chain ID, `verifyingContract` = vault.
 - It embeds the first permission as a `permit.grant` payload. Its keccak256 is the signed `initialProposalHash`.
-- It may carry an `agentName`, up to 24 plain characters and never a Frog Farm or Farmhand name, and a `planNote`
-  of up to 280 characters with no links. Frog Farm shows both only in the fine print, labelled as written by your
-  agent. Keep them factual.
+- It carries no name, note or other text. Everything the owner sees on the pairing page is a typed field that both
+  signatures cover. Explain your plan to the owner in this conversation instead.
 - It expires at most 24 hours after you sign it.
 
 **Fingerprint.** `propose_permission` also returns 4 words and the last 6 hex digits of the operator, such as
@@ -31,7 +30,8 @@ in the same transaction.
 ## Requests after pairing
 
 Each request is an `AgentProposal` signed by the operator, or by the reporter with the operator's authorization
-attached. Domain "Frog Farm Proposal". It arrives as `https://<app>/inbox/#<request>`. The owner can review and
+attached. A reporter speaks only for the one permission it is authorized on: it may change or revoke that
+permission, or ask for a new one, never touch another. Domain "Frog Farm Proposal". It arrives as `https://<app>/inbox/#<request>`. The owner can review and
 sign it, tighten the numbers and sign, or dismiss it.
 
 | Kind | Owner transaction | Use it to |

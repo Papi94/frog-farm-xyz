@@ -667,11 +667,42 @@ func TestCardCopy(t *testing.T) {
 	}
 }
 
-// The engine's default-roster checks apply: a spread above 100 bps or an unchecked oracle holds before Weathervane
-// runs.
+// The engine's default-roster checks apply: a spread above 100 bps on a checked token holds before Weathervane runs.
 func TestEngineRefusesUnsafeTokens(t *testing.T) {
 	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 })), sdk.CodeSpreadTooWide, "")
-	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled = true })), sdk.CodeOracleUnchecked, "")
+}
+
+// The vault's price check is the owner's option, and Weathervane works either way: with the check off and a feed it
+// values the asset at the feed exactly as before; with no feed it values it at the Coinbase spot price and notes that
+// the oracle against spot cross-check was skipped.
+func TestPriceCheckOptional(t *testing.T) {
+	on := eval(t, settings(nil), mkt(now, flipOn))
+	if on.Action != sdk.ActionBuy {
+		t.Fatalf("check on: %s %+v", on.Action, on.Hold)
+	}
+	off := eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) {
+		s.Stable.OracleCheckDisabled, s.Asset.Token.OracleCheckDisabled = true, true
+	}))
+	if off.Action != sdk.ActionBuy || off.Order.AmountIn.Cmp(on.Order.AmountIn) != 0 || off.Order.OracleE8 != on.Order.OracleE8 {
+		t.Fatalf("check off with a feed: %s %+v", off.Action, off.Order)
+	}
+	if _, skipped := reason(off, sdk.CodeCrossCheckSkipped); skipped {
+		t.Fatal("a feed is configured, so the cross-check runs")
+	}
+	bare := eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil
+	}))
+	if bare.Action != sdk.ActionBuy || bare.Order.OracleE8 != 0 {
+		t.Fatalf("check off without a feed: %s %+v %+v", bare.Action, bare.Order, bare.Hold)
+	}
+	if r := bare.Reasons[len(bare.Reasons)-1]; r.Code != sdk.CodeCrossCheckSkipped {
+		t.Fatalf("reasons %+v", bare.Reasons)
+	}
+	// Without a feed and without a fresh spot price there is nothing to value at: the engine holds on the stale source.
+	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil
+		delete(s.Signals, sdk.SignalKey(sdk.RoleCoinbaseTicker, s.Asset.Market))
+	})), sdk.CodeSourceStale, "")
 }
 
 // A trend-off tick waits in cash and watches the close that would turn the trend on: MA x 1.03 with the 3% buffer,

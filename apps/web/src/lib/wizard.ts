@@ -211,7 +211,7 @@ export function buildWizardSetup(
       errors.push(`${label}: max feed age must be a positive number of hours.`);
     }
     if (row.disableOracle) {
-      warnings.push(`${label}: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.`);
+      warnings.push(`${label}: price check off. The vault sets no oracle floor; Farmhands bound each trade by a fresh venue quote less your slippage limit.`);
     } else if (Number.isInteger(spread) && spread > DEFAULT_SPREAD_BPS) {
       warnings.push(`${label}: spread above ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse it.`);
     }
