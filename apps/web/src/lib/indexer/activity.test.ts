@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import type { PublicClient } from "viem";
+import { encodeAbiParameters, encodeEventTopics, type PublicClient } from "viem";
+import { frogVaultAbi } from "@/abi";
 import fixture from "../../../../../schemas/examples/indexer/activity.v1/valid/every-kind.json";
 import scopeFixture from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/live-plan.json";
 import { legacyActivityEvidence, legacyActivityItems, parseActivity, readActivityReceipts, settingsActivity } from "./activity";
@@ -31,6 +32,24 @@ it("marks failed hire and settings receipt lookups as partial without hiding oth
   expect(legacy.items.some(({ kind }) => kind === "Executed")).toBe(true);
   expect(legacyActivityEvidence(page, scope.vault).settingsReceiptsPartial).toBe(true);
   expect(legacyActivityEvidence({ ...page, items: [] }, scope.vault).settingsReceiptsPartial).toBe(false);
+});
+
+it("shows a settings update after its vault receipt confirms the adapter event", async () => {
+  const update = page.items.find((item) => item.kind === "settings-update")!;
+  expect(update).toBeDefined();
+  const adapter = "0x4444444444444444444444444444444444444444";
+  const getTransactionReceipt = vi.fn().mockResolvedValue({ status: "success", transactionHash: update.txHash,
+    blockNumber: BigInt(update.block), to: scope.vault, logs: [{ address: scope.vault, logIndex: 2,
+      topics: encodeEventTopics({ abi: frogVaultAbi, eventName: "AdapterSet", args: { adapter } }),
+      data: encodeAbiParameters([{ type: "bool" }], [true]),
+    }] });
+  const client = { getTransactionReceipt } as unknown as PublicClient;
+  const updates = { ...page, items: [update] };
+  const receipts = await readActivityReceipts(client, scope.vault, settingsActivity(updates.items), new AbortController().signal);
+  expect(receipts.partial).toBe(false);
+  expect(legacyActivityEvidence(updates, scope.vault, receipts)).toEqual({ settingsReceiptsPartial: false, items: [{
+    kind: "AdapterSet", args: { adapter, enabled: true }, logIndex: 2, blockNumber: BigInt(update.block), transactionHash: update.txHash,
+  }] });
 });
 
 it("rejects an empty or deposit-only page bound to another vault or chain", () => {

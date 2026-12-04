@@ -1,6 +1,8 @@
 import type { Hex } from "viem";
 import { expect, it } from "vitest";
-import type { TakeProfitPosition } from "./progress";
+import { EMPTY_FINGERPRINT } from "./costbasis";
+import type { FillsLedger } from "./indexer";
+import { positionProgress, type TakeProfitPosition } from "./progress";
 import { signedTakeProfitValuation, type TakeProfitReportRow } from "./valuationReport";
 
 const settingsHash: Hex = `0x${"aa".repeat(32)}`;
@@ -16,7 +18,7 @@ const fields = [
   { key: "targetPct", kind: "bps", value: "1000" }, { key: "avgCost", kind: "price-e8", value: "4444444444444" },
 ];
 
-function report(options: { sequence?: string; status?: TakeProfitReportRow["result"]["status"]; reasonFields?: typeof fields;
+function report(options: { sequence?: string; status?: Exclude<TakeProfitReportRow["result"]["status"], "stale">; reasonFields?: typeof fields;
   grantId?: string; kind?: "hold" | "decision"; payload?: Record<string, unknown> } = {}): TakeProfitReportRow {
   const { sequence = "10", status = "verified", reasonFields = fields, grantId = "1", kind = "hold", payload = {} } = options;
   const hash: Hex = `0x${"22".repeat(32)}`;
@@ -64,8 +66,25 @@ it("ignores mismatched settings, grant scopes, unsigned values and numbers for a
 
 it.each(["pending", "unverified", "stale", "failed"])("keeps %s reports unsigned even when valuation fields are present", (status) => {
   const row = report();
-  const unsigned = { ...row, result: { ...row.result, status } } as unknown as TakeProfitReportRow;
+  const unsigned = { ...row, result: { ...row.result, status, verified: false, ageSeconds: 960n } } as unknown as TakeProfitReportRow;
   expect(signedTakeProfitValuation([unsigned], 296, position)).toBeUndefined();
+});
+
+it("keeps a stale verified hold as a historical valuation and does not use it for trigger math", () => {
+  const historical = report({ sequence: "11", reasonFields: fields.map((field) => field.key === "upNowPct"
+    ? { ...field, value: "3500" } : field) });
+  if (historical.result.status !== "verified") throw new Error("Expected a verified fixture");
+  const stale = { ...historical, result: { ...historical.result, status: "stale", ageSeconds: 960n } } as const;
+  const ledger: FillsLedger = { vault: position.vault, grants: ["5", "8"], indexedBlock: 1n, fromBlock: 1n, lastBlock: 1n,
+    count: 1, fingerprint: EMPTY_FINGERPRINT, byGrant: [], fills: [{ grantId: "5", tokenIn: position.stable, tokenOut: position.asset,
+      amountIn: 20_000_000n, amountOut: 40_000n, block: 1n, blockTime: 1n, logIndex: 0, txHash: settingsHash }] };
+  const current = positionProgress(ledger, position);
+  expect(current.atCurrentPrice).toBeUndefined();
+  expect(signedTakeProfitValuation([report(), stale], 296, position, current.atCurrentPrice)).toMatchObject({
+    stale: true, ageSeconds: 961n, upNowPct: 3500n, label: "Last checked 16m 1s ago",
+  });
+  const fresh = positionProgress(ledger, position, { assetE8: 5_000_000_000_000n, stableE8: 100_000_000n, assetDecimals: 8, stableDecimals: 6 });
+  expect(fresh.atCurrentPrice).toMatchObject({ reached: false, upNowPct: 0n });
 });
 
 it("only accepts a verified hold for signed take-profit figures", () => {

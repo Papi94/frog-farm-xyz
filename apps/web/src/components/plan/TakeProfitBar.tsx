@@ -1,6 +1,7 @@
 "use client";
 
 import "@/styles/plan.css";
+import type { SignedTakeProfitValuation } from "@/farmhands/costbasis/valuationReport";
 import { formatTokenAmount } from "@/lib/format";
 import { Meter } from "../ui/Meter";
 import { MetricTile, MetricTileGrid } from "../ui/MetricTile";
@@ -15,6 +16,8 @@ export interface TakeProfitBarProps {
   exitRule?: PlanExitRule;
   /** Unix seconds from the signed v2 report checkedAt, kept separate from indexer price.updatedAt. */
   reportCheckedAt?: string | null;
+  /** Historical runner valuation. Never drives the live meter or sale amounts. */
+  signedValuation?: SignedTakeProfitValuation;
   className?: string;
 }
 
@@ -43,6 +46,7 @@ export function TakeProfitBar({
   asset,
   exitRule,
   reportCheckedAt,
+  signedValuation,
   className = "",
 }: TakeProfitBarProps) {
   const tp = asset.takeProfit;
@@ -130,7 +134,9 @@ export function TakeProfitBar({
       </MetricTileGrid>
 
       <p className="plan-tp-sources">
-        {reportCheckedAt && <span>Signed check at {formatUtcClock(reportCheckedAt)}</span>}
+        {signedValuation ? (
+          <span>{signedValuation.label} · Signed value {formatPriceE8(signedValuation.valueE8)}</span>
+        ) : reportCheckedAt && <span>Signed check at {formatUtcClock(reportCheckedAt)}</span>}
         {asset.price?.updatedAt && <span>Indexer price at {formatUtcClock(asset.price.updatedAt)}</span>}
         {tp.sellAmountRaw !== "0" && (
           <span>

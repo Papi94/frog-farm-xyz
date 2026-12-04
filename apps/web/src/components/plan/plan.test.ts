@@ -395,6 +395,19 @@ describe("WatchLine", () => {
 });
 
 describe("TakeProfitBar", () => {
+  it("shows the stale signed value without advancing the current take-profit meter", () => {
+    const html = renderToStaticMarkup(createElement(TakeProfitBar, {
+      asset: tdPlan.assets[0], exitRule: tdPlan.settings?.exit,
+      signedValuation: { source: "runner-signed-report", label: "Last checked 16m ago", stale: true, ageSeconds: 960n,
+        basisE8: 15_000_000_000n, valueE8: 21_000_000_000n, checkedAt: 1000n, issuedAt: 1000n,
+        upNowPct: 4000n, targetPct: 1000n, differences: ["valueE8", "upNowPct"], avgCostE8: undefined, priceE8: undefined },
+    }));
+    expect(html).toContain("Last checked 16m ago · Signed value $210.00");
+    expect(html).toContain('aria-valuenow="35"');
+    expect(html).not.toContain("Target reached");
+    expect(html).toContain("$155.22");
+  });
+
   it("renders plain Take-profit goal title, neutral progress, separate timestamps, and honest price-unavailable state", () => {
     const html = renderToStaticMarkup(
       createElement(TakeProfitBar, {

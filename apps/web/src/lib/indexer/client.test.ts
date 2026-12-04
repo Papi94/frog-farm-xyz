@@ -22,6 +22,18 @@ it("sends the scoped ETag and reuses the parsed result on 304", async () => {
   expect(fetch.mock.calls[3][1].headers).toMatchObject({ "If-None-Match": '"abc123"' });
 });
 
+it("takes the full house operator set from the latest status even when heartbeat returns 304", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ...status, houseOperators: [vault] })).mockResolvedValueOnce(tagged())
+    .mockResolvedValueOnce(Response.json({ ...status, houseOperators: [vault, otherVault] }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await readHeartbeat(config, vault, signal);
+  expect(first).toMatchObject({ status: "available", houseOperators: [vault] });
+  await expect(readHeartbeat(config, vault, signal, first)).resolves.toMatchObject({
+    status: "available", houseOperators: [vault, otherVault], data: sampleHeartbeat,
+  });
+});
+
 it("rejects a 304 for an unrelated vault and never sends that vault's cached ETag", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
     .mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(new Response(null, { status: 304 }));

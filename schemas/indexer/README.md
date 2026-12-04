@@ -12,6 +12,8 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
 
+`/v1/status` publishes `houseOperators`, the complete configured set of hosted operators for the chain. Heartbeat verification checks each plan grant's on-chain operator against that set.
+
 Value conventions:
 
 - Addresses and hashes are lowercase hex.

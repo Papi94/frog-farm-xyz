@@ -76,14 +76,14 @@ async function ownerSettingsHash(client: PublicClient, config: ChainConfig, hear
 
 /** Verify the envelope, reporter authorization and owner-approved settings before exposing the payload. */
 export async function verifyHeartbeatReports(client: PublicClient, config: ChainConfig, heartbeat: Heartbeat,
-  signal: AbortSignal, now: bigint, verifiedSettingsHash?: Hex): Promise<HeartbeatReport[]> {
+  signal: AbortSignal, now: bigint, verifiedSettingsHash?: Hex, houseOperators?: readonly Address[]): Promise<HeartbeatReport[]> {
   if (!heartbeat.reports.length || !heartbeat.planId || !config.indexerUrl) return [];
   const base = new URL(config.indexerUrl);
   const hosted = heartbeat.planKind === "hosted";
-  const houseOperator = config.farmhandOperator && !same(config.farmhandOperator, zeroAddress) ? config.farmhandOperator : undefined;
+  const house = new Set((houseOperators ?? []).map((operator) => operator.toLowerCase()).filter((operator) => operator !== zeroAddress));
   const [ids, settingsHash] = await Promise.all([
     planGrants(client, heartbeat.vault, heartbeat.planId).catch(() => undefined),
-    hosted && houseOperator ? verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined) : undefined,
+    hosted && house.size ? verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined) : undefined,
   ]);
   signal.throwIfAborted();
   const result: HeartbeatReport[] = [];
@@ -98,7 +98,7 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         return { record, result: code && proof.status === "pending" ? failedProof(code, {}, proof) : proof };
       };
       try {
-        if (hosted && !houseOperator) return withoutEvidence("unavailable");
+        if (hosted && !house.size) return withoutEvidence("unavailable");
         if (hosted && !settingsHash) return withoutEvidence();
         if (!ids) return withoutEvidence();
         if (!ids.has(report.grantId)) return withoutEvidence("operator-mismatch");
@@ -108,12 +108,12 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
           client.readContract({ address: heartbeat.vault, abi: frogVaultAbi, functionName: "getGrant", args: [grantId] }),
           indexer.authorization(signal),
         ]);
-        const house = houseOperator && same(grant.operator, houseOperator);
-        if (same(grant.operator, zeroAddress) || (hosted && !house) ||
-            (heartbeat.planKind === "byo" && house)) return withoutEvidence("operator-mismatch");
+        const isHouse = house.has(grant.operator.toLowerCase());
+        if (same(grant.operator, zeroAddress) || (hosted && !isHouse) ||
+            (heartbeat.planKind === "byo" && isHouse)) return withoutEvidence("operator-mismatch");
         const evidence: GrantEvidence = { chainId: config.id, vault: heartbeat.vault, grantId, operator: grant.operator,
           revokedAt: grant.revoked ? null : undefined,
-          settingsHash: hosted ? settingsHash : houseOperator ? null : undefined };
+          settingsHash: hosted ? settingsHash : houseOperators !== undefined ? null : undefined };
         const current = "authorization" in activeReporter ? activeReporter.authorization : null;
         const verified = await verifyReport(request, covered, evidence, now, current);
         if (verified.status === "verified" && hosted &&
@@ -150,6 +150,7 @@ export function useHeartbeat(config: ChainConfig, vault: Address | undefined,
   const heartbeat = useIndexerView(config, vault, "heartbeat", heartbeatParams, parseHeartbeat,
     () => heartbeatPollInterval(hireConfirmedAtMs) || NORMAL_POLL_MS);
   const data = heartbeat.data;
+  const { houseOperators } = heartbeat;
   useEffect(() => {
     if (!visible || !data?.planId) return;
     const timer = window.setInterval(() => setClock(Date.now()), 1000);
@@ -158,9 +159,10 @@ export function useHeartbeat(config: ChainConfig, vault: Address | undefined,
   const fingerprint = useMemo(() => data?.reports.length ? keccak256(toBytes(JSON.stringify(data.reports))) : undefined, [data]);
   const reports = useQuery({
     queryKey: ["heartbeat-proofs", config.id, config.indexerUrl, config.rpcUrl, vault?.toLowerCase(), data?.planId,
-      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, fingerprint],
+      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, houseOperators, fingerprint],
     enabled: Boolean(client && data?.reports.length && visible), retry: false,
-    queryFn: ({ signal }) => verifyHeartbeatReports(client!, config, data!, signal, BigInt(Math.floor(Date.now() / 1000)), verifiedSettingsHash),
+    queryFn: ({ signal }) => verifyHeartbeatReports(client!, config, data!, signal,
+      BigInt(Math.floor(Date.now() / 1000)), verifiedSettingsHash, houseOperators),
   });
   const verifiedReports = reports.data ?? [];
   const now = BigInt(Math.floor(Math.max(clock, heartbeat.dataUpdatedAt) / 1000));
