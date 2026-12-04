@@ -44,16 +44,22 @@ type BYOConfig struct {
 	Now func() time.Time
 }
 
-// MinBYOSigners returns the smallest MaxSigners for which strangers can never fill the signer table. A signer's
-// bucket is dropped once it has refilled, which takes SignerBurst/SignerPerMinute minutes, and the global limit
-// admits at most GlobalBurst plus GlobalPerMinute requests a minute. So at most this many signers hold a partial
-// bucket at once, and a real agent's first request always finds room.
+// MinBYOSigners returns the smallest MaxSigners for which the signer table can never be full when a new signer
+// arrives. This is a second line of defence: only signers that passed the follower gate (a live indexed grant, or the
+// grant's current reporter) reach the table at all, so strangers never hold a slot.
+//
+// The bound: the limiter (ratelimit.go) keeps a bucket per key and, when the table is full, first drops every bucket
+// that has refilled to SignerBurst; only if the table is still full does it refuse the new key. A bucket that has
+// not refilled was used within the last SignerBurst/SignerPerMinute minutes, which is less than
+// W = floor(SignerBurst/SignerPerMinute) + 1 whole minutes. Each use took a global token first, and the global
+// bucket admits at most GlobalBurst + GlobalPerMinute*W requests in any W minutes, the new signer's own request among
+// them. So fewer than that many other buckets are partial, and the new signer always finds room.
 func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst int) int {
 	if signerPerMinute <= 0 {
 		return 0
 	}
-	refillMinutes := (signerBurst + signerPerMinute - 1) / signerPerMinute
-	return globalBurst + globalPerMinute*refillMinutes
+	windowMinutes := signerBurst/signerPerMinute + 1
+	return globalBurst + globalPerMinute*windowMinutes
 }
 
 // BYO serves POST /v1/byo/authorizations and POST /v1/byo/reports on the public BYO listener. It applies the checks
@@ -65,13 +71,17 @@ func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst in
 //  3. strict decoding and the chain ID;
 //  4. signature recovery, then a house operator as operator or reporter is refused (operator-mismatch), and a
 //     report's clock skew or an expired authorization is refused;
-//  5. the per-signer bucket, keyed by the recovered signer only;
-//  6. the follower store, with zero RPC: the vault is indexed, the grant is indexed and live, it names the signed
+//  5. the follower store, with zero RPC: the vault is indexed, the grant is indexed and live, it names the signed
 //     operator, that operator is not the vault's owner or the vault, and a report's reporter holds the grant's
 //     current authorization;
+//  6. the per-signer bucket, keyed by the recovered signer. Only signers that passed step 5 reach it, so strangers
+//     never take a slot in its table (see MinBYOSigners for the table bound);
 //  7. reports only: the payload is a v2 payload that fits its schema, and holds and decisions name the external
 //     provider (the only provider that may send x- codes);
-//  8. the on-chain getGrant (the first RPC call), then the durable append, exactly as the house ingest does.
+//  8. the on-chain getGrant (the first RPC call): its operator must match and it must not be revoked, even when the
+//     follower has not indexed the revocation yet; then the durable append, as the house ingest does.
+//
+// Only accepted requests are logged at Info. Refusals are logged at Debug, so a public client cannot flood the log.
 type BYO struct {
 	core    *Handler
 	house   map[common.Address]bool
@@ -150,7 +160,11 @@ func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string, fn func
 			o = fn(r.Context(), body)
 		}
 	}
-	b.logger.Info("byo ingest", "kind", kind, "status", o.status, "code", o.code)
+	level := slog.LevelDebug
+	if o.status == "accepted" {
+		level = slog.LevelInfo
+	}
+	b.logger.Log(context.Background(), level, "byo ingest", "kind", kind, "status", o.status, "code", o.code)
 	writeOutcome(w, o)
 }
 
@@ -216,9 +230,6 @@ func (b *BYO) authorization(ctx context.Context, body []byte) outcome {
 	if !a.IsRevocation() && a.ExpiresAt <= b.now() {
 		return rejected(report.CodeAuthorizationExpired)
 	}
-	if o, ok := b.allowSigner(a.Operator); !ok {
-		return o
-	}
 	g, o, ok := b.liveGrant(a.Vault, a.GrantID, a.Operator)
 	if !ok {
 		return o
@@ -226,6 +237,9 @@ func (b *BYO) authorization(ctx context.Context, body []byte) outcome {
 	// A revoked or expired grant needs no new reporter. authorization-response.v1 has no grant-revoked code.
 	if g.Revoked || g.Expiry <= b.now() {
 		return rejected(CodeOperatorMismatch)
+	}
+	if o, ok := b.allowSigner(a.Operator); !ok {
+		return o
 	}
 	return b.core.commitAuthorization(ctx, req, va, func(onChain vault.Grant) outcome {
 		if onChain.Revoked {
@@ -254,9 +268,6 @@ func (b *BYO) report(ctx context.Context, body []byte) outcome {
 	if !withinSkew(r.IssuedAt, b.core.cfg.Now()) {
 		return rejected(CodeClockSkew)
 	}
-	if o, ok := b.allowSigner(r.Reporter); !ok {
-		return o
-	}
 	g, o, ok := b.liveGrant(r.Vault, r.GrantID, r.Operator)
 	if !ok {
 		return o
@@ -267,13 +278,22 @@ func (b *BYO) report(ctx context.Context, body []byte) outcome {
 	if !currentReporter(g, r.Reporter) {
 		return rejected(report.CodeReporterNotAuthorized)
 	}
+	if o, ok := b.allowSigner(r.Reporter); !ok {
+		return o
+	}
 	if err := b.core.payloads.Validate(r.Kind, vr.Payload); err != nil {
 		return fromError(err)
 	}
 	if err := externalV2(r.Kind, vr.Payload); err != nil {
 		return fromError(err)
 	}
-	return b.core.commitReport(ctx, req, vr)
+	// Revoked on-chain but not yet indexed: refuse outright rather than ask the agent to retry.
+	return b.core.commitReport(ctx, req, vr, func(onChain vault.Grant) outcome {
+		if onChain.Revoked {
+			return rejected(CodeGrantRevoked)
+		}
+		return outcome{}
+	})
 }
 
 // currentReporter reports whether the grant's stored highest-nonce authorization names reporter. The store checks it

@@ -303,13 +303,15 @@ func (h *Handler) report(ctx context.Context, body []byte) outcome {
 	if !h.st.HasVault(r.Vault) {
 		return rejected(CodeUnknownVault)
 	}
-	return h.commitReport(ctx, req, vr)
+	return h.commitReport(ctx, req, vr, nil)
 }
 
-// commitReport answers a stored resubmission with duplicate, reads the grant on-chain, checks its operator and the
-// clock, and stores the report if the stored authorization covers it and its sequence increases. Callers have
-// verified the signature, the chain, and the payload.
-func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr report.VerifiedReport) outcome {
+// commitReport answers a stored resubmission with duplicate, reads the grant on-chain, checks its operator and, when
+// onChain is not nil, the rest of the grant with onChain, then the clock, and stores the report if the stored
+// authorization covers it and its sequence increases. Callers have verified the signature, the chain, and the
+// payload.
+func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr report.VerifiedReport,
+	onChain func(vault.Grant) outcome) outcome {
 	r := vr.Report
 	rec := store.ReportRecord{
 		SchemaVersion: report.SchemaVersion,
@@ -329,6 +331,11 @@ func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr
 	}
 	if g.Operator != r.Operator {
 		return rejected(CodeOperatorMismatch)
+	}
+	if onChain != nil {
+		if o := onChain(g); o.code != "" {
+			return o
+		}
 	}
 	if !withinSkew(r.IssuedAt, h.cfg.Now()) {
 		return rejected(CodeClockSkew)

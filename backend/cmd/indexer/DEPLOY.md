@@ -69,7 +69,16 @@ cd backend
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w -buildid=' -o indexer ./cmd/indexer
 ```
 
-Install it as `/opt/frogfarm/bin/indexer`, owned by root with mode 0755. The service runs as the static system user `frogfarm-indexer`, which has no shell and cannot write the binary.
+Install it as `/opt/frogfarm/bin/indexer`, owned by root with mode 0755. The service runs as the static system user `frogfarm-indexer`, which has no shell and cannot write the binary. Create the user and directories once; these commands are safe to repeat:
+
+```sh
+getent group frogfarm-indexer >/dev/null || groupadd --system frogfarm-indexer
+id -u frogfarm-indexer >/dev/null 2>&1 || useradd --system --gid frogfarm-indexer --no-create-home \
+  --home-dir /nonexistent --shell /usr/sbin/nologin frogfarm-indexer
+install -d -o root -g root -m 0755 /opt/frogfarm/bin
+install -d -o root -g root -m 0750 /etc/frogfarm
+install -o root -g root -m 0755 indexer /opt/frogfarm/bin/indexer
+```
 
 Write `/etc/frogfarm/indexer-296.json` from `config/indexer.hedera-testnet.json`, with these changes:
 
@@ -142,7 +151,7 @@ The house paths (`/v1/ingest/*`) answer 404 on this listener, and the house inge
 | `houseOperators` | required | 1 to 64 addresses: every hosted Farmhand operator, the same list the agent manifest publishes. Requests that name one as operator or reporter are refused. |
 | `signerPerMinute`, `signerBurst` | 12, 6 | Token bucket per verified signer: the operator for authorizations, the reporter for reports. |
 | `globalPerMinute`, `globalBurst` | 300, 60 | Token bucket for every BYO request, taken before decoding. |
-| `maxSigners` | computed | Signers tracked at once. It must be at least `globalBurst + globalPerMinute × ceil(signerBurst / signerPerMinute)`, 360 with the defaults, so strangers can never fill the table and lock real agents out. |
+| `maxSigners` | computed | Signers the per-signer limiter tracks at once. Only signers that passed the store check (step 5) reach it, so strangers never take a slot. As a second safeguard it must be at least `globalBurst + globalPerMinute × (floor(signerBurst / signerPerMinute) + 1)`, 360 with the defaults: more than the signers the global limit can admit while their buckets refill, so the table is never full when a new signer arrives. |
 
 While `byoIngest` is on, the config is refused unless `ingest.listen` is a loopback IP, and the indexer refuses `--allow-public-ingest`. The Docker image cannot serve it (Option A).
 
@@ -152,12 +161,12 @@ Each request goes through these checks in order. The cheapest check that can ref
 2. The global bucket (429 `rate-limited`).
 3. Strict decoding and `chainId` (400 `unsupported-chain`).
 4. Signature recovery (403 `signer-mismatch` or `bad-signature`). A house operator as operator or reporter is refused (403 `operator-mismatch`), as is a report outside the 5-minute clock skew or an expired authorization.
-5. The per-signer bucket, keyed by the recovered signer (429 `rate-limited`).
-6. The follower store, with zero RPC calls. The vault must be indexed (404 `unknown-vault`). The grant must be indexed, unrevoked and unexpired, and must name the signed operator, and that operator must be neither the vault's owner nor the vault (403 `operator-mismatch`, or `grant-revoked` for a report). A report's reporter must hold the grant's current authorization (403 `reporter-not-authorized`).
+5. The follower store, with zero RPC calls. The vault must be indexed (404 `unknown-vault`). The grant must be indexed, unrevoked and unexpired, and must name the signed operator, and that operator must be neither the vault's owner nor the vault (403 `operator-mismatch`, or `grant-revoked` for a report). A report's reporter must hold the grant's current authorization (403 `reporter-not-authorized`).
+6. The per-signer bucket, keyed by the recovered signer (429 `rate-limited`).
 7. Reports only: the payload is v2 and fits its schema. Holds and decisions must name `provider: external`, the only provider allowed `x-` codes (400 `payload-invalid`).
-8. The on-chain `getGrant`, then the fsync append, exactly as on the house ingest.
+8. One on-chain `getGrant`: its operator must match, and a grant revoked on-chain is refused (`operator-mismatch` for an authorization, `grant-revoked` for a report) even before the follower indexes the revocation. Then the fsync append, as on the house ingest.
 
-A stranger therefore gets 403 without costing an RPC call. A brand-new grant is refused with `operator-mismatch` until the follower has indexed it, about `confirmations` blocks after the owner's transaction; the agent retries.
+A stranger therefore gets 403 without costing an RPC call or a rate-limiter slot. Accepted requests are logged at Info; refusals and rate limits only at Debug, so public clients cannot flood the journal. A brand-new grant is refused with `operator-mismatch` until the follower has indexed it, about `confirmations` blocks after the owner's transaction; the agent retries.
 
 ### Publishing it
 
@@ -165,11 +174,11 @@ The hostname goes live only in the deployment step (OPS1), after the owner's app
 
 1. Add `byoIngest` to `/etc/frogfarm/indexer-296.json` and run `systemctl restart frogfarm-indexer@296`. The log shows `BYO ingest started`.
 2. Check it on the VPS. `curl -s -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8785/v1/byo/reports` answers 400 `malformed`, and `/v1/ingest/reports` on port 8785 answers 404.
-3. Add the tunnel ingress rule and DNS route below.
-4. In the Cloudflare dashboard, add a WAF rate-limiting rule for the hostname, for example 30 requests per minute per IP on `POST /v1/byo/*`, and block every other method and path. This rule limits per IP, which the indexer never sees.
-5. Repeat the check in step 2 against `https://ingest-hedera.<domain>`.
+3. Before the hostname resolves, add the WAF rules in the Cloudflare dashboard for `ingest-hedera.<domain>`. Use a rate-limiting rule, for example 30 requests per minute per IP on `POST /v1/byo/*`, and a custom rule that blocks every other method and path. Only Cloudflare sees client IPs; the indexer never does. The rules apply as soon as the hostname is proxied.
+4. Add the `ingest-hedera.<domain>` ingress rule below to the `cloudflared` config and restart `cloudflared`. Then create the DNS route: `cloudflared tunnel route dns <tunnel-name> ingest-hedera.<domain>`. A dashboard-managed tunnel adds the public hostname `ingest-hedera.<domain>` → `http://127.0.0.1:8785` instead.
+5. Repeat the check in step 2 against `https://ingest-hedera.<domain>`, and check that a burst over the WAF limit gets Cloudflare's 429.
 
-To take it offline, remove the ingress rule, or remove `byoIngest` and restart.
+To take it offline, remove the ingress rule and restart `cloudflared` (delete the DNS record too), or remove `byoIngest` and restart the indexer.
 
 ## Cloudflare Tunnel
 
@@ -189,7 +198,7 @@ ingress:
   - service: http_status:404
 ```
 
-Then run `cloudflared tunnel route dns <tunnel-name> indexer-hedera.<domain>`, and the same for each hostname. A dashboard-managed tunnel uses the same hostname and service pairs. The credentials file is a secret: keep it root-only and out of the repository.
+Then run `cloudflared tunnel route dns <tunnel-name> indexer-hedera.<domain>`, and the same for each read API hostname. Route `ingest-hedera.<domain>` only when publishing the BYO ingest, after its WAF rules exist ([Publishing it](#publishing-it)). A dashboard-managed tunnel uses the same hostname and service pairs. The credentials file is a secret: keep it root-only and out of the repository.
 
 The read API only answers `GET`, `HEAD`, and CORS preflights. It never reads client addresses or forwarding headers. Its responses send `Cache-Control: no-cache`, so Cloudflare does not cache them by default.
 

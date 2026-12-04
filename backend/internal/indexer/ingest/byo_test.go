@@ -390,6 +390,21 @@ func TestBYORefusesRevokedAndExpiredGrants(t *testing.T) {
 	e2.grants.Set(indexertest.VectorVault, 1, vault.Grant{Operator: devAddress(t, byoOperator), Revoked: true})
 	e2.expect(ingest.PathBYOAuthorizations, e2.ownAuthorization(1), ingest.CodeOperatorMismatch, 403)
 
+	// A report on a grant revoked on-chain before the follower saw it: the one getGrant call refuses it, and nothing
+	// is stored.
+	e4 := newBYOEnv(t, defaultBYOConfig())
+	e4.expect(ingest.PathBYOAuthorizations, e4.ownAuthorization(1), ingest.CodeAccepted, 200)
+	e4.grants.Set(indexertest.VectorVault, 1, vault.Grant{Operator: devAddress(t, byoOperator), Revoked: true})
+	calls = e4.rpcCalls()
+	e4.expect(ingest.PathBYOReports, e4.ownReport(1, report.KindHold, example(t, "hold.v2/valid/byo-external-custom-code.json")),
+		ingest.CodeGrantRevoked, 403)
+	if got := e4.rpcCalls() - calls; got != 1 {
+		t.Fatalf("%d RPC calls for the report, want exactly 1", got)
+	}
+	if _, total := e4.st.Reports(indexertest.VectorVault, "1", store.Page{Limit: 10}); total != 0 {
+		t.Fatalf("stored %d reports for a grant revoked on-chain", total)
+	}
+
 	// Expired: GrantCreated in indexertest expires a day after creation.
 	e3 := newBYOEnv(t, defaultBYOConfig())
 	e3.expect(ingest.PathBYOAuthorizations, e3.ownAuthorization(1), ingest.CodeAccepted, 200)
@@ -466,13 +481,16 @@ func TestBYOSignerQuota(t *testing.T) {
 	if r.Code != ingest.CodeRateLimited || r.http != http.StatusTooManyRequests || r.RetryAfter != 60 {
 		t.Fatalf("over the signer limit: %+v", r)
 	}
-	// Another signer has its own bucket, and its requests do not refill the operator's.
-	for i := 0; i < 2; i++ {
+	// A stranger is refused at the follower gate, before the per-signer bucket: it never gets a bucket, so it is
+	// never rate-limited there and never takes a slot in the signer table.
+	keys := e.h.SignerKeys()
+	for i := 0; i < 5; i++ {
 		e.expect(ingest.PathBYOAuthorizations, e.authorization(byoStranger, indexertest.VectorVault, 1, stranger, nobody, 1),
 			ingest.CodeOperatorMismatch, 403)
 	}
-	e.expect(ingest.PathBYOAuthorizations, e.authorization(byoStranger, indexertest.VectorVault, 1, stranger, nobody, 1),
-		ingest.CodeRateLimited, 429)
+	if got := e.h.SignerKeys(); got != keys {
+		t.Fatalf("stranger requests changed the signer table from %d to %d keys", keys, got)
+	}
 	// The reporter is limited separately from the operator that authorized it.
 	hold := example(t, "hold.v2/valid/byo-external-custom-code.json")
 	e.expect(ingest.PathBYOReports, e.ownReport(1, report.KindHold, hold), ingest.CodeAccepted, 200)
@@ -544,5 +562,88 @@ func TestNewBYORejects(t *testing.T) {
 	}
 	if got := ingest.MinBYOSigners(12, 6, 300, 60); got != 360 {
 		t.Errorf("MinBYOSigners(12, 6, 300, 60) = %d, want 360", got)
+	}
+}
+
+// TestBYOStrangerFloodTakesNoSignerSlots sends far more distinct stranger signers than MaxSigners, at the full global
+// rate, both as self-named operators and as reporters impersonating a real grant. None reaches the signer table, and
+// the real operator and reporter are admitted throughout.
+func TestBYOStrangerFloodTakesNoSignerSlots(t *testing.T) {
+	cfg := defaultBYOConfig()
+	cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst = 6, 3, 120, 20
+	cfg.MaxSigners = ingest.MinBYOSigners(cfg.SignerPerMinute, cfg.SignerBurst, cfg.GlobalPerMinute, cfg.GlobalBurst)
+	e := newBYOEnv(t, cfg)
+	operator := devAddress(t, byoOperator)
+	hold := example(t, "hold.v2/valid/byo-external-custom-code.json")
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
+
+	strangers := 3 * cfg.MaxSigners
+	seq := uint64(0)
+	for i := 0; i < strangers; i++ {
+		e.advance(500 * time.Millisecond) // one global token per request at 120 a minute
+		k, err := crypto.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := crypto.PubkeyToAddress(k.PublicKey)
+		var body []byte
+		var path, want string
+		if i%2 == 0 {
+			a := report.Authorization{Vault: indexertest.VectorVault, GrantID: big.NewInt(1), Operator: addr, Reporter: nobody,
+				Nonce: 1, ExpiresAt: issuedAt0 + 86400}
+			req, err := report.SignAuthorization(e.cfg.ChainID, a, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, path, want = mustJSON(t, req), ingest.PathBYOAuthorizations, ingest.CodeOperatorMismatch
+		} else {
+			r := report.Report{Vault: indexertest.VectorVault, GrantID: big.NewInt(1), Operator: operator, Reporter: addr,
+				Sequence: 1, IssuedAt: uint64(e.clock().Unix()), Kind: report.KindHold}
+			req, err := report.SignReport(e.cfg.ChainID, r, hold, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, path, want = mustJSON(t, req), ingest.PathBYOReports, report.CodeReporterNotAuthorized
+		}
+		e.expect(path, body, want, 403)
+		if i%50 == 49 {
+			// The real reporter keeps getting in during the flood.
+			e.advance(500 * time.Millisecond)
+			seq++
+			e.expect(ingest.PathBYOReports, e.ownReport(seq, report.KindHold, hold), ingest.CodeAccepted, 200)
+		}
+	}
+	if got := e.h.SignerKeys(); got > 2 {
+		t.Fatalf("signer table holds %d keys after %d stranger signers; only the operator and reporter belong there", got, strangers)
+	}
+	if got := e.rpcCalls(); got != 1+int64(seq) {
+		t.Fatalf("%d RPC calls, want %d (the real operator's and reporter's only)", got, 1+seq)
+	}
+}
+
+// TestBYOLogsOnlyAcceptedAtInfo: refusals and rate limits are Debug lines, so a public client cannot flood an
+// Info-level log; accepted requests are logged at Info.
+func TestBYOLogsOnlyAcceptedAtInfo(t *testing.T) {
+	cfg := defaultBYOConfig()
+	cfg.GlobalPerMinute, cfg.GlobalBurst = 60, 5
+	e := newBYOEnv(t, cfg)
+	var logs bytes.Buffer
+	h, err := ingest.NewBYO(e.cfg, e.st, e.grants, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.h = h
+	stranger := devAddress(t, byoStranger)
+	for i := 0; i < 20; i++ { // 403s, then 429s from the global bucket
+		e.post(ingest.PathBYOAuthorizations, e.authorization(byoStranger, indexertest.VectorVault, 1, stranger, nobody, 1))
+		e.post(ingest.PathBYOReports, []byte(`{}`))
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("refusals were logged at Info: %s", logs.String())
+	}
+	e.advance(time.Minute)
+	e.expect(ingest.PathBYOAuthorizations, e.ownAuthorization(1), ingest.CodeAccepted, 200)
+	if got := strings.Count(logs.String(), "byo ingest"); got != 1 || !strings.Contains(logs.String(), "code=accepted") {
+		t.Fatalf("accepted request: %d Info lines: %s", got, logs.String())
 	}
 }
