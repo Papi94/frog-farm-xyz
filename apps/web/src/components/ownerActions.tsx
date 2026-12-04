@@ -25,7 +25,7 @@ export function useAdapterToggle(scope: VaultScope) {
   const dialog = pending && scope.vault && (
     <OwnerTxDialog
       title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
-      receiptTitle={`setAdapter(${shortAddress(pending.adapter)}, ${pending.enabled})`}
+      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "setAdapter(address,bool)"],
@@ -163,7 +163,7 @@ export function useRevoke(
                 )}
               </p>
             }
-            details={<p className="small muted">Your funds stay safe in your vault, and you can hire again later with fresh permissions.</p>}
+            details={<p className="small muted">Your funds stay in your vault, and you can hire again later with fresh permissions.</p>}
             primary={links.primary}
             secondary={links.secondary}
             onNavigate={close}
@@ -173,7 +173,7 @@ export function useRevoke(
     >
       {(options?.pause || label) && (
         <Notice kind="warning">
-          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay safe in your vault, and you can hire again later with new permissions.
+          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay in your vault, and you can hire again later with new permissions.
         </Notice>
       )}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>

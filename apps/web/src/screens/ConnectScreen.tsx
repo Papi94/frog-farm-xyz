@@ -138,7 +138,7 @@ export function ConnectScreen() {
                         if (isConnected) switchChain({ chainId: live.id as SupportedChainId });
                       }}
                     >
-                      Switch to {live.name}
+                      Use {live.name}
                     </button>
                   ))}
                 </>
