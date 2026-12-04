@@ -32,6 +32,8 @@ import { useTx } from "@/lib/hooks";
 import { applyPermitPreset, PERMIT_PRESETS, permitProtection, permitSentence, protectionText, readPermitLimits, type PermitPreset } from "@/lib/permit";
 import { buildSetupPreview, type SetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
+import { tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import { checkSetupRouteAvailability, routeAvailabilityText, type RouteAvailability } from "@/lib/routeAvailability";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
 import { wasSubmitted } from "@/lib/tx";
 import { buildFloorSimulation, buildSetupCalls, decodeFloorSimulation, encodeMulticall, type FloorResult, type VaultCall } from "@/lib/vaultCalls";
@@ -50,6 +52,7 @@ interface Review {
   build: WizardBuild;
   calls?: VaultCall[];
   preview?: SetupPreview;
+  routeChecks?: RouteAvailability[];
   simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
 }
 
@@ -208,6 +211,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
 
       let simulation: Review["simulation"];
       let floors: (FloorResult | { error: string })[] | undefined;
+      let routeChecks: RouteAvailability[] | undefined;
       if (!scope.account) {
         simulation = { skipped: "Connect the owner wallet to simulate." };
       } else {
@@ -218,6 +222,9 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         } catch (e) {
           simulation = { ok: false, error: describeRevert(e) };
         }
+        const routeRead = simulation.ok ? checkSetupRouteAvailability({
+          config, owner: scope.account, vault: state.address, firstGrantId: nextGrantId, setupCalls: calls, grants: build.grants,
+        }) : undefined;
         // 2. For each new grant, the oracle floor for one max-size trade right after setup. Simulation only.
         floors = await Promise.all(
           input.grants.map(async (g, i): Promise<FloorResult | { error: string }> => {
@@ -231,6 +238,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             }
           }),
         );
+        routeChecks = await routeRead;
       }
 
       const tokenMeta = (t: Address) => {
@@ -253,7 +261,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         firstGrantId: nextGrantId,
         existingGrants: state.grants,
       });
-      setReview({ formKey, build, calls, preview, simulation });
+      setReview({ formKey, build, calls, preview, simulation, routeChecks });
     } catch (e) {
       setReviewError(errorMessage(e));
     } finally {
@@ -569,6 +577,12 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           <Notice kind="danger" announce={false}>Simulation reverted: {current.simulation.error}</Notice>
         )}
         {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
+        {current?.routeChecks?.map((check) => (
+          <Notice key={check.side} kind={check.cap.kind === "passes" ? "info" : "warning"}>
+            {routeAvailabilityText(check,
+              reportTokenMeta(state, check.tokenIn, config), reportTokenMeta(state, check.tokenOut, config))}
+          </Notice>
+        ))}
         {current?.preview?.warnings.map((warning) => <Notice key={warning} kind="danger">{warning}</Notice>)}
         {current?.preview && (
           <>
