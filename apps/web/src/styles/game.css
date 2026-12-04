@@ -3026,6 +3026,30 @@ body {
   padding: 16px;
 }
 
+/* 404 static fallback card matching the game folio */
+.game-not-found-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: clamp(24px, 4vw, 40px);
+  background: var(--parchment-hi);
+  border: 2.5px solid var(--ink-outline);
+  border-radius: 22px;
+  box-shadow: 0 5px 0 var(--ink-outline);
+}
+
+.game-not-found-card p {
+  max-width: 46ch;
+  margin-bottom: 4px;
+}
+
+.game-not-found-actions {
+  justify-content: center;
+  margin-top: 6px;
+}
+
 /* ============================================================================
    Reduced Motion & Accessibility Safety
    ============================================================================ */

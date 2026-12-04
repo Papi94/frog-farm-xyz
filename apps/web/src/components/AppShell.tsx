@@ -20,8 +20,15 @@ import { AddressText, Kv, Modal, Notice } from "./ui";
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
 
+/** Strips trailing slashes (from static export `trailingSlash: true`) while preserving `"/"`. */
+export function normalizeRoutePath(pathname: string | null | undefined): string {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const route = normalizeRoutePath(pathname);
   const [shedOpen, setShedOpen] = useState(false);
   const [search, setSearch] = useState(false);
   const [boundary, setBoundary] = useState(false);
@@ -34,8 +41,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { mutate: switchChain } = useSwitchChain();
   const shedRef = useRef<HTMLDivElement>(null);
 
-  const isWorldStage = WORLD_ROUTES.has(pathname);
-  const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(pathname);
+  const isWorldStage = WORLD_ROUTES.has(route);
+  const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route);
   const activeVault = list[0]?.vault;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
@@ -84,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Farms",
       title: "Your farms — each farm is your own smart-contract vault",
       icon: "field",
-      active: pathname === "/" || pathname === "/farm",
+      active: route === "/" || route === "/farm",
       always: true,
     },
     {
@@ -92,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Vault",
       title: "Your vault (the barn): the tokens your Farmhands may trade. Only you can withdraw.",
       icon: "barn",
-      active: pathname === "/vault" || pathname === "/withdraw",
+      active: route === "/vault" || route === "/withdraw",
       always: false,
     },
     {
@@ -100,7 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Farmhands",
       title: "Farmhands (the crew): automated trading agents that trade within your vault’s limits",
       icon: "farmer",
-      active: pathname === "/farmhands" || pathname === "/configure",
+      active: route === "/farmhands" || route === "/configure",
       always: true,
     },
     {
@@ -108,7 +115,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Permissions",
       title: "Permissions (work permits): set per-trade caps, budgets, rate limits, and expiry",
       icon: "permit",
-      active: pathname === "/permissions" || pathname === "/revoke",
+      active: route === "/permissions" || route === "/revoke",
       always: false,
     },
     {
@@ -116,12 +123,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Activity",
       title: "Activity (farm ledger): verified on-chain trades, deposits, withdrawals, and permissions",
       icon: "journal",
-      active: pathname === "/activity",
+      active: route === "/activity",
       always: false,
     },
   ].filter((item) => Boolean(config.factory) || item.always);
 
-  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(pathname);
+  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (
