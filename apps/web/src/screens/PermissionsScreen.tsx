@@ -1275,39 +1275,26 @@ function TokenRowEditor({
           />
         </label>
       </div>
-      <details className="flow-envelope">
-        <summary>Oracle opt-out · no price floor</summary>
-        <div className="ff-advanced">
-          <label className="flow-check">
-            <input
-              type="checkbox"
-              checked={row.disableOracle}
-              onChange={(e) =>
-                onChange((r) => {
-                  r.disableOracle = e.target.checked;
-                  r.confirmDisable = false;
-                })
-              }
-            />
-            <span>Disable the oracle check for {row.symbol}. Swaps will have no Chainlink price floor.</span>
-          </label>
-          {row.disableOracle && (
-            <Notice kind="danger">
-              <p>
-                Swaps involving {row.symbol} will have no on-chain Chainlink price floor. Default Farmhands refuse grants that use this token.
-              </p>
-              <label className="flow-check">
-                <input
-                  type="checkbox"
-                  checked={row.confirmDisable}
-                  onChange={(e) => onChange((r) => void (r.confirmDisable = e.target.checked))}
-                />
-                <span>I understand swaps with {row.symbol} have no oracle price floor and default Farmhands refuse this token.</span>
-              </label>
-            </Notice>
-          )}
-        </div>
-      </details>
+      <div className="ff-advanced">
+        <label className="flow-check">
+          <input
+            type="checkbox"
+            checked={!row.disableOracle}
+            onChange={(e) =>
+              onChange((r) => {
+                r.disableOracle = !e.target.checked;
+                r.confirmDisable = !e.target.checked;
+              })
+            }
+          />
+          <span>Chainlink price check for {row.symbol}</span>
+        </label>
+        {row.disableOracle && (
+          <p className="small muted">
+            Trades use your slippage limit and the pool safety checks instead of Chainlink.
+          </p>
+        )}
+      </div>
     </fieldset>
   );
 }

@@ -67,36 +67,23 @@ describe("buildCustomBasketSetup confirmation gates", () => {
     expect(confirmedSpread.errors).toEqual([]);
     expect(confirmedSpread.input).toBeDefined();
 
-    const unconfirmedOracle = initialWizardForm(hedera);
-    unconfirmedOracle.tokens[1].disableOracle = true;
-    unconfirmedOracle.tokens[1].confirmDisable = false;
+    const chainlinkOff = initialWizardForm(hedera);
+    chainlinkOff.tokens[1].disableOracle = true;
+    chainlinkOff.tokens[1].confirmDisable = false;
 
-    const rejectedOracle = buildCustomBasketSetup({
+    const allowedOff = buildCustomBasketSetup({
       config: hedera,
       state: emptyVault,
       account: OWNER,
       operator: OPERATOR,
       draft,
-      advancedForm: unconfirmedOracle,
+      advancedForm: chainlinkOff,
       advancedConfirmed: false,
       nowSeconds: 1_000n,
     });
-    expect(rejectedOracle.input).toBeUndefined();
-    expect(rejectedOracle.errors.some((e) => e.includes("confirm disabling the Chainlink price check"))).toBe(true);
-
-    unconfirmedOracle.tokens[1].confirmDisable = true;
-    const confirmedOracle = buildCustomBasketSetup({
-      config: hedera,
-      state: emptyVault,
-      account: OWNER,
-      operator: OPERATOR,
-      draft,
-      advancedForm: unconfirmedOracle,
-      advancedConfirmed: false,
-      nowSeconds: 1_000n,
-    });
-    expect(confirmedOracle.errors).toEqual([]);
-    expect(confirmedOracle.input).toBeDefined();
+    expect(allowedOff.errors).toEqual([]);
+    expect(allowedOff.input).toBeDefined();
+    expect(allowedOff.input?.tokens[1].config.oracleCheckDisabled).toBe(true);
   });
 
   it("requires explicit confirmation for spreads above 100 bps and oracle opt-out on multi-asset custom setup", () => {
@@ -145,35 +132,22 @@ describe("buildCustomBasketSetup confirmation gates", () => {
       }).errors,
     ).toEqual([]);
 
-    const unconfirmedOracle = structuredClone(baseAdv);
-    unconfirmedOracle.tokens[2].disableOracle = true;
-    unconfirmedOracle.tokens[2].confirmDisable = false;
-    expect(
-      buildCustomBasketSetup({
-        config: hedera,
-        state: emptyVault,
-        account: OWNER,
-        operator: OPERATOR,
-        draft,
-        advancedForm: unconfirmedOracle,
-        advancedConfirmed: false,
-        nowSeconds: 1_000n,
-      }).errors.some((e) => e.includes("confirm disabling the Chainlink price check")),
-    ).toBe(true);
-
-    unconfirmedOracle.tokens[2].confirmDisable = true;
+    const multiOff = structuredClone(baseAdv);
+    multiOff.tokens[2].disableOracle = true;
+    multiOff.tokens[2].confirmDisable = false;
     const ok = buildCustomBasketSetup({
       config: hedera,
       state: emptyVault,
       account: OWNER,
       operator: OPERATOR,
       draft,
-      advancedForm: unconfirmedOracle,
+      advancedForm: multiOff,
       advancedConfirmed: false,
       nowSeconds: 1_000n,
     });
     expect(ok.errors).toEqual([]);
     expect(ok.input?.grants).toHaveLength(4);
+    expect(ok.input?.tokens[2].config.oracleCheckDisabled).toBe(true);
   });
 
   it("rejects the configured hosted operator on the custom operator path", () => {

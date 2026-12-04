@@ -56,6 +56,7 @@ import {
   type OriginStatusView,
   type ViewStatus,
 } from "@/components/vault/VaultDashboard";
+import { VaultProtectionsPanel } from "@/components/vault/VaultProtectionsPanel";
 import { collectActivityReportRecords, verifyActivityReports } from "@/components/vault/verifyActivityReports";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
@@ -92,6 +93,7 @@ import type { TokenSettingInput } from "@/lib/vaultCalls";
 const TABS = [
   ["overview", "Overview"],
   ["balances", "Balances"],
+  ["protections", "Protections"],
   ["permissions", "Permissions"],
   ["activity", "Activity"],
 ] as const;
@@ -131,7 +133,11 @@ export function VaultScreen() {
   const search = useSearchParams();
   const requestedTab = resolveTab(search.get("tab"));
   const [needsRpcState, setNeedsRpcState] = useState(false);
-  const loadState = requestedTab === "balances" || requestedTab === "permissions" || needsRpcState;
+  const loadState =
+    requestedTab === "balances" ||
+    requestedTab === "protections" ||
+    requestedTab === "permissions" ||
+    needsRpcState;
   const scope = useVaultScope({ loadState });
   const requestedPermit = search.getAll("permit").length === 1 ? search.get("permit") : null;
   const requestedAction = search.get("action");
@@ -482,7 +488,7 @@ function VaultBody({
 
   const selectTab = useCallback(
     (id: Tab) => {
-      if (id === "balances" || id === "permissions") onNeedRpcState();
+      if (id === "balances" || id === "protections" || id === "permissions") onNeedRpcState();
       setDirectLink(false);
       setTab(id);
     },
@@ -853,6 +859,7 @@ function VaultBody({
               stockRef={stockSection}
               initialDepositAmount={initialDepositAmount}
               initialDepositToken={initialDepositToken}
+              onOpenProtections={() => selectTab("protections")}
             />
           ) : scope.state.error ? (
             <ReadError
@@ -864,6 +871,20 @@ function VaultBody({
             </ReadError>
           ) : (
             <Skeleton label="Loading on-chain vault balances" />
+          ))}
+        {tab === "protections" &&
+          (state ? (
+            <VaultProtectionsPanel scope={scope} state={state} />
+          ) : scope.state.error ? (
+            <ReadError
+              title="Could not read the vault"
+              retrying={scope.state.isFetching}
+              onRetry={() => void scope.state.refetch()}
+            >
+              {errorMessage(scope.state.error)}
+            </ReadError>
+          ) : (
+            <Skeleton label="Loading vault protections" />
           ))}
         {tab === "permissions" &&
           (state ? (
@@ -935,7 +956,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...statusBadge} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="info" />}
           </div>
         </div>
 
@@ -1118,12 +1139,14 @@ function Balances({
   stockRef,
   initialDepositAmount,
   initialDepositToken,
+  onOpenProtections,
 }: {
   scope: VaultScope;
   state: VaultState;
   stockRef: React.RefObject<HTMLElement | null>;
   initialDepositAmount?: string;
   initialDepositToken?: string;
+  onOpenProtections: () => void;
 }) {
   const tx = useAdapterToggle(scope);
   return (
@@ -1194,9 +1217,13 @@ function Balances({
             <span className="eyebrow">PRICE CHECK RULES</span>
             <h2>Allowed tokens</h2>
           </div>
-          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
-            Adjust rules
-          </Link>
+          <button
+            type="button"
+            className="game-btn game-btn-wood game-btn-sm"
+            onClick={onOpenProtections}
+          >
+            Edit protections
+          </button>
         </div>
         <div className="table-wrap vault-whitelist-table" role="region" aria-label="Token whitelist" tabIndex={0}>
           <table>
@@ -1221,7 +1248,7 @@ function Balances({
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Price check off" kind="danger" />
+                        <Status label="Price check off" kind="info" />
                       ) : (
                         <Status label="Price check on" kind="success" />
                       )}

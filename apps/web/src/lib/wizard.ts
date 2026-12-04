@@ -210,11 +210,8 @@ export function buildWizardSetup(
     if (row.maxAgeHours.trim() === "" || !Number.isFinite(hours) || hours <= 0) {
       errors.push(`${label}: max feed age must be a positive number of hours.`);
     }
-    if (row.disableOracle && !row.confirmDisable) {
-      errors.push(`${label}: tick the confirmation to disable the oracle check, or re-enable it.`);
-    }
     if (row.disableOracle) {
-      warnings.push(`${label}: oracle check disabled. Swaps have no price protection; default Farmhands refuse it.`);
+      warnings.push(`${label}: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.`);
     } else if (Number.isInteger(spread) && spread > DEFAULT_SPREAD_BPS) {
       warnings.push(`${label}: spread above ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse it.`);
     }

@@ -8,8 +8,8 @@ export interface EligibilityResult {
 }
 
 /**
- * Default Farmhands act only on grants whose tokens are both whitelisted, oracle-checked, and at or below the
- * recommended spread. The orchestrator enforces this too; the UI shows it so owners know before signing.
+ * Default Farmhands act on grants whose tokens are whitelisted and, when Chainlink price check is enabled,
+ * at or below the default spread. Turning the Chainlink check off is an optional owner setting.
  */
 export function defaultFarmhandEligibility(
   tokens: { label: string; config: Pick<TokenConfigInput, "allowed" | "oracleCheckDisabled" | "maxSpreadBps"> | undefined }[],
@@ -20,8 +20,7 @@ export function defaultFarmhandEligibility(
       reasons.push(`${label} is not whitelisted.`);
       continue;
     }
-    if (config.oracleCheckDisabled) reasons.push(`${label} has the oracle check disabled.`);
-    if (config.maxSpreadBps > DEFAULT_SPREAD_BPS) {
+    if (!config.oracleCheckDisabled && config.maxSpreadBps > DEFAULT_SPREAD_BPS) {
       reasons.push(`${label} spread ${config.maxSpreadBps} bps is above the ${DEFAULT_SPREAD_BPS} bps default.`);
     }
   }

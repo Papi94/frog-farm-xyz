@@ -97,9 +97,6 @@ export function buildCustomBasketSetup({
   for (const row of advancedForm.tokens) {
     if (!usedAddrs.has(row.address.toLowerCase())) continue;
     if (row.disableOracle) {
-      if (!row.confirmDisable) {
-        confirmationErrors.push(`${row.symbol}: confirm disabling the Chainlink price check under Advanced.`);
-      }
       continue;
     }
     const spreadRaw = row.spreadBps.trim();

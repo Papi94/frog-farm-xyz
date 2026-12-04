@@ -166,22 +166,37 @@ describe("setup preview", () => {
     for (const call of preview.calls) expect(text).toContain(`  calldata: ${call.data}`);
   });
 
-  it("flags a disabled oracle check and wide spreads", () => {
-    const risky: SetupInput = {
+  it("explains optional Chainlink price check cleanly without refusing grants, while still flagging wide spreads when on", () => {
+    const chainlinkOff: SetupInput = {
       ...setup,
       tokens: [
         setup.tokens[0],
         { token: NVDAC, config: { ...setup.tokens[1].config, oracleCheckDisabled: true, maxSpreadBps: 300 } },
       ],
     };
-    const preview = buildSetupPreview(risky, { ...ctx, floors: [{ oracleChecked: false, floor: 0n }] });
-    const text = previewToText(preview);
-    expect(preview.warnings).toEqual(["NVDAc: oracle check disabled. Swaps have no oracle price floor."]);
-    expect(text).toContain("WARNING: NVDAc: oracle check disabled. Swaps have no oracle price floor.");
-    expect(text).toContain("    oracleCheckDisabled: true\n      ! Oracle check DISABLED: swaps with this token have no price protection and default Farmhands refuse it.");
-    expect(text).toContain("    maxSpreadBps: 300 bps (3.00%)\n      ! Above the recommended 100 bps; default Farmhands refuse this token.");
-    expect(text).toContain("    oracle floor (one max trade, now): none (oracle check disabled for a token in this grant)");
-    expect(text).toContain("    default Farmhand: will refuse this grant\n      ! NVDAc has the oracle check disabled. NVDAc spread 300 bps is above the 100 bps default.");
+    const previewOff = buildSetupPreview(chainlinkOff, { ...ctx, floors: [{ oracleChecked: false, floor: 0n }] });
+    const textOff = previewToText(previewOff);
+    expect(previewOff.warnings).toEqual([
+      "NVDAc: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.",
+    ]);
+    expect(textOff).toContain(
+      "    oracleCheckDisabled: true\n      ! Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.",
+    );
+    expect(textOff).toContain("    oracle floor (one max trade, now): none (oracle check disabled for a token in this grant)");
+    expect(textOff).toContain("    default Farmhand: eligible");
+
+    const wideSpreadOn: SetupInput = {
+      ...setup,
+      tokens: [
+        setup.tokens[0],
+        { token: NVDAC, config: { ...setup.tokens[1].config, oracleCheckDisabled: false, maxSpreadBps: 300 } },
+      ],
+    };
+    const textWide = previewToText(buildSetupPreview(wideSpreadOn, ctx));
+    expect(textWide).toContain("    maxSpreadBps: 300 bps (3.00%)\n      ! Above the recommended 100 bps; default Farmhands refuse this token.");
+    expect(textWide).toContain(
+      "    default Farmhand: will refuse this grant\n      ! NVDAc spread 300 bps is above the 100 bps default.",
+    );
   });
 
   it("marks unknown adapters, feeds, and routes", () => {
@@ -266,7 +281,7 @@ describe("grant status and default Farmhand eligibility", () => {
     ).toEqual(["USDC is not whitelisted.", "NVDAc is not whitelisted."]);
     expect(defaultFarmhandEligibility([{ label: "NVDAc", config: { ...ok, maxSpreadBps: 101 } }]).eligible).toBe(false);
     expect(defaultFarmhandEligibility([{ label: "NVDAc", config: { ...ok, oracleCheckDisabled: true } }]).eligible).toBe(
-      false,
+      true,
     );
   });
 });

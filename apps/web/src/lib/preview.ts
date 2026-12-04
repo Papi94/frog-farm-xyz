@@ -187,7 +187,7 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
               label: "oracleCheckDisabled",
               value: String(c.oracleCheckDisabled),
               warning: c.oracleCheckDisabled
-                ? "Oracle check DISABLED: swaps with this token have no price protection and default Farmhands refuse it."
+                ? "Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink."
                 : undefined,
             },
             {
@@ -202,14 +202,14 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
               label: "maxSpreadBps",
               value: formatBps(c.maxSpreadBps),
               warning:
-                c.maxSpreadBps > DEFAULT_SPREAD_BPS
+                !c.oracleCheckDisabled && c.maxSpreadBps > DEFAULT_SPREAD_BPS
                   ? `Above the recommended ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse this token.`
                   : undefined,
             },
             { label: "maxStaleness", value: `${c.maxStaleness} s (${formatDuration(c.maxStaleness)})` },
           ];
           if (c.oracleCheckDisabled) {
-            warnings.push(`${symbolOf(ctx, s.token)}: oracle check disabled. Swaps have no oracle price floor.`);
+            warnings.push(`${symbolOf(ctx, s.token)}: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.`);
           }
           return { title: `settings[${i}]`, fields };
         }),

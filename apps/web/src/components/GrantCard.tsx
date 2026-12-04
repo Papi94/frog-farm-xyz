@@ -63,7 +63,7 @@ export function GrantCard({
         </div>
         <div className="read-permit-badges">
           <Status {...STATUS[status]} />
-          {grantPermitProtection(g, state).kind === "unprotected" && <Status label="Unprotected" kind="danger" />}
+          {grantPermitProtection(g, state).kind === "unprotected" && <Status label="Price check off" kind="info" />}
         </div>
       </div>
       <GrantPermit grant={g} state={state} config={config} />

@@ -47,27 +47,19 @@ describe("setup wizard", () => {
     ]);
   });
 
-  it("refuses a disabled oracle check without the explicit confirmation", () => {
-    const unconfirmed = buildWizardSetup(
+  it("allows turning the Chainlink price check off without double-confirmation friction", () => {
+    const off = buildWizardSetup(
       form((f) => {
         f.tokens[1].disableOracle = true;
-      }),
-      { nowSeconds: NOW },
-    );
-    expect(unconfirmed.input).toBeUndefined();
-    expect(unconfirmed.errors).toContain("NVDAc: tick the confirmation to disable the oracle check, or re-enable it.");
-
-    const confirmed = buildWizardSetup(
-      form((f) => {
-        f.tokens[1].disableOracle = true;
-        f.tokens[1].confirmDisable = true;
         f.tokens[1].feed = "";
       }),
       { nowSeconds: NOW },
     );
-    expect(confirmed.errors).toEqual([]);
-    expect(confirmed.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
-    expect(confirmed.warnings[0]).toMatch(/NVDAc: oracle check disabled/);
+    expect(off.errors).toEqual([]);
+    expect(off.input?.tokens[1].config).toMatchObject({ oracleCheckDisabled: true, feed: zeroAddress });
+    expect(off.warnings[0]).toBe(
+      "NVDAc: Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.",
+    );
   });
 
   it("requires a feed for an oracle-checked token without one in config", () => {

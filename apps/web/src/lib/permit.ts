@@ -72,7 +72,7 @@ export function permitProtection(first?: OracleSetting, second?: OracleSetting):
 
 export function protectionText(protection: PermitProtection): string {
   switch (protection.kind) {
-    case "unprotected": return "Unprotected. There is no Chainlink price floor. Default Farmhands refuse this permit.";
+    case "unprotected": return "Chainlink price check is off. Trades use your slippage limit and the pool safety checks instead of Chainlink.";
     case "unknown": return "Price protection could not be determined.";
     case "protected": return `The Chainlink price floor allows up to ${(protection.spreadBps / 100).toFixed(2)}% below the oracle value.`;
   }

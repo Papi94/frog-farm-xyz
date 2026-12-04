@@ -55,6 +55,7 @@ import type { TxState } from "@/lib/tx";
 import { ByoBadge } from "./byo/ByoBadge";
 import { ByoPanel } from "./byo/ByoPanel";
 import { CurrentSettingsNotice } from "./CurrentSettingsNotice";
+import { vaultHref } from "./FarmContext";
 import { Icon } from "./icons";
 import { PermitStamp } from "./PermitStamp";
 import {
@@ -2691,6 +2692,11 @@ export function HireWorkspace({
           <details className="permit-layer" ref={finePrintRef}>
             <summary>Read the fine print · settings JSON, hash, and calldata</summary>
             <div className="permit-layer-body stack">
+              <div className="actions">
+                <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=protections`}>
+                  View or edit vault protections →
+                </Link>
+              </div>
               <CurrentSettingsNotice
                 state={currentSettingsState}
                 retrying={retryingCurrentSettings}
@@ -2811,7 +2817,10 @@ export function HireWorkspace({
               <summary>Advanced · spreads, feeds, and adapters</summary>
               <div className="permit-layer-body">
                 <p className="small muted">
-                  Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+                  Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.{" "}
+                  <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=protections`}>
+                    Edit vault protections →
+                  </Link>
                 </p>
                 {advancedBody}
               </div>
