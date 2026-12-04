@@ -317,17 +317,24 @@ export function renderLivenessLine(liveness: PlanLiveness): string {
     case "first-check-pending":
       return renderPlanCatalogLine("liveness-first-check-pending");
     case "live":
-      if (!liveness.lastCheckAt) return renderPlanCatalogLine("liveness-first-check-pending");
+      if (!liveness.lastCheckAt) return "Signed checks active.";
       return renderPlanCatalogLine("liveness-live", [
         { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
       ]);
     case "late":
-      if (!liveness.nextCheckAt) return renderPlanCatalogLine("liveness-first-check-pending");
-      return renderPlanCatalogLine("liveness-late", [
-        { key: "nextCheckAt", kind: "time", value: liveness.nextCheckAt },
-      ]);
+      if (liveness.nextCheckAt) {
+        return renderPlanCatalogLine("liveness-late", [
+          { key: "nextCheckAt", kind: "time", value: liveness.nextCheckAt },
+        ]);
+      }
+      if (liveness.lastCheckAt) {
+        return renderPlanCatalogLine("liveness-quiet", [
+          { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
+        ]);
+      }
+      return "Check is late.";
     case "quiet":
-      if (!liveness.lastCheckAt) return renderPlanCatalogLine("liveness-first-check-pending");
+      if (!liveness.lastCheckAt) return "No recent signed checks.";
       return renderPlanCatalogLine("liveness-quiet", [
         { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
       ]);

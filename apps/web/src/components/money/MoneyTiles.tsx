@@ -120,10 +120,10 @@ export function MoneyTiles({
             {money.byToken.map((token) => (
               <p key={token.token} className="muted small">
                 {formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol)} ·{" "}
-                {token.worthTodayUsdE6 !== null
+                {token.priceStatus === "fresh" && token.worthTodayUsdE6 !== null
                   ? formatUsdE6(token.worthTodayUsdE6)
                   : token.priceStatus === "stale"
-                    ? "Price stale"
+                    ? "Price unavailable right now"
                     : "No price feed"}
               </p>
             ))}

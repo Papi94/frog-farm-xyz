@@ -4665,6 +4665,12 @@ body {
   stroke-width: 2;
 }
 
+.money-chart-partial-dot {
+  fill: var(--surface);
+  stroke: var(--ff-wood);
+  stroke-width: 2.2;
+}
+
 .money-chart-marker-hit {
   cursor: pointer;
 }

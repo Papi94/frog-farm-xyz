@@ -137,11 +137,13 @@ export function Heartbeat({
   const badge = livenessBadge(liveness.status);
   const livenessLine = renderLivenessLine(liveness);
   const spriteCaption =
-    liveness.status === "live" && liveness.nextCheckAt
-      ? `Next check ${formatUtcClock(liveness.nextCheckAt)}`
-      : liveness.status === "first-check-pending" && !unverifiedHosted
-        ? "First check on the way"
-        : undefined;
+    planState === "finished"
+      ? undefined
+      : liveness.status === "live" && liveness.nextCheckAt
+        ? `Next check ${formatUtcClock(liveness.nextCheckAt)}`
+        : liveness.status === "first-check-pending" && !unverifiedHosted
+          ? "First check on the way"
+          : undefined;
 
   const strategy = unverifiedHosted ? "" : report?.strategy.name ?? effectiveFarmhand ?? "";
   const visibleReasons = report
@@ -151,13 +153,20 @@ export function Heartbeat({
     : [];
   const primaryReason = visibleReasons[0] ?? null;
   const secondaryReasons = visibleReasons.slice(1);
+  const isWaitingForFirstCheck =
+    planState === "starting" ||
+    (planState !== "finished" && planState !== "parked" && liveness.status === "first-check-pending");
   const fallbackSentence =
     !report && !omitStartingSentence
       ? unverifiedHosted
         ? renderHostedSettingsLine(settingsStatus)
         : planState === "parked"
           ? renderPlanParkedLine(effectiveFarmhand, kind, settingsStatus)
-          : renderPlanCatalogLine("plan-starting")
+          : isWaitingForFirstCheck
+            ? renderPlanCatalogLine("plan-starting")
+            : planState === "finished"
+              ? null
+              : "Latest check details are not available yet."
       : null;
   const showInvalidFinePrint =
     !omitStartingSentence && kind === "hosted" && settingsStatus === "invalid" && Boolean(settingsInvalidCode);

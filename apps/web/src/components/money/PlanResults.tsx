@@ -27,6 +27,7 @@ import {
   formatEndReasonLabel,
   formatExplorerTxUrl,
   formatFarmhandName,
+  formatPartialPricingReason,
   formatPriceE8,
   formatSignedTokenRaw,
   formatSignedUsdE6,
@@ -49,7 +50,7 @@ import type {
 
 export interface PlanResultsProps {
   summary: VaultSummaryV1;
-  /** Optional on-chain fills from /v1/vaults/{vault}/fills backing the cost-basis numbers. */
+  /** Optional on-chain fills from /v1/vaults/{vault}/fills; filtered to summary.plan.grants before display. */
   fills?: readonly PlanFill[];
   /** Reference unix seconds for relative Chainlink age; defaults to summary.asOf.time. */
   nowSeconds?: string;
@@ -379,16 +380,29 @@ export function PlanResults({
 }: PlanResultsProps) {
   const plan = summary.plan;
   const referenceTime = nowSeconds ?? summary.asOf.time;
+  const partialPricingNotice = summary.money.pricing.partial ? (
+    <Notice kind="warning">
+      <p>
+        <strong>Partial USD total.</strong>{" "}
+        {summary.money.pricing.partialReasons.length > 0
+          ? summary.money.pricing.partialReasons.map(formatPartialPricingReason).join(" ")
+          : "Some token values could not be priced from Chainlink feeds. On-chain token amounts remain exact."}
+      </p>
+    </Notice>
+  ) : null;
 
   if (!plan) {
     return (
-      <section className="card" aria-label="Plan results">
-        <span className="eyebrow">YOUR PLAN</span>
-        <h2>No active plan on this vault</h2>
-        <p className="muted">
-          Hire a Farmhand or connect your own agent when you are ready. Your tokens stay in your vault until you act.
-        </p>
-      </section>
+      <div className="stack">
+        {partialPricingNotice}
+        <section className="card" aria-label="Plan results">
+          <span className="eyebrow">YOUR PLAN</span>
+          <h2>No active plan on this vault</h2>
+          <p className="muted">
+            Hire a Farmhand or connect your own agent when you are ready. Your tokens stay in your vault until you act.
+          </p>
+        </section>
+      </div>
     );
   }
 
@@ -411,6 +425,8 @@ export function PlanResults({
 
   const buyGrant = plan.grants.find((grant) => grant.role === "buy");
   const sellGrant = plan.grants.find((grant) => grant.role === "sell");
+  const planGrantIds = new Set(plan.grants.map((grant) => grant.grantId));
+  const planFills = fills ? fills.filter((fill) => planGrantIds.has(fill.grantId)) : undefined;
 
   const priceBadgeText = price
     ? `Chainlink · ${formatUtcTime(price.updatedAt)}`
@@ -443,21 +459,23 @@ export function PlanResults({
       : "Settings invalid"
     : plan.state === "parked"
       ? renderPlanParkedLine(plan.farmhand, plan.kind, plan.settingsStatus)
-      : isTrenchDigger
-        ? book && book.upBps !== null && planAsset?.takeProfit
-          ? `${formatBpsPct(book.upBps)} toward +${planAsset.takeProfit.upPct}%`
-          : buyGrant && planAsset
-            ? `${formatTokenRaw(buyGrant.spentRaw, planAsset.stable.decimals, stableSymbol)} of ${formatTokenRaw(buyGrant.totalBudgetRaw, planAsset.stable.decimals, stableSymbol)} spent`
-            : statusBadge.label
-        : isWeathervane && stance
-          ? stance.status === "unavailable"
-            ? "Price unavailable right now"
-            : stance.status === "empty"
-              ? "No vault balance yet"
-              : stance.inMarket
-                ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
-                : `In cash · 100% ${stance.stableSymbol}`
-          : statusBadge.label;
+      : plan.state === "finished"
+        ? statusBadge.label
+        : isTrenchDigger
+          ? book && book.upBps !== null && planAsset?.takeProfit
+            ? `${formatBpsPct(book.upBps)} toward +${planAsset.takeProfit.upPct}%`
+            : buyGrant && planAsset
+              ? `${formatTokenRaw(buyGrant.spentRaw, planAsset.stable.decimals, stableSymbol)} of ${formatTokenRaw(buyGrant.totalBudgetRaw, planAsset.stable.decimals, stableSymbol)} spent`
+              : statusBadge.label
+          : isWeathervane && stance
+            ? stance.status === "unavailable"
+              ? "Price unavailable right now"
+              : stance.status === "empty"
+                ? "No vault balance yet"
+                : stance.inMarket
+                  ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
+                  : `In cash · 100% ${stance.stableSymbol}`
+            : statusBadge.label;
 
   const rightNowDetail = hostedUnverified
     ? undefined
@@ -469,17 +487,84 @@ export function PlanResults({
           ? "Waiting for the first signed check."
           : undefined;
 
-  const tpProgressPct =
-    book && book.upBps !== null && planAsset?.takeProfit
+  const bookUnits = book ? BigInt(book.units) : 0n;
+  const bookVaultHolds = book ? BigInt(book.vaultHoldsRaw) : 0n;
+  const hasBookFills = Boolean(book && book.fills > 0);
+
+  const tpProgressPct = planAsset?.takeProfit?.finished
+    ? 100
+    : book && book.upBps !== null && planAsset?.takeProfit
       ? Math.max(
           0,
           Math.min(100, (Number(BigInt(book.upBps)) / Math.max(1, Number(BigInt(planAsset.takeProfit.targetBps)))) * 100),
         )
       : 0;
 
-  const hasWithdrawnAfterBuy = Boolean(
-    book && planAsset && BigInt(book.vaultHoldsRaw) !== BigInt(book.units),
-  );
+  const hasWithdrawnAfterBuy = Boolean(book && planAsset && bookVaultHolds < bookUnits);
+  const hasDirectDepositInVault = Boolean(book && planAsset && bookVaultHolds > bookUnits);
+  const directDepositDiffRaw = hasDirectDepositInVault ? (bookVaultHolds - bookUnits).toString() : "0";
+
+  const costBasisSentence = !planAsset
+    ? ""
+    : book?.oversell
+      ? `Cost basis is unavailable because more ${assetSymbol} was sold than bought by this plan.`
+      : !hasBookFills || !book
+        ? `No ${assetSymbol} dip buys filled yet. Trench Digger is waiting for its next trigger.`
+        : bookUnits === 0n
+          ? planAsset.takeProfit?.finished
+            ? `All ${assetSymbol} bought under this plan was sold at take profit.`
+            : `All ${assetSymbol} bought under this plan has been sold.`
+          : book.avgCostE8 !== null
+            ? `You've accumulated ${formatTokenRaw(book.units, planAsset.asset.decimals, assetSymbol)} at an average of ${formatPriceE8(book.avgCostE8)}`
+            : `You've accumulated ${formatTokenRaw(book.units, planAsset.asset.decimals, assetSymbol)}. Average cost is not available yet.`;
+
+  const tpHeaderSuffix = !planAsset?.takeProfit
+    ? ""
+    : planAsset.takeProfit.finished
+      ? `Take profit completed · target +${planAsset.takeProfit.upPct}%`
+      : book?.upBps !== null && book?.upBps !== undefined
+        ? `${formatBpsPct(book.upBps)} of +${planAsset.takeProfit.upPct}%`
+        : !hasBookFills
+          ? `Waiting for first buy · target +${planAsset.takeProfit.upPct}%`
+          : bookUnits === 0n
+            ? `Position sold · target +${planAsset.takeProfit.upPct}%`
+            : `Price unavailable right now · target +${planAsset.takeProfit.upPct}%`;
+
+  const tpAriaValueText = !planAsset?.takeProfit
+    ? ""
+    : planAsset.takeProfit.finished
+      ? `Take profit target +${planAsset.takeProfit.upPct}% reached`
+      : book?.upBps !== null && book?.upBps !== undefined
+        ? `${formatBpsPct(book.upBps)} of +${planAsset.takeProfit.upPct}% target`
+        : !hasBookFills
+          ? `Waiting for first buy toward +${planAsset.takeProfit.upPct}% target`
+          : bookUnits === 0n
+            ? "Position sold"
+            : `Price unavailable right now toward +${planAsset.takeProfit.upPct}% target`;
+
+  const tpLeftCaption = !hasBookFills || !book
+    ? "Cost basis starts after the first buy fill"
+    : bookUnits === 0n
+      ? planAsset?.takeProfit?.finished
+        ? `All bought ${assetSymbol} sold at take profit`
+        : `All bought ${assetSymbol} sold`
+      : book.valueE8 !== null && book.basisE8 !== null
+        ? `Now ${formatUsdE8(book.valueE8)} · Cost basis ${formatUsdE8(book.basisE8)}`
+        : book.basisE8 !== null
+          ? `Price unavailable right now · Cost basis ${formatUsdE8(book.basisE8)}`
+          : "Not available yet";
+
+  const tpRightCaption = !planAsset?.takeProfit
+    ? ""
+    : planAsset.takeProfit.finished
+      ? "Take-profit sale completed"
+      : BigInt(planAsset.takeProfit.sellAmountRaw) > 0n
+        ? `Planned sale ${formatTokenRaw(planAsset.takeProfit.sellAmountRaw, planAsset.asset.decimals, assetSymbol)}`
+        : !hasBookFills
+          ? `Target +${planAsset.takeProfit.upPct}% above cost`
+          : bookUnits === 0n
+            ? "No remaining position"
+            : `Target +${planAsset.takeProfit.upPct}% above cost`;
 
   // Build visible non-N/A secondary tiles so tiles that would say "Not applicable" or "Unavailable" never render.
   const tdPrimaryTiles: ReactNode[] = [];
@@ -613,6 +698,8 @@ export function PlanResults({
 
   return (
     <div className="stack">
+      {partialPricingNotice}
+
       {summary.overlap && (
         <Notice kind="warning">
           <div className="money-overlap-row">
@@ -680,16 +767,17 @@ export function PlanResults({
                   <span className="fh-qa-kicker">YOUR COST BASIS · OWN BUYS ONLY</span>
                   <span className="badge">On-chain fills</span>
                 </div>
-                <p className="hire-contract-sentence">
-                  {book && book.avgCostE8 !== null && BigInt(book.units) > 0n
-                    ? `You've accumulated ${formatTokenRaw(book.units, planAsset.asset.decimals, assetSymbol)} at an average of ${formatPriceE8(book.avgCostE8)}`
-                    : book?.oversell
-                      ? `Cost basis is unavailable because more ${assetSymbol} was sold than bought by this plan.`
-                      : `No ${assetSymbol} dip buys filled yet. Trench Digger is waiting for its next trigger.`}
-                </p>
+                <p className="hire-contract-sentence">{costBasisSentence}</p>
                 {hasWithdrawnAfterBuy && book && (
                   <p className="small muted">
                     Vault holds {formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)} now after your withdrawal.
+                  </p>
+                )}
+                {hasDirectDepositInVault && book && (
+                  <p className="small muted">
+                    {bookUnits > 0n
+                      ? `Vault holds ${formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)} in total, including ${formatTokenRaw(directDepositDiffRaw, planAsset.asset.decimals, assetSymbol)} not bought by this plan.`
+                      : `Vault holds ${formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)} deposited outside this plan.`}
                   </p>
                 )}
               </div>
@@ -697,12 +785,7 @@ export function PlanResults({
               {planAsset.takeProfit && plan.settings?.exit?.mode === "takeProfit" && (
                 <div className="barn-stock-preview" aria-label="Progress to take profit">
                   <div className="money-tile-head">
-                    <strong>
-                      Progress to take profit ·{" "}
-                      {book?.upBps !== null && book?.upBps !== undefined
-                        ? `${formatBpsPct(book.upBps)} of +${planAsset.takeProfit.upPct}%`
-                        : `Waiting for first buy · target +${planAsset.takeProfit.upPct}%`}
-                    </strong>
+                    <strong>Progress to take profit · {tpHeaderSuffix}</strong>
                     <div className="actions">
                       <span className="badge">
                         Sell {plan.settings.exit.sellSharePct}% · then {plan.settings.exit.after}
@@ -718,23 +801,9 @@ export function PlanResults({
                     targetPct={100}
                     targetLabel={`Target +${planAsset.takeProfit.upPct}%`}
                     ariaLabel="Progress to take profit target"
-                    ariaValueText={
-                      book?.upBps !== null && book?.upBps !== undefined
-                        ? `${formatBpsPct(book.upBps)} of +${planAsset.takeProfit.upPct}% target`
-                        : `0% of +${planAsset.takeProfit.upPct}% target`
-                    }
-                    leftCaption={
-                      book?.valueE8 && book?.basisE8
-                        ? `Now ${formatUsdE8(book.valueE8)} · Cost basis ${formatUsdE8(book.basisE8)}`
-                        : "Cost basis starts after the first buy fill"
-                    }
-                    rightCaption={
-                      BigInt(planAsset.takeProfit.sellAmountRaw) > 0n
-                        ? `Planned sale ${formatTokenRaw(planAsset.takeProfit.sellAmountRaw, planAsset.asset.decimals, assetSymbol)}`
-                        : planAsset.takeProfit.finished
-                          ? "Take-profit sale completed"
-                          : `Target +${planAsset.takeProfit.upPct}% above cost`
-                    }
+                    ariaValueText={tpAriaValueText}
+                    leftCaption={tpLeftCaption}
+                    rightCaption={tpRightCaption}
                   />
 
                   <p className="small muted">
@@ -779,7 +848,7 @@ export function PlanResults({
                 )}
 
                 <FillsSection
-                  fills={fills}
+                  fills={planFills}
                   planAsset={planAsset}
                   bookFillCount={book?.fills ?? 0}
                   fingerprint={book?.fingerprint}
@@ -901,11 +970,11 @@ export function PlanResults({
                   />
                 )}
 
-                {fills && fills.length > 0 && (
+                {planFills && planFills.length > 0 && (
                   <FillsSection
-                    fills={fills}
+                    fills={planFills}
                     planAsset={planAsset}
-                    bookFillCount={book?.fills ?? fills.length}
+                    bookFillCount={book?.fills ?? planFills.length}
                     fingerprint={book?.fingerprint}
                     explorerBaseUrl={explorerBaseUrl}
                   />
