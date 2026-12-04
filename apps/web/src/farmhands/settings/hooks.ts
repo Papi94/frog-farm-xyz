@@ -11,12 +11,15 @@ import { orderedGrantIds } from "@/lib/grantReplacement";
 import type { HireSettingsDraft, HostedHireAdvanced } from "@/lib/hireSettings";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import type { ActivityItem } from "@/lib/chainReads";
+import { describeRevert } from "@/lib/revert";
+import { withRouteDeadline } from "@/lib/routeAvailability";
 import { wasSubmitted } from "@/lib/tx";
+import { encodeMulticall, type VaultCall } from "@/lib/vaultCalls";
 import type { BasketPermitOptions } from "./basket";
-import { hireReadClient, readLiveHireGrantIds } from "./chainFacts";
+import { hireReadClient, HIRE_READ_TIMEOUT_MS, readLiveHireGrantIds } from "./chainFacts";
 import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError, type SettingsChainConfig } from "./current";
-import { prepareHireReview, type HireReview, type HireScope } from "./prepare";
-import { captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
+import { prepareHireReview, type HirePreparationCheck, type HireReview, type HireScope } from "./prepare";
+import { assertNoHostedOperatorGrant, captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
 import { readFarmhandSettings, type FarmhandSettings } from "./validation";
 
 const receiptKey = (chain: number, vault: Address) => `frogfarm:hire-receipt:${chain}:${vault.toLowerCase()}`;
@@ -40,12 +43,91 @@ export function useHireFarmhand(scope: HireScope) {
     return result;
   }, [clearReview, scope]);
 
+  const prepareCustomHire = useCallback(async (calls: readonly VaultCall[]): Promise<HireReview> => {
+    clearReview();
+    const id = pending.current;
+    const { config, vault, account, ownerActions } = scope;
+    const inner = calls.map((call) => call.data);
+    const data = encodeMulticall(inner);
+    const customTransaction = { vault, calls: [...calls], inner, data };
+    if (!config.factory || !ownerActions || !account) {
+      return {
+        chainId: config.id,
+        account,
+        mode: "custom",
+        customTransaction,
+        simulation: "not-run",
+        checks: [{ code: "scope-unavailable", severity: "blocking", text: "Connect the vault owner on the selected network." }],
+        canSign: false,
+      };
+    }
+    if (inner.length === 0) {
+      return {
+        chainId: config.id,
+        account,
+        mode: "custom",
+        customTransaction,
+        simulation: "not-run",
+        checks: [{ code: "settings-invalid", severity: "blocking", text: "No vault calls to simulate." }],
+        canSign: false,
+      };
+    }
+    const hostedOp = config.farmhandOperator;
+    if (hostedOp) {
+      try {
+        assertNoHostedOperatorGrant(inner, hostedOp);
+      } catch (error) {
+        return {
+          chainId: config.id,
+          account,
+          mode: "custom",
+          customTransaction,
+          simulation: "not-run",
+          checks: [
+            {
+              code: "settings-invalid",
+              severity: "blocking",
+              text: error instanceof Error ? error.message : String(error),
+            },
+          ],
+          canSign: false,
+        };
+      }
+    }
+    const client = hireReadClient(config);
+    const simulationCheck = await withRouteDeadline<HirePreparationCheck>(
+      client.call({ account, to: vault, data })
+        .then((): HirePreparationCheck => ({ code: "simulation-passed", severity: "ok", text: "The exact transaction simulated successfully." }))
+        .catch((error: unknown) => ({ code: "simulation-failed", severity: "blocking", text: describeRevert(error) })),
+      () => ({ code: "simulation-failed", severity: "blocking", text: "The transaction simulation timed out. Try again." }),
+      HIRE_READ_TIMEOUT_MS,
+    );
+    const passed = simulationCheck.code === "simulation-passed";
+    const result: HireReview = {
+      chainId: config.id,
+      account,
+      mode: "custom",
+      customTransaction,
+      simulation: passed ? "passed" : "failed",
+      checks: [simulationCheck],
+      canSign: passed,
+    };
+    if (id === pending.current) active.current = captureHireSigningApproval(result);
+    return result;
+  }, [clearReview, scope]);
+
   const sign = async (review: HireReview) => {
     const { vault, config } = scope;
     const { approval, account, data, dataSuffix, inner } = requireHireSigningReview(scope, active.current, review);
     const outcome = await tx.run(config.id, async () => {
       const client = hireReadClient(config);
-      if (approval.mode === "settings-only") {
+      if (approval.mode === "custom") {
+        if (inner.length === 0) throw new Error("The custom permission review has no vault calls.");
+        const hostedOp = config.farmhandOperator;
+        if (hostedOp) {
+          assertNoHostedOperatorGrant(inner, hostedOp);
+        }
+      } else if (approval.mode === "settings-only") {
         const expected = getHireRegistry(config).adapter?.address;
         const call = decodeFunctionData({ abi: frogVaultAbi, data: inner[0] });
         if (!expected || inner.length !== 1 || call.functionName !== "setAdapter" ||
@@ -53,7 +135,7 @@ export function useHireFarmhand(scope: HireScope) {
               address: vault, abi: frogVaultAbi, functionName: "isAdapterEnabled", args: [expected],
             })) throw new Error("The adapter for this settings-only update is no longer enabled.");
       } else {
-        const calls = inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+        const calls = inner.map((entry) => decodeFunctionData({ abi: frogVaultAbi, data: entry }));
         const grant = calls.find((call) => call.functionName === "grant");
         const revoke = calls.find((call) => call.functionName === "revoke");
         const operator = grant?.args[0][0]?.operator;
@@ -71,11 +153,17 @@ export function useHireFarmhand(scope: HireScope) {
         throw new Error("The wallet or transaction review changed.");
       }
       return writeContract(wagmi, {
-        chainId: config.id, account, address: vault, abi: frogVaultAbi, functionName: "multicall", args: [inner], dataSuffix,
+        chainId: config.id,
+        account,
+        address: vault,
+        abi: frogVaultAbi,
+        functionName: "multicall",
+        args: [inner],
+        ...(dataSuffix ? { dataSuffix } : {}),
       });
     });
     if (wasSubmitted(outcome) && active.current === approval) clearReview();
-    if (outcome.kind === "confirmed") remember(outcome.hash);
+    if (outcome.kind === "confirmed" && approval.mode !== "custom") remember(outcome.hash);
     return outcome;
   };
 
@@ -84,6 +172,7 @@ export function useHireFarmhand(scope: HireScope) {
     prepareHire: (settings: unknown, options: BasketPermitOptions, operator?: Address) => prepare({ mode: "hire", settings, options, operator }),
     prepareSignedHire: (draft: HireSettingsDraft, options: { advanced?: HostedHireAdvanced; replaceGrantIds?: readonly bigint[] } = {}) =>
       prepare({ mode: "hire", draft, ...options }),
+    prepareCustomHire,
     prepareSettingsUpdate: (settings: unknown, operator?: Address) => prepare({ mode: "settings-only", settings, operator }),
     clearReview, sign, tx,
   };
