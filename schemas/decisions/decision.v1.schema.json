@@ -75,10 +75,12 @@
       ],
       "properties": {
         "name": {
+          "description": "The decision provider, or rules for an SDK rules strategy, whose model is its rulebook id.",
           "enum": [
             "jev",
             "mock",
-            "openrouter"
+            "openrouter",
+            "rules"
           ]
         },
         "model": {

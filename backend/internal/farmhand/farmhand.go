@@ -53,6 +53,9 @@ type Farmhand struct {
 	// Trades holds submitted trade times for cooldown and daily limits.
 	Trades []time.Time
 
+	// SDK, when set, decides each tick with an SDK strategy instead of Provider. The rest of the tick is unchanged.
+	SDK *SDKRunner
+
 	// Reports, when set, receives each tick's record after it is written to the audit log. Enqueue must not block;
 	// *reporter.Reporter queues the record and signs and sends in the background, so reporting never delays or
 	// changes a tick.
@@ -76,6 +79,9 @@ func (f *Farmhand) Tick(ctx context.Context) (audit.Record, error) {
 		Vault:    f.Params.Vault.Hex(),
 		Operator: f.Operator,
 		DryRun:   f.DryRun,
+	}
+	if f.SDK != nil {
+		rec.Farmhand, rec.Strategy, rec.Provider = f.SDK.meta()
 	}
 	err := f.tick(ctx, now, &rec)
 	if err != nil {
@@ -103,6 +109,9 @@ func (f *Farmhand) tick(ctx context.Context, now time.Time, rec *audit.Record) e
 	res, ok := f.Policy.Gate(now, snap, f.Trades)
 	if !ok {
 		return f.finish(ctx, now, rec, res)
+	}
+	if f.SDK != nil {
+		return f.sdkTick(ctx, now, rec, snap)
 	}
 
 	pctx, cancel := context.WithTimeout(ctx, f.ProviderTimeout)
