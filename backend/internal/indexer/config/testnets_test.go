@@ -56,12 +56,21 @@ func TestTestnetConfigs(t *testing.T) {
 			ChainID     uint64         `json:"chainId"`
 			Factory     common.Address `json:"frogVaultFactory"`
 			BlockNumber uint64         `json:"blockNumber"`
+			Operator    common.Address `json:"operator"`
 		}
 		if err := json.Unmarshal(b, &rec); err != nil {
 			t.Fatal(err)
 		}
 		if rec.ChainID != local.ChainID || rec.Factory != local.Factory {
 			t.Errorf("%s: chain or factory differs from deploy/records/%s", name, record)
+		}
+		// The house operator named by the deployment record is a house operator in both configs (PLAN 2.2).
+		if rec.Operator != (common.Address{}) {
+			for _, c := range []Config{local, hosted} {
+				if len(c.HouseOperators) != 1 || c.HouseOperators[0] != rec.Operator {
+					t.Errorf("%s: houseOperators %v, want the deployment record's operator %s", name, c.HouseOperators, rec.Operator)
+				}
+			}
 		}
 		if local.StartBlock != tc.startBlock {
 			t.Errorf("%s: startBlock %d, want the factory deployment block %d", name, local.StartBlock, tc.startBlock)

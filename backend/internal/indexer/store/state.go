@@ -204,6 +204,8 @@ type state struct {
 	streams    map[StreamKey]*stream
 	// grantStreams lists the stream keys of each grant in creation order.
 	grantStreams map[grantRef][]StreamKey
+	// plan is the plan, heartbeat, and activity index (plan.go, activity.go).
+	plan planIndex
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -267,6 +269,8 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 		}
 		if err := st.applyVaultLog(v, name, l); err != nil {
 			logger.Warn("skipping malformed vault log", "event", name, "block", l.Block, "logIndex", l.Index)
+		} else {
+			st.plan.onVaultLog(v.Address, name, l)
 		}
 	}
 	flush()
@@ -506,4 +510,5 @@ func (st *state) applyReport(r *Report) {
 	if r.Parsed.Kind == report.KindExecutionContext {
 		s.contexts[r.TxHash] = append(s.contexts[r.TxHash], r.Parsed.Sequence)
 	}
+	st.plan.onReport(r)
 }

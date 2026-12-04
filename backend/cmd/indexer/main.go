@@ -98,6 +98,7 @@ func run() (err error) {
 		return err
 	}
 	defer st.Close()
+	st.SetPlanConfig(cfg.PlanConfig())
 
 	fol, err := follow.New(follow.EthRPC{C: rc}, st, follow.Config{
 		Factory:           cfg.Factory,
