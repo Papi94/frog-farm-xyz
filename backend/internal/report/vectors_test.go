@@ -37,6 +37,18 @@ type sigVector struct {
 	Hex string `json:"hex"`
 }
 
+type reportVector struct {
+	Name          string          `json:"name"`
+	Payload       string          `json:"payload"`
+	PayloadBase64 string          `json:"payloadBase64"`
+	PayloadHash   string          `json:"payloadHash"`
+	StructHash    string          `json:"structHash"`
+	Digest        string          `json:"digest"`
+	Signer        string          `json:"signer"`
+	Signature     sigVector       `json:"signature"`
+	Request       json.RawMessage `json:"request"`
+}
+
 type vectors struct {
 	ChainID  uint64 `json:"chainId"`
 	Vault    string `json:"vault"`
@@ -55,17 +67,12 @@ type vectors struct {
 		Signature  sigVector       `json:"signature"`
 		Request    json.RawMessage `json:"request"`
 	} `json:"authorizations"`
-	Reports []struct {
-		Name          string          `json:"name"`
-		Payload       string          `json:"payload"`
-		PayloadBase64 string          `json:"payloadBase64"`
-		PayloadHash   string          `json:"payloadHash"`
-		StructHash    string          `json:"structHash"`
-		Digest        string          `json:"digest"`
-		Signer        string          `json:"signer"`
-		Signature     sigVector       `json:"signature"`
-		Request       json.RawMessage `json:"request"`
-	} `json:"reports"`
+	Reports    []reportVector `json:"reports"`
+	ReportsV2  []reportVector `json:"reportsV2"`
+	NegativeV2 []struct {
+		reportVector
+		ExpectedError string `json:"expectedError"`
+	} `json:"negativeV2"`
 	Negative []struct {
 		Name                 string          `json:"name"`
 		AuthorizationRequest json.RawMessage `json:"authorizationRequest"`
@@ -86,7 +93,7 @@ func loadVectors(t *testing.T) vectors {
 	if err := json.Unmarshal(b, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Authorizations) < 2 || len(v.Reports) < 3 || len(v.Negative) == 0 {
+	if len(v.Authorizations) < 2 || len(v.Reports) < 3 || len(v.Negative) == 0 || len(v.ReportsV2) < 4 || len(v.NegativeV2) == 0 {
 		t.Fatal("vectors.json is missing vectors")
 	}
 	return v
@@ -208,6 +215,86 @@ func TestReportVectors(t *testing.T) {
 	v := loadVectors(t)
 	kinds := map[string]bool{}
 	for _, vec := range v.Reports {
+		t.Run(vec.Name, func(t *testing.T) { kinds[checkReportVector(t, v, vec)] = true })
+	}
+	for _, vec := range v.ReportsV2 {
+		t.Run(vec.Name, func(t *testing.T) { kinds[checkReportVector(t, v, vec)] = true })
+	}
+	for _, version := range []string{"v1 ", "v2 "} {
+		for _, k := range []string{KindDecision, KindHold, KindExecutionContext} {
+			if !kinds[version+k] {
+				t.Errorf("no %sreport vector for kind %s", version, k)
+			}
+		}
+	}
+}
+
+// checkReportVector verifies a report vector, reproduces its hashes and its signed request byte for byte, checks
+// that its payload passes ValidatePayload under its schemaVersion, and returns "<schemaVersion> <kind>".
+func checkReportVector(t *testing.T, v vectors, vec reportVector) string {
+	t.Helper()
+	req, err := DecodeReportRequest(vec.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vr, err := req.Verify()
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if string(vr.Payload) != vec.Payload || base64.StdEncoding.EncodeToString(vr.Payload) != vec.PayloadBase64 {
+		t.Error("payload bytes differ from the vector")
+	}
+	if PayloadHash(vr.Payload).Hex() != vec.PayloadHash || vr.Report.PayloadHash.Hex() != vec.PayloadHash {
+		t.Error("payloadHash differs from the vector")
+	}
+	sh, err := vr.Report.StructHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := vr.Report.Digest(req.ChainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh.Hex() != vec.StructHash || d.Hex() != vec.Digest {
+		t.Errorf("structHash %s digest %s, want %s %s", sh.Hex(), d.Hex(), vec.StructHash, vec.Digest)
+	}
+	r := vr.Report
+	r.PayloadHash = common.Hash{} // SignReport derives it from the payload bytes.
+	signed, err := SignReport(req.ChainID, r, []byte(vec.Payload), keyFor(t, v, vec.Signer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := ParseSignature(signed.Signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSig(t, vec.Signature, sig)
+	if got, want := marshalCompact(t, signed), compact(t, vec.Request); !bytes.Equal(got, want) {
+		t.Errorf("request\n got %s\nwant %s", got, want)
+	}
+	if err := ValidatePayload(vr.Report.Kind, vr.Payload); err != nil {
+		t.Errorf("payload: %v", err)
+	}
+	version, err := PayloadVersion(vr.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "v" + version + " " + vr.Report.Kind
+}
+
+// TestNegativeV2Vectors checks that each v2 payload negative is a correctly signed report covered by the nonce-1
+// authorization, so only its payload fails, and that ValidatePayload rejects it with the published code.
+func TestNegativeV2Vectors(t *testing.T) {
+	v := loadVectors(t)
+	areq, err := DecodeAuthorizationRequest(v.Authorizations[0].Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	va, err := areq.Verify()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, vec := range v.NegativeV2 {
 		t.Run(vec.Name, func(t *testing.T) {
 			req, err := DecodeReportRequest(vec.Request)
 			if err != nil {
@@ -217,48 +304,21 @@ func TestReportVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
 			}
-			kinds[vr.Report.Kind] = true
-			if string(vr.Payload) != vec.Payload || base64.StdEncoding.EncodeToString(vr.Payload) != vec.PayloadBase64 {
-				t.Error("payload bytes differ from the vector")
+			if err := Covers(va, vr); err != nil {
+				t.Fatalf("Covers: %v", err)
 			}
-			if PayloadHash(vr.Payload).Hex() != vec.PayloadHash || vr.Report.PayloadHash.Hex() != vec.PayloadHash {
-				t.Error("payloadHash differs from the vector")
+			if d, _ := vr.Report.Digest(req.ChainID); d.Hex() != vec.Digest || vr.Report.PayloadHash.Hex() != vec.PayloadHash {
+				t.Error("digest or payloadHash differs from the vector")
 			}
-			sh, err := vr.Report.StructHash()
-			if err != nil {
-				t.Fatal(err)
-			}
-			d, err := vr.Report.Digest(req.ChainID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if sh.Hex() != vec.StructHash || d.Hex() != vec.Digest {
-				t.Errorf("structHash %s digest %s, want %s %s", sh.Hex(), d.Hex(), vec.StructHash, vec.Digest)
-			}
-			r := vr.Report
-			r.PayloadHash = common.Hash{} // SignReport derives it from the payload bytes.
-			signed, err := SignReport(req.ChainID, r, []byte(vec.Payload), keyFor(t, v, vec.Signer))
-			if err != nil {
-				t.Fatal(err)
-			}
-			sig, err := ParseSignature(signed.Signature)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkSig(t, vec.Signature, sig)
-			if got, want := marshalCompact(t, signed), compact(t, vec.Request); !bytes.Equal(got, want) {
-				t.Errorf("request\n got %s\nwant %s", got, want)
+			if got := CodeOf(ValidatePayload(vr.Report.Kind, vr.Payload)); got != vec.ExpectedError {
+				t.Errorf("ValidatePayload code %q, want %q", got, vec.ExpectedError)
 			}
 		})
 	}
-	for _, k := range []string{KindDecision, KindHold, KindExecutionContext} {
-		if !kinds[k] {
-			t.Errorf("no report vector for kind %s", k)
-		}
-	}
 }
 
-// TestAuthorizationCoversReports checks the positive binding: the nonce-1 authorization covers every report vector.
+// TestAuthorizationCoversReports checks the positive binding: the nonce-1 authorization covers every v1 and v2 report
+// vector.
 func TestAuthorizationCoversReports(t *testing.T) {
 	v := loadVectors(t)
 	areq, err := DecodeAuthorizationRequest(v.Authorizations[0].Request)
@@ -269,7 +329,7 @@ func TestAuthorizationCoversReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, vec := range v.Reports {
+	for _, vec := range append(append([]reportVector(nil), v.Reports...), v.ReportsV2...) {
 		rreq, err := DecodeReportRequest(vec.Request)
 		if err != nil {
 			t.Fatal(err)
