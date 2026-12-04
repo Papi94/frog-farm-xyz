@@ -133,7 +133,7 @@
     "kind": "One of the strings in 'kinds'. EIP-712 encodes a string as keccak256 of its UTF-8 bytes.",
     "payloadHash": "keccak256 of the exact proposal payload bytes, at most 8192 bytes, carried as standard padded base64.",
     "basedOnBlock": "The block whose vault state stateHash commits to.",
-    "stateHash": "keccak256 over the vault state the proposal touches at basedOnBlock; the exact encoding is defined with the vectors in D3. The browser recomputes it and warns when the vault changed."
+    "stateHash": "keccak256 over the vault state the proposal touches at basedOnBlock, encoded as in README.md, stateHash: a version tag, then getGrant, getToken and isAdapterEnabled return data for the grants, tokens and adapter the kind names. The browser recomputes it and warns when the vault changed."
   },
   "kinds": {
     "permit.grant": "proposal.permit.grant.v1.schema.json",

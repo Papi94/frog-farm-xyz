@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:proposal:permit.revoke:v1",
+  "title": "BYO proposal payload: permit.revoke, version 1",
+  "description": "Signed as AgentProposal kind permit.revoke: the agent asks to stop, such as reason byo-goal-reached. The browser builds revoke(grantIds). Always Routine.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "grantIds"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "kind": {
+      "const": "permit.revoke"
+    },
+    "grantIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/grantId"
+      }
+    },
+    "reason": {
+      "$ref": "#/$defs/reason"
+    }
+  },
+  "$defs": {
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "reason": {
+      "description": "An optional typed reason, the report v2 reason shape. x- codes are allowed: every proposal comes from an external agent. No free text.",
+      "$ref": "urn:frog-farm:schemas:reports:payloads:hold:v2#/$defs/reason"
+    }
+  }
+}
