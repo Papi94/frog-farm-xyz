@@ -97,11 +97,15 @@ func (r *Record) clone() *Record {
 // executed even when every read says otherwise, so it can never end as failed.
 func (l *Leg) everBroadcast() bool { return l.TxHash != "" || len(l.Dropped) > 0 }
 
-// hashes returns every transaction hash ever signed for the transfer.
+// hashes returns every transaction hash ever signed for the transfer, oldest first, without repeats.
 func (l *Leg) hashes() []string {
-	out := append([]string{}, l.Dropped...)
-	if l.TxHash != "" {
-		out = append(out, l.TxHash)
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range append(append([]string{}, l.Dropped...), l.TxHash) {
+		if h != "" && !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
 	}
 	return out
 }

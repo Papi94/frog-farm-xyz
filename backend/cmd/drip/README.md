@@ -51,7 +51,8 @@ validity window plus a margin, so the old signature can no longer execute.
 executing ends as `unknown` (possibly paid), even after its whole attempt budget. Only a transfer that never got that
 far (gas estimate, gas price or nonce reads failing) can be `failed`.
 
-**Reconciliation:** every 15 s, the worker looks up every hash ever signed for an `unknown` transfer, for 48 h. If one
+**Reconciliation:** every 15 s, the worker looks up every hash ever signed for an `unknown` transfer. This includes
+drips still pending (held while paused), and lasts 48 h after the drip's last change. If one
 has a receipt, the transfer takes that outcome and the drip is classified again. It only reads; it never signs.
 
 **What counts:**
@@ -160,6 +161,14 @@ Success: **200** (every transfer confirmed or reverted) or **202** (still pendin
 
 **Transfer status** values: `planned`, `sent`, `confirmed`, `reverted`, `failed`, `unknown` (broadcast but no
 receipt seen; treated as possibly paid; never signed again; reconciled for 48 h).
+
+**Transfer links:**
+- `txHash` and `hashscanUrl` are the transaction that settled the transfer. For a transfer that is pending, or `unknown`
+  after a drop, they are its latest signature.
+- `signed` lists every distinct transaction ever signed for the transfer, oldest first, each with
+  `{"txHash", "hashscanUrl"}`. It appears when there was more than one signature, or the transfer is `unknown`, because
+  any of them may be the one that executed. Link them all.
+- An identical re-signature at the same nonce has the same hash, so it is listed once.
 
 **Errors** look like `{"error": "<code>", "message": "<human text>", "retryAfterSeconds": n?, "nextEligibleAt": "…"?, "drip": {…}?}`.
 When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.

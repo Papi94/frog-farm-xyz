@@ -211,8 +211,18 @@ type AmountView struct {
 // TransferView is one transfer of a drip.
 type TransferView struct {
 	AmountView
-	Status      string `json:"status"`
+	Status string `json:"status"`
+	// TxHash is the transaction that settled the transfer, or for a pending or unknown one the latest it signed.
 	TxHash      string `json:"txHash,omitempty"`
+	HashscanURL string `json:"hashscanUrl,omitempty"`
+	// Signed lists every transaction ever signed for the transfer, oldest first, when there was more than one or the
+	// transfer is unknown: any of them may be the one that executed.
+	Signed []SignedTx `json:"signed,omitempty"`
+}
+
+// SignedTx is one signature of a transfer.
+type SignedTx struct {
+	TxHash      string `json:"txHash"`
 	HashscanURL string `json:"hashscanUrl,omitempty"`
 }
 
@@ -264,12 +274,26 @@ func (s *Service) view(rec *Record) DripView {
 		if l.Token != nil {
 			t.Token = l.Token.Hex()
 		}
-		if l.TxHash != "" && s.cfg.ExplorerTxURL != "" {
-			t.HashscanURL = s.cfg.ExplorerTxURL + l.TxHash
+		all := l.hashes()
+		if t.TxHash == "" && len(all) > 0 && l.Status != LegConfirmed && l.Status != LegReverted {
+			t.TxHash = all[len(all)-1] // dropped, then unknown or waiting to be signed again: show the latest signature
+		}
+		t.HashscanURL = s.explorer(t.TxHash)
+		if len(all) > 1 || (l.Status == LegUnknown && len(all) > 0) {
+			for _, h := range all {
+				t.Signed = append(t.Signed, SignedTx{TxHash: h, HashscanURL: s.explorer(h)})
+			}
 		}
 		v.Transfers = append(v.Transfers, t)
 	}
 	return v
+}
+
+func (s *Service) explorer(hash string) string {
+	if hash == "" || s.cfg.ExplorerTxURL == "" {
+		return ""
+	}
+	return s.cfg.ExplorerTxURL + hash
 }
 
 func writeRefusal(w http.ResponseWriter, s *Service, r *Refusal) {

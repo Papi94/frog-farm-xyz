@@ -984,11 +984,13 @@ func applyReceipt(l *Leg, rc *types.Receipt) {
 	}
 }
 
-// reconcileWindow is how long after a drip the reconciler keeps looking for receipts of its unknown transfers.
+// reconcileWindow is how long after a drip's last change the reconciler keeps looking for receipts of its unknown
+// transfers.
 const reconcileWindow = 48 * time.Hour
 
-// reconcile looks up every hash ever signed for unknown transfers. When one has a receipt, the transfer takes that
-// outcome and the drip is classified again. It only reads; it never signs.
+// reconcile looks up every hash ever signed for unknown transfers, including those of a drip still pending (for
+// example held while paused). When one has a receipt, the transfer takes that outcome, and a finished drip is
+// classified again. It only reads the chain; it never signs.
 func (s *Service) reconcile(ctx context.Context) {
 	type item struct {
 		rec *Record
@@ -999,7 +1001,7 @@ func (s *Service) reconcile(ctx context.Context) {
 	s.mu.Lock()
 	now := s.now()
 	for _, rec := range s.store.All() {
-		if rec.Status == StatusPending || now.Sub(rec.CreatedAt) > reconcileWindow {
+		if now.Sub(rec.UpdatedAt) > reconcileWindow {
 			continue
 		}
 		for _, l := range rec.Legs {
@@ -1020,7 +1022,9 @@ func (s *Service) reconcile(ctx context.Context) {
 			if applied {
 				applyReceipt(it.leg, rc)
 				it.leg.TxHash = h
-				it.rec.Status = finalStatus(it.rec.Legs)
+				if it.rec.Status != StatusPending {
+					it.rec.Status = finalStatus(it.rec.Legs)
+				}
 				s.persistLocked(it.rec)
 			}
 			id, asset, legStatus, dripStatus := it.rec.ID, it.leg.Asset, it.leg.Status, it.rec.Status

@@ -882,14 +882,41 @@ func TestLaggingReadsForWholeBudgetNeverRepay(t *testing.T) {
 		t.Fatalf("native signatures %d, want maxAttempts 3", n)
 	}
 	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.8"), 429, "address-cooldown")
-	if again := h.drip(to.Hex(), "x", "203.0.113.7", retryID); again.code != 502 || again.body["error"] != "drip-unknown" {
+	again := h.drip(to.Hex(), "x", "203.0.113.7", retryID)
+	if again.code != 502 || again.body["error"] != "drip-unknown" {
 		t.Fatalf("replay: %d %s", again.code, again.raw)
+	}
+	// Every signature of the unknown transfer is exposed with its link, and txHash is the latest one.
+	// An identical re-signature at the same nonce is byte-identical (deterministic ECDSA), so it has the same hash:
+	// the list holds each distinct signed hash once, oldest first.
+	native := again.body["drip"].(map[string]any)["transfers"].([]any)[0].(map[string]any)
+	signed, _ := native["signed"].([]any)
+	var sentHashes []string
+	seen := map[string]bool{}
+	for _, tx := range h.chain.nativeSent() {
+		if hx := tx.Hash().Hex(); !seen[hx] {
+			seen[hx] = true
+			sentHashes = append(sentHashes, hx)
+		}
+	}
+	if native["status"] != LegUnknown || len(signed) != len(sentHashes) || len(sentHashes) < 2 {
+		t.Fatalf("unknown transfer view %v (distinct signed hashes %d)", native, len(sentHashes))
+	}
+	for i, sg := range signed {
+		m := sg.(map[string]any)
+		if m["txHash"] != sentHashes[i] || m["hashscanUrl"] != "https://hashscan.io/testnet/transaction/"+sentHashes[i] {
+			t.Fatalf("signed[%d] = %v, want %s", i, m, sentHashes[i])
+		}
+	}
+	last := sentHashes[len(sentHashes)-1]
+	if native["txHash"] != last || native["hashscanUrl"] != "https://hashscan.io/testnet/transaction/"+last {
+		t.Fatalf("txHash %v, want the latest signature %s", native["txHash"], last)
 	}
 	sent := h.chain.sentCount()
 	h.chain.set(func() { h.chain.hideReceipts, h.chain.lagNonce = false, nil })
 	waitFor(t, func() bool { return h.lastStatus(to) == StatusPartial })
 	d := h.status(to)["lastDrip"].(map[string]any)
-	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegConfirmed || tr["txHash"] != h.chain.sent[0].Hash().Hex() {
+	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegConfirmed || tr["txHash"] != h.chain.sent[0].Hash().Hex() || len(tr["signed"].([]any)) != len(sentHashes) {
 		t.Fatalf("reconciled native %v", tr)
 	}
 	h.chain.mu.Lock()
@@ -1447,4 +1474,38 @@ func TestMigratesLegacyFailedShapes(t *testing.T) {
 	if n := h.chain.sentCount(); n != 3 {
 		t.Fatalf("sent %d", n)
 	}
+}
+
+// An unknown transfer in a drip that is still pending (held by the pause switch) is reconciled too.
+func TestReconcilesUnknownWhilePaused(t *testing.T) {
+	pause := filepath.Join(t.TempDir(), "pause")
+	h := newHarness(t, func(c *Config) { c.PauseFile = pause; c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	h.drip(to.Hex(), "good", "203.0.113.7")
+	if err := os.WriteFile(pause, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.chain.set(func() {
+		h.chain.hold, h.chain.hideReceipts = false, true
+		_ = h.chain.mineLocked(h.chain.sent[0]) // executed; nonce read shows it used, receipt hidden
+	})
+	waitFor(t, func() bool {
+		h.clk.add(241 * time.Second)
+		d, _ := h.status(to)["lastDrip"].(map[string]any)
+		return d != nil && d["transfers"].([]any)[0].(map[string]any)["status"] == LegUnknown
+	})
+	if st := h.lastStatus(to); st != StatusPending {
+		t.Fatalf("drip %s, want pending while paused", st)
+	}
+	h.chain.set(func() { h.chain.hideReceipts = false })
+	waitFor(t, func() bool {
+		d := h.status(to)["lastDrip"].(map[string]any)
+		return d["transfers"].([]any)[0].(map[string]any)["status"] == LegConfirmed
+	})
+	if st := h.lastStatus(to); st != StatusPending || h.chain.sentCount() != 1 {
+		t.Fatalf("drip %s, sent %d: paused drips must not sign", st, h.chain.sentCount())
+	}
+	os.Remove(pause)
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusConfirmed })
 }
