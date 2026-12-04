@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChainConfig } from "@/config/chains";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
+import vectors from "../../../../../schemas/reports/vectors.json";
 import { readGrantEvidence } from "./chain";
 import { reportsQueryOptions } from "./useReports";
 
@@ -25,6 +26,7 @@ function options(config: ChainConfig) {
 }
 
 const signal = new AbortController().signal;
+const authorization = vectors.authorizations[0].request;
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "content-type": "application/json" },
 });
@@ -38,6 +40,7 @@ describe("reports query routing", () => {
   it("sends report requests only to the indexer for the selected chain", async () => {
     const get = vi.fn((url: URL) => {
       if (url.pathname === "/v1/status") return Promise.resolve(json(url.port === "8787" ? hederaStatus : baseStatus));
+      if (url.pathname.endsWith("/authorization")) return Promise.resolve(json(authorization));
       return Promise.resolve(json({ items: [], total: 0, nextOffset: null }));
     });
     vi.stubGlobal("fetch", get);
@@ -50,8 +53,8 @@ describe("reports query routing", () => {
       await expect(query.queryFn({ signal })).resolves.toEqual({ rows: [], offset: 0, nextOffset: null });
     }
     expect(get.mock.calls.map(([url]) => [url.port, url.pathname])).toEqual([
-      ["8787", "/v1/status"], ["8787", `/v1/vaults/${vault}/grants/1/reports`],
-      ["8788", "/v1/status"], ["8788", `/v1/vaults/${vault}/grants/1/reports`],
+      ["8787", "/v1/status"], ["8787", `/v1/vaults/${vault}/grants/1/reports`], ["8787", `/v1/vaults/${vault}/grants/1/authorization`],
+      ["8788", "/v1/status"], ["8788", `/v1/vaults/${vault}/grants/1/reports`], ["8788", `/v1/vaults/${vault}/grants/1/authorization`],
     ]);
     expect(options({ ...base, indexerUrl: undefined }).enabled).toBe(false);
   });
@@ -71,5 +74,17 @@ describe("reports query routing", () => {
       .mockResolvedValueOnce(json({ error: "unknown-grant" }, 404)));
     vi.mocked(readGrantEvidence).mockResolvedValue(undefined);
     await expect(options(hedera).queryFn({ signal })).resolves.toEqual({ missing: "unknown-grant" });
+  });
+
+  it.each([
+    ["no reports", { items: [], total: 0, nextOffset: null }],
+    ["reports", { items: [{}], total: 1, nextOffset: null }],
+  ])("returns one no-authorization notice before verifying %s", async (_, page) => {
+    const get = vi.fn((url: URL) => Promise.resolve(url.pathname === "/v1/status" ? json(hederaStatus)
+      : url.pathname.endsWith("/authorization") ? json({ error: "no-authorization" }, 404) : json(page)));
+    vi.stubGlobal("fetch", get);
+    await expect(options(hedera).queryFn({ signal })).resolves.toEqual({ missing: "no-authorization" });
+    expect(get.mock.calls.at(-1)![0].pathname).toBe(`/v1/vaults/${vault}/grants/1/authorization`);
+    expect(readGrantEvidence).not.toHaveBeenCalled();
   });
 });
