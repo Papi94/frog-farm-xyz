@@ -29,11 +29,18 @@
       "$ref": "#/$defs/signature"
     },
     "payloadBase64": {
-      "description": "Standard base64 (RFC 4648 section 4) with padding of the exact payload bytes the indexer received.",
+      "description": "Standard base64 (RFC 4648 section 4) with padding of the exact payload bytes the indexer received, or the empty string when the payload is withheld: with the indexer's auth.gate \"reports\" on, only a session for the vault's current owner is served payloads (design.md, \"Sign in with your wallet\"). A real payload is never empty. A withheld record still carries the signed message, so its signature and payloadHash can be checked; its content cannot.",
       "type": "string",
-      "minLength": 4,
-      "maxLength": 10924,
-      "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+      "anyOf": [
+        {
+          "minLength": 4,
+          "maxLength": 10924,
+          "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+        },
+        {
+          "const": ""
+        }
+      ]
     },
     "authorization": {
       "type": "object",
