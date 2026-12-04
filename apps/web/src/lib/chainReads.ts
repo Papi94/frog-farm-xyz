@@ -1,4 +1,4 @@
-import { BaseError, getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { BaseError, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
 import type { PriceCheckState } from "./priceCheck";

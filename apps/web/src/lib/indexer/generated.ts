@@ -157,6 +157,7 @@ export type VaultSummaryPlan = {
     hash: Hex;
     exit?: VaultSummaryExit;
     onPark?: "hold" | "exit-to-cash";
+    maxSlippageBps?: number;
   } | null;
   hiredAt: VaultSummaryBlockTime;
   state: "starting" | "running" | "parked" | "finished";
