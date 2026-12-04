@@ -194,6 +194,20 @@ var journal = map[sdk.Code]string{
 // Parks are the codes that latch a park.
 var parks = []sdk.Code{CodeParked, CodeParkedHolding, CodeParkExit}
 
+// states maps hold codes to report states: on target is holding, the buy pauses and the News Gate pause, and the
+// park codes park. Every other hold, such as in-cash, is waiting.
+func states() map[sdk.Code]sdk.State {
+	m := map[sdk.Code]sdk.State{CodeOnTarget: sdk.StateHolding, CodeBuyPause: sdk.StatePaused, CodeFlipPause: sdk.StatePaused,
+		CodeFillCost: sdk.StatePaused}
+	for _, c := range parks {
+		m[c] = sdk.StateParked
+	}
+	for _, c := range newsgate.Codes() {
+		m[c] = sdk.StatePaused
+	}
+	return m
+}
+
 // Signals Weathervane reads, per asset market. All are required: the engine holds before Decide when one is missing
 // or stale.
 var signals = []sdk.SignalNeed{
@@ -218,6 +232,7 @@ func Spec() sdk.Spec {
 		Codes:    codes,
 		Journal:  journal,
 		Parks:    parks,
+		States:   states(),
 		Build: func(v any) (sdk.Parts, error) {
 			s, ok := v.(Settings)
 			if !ok {
@@ -286,26 +301,13 @@ func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
 		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", a.Token.Symbol)))
 	}
-	st := state{snap: snap, orc: orc}
-	st.assetE8 = usdOf(a.Token.Balance, a.Token.Decimals, orc)
-	st.stableE8 = toE8(snap.Stable.Balance, snap.Stable.Decimals)
-	st.fieldE8 = st.assetE8 + st.stableE8
-	if st.fieldE8 > 0 {
-		st.shareBps = st.assetE8 * 10_000 / st.fieldE8
-	}
-	hourlyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleHourlyLong, a.Market))
-	dailyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleDailyLong, a.Market))
-	st.hourly = NewHourly(snap.Now, hourlyCs.Value)
-	st.ledger = NewLedger(snap.Book, a.Token, snap.Stable, orc)
+	st, dailyCloses := w.measure(snap, orc)
 
 	// Parks come first: they need only the book and the oracle, and a latched park stays parked whatever the market.
 	if p := snap.Book.Parked; p != nil {
 		return w.parked(st, p.At, nil)
 	}
-	dailyCloses := DailyCloses(snap.Now, hourlyCs.Value, dailyCs.Value)
-	reset := snap.Book.ResetAt
-	safety := st.ledger.Check(snap.Now, s, snap.ChainID, st.fieldE8, orc, budgetE8(snap), st.hourly, reset,
-		priceAt(reset, st.hourly, dailyCloses, orc))
+	safety := w.safety(st, dailyCloses)
 	if safety.Park != nil {
 		return w.parked(st, snap.Now, safety.Park)
 	}
@@ -460,6 +462,62 @@ func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 }
 
 func hold(rs ...sdk.Reason) (sdk.Intent, []sdk.Reason) { return sdk.Hold(), rs }
+
+// measure reads the tick's holdings at the vault oracle price orc, the hourly window, the book's ledger, and the
+// completed daily closes.
+func (w *Strategy) measure(snap sdk.Snapshot, orc int64) (state, []DayClose) {
+	a := snap.Asset
+	st := state{snap: snap, orc: orc}
+	st.assetE8 = usdOf(a.Token.Balance, a.Token.Decimals, orc)
+	st.stableE8 = toE8(snap.Stable.Balance, snap.Stable.Decimals)
+	st.fieldE8 = st.assetE8 + st.stableE8
+	if st.fieldE8 > 0 {
+		st.shareBps = st.assetE8 * 10_000 / st.fieldE8
+	}
+	hourlyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleHourlyLong, a.Market))
+	dailyCs, _ := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(RoleDailyLong, a.Market))
+	st.hourly = NewHourly(snap.Now, hourlyCs.Value)
+	st.ledger = NewLedger(snap.Book, a.Token, snap.Stable, orc)
+	return st, DailyCloses(snap.Now, hourlyCs.Value, dailyCs.Value)
+}
+
+// safety runs the safeguards on the measured tick.
+func (w *Strategy) safety(st state, dailyCloses []DayClose) Safety {
+	snap := st.snap
+	reset := snap.Book.ResetAt
+	return st.ledger.Check(snap.Now, w.s, snap.ChainID, st.fieldE8, st.orc, budgetE8(snap), st.hourly, reset,
+		priceAt(reset, st.hourly, dailyCloses, st.orc))
+}
+
+// Watch says what would make Weathervane act next, from the same inputs and rules Decide reads: the trend line the
+// next daily close must cross, watch-buy-line at MA x (1 + buffer) while the trend is off and watch-cash-line at
+// MA x (1 - buffer) while it is on (see Regime.BuyLineE8), then watch-close-at, when that close is checked. The line
+// is given only when yesterday's close is in, so it is the one Decide used on this tick. A parked Weathervane, or one
+// whose settings, book, or oracle Decide would hold on, watches nothing.
+func (w *Strategy) Watch(_ context.Context, snap sdk.Snapshot) []sdk.Reason {
+	s := w.s
+	a := snap.Asset
+	if snap.ChainID != s.ChainID || !strings.EqualFold(snap.Stable.Address, s.Stable) || !strings.EqualFold(a.Token.Address, s.Asset) ||
+		!snap.Book.Readable || snap.Book.Parked != nil || a.Token.Oracle == nil || snap.Now.Sub(a.Token.Oracle.UpdatedAt) > oracleMaxAge {
+		return nil
+	}
+	st, dailyCloses := w.measure(snap, a.Token.Oracle.PriceE8)
+	if w.safety(st, dailyCloses).Park != nil {
+		return nil
+	}
+	var out []sdk.Reason
+	closes := Contiguous(dailyCloses)
+	if n := len(closes); n > 0 && closes[n-1].Day.Equal(snap.Now.UTC().Truncate(day).Add(-day)) {
+		if reg, ok := ComputeRegime(closes, s.MADays, s.HysteresisBps); ok {
+			if reg.On {
+				out = append(out, sdk.R(sdk.CodeWatchCashLine, sdk.PriceE8("price", reg.CashLineE8(s.HysteresisBps))))
+			} else {
+				out = append(out, sdk.R(sdk.CodeWatchBuyLine, sdk.PriceE8("price", reg.BuyLineE8(s.HysteresisBps))))
+			}
+		}
+	}
+	return append(out, sdk.R(sdk.CodeWatchCloseAt, sdk.At("at", NextCloseAt(snap.Now))))
+}
 
 // trendReason is the context reason every decision after the trend check carries.
 func (w *Strategy) trendReason(r Regime) sdk.Reason {

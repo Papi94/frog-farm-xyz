@@ -256,6 +256,13 @@ type Outcome struct {
 	Signals []SignalState `json:"signals,omitempty"`
 	// Journal is the plain-language line for the deciding reason.
 	Journal string `json:"journal"`
+	// Context holds the fields every journal line may use besides its reason's: asset and stable, and on a trade the
+	// sized amount. Reports add the ones a reason's template needs, so the reason renders on its own.
+	Context []Field `json:"context,omitempty"`
+	// State is the Farmhand's state after the tick: Spec.StateOf the hold's code, or buying or selling.
+	State State `json:"state,omitempty"`
+	// Watch says what would make the Farmhand act next (see Watcher), at most MaxWatch lines.
+	Watch []Reason `json:"watch,omitempty"`
 	// Error is set when a strategy, guard, sizer, or reviewer misbehaved: a panic or an invalid answer. It is fixed
 	// text.
 	Error string `json:"error,omitempty"`
@@ -274,10 +281,18 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
 	}
 	ctxFields := e.contextFields(snap)
+	// watchReady is set once the permit, oracle, and signal checks passed and the settings decode: from then on,
+	// every outcome carries the watch lines.
+	watchReady := false
+	var fresh func() Snapshot
 	hold := func(by string, r Reason) Outcome {
 		r = r.clone()
 		o.Action, o.Hold, o.DecidedBy, o.Order = ActionHold, &r, by, nil
 		o.Journal = journalLine(e.spec, r, ctxFields)
+		o.Context, o.State = cloneFields(ctxFields), e.spec.StateOf(r.Code)
+		if watchReady {
+			o.Watch = e.watch(ctx, fresh)
+		}
 		return o
 	}
 	now := snap.Now
@@ -334,7 +349,8 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		o.Error = "settings no longer decode"
 		return hold("input", R(CodeConfigError))
 	}
-	fresh := func() Snapshot { v, _ := e.view(snap); return v }
+	fresh = func() Snapshot { v, _ := e.view(snap); return v }
+	watchReady = true
 
 	// 5. guards, pre
 	var caps []capLimit
@@ -480,6 +496,11 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	o.Action, o.Order, o.DecidedBy = in.Action, &order, "strategy"
 	ctxFields = append(ctxFields, Amount("amount", order.AmountIn, tokenIn.Decimals, tokenIn.Symbol))
 	o.Journal = journalLine(e.spec, reasons[0], ctxFields)
+	o.Context, o.State = cloneFields(ctxFields), StateBuying
+	if in.Action == ActionSell {
+		o.State = StateSelling
+	}
+	o.Watch = e.watch(ctx, fresh)
 	return o
 }
 
@@ -491,6 +512,18 @@ func (e *Engine) contextFields(snap Snapshot) []Field {
 	}
 	if symbolPattern.MatchString(snap.Stable.Symbol) {
 		out = append(out, Symbol("stable", snap.Stable.Symbol))
+	}
+	return out
+}
+
+func cloneFields(fs []Field) []Field {
+	if fs == nil {
+		return nil
+	}
+	out := make([]Field, len(fs))
+	for i, f := range fs {
+		f.Raw = cloneInt(f.Raw)
+		out[i] = f
 	}
 	return out
 }

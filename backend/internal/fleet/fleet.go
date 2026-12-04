@@ -128,6 +128,8 @@ type Config struct {
 	NonceHintTTL time.Duration
 	// Reporting, when set, sends every unit's ticks to the indexer as signed reports. Not with DryRun.
 	Reporting *Reporting
+	// Interval is the tick interval, for each tick's nextCheckAt in reports and the journal. Zero means Window.
+	Interval time.Duration
 	// DiscoveryTimeout and GasTimeout bound the discovery list and the gas guard's reads within the tick window. Zero
 	// means 30 and 15 seconds.
 	DiscoveryTimeout time.Duration
@@ -202,6 +204,9 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	}
 	if cfg.GasTimeout <= 0 {
 		cfg.GasTimeout = 15 * time.Second
+	}
+	if cfg.Interval <= 0 {
+		cfg.Interval = cfg.Window
 	}
 	if cfg.Reporting != nil && cfg.DryRun {
 		// A dry run takes no lock and may run beside the live fleet; it must never sign authorizations or reports.
@@ -548,7 +553,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 			}
 			touched[k] = true
 			rec, terr := u.fh.Tick(ctx)
-			e = fromRecord(e, rec)
+			e = fromRecord(e, rec, f.cfg.Interval)
 			if terr != nil {
 				e.Status, e.Reason, e.Detail = StatusError, ReasonTickError, terr.Error()
 			}
@@ -714,6 +719,11 @@ type JournalEntry struct {
 	// transactions when they changed or the tick sold; Basis is the reconciliation that ran on the tick, if any.
 	Position *audit.Position   `json:"position,omitempty"`
 	Basis    *audit.BasisCheck `json:"basis,omitempty"`
+	// State is the strategy's state after the tick (sdk.State, such as waiting, paused, or buying), Watch what would
+	// make it act next, and NextCheckAt the unix time of the next scheduled tick, as the signed v2 report carries them.
+	State       string       `json:"state,omitempty"`
+	Watch       []sdk.Reason `json:"watch,omitempty"`
+	NextCheckAt int64        `json:"nextCheckAt,omitempty"`
 	// Trigger is what started the serve: tick, or hire from the hire watcher.
 	Trigger string `json:"trigger,omitempty"`
 }
