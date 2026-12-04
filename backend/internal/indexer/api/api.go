@@ -67,6 +67,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
 	h.registerPlanRoutes()
 	h.registerSummaryRoutes()
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/proposals", h.proposals)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -664,5 +665,54 @@ func (h *Handler) vaultHistory(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal")
 	default:
 		okETag(w, r, hist)
+	}
+}
+
+// proposals serves the vault's BYO agent proposals, newest first (proposals.v1): status=pending (the default) or all,
+// limit up to store.ProposalMaxLimit, and cursor from the previous page. Like the plan reads it sends a strong ETag
+// and answers a matching If-None-Match with 304; the inbox polls it every 15 s.
+func (h *Handler) proposals(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	q := r.URL.Query()
+	pendingOnly := true
+	if q.Has("status") {
+		switch {
+		case len(q["status"]) == 1 && q.Get("status") == "pending":
+		case len(q["status"]) == 1 && q.Get("status") == "all":
+			pendingOnly = false
+		default:
+			fail(w, http.StatusBadRequest, "bad-status")
+			return
+		}
+	}
+	if q.Has("offset") {
+		fail(w, http.StatusBadRequest, "bad-offset")
+		return
+	}
+	limit := store.ProposalDefaultLimit
+	if s := q.Get("limit"); q.Has("limit") {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > store.ProposalMaxLimit || strings.HasPrefix(s, "+") {
+			fail(w, http.StatusBadRequest, "bad-limit")
+			return
+		}
+		limit = n
+	}
+	cursor := q.Get("cursor")
+	if q.Has("cursor") && cursor == "" {
+		fail(w, http.StatusBadRequest, "bad-cursor")
+		return
+	}
+	page, found, err := h.st.Proposals(v, pendingOnly, uint64(max(h.now().Unix(), 0)), cursor, limit)
+	switch {
+	case !found:
+		fail(w, http.StatusNotFound, "unknown-vault")
+	case err != nil:
+		fail(w, http.StatusBadRequest, "bad-cursor")
+	default:
+		okETag(w, r, page)
 	}
 }
