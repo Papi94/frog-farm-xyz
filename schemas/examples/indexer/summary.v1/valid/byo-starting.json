@@ -1,0 +1,112 @@
+{
+  "chainId": 296,
+  "testnet": true,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "owner": "0x53aa000000000000000000000000000000c092c9",
+  "asOf": {
+    "block": 43922302,
+    "time": "1796388600"
+  },
+  "chainNote": null,
+  "money": {
+    "worthTodayUsdE6": "30000000",
+    "totalDepositedUsdE6": "30000000",
+    "totalWithdrawnUsdE6": "0",
+    "netDepositedUsdE6": "30000000",
+    "gainLossUsdE6": "0",
+    "gainLossBps": "0",
+    "holdDepositsNowUsdE6": "30000000",
+    "marketMoveUsdE6": "0",
+    "planTradesEffectUsdE6": "0",
+    "byToken": [
+      {
+        "token": "0x600d000000000000000000000000000000000001",
+        "symbol": "tUSDC",
+        "decimals": 6,
+        "depositedRaw": "30000000",
+        "withdrawnRaw": "0",
+        "balanceNowRaw": "30000000",
+        "priceE8": "100000000",
+        "priceRoundId": "18446744073709552229",
+        "priceUpdatedAt": "1796388200",
+        "priceStatus": "fresh",
+        "worthTodayUsdE6": "30000000"
+      }
+    ],
+    "pricing": {
+      "partial": false,
+      "partialReasons": [],
+      "oldestPriceAt": "1796388200"
+    },
+    "nativeExcluded": {
+      "symbol": "HBAR",
+      "balanceRaw": "0"
+    }
+  },
+  "plan": {
+    "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+    "kind": "byo",
+    "farmhand": null,
+    "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "settingsStatus": null,
+    "settingsInvalidCode": null,
+    "settings": null,
+    "hiredAt": {
+      "block": 43922000,
+      "time": "1796388000"
+    },
+    "state": "starting",
+    "activity": null,
+    "endReason": null,
+    "endsAt": "1796647200",
+    "liveness": {
+      "status": "first-check-pending",
+      "lastCheckAt": null,
+      "nextCheckAt": null
+    },
+    "latest": null,
+    "grants": [
+      {
+        "grantId": "9",
+        "role": "buy",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTradeRaw": "10000000",
+        "totalBudgetRaw": "30000000",
+        "spentRaw": "0",
+        "expiry": "1796647200",
+        "revoked": false,
+        "window": {
+          "max": 2,
+          "seconds": 21600,
+          "usedNow": 0,
+          "resetsAt": null
+        }
+      }
+    ],
+    "assets": [
+      {
+        "asset": {
+          "address": "0x9a65000000000000000000000000000000000002",
+          "symbol": "tWBTC",
+          "decimals": 8
+        },
+        "stable": {
+          "address": "0x600d000000000000000000000000000000000001",
+          "symbol": "tUSDC",
+          "decimals": 6
+        },
+        "book": null,
+        "takeProfit": null,
+        "price": {
+          "assetE8": "5297610000000",
+          "stableE8": "100000000",
+          "roundId": "18446744073709562434",
+          "updatedAt": "1796388461"
+        }
+      }
+    ]
+  },
+  "previousPlans": [],
+  "overlap": null
+}

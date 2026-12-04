@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "1",
+  "kind": "permit.change",
+  "replaceGrantIds": [
+    "0"
+  ],
+  "grant": {
+    "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "tokenIn": "0x600d000000000000000000000000000000000001",
+    "tokenOut": "0x9a65000000000000000000000000000000000002",
+    "maxAmountPerTrade": "8000000",
+    "totalBudget": "20000000",
+    "expiry": "1796659200",
+    "maxExecutionsPerWindow": 2,
+    "windowSeconds": 21600,
+    "routeHashes": [
+      "0x2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+    ]
+  }
+}

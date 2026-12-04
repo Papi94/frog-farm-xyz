@@ -36,6 +36,9 @@ const (
 	// recommended spread.
 	CodeSpreadTooWide   Code = "spread-too-wide"
 	CodeOracleUnchecked Code = "oracle-unchecked"
+	// CodeBasisUnverified is the runner's hold for a sell by a VerifyBasis strategy whose book of fills does not match
+	// the on-chain Executed events exactly, or could not be checked.
+	CodeBasisUnverified Code = "basis-unverified"
 )
 
 // RecommendedMaxSpreadBps is the recommended per-token spread, and the ceiling for default-roster Farmhands.

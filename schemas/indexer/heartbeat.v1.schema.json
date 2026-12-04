@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:heartbeat:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/heartbeat, version 1",
+  "description": "The vault's plan liveness and the newest signed report per plan grant. Polled 2 s after a hire, then 5 s while visible, with ETag and 304. Codes and numbers only; the UI renders words from schemas/reports/catalog.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "chainId",
+    "vault",
+    "planId",
+    "settingsHash",
+    "indexedBlock",
+    "liveness",
+    "reports",
+    "latestExecution"
+  ],
+  "properties": {
+    "chainId": {
+      "$ref": "#/$defs/chainId"
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "planId": {
+      "description": "The tx hash that created the plan's grants. null when the vault has no plan.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/bytes32"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "settingsHash": {
+      "description": "The plan's verified settingsHash. null for a BYO plan or no plan.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/bytes32"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "indexedBlock": {
+      "$ref": "#/$defs/block"
+    },
+    "liveness": {
+      "description": "null only when planId is null.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/liveness"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reports": {
+      "description": "The newest report per plan grant, newest first.",
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    },
+    "latestExecution": {
+      "description": "The newest Executed event on a plan grant, from the chain.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/execution"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "planId": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "reports": {
+        "maxItems": 0
+      },
+      "liveness": {
+        "type": "null"
+      },
+      "settingsHash": {
+        "type": "null"
+      },
+      "latestExecution": {
+        "type": "null"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "liveness": {
+        "$ref": "#/$defs/liveness"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grantId",
+        "txHash",
+        "block",
+        "blockTime",
+        "tokenIn",
+        "tokenOut",
+        "amountIn",
+        "amountOut",
+        "minAmountOut"
+      ],
+      "properties": {
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "blockTime": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "tokenIn": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/address"
+        },
+        "amountIn": {
+          "$ref": "#/$defs/uint"
+        },
+        "amountOut": {
+          "$ref": "#/$defs/uint"
+        },
+        "minAmountOut": {
+          "$ref": "#/$defs/uint"
+        }
+      }
+    },
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "liveness": {
+      "description": "PLAN 2.2. first-check-pending while the plan is starting; live while now <= nextCheckAt + 120; late while now <= nextCheckAt + 900; quiet beyond. lastCheckAt and nextCheckAt come from the newest v2 report on any plan grant and are null before the first one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "lastCheckAt",
+        "nextCheckAt"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "first-check-pending",
+            "live",
+            "late",
+            "quiet"
+          ]
+        },
+        "lastCheckAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextCheckAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "record": {
+      "description": "A report-record.v1 object exactly as /v1/grants/{id}/reports serves it.",
+      "$ref": "urn:frog-farm:schemas:reports:envelopes:report-record:v1"
+    },
+    "uint": {
+      "description": "Unsigned integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    }
+  }
+}

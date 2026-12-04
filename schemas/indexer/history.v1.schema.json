@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:history:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/history, version 1",
+  "description": "Value over time for one vault: at most 240 points on a time grid plus event markers. GROWTH's payload, except markers carry no label or detail text: they carry kind, amounts, token, roundId, priceE8, and txHash, and the UI renders the words.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "chainId",
+    "vault",
+    "range",
+    "fromTime",
+    "toTime",
+    "feeds",
+    "points",
+    "markers"
+  ],
+  "properties": {
+    "chainId": {
+      "$ref": "#/$defs/chainId"
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "range": {
+      "enum": [
+        "24h",
+        "7d",
+        "30d",
+        "all"
+      ]
+    },
+    "fromTime": {
+      "$ref": "#/$defs/unixTime"
+    },
+    "toTime": {
+      "$ref": "#/$defs/unixTime"
+    },
+    "feeds": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "symbol",
+          "feed",
+          "maxStaleness"
+        ],
+        "properties": {
+          "token": {
+            "$ref": "#/$defs/address"
+          },
+          "symbol": {
+            "$ref": "#/$defs/symbol"
+          },
+          "feed": {
+            "$ref": "#/$defs/address"
+          },
+          "maxStaleness": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "points": {
+      "type": "array",
+      "maxItems": 240,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "t",
+          "vaultValueUsdE6",
+          "netDepositedUsdE6",
+          "holdDepositsUsdE6",
+          "partial",
+          "staleTokens"
+        ],
+        "properties": {
+          "t": {
+            "$ref": "#/$defs/unixTime"
+          },
+          "vaultValueUsdE6": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/uint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "netDepositedUsdE6": {
+            "$ref": "#/$defs/int"
+          },
+          "holdDepositsUsdE6": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/uint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "staleTokens": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "$ref": "#/$defs/address"
+            }
+          }
+        }
+      }
+    },
+    "markers": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/marker"
+      }
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "farmhand": {
+      "description": "Hosted Farmhand name, such as trench-digger or weathervane. null for a BYO plan.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "int": {
+      "description": "Signed integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,77})$"
+    },
+    "marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "kind",
+        "txHash",
+        "block",
+        "vaultValueUsdE6"
+      ],
+      "properties": {
+        "t": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "kind": {
+          "enum": [
+            "deposit",
+            "withdraw",
+            "buy",
+            "sell",
+            "hire",
+            "stop"
+          ]
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "vaultValueUsdE6": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "farmhand": {
+          "$ref": "#/$defs/farmhand"
+        },
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "token": {
+          "$ref": "#/$defs/address"
+        },
+        "amountRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "tokenIn": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/address"
+        },
+        "amountIn": {
+          "$ref": "#/$defs/uint"
+        },
+        "amountOut": {
+          "$ref": "#/$defs/uint"
+        },
+        "priceE8": {
+          "$ref": "#/$defs/uint"
+        },
+        "roundId": {
+          "$ref": "#/$defs/uint"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "deposit",
+                  "withdraw"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "token",
+              "amountRaw",
+              "priceE8",
+              "roundId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "grantId",
+              "tokenIn",
+              "tokenOut",
+              "amountIn",
+              "amountOut",
+              "priceE8",
+              "roundId"
+            ]
+          }
+        }
+      ]
+    },
+    "symbol": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.]{1,16}$"
+    },
+    "uint": {
+      "description": "Unsigned integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    }
+  }
+}

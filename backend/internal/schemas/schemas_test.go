@@ -139,6 +139,8 @@ var modelDefinitions = []struct {
 }{
 	{"reports/payloads/decision.v1.schema.json", []string{"$defs", "model"}},
 	{"reports/payloads/hold.v1.schema.json", []string{"$defs", "model"}},
+	{"reports/payloads/decision.v2.schema.json", []string{"$defs", "model"}},
+	{"reports/payloads/hold.v2.schema.json", []string{"$defs", "model"}},
 	{"decisions/decision.v1.schema.json", []string{"properties", "provider", "properties", "model"}},
 	{"farmhands/stock-trader.v1.schema.json", []string{"properties", "provider", "properties", "model"}},
 }

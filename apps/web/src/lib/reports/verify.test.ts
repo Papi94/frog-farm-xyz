@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { keccak256, recoverAddress, toHex, type Address, type Hex } from "viem";
+import { keccak256, recoverAddress, toHex, zeroHash, type Address, type Hex } from "viem";
 import spec from "../../../../../schemas/reports/eip712.json";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import { isAuthorizationRequest, isReportRequest } from "./envelopes";
@@ -59,13 +59,45 @@ describe("published Farmhand report vectors", () => {
     });
   });
 
+  it.each(vectors.reportsV2)("reproduces $name and binds verified settings", async (vector) => {
+    if (!isReportRequest(vector.request)) throw new Error("Invalid v2 envelope fixture");
+    const { report } = vector.request;
+    const parsed = parsePayload(new TextEncoder().encode(vector.payload), report.kind);
+    expect(parsed?.value.schemaVersion).toBe("2");
+    if (parsed?.value.schemaVersion !== "2") throw new Error("Invalid v2 fixture");
+    const settingsHash = parsed.value.settingsHash ?? null;
+    const args = [vector.request, authorization] as const;
+    const timestamp = BigInt(report.issuedAt);
+    await expect(verifyReport(...args, { ...grant, settingsHash }, timestamp, authorization)).resolves.toMatchObject({
+      status: "verified", verified: true, sequence: report.sequence, grantId: report.grantId,
+      settingsHash: settingsHash ?? undefined,
+      eip712: {
+        computedPayloadHash: vector.payloadHash,
+        report: { digest: vector.digest, structHash: vector.structHash, signer: vector.signer, domainSeparator: vectors.domainSeparators.FarmhandReport },
+      },
+    });
+    await expect(verifyReport(...args, grant, timestamp, authorization))
+      .resolves.toMatchObject({ status: "pending", verified: false });
+    await expect(verifyReport(...args, { ...grant, settingsHash: zeroHash }, timestamp, authorization))
+      .resolves.toMatchObject({ status: "failed", verified: false, failureCode: "payload-invalid" });
+    if (settingsHash) {
+      await expect(verifyReport(...args, { ...grant, settingsHash: null }, timestamp, authorization))
+        .resolves.toMatchObject({ status: "failed", failureCode: "payload-invalid" });
+    }
+  });
+
+  it.each(vectors.negativeV2)("rejects $name with its published error", async (vector) => {
+    await expect(verifyReport(vector.request, authorization, grant, BigInt(vector.request.report.issuedAt), authorization))
+      .resolves.toMatchObject({ status: "failed", failureCode: vector.expectedError });
+  });
+
   it.each(vectors.negative)("rejects $name with its published error", async (vector) => {
     const auth = vector.authorizationRequest ?? authorization;
     const result = vector.reportRequest
       ? await verifyReport(vector.reportRequest, auth, grant, BigInt(vector.reportRequest.report.issuedAt), auth)
       : await verifyAuthorization(auth, grant.operator);
     expect("code" in result ? result.code : undefined).toBe(vector.expectedError);
-    const proof = "status" in result ? result.proof.report : "proof" in result ? result.proof : undefined;
+    const proof = "proof" in result ? ("status" in result ? result.proof.report : result.proof) : undefined;
     if (vector.digest) expect(proof?.digest).toBe(vector.digest);
     if (vector.expectedError === "bad-signature") {
       expect(proof?.signer).toBeUndefined();
@@ -81,6 +113,25 @@ describe("published Farmhand report vectors", () => {
 });
 
 describe("report stream and chain evidence", () => {
+  it("shows v2 history only after matching the verified plan hash", async () => {
+    const [{ request, payload }] = vectors.reportsV2;
+    const timestamp = BigInt(request.report.issuedAt);
+    const signed = parsePayload(new TextEncoder().encode(payload), "decision");
+    if (signed?.value.schemaVersion !== "2" || !signed.value.settingsHash) throw new Error("Invalid decision fixture");
+    const row = {
+      ...request, receivedAt: Number(timestamp),
+      authorization: { authorization: authorization.authorization, signature: authorization.signature },
+    };
+    await expect(verifyStream([row], authorization, { ...grant, settingsHash: signed.value.settingsHash }, timestamp, false))
+      .resolves.toMatchObject([{ result: {
+        status: "verified",
+        payload: { kind: "decision", value: { provider: { answer: { choice: "buy" } } } },
+      } }]);
+    await expect(verifyStream([row], authorization, grant, timestamp, false))
+      .resolves.toMatchObject([{ result: { status: "failed", failureCode: "unavailable" } }]);
+    expect(signed.value).not.toHaveProperty("provider.answer");
+  });
+
   it("marks only the newest verified report stale and uses the greater of 15 minutes and twice the tick", async () => {
     const onThreshold = await verifyStream(records, authorization, grant, now + 900n, true);
     expect(onThreshold.map(({ result }) => result.status)).toEqual(["verified", "verified", "verified"]);
@@ -192,14 +243,16 @@ describe("report stream and chain evidence", () => {
 describe("strict payload and envelope parsing", () => {
   const examples = new URL("../../../../../schemas/examples/reports/", import.meta.url);
   for (const kind of ["decision", "hold", "execution-context"] as const) {
-    for (const folder of ["valid", "invalid"]) {
-      const path = new URL(`${kind}.v1/${folder}/`, examples);
-      it(`matches the ${kind} schema for all ${folder} examples`, () => {
-        for (const filename of readdirSync(path)) {
-          const raw = readFileSync(new URL(filename, path));
-          expect(Boolean(parsePayload(raw, kind)), filename).toBe(folder === "valid");
-        }
-      });
+    for (const version of ["1", "2"]) {
+      for (const folder of ["valid", "invalid"]) {
+        const path = new URL(kind + ".v" + version + "/" + folder + "/", examples);
+        it("matches " + kind + " v" + version + " for all " + folder + " examples", () => {
+          for (const filename of readdirSync(path)) {
+            const raw = readFileSync(new URL(filename, path));
+            expect(Boolean(parsePayload(raw, kind)), filename).toBe(folder === "valid");
+          }
+        });
+      }
     }
   }
 

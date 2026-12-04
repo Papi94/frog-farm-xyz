@@ -35,8 +35,10 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
@@ -126,10 +128,19 @@ type Config struct {
 	NonceHintTTL time.Duration
 	// Reporting, when set, sends every unit's ticks to the indexer as signed reports. Not with DryRun.
 	Reporting *Reporting
+	// Interval is the tick interval, for each tick's nextCheckAt in reports and the journal. Zero means Window.
+	Interval time.Duration
 	// DiscoveryTimeout and GasTimeout bound the discovery list and the gas guard's reads within the tick window. Zero
 	// means 30 and 15 seconds.
 	DiscoveryTimeout time.Duration
 	GasTimeout       time.Duration
+	// Fills reads the indexer's running fill totals (GET /v1/vaults/{vault}/fills), and Logs the chain's Executed
+	// events when the totals disagree with a unit's book. A unit whose strategy sells on its cost basis
+	// (sdk.Spec.VerifyBasis) reconciles before every sale through them; with Fills nil every such sale holds with
+	// basis-unverified. Buys never use them. MaxLogRange bounds one eth_getLogs; zero means 2000 blocks.
+	Fills       fills.Ledgers
+	Logs        fills.Logs
+	MaxLogRange uint64
 }
 
 // Fleet serves every vault of one operator on one chain. It is not safe for concurrent ticks.
@@ -193,6 +204,9 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	}
 	if cfg.GasTimeout <= 0 {
 		cfg.GasTimeout = 15 * time.Second
+	}
+	if cfg.Interval <= 0 {
+		cfg.Interval = cfg.Window
 	}
 	if cfg.Reporting != nil && cfg.DryRun {
 		// A dry run takes no lock and may run beside the live fleet; it must never sign authorizations or reports.
@@ -480,7 +494,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 			continue
 		}
 		spec, found := sdk.Lookup(ver.Settings.Farmhand)
-		if !found || !spec.Roster || spec.Settings.Schema() != ver.Settings.Schema {
+		if !found || !spec.Roster || !sdk.CodecReads(spec.Settings, ver.Settings.Schema) {
 			record(JournalEntry{Farmhand: name, Status: StatusHeld, Reason: ReasonStrategyUnsupported,
 				Detail: "no default-roster strategy for " + ver.Settings.Schema, SettingsHash: ver.Settings.Hash.Hex()})
 			continue
@@ -515,8 +529,10 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 				continue
 			}
 			buy := pickGrant(h.ver.Permit, stable, asset, h.grants)
+			// A sell grant is looked for only when the settings let the strategy sell, such as Trench Digger with the
+			// takeProfit exit; with its hold exit there is none, and a sale is impossible.
 			var sell *big.Int
-			if h.spec.Sells {
+			if specSells(h.spec, h.ver.Settings.Canonical) {
 				sell = pickGrant(h.ver.Permit, asset, stable, h.grants)
 			}
 			e.BuyGrant, e.SellGrant = idString(buy), idString(sell)
@@ -537,7 +553,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 			}
 			touched[k] = true
 			rec, terr := u.fh.Tick(ctx)
-			e = fromRecord(e, rec)
+			e = fromRecord(e, rec, f.cfg.Interval)
 			if terr != nil {
 				e.Status, e.Reason, e.Detail = StatusError, ReasonTickError, terr.Error()
 			}
@@ -545,6 +561,16 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.
 		}
 	}
 	return rep
+}
+
+// specSells reports whether the strategy may sell under the settings: sdk.Spec.SellsWith on the decoded document.
+// Settings that do not decode report false; the unit then fails to build with the decoder's error.
+func specSells(spec sdk.Spec, raw []byte) bool {
+	if !spec.Sells {
+		return false
+	}
+	v, err := spec.Settings.Decode(raw)
+	return err == nil && spec.SellsWith(v)
 }
 
 // unverifiedReason is settings-unverified with the verifier's typed reason.
@@ -687,6 +713,19 @@ type JournalEntry struct {
 	HiresSkipped []string `json:"hiresSkipped,omitempty"`
 	// Trigger is what started the serve: tick, or hire from the hire watcher.
 	Trigger string `json:"trigger,omitempty"`
+	// Journal is the strategy's plain-language line and Reasons its typed reasons with their numbers, such as
+	// Trench Digger's take-profit-waiting with upNowPct, targetPct, basis, and value.
+	Journal string       `json:"journal,omitempty"`
+	Reasons []sdk.Reason `json:"reasons,omitempty"`
+	// Position is the count and fingerprint of the fills behind a cost-basis number, with the fills and their
+	// transactions when they changed or the tick sold; Basis is the reconciliation that ran on the tick, if any.
+	Position *audit.Position   `json:"position,omitempty"`
+	Basis    *audit.BasisCheck `json:"basis,omitempty"`
+	// State is the strategy's state after the tick (sdk.State, such as waiting, paused, or buying), Watch what would
+	// make it act next, and NextCheckAt the unix time of the next scheduled tick, as the signed v2 report carries them.
+	State       string       `json:"state,omitempty"`
+	Watch       []sdk.Reason `json:"watch,omitempty"`
+	NextCheckAt int64        `json:"nextCheckAt,omitempty"`
 }
 
 const maxDetail = 512

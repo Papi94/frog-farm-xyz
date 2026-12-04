@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1",
+  "kind": "permit.revoke",
+  "grantIds": [
+    "3"
+  ],
+  "reason": {
+    "code": "x-drawdown",
+    "fields": [
+      {
+        "key": "loss",
+        "kind": "bps",
+        "value": "-500"
+      }
+    ]
+  }
+}

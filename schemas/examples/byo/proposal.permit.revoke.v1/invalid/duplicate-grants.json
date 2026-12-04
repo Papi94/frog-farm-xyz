@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1",
+  "kind": "permit.revoke",
+  "grantIds": [
+    "3",
+    "3"
+  ],
+  "reason": {
+    "code": "byo-goal-reached",
+    "fields": [
+      {
+        "key": "asset",
+        "kind": "symbol",
+        "value": "tWBTC"
+      }
+    ]
+  }
+}

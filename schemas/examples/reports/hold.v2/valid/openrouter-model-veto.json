@@ -1,0 +1,122 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "weathervane",
+    "version": "2.0.0",
+    "rulebook": "regime-switch-2.0.0"
+  },
+  "provider": {
+    "name": "openrouter",
+    "model": "qwen/qwen2.5-7b"
+  },
+  "settingsHash": "0x7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d",
+  "dryRun": false,
+  "state": "waiting",
+  "reasonCode": "in-cash",
+  "reasons": [
+    {
+      "code": "in-cash",
+      "fields": [
+        {
+          "key": "stable",
+          "kind": "symbol",
+          "value": "tUSDC"
+        },
+        {
+          "key": "days",
+          "kind": "count",
+          "value": "50"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        }
+      ]
+    },
+    {
+      "code": "trend",
+      "fields": [
+        {
+          "key": "days",
+          "kind": "count",
+          "value": "50"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        },
+        {
+          "key": "state",
+          "kind": "name",
+          "value": "off"
+        },
+        {
+          "key": "close",
+          "kind": "price-e8",
+          "value": "5297610000000"
+        },
+        {
+          "key": "dist",
+          "kind": "bps",
+          "value": "-212"
+        },
+        {
+          "key": "ma",
+          "kind": "price-e8",
+          "value": "5412300000000"
+        }
+      ]
+    },
+    {
+      "code": "model-veto",
+      "fields": [
+        {
+          "key": "prob",
+          "kind": "prob",
+          "value": "4100"
+        },
+        {
+          "key": "bar",
+          "kind": "prob",
+          "value": "5500"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        }
+      ]
+    }
+  ],
+  "watch": [
+    {
+      "code": "watch-buy-line",
+      "fields": [
+        {
+          "key": "price",
+          "kind": "price-e8",
+          "value": "5574669000000"
+        }
+      ]
+    },
+    {
+      "code": "watch-close-at",
+      "fields": [
+        {
+          "key": "at",
+          "kind": "time",
+          "value": "1796428800"
+        }
+      ]
+    }
+  ],
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796388900",
+  "coalesce": {
+    "count": "1",
+    "sinceAt": "1796388600"
+  },
+  "checks": []
+}

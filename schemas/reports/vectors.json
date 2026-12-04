@@ -827,5 +827,1277 @@
       },
       "expectedError": "reporter-not-authorized"
     }
+  ],
+  "reportsV2": [
+    {
+      "name": "report-v2-decision",
+      "description": "A decision.v2 report, sequence 4: a Trench Digger dip buy with provider rules, settingsHash, typed reasons, a watch line, and its position.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"assetIn\":\"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\"assetOut\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"amountIn\":\"50000000\",\"minAmountOut\":\"27024690\",\"routeHash\":\"0x4a29a25ebc74f875f8856c43ab1f7cf6f022c7fea822b95e11a632e373ff3817\",\"routeSource\":\"static\",\"quotedAmountOut\":\"27300000\",\"deadline\":1798762320,\"expiresAt\":1798762260,\"checks\":[{\"name\":\"grant-operator\",\"ok\":true},{\"name\":\"rate-limit\",\"ok\":true},{\"name\":\"oracle-floor\",\"ok\":true}],\"simulation\":{\"ok\":true,\"amountOut\":\"27298000\"},\"dryRun\":false,\"state\":\"buying\",\"reasons\":[{\"code\":\"dip-24h\",\"fields\":[{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"drop\",\"kind\":\"bps\",\"value\":\"-410\"}]}],\"watch\":[{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762195\",\"nextCheckAt\":\"1798762495\"}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJhc3NldEluIjoiMHg4MzM1ODlmQ0Q2ZURiNkUwOGY0YzdDMzJENGY3MWI1NGJkQTAyOTEzIiwiYXNzZXRPdXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJhbW91bnRJbiI6IjUwMDAwMDAwIiwibWluQW1vdW50T3V0IjoiMjcwMjQ2OTAiLCJyb3V0ZUhhc2giOiIweDRhMjlhMjVlYmM3NGY4NzVmODg1NmM0M2FiMWY3Y2Y2ZjAyMmM3ZmVhODIyYjk1ZTExYTYzMmUzNzNmZjM4MTciLCJyb3V0ZVNvdXJjZSI6InN0YXRpYyIsInF1b3RlZEFtb3VudE91dCI6IjI3MzAwMDAwIiwiZGVhZGxpbmUiOjE3OTg3NjIzMjAsImV4cGlyZXNBdCI6MTc5ODc2MjI2MCwiY2hlY2tzIjpbeyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJvcmFjbGUtZmxvb3IiLCJvayI6dHJ1ZX1dLCJzaW11bGF0aW9uIjp7Im9rIjp0cnVlLCJhbW91bnRPdXQiOiIyNzI5ODAwMCJ9LCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6ImJ1eWluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJkaXAtMjRoIiwiZmllbGRzIjpbeyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRyb3AiLCJraW5kIjoiYnBzIiwidmFsdWUiOiItNDEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjIxOTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI0OTUifQ==",
+      "payloadHash": "0x8fe06cb2feb083fdaf40639121ba8a9b274cd56e3072080745c2863c531676b6",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "4",
+          "issuedAt": "1798762200",
+          "kind": "decision",
+          "payloadHash": "0x8fe06cb2feb083fdaf40639121ba8a9b274cd56e3072080745c2863c531676b6"
+        }
+      },
+      "structHash": "0xe338289c0db20a0d184f9ba71f46b851cfaf056c2629d2c1032933ad53d164b1",
+      "digest": "0xb40578e062b83bb7328e540e3ea502af7166f1899f6e8ebff97fcab3cee1e9fc",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x17547af11739826d335b458eeaf3a7ed363aaf8c51d7ee7c7ec509576cdb04b2",
+        "s": "0x033a09c6037c900707c9ca802bfe63e9949376c3f13282b35f06acb5b6e27072",
+        "v": 28,
+        "hex": "0x17547af11739826d335b458eeaf3a7ed363aaf8c51d7ee7c7ec509576cdb04b2033a09c6037c900707c9ca802bfe63e9949376c3f13282b35f06acb5b6e270721c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "4",
+          "issuedAt": "1798762200",
+          "kind": "decision",
+          "payloadHash": "0x8fe06cb2feb083fdaf40639121ba8a9b274cd56e3072080745c2863c531676b6"
+        },
+        "signature": "0x17547af11739826d335b458eeaf3a7ed363aaf8c51d7ee7c7ec509576cdb04b2033a09c6037c900707c9ca802bfe63e9949376c3f13282b35f06acb5b6e270721c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJhc3NldEluIjoiMHg4MzM1ODlmQ0Q2ZURiNkUwOGY0YzdDMzJENGY3MWI1NGJkQTAyOTEzIiwiYXNzZXRPdXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJhbW91bnRJbiI6IjUwMDAwMDAwIiwibWluQW1vdW50T3V0IjoiMjcwMjQ2OTAiLCJyb3V0ZUhhc2giOiIweDRhMjlhMjVlYmM3NGY4NzVmODg1NmM0M2FiMWY3Y2Y2ZjAyMmM3ZmVhODIyYjk1ZTExYTYzMmUzNzNmZjM4MTciLCJyb3V0ZVNvdXJjZSI6InN0YXRpYyIsInF1b3RlZEFtb3VudE91dCI6IjI3MzAwMDAwIiwiZGVhZGxpbmUiOjE3OTg3NjIzMjAsImV4cGlyZXNBdCI6MTc5ODc2MjI2MCwiY2hlY2tzIjpbeyJuYW1lIjoiZ3JhbnQtb3BlcmF0b3IiLCJvayI6dHJ1ZX0seyJuYW1lIjoicmF0ZS1saW1pdCIsIm9rIjp0cnVlfSx7Im5hbWUiOiJvcmFjbGUtZmxvb3IiLCJvayI6dHJ1ZX1dLCJzaW11bGF0aW9uIjp7Im9rIjp0cnVlLCJhbW91bnRPdXQiOiIyNzI5ODAwMCJ9LCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6ImJ1eWluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJkaXAtMjRoIiwiZmllbGRzIjpbeyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRyb3AiLCJraW5kIjoiYnBzIiwidmFsdWUiOiItNDEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjIxOTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI0OTUifQ=="
+      }
+    },
+    {
+      "name": "report-v2-execution-context",
+      "description": "An execution-context.v2 report for the v2 decision's transaction, sequence 5, with settingsHash and without note.",
+      "payload": "{\"schemaVersion\":\"2\",\"txHash\":\"0xa43c33850c92c38e4dccc75b6236a710e530fde83d33004152cb2a0cdf123298\",\"decisionSequence\":\"4\",\"simulatedAmountOut\":\"27298000\",\"quotedAmountOut\":\"27300000\",\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\"}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInR4SGFzaCI6IjB4YTQzYzMzODUwYzkyYzM4ZTRkY2NjNzViNjIzNmE3MTBlNTMwZmRlODNkMzMwMDQxNTJjYjJhMGNkZjEyMzI5OCIsImRlY2lzaW9uU2VxdWVuY2UiOiI0Iiwic2ltdWxhdGVkQW1vdW50T3V0IjoiMjcyOTgwMDAiLCJxdW90ZWRBbW91bnRPdXQiOiIyNzMwMDAwMCIsInNldHRpbmdzSGFzaCI6IjB4ZjFiMGRiMTRjZTEzMjQ3YzhjNzMxYWMwYjQwOGM4MGU5ZjZiZTdlYmU1OTFjYWIxYzA4NGFhNTA1ZjY3MzNjZSJ9",
+      "payloadHash": "0x755f33f14792f204a81c428edaec58b210ec88503354e24d9ef87627521066e6",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "5",
+          "issuedAt": "1798762230",
+          "kind": "execution-context",
+          "payloadHash": "0x755f33f14792f204a81c428edaec58b210ec88503354e24d9ef87627521066e6"
+        }
+      },
+      "structHash": "0x5331cd0123786d1f69ca1a81723fb705d4c21c1cf455ec23cd0c988417773c3b",
+      "digest": "0xc2be735916c7095436a61d38d47975b56a04cb212e3343097553355736362f1f",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x78c6390e72c84d4650ad960954ecd7e0279feafcde0d32c6c464de99aa7fb9b8",
+        "s": "0x5a3ba7a79d7e09d99baa2a5b864749c834338fc80e566d803fbc5ab22e382e54",
+        "v": 28,
+        "hex": "0x78c6390e72c84d4650ad960954ecd7e0279feafcde0d32c6c464de99aa7fb9b85a3ba7a79d7e09d99baa2a5b864749c834338fc80e566d803fbc5ab22e382e541c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "5",
+          "issuedAt": "1798762230",
+          "kind": "execution-context",
+          "payloadHash": "0x755f33f14792f204a81c428edaec58b210ec88503354e24d9ef87627521066e6"
+        },
+        "signature": "0x78c6390e72c84d4650ad960954ecd7e0279feafcde0d32c6c464de99aa7fb9b85a3ba7a79d7e09d99baa2a5b864749c834338fc80e566d803fbc5ab22e382e541c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInR4SGFzaCI6IjB4YTQzYzMzODUwYzkyYzM4ZTRkY2NjNzViNjIzNmE3MTBlNTMwZmRlODNkMzMwMDQxNTJjYjJhMGNkZjEyMzI5OCIsImRlY2lzaW9uU2VxdWVuY2UiOiI0Iiwic2ltdWxhdGVkQW1vdW50T3V0IjoiMjcyOTgwMDAiLCJxdW90ZWRBbW91bnRPdXQiOiIyNzMwMDAwMCIsInNldHRpbmdzSGFzaCI6IjB4ZjFiMGRiMTRjZTEzMjQ3YzhjNzMxYWMwYjQwOGM4MGU5ZjZiZTdlYmU1OTFjYWIxYzA4NGFhNTA1ZjY3MzNjZSJ9"
+      }
+    },
+    {
+      "name": "report-v2-hold",
+      "description": "A hold.v2 report, sequence 6: Trench Digger waiting to take profit, with three watch lines and coalesce.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"no-dip\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19",
+      "payloadHash": "0x28e9018be2951527bc91bab072dbd78dcf89463248af359998ee29f2acf3a550",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "6",
+          "issuedAt": "1798762500",
+          "kind": "hold",
+          "payloadHash": "0x28e9018be2951527bc91bab072dbd78dcf89463248af359998ee29f2acf3a550"
+        }
+      },
+      "structHash": "0xd788ffc2e96d457774145f981a7f4d0428b3151748f0fbfbefa2adde01fb0517",
+      "digest": "0x4318dd85f9818fa67668cebdf4baddab68eea2199b8f5446b40437b67b7d4262",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xb615fa61568f48c8b0bd9902a11e107547ea848818866340837c25e4c5c1f59b",
+        "s": "0x3d00613b1afd8f4669664d0a7dae251541c911afef1b111f9deac5f5af8c7485",
+        "v": 27,
+        "hex": "0xb615fa61568f48c8b0bd9902a11e107547ea848818866340837c25e4c5c1f59b3d00613b1afd8f4669664d0a7dae251541c911afef1b111f9deac5f5af8c74851b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "6",
+          "issuedAt": "1798762500",
+          "kind": "hold",
+          "payloadHash": "0x28e9018be2951527bc91bab072dbd78dcf89463248af359998ee29f2acf3a550"
+        },
+        "signature": "0xb615fa61568f48c8b0bd9902a11e107547ea848818866340837c25e4c5c1f59b3d00613b1afd8f4669664d0a7dae251541c911afef1b111f9deac5f5af8c74851b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19"
+      }
+    },
+    {
+      "name": "report-v2-hold-external",
+      "description": "A hold.v2 report from a bring-your-own agent, sequence 7: provider external, no settingsHash, a catalog BYO code and x- custom codes.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"my-dip-agent\",\"version\":\"0.1.0\"},\"provider\":{\"name\":\"external\"},\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"byo-waiting-signal\",\"reasons\":[{\"code\":\"byo-waiting-signal\",\"fields\":[{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"}]},{\"code\":\"x-rsi-high\",\"fields\":[{\"key\":\"rsi\",\"kind\":\"bps\",\"value\":\"7100\"},{\"key\":\"window\",\"kind\":\"seconds\",\"value\":\"86400\"}]}],\"watch\":[{\"code\":\"x-rsi-below\",\"fields\":[{\"key\":\"rsi\",\"kind\":\"bps\",\"value\":\"3000\"}]}],\"checkedAt\":\"1798762795\",\"nextCheckAt\":\"1798764595\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762795\"},\"checks\":[]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJteS1kaXAtYWdlbnQiLCJ2ZXJzaW9uIjoiMC4xLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImV4dGVybmFsIn0sImRyeVJ1biI6ZmFsc2UsInN0YXRlIjoid2FpdGluZyIsInJlYXNvbkNvZGUiOiJieW8td2FpdGluZy1zaWduYWwiLCJyZWFzb25zIjpbeyJjb2RlIjoiYnlvLXdhaXRpbmctc2lnbmFsIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifV19LHsiY29kZSI6IngtcnNpLWhpZ2giLCJmaWVsZHMiOlt7ImtleSI6InJzaSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjcxMDAifSx7ImtleSI6IndpbmRvdyIsImtpbmQiOiJzZWNvbmRzIiwidmFsdWUiOiI4NjQwMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IngtcnNpLWJlbG93IiwiZmllbGRzIjpbeyJrZXkiOiJyc2kiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAwIn1dfV0sImNoZWNrZWRBdCI6IjE3OTg3NjI3OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjQ1OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2Mjc5NSJ9LCJjaGVja3MiOltdfQ==",
+      "payloadHash": "0x3f5ac8a3dc0d3215e47460b091c90a6769fa53d59590386a9833be2c6b27be1a",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "7",
+          "issuedAt": "1798762800",
+          "kind": "hold",
+          "payloadHash": "0x3f5ac8a3dc0d3215e47460b091c90a6769fa53d59590386a9833be2c6b27be1a"
+        }
+      },
+      "structHash": "0xbeec90c3331b40390fe3960906f5a9e56e422a2a2ef55d797a62b868bdd2ee0e",
+      "digest": "0x91e544578dfffed76ce214707dbe48ecb5c1dddc40e509a63b1038860b0d8859",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xf6918412af68274e75fa547d9ee25c1bae65a6932327b33c8630ac5aad71fa01",
+        "s": "0x33b94b12d3c8344f7a299796a355485e53a0603fe0eeb2791cfa6659f0677083",
+        "v": 28,
+        "hex": "0xf6918412af68274e75fa547d9ee25c1bae65a6932327b33c8630ac5aad71fa0133b94b12d3c8344f7a299796a355485e53a0603fe0eeb2791cfa6659f06770831c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "7",
+          "issuedAt": "1798762800",
+          "kind": "hold",
+          "payloadHash": "0x3f5ac8a3dc0d3215e47460b091c90a6769fa53d59590386a9833be2c6b27be1a"
+        },
+        "signature": "0xf6918412af68274e75fa547d9ee25c1bae65a6932327b33c8630ac5aad71fa0133b94b12d3c8344f7a299796a355485e53a0603fe0eeb2791cfa6659f06770831c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJteS1kaXAtYWdlbnQiLCJ2ZXJzaW9uIjoiMC4xLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImV4dGVybmFsIn0sImRyeVJ1biI6ZmFsc2UsInN0YXRlIjoid2FpdGluZyIsInJlYXNvbkNvZGUiOiJieW8td2FpdGluZy1zaWduYWwiLCJyZWFzb25zIjpbeyJjb2RlIjoiYnlvLXdhaXRpbmctc2lnbmFsIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifV19LHsiY29kZSI6IngtcnNpLWhpZ2giLCJmaWVsZHMiOlt7ImtleSI6InJzaSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjcxMDAifSx7ImtleSI6IndpbmRvdyIsImtpbmQiOiJzZWNvbmRzIiwidmFsdWUiOiI4NjQwMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IngtcnNpLWJlbG93IiwiZmllbGRzIjpbeyJrZXkiOiJyc2kiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAwIn1dfV0sImNoZWNrZWRBdCI6IjE3OTg3NjI3OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjQ1OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2Mjc5NSJ9LCJjaGVja3MiOltdfQ=="
+      }
+    }
+  ],
+  "negativeV2": [
+    {
+      "name": "report-v2-custom-code-from-rules",
+      "description": "A hold.v2 with provider rules whose reason uses the x- custom code x-rsi-high. x- codes are allowed only for provider external.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"x-rsi-high\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6IngtcnNpLWhpZ2giLCJmaWVsZHMiOlt7ImtleSI6Im5lZWQiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAifSx7ImtleSI6ImFzc2V0Iiwia2luZCI6InN5bWJvbCIsInZhbHVlIjoiV0JUQyJ9LHsia2V5IjoiZGVwdGgiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIxMTAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ3YXRjaC1kaXAiLCJmaWVsZHMiOlt7ImtleSI6InByaWNlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiI5MDI5MDAwMDAwMDAwIn0seyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn1dfSx7ImNvZGUiOiJ3YXRjaC10YWtlLXByb2ZpdCIsImZpZWxkcyI6W3sia2V5IjoidmFsdWUiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjE2NTAwMDAwMDAwIn1dfSx7ImNvZGUiOiJ3YXRjaC1uZXdzIiwiZmllbGRzIjpbeyJrZXkiOiJldmVudCIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJ1cy1jcGkifSx7ImtleSI6ImF0Iiwia2luZCI6InRpbWUiLCJ2YWx1ZSI6IjE3OTg4NDgwMDAifV19XSwicG9zaXRpb24iOnsiYXNzZXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJmaWxscyI6IjMiLCJmaW5nZXJwcmludCI6IjB4MTQyMTFiYjNhYWNiMmVjYTZkZDBlMjYyMTkxNTQ2YTAwMmEzOTk4ZDQyY2E2MGFjNTJhNzFlODNlNTU0MmE3NiJ9LCJjaGVja2VkQXQiOiIxNzk4NzYyNDk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzYyNzk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI0OTUifSwiY2hlY2tzIjpbeyJuYW1lIjoicHJpY2UtZnJlc2giLCJvayI6dHJ1ZX1dfQ==",
+      "payloadHash": "0xf4f84db4e6b0268468a536b89c1e2374c517d07f24facb8eb78c9bde4b8d1385",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xf4f84db4e6b0268468a536b89c1e2374c517d07f24facb8eb78c9bde4b8d1385"
+        }
+      },
+      "structHash": "0x5483a35b10afb51be60723905b5af63f318269d4a59da897826813c4947a1e3e",
+      "digest": "0xe1ca50b4723a78fcfc7d85fb4dc37502a86557b142abaa6c1e262f1afbbb8b9a",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x76ab5d429905c3e9ef4b341fbe9f44c8c011cff7dca8509d46416d1f682a62f0",
+        "s": "0x5bf578c8d2cf30ef5e5a8a36511e88ca7c4add1ef872592453f56262f0347b57",
+        "v": 27,
+        "hex": "0x76ab5d429905c3e9ef4b341fbe9f44c8c011cff7dca8509d46416d1f682a62f05bf578c8d2cf30ef5e5a8a36511e88ca7c4add1ef872592453f56262f0347b571b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xf4f84db4e6b0268468a536b89c1e2374c517d07f24facb8eb78c9bde4b8d1385"
+        },
+        "signature": "0x76ab5d429905c3e9ef4b341fbe9f44c8c011cff7dca8509d46416d1f682a62f05bf578c8d2cf30ef5e5a8a36511e88ca7c4add1ef872592453f56262f0347b571b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6IngtcnNpLWhpZ2giLCJmaWVsZHMiOlt7ImtleSI6Im5lZWQiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAifSx7ImtleSI6ImFzc2V0Iiwia2luZCI6InN5bWJvbCIsInZhbHVlIjoiV0JUQyJ9LHsia2V5IjoiZGVwdGgiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIxMTAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ3YXRjaC1kaXAiLCJmaWVsZHMiOlt7ImtleSI6InByaWNlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiI5MDI5MDAwMDAwMDAwIn0seyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn1dfSx7ImNvZGUiOiJ3YXRjaC10YWtlLXByb2ZpdCIsImZpZWxkcyI6W3sia2V5IjoidmFsdWUiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjE2NTAwMDAwMDAwIn1dfSx7ImNvZGUiOiJ3YXRjaC1uZXdzIiwiZmllbGRzIjpbeyJrZXkiOiJldmVudCIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJ1cy1jcGkifSx7ImtleSI6ImF0Iiwia2luZCI6InRpbWUiLCJ2YWx1ZSI6IjE3OTg4NDgwMDAifV19XSwicG9zaXRpb24iOnsiYXNzZXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJmaWxscyI6IjMiLCJmaW5nZXJwcmludCI6IjB4MTQyMTFiYjNhYWNiMmVjYTZkZDBlMjYyMTkxNTQ2YTAwMmEzOTk4ZDQyY2E2MGFjNTJhNzFlODNlNTU0MmE3NiJ9LCJjaGVja2VkQXQiOiIxNzk4NzYyNDk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzYyNzk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI0OTUifSwiY2hlY2tzIjpbeyJuYW1lIjoicHJpY2UtZnJlc2giLCJvayI6dHJ1ZX1dfQ=="
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-custom-reason-code-from-rules",
+      "description": "A hold.v2 with provider rules whose decisive reasonCode and reasons[0].code are the x- code x-dip-wait.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"x-dip-wait\",\"reasons\":[{\"code\":\"x-dip-wait\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"no-dip\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoieC1kaXAtd2FpdCIsInJlYXNvbnMiOlt7ImNvZGUiOiJ4LWRpcC13YWl0IiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19",
+      "payloadHash": "0xd5431f27212e573d6d0af6873722e88e593fdeb2407ba5d105efdf4227871eef",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xd5431f27212e573d6d0af6873722e88e593fdeb2407ba5d105efdf4227871eef"
+        }
+      },
+      "structHash": "0xed334eed38c3e0dec8760cc2fb8d57a3cb4aba143f1cc254e73cd03016b6e608",
+      "digest": "0x38fba6668fd31c93fe6d15127f5788dbafd6b553dc6b730f2539afff01892e60",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x17a936f32384d7204fb2bccd745119b6437289c126eee32cdf6ef2ca559d6446",
+        "s": "0x3607ec81d037d270522a17ff293a78c592d84f96b650d130606cb15c90ac3846",
+        "v": 28,
+        "hex": "0x17a936f32384d7204fb2bccd745119b6437289c126eee32cdf6ef2ca559d64463607ec81d037d270522a17ff293a78c592d84f96b650d130606cb15c90ac38461c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xd5431f27212e573d6d0af6873722e88e593fdeb2407ba5d105efdf4227871eef"
+        },
+        "signature": "0x17a936f32384d7204fb2bccd745119b6437289c126eee32cdf6ef2ca559d64463607ec81d037d270522a17ff293a78c592d84f96b650d130606cb15c90ac38461c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoieC1kaXAtd2FpdCIsInJlYXNvbnMiOlt7ImNvZGUiOiJ4LWRpcC13YWl0IiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19"
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-code-not-in-catalog",
+      "description": "A hold.v2 with provider rules whose second reason, dip-wait, has no catalog entry. Schema-valid; ingest checks the catalog.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"dip-wait\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6ImRpcC13YWl0IiwiZmllbGRzIjpbeyJrZXkiOiJuZWVkIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRlcHRoIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJwcmljZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiOTAyOTAwMDAwMDAwMCJ9LHsia2V5IjoiYW1vdW50Iiwia2luZCI6ImFtb3VudCIsInZhbHVlIjoiNTAwMDAwMDAiLCJkZWNpbWFscyI6Niwic3ltYm9sIjoiVVNEQyJ9XX0seyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX0seyJjb2RlIjoid2F0Y2gtbmV3cyIsImZpZWxkcyI6W3sia2V5IjoiZXZlbnQiLCJraW5kIjoibmFtZSIsInZhbHVlIjoidXMtY3BpIn0seyJrZXkiOiJhdCIsImtpbmQiOiJ0aW1lIiwidmFsdWUiOiIxNzk4ODQ4MDAwIn1dfV0sInBvc2l0aW9uIjp7ImFzc2V0IjoiMHhiMjAwMDAwMDAwMDAwMDAwMDAwMDAwNzhlZTdjZTJmRTQ5MDgxMDhDIiwiZmlsbHMiOiIzIiwiZmluZ2VycHJpbnQiOiIweDE0MjExYmIzYWFjYjJlY2E2ZGQwZTI2MjE5MTU0NmEwMDJhMzk5OGQ0MmNhNjBhYzUyYTcxZTgzZTU1NDJhNzYifSwiY2hlY2tlZEF0IjoiMTc5ODc2MjQ5NSIsIm5leHRDaGVja0F0IjoiMTc5ODc2Mjc5NSIsImNvYWxlc2NlIjp7ImNvdW50IjoiMSIsInNpbmNlQXQiOiIxNzk4NzYyNDk1In0sImNoZWNrcyI6W3sibmFtZSI6InByaWNlLWZyZXNoIiwib2siOnRydWV9XX0=",
+      "payloadHash": "0x3c7c9e9b7361615071edbba276998d8a088fdac520526094249b52d4d5184740",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x3c7c9e9b7361615071edbba276998d8a088fdac520526094249b52d4d5184740"
+        }
+      },
+      "structHash": "0xe31008cc522d1aeab3f75db74ec5c882afd3ff324635d7c14e9eb82d5260af62",
+      "digest": "0xc2ded912776d54096106963a21b1d6e931d04e3c1ac771f0954ad2fcd1b0a97a",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xc102d77f742320c522975c063ee74555d5e603248fcacc6649e30f2d0b30a82c",
+        "s": "0x1f18862254a04d9e84bfa92ff37b079fe26fc46427d68bafaa7a3b8bbcf95bba",
+        "v": 28,
+        "hex": "0xc102d77f742320c522975c063ee74555d5e603248fcacc6649e30f2d0b30a82c1f18862254a04d9e84bfa92ff37b079fe26fc46427d68bafaa7a3b8bbcf95bba1c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x3c7c9e9b7361615071edbba276998d8a088fdac520526094249b52d4d5184740"
+        },
+        "signature": "0xc102d77f742320c522975c063ee74555d5e603248fcacc6649e30f2d0b30a82c1f18862254a04d9e84bfa92ff37b079fe26fc46427d68bafaa7a3b8bbcf95bba1c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6ImRpcC13YWl0IiwiZmllbGRzIjpbeyJrZXkiOiJuZWVkIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRlcHRoIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJwcmljZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiOTAyOTAwMDAwMDAwMCJ9LHsia2V5IjoiYW1vdW50Iiwia2luZCI6ImFtb3VudCIsInZhbHVlIjoiNTAwMDAwMDAiLCJkZWNpbWFscyI6Niwic3ltYm9sIjoiVVNEQyJ9XX0seyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX0seyJjb2RlIjoid2F0Y2gtbmV3cyIsImZpZWxkcyI6W3sia2V5IjoiZXZlbnQiLCJraW5kIjoibmFtZSIsInZhbHVlIjoidXMtY3BpIn0seyJrZXkiOiJhdCIsImtpbmQiOiJ0aW1lIiwidmFsdWUiOiIxNzk4ODQ4MDAwIn1dfV0sInBvc2l0aW9uIjp7ImFzc2V0IjoiMHhiMjAwMDAwMDAwMDAwMDAwMDAwMDAwNzhlZTdjZTJmRTQ5MDgxMDhDIiwiZmlsbHMiOiIzIiwiZmluZ2VycHJpbnQiOiIweDE0MjExYmIzYWFjYjJlY2E2ZGQwZTI2MjE5MTU0NmEwMDJhMzk5OGQ0MmNhNjBhYzUyYTcxZTgzZTU1NDJhNzYifSwiY2hlY2tlZEF0IjoiMTc5ODc2MjQ5NSIsIm5leHRDaGVja0F0IjoiMTc5ODc2Mjc5NSIsImNvYWxlc2NlIjp7ImNvdW50IjoiMSIsInNpbmNlQXQiOiIxNzk4NzYyNDk1In0sImNoZWNrcyI6W3sibmFtZSI6InByaWNlLWZyZXNoIiwib2siOnRydWV9XX0="
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-code-of-other-strategy",
+      "description": "A Trench Digger hold.v2 naming in-cash, a Weathervane catalog code. Codes are looked up in strategies[strategy.name], then shared.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"in-cash\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6ImluLWNhc2giLCJmaWVsZHMiOlt7ImtleSI6Im5lZWQiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAifSx7ImtleSI6ImFzc2V0Iiwia2luZCI6InN5bWJvbCIsInZhbHVlIjoiV0JUQyJ9LHsia2V5IjoiZGVwdGgiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIxMTAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ3YXRjaC1kaXAiLCJmaWVsZHMiOlt7ImtleSI6InByaWNlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiI5MDI5MDAwMDAwMDAwIn0seyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn1dfSx7ImNvZGUiOiJ3YXRjaC10YWtlLXByb2ZpdCIsImZpZWxkcyI6W3sia2V5IjoidmFsdWUiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjE2NTAwMDAwMDAwIn1dfSx7ImNvZGUiOiJ3YXRjaC1uZXdzIiwiZmllbGRzIjpbeyJrZXkiOiJldmVudCIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJ1cy1jcGkifSx7ImtleSI6ImF0Iiwia2luZCI6InRpbWUiLCJ2YWx1ZSI6IjE3OTg4NDgwMDAifV19XSwicG9zaXRpb24iOnsiYXNzZXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJmaWxscyI6IjMiLCJmaW5nZXJwcmludCI6IjB4MTQyMTFiYjNhYWNiMmVjYTZkZDBlMjYyMTkxNTQ2YTAwMmEzOTk4ZDQyY2E2MGFjNTJhNzFlODNlNTU0MmE3NiJ9LCJjaGVja2VkQXQiOiIxNzk4NzYyNDk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzYyNzk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI0OTUifSwiY2hlY2tzIjpbeyJuYW1lIjoicHJpY2UtZnJlc2giLCJvayI6dHJ1ZX1dfQ==",
+      "payloadHash": "0x9602add079bbb9aaba8bd36f4eac988755bb36a356827dd17446612633a41f92",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x9602add079bbb9aaba8bd36f4eac988755bb36a356827dd17446612633a41f92"
+        }
+      },
+      "structHash": "0x04ef8e304dd4898ca7bda960f24b30cab22bf28fd9d525432f165a3b5a61fb12",
+      "digest": "0x6022d895f3f89d9531a0d843902adffaa7bf8eac8318f46330a9140f3cde771b",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xf1a480505c843da3e68c500d1f5fb888e285af7ffe13ab8b40e69916b51c34b1",
+        "s": "0x120f7cb544b9c501ea147d8f642bc4160b1cf5f23d551f4662f6889608faada1",
+        "v": 27,
+        "hex": "0xf1a480505c843da3e68c500d1f5fb888e285af7ffe13ab8b40e69916b51c34b1120f7cb544b9c501ea147d8f642bc4160b1cf5f23d551f4662f6889608faada11b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x9602add079bbb9aaba8bd36f4eac988755bb36a356827dd17446612633a41f92"
+        },
+        "signature": "0xf1a480505c843da3e68c500d1f5fb888e285af7ffe13ab8b40e69916b51c34b1120f7cb544b9c501ea147d8f642bc4160b1cf5f23d551f4662f6889608faada11b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6ImluLWNhc2giLCJmaWVsZHMiOlt7ImtleSI6Im5lZWQiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIzMDAifSx7ImtleSI6ImFzc2V0Iiwia2luZCI6InN5bWJvbCIsInZhbHVlIjoiV0JUQyJ9LHsia2V5IjoiZGVwdGgiLCJraW5kIjoiYnBzIiwidmFsdWUiOiIxMTAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ3YXRjaC1kaXAiLCJmaWVsZHMiOlt7ImtleSI6InByaWNlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiI5MDI5MDAwMDAwMDAwIn0seyJrZXkiOiJhbW91bnQiLCJraW5kIjoiYW1vdW50IiwidmFsdWUiOiI1MDAwMDAwMCIsImRlY2ltYWxzIjo2LCJzeW1ib2wiOiJVU0RDIn1dfSx7ImNvZGUiOiJ3YXRjaC10YWtlLXByb2ZpdCIsImZpZWxkcyI6W3sia2V5IjoidmFsdWUiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjE2NTAwMDAwMDAwIn1dfSx7ImNvZGUiOiJ3YXRjaC1uZXdzIiwiZmllbGRzIjpbeyJrZXkiOiJldmVudCIsImtpbmQiOiJuYW1lIiwidmFsdWUiOiJ1cy1jcGkifSx7ImtleSI6ImF0Iiwia2luZCI6InRpbWUiLCJ2YWx1ZSI6IjE3OTg4NDgwMDAifV19XSwicG9zaXRpb24iOnsiYXNzZXQiOiIweGIyMDAwMDAwMDAwMDAwMDAwMDAwMDA3OGVlN2NlMmZFNDkwODEwOEMiLCJmaWxscyI6IjMiLCJmaW5nZXJwcmludCI6IjB4MTQyMTFiYjNhYWNiMmVjYTZkZDBlMjYyMTkxNTQ2YTAwMmEzOTk4ZDQyY2E2MGFjNTJhNzFlODNlNTU0MmE3NiJ9LCJjaGVja2VkQXQiOiIxNzk4NzYyNDk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzYyNzk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI0OTUifSwiY2hlY2tzIjpbeyJuYW1lIjoicHJpY2UtZnJlc2giLCJvayI6dHJ1ZX1dfQ=="
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-external-uncatalogued-code",
+      "description": "A bring-your-own hold.v2 with a standard (non x-) code, rsi-high, that has no catalog entry. External agents must use x- for custom codes.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"my-dip-agent\",\"version\":\"0.1.0\"},\"provider\":{\"name\":\"external\"},\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"byo-waiting-signal\",\"reasons\":[{\"code\":\"byo-waiting-signal\",\"fields\":[{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"}]},{\"code\":\"rsi-high\",\"fields\":[{\"key\":\"rsi\",\"kind\":\"bps\",\"value\":\"7100\"},{\"key\":\"window\",\"kind\":\"seconds\",\"value\":\"86400\"}]}],\"watch\":[{\"code\":\"x-rsi-below\",\"fields\":[{\"key\":\"rsi\",\"kind\":\"bps\",\"value\":\"3000\"}]}],\"checkedAt\":\"1798762795\",\"nextCheckAt\":\"1798764595\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762795\"},\"checks\":[]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJteS1kaXAtYWdlbnQiLCJ2ZXJzaW9uIjoiMC4xLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImV4dGVybmFsIn0sImRyeVJ1biI6ZmFsc2UsInN0YXRlIjoid2FpdGluZyIsInJlYXNvbkNvZGUiOiJieW8td2FpdGluZy1zaWduYWwiLCJyZWFzb25zIjpbeyJjb2RlIjoiYnlvLXdhaXRpbmctc2lnbmFsIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifV19LHsiY29kZSI6InJzaS1oaWdoIiwiZmllbGRzIjpbeyJrZXkiOiJyc2kiLCJraW5kIjoiYnBzIiwidmFsdWUiOiI3MTAwIn0seyJrZXkiOiJ3aW5kb3ciLCJraW5kIjoic2Vjb25kcyIsInZhbHVlIjoiODY0MDAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ4LXJzaS1iZWxvdyIsImZpZWxkcyI6W3sia2V5IjoicnNpIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwMCJ9XX1dLCJjaGVja2VkQXQiOiIxNzk4NzYyNzk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzY0NTk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI3OTUifSwiY2hlY2tzIjpbXX0=",
+      "payloadHash": "0x06b3853d8bf9b8601669c44c4cf96256ba182e88c6babcce19416fda5d44cafe",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x06b3853d8bf9b8601669c44c4cf96256ba182e88c6babcce19416fda5d44cafe"
+        }
+      },
+      "structHash": "0x388246081933e6eb9bc635a37fa0db77178b597ee5cb4586dcd3432124e9ac01",
+      "digest": "0x83c3d5f002b15325dac4ed314ae3979ecabcf1c8c488c73eb7db0e94f5a46273",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xb63cee03b105a352eba5e0037a627e80726e8993d850e8575290aaf9b2a5a3a2",
+        "s": "0x3211e532196d0fc35b6a75209b86ba8f4f68909a2927f85fa755294ce517977a",
+        "v": 28,
+        "hex": "0xb63cee03b105a352eba5e0037a627e80726e8993d850e8575290aaf9b2a5a3a23211e532196d0fc35b6a75209b86ba8f4f68909a2927f85fa755294ce517977a1c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x06b3853d8bf9b8601669c44c4cf96256ba182e88c6babcce19416fda5d44cafe"
+        },
+        "signature": "0xb63cee03b105a352eba5e0037a627e80726e8993d850e8575290aaf9b2a5a3a23211e532196d0fc35b6a75209b86ba8f4f68909a2927f85fa755294ce517977a1c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJteS1kaXAtYWdlbnQiLCJ2ZXJzaW9uIjoiMC4xLjAifSwicHJvdmlkZXIiOnsibmFtZSI6ImV4dGVybmFsIn0sImRyeVJ1biI6ZmFsc2UsInN0YXRlIjoid2FpdGluZyIsInJlYXNvbkNvZGUiOiJieW8td2FpdGluZy1zaWduYWwiLCJyZWFzb25zIjpbeyJjb2RlIjoiYnlvLXdhaXRpbmctc2lnbmFsIiwiZmllbGRzIjpbeyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifV19LHsiY29kZSI6InJzaS1oaWdoIiwiZmllbGRzIjpbeyJrZXkiOiJyc2kiLCJraW5kIjoiYnBzIiwidmFsdWUiOiI3MTAwIn0seyJrZXkiOiJ3aW5kb3ciLCJraW5kIjoic2Vjb25kcyIsInZhbHVlIjoiODY0MDAifV19XSwid2F0Y2giOlt7ImNvZGUiOiJ4LXJzaS1iZWxvdyIsImZpZWxkcyI6W3sia2V5IjoicnNpIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwMCJ9XX1dLCJjaGVja2VkQXQiOiIxNzk4NzYyNzk1IiwibmV4dENoZWNrQXQiOiIxNzk4NzY0NTk1IiwiY29hbGVzY2UiOnsiY291bnQiOiIxIiwic2luY2VBdCI6IjE3OTg3NjI3OTUifSwiY2hlY2tzIjpbXX0="
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-reason-code-mismatch",
+      "description": "A hold.v2 whose reasonCode, no-dip, differs from reasons[0].code, take-profit-waiting.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"no-dip\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"no-dip\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoibm8tZGlwIiwicmVhc29ucyI6W3siY29kZSI6InRha2UtcHJvZml0LXdhaXRpbmciLCJmaWVsZHMiOlt7ImtleSI6InVwTm93UGN0Iiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzQ4In0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6InNoYXJlIiwia2luZCI6ImJwcyIsInZhbHVlIjoiNTAwMCJ9LHsia2V5IjoidGFyZ2V0UGN0Iiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTAwMCJ9XX0seyJjb2RlIjoibm8tZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJuZWVkIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRlcHRoIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJwcmljZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiOTAyOTAwMDAwMDAwMCJ9LHsia2V5IjoiYW1vdW50Iiwia2luZCI6ImFtb3VudCIsInZhbHVlIjoiNTAwMDAwMDAiLCJkZWNpbWFscyI6Niwic3ltYm9sIjoiVVNEQyJ9XX0seyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX0seyJjb2RlIjoid2F0Y2gtbmV3cyIsImZpZWxkcyI6W3sia2V5IjoiZXZlbnQiLCJraW5kIjoibmFtZSIsInZhbHVlIjoidXMtY3BpIn0seyJrZXkiOiJhdCIsImtpbmQiOiJ0aW1lIiwidmFsdWUiOiIxNzk4ODQ4MDAwIn1dfV0sInBvc2l0aW9uIjp7ImFzc2V0IjoiMHhiMjAwMDAwMDAwMDAwMDAwMDAwMDAwNzhlZTdjZTJmRTQ5MDgxMDhDIiwiZmlsbHMiOiIzIiwiZmluZ2VycHJpbnQiOiIweDE0MjExYmIzYWFjYjJlY2E2ZGQwZTI2MjE5MTU0NmEwMDJhMzk5OGQ0MmNhNjBhYzUyYTcxZTgzZTU1NDJhNzYifSwiY2hlY2tlZEF0IjoiMTc5ODc2MjQ5NSIsIm5leHRDaGVja0F0IjoiMTc5ODc2Mjc5NSIsImNvYWxlc2NlIjp7ImNvdW50IjoiMSIsInNpbmNlQXQiOiIxNzk4NzYyNDk1In0sImNoZWNrcyI6W3sibmFtZSI6InByaWNlLWZyZXNoIiwib2siOnRydWV9XX0=",
+      "payloadHash": "0x2222bf4edbbdc9ec64d37a943cc9df3f478c7d7f92417983f0a691bdf8f54e7a",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x2222bf4edbbdc9ec64d37a943cc9df3f478c7d7f92417983f0a691bdf8f54e7a"
+        }
+      },
+      "structHash": "0xc75fb27da726e7e0f509e411efa8d4cb90b81e44efa834483f4265dbbb9d41dc",
+      "digest": "0xc17589ffb12792275504463735b95aa5f6acee83a83d7975fd9c4322cda52a19",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x2fce6a6df3adf412716d650b0cccdc4d412bcdb5f0b34f320ea1e34c687f47e6",
+        "s": "0x796fe05887bbaeac245e86adddd1bf689993179d37100576f09c34d4938e2011",
+        "v": 28,
+        "hex": "0x2fce6a6df3adf412716d650b0cccdc4d412bcdb5f0b34f320ea1e34c687f47e6796fe05887bbaeac245e86adddd1bf689993179d37100576f09c34d4938e20111c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x2222bf4edbbdc9ec64d37a943cc9df3f478c7d7f92417983f0a691bdf8f54e7a"
+        },
+        "signature": "0x2fce6a6df3adf412716d650b0cccdc4d412bcdb5f0b34f320ea1e34c687f47e6796fe05887bbaeac245e86adddd1bf689993179d37100576f09c34d4938e20111c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoibm8tZGlwIiwicmVhc29ucyI6W3siY29kZSI6InRha2UtcHJvZml0LXdhaXRpbmciLCJmaWVsZHMiOlt7ImtleSI6InVwTm93UGN0Iiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzQ4In0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6InNoYXJlIiwia2luZCI6ImJwcyIsInZhbHVlIjoiNTAwMCJ9LHsia2V5IjoidGFyZ2V0UGN0Iiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTAwMCJ9XX0seyJjb2RlIjoibm8tZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJuZWVkIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMzAwIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJzeW1ib2wiLCJ2YWx1ZSI6IldCVEMifSx7ImtleSI6ImRlcHRoIiwia2luZCI6ImJwcyIsInZhbHVlIjoiMTEwIn1dfV0sIndhdGNoIjpbeyJjb2RlIjoid2F0Y2gtZGlwIiwiZmllbGRzIjpbeyJrZXkiOiJwcmljZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiOTAyOTAwMDAwMDAwMCJ9LHsia2V5IjoiYW1vdW50Iiwia2luZCI6ImFtb3VudCIsInZhbHVlIjoiNTAwMDAwMDAiLCJkZWNpbWFscyI6Niwic3ltYm9sIjoiVVNEQyJ9XX0seyJjb2RlIjoid2F0Y2gtdGFrZS1wcm9maXQiLCJmaWVsZHMiOlt7ImtleSI6InZhbHVlIiwia2luZCI6InByaWNlLWU4IiwidmFsdWUiOiIxNjUwMDAwMDAwMCJ9XX0seyJjb2RlIjoid2F0Y2gtbmV3cyIsImZpZWxkcyI6W3sia2V5IjoiZXZlbnQiLCJraW5kIjoibmFtZSIsInZhbHVlIjoidXMtY3BpIn0seyJrZXkiOiJhdCIsImtpbmQiOiJ0aW1lIiwidmFsdWUiOiIxNzk4ODQ4MDAwIn1dfV0sInBvc2l0aW9uIjp7ImFzc2V0IjoiMHhiMjAwMDAwMDAwMDAwMDAwMDAwMDAwNzhlZTdjZTJmRTQ5MDgxMDhDIiwiZmlsbHMiOiIzIiwiZmluZ2VycHJpbnQiOiIweDE0MjExYmIzYWFjYjJlY2E2ZGQwZTI2MjE5MTU0NmEwMDJhMzk5OGQ0MmNhNjBhYzUyYTcxZTgzZTU1NDJhNzYifSwiY2hlY2tlZEF0IjoiMTc5ODc2MjQ5NSIsIm5leHRDaGVja0F0IjoiMTc5ODc2Mjc5NSIsImNvYWxlc2NlIjp7ImNvdW50IjoiMSIsInNpbmNlQXQiOiIxNzk4NzYyNDk1In0sImNoZWNrcyI6W3sibmFtZSI6InByaWNlLWZyZXNoIiwib2siOnRydWV9XX0="
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-duplicate-field-key",
+      "description": "A hold.v2 whose first reason has the field key asset twice.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"settingsHash\":\"0xf1b0db14ce13247c8c731ac0b408c80e9f6be7ebe591cab1c084aa505f6733ce\",\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"asset\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"no-dip\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19",
+      "payloadHash": "0xf70cb37a7e3d5d23047e475acaddc10602431e2e933e5a0fbea648ce4cd9639e",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xf70cb37a7e3d5d23047e475acaddc10602431e2e933e5a0fbea648ce4cd9639e"
+        }
+      },
+      "structHash": "0x9192c71747478d08e5b32f3ba1e311ff92ac66dc143ee5bbc5bf330988d96294",
+      "digest": "0xcb4a500a6f529804e0a3e2d7947abae27ed6f46784f24baca02825516ec99c1e",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xe65069405a2ca08e9d1b56ec67cf8b6e457611960d565ffa0c8ef0ce13f57cee",
+        "s": "0x3af0bdd261562be3861ab91430dd24c8c12dda36d07a99fb03f57b1bcd32d114",
+        "v": 27,
+        "hex": "0xe65069405a2ca08e9d1b56ec67cf8b6e457611960d565ffa0c8ef0ce13f57cee3af0bdd261562be3861ab91430dd24c8c12dda36d07a99fb03f57b1bcd32d1141b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0xf70cb37a7e3d5d23047e475acaddc10602431e2e933e5a0fbea648ce4cd9639e"
+        },
+        "signature": "0xe65069405a2ca08e9d1b56ec67cf8b6e457611960d565ffa0c8ef0ce13f57cee3af0bdd261562be3861ab91430dd24c8c12dda36d07a99fb03f57b1bcd32d1141b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJzZXR0aW5nc0hhc2giOiIweGYxYjBkYjE0Y2UxMzI0N2M4YzczMWFjMGI0MDhjODBlOWY2YmU3ZWJlNTkxY2FiMWMwODRhYTUwNWY2NzMzY2UiLCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJhc3NldCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19"
+      },
+      "expectedError": "payload-invalid"
+    },
+    {
+      "name": "report-v2-rules-without-settings-hash",
+      "description": "A hold.v2 with provider rules and no settingsHash. Only provider external may omit it.",
+      "payload": "{\"schemaVersion\":\"2\",\"strategy\":{\"name\":\"trench-digger\",\"version\":\"2.0.0\",\"rulebook\":\"trench-digger-2.0.0\"},\"provider\":{\"name\":\"rules\"},\"dryRun\":false,\"state\":\"waiting\",\"reasonCode\":\"take-profit-waiting\",\"reasons\":[{\"code\":\"take-profit-waiting\",\"fields\":[{\"key\":\"upNowPct\",\"kind\":\"bps\",\"value\":\"348\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"share\",\"kind\":\"bps\",\"value\":\"5000\"},{\"key\":\"targetPct\",\"kind\":\"bps\",\"value\":\"1000\"}]},{\"code\":\"no-dip\",\"fields\":[{\"key\":\"need\",\"kind\":\"bps\",\"value\":\"300\"},{\"key\":\"asset\",\"kind\":\"symbol\",\"value\":\"WBTC\"},{\"key\":\"depth\",\"kind\":\"bps\",\"value\":\"110\"}]}],\"watch\":[{\"code\":\"watch-dip\",\"fields\":[{\"key\":\"price\",\"kind\":\"price-e8\",\"value\":\"9029000000000\"},{\"key\":\"amount\",\"kind\":\"amount\",\"value\":\"50000000\",\"decimals\":6,\"symbol\":\"USDC\"}]},{\"code\":\"watch-take-profit\",\"fields\":[{\"key\":\"value\",\"kind\":\"price-e8\",\"value\":\"16500000000\"}]},{\"code\":\"watch-news\",\"fields\":[{\"key\":\"event\",\"kind\":\"name\",\"value\":\"us-cpi\"},{\"key\":\"at\",\"kind\":\"time\",\"value\":\"1798848000\"}]}],\"position\":{\"asset\":\"0xb20000000000000000000078ee7ce2fE4908108C\",\"fills\":\"3\",\"fingerprint\":\"0x14211bb3aacb2eca6dd0e262191546a002a3998d42ca60ac52a71e83e5542a76\"},\"checkedAt\":\"1798762495\",\"nextCheckAt\":\"1798762795\",\"coalesce\":{\"count\":\"1\",\"sinceAt\":\"1798762495\"},\"checks\":[{\"name\":\"price-fresh\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19",
+      "payloadHash": "0x146b9cb93e3e90f66ffe51b292a1679a660e6a8ca92365cd23484c579f80a3ca",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x146b9cb93e3e90f66ffe51b292a1679a660e6a8ca92365cd23484c579f80a3ca"
+        }
+      },
+      "structHash": "0xc3fa052a8a29e5d86a2fc12149c84cf0a82721827c2c7c065135746ec234de59",
+      "digest": "0x648a9fe87cb347b5ab64fa920e2c975b43f243c01bcb3ec49d98f0ad25134dbc",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x7fe0af2ec358e8fd1a33a429bdccabcaf2781571cb95974f2e738bc5bacf8ad2",
+        "s": "0x601d3adb9fc72c43f6f79b48f1da723db210795da0c22972b265308a309ed564",
+        "v": 28,
+        "hex": "0x7fe0af2ec358e8fd1a33a429bdccabcaf2781571cb95974f2e738bc5bacf8ad2601d3adb9fc72c43f6f79b48f1da723db210795da0c22972b265308a309ed5641c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "8",
+          "issuedAt": "1798763100",
+          "kind": "hold",
+          "payloadHash": "0x146b9cb93e3e90f66ffe51b292a1679a660e6a8ca92365cd23484c579f80a3ca"
+        },
+        "signature": "0x7fe0af2ec358e8fd1a33a429bdccabcaf2781571cb95974f2e738bc5bacf8ad2601d3adb9fc72c43f6f79b48f1da723db210795da0c22972b265308a309ed5641c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMiIsInN0cmF0ZWd5Ijp7Im5hbWUiOiJ0cmVuY2gtZGlnZ2VyIiwidmVyc2lvbiI6IjIuMC4wIiwicnVsZWJvb2siOiJ0cmVuY2gtZGlnZ2VyLTIuMC4wIn0sInByb3ZpZGVyIjp7Im5hbWUiOiJydWxlcyJ9LCJkcnlSdW4iOmZhbHNlLCJzdGF0ZSI6IndhaXRpbmciLCJyZWFzb25Db2RlIjoidGFrZS1wcm9maXQtd2FpdGluZyIsInJlYXNvbnMiOlt7ImNvZGUiOiJ0YWtlLXByb2ZpdC13YWl0aW5nIiwiZmllbGRzIjpbeyJrZXkiOiJ1cE5vd1BjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjM0OCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJzaGFyZSIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjUwMDAifSx7ImtleSI6InRhcmdldFBjdCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjEwMDAifV19LHsiY29kZSI6Im5vLWRpcCIsImZpZWxkcyI6W3sia2V5IjoibmVlZCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjMwMCJ9LHsia2V5IjoiYXNzZXQiLCJraW5kIjoic3ltYm9sIiwidmFsdWUiOiJXQlRDIn0seyJrZXkiOiJkZXB0aCIsImtpbmQiOiJicHMiLCJ2YWx1ZSI6IjExMCJ9XX1dLCJ3YXRjaCI6W3siY29kZSI6IndhdGNoLWRpcCIsImZpZWxkcyI6W3sia2V5IjoicHJpY2UiLCJraW5kIjoicHJpY2UtZTgiLCJ2YWx1ZSI6IjkwMjkwMDAwMDAwMDAifSx7ImtleSI6ImFtb3VudCIsImtpbmQiOiJhbW91bnQiLCJ2YWx1ZSI6IjUwMDAwMDAwIiwiZGVjaW1hbHMiOjYsInN5bWJvbCI6IlVTREMifV19LHsiY29kZSI6IndhdGNoLXRha2UtcHJvZml0IiwiZmllbGRzIjpbeyJrZXkiOiJ2YWx1ZSIsImtpbmQiOiJwcmljZS1lOCIsInZhbHVlIjoiMTY1MDAwMDAwMDAifV19LHsiY29kZSI6IndhdGNoLW5ld3MiLCJmaWVsZHMiOlt7ImtleSI6ImV2ZW50Iiwia2luZCI6Im5hbWUiLCJ2YWx1ZSI6InVzLWNwaSJ9LHsia2V5IjoiYXQiLCJraW5kIjoidGltZSIsInZhbHVlIjoiMTc5ODg0ODAwMCJ9XX1dLCJwb3NpdGlvbiI6eyJhc3NldCI6IjB4YjIwMDAwMDAwMDAwMDAwMDAwMDAwMDc4ZWU3Y2UyZkU0OTA4MTA4QyIsImZpbGxzIjoiMyIsImZpbmdlcnByaW50IjoiMHgxNDIxMWJiM2FhY2IyZWNhNmRkMGUyNjIxOTE1NDZhMDAyYTM5OThkNDJjYTYwYWM1MmE3MWU4M2U1NTQyYTc2In0sImNoZWNrZWRBdCI6IjE3OTg3NjI0OTUiLCJuZXh0Q2hlY2tBdCI6IjE3OTg3NjI3OTUiLCJjb2FsZXNjZSI6eyJjb3VudCI6IjEiLCJzaW5jZUF0IjoiMTc5ODc2MjQ5NSJ9LCJjaGVja3MiOlt7Im5hbWUiOiJwcmljZS1mcmVzaCIsIm9rIjp0cnVlfV19"
+      },
+      "expectedError": "payload-invalid"
+    }
   ]
 }
