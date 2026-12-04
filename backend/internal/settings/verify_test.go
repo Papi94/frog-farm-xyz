@@ -14,11 +14,12 @@ import (
 )
 
 var (
-	vVault  = common.HexToAddress("0x00000000000000000000000000000000000000f0")
-	vOwner  = common.HexToAddress("0x00000000000000000000000000000000000000a1")
-	vStable = common.HexToAddress("0x600d1f5c7116e9b9001fd8d633446f902c8be5fb")
-	vAsset  = common.HexToAddress("0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1")
-	vTx     = common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111")
+	vVault    = common.HexToAddress("0x00000000000000000000000000000000000000f0")
+	vOwner    = common.HexToAddress("0x00000000000000000000000000000000000000a1")
+	vStable   = common.HexToAddress("0x600d1f5c7116e9b9001fd8d633446f902c8be5fb")
+	vAsset    = common.HexToAddress("0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1")
+	vOperator = common.HexToAddress("0x00000000000000000000000000000000000000b7")
+	vTx       = common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111")
 )
 
 const vDoc = `{"assets":["0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"],"buySize":"10","chainId":296,` +
@@ -44,20 +45,64 @@ func (f *fakeChain) Transaction(_ context.Context, h common.Hash) (Tx, error) {
 func (f *fakeChain) Owner(context.Context, common.Address) (common.Address, error) {
 	return f.owner, nil
 }
-func (f *fakeChain) Permit(_ context.Context, v, stable common.Address) (*Permit, error) {
-	if v != vVault || stable != vStable {
+func (f *fakeChain) OperatorAddress() common.Address { return vOperator }
+func (f *fakeChain) Permit(_ context.Context, v common.Address, tokens []common.Address, ids []*big.Int) (*Permit, error) {
+	if v != vVault || len(tokens) != 2 || tokens[0] != vStable || tokens[1] != vAsset {
 		return nil, errors.New("unexpected permit query")
 	}
-	return f.permit, nil
+	// Like EthChain: only the listed grants are read.
+	p := *f.permit
+	p.Grants = nil
+	for _, g := range f.permit.Grants {
+		for _, id := range ids {
+			if id.Cmp(g.GrantID) == 0 {
+				p.Grants = append(p.Grants, g)
+			}
+		}
+	}
+	return &p, nil
 }
 
 type fakeIndexer struct {
-	vs  VaultSettings
-	err error
+	vs       VaultSettings
+	err      error
+	grantIDs []*big.Int
+	// pageSize caps every history page, to exercise paging.
+	pageSize int
+	// scramble serves history pages with wrong indexes.
+	scramble bool
 }
 
-func (f *fakeIndexer) VaultSettings(context.Context, common.Address) (VaultSettings, error) {
-	return f.vs, f.err
+func (f *fakeIndexer) VaultSettings(_ context.Context, _ common.Address, off, limit int) (VaultSettings, error) {
+	if f.err != nil {
+		return VaultSettings{}, f.err
+	}
+	if f.pageSize > 0 {
+		limit = min(limit, f.pageSize)
+	}
+	out := f.vs
+	out.HistoryTotal, out.HistoryOffset, out.NextOffset = len(f.vs.History), off, nil
+	end := min(len(f.vs.History), off+limit)
+	out.History = nil
+	if off < end {
+		out.History = append([]Record(nil), f.vs.History[off:end]...)
+	}
+	if f.scramble {
+		for i := range out.History {
+			out.History[i].Index += 7
+		}
+	}
+	if end < len(f.vs.History) {
+		out.NextOffset = &end
+	}
+	return out, nil
+}
+
+func (f *fakeIndexer) OperatorGrantIDs(_ context.Context, v, op common.Address) ([]*big.Int, error) {
+	if op != vOperator {
+		return nil, errors.New("unexpected operator")
+	}
+	return f.grantIDs, nil
 }
 
 func world(t *testing.T) (*fakeChain, *fakeIndexer) {
@@ -78,12 +123,17 @@ func world(t *testing.T) (*fakeChain, *fakeIndexer) {
 		permit: &Permit{ChainID: 296, Now: 5000, StableDecimals: &dec, Grants: []PermitGrant{{
 			GrantID: big.NewInt(1), In: vStable, Out: vAsset, MaxAmountPerTrade: big.NewInt(10_000_000),
 			TotalBudget: big.NewInt(200_000_000), Expiry: 9000, MaxExecutionsPerWindow: 1, WindowSeconds: 21600,
-		}}},
+		}}, Tokens: []PermitToken{
+			{Address: vStable, Allowed: true, Feed: common.Address{1}, MaxSpreadBps: 100, MaxStaleness: 90000,
+				FeedRead: true, FeedUpdatedAt: 4900, FeedAnswer: big.NewInt(99_980_000)},
+			{Address: vAsset, Allowed: true, Feed: common.Address{2}, MaxSpreadBps: 100, MaxStaleness: 90000,
+				FeedRead: true, FeedUpdatedAt: 4990, FeedAnswer: big.NewInt(5_000_000_000_000)},
+		}},
 	}
 	h := Hash([]byte(vDoc))
 	rec := Record{Farmhand: FarmhandTrenchDigger, Status: StatusValid, SettingsHash: &h, SettingsJSON: vDoc,
 		TxHash: vTx, Block: 100, From: vOwner}
-	idx := &fakeIndexer{vs: VaultSettings{ChainID: 296, Vault: vVault, Current: map[string]Record{FarmhandTrenchDigger: rec},
+	idx := &fakeIndexer{grantIDs: []*big.Int{big.NewInt(1)}, vs: VaultSettings{ChainID: 296, Vault: vVault, Current: map[string]Record{FarmhandTrenchDigger: rec},
 		History: []Record{rec}}}
 	return chain, idx
 }
@@ -130,13 +180,42 @@ func TestLoadAndVerifyHolds(t *testing.T) {
 		"indexer serves another vault": {func(c *fakeChain, i *fakeIndexer) { i.vs.Vault = common.Address{7} }, "", ReasonIndexerMismatch, false},
 		"newer invalid update": {func(c *fakeChain, i *fakeIndexer) {
 			i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandTrenchDigger, Status: StatusInvalid,
-				Error: CodeTrailingBytes, Block: 101})
+				Error: CodeTrailingBytes, Block: 101, Index: 1})
 		}, "", ReasonNewerInvalid, false},
-		"other block":     {func(c *fakeChain, i *fakeIndexer) { c.tx.Block = 101 }, "", ReasonIndexerMismatch, false},
-		"other chain":     {func(c *fakeChain, i *fakeIndexer) { c.id = 84532 }, "", CodeChainMismatch, false},
-		"tx reverted":     {func(c *fakeChain, i *fakeIndexer) { c.tx.Status = 0 }, "", CodeTxFailed, false},
-		"ownership moved": {func(c *fakeChain, i *fakeIndexer) { c.owner = common.Address{9} }, "", CodeNotOwner, false},
-		"no owner event":  {func(c *fakeChain, i *fakeIndexer) { c.tx.Logs = nil }, "", CodeNoOwnerEvent, false},
+		"newer invalid on a later page": {func(c *fakeChain, i *fakeIndexer) {
+			for n := 1; n <= 5; n++ {
+				i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandBalancer, Status: StatusValid, Block: 100 + uint64(n), Index: n})
+			}
+			i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandTrenchDigger, Status: StatusInvalid,
+				Error: CodeNotCanonical, Block: 110, Index: 6})
+			i.pageSize = 2
+		}, "", ReasonNewerInvalid, false},
+		"history pages out of order": {func(c *fakeChain, i *fakeIndexer) {
+			i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandBalancer, Status: StatusValid, Block: 101, Index: 1})
+			i.scramble = true
+		}, "", ReasonIndexerMismatch, false},
+		"history too long": {func(c *fakeChain, i *fakeIndexer) {
+			for n := 1; n <= MaxHistoryPages+1; n++ {
+				i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandBalancer, Status: StatusValid, Block: 100 + uint64(n), Index: n})
+			}
+			i.pageSize = 1
+		}, "", ReasonHistoryTooLong, false},
+		"indexer omits the grant": {func(c *fakeChain, i *fakeIndexer) { i.grantIDs = nil }, "", CodeBuyNotGranted, false},
+		"token not whitelisted":   {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].Allowed = false }, "", CodeTokenNotAllowed, false},
+		"stable oracle disabled":  {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[0].OracleCheckDisabled = true }, "", CodeOracleCheckDisabled, false},
+		"spread above default":    {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].MaxSpreadBps = 250 }, "", CodeSpreadAboveDefault, false},
+		"staleness above default": {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].MaxStaleness = 172800 }, "", CodeStalenessAboveDefault, false},
+		"asset feed stale": {func(c *fakeChain, i *fakeIndexer) {
+			c.permit.Tokens[1].MaxStaleness = 3600
+			c.permit.Tokens[1].FeedUpdatedAt = 1000
+		}, "", CodeFeedStale, false},
+		"asset feed answer zero":   {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens[1].FeedAnswer = big.NewInt(0) }, "", CodeFeedAnswerInvalid, false},
+		"token missing from chain": {func(c *fakeChain, i *fakeIndexer) { c.permit.Tokens = c.permit.Tokens[:1] }, "", CodeTokenNotAllowed, false},
+		"other block":              {func(c *fakeChain, i *fakeIndexer) { c.tx.Block = 101 }, "", ReasonIndexerMismatch, false},
+		"other chain":              {func(c *fakeChain, i *fakeIndexer) { c.id = 84532 }, "", CodeChainMismatch, false},
+		"tx reverted":              {func(c *fakeChain, i *fakeIndexer) { c.tx.Status = 0 }, "", CodeTxFailed, false},
+		"ownership moved":          {func(c *fakeChain, i *fakeIndexer) { c.owner = common.Address{9} }, "", CodeNotOwner, false},
+		"no owner event":           {func(c *fakeChain, i *fakeIndexer) { c.tx.Logs = nil }, "", CodeNoOwnerEvent, false},
 		"suffix stripped": {func(c *fakeChain, i *fakeIndexer) {
 			call, _, _ := SplitCalldata(c.tx.Input)
 			c.tx.Input = call

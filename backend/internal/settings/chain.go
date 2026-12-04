@@ -17,7 +17,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
-// MaxPermitGrants bounds how many grants EthChain.Permit reads from one vault.
+// MaxPermitGrants bounds how many of the operator's grants EthChain.Permit reads from one vault.
 const MaxPermitGrants = 256
 
 // EthChain reads what settings verification needs over JSON-RPC. Operator selects the grants Permit returns: only the
@@ -83,7 +83,9 @@ func (c EthChain) Transaction(ctx context.Context, hash common.Hash) (Tx, error)
 var ownerABI = func() abi.ABI {
 	a, err := abi.JSON(stringsReader(`[{"type":"function","name":"owner","inputs":[],"outputs":[{"type":"address"}],"stateMutability":"view"},` +
 		`{"type":"function","name":"nextGrantId","inputs":[],"outputs":[{"type":"uint256"}],"stateMutability":"view"},` +
-		`{"type":"function","name":"decimals","inputs":[],"outputs":[{"type":"uint8"}],"stateMutability":"view"}]`))
+		`{"type":"function","name":"decimals","inputs":[],"outputs":[{"type":"uint8"}],"stateMutability":"view"},` +
+		`{"type":"function","name":"latestRoundData","inputs":[],"outputs":[{"type":"uint80"},{"type":"int256"},` +
+		`{"type":"uint256"},{"type":"uint256"},{"type":"uint80"}],"stateMutability":"view"}]`))
 	if err != nil {
 		panic(err)
 	}
@@ -125,9 +127,17 @@ func (p pinned) CallContract(ctx context.Context, msg ethereum.CallMsg, _ *big.I
 	return p.c.CallContract(ctx, msg, p.block)
 }
 
-// Permit reads the stable's decimals and every grant of c.Operator on the vault, all at the latest block's number,
-// so the grants and the time come from one state.
-func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit, error) {
+// Permit reads, all at the latest block's number so they come from one state: the stable's decimals (the first
+// token), the vault's settings for every token (getToken) with each oracle-checked token's latest feed answer, and
+// the given grants (getGrant). Grants of another operator are dropped, so a wrong list can only remove grants and
+// make the rules hold.
+func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.Address, grantIDs []*big.Int) (*Permit, error) {
+	if len(tokens) == 0 {
+		return nil, errors.New("permit: no tokens")
+	}
+	if len(grantIDs) > MaxPermitGrants {
+		return nil, fmt.Errorf("permit: the operator has more than %d grants on the vault", MaxPermitGrants)
+	}
 	id, err := c.ChainID(ctx)
 	if err != nil {
 		return nil, err
@@ -143,7 +153,7 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 		return nil, errors.New("no latest block")
 	}
 	block := new(big.Int).SetUint64(uint64(head.Number))
-	out, err := c.call(ctx, block, stable, "decimals")
+	out, err := c.call(ctx, block, tokens[0], "decimals")
 	if err != nil {
 		return nil, fmt.Errorf("stable decimals: %w", err)
 	}
@@ -151,21 +161,32 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 	if !ok {
 		return nil, errors.New("decimals(): unexpected result")
 	}
-	out, err = c.call(ctx, block, v, "nextGrantId")
-	if err != nil {
-		return nil, err
+	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec, Tokens: []PermitToken{}}
+	caller := pinned{c: ethclient.NewClient(c.RPC), block: block}
+	vc := vault.NewClient(caller, v)
+	for _, t := range tokens {
+		cfg, err := vc.GetToken(ctx, t)
+		if err != nil {
+			return nil, fmt.Errorf("getToken: %w", err)
+		}
+		pt := PermitToken{Address: t, Allowed: cfg.Allowed, OracleCheckDisabled: cfg.OracleCheckDisabled, Feed: cfg.Feed,
+			MaxSpreadBps: cfg.MaxSpreadBps, MaxStaleness: cfg.MaxStaleness}
+		if cfg.Allowed && !cfg.OracleCheckDisabled && cfg.Feed != (common.Address{}) {
+			out, err := c.call(ctx, block, cfg.Feed, "latestRoundData")
+			if err != nil {
+				return nil, fmt.Errorf("feed latestRoundData: %w", err)
+			}
+			answer, ok1 := out[1].(*big.Int)
+			updated, ok2 := out[3].(*big.Int)
+			if !ok1 || !ok2 || !updated.IsUint64() {
+				return nil, errors.New("latestRoundData(): unexpected result")
+			}
+			pt.FeedRead, pt.FeedAnswer, pt.FeedUpdatedAt = true, answer, updated.Uint64()
+		}
+		p.Tokens = append(p.Tokens, pt)
 	}
-	next, ok := out[0].(*big.Int)
-	if !ok || !next.IsUint64() || next.Uint64() == 0 {
-		return nil, errors.New("nextGrantId(): unexpected result")
-	}
-	if next.Uint64()-1 > MaxPermitGrants {
-		return nil, fmt.Errorf("vault has more than %d grants", MaxPermitGrants)
-	}
-	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec}
-	vc := vault.NewClient(pinned{c: ethclient.NewClient(c.RPC), block: block}, v)
-	for i := uint64(1); i < next.Uint64(); i++ {
-		g, err := vc.GetGrant(ctx, new(big.Int).SetUint64(i))
+	for _, gid := range grantIDs {
+		g, err := vc.GetGrant(ctx, gid)
 		if err != nil {
 			return nil, err
 		}
@@ -173,10 +194,13 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 			continue
 		}
 		p.Grants = append(p.Grants, PermitGrant{
-			GrantID: new(big.Int).SetUint64(i), In: g.TokenIn, Out: g.TokenOut,
+			GrantID: new(big.Int).Set(gid), In: g.TokenIn, Out: g.TokenOut,
 			MaxAmountPerTrade: g.MaxAmountPerTrade, TotalBudget: g.TotalBudget, Expiry: g.Expiry, Revoked: g.Revoked,
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,
 		})
 	}
 	return p, nil
 }
+
+// OperatorAddress returns the operator whose grants form the permit.
+func (c EthChain) OperatorAddress() common.Address { return c.Operator }

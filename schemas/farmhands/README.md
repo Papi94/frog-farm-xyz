@@ -55,15 +55,24 @@ Rules that compare settings with the permit run only when a permit is given. The
       "expiry": 1799971200, "revoked": false,
       "maxExecutionsPerWindow": 1, "windowSeconds": 21600
     }
+  ],
+  "tokens": [
+    {
+      "address": "0x...", "allowed": true, "oracleCheckDisabled": false, "feed": "0x...",
+      "maxSpreadBps": 100, "maxStaleness": 90000,
+      "feedUpdatedAt": 1798761000, "feedAnswer": "5000000000000"
+    }
   ]
 }
 ```
 
-Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
+Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it.
+
+`tokens` is optional. When present, it is the vault's setting for each token (`getToken`, or the latest `TokenSet`), and the token rules below run for the stable and every asset; a token missing from the list is not allowed. `feedUpdatedAt` and `feedAnswer` (the feed's `latestRoundData` at `now`) are optional together; without them only the token settings are checked. The indexer passes its token settings without feed readings, and the runner passes the live ones. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
 
 ### Rule issues
 
-Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Issues are listed in this rule order, and within one rule in document order (basket index ascending). Context-free rules always run; permit rules run only with a permit.
+Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Issues are listed in this rule order, and within one rule in document order (basket index ascending). Context-free rules always run; permit rules run only with a permit. For the token rules, the stable (`/stable`) comes before the assets.
 
 | Order | Code | Applies to | Meaning | Path |
 | --- | --- | --- | --- | --- |
@@ -81,6 +90,12 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 | 12 | `amount-precision` | trench-digger, balancer, permit | `buySize` or `stepUsd` has more fractional digits than `stableDecimals`. Reported once. | `/buySize` or `/stepUsd` |
 | 13 | `amount-above-cap` | trench-digger, balancer, permit | For each asset with a live buy grant, in order: the amount in raw units is above the grant's `maxAmountPerTrade` (`/buySize` or `/stepUsd`); then, for the Trench Digger with `deeperDipMultiplier` m, `floor(buySize_raw × m × m)` is above it (`/deeperDipMultiplier`). The multiplication is exact, using the decimal value of m's canonical spelling. Skipped when `amount-precision` failed. | see meaning |
 | 14 | `max-buys-above-rate` | trench-digger, permit | For each asset with a live buy grant: `maxBuysPerDay` is above `maxExecutionsPerWindow × ceil(86400 / windowSeconds)`, the buys the grant's rate limit allows in a day. | `/maxBuysPerDay` |
+| 15 | `token-not-allowed` | all, permit with `tokens` | The token is not whitelisted on the vault, or missing from `tokens`. Its other token rules are skipped. | `/stable`, `/assets/i`, or `/basket/i/asset` |
+| 16 | `oracle-check-disabled` | all, permit with `tokens` | The vault's oracle check is disabled for the token, or it has no feed. A default Farmhand refuses such tokens. Its remaining token rules are skipped. | same |
+| 17 | `spread-above-default` | all, permit with `tokens` | `maxSpreadBps` is above 100, the default. | same |
+| 18 | `staleness-above-default` | all, permit with `tokens` | `maxStaleness` is 0 or above 90000 s, the 24 h heartbeat plus one hour. | same |
+| 19 | `feed-stale` | all, permit with feed readings | `now − feedUpdatedAt` is above `maxStaleness`, or `feedUpdatedAt` is after `now`. | same |
+| 20 | `feed-answer-invalid` | all, permit with feed readings | The feed's answer is zero or negative. | same |
 
 `maxBuysPerDay` and `cooldownHours` apply per asset, because each asset has its own buy grant and rate limit. Context-free rules do not check `cooldownHours` against `maxBuysPerDay`; the tighter of the two applies.
 

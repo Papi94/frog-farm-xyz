@@ -295,12 +295,15 @@ func (h *Handler) ownerCalls(w http.ResponseWriter, r *http.Request) {
 // settings serves the vault's Farmhand settings: the latest valid record per Farmhand and every settings
 // transaction in chain order, each with its settingsHash, transaction, block, and status or error code. Settings come
 // only from owner transactions on the chain; there is no write endpoint.
+//
+// The history is paged with offset and limit like the other lists; the default page is the first 50 records. Each
+// record carries its index, so a runner can read only the records after the current one.
 func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
-	v, good := address(w, r.PathValue("vault"))
+	v, p, good := vaultAndPage(w, r)
 	if !good {
 		return
 	}
-	vs, found := h.st.Settings(v)
+	vs, found := h.st.Settings(v, p)
 	if !found {
 		fail(w, http.StatusNotFound, "unknown-vault")
 		return

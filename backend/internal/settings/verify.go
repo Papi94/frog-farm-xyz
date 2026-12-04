@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,29 +41,50 @@ type Record struct {
 	BlockTime    uint64          `json:"blockTime"`
 	TxIndex      uint            `json:"txIndex"`
 	From         common.Address  `json:"from"`
+	// Index is the record's position in the vault's history, so a reader can page from it.
+	Index int `json:"index"`
 }
 
-// VaultSettings is the body of GET /v1/vaults/{vault}/settings. Current holds the latest valid record per Farmhand;
-// History holds every settings transaction in chain order, valid or not.
+// VaultSettings is the body of GET /v1/vaults/{vault}/settings. Current holds the latest valid record per Farmhand.
+// History is one page of every settings transaction in chain order, valid or not: HistoryTotal records in all, this
+// page starting at HistoryOffset, and NextOffset null on the last page.
 type VaultSettings struct {
-	ChainID uint64            `json:"chainId"`
-	Vault   common.Address    `json:"vault"`
-	Current map[string]Record `json:"current"`
-	History []Record          `json:"history"`
+	ChainID       uint64            `json:"chainId"`
+	Vault         common.Address    `json:"vault"`
+	Current       map[string]Record `json:"current"`
+	History       []Record          `json:"history"`
+	HistoryTotal  int               `json:"historyTotal"`
+	HistoryOffset int               `json:"historyOffset"`
+	NextOffset    *int              `json:"nextOffset"`
 }
+
+// History page sizes for GET /v1/vaults/{vault}/settings.
+const (
+	DefaultHistoryPage = 50
+	MaxHistoryPage     = 200
+	// MaxHistoryPages bounds how many pages LoadAndVerify reads after the current record.
+	MaxHistoryPages = 50
+)
 
 // Chain is the chain access LoadAndVerify needs. EthChain implements it.
 type Chain interface {
 	ChainID(ctx context.Context) (uint64, error)
 	Transaction(ctx context.Context, hash common.Hash) (Tx, error)
 	Owner(ctx context.Context, vault common.Address) (common.Address, error)
-	// Permit returns the Farmhand operator's grants on vault and the stable's decimals, at the latest block.
-	Permit(ctx context.Context, vault, stable common.Address) (*Permit, error)
+	// OperatorAddress is the Farmhand's operator. Only its grants form the permit.
+	OperatorAddress() common.Address
+	// Permit reads, at one block, the decimals of tokens[0] (the stable), the vault's settings and feed answer for
+	// every token, and the given grants, keeping only the operator's.
+	Permit(ctx context.Context, vault common.Address, tokens []common.Address, grantIDs []*big.Int) (*Permit, error)
 }
 
-// Indexer serves a vault's settings records. IndexerClient implements it over HTTP.
+// Indexer serves a vault's settings records and grant IDs. IndexerClient implements it over HTTP.
 type Indexer interface {
-	VaultSettings(ctx context.Context, vault common.Address) (VaultSettings, error)
+	// VaultSettings returns the current records and one page of history.
+	VaultSettings(ctx context.Context, vault common.Address, offset, limit int) (VaultSettings, error)
+	// OperatorGrantIDs returns the IDs of the vault's grants to operator. The chain is read for each one, so a wrong
+	// list can only remove grants, which makes the permit rules hold.
+	OperatorGrantIDs(ctx context.Context, vault, operator common.Address) ([]*big.Int, error)
 }
 
 // HoldCode is the hold reason a runner reports when settings cannot be verified.
@@ -77,6 +100,8 @@ const (
 	// ReasonNewerInvalid means the owner sent a later settings transaction for the Farmhand that is invalid. The
 	// owner meant to change the routine, so the runner holds instead of running the older settings.
 	ReasonNewerInvalid = "newer-settings-invalid"
+	// ReasonHistoryTooLong means more than MaxHistoryPages pages of history follow the current record.
+	ReasonHistoryTooLong = "history-too-long"
 )
 
 // UnverifiedError means the runner must hold with HoldCode. Reason is a code from this package. Transient is true
@@ -116,7 +141,7 @@ func transient(reason string, err error) error {
 // The indexer chooses which transaction is current. A withholding indexer can serve an older owner-signed document;
 // it cannot serve one the owner never signed, and the permit still bounds every trade.
 func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.Address, farmhand string) (Settings, common.Hash, error) {
-	vs, err := indexer.VaultSettings(ctx, v)
+	vs, err := indexer.VaultSettings(ctx, v, 0, 1)
 	if err != nil {
 		return Settings{}, common.Hash{}, transient(ReasonIndexerUnreachable, err)
 	}
@@ -127,8 +152,8 @@ func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.A
 	if vs.Vault != v || rec.Status != StatusValid || rec.Farmhand != farmhand || rec.SettingsHash == nil {
 		return Settings{}, common.Hash{}, unverified(ReasonIndexerMismatch, errors.New("indexer record does not describe valid settings for this vault and Farmhand"))
 	}
-	if newerInvalid(vs.History, rec) {
-		return Settings{}, common.Hash{}, unverified(ReasonNewerInvalid, nil)
+	if err := checkNewer(ctx, indexer, v, rec); err != nil {
+		return Settings{}, common.Hash{}, err
 	}
 	chainID, err := chain.ChainID(ctx)
 	if err != nil {
@@ -168,7 +193,11 @@ func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.A
 	if head.Farmhand != farmhand {
 		return Settings{}, common.Hash{}, unverified(ReasonFarmhandMismatch, nil)
 	}
-	permit, err := chain.Permit(ctx, v, common.HexToAddress(stableOf(head)))
+	grantIDs, err := indexer.OperatorGrantIDs(ctx, v, chain.OperatorAddress())
+	if err != nil {
+		return Settings{}, common.Hash{}, transient(ReasonIndexerUnreachable, err)
+	}
+	permit, err := chain.Permit(ctx, v, tokensOf(head), grantIDs)
 	if err != nil {
 		return Settings{}, common.Hash{}, transient(ReasonChainUnreadable, err)
 	}
@@ -201,16 +230,57 @@ func newerInvalid(history []Record, cur Record) bool {
 	return false
 }
 
-func stableOf(s Settings) string {
+// checkNewer pages through the history after cur and holds when the owner sent a later invalid update for cur's
+// Farmhand.
+func checkNewer(ctx context.Context, indexer Indexer, v common.Address, cur Record) error {
+	off := cur.Index + 1
+	for range MaxHistoryPages {
+		page, err := indexer.VaultSettings(ctx, v, off, MaxHistoryPage)
+		if err != nil {
+			return transient(ReasonIndexerUnreachable, err)
+		}
+		for i, r := range page.History {
+			if r.Index != off+i {
+				return unverified(ReasonIndexerMismatch, errors.New("history page out of order"))
+			}
+		}
+		if newerInvalid(page.History, cur) {
+			return unverified(ReasonNewerInvalid, nil)
+		}
+		if page.NextOffset == nil {
+			return nil
+		}
+		if *page.NextOffset <= off {
+			return unverified(ReasonIndexerMismatch, errors.New("history paging does not advance"))
+		}
+		off = *page.NextOffset
+	}
+	return unverified(ReasonHistoryTooLong, nil)
+}
+
+// tokensOf returns the stable and then every asset of decoded settings.
+func tokensOf(s Settings) []common.Address {
+	var stable string
+	var assets []string
 	switch {
 	case s.TrenchDigger != nil:
-		return s.TrenchDigger.Stable
+		stable, assets = s.TrenchDigger.Stable, s.TrenchDigger.Assets
 	case s.Balancer != nil:
-		return s.Balancer.Stable
+		stable = s.Balancer.Stable
+		for _, b := range s.Balancer.Basket {
+			assets = append(assets, b.Asset)
+		}
 	case s.Weathervane != nil:
-		return s.Weathervane.Stable
+		stable = s.Weathervane.Stable
+		for _, b := range s.Weathervane.Basket {
+			assets = append(assets, b.Asset)
+		}
 	}
-	return ""
+	out := []common.Address{common.HexToAddress(stable)}
+	for _, a := range assets {
+		out = append(out, common.HexToAddress(a))
+	}
+	return out
 }
 
 // MaxResponseBytes bounds an indexer settings response. A record is at most about 10 KB (the canonical JSON twice
@@ -224,40 +294,89 @@ type IndexerClient struct {
 	HTTP    *http.Client
 }
 
-// VaultSettings fetches GET {BaseURL}/v1/vaults/{vault}/settings.
-func (c IndexerClient) VaultSettings(ctx context.Context, v common.Address) (VaultSettings, error) {
+func (c IndexerClient) get(ctx context.Context, out any, query url.Values, path ...string) error {
 	hc := c.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 10 * time.Second}
 	}
-	u, err := url.JoinPath(strings.TrimRight(c.BaseURL, "/"), "v1", "vaults", strings.ToLower(v.Hex()), "settings")
+	u, err := url.JoinPath(strings.TrimRight(c.BaseURL, "/"), path...)
 	if err != nil {
-		return VaultSettings{}, err
+		return err
+	}
+	if len(query) > 0 {
+		u += "?" + query.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return VaultSettings{}, err
+		return err
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		return VaultSettings{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return VaultSettings{}, fmt.Errorf("indexer answered %d", resp.StatusCode)
+		return fmt.Errorf("indexer answered %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
-		return VaultSettings{}, err
+		return err
 	}
 	if len(body) > MaxResponseBytes {
-		return VaultSettings{}, errors.New("indexer response too large")
+		return errors.New("indexer response too large")
 	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("indexer response: %w", err)
+	}
+	return nil
+}
+
+// VaultSettings fetches GET {BaseURL}/v1/vaults/{vault}/settings?offset=&limit=.
+func (c IndexerClient) VaultSettings(ctx context.Context, v common.Address, offset, limit int) (VaultSettings, error) {
 	var vs VaultSettings
-	if err := json.Unmarshal(body, &vs); err != nil {
-		return VaultSettings{}, fmt.Errorf("indexer response: %w", err)
+	q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
+	err := c.get(ctx, &vs, q, "v1", "vaults", strings.ToLower(v.Hex()), "settings")
+	return vs, err
+}
+
+// maxGrantPages bounds how many pages of 200 grants OperatorGrantIDs reads.
+const maxGrantPages = 100
+
+// OperatorGrantIDs pages through GET {BaseURL}/v1/vaults/{vault}/grants and keeps the operator's grant IDs.
+func (c IndexerClient) OperatorGrantIDs(ctx context.Context, v, operator common.Address) ([]*big.Int, error) {
+	var ids []*big.Int
+	off := 0
+	for range maxGrantPages {
+		var page struct {
+			Items []struct {
+				GrantID  string         `json:"grantId"`
+				Operator common.Address `json:"operator"`
+			} `json:"items"`
+			NextOffset *int `json:"nextOffset"`
+		}
+		q := url.Values{"offset": {strconv.Itoa(off)}, "limit": {"200"}}
+		if err := c.get(ctx, &page, q, "v1", "vaults", strings.ToLower(v.Hex()), "grants"); err != nil {
+			return nil, err
+		}
+		for _, g := range page.Items {
+			if g.Operator != operator {
+				continue
+			}
+			id, ok := new(big.Int).SetString(g.GrantID, 10)
+			if !ok || id.Sign() <= 0 {
+				return nil, errors.New("indexer grant ID is not a positive integer")
+			}
+			ids = append(ids, id)
+		}
+		if page.NextOffset == nil {
+			return ids, nil
+		}
+		if *page.NextOffset <= off {
+			return nil, errors.New("indexer grant paging does not advance")
+		}
+		off = *page.NextOffset
 	}
-	return vs, nil
+	return nil, errors.New("too many grants on the vault")
 }
 
 func stringsReader(s string) io.Reader { return strings.NewReader(s) }

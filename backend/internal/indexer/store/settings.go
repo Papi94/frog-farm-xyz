@@ -43,7 +43,7 @@ func (st *state) applySettings(f TxFact, blockTime uint64, txLogs []RawLog) {
 		return
 	}
 	rec := settings.Record{Status: settings.StatusInvalid, TxHash: f.Hash, Block: f.Block, BlockTime: blockTime,
-		TxIndex: f.TxIndex, From: f.From}
+		TxIndex: f.TxIndex, From: f.From, Index: len(v.settings.history)}
 	logs := make([]*types.Log, len(txLogs))
 	for i, l := range txLogs {
 		logs[i] = &types.Log{Address: l.Address, Topics: l.Topics, Data: l.Data}
@@ -86,10 +86,17 @@ func (st *state) applySettings(f TxFact, blockTime uint64, txLogs []RawLog) {
 	}
 }
 
-// permit is the vault's grants as of the settings transaction, for every operator. The indexer does not read token
-// decimals, so the amount rules are left to the runner.
+// permit is the vault's grants, for every operator, and its token settings as of the settings transaction. The
+// indexer does not know which operator runs the Farmhand, read token decimals, or read feeds, so its status is
+// advisory: the runner re-checks against its own operator's grants, the amounts, and live feed answers.
 func (st *state) permit(v *vaultState, now uint64) *settings.Permit {
-	p := &settings.Permit{ChainID: st.chainID, Now: now}
+	p := &settings.Permit{ChainID: st.chainID, Now: now, Tokens: []settings.PermitToken{}}
+	for _, a := range v.tokenOrder {
+		t := v.tokens[a]
+		p.Tokens = append(p.Tokens, settings.PermitToken{Address: t.Token, Allowed: t.Allowed,
+			OracleCheckDisabled: t.OracleCheckDisabled, Feed: t.Feed, MaxSpreadBps: t.MaxSpreadBps,
+			MaxStaleness: t.MaxStaleness})
+	}
 	for _, id := range v.grantOrder {
 		g := v.grants[id]
 		gid, ok1 := new(big.Int).SetString(g.GrantID, 10)
@@ -107,17 +114,22 @@ func (st *state) permit(v *vaultState, now uint64) *settings.Permit {
 	return p
 }
 
-// Settings returns a vault's settings: the latest valid record per Farmhand and the full history in chain order.
-func (s *Store) Settings(addr common.Address) (settings.VaultSettings, bool) {
+// Settings returns a vault's settings: the latest valid record per Farmhand and page p of the history in chain
+// order.
+func (s *Store) Settings(addr common.Address, p Page) (settings.VaultSettings, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v := s.st.vaults[addr]
 	if v == nil {
 		return settings.VaultSettings{}, false
 	}
+	items, total := window(v.settings.history, p)
 	out := settings.VaultSettings{
 		ChainID: s.meta.ChainID, Vault: addr, Current: map[string]settings.Record{},
-		History: append([]settings.Record{}, v.settings.history...),
+		History: items, HistoryTotal: total, HistoryOffset: p.Offset,
+	}
+	if next := p.Offset + len(items); next < total && len(items) > 0 {
+		out.NextOffset = &next
 	}
 	for fh, i := range v.settings.current {
 		out.Current[fh] = v.settings.history[i]

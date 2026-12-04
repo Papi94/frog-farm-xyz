@@ -118,11 +118,38 @@ type Issue struct {
 // Permit is the on-chain context the permit rules compare settings with: the chain, the time, the stable's
 // decimals, and the Farmhand operator's grants. A nil StableDecimals skips the amount rules, for callers such as the
 // indexer that do not read token decimals.
+//
+// Tokens, when non-nil, holds the vault's settings for the stable and every asset; the token rules then require
+// each to be whitelisted, oracle-checked, at or below the default spread and feed age, and, for tokens whose feed was
+// read, answered within its maximum age with a positive price. A token missing from a non-nil Tokens is not allowed.
 type Permit struct {
 	ChainID        uint64
 	Now            uint64
 	StableDecimals *uint8
 	Grants         []PermitGrant
+	Tokens         []PermitToken
+}
+
+// Default token limits for a default Farmhand (design.md, "Token whitelist and price bound").
+const (
+	// DefaultMaxSpreadBps is the recommended per-token spread.
+	DefaultMaxSpreadBps = 100
+	// DefaultMaxStaleness is the longest recommended feed age: a 24 h heartbeat plus one hour.
+	DefaultMaxStaleness = 90000
+)
+
+// PermitToken is a vault's token setting (getToken or the latest TokenSet) and, when FeedRead is set, its feed's
+// latest answer at the permit's time.
+type PermitToken struct {
+	Address             common.Address
+	Allowed             bool
+	OracleCheckDisabled bool
+	Feed                common.Address
+	MaxSpreadBps        uint16
+	MaxStaleness        uint32
+	FeedRead            bool
+	FeedUpdatedAt       uint64
+	FeedAnswer          *big.Int
 }
 
 // PermitGrant is one vault grant as the permit rules see it.
@@ -293,7 +320,50 @@ var ruleRank = map[string]int{
 	CodeAssetIsStable: 1, CodeDuplicateAsset: 2, CodeTriggerDuplicate: 3, CodeBasketSum: 4, CodeBasketTargetTotal: 5,
 	CodeTrimNotAboveTarget: 6, CodeBandOutsideRange: 7, CodeExecutionUnavailable: 8, CodeChainMismatch: 9,
 	CodeBuyNotGranted: 10, CodeSellNotGranted: 11, CodeAmountPrecision: 12, CodeAmountAboveCap: 13,
-	CodeMaxBuysAboveRate: 14,
+	CodeMaxBuysAboveRate: 14, CodeTokenNotAllowed: 15, CodeOracleCheckDisabled: 16, CodeSpreadAboveDefault: 17,
+	CodeStalenessAboveDefault: 18, CodeFeedStale: 19, CodeFeedAnswerInvalid: 20,
+}
+
+// tokens runs the token rules for the stable and then each asset.
+func (r *rules) tokens(stable string, assets []string, path func(int) string) {
+	if r.permit == nil || r.permit.Tokens == nil {
+		return
+	}
+	check := func(addr, at string) {
+		var t *PermitToken
+		for i := range r.permit.Tokens {
+			if r.permit.Tokens[i].Address == common.HexToAddress(addr) {
+				t = &r.permit.Tokens[i]
+				break
+			}
+		}
+		switch {
+		case t == nil || !t.Allowed:
+			r.add(CodeTokenNotAllowed, at)
+			return
+		case t.OracleCheckDisabled || t.Feed == (common.Address{}):
+			r.add(CodeOracleCheckDisabled, at)
+			return
+		}
+		if t.MaxSpreadBps > DefaultMaxSpreadBps {
+			r.add(CodeSpreadAboveDefault, at)
+		}
+		if t.MaxStaleness == 0 || t.MaxStaleness > DefaultMaxStaleness {
+			r.add(CodeStalenessAboveDefault, at)
+		}
+		if t.FeedRead {
+			if t.FeedUpdatedAt > r.permit.Now || r.permit.Now-t.FeedUpdatedAt > uint64(t.MaxStaleness) {
+				r.add(CodeFeedStale, at)
+			}
+			if t.FeedAnswer == nil || t.FeedAnswer.Sign() <= 0 {
+				r.add(CodeFeedAnswerInvalid, at)
+			}
+		}
+	}
+	check(stable, "/stable")
+	for i, a := range assets {
+		check(a, path(i))
+	}
 }
 
 func (r *rules) add(code, path string) {
@@ -368,6 +438,7 @@ func (r *rules) trenchDigger(d *TrenchDigger) {
 		return
 	}
 	buys := r.grants(d.Common, d.Assets, false, assetPath)
+	r.tokens(d.Stable, d.Assets, assetPath)
 	if r.permit.StableDecimals != nil {
 		raw, ok := rawAmount(d.BuySize, *r.permit.StableDecimals)
 		if !ok {
@@ -425,6 +496,7 @@ func (r *rules) balancer(d *Balancer) {
 		return
 	}
 	buys := r.grants(d.Common, assets, true, basketPath)
+	r.tokens(d.Stable, assets, basketPath)
 	if r.permit.StableDecimals != nil {
 		raw, ok := rawAmount(d.StepUsd, *r.permit.StableDecimals)
 		if !ok {
@@ -462,6 +534,7 @@ func (r *rules) weathervane(d *Weathervane) {
 		return
 	}
 	r.grants(d.Common, assets, true, basketPath)
+	r.tokens(d.Stable, assets, basketPath)
 }
 
 // rawAmount converts a schema-valid decimal amount to raw units. It fails when the amount has more fractional digits

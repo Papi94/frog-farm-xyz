@@ -70,6 +70,16 @@ type permitFixture struct {
 		MaxExecutionsPerWindow uint32         `json:"maxExecutionsPerWindow"`
 		WindowSeconds          uint32         `json:"windowSeconds"`
 	} `json:"grants"`
+	Tokens []struct {
+		Address             common.Address `json:"address"`
+		Allowed             bool           `json:"allowed"`
+		OracleCheckDisabled bool           `json:"oracleCheckDisabled"`
+		Feed                common.Address `json:"feed"`
+		MaxSpreadBps        uint16         `json:"maxSpreadBps"`
+		MaxStaleness        uint32         `json:"maxStaleness"`
+		FeedUpdatedAt       *uint64        `json:"feedUpdatedAt"`
+		FeedAnswer          *string        `json:"feedAnswer"`
+	} `json:"tokens"`
 }
 
 func bigDec(t *testing.T, s string) *big.Int {
@@ -91,6 +101,17 @@ func (f *permitFixture) permit(t *testing.T) *Permit {
 			Expiry: g.Expiry, Revoked: g.Revoked,
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,
 		})
+	}
+	if f.Tokens != nil {
+		p.Tokens = []PermitToken{}
+	}
+	for _, tk := range f.Tokens {
+		pt := PermitToken{Address: tk.Address, Allowed: tk.Allowed, OracleCheckDisabled: tk.OracleCheckDisabled,
+			Feed: tk.Feed, MaxSpreadBps: tk.MaxSpreadBps, MaxStaleness: tk.MaxStaleness}
+		if tk.FeedUpdatedAt != nil {
+			pt.FeedRead, pt.FeedUpdatedAt, pt.FeedAnswer = true, *tk.FeedUpdatedAt, bigDec(t, *tk.FeedAnswer)
+		}
+		p.Tokens = append(p.Tokens, pt)
 	}
 	return p
 }

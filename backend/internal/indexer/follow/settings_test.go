@@ -68,6 +68,9 @@ func TestFollowerIndexesSettings(t *testing.T) {
 	v, owner, op := indexertest.VectorVault, indexertest.Owner, indexertest.DevAddress(t, 1)
 	other := common.HexToAddress("0x00000000000000000000000000000000000000cc")
 	rpc.add(indexertest.VaultCreated(indexertest.Factory, owner, v, indexertest.At{Block: 4}))
+	// Block 5: both tokens whitelisted with an oracle feed, the default spread, and the default feed age.
+	rpc.add(indexertest.TokenSet(t, v, tokenA, common.Address{0xfe, 1}, indexertest.At{Block: 5, Index: 0}))
+	rpc.add(indexertest.TokenSet(t, v, tokenB, common.Address{0xfe, 2}, indexertest.At{Block: 5, Index: 1}))
 
 	// Block 6: the hire. Buy grant tokenA -> tokenB with a 100 raw-unit cap, 4 per 6 hours, plus the settings.
 	hire := txHash(1)
@@ -139,6 +142,9 @@ func TestFollowerIndexesSettings(t *testing.T) {
 		}
 		for i, w := range want {
 			r := vs.History[i]
+			if r.Index != i {
+				t.Errorf("record %d has index %d", i, r.Index)
+			}
 			if r.TxHash != w.tx || r.Status != w.status || r.Error != w.code {
 				t.Errorf("record %d: %s %s %s, want %s %s %s", i, r.TxHash, r.Status, r.Error, w.tx, w.status, w.code)
 			}
@@ -155,7 +161,7 @@ func TestFollowerIndexesSettings(t *testing.T) {
 			t.Errorf("header = %d %s", vs.ChainID, vs.Vault)
 		}
 	}
-	vs, ok := st.Settings(v)
+	vs, ok := st.Settings(v, store.Page{Limit: 200})
 	if !ok {
 		t.Fatal("vault not indexed")
 	}
@@ -168,11 +174,21 @@ func TestFollowerIndexesSettings(t *testing.T) {
 	}
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	got, err := settings.IndexerClient{BaseURL: srv.URL}.VaultSettings(t.Context(), v)
+	got, err := settings.IndexerClient{BaseURL: srv.URL}.VaultSettings(t.Context(), v, 0, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(got)
+	// The history is paged; current is served on every page.
+	page, err := settings.IndexerClient{BaseURL: srv.URL}.VaultSettings(t.Context(), v, 2, 2)
+	if err != nil || len(page.History) != 2 || page.History[0].Index != 2 || page.HistoryTotal != 6 ||
+		page.HistoryOffset != 2 || page.NextOffset == nil || *page.NextOffset != 4 || page.Current[settings.FarmhandTrenchDigger].TxHash != update {
+		t.Errorf("page = %+v, %v", page, err)
+	}
+	last, _ := settings.IndexerClient{BaseURL: srv.URL}.VaultSettings(t.Context(), v, 4, 200)
+	if len(last.History) != 2 || last.NextOffset != nil {
+		t.Errorf("last page = %+v", last)
+	}
 	resp, err := http.Get(srv.URL + "/v1/vaults/0x00000000000000000000000000000000000000ee/settings")
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +211,7 @@ func TestFollowerIndexesSettings(t *testing.T) {
 	st.Close()
 	st2 := openStore(t, dir)
 	defer st2.Close()
-	vs2, _ := st2.Settings(v)
+	vs2, _ := st2.Settings(v, store.Page{Limit: 200})
 	check(vs2)
 }
 
@@ -234,7 +250,7 @@ func TestFollowerCapsStoredSuffix(t *testing.T) {
 	st := openStore(t, dir)
 	f, _ := follow.New(rpc, st, cfg(), nil)
 	drain(t, f)
-	vs, _ := st.Settings(v)
+	vs, _ := st.Settings(v, store.Page{Limit: 200})
 	if len(vs.History) != 1 || vs.History[0].Error != settings.CodeTrailingBytes {
 		t.Fatalf("history = %+v", vs.History)
 	}
