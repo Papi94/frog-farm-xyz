@@ -51,6 +51,15 @@ interface IUniswapV3PoolState {
 /// buy and a sell route through the existing UniswapV3Adapter, and executes a 50 tUSDC buy and the sell back, each with
 /// the vault's own oracle floor as the minimum. Every address comes from `deploy/chains.json`. The script refuses a
 /// chain whose `.demo.uniswapV3Pool.address` is already set.
+///
+/// Approvals: the owner approves the NonfungiblePositionManager for exactly the mint amounts, in the same broadcast
+/// sequence as the mint, and resets both to zero right after it. The script then reads both allowances back and
+/// reverts with `AllowanceLeft` if either is non-zero. Forge sends the transactions one by one, so if one fails
+/// on-chain after a successful simulation (for example the mint, because the pool moved), forge stops and the later
+/// resets are never sent. Then run the cleanup, which resets any allowance the owner left the manager for the two
+/// tokens and checks both are zero (a no-op when none is left):
+///
+///   forge script script/BaseSepoliaUniswapPool.s.sol --sig "cleanup()" --rpc-url <rpc> --broadcast <signer flags>
 contract BaseSepoliaUniswapPool is ChainConfig {
     uint256 internal constant BASE_SEPOLIA_CHAIN_ID = 84_532;
     uint24 public constant FEE = 500;
@@ -106,9 +115,31 @@ contract BaseSepoliaUniswapPool is ChainConfig {
     error PoolStateMismatch(address pool, uint160 sqrtPriceX96, uint128 liquidity, uint16 cardinalityNext);
     error AllowanceLeft(address token, uint256 allowance);
 
+    /// @notice Failure-path cleanup: resets to zero every allowance the broadcaster gave the NonfungiblePositionManager
+    /// for tUSDC and tWBTC, then checks both are zero. See the contract notes.
+    function cleanup() external {
+        cleanupFor(msg.sender);
+    }
+
+    /// @notice cleanup() for `owner`, broadcasting as `owner`.
+    function cleanupFor(address owner) public {
+        if (block.chainid != BASE_SEPOLIA_CHAIN_ID) revert UnsupportedChain(block.chainid);
+        Addrs memory a = _addrs(false);
+        DemoToken[2] memory tokens = [a.tUSDC, a.tWBTC];
+        for (uint256 i; i < 2; ++i) {
+            uint256 left = tokens[i].allowance(owner, address(a.npm));
+            console.log(tokens[i].symbol(), "allowance to the manager", left);
+            if (left != 0) {
+                vm.broadcast(owner);
+                tokens[i].approve(address(a.npm), 0);
+            }
+            _checkNoAllowance(tokens[i], owner, address(a.npm));
+        }
+    }
+
     function run() external returns (Result memory r) {
         if (block.chainid != BASE_SEPOLIA_CHAIN_ID) revert UnsupportedChain(block.chainid);
-        Addrs memory a = _addrs();
+        Addrs memory a = _addrs(true);
         r = deployPool(msg.sender, a);
         r = runVaultProof(msg.sender, a, r);
 
@@ -326,11 +357,11 @@ contract BaseSepoliaUniswapPool is ChainConfig {
         if (answer <= 0 || updatedAt + MAX_STALENESS < block.timestamp || decimals > 18) revert BadFeed(feed);
     }
 
-    function _addrs() internal view returns (Addrs memory a) {
+    function _addrs(bool requireNoPool) internal view returns (Addrs memory a) {
         string memory json = _chainsJson();
         uint256 id = block.chainid;
         address existing = _configAddress(json, id, ".demo.uniswapV3Pool.address");
-        if (existing != address(0)) revert AlreadyDeployed(existing);
+        if (requireNoPool && existing != address(0)) revert AlreadyDeployed(existing);
         a.tUSDC = DemoToken(_configAddress(json, id, ".demo.tUSDC.address"));
         a.tWBTC = DemoToken(_configAddress(json, id, ".demo.tWBTC.address"));
         a.usdcFeed = _configAddress(json, id, ".demo.tUSDC.chainlinkUsdFeed");

@@ -173,7 +173,7 @@
       "to": "0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4",
       "status": "0x1",
       "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
-      "note": "Manual re-centre to Chainlink: pool 49,501.37 -> 48,391.97 tUSDC per tWBTC, sqrtPriceLimitX96 at the Chainlink price. Since then the pool keeper (backend/cmd/poolkeeper) re-centres every 5 minutes."
+      "note": "Manual re-centre to Chainlink: pool 49,501.37 -> 48,391.97 tUSDC per tWBTC, sqrtPriceLimitX96 at the Chainlink price. Since then the pool keeper (backend/cmd/poolkeeper) re-centres every minute, in steps of at most 40 bps."
     },
     {
       "contractName": null,

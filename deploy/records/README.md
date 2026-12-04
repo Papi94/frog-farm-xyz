@@ -18,6 +18,8 @@ jq '[.transactions[] | {contractName, function, hash, contractAddress}]' \
   contracts/broadcast/Deploy.s.sol/<chainId>/run-latest.json
 ```
 
+If a `BaseSepoliaUniswapPool` broadcast stops on a failed transaction, run its `cleanup()` (see the script notes) to reset any allowance left to the NonfungiblePositionManager, and record those transactions under `followUpTransactions`.
+
 Fields added by hand after a run are annotations, never script output: `explorer`, `status` (which parts are in use or retired), `rejectedOnChain`, and `followUpTransactions` (later owner transactions about the same deployment, in the same object shape plus a `note`).
 
 Commit records for public networks with the release they belong to. Local anvil records (`31337/`) are gitignored.

@@ -57,4 +57,16 @@ contract BaseSepoliaUniswapPoolForkTest is Test {
         vm.expectPartialRevert(BaseSepoliaUniswapPool.PoolNotFresh.selector);
         script.deployPool(OWNER, a);
     }
+
+    /// The first run left allowances to the manager (1 raw tUSDC and 40403326 raw tWBTC) until block 67472718, when they
+    /// were reset by hand. cleanup() resets them, and its own check passes.
+    function test_cleanupResetsLeftoverAllowances() public {
+        vm.createSelectFork(vm.envOr("BASE_SEPOLIA_RPC_URL", string("https://sepolia.base.org")), 67_460_000);
+        script = new BaseSepoliaUniswapPool();
+        assertEq(a.tUSDC.allowance(OWNER, address(a.npm)), 1);
+        assertEq(a.tWBTC.allowance(OWNER, address(a.npm)), 40_403_326);
+        script.cleanupFor(OWNER);
+        assertEq(a.tUSDC.allowance(OWNER, address(a.npm)), 0);
+        assertEq(a.tWBTC.allowance(OWNER, address(a.npm)), 0);
+    }
 }
