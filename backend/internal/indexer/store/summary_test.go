@@ -214,3 +214,73 @@ func TestLaterInvalidSettings(t *testing.T) {
 		}
 	}
 }
+
+// TestSettingsPerFarmhand: on a stacked vault, a settings-only update for the first plan's Farmhand after a hire of
+// another Farmhand still belongs to the first plan; a later hire of the same Farmhand ends its range.
+func TestSettingsPerFarmhand(t *testing.T) {
+	op := house
+	grant := func(id string, tx common.Hash, block uint64) store.PlanGrantInput {
+		return store.PlanGrantInput{GrantID: id, Operator: op, TokenIn: common.HexToAddress("0xa"), TokenOut: common.HexToAddress("0xb"),
+			MaxAmountPerTrade: big.NewInt(1), TotalBudget: big.NewInt(100), Spent: big.NewInt(0), Expiry: 9999,
+			CreatedTx: tx, CreatedBlock: block, CreatedAt: 1000 + block}
+	}
+	rec := func(tx common.Hash, block uint64, fh string, hash byte, status, code string) store.PlanSettingsInput {
+		r := store.PlanSettingsInput{Status: status, Error: code, TxHash: tx, Block: block, Farmhand: fh}
+		if status == settings.StatusValid {
+			r.Schema, r.SettingsHash = fh+".v2", common.Hash{hash}
+		}
+		return r
+	}
+	td1, wv, td2 := common.HexToHash("0x01"), common.HexToHash("0x02"), common.HexToHash("0x03")
+	upd, bad := common.HexToHash("0x04"), common.HexToHash("0x05")
+	base := store.PlanInput{Now: 2000, HouseOperators: []common.Address{op},
+		Grants: []store.PlanGrantInput{grant("1", td1, 10), grant("2", wv, 20)}}
+	tdHire, wvHire := rec(td1, 10, "trench-digger", 0x11, settings.StatusValid, ""), rec(wv, 20, "weathervane", 0x22, settings.StatusValid, "")
+
+	in := base
+	in.Settings = []store.PlanSettingsInput{tdHire, wvHire, rec(upd, 30, "trench-digger", 0x33, settings.StatusValid, "")}
+	vp := store.EvaluatePlans(in)
+	if len(vp.Previous) != 1 || vp.Previous[0].SettingsHash == nil || *vp.Previous[0].SettingsHash != (common.Hash{0x33}) ||
+		*vp.Current.SettingsHash != (common.Hash{0x22}) {
+		t.Fatalf("update after another Farmhand's hire: %+v / %+v", vp.Previous, vp.Current)
+	}
+	in.Settings = []store.PlanSettingsInput{tdHire, wvHire, rec(bad, 30, "trench-digger", 0, settings.StatusInvalid, "buy-not-granted")}
+	if p := store.EvaluatePlans(in).Previous[0]; p.SettingsStatus != store.SettingsInvalid || p.SettingsInvalidCode != "buy-not-granted" {
+		t.Fatalf("invalid update after another Farmhand's hire: %s %s", p.SettingsStatus, p.SettingsInvalidCode)
+	}
+	// A second Trench Digger hire at 25 ends the first plan's range: the update at 30 is the second plan's.
+	in = base
+	in.Grants = append(in.Grants, grant("3", td2, 25))
+	in.Settings = []store.PlanSettingsInput{tdHire, wvHire, rec(td2, 25, "trench-digger", 0x44, settings.StatusValid, ""),
+		rec(upd, 30, "trench-digger", 0x33, settings.StatusValid, "")}
+	vp = store.EvaluatePlans(in)
+	first := vp.Previous[len(vp.Previous)-1]
+	if *first.SettingsHash != (common.Hash{0x11}) || *vp.Current.SettingsHash != (common.Hash{0x33}) {
+		t.Fatalf("ranges: first %x current %x", *first.SettingsHash, *vp.Current.SettingsHash)
+	}
+}
+
+// TestReplayWindow: the first execution opens the window even when block times are below windowSeconds (a local
+// dev chain), and an execution at the window's end opens the next one, as FrogVault._consumeExecution does.
+func TestReplayWindow(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		times     []uint64
+		ws        uint32
+		now       uint64
+		used, end uint64
+		open      bool
+	}{
+		{"none", nil, 600, 100, 0, 0, false},
+		{"small times", []uint64{100}, 600, 200, 1, 700, true},
+		{"small times ended", []uint64{100}, 600, 700, 0, 0, false},
+		{"two in one window", []uint64{100, 300}, 600, 650, 2, 700, true},
+		{"at the end opens the next", []uint64{100, 700}, 600, 800, 1, 1300, true},
+		{"real chain", []uint64{1_796_000_000, 1_796_000_100}, 21600, 1_796_000_200, 2, 1_796_021_600, true},
+	} {
+		used, end, open := store.ReplayWindow(c.times, c.ws, c.now)
+		if used != c.used || end != c.end || open != c.open {
+			t.Errorf("%s: %d %d %v", c.name, used, end, open)
+		}
+	}
+}

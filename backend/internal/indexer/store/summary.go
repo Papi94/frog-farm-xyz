@@ -230,7 +230,7 @@ func settingsStatusOf(p *Plan) *string {
 	return &s
 }
 
-// MaxBalanceTokens caps the tokens a summary reads balanceOf for: summary.v1 lists at most 32 in byToken.
+// MaxBalanceTokens caps the tokens a summary reads balanceOf for and lists in byToken (summary.v1 allows 32).
 const MaxBalanceTokens = 32
 
 // summarySnap is one consistent copy of everything the summary and history read, taken under one read lock: the
@@ -252,6 +252,11 @@ type summarySnap struct {
 	rounds   []money.Round
 	planIn   PlanInput
 	money    money.Input
+	// keep are the tokens the summary reads balanceOf for and lists in byToken, at most MaxBalanceTokens.
+	keep []common.Address
+	// hireLog and revokeLog are the first GrantCreated and GrantRevoked log index of each transaction, so a marker
+	// sorts in its place within a block.
+	hireLog, revokeLog map[common.Hash]uint
 }
 
 func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
@@ -291,32 +296,119 @@ func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
 	for _, f := range list {
 		sn.rounds = append(sn.rounds, s.roundsLocked(f)...)
 	}
+	sn.hireLog, sn.revokeLog = map[common.Hash]uint{}, map[common.Hash]uint{}
+	for _, e := range s.st.plan.txEvents[v.Address] {
+		m := map[string]map[common.Hash]uint{evGrantCreated: sn.hireLog, evGrantRevoked: sn.revokeLog}[e.Name]
+		if m == nil {
+			continue
+		}
+		if i, ok := m[e.TxHash]; !ok || e.LogIndex < i {
+			m[e.TxHash] = e.LogIndex
+		}
+	}
 	sn.planIn = s.planInputLocked(v, now)
-	sn.money = s.moneyInputLocked(v, MoneyParams{})
+	// Plan tokens are listed even before they have a fact (a stable whose history is still being backfilled): a
+	// placeholder balance puts them in the money input, and moneyInput replaces it with the head read or drops it.
+	pin := sn.planIn
+	placeholder := map[common.Address]*big.Int{}
+	for _, t := range planTokens(groupPlans(&pin)) {
+		placeholder[t] = big.NewInt(1)
+	}
+	sn.money = s.moneyInputLocked(v, MoneyParams{Balances: placeholder})
+	sn.keep = keepTokens(sn.money.Tokens, planTokens(groupPlans(&pin)))
 	return sn, true
 }
 
-// balanceTokens are the tokens whose balanceOf the summary reads: the money input's tokens (those with a fact)
-// and every plan's stable, in that order, at most MaxBalanceTokens.
-func (sn *summarySnap) balanceTokens() []common.Address {
+// planTokens are the plans' stables and grant tokens, newest plan first.
+func planTokens(plans []*Plan) []common.Address {
+	var out []common.Address
+	for i := len(plans) - 1; i >= 0; i-- {
+		p := plans[i]
+		if p.Stable != nil {
+			out = append(out, *p.Stable)
+		}
+		for _, g := range p.Grants {
+			out = append(out, g.TokenIn, g.TokenOut)
+		}
+	}
+	return out
+}
+
+// keepTokens picks at most MaxBalanceTokens of the money input's tokens: the plans' tokens first, then the rest in
+// the input's order. With no more than MaxBalanceTokens tokens it keeps all of them.
+func keepTokens(tokens []money.Token, first []common.Address) []common.Address {
+	in := map[common.Address]bool{}
+	for _, t := range tokens {
+		in[t.Address] = true
+	}
 	var out []common.Address
 	seen := map[common.Address]bool{}
 	add := func(a common.Address) {
-		if !seen[a] && a != (common.Address{}) && len(out) < MaxBalanceTokens {
+		if in[a] && !seen[a] && len(out) < MaxBalanceTokens {
 			seen[a] = true
 			out = append(out, a)
 		}
 	}
-	for _, t := range sn.money.Tokens {
-		add(t.Address)
-	}
-	in := sn.planIn
-	for _, p := range groupPlans(&in) {
-		if p.Stable != nil {
-			add(*p.Stable)
+	if len(tokens) > MaxBalanceTokens {
+		for _, a := range first {
+			add(a)
 		}
 	}
+	for _, t := range tokens {
+		add(t.Address)
+	}
 	return out
+}
+
+// ReasonTokensTruncated is a partial pricing reason: the vault has more than MaxBalanceTokens tokens, so byToken
+// and worthTodayUsdE6 cover only the plans' tokens and the first others, and the holding comparison is null.
+const ReasonTokensTruncated = "tokens-truncated"
+
+// capMoney keeps only the byToken rows of keep. When it drops a row, worthTodayUsdE6 becomes the sum of the kept
+// rows, gainLoss and gainLossBps follow from it, the holding comparison is null, and pricing gains
+// tokens-truncated, so every served number still adds up and the summary says it is partial.
+func capMoney(m *money.Money, keep []common.Address) {
+	kept := map[string]bool{}
+	for _, a := range keep {
+		kept[lowerAddr(a)] = true
+	}
+	rows := m.ByToken[:0:0]
+	for _, r := range m.ByToken {
+		if kept[r.Token] {
+			rows = append(rows, r)
+		}
+	}
+	if len(rows) == len(m.ByToken) {
+		return
+	}
+	m.ByToken = rows
+	worth := new(big.Int)
+	var oldest *money.Unix
+	for _, r := range rows {
+		if r.WorthTodayUsdE6 == nil {
+			continue
+		}
+		w, _ := new(big.Int).SetString(*r.WorthTodayUsdE6, 10)
+		worth.Add(worth, w)
+		if w.Sign() > 0 && r.PriceUpdatedAt != nil && (oldest == nil || *r.PriceUpdatedAt < *oldest) {
+			u := *r.PriceUpdatedAt
+			oldest = &u
+		}
+	}
+	net, _ := new(big.Int).SetString(m.NetDepositedUsdE6, 10)
+	gain := new(big.Int).Sub(worth, net)
+	m.WorthTodayUsdE6, m.GainLossUsdE6, m.GainLossBps = worth.String(), gain.String(), nil
+	if net.Sign() > 0 {
+		bps := new(big.Int).Mul(gain, big.NewInt(10000))
+		v := bps.Quo(bps, net).String()
+		m.GainLossBps = &v
+	}
+	m.HoldDepositsNowUsdE6, m.MarketMoveUsdE6, m.PlanTradesEffectUsdE6 = nil, nil, nil
+	if !slices.Contains(m.Pricing.PartialReasons, ReasonTokensTruncated) {
+		m.Pricing.PartialReasons = append(m.Pricing.PartialReasons, ReasonTokensTruncated)
+		sort.Strings(m.Pricing.PartialReasons)
+	}
+	m.Pricing.Partial, m.Pricing.OldestPriceAt = true, oldest
 }
 
 // plans evaluates the snapshot's plans. balances are the head balances when read; nil leaves no-cash unknown.
@@ -411,7 +503,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	if !ok {
 		return Summary{}, false, nil
 	}
-	hd := readHead(ctx, sn, cfg, now, append([]common.Address{}, sn.balanceTokens()...))
+	hd := readHead(ctx, sn, cfg, now, append([]common.Address{}, sn.keep...))
 	plans := sn.plans(hd.balances)
 	native := money.Native{Symbol: nativeSymbol(cfg, sn.chainID), BalanceRaw: "0"}
 	if hd.native != nil {
@@ -426,6 +518,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	if err != nil {
 		return Summary{}, true, err
 	}
+	capMoney(&m, sn.keep)
 	pb, err := money.NewPriceBook(sn.rounds)
 	if err != nil {
 		return Summary{}, true, err
@@ -578,8 +671,7 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 	return out
 }
 
-// grant is a plan grant with its rate window replayed at now: a window opens at the first execution at or after the
-// previous window's end and counts executions until windowStart + windowSeconds.
+// grant is a plan grant with its rate window replayed at now (ReplayWindow).
 func (b *bookCtx) grant(g PlanGrant, now uint64) SummaryGrant {
 	full := b.sn.grants[g.GrantID]
 	out := SummaryGrant{
@@ -588,22 +680,37 @@ func (b *bookCtx) grant(g PlanGrant, now uint64) SummaryGrant {
 		Expiry: u64s(g.Expiry), Revoked: g.Revoked,
 		Window: SummaryWindow{Max: full.MaxExecutionsPerWindow, Seconds: full.WindowSeconds},
 	}
-	var start, used uint64
+	var times []uint64
 	for _, e := range b.sn.execs {
-		if e.GrantID != g.GrantID {
-			continue
+		if e.GrantID == g.GrantID {
+			times = append(times, e.BlockTime)
 		}
-		if e.BlockTime >= start+uint64(full.WindowSeconds) {
-			start, used = e.BlockTime, 0
-		}
-		used++
 	}
-	if end := start + uint64(full.WindowSeconds); used > 0 && now < end {
+	if used, end, open := ReplayWindow(times, full.WindowSeconds, now); open {
 		out.Window.UsedNow = uint32(min(used, uint64(^uint32(0))))
 		r := u64s(end)
 		out.Window.ResetsAt = &r
 	}
 	return out
+}
+
+// ReplayWindow replays FrogVault._consumeExecution over a grant's successful executions (block times, in chain
+// order): the first execution opens a window, and an execution at or after windowStart + windowSeconds opens the
+// next one. It returns the executions counted in the window open at now and when that window ends; open is false
+// when no window is open at now.
+func ReplayWindow(times []uint64, windowSeconds uint32, now uint64) (used, end uint64, open bool) {
+	var start uint64
+	for i, t := range times {
+		if i == 0 || t >= start+uint64(windowSeconds) {
+			start, used = t, 0
+		}
+		used++
+	}
+	end = start + uint64(windowSeconds)
+	if used == 0 || now >= end {
+		return 0, 0, false
+	}
+	return used, end, true
 }
 
 // planAssets lists the plan's assets in grant order.

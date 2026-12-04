@@ -210,7 +210,7 @@ func markers(sn *summarySnap, in money.Input, from, to uint64) ([]HistoryMarker,
 		}
 		if inRange(p.HiredAt) {
 			out = append(out, HistoryMarker{t: p.HiredAt, T: u64s(p.HiredAt), Kind: MarkerHire, TxHash: lowerHex(p.PlanID[:]),
-				Block: p.HiredBlock, Farmhand: strOrNil(p.Farmhand)})
+				Block: p.HiredBlock, Farmhand: strOrNil(p.Farmhand), logIndex: sn.hireLog[p.PlanID]})
 		}
 	}
 	// One stop marker per revoking transaction that is not a hire (a Replace revokes inside the new hire).
@@ -223,7 +223,7 @@ func markers(sn *summarySnap, in money.Input, from, to uint64) ([]HistoryMarker,
 			}
 			stops[*full.RevokedTx] = true
 			out = append(out, HistoryMarker{t: full.RevokedAt, T: u64s(full.RevokedAt), Kind: MarkerStop, TxHash: lowerHex(full.RevokedTx[:]),
-				Block: full.RevokedBlock, Farmhand: strOrNil(all[i].Farmhand)})
+				Block: full.RevokedBlock, Farmhand: strOrNil(all[i].Farmhand), logIndex: sn.revokeLog[*full.RevokedTx]})
 		}
 	}
 	for _, e := range in.Events {

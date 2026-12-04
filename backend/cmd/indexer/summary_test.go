@@ -87,6 +87,11 @@ func TestHeadReadsSingleFlight(t *testing.T) {
 	if c.calls.Load() != 12 || c.natives.Load() != 4 || c.blocks.Load() != 2 {
 		t.Fatalf("after a new block: calls %d natives %d blocks %d", c.calls.Load(), c.natives.Load(), c.blocks.Load())
 	}
+	// Requests snapshotted at the prior block still share: block 100 is kept, so a burst there costs nothing more.
+	run(100)
+	if c.calls.Load() != 12 || c.natives.Load() != 4 || c.blocks.Load() != 2 {
+		t.Fatalf("prior block re-read: calls %d natives %d blocks %d", c.calls.Load(), c.natives.Load(), c.blocks.Load())
+	}
 	// A failed read is not cached: the next request at the same block calls again.
 	c.fail.Store(true)
 	if _, _, err := h.balances(context.Background(), common.HexToAddress("0xa3"), tokens[:1], 101); err == nil {
@@ -96,5 +101,41 @@ func TestHeadReadsSingleFlight(t *testing.T) {
 	before := c.calls.Load()
 	if _, _, err := h.balances(context.Background(), common.HexToAddress("0xa3"), tokens[:1], 101); err != nil || c.calls.Load() != before+1 {
 		t.Fatalf("retry after failure: %v, %d calls", err, c.calls.Load()-before)
+	}
+}
+
+// TestHeadReadsManyVaultsPriorBlock: after a newer block was read, 40 vaults asked concurrently at the prior block
+// make one call per (vault, token); blocks beyond the newest four are read directly, not cached.
+func TestHeadReadsManyVaultsPriorBlock(t *testing.T) {
+	c := &countingChain{perKey: map[string]int{}}
+	h := newHeadReads(c, c)
+	token := []common.Address{common.HexToAddress("0x11")}
+	if _, _, err := h.balances(context.Background(), common.HexToAddress("0xff"), token, 201); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, _, err := h.balances(context.Background(), common.BigToAddress(big.NewInt(int64(i%40+1))), token, 200); err != nil {
+				t.Error(err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if c.calls.Load() != 41 || c.natives.Load() != 41 {
+		t.Fatalf("calls %d natives %d, want 41 41", c.calls.Load(), c.natives.Load())
+	}
+	for b := uint64(202); b <= 204; b++ {
+		h.blockTime(context.Background(), b)
+	}
+	// 200 is now older than the four kept blocks (201-204): each read goes to the chain.
+	before := c.calls.Load()
+	for i := 0; i < 3; i++ {
+		h.balances(context.Background(), common.HexToAddress("0x01"), token, 200)
+	}
+	if c.calls.Load() != before+3 {
+		t.Fatalf("old block: %d calls, want 3", c.calls.Load()-before)
 	}
 }

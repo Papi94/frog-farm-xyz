@@ -290,15 +290,29 @@ func groupPlans(in *PlanInput) []*Plan {
 		}
 		p.Grants = append(p.Grants, PlanGrant{PlanGrantInput: g})
 	}
+	// hireFarmhand is the Farmhand each plan's hire settings name, valid or not ("" without one).
+	hireFarmhand := make([]string, len(plans))
 	for i, p := range plans {
-		var nextBlock uint64 = ^uint64(0)
-		if i+1 < len(plans) {
-			nextBlock = plans[i+1].HiredBlock
+		for j := range in.Settings {
+			if in.Settings[j].TxHash == p.PlanID {
+				hireFarmhand[i] = in.Settings[j].Farmhand
+			}
 		}
+	}
+	for i, p := range plans {
 		var hire *PlanSettingsInput
 		for j := range in.Settings {
 			if in.Settings[j].TxHash == p.PlanID {
 				hire = &in.Settings[j]
+			}
+		}
+		// A plan's settings run until the next hire for the same Farmhand: settings are per vault and Farmhand, so a
+		// hire of another Farmhand (or one without settings) leaves later settings-only updates to this plan.
+		var nextBlock uint64 = ^uint64(0)
+		for k := i + 1; k < len(plans); k++ {
+			if hire != nil && hireFarmhand[k] == hire.Farmhand && hire.Farmhand != "" {
+				nextBlock = plans[k].HiredBlock
+				break
 			}
 		}
 		if p.Kind == PlanHosted {

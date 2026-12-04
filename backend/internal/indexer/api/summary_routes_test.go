@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -801,5 +803,97 @@ func TestSummaryUnderConcurrentCommits(t *testing.T) {
 	s, _ := f.summaryOf(t, vStack)
 	if len(s.PreviousPlans) != 31 || s.Overlap == nil || len(s.Overlap.Plans) != 16 || s.AsOf.Block != 140 {
 		t.Fatalf("after the commits: %d previous, overlap %v, block %d", len(s.PreviousPlans), s.Overlap != nil, s.AsOf.Block)
+	}
+}
+
+// TestHistoryStopAfterTradeSameBlock: a revocation that follows a trade in the same block is marked after it.
+func TestHistoryStopAfterTradeSameBlock(t *testing.T) {
+	f := newMoneyFixture(t)
+	logs := fill(t, vOver, 3, byoOp, tUSDC, tWBTC, 10_000_000, 20_000, at(111, t0-600, 61, 0))
+	for i, id := range []int64{3, 4, 7} {
+		logs = append(logs, it.GrantRevoked(vOver, id, at(111, t0-600, 62, uint(3+i))))
+	}
+	if err := f.st.CommitChain(store.ChainBatch{From: 111, To: 111, ToHash: it.BlockHash(111), Logs: logs,
+		CoversTokens: []common.Address{tUSDC, tWBTC}, CoversWithdrawn: true}, true); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.get(t, "/v1/vaults/"+vOver.Hex()+"/history?range=all")
+	validate(t, compileByID(t, "indexer/history.v1.schema.json"), rec.Body.Bytes())
+	var h store.History
+	json.Unmarshal(rec.Body.Bytes(), &h)
+	n := len(h.Markers)
+	if n < 2 || h.Markers[n-2].Kind != store.MarkerBuy || h.Markers[n-1].Kind != store.MarkerStop ||
+		h.Markers[n-1].TxHash != strings.ToLower(tx(62).Hex()) || h.Markers[n-1].Block != 111 {
+		t.Fatalf("markers %+v", h.Markers[max(0, n-3):])
+	}
+}
+
+// TestSummaryTokenCap: a vault with 42 tokens lists 32 in byToken, the plan's stable and asset among them, reads
+// balanceOf for those 32 only, and says it is partial with tokens-truncated; every served number still adds up.
+func TestSummaryTokenCap(t *testing.T) {
+	st, err := store.Open(t.TempDir(), store.Meta{ChainID: 296, Factory: it.Factory, StartBlock: 1}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	v := common.HexToAddress("0xc27ee903d5dba3bb844a3aa15f303231ed9a00aa")
+	logs := []store.RawLog{it.VaultCreated(it.Factory, owner, v, at(100, t0-10*day, 10, 0))}
+	var dust []common.Address
+	for i := 0; i < 40; i++ {
+		dust = append(dust, common.BigToAddress(big.NewInt(int64(0xd000+i))))
+	}
+	tokens := append(append([]common.Address{}, dust...), tUSDC, tWBTC)
+	for i, tk := range tokens {
+		logs = append(logs, it.TokenSet(t, v, tk, common.Address{}, at(101, t0-10*day, int64(100+i), uint(i))))
+	}
+	for i, tk := range tokens {
+		logs = append(logs, transfer(tk, owner, v, 1_000_000, at(102, t0-10*day+100, int64(200+i), uint(i))))
+	}
+	logs = append(logs, grantLog(t, v, 1, byoOp, tUSDC, tWBTC, big.NewInt(100_000_000), big.NewInt(500_000_000), at(103, t0-9*day, 300, 0)),
+		rateLog(t, v, 1, at(103, t0-9*day, 300, 1)))
+	logs = append(logs, fill(t, v, 1, byoOp, tUSDC, tWBTC, 500_000, 1_000, at(104, t0-8*day, 301, 0))...)
+	if err := st.CommitChain(store.ChainBatch{From: 1, To: 110, ToHash: it.BlockHash(110), Logs: logs,
+		CoversTokens: tokens, CoversWithdrawn: true}, true); err != nil {
+		t.Fatal(err)
+	}
+	for i, tk := range tokens {
+		sym := fmt.Sprintf("D%d", i)
+		switch tk {
+		case tUSDC:
+			sym = "tUSDC"
+		case tWBTC:
+			sym = "tWBTC"
+		}
+		if err := st.CommitTokenMeta(store.TokenMeta{Token: tk, Symbol: sym, Decimals: 6, Status: store.MetaOK}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.SetPlanConfig(store.PlanConfig{Stables: []store.Stable{{Address: tUSDC, Decimals: 6}}})
+	var asked atomic.Int64
+	cfg := store.SummaryConfig{Testnet: true,
+		BlockTime: func(context.Context, uint64) (uint64, error) { return t0, nil },
+		Balances: func(_ context.Context, _ common.Address, toks []common.Address, _ uint64) (map[common.Address]*big.Int, *big.Int, error) {
+			asked.Store(int64(len(toks)))
+			out := map[common.Address]*big.Int{}
+			for _, tk := range toks {
+				out[tk] = big.NewInt(1_000_000)
+			}
+			out[tUSDC], out[tWBTC] = big.NewInt(999_500_000/1000), big.NewInt(1_001_000)
+			return out, big.NewInt(0), nil
+		}}
+	sum, found, err := st.Summary(context.Background(), v, t0, cfg)
+	if !found || err != nil {
+		t.Fatal(found, err)
+	}
+	body, _ := json.Marshal(sum)
+	validate(t, compileByID(t, "indexer/summary.v1.schema.json"), body)
+	listed := map[string]bool{}
+	for _, r := range sum.Money.ByToken {
+		listed[r.Token] = true
+	}
+	if len(sum.Money.ByToken) != 32 || asked.Load() != 32 || !listed[strings.ToLower(tUSDC.Hex())] || !listed[strings.ToLower(tWBTC.Hex())] ||
+		!slices.Contains(sum.Money.Pricing.PartialReasons, store.ReasonTokensTruncated) || !sum.Money.Pricing.Partial ||
+		sum.Money.HoldDepositsNowUsdE6 != nil || sum.Money.WorthTodayUsdE6 != "0" {
+		t.Fatalf("byToken %d, asked %d, pricing %+v, worth %s", len(sum.Money.ByToken), asked.Load(), sum.Money.Pricing, sum.Money.WorthTodayUsdE6)
 	}
 }
