@@ -58,6 +58,8 @@ type Record struct {
 	Decision      json.RawMessage  `json:"decision,omitempty"`
 	Execution     *exec.Result     `json:"execution,omitempty"`
 	Error         string           `json:"error,omitempty"`
+	// SDK is set on ticks decided by an SDK strategy: the engine's outcome and the signal fetches.
+	SDK *SDKTick `json:"sdk,omitempty"`
 
 	// Report is set only on the separate records the reporter writes for a signed-report or authorization ingest
 	// that failed, was rejected, was skipped, or needed retries. Such records carry no execution, so they never count

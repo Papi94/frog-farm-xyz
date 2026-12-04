@@ -1,0 +1,133 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sources"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+)
+
+// sdkFetchTimeout bounds each signal source on a tick.
+const sdkFetchTimeout = 15 * time.Second
+
+// sdkOptions selects an SDK strategy. With --strategy unset, the farmhand runs the Stock Trader as before.
+type sdkOptions struct {
+	strategy string
+	settings string
+	market   string
+}
+
+func registerSDKFlags(fs *flag.FlagSet) *sdkOptions {
+	o := &sdkOptions{}
+	fs.StringVar(&o.strategy, "strategy", "", "run an SDK strategy from the registry, such as "+strings.Join(sdk.Names(), ", "))
+	fs.StringVar(&o.settings, "settings", "", "settings JSON for --strategy, such as a trench-digger.v1 document")
+	fs.StringVar(&o.market, "market", "", "reference market for the asset's signals, such as BTC-USD (default: from the token symbol)")
+	return o
+}
+
+// attach builds the SDK runner and points the farmhand and its policy at the strategy. The chain, vault, grants, and
+// tokens still come from the parameter file; the strategy's own routine comes from --settings.
+func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *policy.Policy, caller sources.Caller, logger *slog.Logger) error {
+	if o.strategy == "" {
+		if o.settings != "" || o.market != "" {
+			return errors.New("--settings and --market need --strategy")
+		}
+		return nil
+	}
+	spec, ok := sdk.Lookup(o.strategy)
+	if !ok {
+		return fmt.Errorf("unknown strategy %q; registered: %s", o.strategy, strings.Join(sdk.Names(), ", "))
+	}
+	if o.settings == "" {
+		return fmt.Errorf("--strategy %s needs --settings with a %s document", spec.Name, spec.Settings.Schema())
+	}
+	raw, err := readSettings(o.settings)
+	if err != nil {
+		return fmt.Errorf("--settings: %w", err)
+	}
+	eng, err := sdk.NewEngine(spec, raw, sdk.Options{})
+	if err != nil {
+		return err
+	}
+	stock, _ := cfg.Chain.Token(cfg.Params.StockToken)
+	mkt := o.market
+	if mkt == "" {
+		if mkt, ok = referenceMarket(stock.Symbol); !ok {
+			return fmt.Errorf("no reference market known for %s; set --market, such as BTC-USD", stock.Symbol)
+		}
+	}
+	if !sources.ValidMarket(mkt) {
+		return errors.New("--market must look like BTC-USD")
+	}
+	srcs, err := sources.ForNeeds(spec.Signals, []string{mkt}, sources.Env{
+		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
+	})
+	if err != nil {
+		return err
+	}
+	book, err := farmhand.LoadSDKBookFor(cfg.AuditLog, farmhand.BookFilter{
+		Strategy: spec.Name, ChainID: cfg.Chain.ChainID, Vault: cfg.Params.Vault,
+		Grants: []*big.Int{cfg.Params.GrantIDs.Buy, cfg.Params.GrantIDs.Sell},
+	})
+	if err != nil {
+		return fmt.Errorf("read the strategy's book from the audit log: %w", err)
+	}
+	fh.SDK = &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: book, BookReadable: true}
+	fh.Policy = pol.ForStrategy(decision.Strategy{Name: spec.Name, Version: spec.Version})
+	set := eng.Settings()
+	logger.Info("sdk strategy", "strategy", spec.Name, "version", spec.Version, "rulebook", spec.Rulebook,
+		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book))
+	return nil
+}
+
+func readSettings(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, sdk.MaxSettingsBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > sdk.MaxSettingsBytes {
+		return nil, fmt.Errorf("settings exceed %d bytes", sdk.MaxSettingsBytes)
+	}
+	return b, nil
+}
+
+// knownMarkets maps token symbols, without a test "t" prefix, to their Coinbase USD market.
+var knownMarkets = map[string]string{
+	"BTC": "BTC-USD", "WBTC": "BTC-USD", "CBBTC": "BTC-USD",
+	"ETH": "ETH-USD", "WETH": "ETH-USD",
+	"HBAR": "HBAR-USD", "WHBAR": "HBAR-USD",
+	"LINK": "LINK-USD",
+}
+
+// referenceMarket maps a token symbol to its Coinbase USD market, such as tWBTC or cbBTC to BTC-USD. Test tokens carry
+// a lowercase "t" prefix. Tokenized stocks and other symbols need --market.
+func referenceMarket(symbol string) (string, bool) {
+	m, ok := knownMarkets[strings.ToUpper(strings.TrimPrefix(symbol, "t"))]
+	return m, ok
+}

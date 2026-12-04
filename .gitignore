@@ -52,8 +52,9 @@ contracts/report/
 .vercel/
 .turbo/
 
-# Orchestrator outputs
+# Orchestrator outputs. The farmhand binary is ignored; the backend/farmhand/ SDK directory is not.
 backend/farmhand
+!backend/farmhand/
 farmhand-audit.jsonl
 
 # Indexer outputs
