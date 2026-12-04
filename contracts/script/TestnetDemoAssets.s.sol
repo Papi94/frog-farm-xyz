@@ -287,13 +287,8 @@ contract TestnetDemoAssets is ChainConfig {
             string memory obj = vm.serializeUint(t, "quoteTUSDCPerToken", r.quotes[i]);
             vm.serializeString(k, t, obj);
         }
-        return vm.serializeString(
-            k,
-            "transactions",
-            string.concat(
-                "See contracts/broadcast/TestnetDemoAssets.s.sol/", vm.toString(block.chainid), "/run-latest.json"
-            )
-        );
+        // Filled from the broadcast by deploy/scripts/record-transactions.mjs before the record is committed.
+        return vm.serializeString(k, "transactions", new string[](0));
     }
 
     /// @dev The same shape as deploy/records/296/testnet-faucet-*.json.
@@ -308,13 +303,8 @@ contract TestnetDemoAssets is ChainConfig {
         vm.serializeUint(k, "cooldownSeconds", r.faucet.COOLDOWN());
         vm.serializeString(k, "tUSDC", _faucetToken("faucet-tUSDC", r.tokens[0], CLAIM_TUSDC, FAUCET_TUSDC));
         vm.serializeString(k, "tWBTC", _faucetToken("faucet-tWBTC", r.tokens[1], CLAIM_TWBTC, FAUCET_TWBTC));
-        return vm.serializeString(
-            k,
-            "transactions",
-            string.concat(
-                "See contracts/broadcast/TestnetDemoAssets.s.sol/", vm.toString(block.chainid), "/run-latest.json"
-            )
-        );
+        // Filled from the broadcast by deploy/scripts/record-transactions.mjs before the record is committed.
+        return vm.serializeString(k, "transactions", new string[](0));
     }
 
     function _faucetToken(string memory key, DemoToken token, uint256 claimAmount, uint256 funded)

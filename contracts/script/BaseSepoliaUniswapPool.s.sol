@@ -39,6 +39,7 @@ interface INonfungiblePositionManager {
 interface IUniswapV3PoolState {
     function slot0() external view returns (uint160, int24, uint16, uint16, uint16, uint8, bool);
     function liquidity() external view returns (uint128);
+    function increaseObservationCardinalityNext(uint16 observationCardinalityNext) external;
 }
 
 /// @notice DEMO / TESTNET ONLY. Gives the Base Sepolia demo tokens a real Uniswap v3 market, so vaults trade through
@@ -63,6 +64,8 @@ contract BaseSepoliaUniswapPool is ChainConfig {
     uint256 public constant LIQUIDITY_TUSDC = 2_000_000e6;
     uint256 public constant VAULT_TUSDC = 1_000e6;
     uint256 public constant TRADE_TUSDC = 50e6;
+    /// @dev Oracle observations the pool keeps, so readers can take a TWAP over several minutes.
+    uint16 public constant OBSERVATION_CARDINALITY = 100;
 
     struct Addrs {
         DemoToken tUSDC;
@@ -91,6 +94,7 @@ contract BaseSepoliaUniswapPool is ChainConfig {
         uint256 boughtTWBTC;
         uint256 sellFloor;
         uint256 soldForTUSDC;
+        uint16 cardinalityNext;
     }
 
     error UnsupportedChain(uint256 chainId);
@@ -98,12 +102,15 @@ contract BaseSepoliaUniswapPool is ChainConfig {
     error WrongFactory(address npmFactory, address configured);
     error BadFeed(address feed);
     error BelowFloor(uint256 amountOut, uint256 floor);
+    error PoolNotFresh(address pool, uint160 sqrtPriceX96, uint128 liquidity);
+    error PoolStateMismatch(address pool, uint160 sqrtPriceX96, uint128 liquidity, uint16 cardinalityNext);
+    error AllowanceLeft(address token, uint256 allowance);
 
     function run() external returns (Result memory r) {
         if (block.chainid != BASE_SEPOLIA_CHAIN_ID) revert UnsupportedChain(block.chainid);
         Addrs memory a = _addrs();
         r = deployPool(msg.sender, a);
-        runVaultProof(msg.sender, a, r);
+        r = runVaultProof(msg.sender, a, r);
 
         console.log("pool", r.pool);
         console.log("sqrtPriceX96", r.sqrtPriceX96);
@@ -146,16 +153,41 @@ contract BaseSepoliaUniswapPool is ChainConfig {
         // tWBTC for LIQUIDITY_TUSDC at the oracle price, plus 1% headroom; the manager takes what the price needs.
         uint256 wbtc = LIQUIDITY_TUSDC * uint256(r.usdcUsd) * 10 ** a.tWBTC.decimals() / uint256(r.btcUsd) / 10
             ** a.tUSDC.decimals() * 101 / 100;
-        bool usdcIs0 = address(a.tUSDC) < address(a.tWBTC);
-        (address t0, address t1) = usdcIs0 ? (address(a.tUSDC), address(a.tWBTC)) : (address(a.tWBTC), address(a.tUSDC));
-        (uint256 d0, uint256 d1) = usdcIs0 ? (LIQUIDITY_TUSDC, wbtc) : (wbtc, LIQUIDITY_TUSDC);
+        (address t0, address t1) = _ordered(a);
 
         vm.startBroadcast(owner);
         a.tUSDC.mint(owner, LIQUIDITY_TUSDC);
         a.tWBTC.mint(owner, wbtc);
+        r.pool = a.npm.createAndInitializePoolIfNecessary(t0, t1, FEE, r.sqrtPriceX96);
+        vm.stopBroadcast();
+        // The pool must be new: initialized here at the oracle price and empty. An existing or pre-initialized pool
+        // would make the recorded price false, so stop before adding liquidity.
+        _checkPool(r.pool, r.sqrtPriceX96, 0, 0);
+
+        _addLiquidity(owner, a, r, wbtc);
+
+        _checkPool(r.pool, r.sqrtPriceX96, r.liquidity, OBSERVATION_CARDINALITY);
+        (,,,, r.cardinalityNext,,) = IUniswapV3PoolState(r.pool).slot0();
+        _checkNoAllowance(a.tUSDC, owner, address(a.npm));
+        _checkNoAllowance(a.tWBTC, owner, address(a.npm));
+    }
+
+    function _ordered(Addrs memory a) internal pure returns (address t0, address t1) {
+        (t0, t1) = address(a.tUSDC) < address(a.tWBTC)
+            ? (address(a.tUSDC), address(a.tWBTC))
+            : (address(a.tWBTC), address(a.tUSDC));
+    }
+
+    /// @dev Broadcasts as `owner`: the observation cardinality, exact approvals, the full-range mint, and the approvals
+    /// reset to zero, so the manager keeps no allowance.
+    function _addLiquidity(address owner, Addrs memory a, Result memory r, uint256 wbtc) internal {
+        bool usdcIs0 = address(a.tUSDC) < address(a.tWBTC);
+        (address t0, address t1) = _ordered(a);
+        (uint256 d0, uint256 d1) = usdcIs0 ? (LIQUIDITY_TUSDC, wbtc) : (wbtc, LIQUIDITY_TUSDC);
+        vm.startBroadcast(owner);
+        IUniswapV3PoolState(r.pool).increaseObservationCardinalityNext(OBSERVATION_CARDINALITY);
         a.tUSDC.approve(address(a.npm), LIQUIDITY_TUSDC);
         a.tWBTC.approve(address(a.npm), wbtc);
-        r.pool = a.npm.createAndInitializePoolIfNecessary(t0, t1, FEE, r.sqrtPriceX96);
         uint256 a0;
         uint256 a1;
         (r.tokenId, r.liquidity, a0, a1) = a.npm
@@ -168,19 +200,36 @@ contract BaseSepoliaUniswapPool is ChainConfig {
                     tickUpper: TICK_UPPER,
                     amount0Desired: d0,
                     amount1Desired: d1,
-                    amount0Min: d0 * 98 / 100 * (usdcIs0 ? 1 : 0),
-                    amount1Min: d1 * 98 / 100 * (usdcIs0 ? 0 : 1),
+                    // tUSDC is the binding side and is used in full; tWBTC carries 1% headroom, so about 99% of it
+                    // is used. Both floors catch a pool that moved between creation and mint.
+                    amount0Min: usdcIs0 ? d0 * 98 / 100 : d0 * 97 / 100,
+                    amount1Min: usdcIs0 ? d1 * 97 / 100 : d1 * 98 / 100,
                     recipient: owner,
                     deadline: block.timestamp + 30 minutes
                 })
             );
+        a.tUSDC.approve(address(a.npm), 0);
+        a.tWBTC.approve(address(a.npm), 0);
         vm.stopBroadcast();
         (r.amountTUSDC, r.amountTWBTC) = usdcIs0 ? (a0, a1) : (a1, a0);
     }
 
+    /// @dev Reverts unless the pool is at `sqrtPriceX96` with exactly `liquidity` and at least `minCardinalityNext`.
+    function _checkPool(address pool, uint160 sqrtPriceX96, uint128 liquidity, uint16 minCardinalityNext)
+        internal
+        view
+    {
+        (uint160 sqrtP,,,, uint16 cardNext,,) = IUniswapV3PoolState(pool).slot0();
+        uint128 liq = IUniswapV3PoolState(pool).liquidity();
+        if (liquidity == 0 && (sqrtP != sqrtPriceX96 || liq != 0)) revert PoolNotFresh(pool, sqrtP, liq);
+        if (sqrtP != sqrtPriceX96 || liq != liquidity || cardNext < minCardinalityNext) {
+            revert PoolStateMismatch(pool, sqrtP, liq, cardNext);
+        }
+    }
+
     /// @notice Broadcasts as `owner`: a demo vault that buys 50 tUSDC of tWBTC and sells it back through the
     /// UniswapV3Adapter and the new pool, each at or above the vault's Chainlink floor. The owner is its own operator.
-    function runVaultProof(address owner, Addrs memory a, Result memory r) public {
+    function runVaultProof(address owner, Addrs memory a, Result memory r) public returns (Result memory) {
         bytes memory buyPath = abi.encodePacked(address(a.tUSDC), FEE, address(a.tWBTC));
         bytes memory sellPath = abi.encodePacked(address(a.tWBTC), FEE, address(a.tUSDC));
 
@@ -208,6 +257,21 @@ contract BaseSepoliaUniswapPool is ChainConfig {
             r.vault.execute(r.sellGrant, r.boughtTWBTC, r.sellFloor, sellPath, block.timestamp + 10 minutes);
         vm.stopBroadcast();
         if (r.soldForTUSDC < r.sellFloor) revert BelowFloor(r.soldForTUSDC, r.sellFloor);
+        return r;
+    }
+
+    function _checkNoAllowance(DemoToken token, address owner, address spender) internal view {
+        uint256 left = token.allowance(owner, spender);
+        if (left != 0) revert AllowanceLeft(address(token), left);
+    }
+
+    /// @notice tUSDC per whole tWBTC, scaled by 1e8, that a pool sqrt price encodes.
+    function tusdcPerTwbtcE8(Addrs memory a, uint160 sqrtPriceX96) public view returns (uint256) {
+        uint256 priceX192 = uint256(sqrtPriceX96) * sqrtPriceX96; // raw token1 per raw token0, Q192
+        uint256 scale = 10 ** (8 + a.tWBTC.decimals() - a.tUSDC.decimals());
+        return address(a.tUSDC) < address(a.tWBTC)
+            ? Math.mulDiv(scale, 1 << 192, priceX192)
+            : Math.mulDiv(priceX192, scale, 1 << 192);
     }
 
     function _tokens(Addrs memory a) internal pure returns (FrogVault.TokenSetting[] memory t) {
@@ -314,12 +378,13 @@ contract BaseSepoliaUniswapPool is ChainConfig {
         vm.serializeUint(k, "buyAmountOutTWBTC", r.boughtTWBTC);
         vm.serializeUint(k, "sellFloorTUSDC", r.sellFloor);
         vm.serializeUint(k, "sellAmountOutTUSDC", r.soldForTUSDC);
-        return vm.serializeString(
-            k,
-            "transactions",
-            string.concat(
-                "See contracts/broadcast/BaseSepoliaUniswapPool.s.sol/", vm.toString(block.chainid), "/run-latest.json"
-            )
-        );
+        vm.serializeUint(k, "observationCardinalityNext", r.cardinalityNext);
+        uint256 initE8 = tusdcPerTwbtcE8(a, r.sqrtPriceX96);
+        uint256 oracleE8 = uint256(r.btcUsd) * 1e8 / uint256(r.usdcUsd);
+        vm.serializeUint(k, "initTUSDCPerTWBTCE8", initE8);
+        vm.serializeUint(k, "chainlinkTUSDCPerTWBTCE8AtInit", oracleE8);
+        vm.serializeInt(k, "initPriceVsChainlinkBps", (int256(initE8) - int256(oracleE8)) * 10_000 / int256(oracleE8));
+        // Filled from the broadcast by deploy/scripts/record-transactions.mjs before the record is committed.
+        return vm.serializeString(k, "transactions", new string[](0));
     }
 }
