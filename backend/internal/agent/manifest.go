@@ -77,14 +77,26 @@ type Chain struct {
 	// RPCURLs are the only JSON-RPC endpoints the agent dials. The first is the default.
 	RPCURLs []string `json:"rpcUrls"`
 	// ReadAPIURL is the indexer's public read API.
-	ReadAPIURL string         `json:"readApiUrl"`
-	Factory    common.Address `json:"factory"`
+	ReadAPIURL string `json:"readApiUrl"`
+	// BYOIngestURL is the public BYO ingest listener that takes signed reports and reporter authorizations. Empty
+	// means the chain has none, and the submit tools refuse.
+	BYOIngestURL string `json:"byoIngestUrl"`
+	// AppBaseURL is the Frog Farm app that opens pairing and inbox links, the first of AppBaseURLs unless
+	// --app-url picks another. Owners sign there, never in the agent.
+	AppBaseURL string `json:"appBaseUrl"`
+	// AppBaseURLs are the only app origins a link may point at. The first is the default.
+	AppBaseURLs []string `json:"appBaseUrls"`
+	// NativeSymbol names the gas token, for the *Native amounts (18 decimals at the JSON-RPC level).
+	NativeSymbol string         `json:"nativeSymbol"`
+	Factory      common.Address `json:"factory"`
 	// HouseOperators are Frog Farm's own hosted Farmhand operators. A BYO operator must not be one of them.
 	HouseOperators  []common.Address `json:"houseOperators"`
 	FeeMode         string           `json:"feeMode"`
 	ExecuteGasLimit uint64           `json:"executeGasLimit"`
 	Adapters        []Adapter        `json:"adapters"`
 	Tokens          []Token          `json:"tokens"`
+	// Stable is the pinned stable token. A proposed grant trades it against one other pinned token, never two assets.
+	Stable common.Address `json:"stable"`
 }
 
 // Manifest is the pinned set of chains.
@@ -100,14 +112,19 @@ func Pinned() Manifest {
 		Version: ManifestVersion,
 		Chains: []Chain{
 			{
-				ChainID:    296,
-				Key:        "hedera-testnet",
-				Name:       "Hedera Testnet",
-				Status:     StatusLive,
-				Testnet:    true,
-				RPCURLs:    []string{"https://testnet.hashio.io/api"},
-				ReadAPIURL: "https://indexer-hedera.frogfarm.xyz",
-				Factory:    common.HexToAddress("0x6b78579c70ea83507a79FC7c8ca881c7aC19272F"),
+				ChainID:      296,
+				Key:          "hedera-testnet",
+				Name:         "Hedera Testnet",
+				Status:       StatusLive,
+				Testnet:      true,
+				RPCURLs:      []string{"https://testnet.hashio.io/api"},
+				ReadAPIURL:   "https://indexer-hedera.frogfarm.xyz",
+				BYOIngestURL: "https://ingest-hedera.frogfarm.xyz",
+				// frogfarm.xyz does not resolve yet; the testnet app is served from the Pages preview.
+				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
+				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				NativeSymbol: "HBAR",
+				Factory:      common.HexToAddress("0x6b78579c70ea83507a79FC7c8ca881c7aC19272F"),
 				HouseOperators: []common.Address{
 					common.HexToAddress("0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"),
 				},
@@ -129,6 +146,7 @@ func Pinned() Manifest {
 					{"tHBAR", common.HexToAddress("0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441"), 8, common.HexToAddress("0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a")},
 					{"tLINK", common.HexToAddress("0xCb5634fd1f46848175541Ee292D23f7dC9731D59"), 18, common.HexToAddress("0xF111b70231E89D69eBC9f6C9208e9890383Ef432")},
 				},
+				Stable: common.HexToAddress("0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb"),
 			},
 			{
 				ChainID:    84532,
@@ -138,7 +156,11 @@ func Pinned() Manifest {
 				Testnet:    true,
 				RPCURLs:    []string{"https://sepolia.base.org"},
 				ReadAPIURL: "https://indexer-base-sepolia.frogfarm.xyz",
-				Factory:    common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
+				// No BYO ingest listener runs for Base Sepolia.
+				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
+				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				NativeSymbol: "ETH",
+				Factory:      common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
 				// No hosted Farmhand operator is pinned on Base Sepolia.
 				HouseOperators:  []common.Address{},
 				FeeMode:         FeeModeEIP1559,
@@ -160,6 +182,7 @@ func Pinned() Manifest {
 					{"USDC", common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), 6, common.HexToAddress("0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165")},
 					{"WETH", common.HexToAddress("0x4200000000000000000000000000000000000006"), 18, common.HexToAddress("0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1")},
 				},
+				Stable: common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
 			},
 			{ChainID: 8453, Key: "base", Name: "Base", Status: StatusNotDeployed},
 			{ChainID: 295, Key: "hedera-mainnet", Name: "Hedera Mainnet", Status: StatusNotDeployed},
@@ -206,6 +229,11 @@ func (c Chain) Adapter(addr common.Address) (Adapter, bool) {
 // IsHouseOperator reports whether addr is a pinned hosted Farmhand operator.
 func (c Chain) IsHouseOperator(addr common.Address) bool {
 	return slices.Contains(c.HouseOperators, addr)
+}
+
+// AllowsAppURL reports whether url is one of the pinned app origins.
+func (c Chain) AllowsAppURL(url string) bool {
+	return slices.Contains(c.AppBaseURLs, strings.TrimSpace(url))
 }
 
 // AllowsRPC reports whether url is one of the pinned RPC URLs.

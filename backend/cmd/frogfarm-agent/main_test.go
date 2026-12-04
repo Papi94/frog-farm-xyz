@@ -292,8 +292,8 @@ func TestVersionAndManifest(t *testing.T) {
 	if code := h.run("", "manifest"); code != exitOK {
 		t.Fatal(code)
 	}
-	var m agent.Manifest
-	if err := json.Unmarshal(h.stdout.Bytes(), &m); err != nil || m.Version != agent.ManifestVersion {
+	var m agent.PublishedManifest
+	if err := json.Unmarshal(h.stdout.Bytes(), &m); err != nil || m.Version != agent.ManifestVersion || m.Chains["296"].Factory == nil {
 		t.Fatalf("%v %s", err, h.stdout.String())
 	}
 }
