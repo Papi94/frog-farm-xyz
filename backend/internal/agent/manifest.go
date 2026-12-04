@@ -35,6 +35,8 @@ const (
 const (
 	// QuoteOracleSwap is OracleSwapAdapter.quote(tokenIn, tokenOut, amountIn).
 	QuoteOracleSwap = "oracle-swap"
+	// QuoteUniswapV3 is the chain's Uniswap QuoterV2.quoteExactInput(path, amountIn) (Chain.QuoterV2).
+	QuoteUniswapV3 = "uniswap-v3-quoter"
 	// QuoteNone means the adapter has no view quote; only simulate_trade gives an output.
 	QuoteNone = "none"
 )
@@ -93,8 +95,10 @@ type Chain struct {
 	HouseOperators  []common.Address `json:"houseOperators"`
 	FeeMode         string           `json:"feeMode"`
 	ExecuteGasLimit uint64           `json:"executeGasLimit"`
-	Adapters        []Adapter        `json:"adapters"`
-	Tokens          []Token          `json:"tokens"`
+	// QuoterV2 is the chain's Uniswap v3 QuoterV2, which a uniswap-v3-quoter adapter is quoted through.
+	QuoterV2 common.Address `json:"quoterV2,omitzero"`
+	Adapters []Adapter      `json:"adapters"`
+	Tokens   []Token        `json:"tokens"`
 	// Stable is the pinned stable token. A proposed grant trades it against one other pinned token, never two assets.
 	Stable common.Address `json:"stable"`
 }
@@ -165,12 +169,13 @@ func Pinned() Manifest {
 				HouseOperators:  []common.Address{},
 				FeeMode:         FeeModeEIP1559,
 				ExecuteGasLimit: 600_000,
+				QuoterV2:        common.HexToAddress("0xC5290058841028F1614F3A6F0F5816cAd0df5E27"),
 				Adapters: []Adapter{{
 					Name:     "UniswapV3Adapter",
 					Address:  common.HexToAddress("0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1"),
 					Tier:     0,
 					Encoding: route.EncodingV3Path,
-					Quote:    QuoteNone,
+					Quote:    QuoteUniswapV3,
 					Routes: []Route{
 						{common.HexToAddress("0x036CbD53842c5426634e7929541eC2318f3dCF7e"), common.HexToAddress("0x4200000000000000000000000000000000000006"),
 							"0x036cbd53842c5426634e7929541ec2318f3dcf7e0000644200000000000000000000000000000000000006"},
