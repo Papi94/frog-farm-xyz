@@ -1,0 +1,5 @@
+# Only the Go sources, go.mod/go.sum, and config/ are needed.
+.git
+indexer
+indexer-data
+*.log
