@@ -13,9 +13,11 @@ import highSpread from "../../../../../schemas/examples/farmhands/trench-digger.
 import highStaleness from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/staleness-above-default.json";
 import staleFeed from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-stale.json";
 import invalidPrice from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-answer-invalid.json";
+import buyOnly from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/tokens-ok.json";
 import unprotected from "../../../../../schemas/examples/farmhands/weathervane.v2/rules/token-oracle-disabled.json";
 import * as basketBuilder from "./basket";
 import type { WeathervaneSettings } from "./generated";
+import { encodeSettingsSuffix } from "./suffix";
 import { decodeSettingsTransaction } from "./transaction";
 import { readFarmhandSettings, TRENCH_DIGGER_DEFAULTS, type SettingsPermitContext } from "./validation";
 
@@ -55,6 +57,7 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
   const tokens = [stable, ...registry.assets];
   const adapter = registry.adapter!.address;
   const now = BigInt(permit?.now ?? 1_798_761_600);
+  const nextGrantId = permit ? BigInt(permit.grants.length + 1) : 7n;
   const simulated: { to: Address; from?: Address; data: Hex }[] = [];
   const quotes: (readonly [Address, Address, bigint])[] = [];
 
@@ -78,7 +81,7 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
         return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "owner", result: scope.account! }));
       }
       if (decoded.functionName === "nextGrantId") {
-        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: permit ? BigInt(permit.grants.length + 1) : 7n }));
+        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "nextGrantId", result: nextGrantId }));
       }
       if (permit && decoded.functionName === "getGrant") {
         const grant = permit.grants.find(({ grantId }) => BigInt(grantId) === decoded.args[0])!;
@@ -113,7 +116,7 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
         if (last.functionName === "priceFloor") {
           const floorCalls = inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data })).filter(({ functionName }) => functionName === "priceFloor");
           expect(floorCalls.map(({ functionName, args }) => [functionName, args])).toEqual(
-            caps.map((cap, index) => ["priceFloor", [7n + BigInt(index), cap]]),
+            caps.map((cap, index) => ["priceFloor", [nextGrantId + BigInt(index), cap]]),
           );
           const floor = encodeFunctionResult({ abi: frogVaultAbi, functionName: "priceFloor", result: [true, 196_000n] });
           return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall",
@@ -127,15 +130,12 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
     }
 
     const to = call.to.toLowerCase();
-    if (permit) {
-      if (to === permit.unreadableFeed) return respond("0x");
-      const token = permit.tokens!.find(({ feed }) => to === feed.toLowerCase());
-      if (!token || decodeFunctionData({ abi: aggregatorV3Abi, data: call.data }).functionName !== "latestRoundData") {
-        throw new Error(`Unexpected settings-only call to ${call.to}`);
-      }
-      const updatedAt = BigInt(token.feedUpdatedAt!);
+    if (to === permit?.unreadableFeed) return respond("0x");
+    const permitFeed = permit?.tokens?.find(({ feed }) => to === feed.toLowerCase());
+    if (permitFeed && decodeFunctionData({ abi: aggregatorV3Abi, data: call.data }).functionName === "latestRoundData") {
+      const updatedAt = BigInt(permitFeed.feedUpdatedAt!);
       return respond(encodeFunctionResult({ abi: aggregatorV3Abi, functionName: "latestRoundData",
-        result: [1n, BigInt(token.feedAnswer!), updatedAt, updatedAt, 1n] }));
+        result: [1n, BigInt(permitFeed.feedAnswer!), updatedAt, updatedAt, 1n] }));
     }
     if (to === adapter.toLowerCase()) {
       const decoded = decodeFunctionData({ abi: adapterAbi, data: call.data });
@@ -199,6 +199,34 @@ it("requires the exact live revoke set and simulates a signed replacement as one
   expect(review).toMatchObject({ canSign: true, simulation: "passed", plan: { revokedGrantIds: [2n, 5n] } });
   expect(review.transaction?.calls.map(({ functionName }) => functionName)).toEqual(["revoke", "setAdapter", "setTokens", "grant"]);
   expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
+
+it("validates a take-profit replacement against the sell grant it creates for a buy-only v1 plan", async () => {
+  expect(readFarmhandSettings(buyOnly.settings, buyOnly.permit)).toMatchObject({ ok: true });
+  const permit = { ...buyOnly.permit, tokens: buyOnly.permit.tokens.map((token) => token.address === takeProfit.stable
+    ? { ...token, feedAnswer: "100000000" } : token) };
+  const { simulated } = mockHireRpc(scope, takeProfit, [100_000_000n, 440_000n], permit);
+  const update = await prepareHireReview(scope, { mode: "settings-only", settings: takeProfit });
+  expect(update).toMatchObject({ canSign: false, simulation: "not-run", checks: [{ text: "Add an active sell permit for this asset." }] });
+  const options = { comfort: "Standard" as const, overrides: { [takeProfit.assets[0]]: { buy: { budgetUsd: "200" } } } };
+  const stacked = await prepareHireReview(scope, { mode: "hire", settings: takeProfit, options });
+  expect(stacked).toMatchObject({ canSign: false, simulation: "not-run" });
+  expect(simulated).toEqual([]);
+
+  const review = await prepareHireReview(scope, { mode: "hire", settings: takeProfit, options, replaceGrantIds: [1n] });
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", settings: takeProfit, plan: { revokedGrantIds: [1n] } });
+  expect(review.permit?.grants.map(({ side }) => side)).toEqual(["buy", "sell"]);
+  const transaction = review.transaction!;
+  const decoded = decodeSettingsTransaction(transaction.data);
+  const encoded = encodeSettingsSuffix(review.settings);
+  expect(decodeFunctionData({ abi: frogVaultAbi, data: decoded.inner[0] })).toEqual({ functionName: "revoke", args: [[1n]] });
+  expect(decoded.inner).toEqual(transaction.inner);
+  expect(decoded.value).toEqual(review.settings);
+  expect(decoded.canonicalJson).toBe(encoded.canonicalJson);
+  expect(decoded.settingsHash).toBe(encoded.settingsHash);
+  expect(transaction.settingsHash).toBe(encoded.settingsHash);
+  expect(transaction.data.endsWith(encoded.dataSuffix.slice(2))).toBe(true);
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: transaction.data }]);
 });
 
 

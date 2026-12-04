@@ -81,6 +81,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       return asset;
     });
     if (request.mode === "settings-only") {
+      // This update creates no grants. A hire below validates its own proposed grants instead.
       const updateAdapter = registry.adapter?.address;
       if (!updateAdapter) throw new Error("A settings-only update requires a configured swap adapter.");
       const pairs = intents.flatMap(({ sides }, i) => sides.map((side) => side === "buy"

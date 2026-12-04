@@ -13,6 +13,10 @@ export type TakeProfitPosition = {
   sellSharePct?: 25 | 50 | 100;
   /** The verified current settings transaction's block timestamp, in seconds. */
   resetAt?: bigint;
+  /** Binding for numeric reasons from a verified runner report. */
+  settingsHash?: Hex;
+  assetSymbol?: string;
+  primaryReportGrantId?: bigint;
 };
 
 /** Optional evidence from the runner's journal (`basis.book` or `position.fingerprint`). */
@@ -87,9 +91,12 @@ export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition,
   const position = computePosition(basisFills);
   const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct), resetAt);
   const valued = prices ? evaluatePosition(position, prices, BigInt(upPct)) : undefined;
+  const upNowPct = valued?.hasPosition ? valued.upBps : undefined;
+  const currentValuation = valued ? { ...valued, upNowPct, targetPct: valued.targetBps, source: "current-chainlink" as const,
+    label: "At current Chainlink price" } : undefined;
   return {
-    ledger, fills, position, exit, prices, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
+    ledger, fills, position, exit, prices, currentValuation, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
     // These names follow the journal. Both percentages are basis points.
-    upNowPct: valued?.hasPosition ? valued.upBps : undefined, targetPct: BigInt(upPct) * 100n, reached: valued?.reached,
+    upNowPct, targetPct: BigInt(upPct) * 100n, reached: valued?.reached,
   };
 }
