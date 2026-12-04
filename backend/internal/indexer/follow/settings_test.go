@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/follow"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/indexertest"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
@@ -214,5 +217,33 @@ func TestFollowerRetriesWhenTransactionBlockDiffers(t *testing.T) {
 	}
 	if _, ok := st.Cursor(); ok {
 		t.Fatal("cursor advanced")
+	}
+}
+
+// TestFollowerCapsStoredSuffix checks that a huge calldata tail is stored only up to one byte past the largest valid
+// suffix, with the same decode result.
+func TestFollowerCapsStoredSuffix(t *testing.T) {
+	rpc := newFakeRPC(20)
+	v := indexertest.VectorVault
+	rpc.add(indexertest.VaultCreated(indexertest.Factory, indexertest.Owner, v, indexertest.At{Block: 4}))
+	spam := txHash(1)
+	rpc.add(indexertest.AdapterSet(t, v, adapter, true, indexertest.At{Block: 6, Tx: spam}))
+	tail := append(suffixOf(t, trench(t, "10")), bytes.Repeat([]byte{0xff}, 100_000)...)
+	rpc.txs[spam] = settings.Tx{Hash: spam, From: indexertest.Owner, To: &v, Status: 1, Block: 6, Input: settingsCall(t, tail)}
+	dir := t.TempDir()
+	st := openStore(t, dir)
+	f, _ := follow.New(rpc, st, cfg(), nil)
+	drain(t, f)
+	vs, _ := st.Settings(v)
+	if len(vs.History) != 1 || vs.History[0].Error != settings.CodeTrailingBytes {
+		t.Fatalf("history = %+v", vs.History)
+	}
+	st.Close()
+	info, err := os.Stat(filepath.Join(dir, store.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > 3*(settings.HeaderLen+settings.MaxSettingsBytes+1) {
+		t.Errorf("store is %d bytes; the tail was not capped", info.Size())
 	}
 }

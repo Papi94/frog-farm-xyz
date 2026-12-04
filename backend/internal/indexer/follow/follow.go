@@ -399,7 +399,9 @@ func (f *Follower) settingsTxs(ctx context.Context, logs []store.RawLog) ([]stor
 		case err != nil || len(suffix) == 0:
 			continue
 		default:
-			fact.Suffix = suffix
+			// Anything beyond one byte past the largest valid suffix decodes the same way (trailing-bytes or
+			// too-large), so a huge tail is never stored or replayed.
+			fact.Suffix = suffix[:min(len(suffix), settings.HeaderLen+settings.MaxSettingsBytes+1)]
 		}
 		out = append(out, fact)
 	}

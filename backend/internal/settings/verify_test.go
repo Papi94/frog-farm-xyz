@@ -128,11 +128,15 @@ func TestLoadAndVerifyHolds(t *testing.T) {
 			i.vs.Current[FarmhandTrenchDigger] = r
 		}, "", ReasonIndexerMismatch, false},
 		"indexer serves another vault": {func(c *fakeChain, i *fakeIndexer) { i.vs.Vault = common.Address{7} }, "", ReasonIndexerMismatch, false},
-		"other block":                  {func(c *fakeChain, i *fakeIndexer) { c.tx.Block = 101 }, "", ReasonIndexerMismatch, false},
-		"other chain":                  {func(c *fakeChain, i *fakeIndexer) { c.id = 84532 }, "", CodeChainMismatch, false},
-		"tx reverted":                  {func(c *fakeChain, i *fakeIndexer) { c.tx.Status = 0 }, "", CodeTxFailed, false},
-		"ownership moved":              {func(c *fakeChain, i *fakeIndexer) { c.owner = common.Address{9} }, "", CodeNotOwner, false},
-		"no owner event":               {func(c *fakeChain, i *fakeIndexer) { c.tx.Logs = nil }, "", CodeNoOwnerEvent, false},
+		"newer invalid update": {func(c *fakeChain, i *fakeIndexer) {
+			i.vs.History = append(i.vs.History, Record{Farmhand: FarmhandTrenchDigger, Status: StatusInvalid,
+				Error: CodeTrailingBytes, Block: 101})
+		}, "", ReasonNewerInvalid, false},
+		"other block":     {func(c *fakeChain, i *fakeIndexer) { c.tx.Block = 101 }, "", ReasonIndexerMismatch, false},
+		"other chain":     {func(c *fakeChain, i *fakeIndexer) { c.id = 84532 }, "", CodeChainMismatch, false},
+		"tx reverted":     {func(c *fakeChain, i *fakeIndexer) { c.tx.Status = 0 }, "", CodeTxFailed, false},
+		"ownership moved": {func(c *fakeChain, i *fakeIndexer) { c.owner = common.Address{9} }, "", CodeNotOwner, false},
+		"no owner event":  {func(c *fakeChain, i *fakeIndexer) { c.tx.Logs = nil }, "", CodeNoOwnerEvent, false},
 		"suffix stripped": {func(c *fakeChain, i *fakeIndexer) {
 			call, _, _ := SplitCalldata(c.tx.Input)
 			c.tx.Input = call
@@ -161,5 +165,28 @@ func TestLoadAndVerifyHolds(t *testing.T) {
 				t.Errorf("error %q does not start with the hold code", err)
 			}
 		})
+	}
+}
+
+// TestNewerInvalidIgnoresUnauthorizedAndOlder checks which history records make the runner hold.
+func TestNewerInvalidIgnoresUnauthorizedAndOlder(t *testing.T) {
+	cur := Record{Farmhand: FarmhandTrenchDigger, Status: StatusValid, Block: 100, TxIndex: 3}
+	for name, c := range map[string]struct {
+		r    Record
+		hold bool
+	}{
+		"newer invalid":          {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeAmountAboveCap, Block: 101}, true},
+		"same block later tx":    {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeNotCanonical, Block: 100, TxIndex: 4}, true},
+		"same block earlier tx":  {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeNotCanonical, Block: 100, TxIndex: 2}, false},
+		"older invalid":          {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeBadJSON, Block: 99}, false},
+		"other farmhand":         {Record{Farmhand: FarmhandBalancer, Status: StatusInvalid, Error: CodeBasketSum, Block: 101}, false},
+		"unknown farmhand":       {Record{Status: StatusInvalid, Error: CodeBadJSON, Block: 101}, false},
+		"not owner-authorized":   {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeNotOwner, Block: 101}, false},
+		"wrong target":           {Record{Farmhand: cur.Farmhand, Status: StatusInvalid, Error: CodeWrongTarget, Block: 101}, false},
+		"newer valid other hash": {Record{Farmhand: cur.Farmhand, Status: StatusValid, Block: 101}, false},
+	} {
+		if got := newerInvalid([]Record{cur, c.r}, cur); got != c.hold {
+			t.Errorf("%s: hold %v, want %v", name, got, c.hold)
+		}
 	}
 }

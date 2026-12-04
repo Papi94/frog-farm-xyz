@@ -74,6 +74,9 @@ const (
 	ReasonMissing            = "settings-missing"
 	ReasonIndexerMismatch    = "indexer-mismatch"
 	ReasonFarmhandMismatch   = "farmhand-mismatch"
+	// ReasonNewerInvalid means the owner sent a later settings transaction for the Farmhand that is invalid. The
+	// owner meant to change the routine, so the runner holds instead of running the older settings.
+	ReasonNewerInvalid = "newer-settings-invalid"
 )
 
 // UnverifiedError means the runner must hold with HoldCode. Reason is a code from this package. Transient is true
@@ -106,7 +109,9 @@ func transient(reason string, err error) error {
 // operator's grants. It returns the settings and their settingsHash, which goes into paramsHash and every signed
 // report.
 //
-// Every failure is an *UnverifiedError: the runner holds with HoldCode and never falls back to older settings.
+// Every failure is an *UnverifiedError: the runner holds with HoldCode and never falls back to older settings. It also
+// holds when the owner sent a later settings transaction for this Farmhand that is invalid (ReasonNewerInvalid): the
+// indexer keeps the older settings current, but the owner meant to change them.
 //
 // The indexer chooses which transaction is current. A withholding indexer can serve an older owner-signed document;
 // it cannot serve one the owner never signed, and the permit still bounds every trade.
@@ -121,6 +126,9 @@ func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.A
 	}
 	if vs.Vault != v || rec.Status != StatusValid || rec.Farmhand != farmhand || rec.SettingsHash == nil {
 		return Settings{}, common.Hash{}, unverified(ReasonIndexerMismatch, errors.New("indexer record does not describe valid settings for this vault and Farmhand"))
+	}
+	if newerInvalid(vs.History, rec) {
+		return Settings{}, common.Hash{}, unverified(ReasonNewerInvalid, nil)
 	}
 	chainID, err := chain.ChainID(ctx)
 	if err != nil {
@@ -172,6 +180,25 @@ func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.A
 		return Settings{}, common.Hash{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
 	}
 	return s, s.Hash, nil
+}
+
+// newerInvalid reports whether history has an invalid record for cur's Farmhand after cur whose binding passed, so
+// the owner sent it. Records that failed the binding were not owner-authorized and are ignored, as are records whose
+// Farmhand could not be read.
+func newerInvalid(history []Record, cur Record) bool {
+	for _, r := range history {
+		if r.Farmhand != cur.Farmhand || r.Status != StatusInvalid {
+			continue
+		}
+		switch r.Error {
+		case CodeTxFailed, CodeWrongTarget, CodeNotOwner, CodeNoOwnerEvent:
+			continue
+		}
+		if r.Block > cur.Block || (r.Block == cur.Block && r.TxIndex > cur.TxIndex) {
+			return true
+		}
+	}
+	return false
 }
 
 func stableOf(s Settings) string {

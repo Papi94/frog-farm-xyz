@@ -90,12 +90,12 @@ var ownerABI = func() abi.ABI {
 	return a
 }()
 
-func (c EthChain) call(ctx context.Context, to common.Address, method string, args ...any) ([]any, error) {
+func (c EthChain) call(ctx context.Context, block *big.Int, to common.Address, method string, args ...any) ([]any, error) {
 	data, err := ownerABI.Pack(method, args...)
 	if err != nil {
 		return nil, err
 	}
-	out, err := ethclient.NewClient(c.RPC).CallContract(ctx, ethereum.CallMsg{To: &to, Data: data}, nil)
+	out, err := ethclient.NewClient(c.RPC).CallContract(ctx, ethereum.CallMsg{To: &to, Data: data}, block)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (c EthChain) call(ctx context.Context, to common.Address, method string, ar
 
 // Owner returns the vault's current owner.
 func (c EthChain) Owner(ctx context.Context, v common.Address) (common.Address, error) {
-	out, err := c.call(ctx, v, "owner")
+	out, err := c.call(ctx, nil, v, "owner")
 	if err != nil {
 		return common.Address{}, err
 	}
@@ -115,13 +115,25 @@ func (c EthChain) Owner(ctx context.Context, v common.Address) (common.Address, 
 	return a, nil
 }
 
-// Permit reads the stable's decimals and every grant of c.Operator on the vault, at the latest block.
+// pinned makes every contract call at one block.
+type pinned struct {
+	c     *ethclient.Client
+	block *big.Int
+}
+
+func (p pinned) CallContract(ctx context.Context, msg ethereum.CallMsg, _ *big.Int) ([]byte, error) {
+	return p.c.CallContract(ctx, msg, p.block)
+}
+
+// Permit reads the stable's decimals and every grant of c.Operator on the vault, all at the latest block's number,
+// so the grants and the time come from one state.
 func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit, error) {
 	id, err := c.ChainID(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var head *struct {
+		Number    hexutil.Uint64 `json:"number"`
 		Timestamp hexutil.Uint64 `json:"timestamp"`
 	}
 	if err := c.RPC.CallContext(ctx, &head, "eth_getBlockByNumber", "latest", false); err != nil {
@@ -130,7 +142,8 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 	if head == nil {
 		return nil, errors.New("no latest block")
 	}
-	out, err := c.call(ctx, stable, "decimals")
+	block := new(big.Int).SetUint64(uint64(head.Number))
+	out, err := c.call(ctx, block, stable, "decimals")
 	if err != nil {
 		return nil, fmt.Errorf("stable decimals: %w", err)
 	}
@@ -138,7 +151,7 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 	if !ok {
 		return nil, errors.New("decimals(): unexpected result")
 	}
-	out, err = c.call(ctx, v, "nextGrantId")
+	out, err = c.call(ctx, block, v, "nextGrantId")
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +163,7 @@ func (c EthChain) Permit(ctx context.Context, v, stable common.Address) (*Permit
 		return nil, fmt.Errorf("vault has more than %d grants", MaxPermitGrants)
 	}
 	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec}
-	vc := vault.NewClient(ethclient.NewClient(c.RPC), v)
+	vc := vault.NewClient(pinned{c: ethclient.NewClient(c.RPC), block: block}, v)
 	for i := uint64(1); i < next.Uint64(); i++ {
 		g, err := vc.GetGrant(ctx, new(big.Int).SetUint64(i))
 		if err != nil {
