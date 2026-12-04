@@ -51,6 +51,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants/{grantId}/reports", h.reports)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/executions", h.executions)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/owner-calls", h.ownerCalls)
+	h.mux.HandleFunc("GET /v1/vaults/{vault}/settings", h.settings)
 	h.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fail(w, http.StatusNotFound, "not-found") })
 	return h, nil
 }
@@ -289,6 +290,22 @@ func (h *Handler) ownerCalls(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, page(items, total, p))
+}
+
+// settings serves the vault's Farmhand settings: the latest valid record per Farmhand and every settings
+// transaction in chain order, each with its settingsHash, transaction, block, and status or error code. Settings come
+// only from owner transactions on the chain; there is no write endpoint.
+func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
+	v, good := address(w, r.PathValue("vault"))
+	if !good {
+		return
+	}
+	vs, found := h.st.Settings(v)
+	if !found {
+		fail(w, http.StatusNotFound, "unknown-vault")
+		return
+	}
+	ok(w, vs)
 }
 
 func vaultAndPage(w http.ResponseWriter, r *http.Request) (common.Address, store.Page, bool) {

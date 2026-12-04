@@ -9,6 +9,10 @@
 // step or the next one, and stops the follower with ErrDeepReorg instead of serving facts from an abandoned fork.
 // The cursor check also fails when the canonical head is below the cursor block, or when the node reports the cursor
 // block as not found; only other RPC errors are treated as transient and retried.
+//
+// For every transaction in which a followed vault emitted GrantCreated or AdapterSet, the follower also fetches the
+// transaction and its receipt and records the calldata after the vault call (the Farmhand settings suffix), with the
+// sender, target, and status. The store evaluates the settings when it applies the batch.
 package follow
 
 import (
@@ -27,6 +31,7 @@ import (
 	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 // Block is the part of a block header the follower uses.
@@ -42,6 +47,8 @@ type RPC interface {
 	// BlockByNumber returns an error wrapping ethereum.NotFound when the node has no block at that height.
 	BlockByNumber(ctx context.Context, n uint64) (Block, error)
 	FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types.Log, error)
+	// Transaction returns a mined transaction with its receipt status.
+	Transaction(ctx context.Context, hash common.Hash) (settings.Tx, error)
 }
 
 // EthRPC implements RPC over a JSON-RPC client. It reads block hashes as the node reports them instead of
@@ -92,6 +99,11 @@ func (e EthRPC) FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]types
 		return nil, err
 	}
 	return logs, nil
+}
+
+// Transaction reads a transaction and its receipt.
+func (e EthRPC) Transaction(ctx context.Context, hash common.Hash) (settings.Tx, error) {
+	return settings.EthChain{RPC: e.C}.Transaction(ctx, hash)
 }
 
 // Config bounds the follower.
@@ -355,5 +367,41 @@ func (f *Follower) batch(ctx context.Context, from, to uint64, logs []types.Log)
 		return store.ChainBatch{}, err
 	}
 	b.ToHash = last.Hash
+	if b.Txs, err = f.settingsTxs(ctx, b.Logs); err != nil {
+		return store.ChainBatch{}, err
+	}
 	return b, nil
+}
+
+// settingsTxs fetches every transaction in which a vault emitted GrantCreated or AdapterSet and keeps those whose
+// calldata carries a settings suffix, or the suffix magic in calldata that does not split cleanly.
+func (f *Follower) settingsTxs(ctx context.Context, logs []store.RawLog) ([]store.TxFact, error) {
+	var out []store.TxFact
+	seen := map[common.Hash]bool{}
+	for _, l := range logs {
+		if l.Address == f.cfg.Factory || seen[l.TxHash] ||
+			!settings.IsOwnerEvent(&types.Log{Address: l.Address, Topics: l.Topics}, l.Address) {
+			continue
+		}
+		seen[l.TxHash] = true
+		tx, err := f.rpc.Transaction(ctx, l.TxHash)
+		if err != nil {
+			return nil, err
+		}
+		if tx.Block != l.Block || tx.BlockHash != l.BlockHash {
+			return nil, errInconsistent
+		}
+		fact := store.TxFact{Vault: l.Address, Hash: l.TxHash, Block: l.Block, TxIndex: l.TxIndex, From: tx.From, To: tx.To, Status: tx.Status}
+		_, suffix, err := settings.SplitCalldata(tx.Input)
+		switch {
+		case err != nil && settings.HasMagic(tx.Input):
+			fact.SplitError = settings.CodeOf(err)
+		case err != nil || len(suffix) == 0:
+			continue
+		default:
+			fact.Suffix = suffix
+		}
+		out = append(out, fact)
+	}
+	return out, nil
 }

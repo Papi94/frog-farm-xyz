@@ -204,3 +204,8 @@ func (f *FakeGrants) GetGrant(_ context.Context, v common.Address, id *big.Int) 
 	}
 	return f.grants[v.Hex()+"/"+id.String()], nil
 }
+
+// AdapterSet builds an AdapterSet log.
+func AdapterSet(t testing.TB, v, adapter common.Address, enabled bool, at At) store.RawLog {
+	return raw(v, at, []common.Hash{topic0("AdapterSet"), addrTopic(adapter)}, pack(t, "AdapterSet", enabled))
+}

@@ -100,7 +100,7 @@ func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
 		lock.Close()
 		return nil, err
 	}
-	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.Factory), logger: logger}
+	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger}
 	if err := s.replay(); err != nil {
 		s.Close()
 		return nil, err
@@ -322,7 +322,15 @@ func (s *Store) CommitChain(b ChainBatch, persist bool) error {
 			return errors.New("store: logs are not in chain order")
 		}
 	}
-	if len(b.Logs) > 0 {
+	for i, t := range b.Txs {
+		if t.Block < b.From || t.Block > b.To {
+			return errors.New("store: settings transaction outside the batch range")
+		}
+		if i > 0 && (t.Block < b.Txs[i-1].Block || (t.Block == b.Txs[i-1].Block && t.TxIndex <= b.Txs[i-1].TxIndex)) {
+			return errors.New("store: settings transactions are not in chain order")
+		}
+	}
+	if len(b.Logs) > 0 || len(b.Txs) > 0 {
 		persist = true
 	}
 	if persist {
