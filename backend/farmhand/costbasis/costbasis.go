@@ -242,11 +242,13 @@ func SellGrantLimits(buyBudget *big.Int, pr Prices) (maxPerTrade, total *big.Int
 	return at(SellGrantPerTradePct), at(SellGrantTotalPct), nil
 }
 
-// Exit is the state of a take-profit exit on a position: the sale in progress, if any. A sale in progress is the run
-// of sells at the end of the fills, with no buy after them; its target is sharePct percent of the units held just
-// before its first sell (all of them at 100), and it is done once the run has sold the target.
+// Exit is the state of a take-profit exit on a position: the sale in progress under the current settings, if any.
+// The sale in progress is the run of sells at the end of the fills, with no buy after them, from its first sell at
+// or after the time the current settings took effect. Its target is sharePct percent of the units held just before
+// that sell (all of them at 100), and it is done once the run has sold the target. Sells under earlier settings are
+// never part of it: they count in the position, and new owner settings start a fresh exit on what is left.
 type Exit struct {
-	// Open is true when the fills end in a run of sells.
+	// Open is true when such a run exists.
 	Open bool `json:"open"`
 	// Target, Sold, and Remaining are the run's target, what it sold, and what is left, in raw asset units.
 	// Remaining is never above the units still held.
@@ -257,12 +259,16 @@ type Exit struct {
 	Start int `json:"start"`
 }
 
-// ExitOf finds the sale in progress at the end of fills for a take-profit of sharePct. Fills must Compute.
-func ExitOf(fills []Fill, sharePct int64) (Exit, error) {
+// ExitOf finds the sale in progress at the end of fills for a take-profit of sharePct under settings that took
+// effect at since; a zero since counts every sell. Fills must Compute.
+func ExitOf(fills []Fill, sharePct int64, since time.Time) (Exit, error) {
 	e := Exit{Target: new(big.Int), Sold: new(big.Int), Remaining: new(big.Int), Start: -1}
 	i := len(fills)
 	for i > 0 && fills[i-1].Side == Sell {
 		i--
+	}
+	for i < len(fills) && fills[i].At.Before(since) {
+		i++
 	}
 	if i == len(fills) {
 		return e, nil

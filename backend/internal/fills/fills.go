@@ -66,6 +66,11 @@ type Receipts interface {
 	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
 }
 
+// Nonces reads an account's nonce at a block, nil for the latest. *ethclient.Client satisfies it.
+type Nonces interface {
+	NonceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (uint64, error)
+}
+
 // Logs is the chain surface a rebuild needs. *ethclient.Client satisfies it.
 type Logs interface {
 	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
@@ -84,6 +89,11 @@ type Reconciler struct {
 	// Receipts settles trades whose receipt the runner did not read in time. Nil leaves them pending, which holds
 	// every sale.
 	Receipts Receipts
+	// Nonces and Operator settle a pending trade that can never land: one with no receipt whose nonce the operator's
+	// mined nonce has passed, because another transaction used it (it was dropped and replaced). Nil leaves such a
+	// trade pending.
+	Nonces   Nonces
+	Operator common.Address
 	// MaxRange is the largest eth_getLogs block range; zero means 2000.
 	MaxRange uint64
 	// StatePath is the checkpoint file. Empty keeps the checkpoint in memory only.
@@ -263,6 +273,12 @@ func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade
 		}
 		rc, err := r.Receipts.TransactionReceipt(ctx, common.HexToHash(t.TxHash))
 		if err != nil || rc == nil {
+			if r.replaced(ctx, t) {
+				t.Pending = false
+				out[i] = t
+				pc.Replaced++
+				continue
+			}
 			pc.Unknown++
 			continue
 		}
@@ -287,6 +303,21 @@ func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade
 		out[i] = t
 	}
 	return out, pc
+}
+
+// replaced reports whether a trade without a receipt can never land: the operator's mined nonce is past its nonce,
+// so another transaction took that nonce. The receipt is read again first, so a trade that landed just now is not
+// taken for a replaced one.
+func (r *Reconciler) replaced(ctx context.Context, t sdk.Trade) bool {
+	if r.Nonces == nil || t.Nonce == nil || r.Operator == (common.Address{}) {
+		return false
+	}
+	mined, err := r.Nonces.NonceAt(ctx, r.Operator, nil)
+	if err != nil || mined <= *t.Nonce {
+		return false
+	}
+	rc, err := r.Receipts.TransactionReceipt(ctx, common.HexToHash(t.TxHash))
+	return errors.Is(err, ethereum.NotFound) && rc == nil
 }
 
 // Verify reconciles book with the indexer's totals and, on a mismatch, the chain. trigger names why it ran, such as

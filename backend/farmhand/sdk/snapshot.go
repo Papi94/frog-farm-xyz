@@ -180,6 +180,9 @@ type Trade struct {
 	// TxHash and Block locate the transaction, when it was sent; Block is set once its receipt was read.
 	TxHash string `json:"txHash,omitempty"`
 	Block  uint64 `json:"block,omitempty"`
+	// Nonce is the operator nonce the transaction was sent with, when known. A pending trade whose nonce the chain has
+	// since used for another transaction can never land.
+	Nonce *uint64 `json:"nonce,omitempty"`
 }
 
 // Last returns the newest trade on asset and side.
@@ -273,6 +276,10 @@ func (s Snapshot) Clone() Snapshot {
 		out.Book.Trades = make([]Trade, len(s.Book.Trades))
 		for i, t := range s.Book.Trades {
 			t.Amount, t.Out = cloneInt(t.Amount), cloneInt(t.Out)
+			if t.Nonce != nil {
+				n := *t.Nonce
+				t.Nonce = &n
+			}
 			out.Book.Trades[i] = t
 		}
 	}

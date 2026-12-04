@@ -369,3 +369,40 @@ func TestPendingSaleUnknownStaysPending(t *testing.T) {
 		t.Fatalf("reverted = %+v %+v", pc, book[len(book)-1])
 	}
 }
+
+type nonces struct {
+	mined uint64
+	calls int
+}
+
+func (n *nonces) NonceAt(_ context.Context, a common.Address, _ *big.Int) (uint64, error) {
+	n.calls++
+	if a != operator {
+		return 0, errors.New("wrong account")
+	}
+	return n.mined, nil
+}
+
+// A sale that was dropped and replaced never mines: once the operator's mined nonce passes its nonce and it still has
+// no receipt, it is settled as no fill and stops blocking sales. While its nonce is unused it stays pending.
+func TestReplacedPendingTradeIsSettled(t *testing.T) {
+	w := twoBuys()
+	r := w.reconciler("")
+	n := &nonces{mined: 5}
+	r.Nonces, r.Operator = n, operator
+	five := uint64(5)
+	stuck := sdk.Trade{Time: now, Side: sdk.ActionSell, Asset: "tWBTC", Amount: big.NewInt(1), Pending: true,
+		TxHash: common.BigToHash(big.NewInt(888)).Hex(), Nonce: &five}
+	book, pc := r.Resolve(context.Background(), append(w.book(), stuck))
+	if pc.Unknown != 1 || pc.Replaced != 0 || !r.Pending(book) {
+		t.Fatalf("nonce 5 not yet used: %+v", pc)
+	}
+	n.mined = 6
+	book, pc = r.Resolve(context.Background(), book)
+	if pc.Replaced != 1 || r.Pending(book) || book[len(book)-1].Filled {
+		t.Fatalf("replaced: %+v %+v", pc, book[len(book)-1])
+	}
+	if res := r.Verify(context.Background(), book, "pre-sell", 0); !res.OK {
+		t.Fatalf("after settling: %+v", res.Record)
+	}
+}

@@ -68,29 +68,36 @@ const (
 	CodeTPPartial  sdk.Code = "take-profit-partial"
 	CodeSellTooLow sdk.Code = "sell-permission-too-small"
 	CodeBasisError sdk.Code = "basis-invalid"
+	// CodeSalePendingUnknown: a sent sale has no receipt after pendingQuiet. It still blocks every sale.
+	CodeSalePendingUnknown sdk.Code = "sale-pending-unknown"
 )
+
+// pendingQuiet is how long a sent sale may wait for its receipt before the hold names it as unknown. The hold is the
+// same either way: no sale goes out while a previous sale's outcome is unknown.
+const pendingQuiet = 10 * time.Minute
 
 // journal is the plain-language catalog. No parentheses and no em dashes.
 var journal = map[sdk.Code]string{
-	CodeDip24h:     "Bought {amount} of {asset}. {asset} dropped {drop} in 24 hours.",
-	CodeBelowHigh:  "Bought {amount} of {asset}. {asset} is {below} below its {days} day high of {high}.",
-	CodeBelowAvg:   "Bought {amount} of {asset}. {asset} is {below} below its {days} day average of {avg}.",
-	CodeDeeperDip:  "The dip was at least {times} times the trigger, so the buy asked for {size} instead of {base}.",
-	CodeNoDip:      "Held. No dip big enough yet. The closest trigger waits for {need} and {asset} is down {depth}.",
-	CodeCooldown:   "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
-	CodeMaxBuys:    "Held. Already bought {count} times in the last 24 hours, the most allowed.",
-	CodeSourceGap:  "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, at or above the {limit} limit.",
-	CodeNoHistory:  "Held. Not enough price history to check the {trigger} trigger.",
-	CodeMismatch:   "Held. The settings do not match this vault, chain or asset.",
-	CodeBookUnread: "Held. Past buys could not be read, so the pace cannot be checked.",
-	CodeTPWaiting:  "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
-	CodeTPSold:     "Sold {amount} to take profit on {asset}. It was up {upNowPct} on its cost of {basis}, past the +{targetPct} line.",
-	CodeFinished:   "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
-	CodeTPPending:  "Held. A sale of {asset} was sent and its outcome is not known yet, so no other sale is made until it is.",
-	CodeTPPartial:  "Took part of the profit on {asset}: sold {sold} of {target}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
-	CodeSellTooLow: "Held the take-profit sale. The sell permission for {asset} has {allowed} left, less than the {need} still to sell. Raise the sell limit to finish.",
-	CodeTPRearm:    "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
-	CodeBasisError: "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
+	CodeDip24h:             "Bought {amount} of {asset}. {asset} dropped {drop} in 24 hours.",
+	CodeBelowHigh:          "Bought {amount} of {asset}. {asset} is {below} below its {days} day high of {high}.",
+	CodeBelowAvg:           "Bought {amount} of {asset}. {asset} is {below} below its {days} day average of {avg}.",
+	CodeDeeperDip:          "The dip was at least {times} times the trigger, so the buy asked for {size} instead of {base}.",
+	CodeNoDip:              "Held. No dip big enough yet. The closest trigger waits for {need} and {asset} is down {depth}.",
+	CodeCooldown:           "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
+	CodeMaxBuys:            "Held. Already bought {count} times in the last 24 hours, the most allowed.",
+	CodeSourceGap:          "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, at or above the {limit} limit.",
+	CodeNoHistory:          "Held. Not enough price history to check the {trigger} trigger.",
+	CodeMismatch:           "Held. The settings do not match this vault, chain or asset.",
+	CodeBookUnread:         "Held. Past buys could not be read, so the pace cannot be checked.",
+	CodeTPWaiting:          "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
+	CodeTPSold:             "Sold {amount} to take profit on {asset}. It was up {upNowPct} on its cost of {basis}, past the +{targetPct} line.",
+	CodeFinished:           "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
+	CodeTPPending:          "Held. A sale of {asset} was sent and its outcome is not known yet, so no other sale is made until it is.",
+	CodeSalePendingUnknown: "Held. A sale of {asset} sent {age} ago is waiting to confirm, so no other sale is made until it does. Transaction 0x{tx}.",
+	CodeTPPartial:          "Took part of the profit on {asset}: sold {sold} of {target}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
+	CodeSellTooLow:         "Held the take-profit sale. The sell permission for {asset} has {allowed} left, less than the {need} still to sell. Raise the sell limit to finish.",
+	CodeTPRearm:            "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
+	CodeBasisError:         "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
 }
 
 // Signals Trench Digger reads, per asset market. The ticker and the round are required because every tick
@@ -301,7 +308,13 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 	asset, stable := snap.Asset.Token, snap.Stable
 	for _, tr := range snap.Book.Trades {
 		if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && tr.Pending && !tr.Filled && !tr.DryRun {
-			return hold(sdk.R(CodeTPPending))
+			age := snap.Now.Sub(tr.Time)
+			if age < pendingQuiet || len(tr.TxHash) != 66 {
+				return hold(sdk.R(CodeTPPending))
+			}
+			// Past the usual confirmation time: name the transaction so the owner and the operator can find it.
+			return hold(sdk.R(CodeSalePendingUnknown, sdk.Name("tx", tr.TxHash[2:]), sdk.Seconds("age", age.Round(time.Minute)),
+				sdk.At("sent", tr.Time)))
 		}
 	}
 	fills := costbasis.BookFills(snap.Book.Trades, asset.Symbol)
@@ -309,12 +322,13 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 	if err != nil {
 		return hold(sdk.R(CodeBasisError))
 	}
-	run, err := costbasis.ExitOf(fills, s.Exit.SellSharePct)
+	// The sale in progress counts only sells under the current settings: new owner settings start one fresh exit on
+	// what is left, with its own target, and never re-arm a finished or partial one beyond its target.
+	run, err := costbasis.ExitOf(fills, s.Exit.SellSharePct, snap.Book.ResetAt)
 	if err != nil {
 		return hold(sdk.R(CodeBasisError))
 	}
-	// A sale before the current settings took effect belongs to earlier settings: new owner settings start fresh.
-	current := run.Open && !fills[run.Start].At.Before(snap.Book.ResetAt)
+	current := run.Open
 	amt := func(key string, v *big.Int) sdk.Field { return sdk.Amount(key, v, asset.Decimals, asset.Symbol) }
 	stop := s.Exit.After == AfterStop
 	if stop && current && run.Remaining.Sign() == 0 {
@@ -357,7 +371,9 @@ func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []s
 		}
 		return sdk.Intent{}, []sdk.Reason{r}, false
 	}
-	armed := pos.Sells == 0 || pos.BuysSinceSell > 0 || !current
+	// With no sale in progress under these settings, a due sale starts one. A completed one waits: with stop it is
+	// finished above, and with repeat it re-arms only when a buy ends the run of sells.
+	armed := !current
 	switch {
 	case prog.Reached && armed:
 		amount := costbasis.SellAmount(pos.Units, s.Exit.SellSharePct)

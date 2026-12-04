@@ -123,7 +123,7 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		// decides a sale on a book that may miss one.
 		book, pc := r.Basis.Resolve(ctx, r.Book)
 		r.Book, pending = book, &pc
-		if pc.Landed+pc.Failed > 0 {
+		if pc.Landed+pc.Failed+pc.Replaced > 0 {
 			r.basisDue = true
 		}
 	}
@@ -311,6 +311,10 @@ func tradeFrom(now time.Time, o *sdk.Order, e *exec.Result, dryRun bool) (sdk.Tr
 	if !t.DryRun {
 		t.TxHash, t.Block = e.TxHash, e.Block
 		t.Pending = e.Status == exec.StatusPending
+		if e.Nonce != nil {
+			n := *e.Nonce
+			t.Nonce = &n
+		}
 	}
 	if len(e.Executed) > 0 {
 		if x := e.Executed[0]; x.AmountIn != nil && x.AmountIn.Sign() > 0 {
