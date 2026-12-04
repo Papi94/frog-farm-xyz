@@ -2,11 +2,14 @@ package fleet
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rpc"
 )
 
 // NonceManager is the fleet's single nonce source for its operator. Every unit's executor and preflight read the
@@ -46,10 +49,14 @@ func (n *NonceManager) PendingNonceAt(ctx context.Context, account common.Addres
 	return got, nil
 }
 
-// SendTransaction sends tx and, when the node accepts it, counts its nonce. A send error leaves the count alone: the
-// node may or may not hold the transaction, and its own pending nonce says which.
+// SendTransaction sends tx and, when the node may hold it, counts its nonce. Only a JSON-RPC error answer, which is
+// the node rejecting the transaction, leaves the count alone, unless it says the node already knows the transaction.
+// Any other error (a timeout, a dropped connection, an HTTP error) is ambiguous: the node may have accepted it, and a
+// relay whose pending nonce reports only mined transactions, such as Hedera's, would hand the same nonce out again.
+// So it is counted, and the ttl bounds the stall if the transaction was in fact lost.
 func (n *NonceManager) SendTransaction(ctx context.Context, tx *types.Transaction) error {
-	if err := n.Backend.SendTransaction(ctx, tx); err != nil {
+	err := n.Backend.SendTransaction(ctx, tx)
+	if err != nil && sendRejected(err) {
 		return err
 	}
 	n.mu.Lock()
@@ -58,5 +65,16 @@ func (n *NonceManager) SendTransaction(ctx context.Context, tx *types.Transactio
 		n.next = tx.Nonce() + 1
 	}
 	n.set, n.at = true, n.now()
-	return nil
+	return err
+}
+
+// sendRejected reports whether a send error is the node's definite refusal of the transaction: a JSON-RPC error
+// answer other than "already known".
+func sendRejected(err error) bool {
+	var re rpc.Error
+	if !errors.As(err, &re) {
+		return false
+	}
+	msg := strings.ToLower(re.Error())
+	return !strings.Contains(msg, "already known") && !strings.Contains(msg, "known transaction")
 }

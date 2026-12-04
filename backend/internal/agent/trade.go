@@ -184,6 +184,15 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if a.o.Chain.IsHouseOperator(op) {
 		return hold(HoldHouseOperator)
 	}
+	// Resolve earlier signed executes first: their outcomes feed the breaker, and an unresolved one blocks a new nonce.
+	if code, terr := a.reconcileSent(ctx, dir, op, &t); terr != nil {
+		return nil, terr
+	} else if code != "" {
+		return hold(code)
+	}
+	if t.Breaker.Latched {
+		return hold(HoldBreakerOpen)
+	}
 
 	st, terr := a.readLimits(ctx, id)
 	if terr != nil {
@@ -284,6 +293,10 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if terr != nil {
 		return nil, terr
 	}
+	price, tip, code := capFee(a.o.Actions.Guards.feeCap, a.o.Chain.FeeMode == FeeModeLegacy, a.o.Chain.ExecuteGasLimit, price, tip, st.head)
+	if code != "" {
+		return hold(code)
+	}
 	maxCost := new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit))
 	t.GasPriceWei, t.MaxGasCostWei = decPtr(price), decPtr(maxCost)
 	t.GasPriceGwei, t.MaxGasCostNative = a.gasUnits(price)
@@ -353,6 +366,15 @@ func (a *Agent) broadcast(ctx context.Context, dir string, t Trade, msg ethereum
 	}
 	h, n := signed.Hash().Hex(), u64(nonce)
 	t.TxHash, t.Nonce = &h, &n
+	// The pending record is synced before the send; a send error or a missing receipt leaves it for reconcileSent.
+	deadline := ""
+	if t.Deadline != nil {
+		deadline = *t.Deadline
+	}
+	if terr := a.recordSent(signed, op, t.GrantID, deadline); terr != nil {
+		return nil, terr
+	}
+	a.noteBroadcast()
 	if err := s.SendTransaction(ctx, signed); err != nil {
 		t.Status = TradeSendFailed
 		return t, nil
@@ -392,6 +414,8 @@ func (a *Agent) broadcast(ctx context.Context, dir string, t Trade, msg ethereum
 		return nil, fail(CodeStateUnavailable)
 	}
 	t.Breaker = TradeBreaker{ConsecutiveReverts: br.ConsecutiveReverts, Latched: br.Latched}
+	// The outcome is on the breaker; a failed removal only makes the next call reconcile this receipt again.
+	_ = a.resolveSent(op, nonce, signed.Hash())
 	return t, nil
 }
 

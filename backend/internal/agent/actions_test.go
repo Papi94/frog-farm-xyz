@@ -89,7 +89,9 @@ func newRig(t *testing.T, o rigOptions) *actionRig {
 	case o.reporter:
 		keys = agent.NewKeys(nil, repKey)
 	}
-	act := agent.ActionOptions{StateDir: r.stateDir, IngestHTTP: r.ingest.Client(), PollInterval: time.Millisecond, ReceiptTimeout: time.Second}
+	act := agent.ActionOptions{StateDir: r.stateDir, IngestHTTP: r.ingest.Client(), PollInterval: time.Millisecond, ReceiptTimeout: time.Second,
+		// The fixture clock stands still, so the trade cooldown is off here; guards_test.go covers it.
+		Guards: agent.GuardOptions{TradeMinInterval: -1}}
 	if o.live && !o.noSender {
 		act.Sender = client
 	}

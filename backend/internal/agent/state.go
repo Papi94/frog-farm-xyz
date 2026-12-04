@@ -47,6 +47,8 @@ type ActionOptions struct {
 	ReceiptTimeout time.Duration
 	// PollInterval is the receipt poll interval. Default 2 s.
 	PollInterval time.Duration
+	// Guards are the write throttle and the execute fee cap (writelimit.go, feecap.go).
+	Guards GuardOptions
 }
 
 func (o *ActionOptions) check(practice bool) error {
