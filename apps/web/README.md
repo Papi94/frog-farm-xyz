@@ -29,7 +29,6 @@ Exceptions are narrow and commented in that file: one `trustPolicyExclude` for a
 ```sh
 cd apps/web
 pnpm install --frozen-lockfile
-cp .env.example .env.local   # fill in deployed addresses
 pnpm dev                     # http://localhost:3000
 pnpm lint                    # ESLint, zero warnings allowed
 pnpm test                    # Vitest unit tests
@@ -37,7 +36,7 @@ pnpm build                   # production build
 pnpm typecheck               # tsc --noEmit
 ```
 
-To show the app without a wallet, build or run it with `NEXT_PUBLIC_DEMO_MODE=true` (see [Demo mode](#demo-mode)).
+The landing page is public. Connect an injected wallet to discover the farms it owns. Base Sepolia opens by default, with Hedera testnet available from the network picker.
 
 ## Screens
 
@@ -48,33 +47,30 @@ To show the app without a wallet, build or run it with `NEXT_PUBLIC_DEMO_MODE=tr
 | `/deploy` | `factory.createVault(owner)`, and adding an existing vault by address after a factory check |
 | `/farm` | Farm map: field cards over the farm art (Map/List), totals, noticeboard, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
-| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip on Base, Hopper on the Hedera testnet demo) and the schema-driven working instructions |
+| `/farmhands`, `/configure` | Farmhand catalogue (Blue Chip for Base mainnet, Hopper for the testnets) and the schema-driven working instructions |
 | `/permissions` | Parameters → Permissions → Review & sign: adapter, token whitelist, grants with rate limits, exact preview, one `multicall` |
 | `/revoke` | Revoke selected grants, or any older grant by id |
-| `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera demo adapter, KyberSwap pending review |
+| `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera testnet inventory adapter, KyberSwap pending review |
 | `/activity` | Vault events with filters, search and an event inspector |
 | `/withdraw` | `withdraw`, and under Advanced the `ownerExecute` panel |
-| `/settings`, `/states` | Display preferences and chain configuration; loading, empty, error, rate-limit and transaction states |
-| `/style`, `/components`, `/index` | Style tile, component workshop and screen index, only with `NEXT_PUBLIC_SHOW_DESIGN_ROUTES=true` (otherwise 404) |
+| `/settings` | Display preferences and chain configuration |
 
 The header has the screen search (Cmd/Ctrl+K), a network picker, and the wallet button. Vault screens take the vault from `?vault=` and default to the owner's first field.
 
 ## Configuration
 
-Chain settings live in one typed module, [`src/config/chains.ts`](src/config/chains.ts):
+Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testnet factories, adapters, and operator come from [`src/config/deployments.json`](src/config/deployments.json). Run `node scripts/sync-deployments.mjs` from `apps/web` to refresh the checked-in config from the published deployment records. Tests check the config against those records.
 
-Set the optional public operator addresses in [`.env.example`](.env.example) to make the chain's Farmhand selectable in the permit picker. Leave them blank to enter the operator under **Adjust**.
-
-| Chain | Id | Pre-configured |
+| Chain | ID | Availability |
 | --- | --- | --- |
-| Base | 8453 | USDC, NVDAc, AAPLc, TSLAc, GOOGLc (B20, 8 decimals); Chainlink USDC/USD, Coinbase NVDA and GOOGL feeds; sequencer uptime feed; Uniswap v3 SwapRouter02, QuoterV2 and the NVDAc/USDC 0.3% pool; v4 PoolManager, StateView, Quoter, and two exact PoolKeys (NVDAc/USDC behind the DynamicFee hook, hookless GOOGLc/USDC) |
-| Hedera testnet | 296 | Chainlink BTC/USD, ETH/USD and USDC/USD testnet feeds; tUSDC and tWBTC demo tokens and the OracleSwapAdapter from environment variables; no sequencer feed |
+| Base Sepolia | 84532 | Live factory and Uniswap v3 adapter. USDC/WETH Chainlink feeds are configured. Observed WETH buy quotes fell below the Standard oracle floor despite pool liquidity. |
+| Hedera testnet | 296 | Live factory, test tUSDC and tWBTC, Chainlink USDC/USD and BTC/USD feeds, and the OracleSwapAdapter. |
+| Base mainnet | 8453 | Awaiting deployment. Tokenized stocks are listed here only. |
+| Hedera mainnet | 295 | Awaiting deployment. |
 
-AAPLc and TSLAc have no feed in config. The wizard requires the owner to enter a verified feed before whitelisting them with the oracle check on.
+The same public testnet operator is configured on both testnets. The Farmhand service is currently offline. [`.env.example`](.env.example) lists optional overrides. Supply a factory's deployment block when overriding its address. Every `NEXT_PUBLIC_*` value ships in the browser bundle.
 
-Deployment addresses come from `NEXT_PUBLIC_*` variables (see [`.env.example`](.env.example)): factories and their deploy blocks, the v3 and v4 adapters, the Hedera demo adapter and tokens, optional RPC URLs, and the default chain. Empty values mean "not deployed" and the UI says so. Malformed values are ignored and reported in a banner. Every `NEXT_PUBLIC_*` value ships in the browser bundle, so never put secrets there.
-
-Vault discovery reads `VaultCreated(owner, vault)` events from the factory in bounded `eth_getLogs` chunks (`logChunkBlocks`), starting at the deploy block but never scanning more than `maxScanBlocks` per refresh.
+Discovery scans the factory's `VaultCreated` events from deployment and checks each vault's current owner on-chain, including transferred vaults. A provider range error splits the request into smaller ranges. Scans have a request limit and show an error when the configured RPC cannot cover the requested history.
 
 ### Vault origin
 
@@ -94,7 +90,7 @@ The generated files are committed so the app builds without a Solidity toolchain
 ## What the app does
 
 - **Farm map.** Select a plot with a pointer or keyboard. The selected-field pane shows its Chainlink USD estimate (or token balances), Farmhand, spend caps, budgets, remaining executions and UTC resets. A field shows the rate-limit scene when every enabled active grant has exhausted its current window. Larger farms show the four most relevant plots with active fields first. Open **+N more fields** or **List** to see every vault.
-- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. A feature flag adds the separate signed-report ledger.
+- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. Signed reports appear in a separate ledger when an indexer is configured.
 - **Permissions.** One owner transaction, `vault.multicall([setAdapter, setTokens, grant])`:
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.
   2. Token whitelist: per token, Chainlink USD feed (pre-filled), max spread (default 100 bps, cap 2,500), and max feed age (default 25 h). Disabling the oracle check sits under **Advanced** and needs an explicit confirmation.
@@ -106,18 +102,13 @@ The generated files are committed so the app builds without a Solidity toolchain
 
 Model output, API responses, and operator requests never reach this app's signing paths. Every transaction the owner signs is built locally from form input and shown in full first.
 
-## Demo mode
+## Signed reports
 
-`NEXT_PUBLIC_DEMO_MODE=true` replaces every chain read with the staged prototype's sample farm ([`src/demo/fixture.ts`](src/demo/fixture.ts)): Clover Field, Oat Meadow, Reed Patch and South Acre, with USDC and NVDAc balances, buy and sell grants in active, revoked and expired states, an open rate-limit window, and on-chain style events. All identities are fake `0xde30…` addresses. The header shows a **DEMO DATA** tag, every screen shows a demo banner, no wallet connects, and nothing is signed or simulated. Previews can still be built locally.
+Set `NEXT_PUBLIC_INDEXER_URL` to the public read API base and allow the app origin in the indexer's CORS configuration. When the URL is blank, Activity shows **Reports not connected** alongside chain events.
 
-## Feature flags
+The browser checks reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. Execution notes appear beside matching on-chain events, which supply the executed amounts.
 
-- `NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS` (default `false`) is reserved for agent-proposed owner transactions ([design.md](../../design.md#agent-proposed-transactions-feature-flagged)). The slot in [`src/components/AgentProposals.tsx`](src/components/AgentProposals.tsx) renders nothing even when the flag is on.
-- `NEXT_PUBLIC_FEATURE_FARMHAND_REPORTS` (default `false`) shows signed Farmhand reports in Activity. Set `NEXT_PUBLIC_INDEXER_URL` to the public read API base and allow the app’s origin in the indexer CORS configuration. When the URL is blank, the ledger says **Reports not connected**. Demo mode uses the shared signed vectors and shows verified, invalid and stale examples without an indexer.
-- `NEXT_PUBLIC_DEMO_MODE` (default `false`), above.
-- `NEXT_PUBLIC_SHOW_DESIGN_ROUTES` (default `false`) exposes `/style`, `/components` and `/index`.
-
-The browser checks the reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. A report can be withheld by the indexer. Execution notes only appear with a matching on-chain event and do not supply executed amounts.
+`NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS` (default `false`) is reserved for agent-proposed owner transactions. [`src/components/AgentProposals.tsx`](src/components/AgentProposals.tsx) renders nothing even when the flag is on.
 
 ## Design system, artwork and font
 
@@ -149,9 +140,22 @@ anvil --port 8546 &
 FROGFARM_ANVIL_RPC_URL=http://127.0.0.1:8546 pnpm test anvil
 ```
 
-Start the demo on Base and run the keyboard acceptance script from `apps/web` with Python Playwright and Chromium available. The script checks focus, receipt order, and disabled demo signing at three viewport sizes. Screenshots go to `/tmp/ff-ui-refine/keyboard` by default.
+### Read-only browser smoke
+
+Start the app and run the standalone smoke with Python Playwright, Chromium and Foundry's `cast`. The injected wallet uses the published testnet owner address and refuses every signing or sending method. The test compares public RPC data against the browser and writes screenshots and chain evidence under `/tmp/ff-ui-refine/live-testnet`.
 
 ```sh
-NEXT_PUBLIC_DEMO_MODE=true NEXT_PUBLIC_SHOW_DESIGN_ROUTES=true NEXT_PUBLIC_DEFAULT_CHAIN_ID=8453 pnpm dev -p 3431
-FF_PREVIEW=http://127.0.0.1:3431 python3 -I accessibility/keyboard.py
+pnpm build
+pnpm start -H 127.0.0.1 -p 3436
+CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
 ```
+
+### Signed acceptance for the testnet owner
+
+Run this with your own testnet wallet on **Hedera testnet**. Existing grant #1 in the published farm has already been revoked.
+
+1. Connect the owner wallet, confirm the selected chain and open an owned farm. To test creation, create a fresh farm and check its `VaultCreated` receipt and owner in the explorer.
+2. For a fresh farm, fund it with a small amount of the deployed **test** ERC-20 tokens. Open permissions and review a new oracle-protected permit using the testnet operator. Compare the adapter, token configs, grant limits, and exact calldata with the expected values before acknowledging and signing. Check the successful receipt and the new permit and balances in the app.
+3. With an active new permit, use **Change limits** and confirm the old permit was revoked and the replacement was created by one transaction. Then **Pause** the replacement and check the revocation in Activity.
+4. Review and send a small test-token withdrawal to your testnet wallet. Check the confirmed receipt and both balances. If exercising **Advanced owner call**, use a zero-value read call such as `balanceOf(vault)` on the test token. Review the exact calldata and require a successful simulation before signing.
+5. If testing a trade through the operator, use a small size and verify the current oracle floor and adapter inventory first. Compare the `Executed` event and token balances. Base Sepolia WETH buys were below the oracle floor during the route check, so use Hedera for the trade acceptance.
