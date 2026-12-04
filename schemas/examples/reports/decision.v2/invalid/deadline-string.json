@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "trench-digger",
+    "version": "2.0.0",
+    "rulebook": "trench-digger-2.0.0"
+  },
+  "provider": {
+    "name": "rules"
+  },
+  "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+  "assetIn": "0x600d000000000000000000000000000000000001",
+  "assetOut": "0x9a65000000000000000000000000000000000002",
+  "amountIn": "50000000",
+  "minAmountOut": "96500",
+  "routeHash": "0x2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+  "routeSource": "static",
+  "quotedAmountOut": "97200",
+  "deadline": "1796388720",
+  "expiresAt": 1796388660,
+  "checks": [
+    {
+      "name": "oracle-floor",
+      "ok": true
+    }
+  ],
+  "simulation": {
+    "ok": true,
+    "amountOut": "97168"
+  },
+  "dryRun": false,
+  "state": "buying",
+  "reasons": [
+    {
+      "code": "dip-24h",
+      "fields": [
+        {
+          "key": "amount",
+          "kind": "amount",
+          "value": "50000000",
+          "decimals": 6,
+          "symbol": "tUSDC"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        },
+        {
+          "key": "drop",
+          "kind": "bps",
+          "value": "-410"
+        }
+      ]
+    }
+  ],
+  "watch": [],
+  "position": {
+    "asset": "0x9a65000000000000000000000000000000000002",
+    "fills": "3",
+    "fingerprint": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796388900"
+}

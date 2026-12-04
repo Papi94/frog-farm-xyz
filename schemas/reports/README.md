@@ -8,6 +8,9 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [payloads/decision.v1.schema.json](payloads/decision.v1.schema.json) | Payload for kind `decision`: a swap decision that passed policy, with its simulation outcome. |
 | [payloads/hold.v1.schema.json](payloads/hold.v1.schema.json) | Payload for kind `hold`: a reason code, an optional restricted summary, and the policy checks. |
 | [payloads/execution-context.v1.schema.json](payloads/execution-context.v1.schema.json) | Payload for kind `execution-context`: the required `txHash`, the advisory `decisionSequence`, and advisory amounts. |
+| [payloads/hold.v2.schema.json](payloads/hold.v2.schema.json), [payloads/decision.v2.schema.json](payloads/decision.v2.schema.json), [payloads/execution-context.v2.schema.json](payloads/execution-context.v2.schema.json) | Payload v2 for the same three kinds, chosen by `schemaVersion` "2". No free text: typed reasons, `watch[]`, `state`, `coalesce`, the provider enum. See "Payload v2" below. |
+| [catalog.json](catalog.json), [catalog.v1.schema.json](catalog.v1.schema.json) | The one copy catalog: reason code to template plus the typed fields the template needs. S0 ships a seed; B1b generates it from the Go journal templates with a `-check` in CI. |
+| [render-vectors.json](render-vectors.json) | Case list: reason to exact sentence. B1b and C2 fill `want`. |
 | [envelopes/report-request.v1.schema.json](envelopes/report-request.v1.schema.json) | Body of `POST /v1/ingest/reports`. |
 | [envelopes/report-response.v1.schema.json](envelopes/report-response.v1.schema.json) | Its response. |
 | [envelopes/authorization-request.v1.schema.json](envelopes/authorization-request.v1.schema.json) | Body of `POST /v1/ingest/authorizations`, including revocations. The read API serves a grant's current authorization as this whole object, with `schemaVersion`, `chainId`, `authorization`, and `signature` as accepted, and it can be a revocation. |
@@ -18,6 +21,25 @@ This directory is the shared specification for signed Farmhand reports. The back
 | [cast-check.sh](cast-check.sh) | Independent cross-check of the vectors with Foundry's `cast`. |
 
 Fixtures for every schema are in [../examples/reports](../examples/reports). `backend/internal/schemas` validates them and checks that the Go decoder rejects the same malformed requests.
+
+## Payload v2
+
+The EIP-712 envelope, domains, and `kind` strings do not change. Ingest and the browser choose the payload schema by `(kind, payload.schemaVersion)`, and v1 payloads stay valid. v2 removes v1's free text (`summary`, `note`) and the `provider.answer` object. Instead, every explanation is a typed `reason`:
+
+- `reason` is `{code, fields}`. `fields` is required, with 0 to 8 entries.
+- `code` matches `^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$` and is at most 48 bytes. `x-` custom codes are allowed only when `provider.name` is `external`. Every other code must be in `catalog.json`. Ingest checks the catalog (B1a); the schema checks only the `x-` rule.
+- `field` is `{key, kind, value, decimals?, symbol?}`. `value` is always a string. Only `bps` and `price-e8` may be negative, `prob` runs from 0 to 10000, and `amount` needs `decimals` and `symbol`. No other kind may carry those two members.
+- `provider.name` is one of `rules`, `openrouter`, `jev`, `mock`, or `external`, with an optional `model` under the shared model rule. `settingsHash` is required unless the provider is `external`.
+- `hold.v2` adds `state` (`starting|waiting|holding|paused|parked|finished`), `reasonCode` equal to `reasons[0].code`, `watch[]` (0 to 3 entries), `position`, `checkedAt`, `nextCheckAt`, and `coalesce {count, sinceAt}`.
+- `decision.v2` keeps the v1 swap fields unchanged, including the integer `deadline` and `expiresAt`. It adds `state` (`buying|selling`), `reasons`, `watch`, `position`, `checkedAt`, and `nextCheckAt`. It has no `reasonCode`: the decisive code is `reasons[0].code`.
+- `execution-context.v2` is v1 without `note`, plus an optional `settingsHash`.
+- New times (`checkedAt`, `nextCheckAt`, `coalesce.sinceAt`) are decimal strings.
+
+JSON Schema cannot express these rules, so the Go and TS checkers enforce them: unique field keys within a reason, `reasons[0].code == reasonCode`, catalog membership, and the 8192-byte payload cap.
+
+### Catalog lookup
+
+To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style. Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
 
 ## Encoding summary
 

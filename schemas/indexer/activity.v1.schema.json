@@ -1,0 +1,738 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:activity:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/activity, version 1",
+  "description": "The vault's grouped activity feed, newest first, with ?limit (default 30, at most 100) and ?cursor. Replaces the browser's block scan and the proposed /cashflows endpoint: deposits and withdrawals are activity items of kind deposit and withdraw.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "items",
+    "nextCursor"
+  ],
+  "properties": {
+    "items": {
+      "description": "Newest first. Items group by tx; holds coalesce by (grant, reasonCode, state) runs.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/item-checks"
+          },
+          {
+            "$ref": "#/$defs/item-trade"
+          },
+          {
+            "$ref": "#/$defs/item-hire"
+          },
+          {
+            "$ref": "#/$defs/item-deposit"
+          },
+          {
+            "$ref": "#/$defs/item-withdraw"
+          },
+          {
+            "$ref": "#/$defs/item-stop"
+          },
+          {
+            "$ref": "#/$defs/item-settings-update"
+          },
+          {
+            "$ref": "#/$defs/item-owner-call"
+          }
+        ]
+      }
+    },
+    "nextCursor": {
+      "description": "Opaque cursor for the next page, or null at the end.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "code": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "farmhand": {
+      "description": "The hosted Farmhand's name from the plan's verified settings, such as trench-digger or weathervane. null for a BYO plan, and for a hosted plan whose settingsStatus is missing or invalid: the Farmhand is known only from verified settings.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "item-checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "from",
+        "to",
+        "count",
+        "grantId",
+        "reasonCode",
+        "state",
+        "latest"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "checks"
+        },
+        "from": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "to": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "count": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "reasonCode": {
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        },
+        "state": {
+          "description": "The hold.v2 state of the run. null for a run of v1 holds, which carry no state.",
+          "enum": [
+            "starting",
+            "waiting",
+            "holding",
+            "paused",
+            "parked",
+            "finished",
+            null
+          ]
+        },
+        "latest": {
+          "$ref": "#/$defs/record"
+        }
+      }
+    },
+    "item-deposit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "token",
+        "amountRaw",
+        "from",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "deposit"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "token": {
+          "$ref": "#/$defs/address"
+        },
+        "amountRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "from": {
+          "$ref": "#/$defs/address"
+        },
+        "source": {
+          "const": "erc20-transfer"
+        }
+      }
+    },
+    "item-hire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "planId",
+        "planKind",
+        "farmhand",
+        "settingsStatus",
+        "settingsInvalidCode",
+        "replacedPlanId",
+        "grants",
+        "settingsHash",
+        "raw"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "hire"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "planKind": {
+          "$ref": "#/$defs/planKind"
+        },
+        "farmhand": {
+          "$ref": "#/$defs/farmhand"
+        },
+        "settingsStatus": {
+          "$ref": "#/$defs/settingsStatus"
+        },
+        "settingsInvalidCode": {
+          "$ref": "#/$defs/settingsInvalidCode"
+        },
+        "replacedPlanId": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/grantId"
+          }
+        },
+        "settingsHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/bytes32"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/rawEvent"
+          }
+        }
+      },
+      "description": "planKind, farmhand, settingsStatus, settingsInvalidCode, and settingsHash follow the one identity rule: a hosted hire with verified settings has farmhand and settingsHash; a hosted hire whose settings are missing or invalid has both null; a BYO hire has all of them null.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "planKind"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsStatus": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              },
+              "settingsHash": {
+                "type": "string"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "item-owner-call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "target",
+        "selector"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "owner-call"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "target": {
+          "$ref": "#/$defs/address"
+        },
+        "selector": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]{8}$"
+        }
+      }
+    },
+    "item-settings-update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "planId",
+        "settingsHash"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "settings-update"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "settingsHash": {
+          "$ref": "#/$defs/bytes32"
+        }
+      }
+    },
+    "item-stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "planId",
+        "grants",
+        "partial"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "stop"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/grantId"
+          }
+        },
+        "partial": {
+          "description": "true when live plan grants remain after this tx.",
+          "type": "boolean"
+        }
+      }
+    },
+    "item-trade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "grantId",
+        "side",
+        "tokenIn",
+        "tokenOut",
+        "amountIn",
+        "amountOut",
+        "minAmountOut",
+        "reports"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "trade"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "side": {
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "tokenIn": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/address"
+        },
+        "amountIn": {
+          "$ref": "#/$defs/uint"
+        },
+        "amountOut": {
+          "$ref": "#/$defs/uint"
+        },
+        "minAmountOut": {
+          "$ref": "#/$defs/uint"
+        },
+        "reports": {
+          "description": "The decision and execution-context records for this tx, if any.",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/record"
+          }
+        }
+      }
+    },
+    "item-withdraw": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "token",
+        "amountRaw",
+        "to",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "withdraw"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "token": {
+          "$ref": "#/$defs/address"
+        },
+        "amountRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "to": {
+          "$ref": "#/$defs/address"
+        },
+        "source": {
+          "const": "vault-withdraw"
+        }
+      }
+    },
+    "itemId": {
+      "description": "Stable item id: checks:<grant>:<firstSeq>-<lastSeq> or tx:<hash>[:<logIndex>].",
+      "type": "string",
+      "pattern": "^[a-z]+:[0-9a-zA-Zx:-]{1,160}$"
+    },
+    "planKind": {
+      "description": "hosted: the plan's grants are for an operator in the indexer's houseOperators. byo: any other operator.",
+      "enum": [
+        "hosted",
+        "byo"
+      ]
+    },
+    "rawEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "logIndex",
+        "args"
+      ],
+      "properties": {
+        "event": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Za-z0-9]{0,63}$"
+        },
+        "logIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "args": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,63}$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/rawValue"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "$ref": "#/$defs/rawValue"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "rawValue": {
+      "description": "A decoded event argument as data, never text: a decimal integer, lowercase 0x hex of whole bytes (an address, hash, selector, or bytes value), or a lowercase kebab-case code.",
+      "type": "string",
+      "maxLength": 2050,
+      "pattern": "^(0|[1-9][0-9]{0,77}|0x([0-9a-f]{2})+|[a-z][a-z0-9]{0,47}(-[a-z0-9]+)*)$"
+    },
+    "record": {
+      "description": "A report-record.v1 object exactly as /v1/grants/{id}/reports serves it.",
+      "$ref": "urn:frog-farm:schemas:reports:envelopes:report-record:v1"
+    },
+    "settingsInvalidCode": {
+      "description": "The settings verifier code (backend/internal/settings/codes.go), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "settingsStatus": {
+      "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. Only verified settings name the Farmhand and give a settingsHash.",
+      "enum": [
+        "verified",
+        "missing",
+        "invalid",
+        null
+      ]
+    },
+    "uint": {
+      "description": "Unsigned integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    }
+  }
+}

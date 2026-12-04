@@ -1,0 +1,17 @@
+{
+  "chainId": 296,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "planId": null,
+  "planKind": null,
+  "settingsStatus": null,
+  "settingsInvalidCode": null,
+  "settingsHash": null,
+  "indexedBlock": 43922302,
+  "liveness": {
+    "status": "live",
+    "lastCheckAt": "1796388600",
+    "nextCheckAt": "1796388900"
+  },
+  "reports": [],
+  "latestExecution": null
+}
