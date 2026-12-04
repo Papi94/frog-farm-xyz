@@ -3662,7 +3662,7 @@ body {
 
 .explore-fence-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 10px;
 }
 
@@ -4345,8 +4345,7 @@ body {
   gap: 16px;
 }
 
-.hire-fixture-banner,
-.ro-preview-ribbon {
+.hire-fixture-banner {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4404,7 +4403,7 @@ body {
 
 .hire-farmhand-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
 }
 
@@ -4764,13 +4763,6 @@ body {
   gap: 10px 12px;
 }
 
-.hire-step-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
 .hire-contract-box {
   display: grid;
   gap: 8px;
@@ -4865,337 +4857,6 @@ body {
   flex: 0 1 150px;
 }
 
-/* ============================================================================
-   FrogVault v2 Range Orders — Physical Price-Level Fence Ladder (.ro-*)
-   Feature-flagged behind NEXT_PUBLIC_FEATURE_RANGE_ORDERS (off by default).
-   ============================================================================ */
-
-.ro-stage {
-  display: grid;
-  gap: 14px;
-}
-
-.ro-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.95fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.ro-ladder-card,
-.ro-pnl-card,
-.ro-journal-card {
-  display: grid;
-  gap: 14px;
-  padding: 18px;
-  border: 2.5px solid var(--ff-ink);
-  border-radius: 18px;
-  background: #fffdf6;
-  box-shadow: 0 5px 0 var(--ff-ink);
-}
-
-.ro-ladder-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1.5px dashed #cbb98f;
-}
-
-.ro-ladder-pepe {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.ro-pepe-art {
-  width: 78px;
-  height: 92px;
-  object-fit: contain;
-  flex-shrink: 0;
-  filter: drop-shadow(0 5px 6px rgba(22, 46, 32, 0.16));
-}
-
-.ro-ladder-pepe h2 {
-  margin: 2px 0 4px;
-  font-family: var(--display);
-  font-size: 1.35rem;
-}
-
-.ro-ladder-pepe p {
-  margin: 0;
-}
-
-.ro-market-badge {
-  display: grid;
-  gap: 2px;
-  padding: 9px 14px;
-  border: 2px solid var(--ff-ink);
-  border-radius: 12px;
-  background: linear-gradient(180deg, #fff8de 0%, #f4dd99 100%);
-  text-align: right;
-}
-
-.ro-market-badge small {
-  font-family: var(--mono);
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  color: var(--ff-sage-ink);
-}
-
-.ro-market-badge strong {
-  font-family: var(--display);
-  font-size: 1.25rem;
-  color: var(--ff-ink);
-}
-
-.ro-ladder-rails {
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-  border: 2px solid #96af81;
-  border-radius: 16px;
-  background: linear-gradient(180deg, #eef6df 0%, #dfecc9 100%);
-}
-
-.ro-fence-row {
-  display: grid;
-  gap: 8px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 2px solid var(--ff-ink);
-  border-left-width: 7px;
-  border-radius: 14px;
-  background: #fffdf6;
-  color: var(--ff-ink);
-  text-align: left;
-  cursor: pointer;
-  box-shadow: 0 3px 0 rgba(22, 46, 32, 0.18);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.ro-fence-row:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 5px 0 rgba(22, 46, 32, 0.22);
-}
-
-.ro-fence-buy {
-  border-left-color: #3a7d44;
-}
-
-.ro-fence-sell {
-  border-left-color: #c27b26;
-}
-
-.ro-fence-row.is-cancelled {
-  opacity: 0.65;
-  border-style: dashed;
-  box-shadow: none;
-}
-
-.ro-fence-top {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-
-.ro-side-tag {
-  padding: 2px 9px;
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  border: 1.5px solid var(--ff-ink);
-}
-
-.ro-fence-buy .ro-side-tag {
-  background: #dff0ca;
-  color: #1f4820;
-}
-
-.ro-fence-sell .ro-side-tag {
-  background: #fae8be;
-  color: #6b430e;
-}
-
-.ro-band-price {
-  font-family: var(--display);
-  font-size: 1rem;
-  color: var(--ff-ink);
-}
-
-.ro-dist-chip {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #f3ead3;
-  color: var(--ff-sage-ink);
-}
-
-.ro-fill-track,
-.ro-modal-fill-bar {
-  width: 100%;
-  height: 9px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: #e9dec1;
-  border: 1.5px solid #b4a175;
-}
-
-.ro-fill-progress,
-.ro-modal-fill-bar > span {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, #4b8c47 0%, #7cb356 100%);
-  border-radius: 999px;
-}
-
-.ro-fence-sell .ro-fill-progress {
-  background: linear-gradient(90deg, #c98229 0%, #e6b44c 100%);
-}
-
-.ro-fence-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 0.8rem;
-  color: var(--ff-sage-ink);
-}
-
-.ro-market-divider {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  border: 2px dashed var(--ff-ink);
-  background: #fdf3d5;
-  color: var(--ff-ink);
-  font-size: 0.84rem;
-}
-
-.ro-market-divider small {
-  margin-left: auto;
-  color: var(--ff-sage-ink);
-  font-weight: 600;
-}
-
-.ro-market-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: var(--ff-moss);
-  border: 1.5px solid var(--ff-ink);
-  flex-shrink: 0;
-}
-
-.ro-side-stack {
-  display: grid;
-  gap: 14px;
-}
-
-.ro-pnl-card h3,
-.ro-journal-card h3 {
-  margin: 0;
-  font-family: var(--display);
-  font-size: 1.15rem;
-}
-
-.ro-pnl-card > p {
-  margin: 0;
-}
-
-.ro-pnl-grid {
-  margin: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.ro-pnl-grid > div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border: 1.5px solid #d4c49c;
-  border-radius: 12px;
-  background: #faf5e7;
-}
-
-.ro-pnl-grid dt {
-  font-size: 0.86rem;
-  font-weight: 700;
-  color: var(--ff-sage-ink);
-}
-
-.ro-pnl-grid dd {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 0.96rem;
-  font-weight: 800;
-}
-
-.ro-pnl-total {
-  border-color: var(--ff-ink) !important;
-  background: #f5ebd0 !important;
-}
-
-.ro-pnl-pos {
-  color: #1f642c;
-}
-
-.ro-pnl-neg {
-  color: #8f2d1e;
-}
-
-.ro-journal-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 9px;
-}
-
-.ro-journal-list li {
-  padding: 10px 12px;
-  border: 1.5px solid #d4c49c;
-  border-radius: 12px;
-  background: #faf5e7;
-  display: grid;
-  gap: 3px;
-}
-
-.ro-journal-list p {
-  margin: 0;
-  font-size: 0.85rem;
-  line-height: 1.42;
-  color: var(--ff-ink);
-}
-
-@media (max-width: 980px) {
-  .hire-farmhand-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .hire-step-row,
-  .ro-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 640px) {
   .hire-farmhand-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5230,22 +4891,6 @@ body {
     flex-basis: 100%;
     font-size: 0.78rem;
   }
-
-  .ro-ladder-card,
-  .ro-pnl-card,
-  .ro-journal-card {
-    padding: 14px;
-  }
-
-  .ro-market-badge {
-    width: 100%;
-    text-align: left;
-  }
-
-  .ro-market-divider small {
-    margin-left: 0;
-    flex-basis: 100%;
-  }
 }
 
 /* ============================================================================
@@ -5276,8 +4921,7 @@ body {
   .fh-clock-hand,
   .fh-shield-ring,
   .hire-fh-option,
-  .hire-seed-packet,
-  .ro-fence-row {
+  .hire-seed-packet {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -5311,8 +4955,7 @@ body {
 .reduce-motion .fh-clock-hand,
 .reduce-motion .fh-shield-ring,
 .reduce-motion .hire-fh-option,
-.reduce-motion .hire-seed-packet,
-.reduce-motion .ro-fence-row {
+.reduce-motion .hire-seed-packet {
   animation: none !important;
   transition: none !important;
   transform: none !important;

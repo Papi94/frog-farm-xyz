@@ -141,7 +141,8 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
       { ...draft.basket[0], address: baseSepolia.tokens[1].address, symbol: baseSepolia.tokens[1].symbol },
     ] })[0].status).toBe("blocked-price");
 
-    const headline = buildHireContractHeadline(draft, { rangeOrdersEnabled: true });
+    const headline = buildHireContractHeadline(draft);
+    expect(draft.execution).toBe("swap");
     expect(headline).not.toMatch(/[()—]/);
   });
 });

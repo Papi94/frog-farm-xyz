@@ -8,7 +8,7 @@ export type HireFarmhandId = "weathervane" | "trench-digger" | "balancer" | "cus
 export type ComfortTier = "careful" | "standard" | "busy";
 export type DecisionModelMode = "on" | "rules-only";
 export type NewsCautionMode = "standard" | "strict";
-export type ExecutionMode = "swap" | "orders";
+export type ExecutionMode = "swap";
 export type PriceSourceMode = "coinbase" | "chainlink";
 
 export interface WeathervaneBasketItem {
@@ -409,10 +409,7 @@ export function buildCanonicalSettings(
  * Validates every schema and cross-field rule for the selected Farmhand, returning gentle
  * plain-language messages and one-click fixes wherever possible.
  */
-export function validateHireSettings(
-  draft: HireSettingsDraft,
-  options: { rangeOrdersEnabled?: boolean } = {},
-): HireValidationIssue[] {
+export function validateHireSettings(draft: HireSettingsDraft): HireValidationIssue[] {
   const issues: HireValidationIssue[] = [];
 
   if (!draft.stableAddress) {
@@ -584,19 +581,6 @@ export function validateHireSettings(
             ...d,
             notes: d.notes.replace(new RegExp(FORBIDDEN_NOTES_RE.source, "g"), " ").replace(/\s+/g, " ").trim().slice(0, 280),
           }),
-        },
-      });
-    }
-
-    if (draft.execution === "orders" && !options.rangeOrdersEnabled) {
-      issues.push({
-        id: "wv-orders-soon",
-        field: "execution",
-        severity: "error",
-        message: "Range orders need Vault v2 and are coming soon.",
-        fix: {
-          label: "Use Swap now",
-          apply: (d) => ({ ...d, execution: "swap" }),
         },
       });
     }
@@ -949,10 +933,7 @@ export function deriveBasketAssetChecks(input: {
 }
 
 /** One-sentence plain contract summary for the active Farmhand draft. */
-export function buildHireContractHeadline(
-  draft: HireSettingsDraft,
-  options: { rangeOrdersEnabled?: boolean } = {},
-): string {
+export function buildHireContractHeadline(draft: HireSettingsDraft): string {
   const symbols = draft.basket.map((b) => b.symbol);
   const marketText =
     symbols.length === 0
@@ -974,10 +955,6 @@ export function buildHireContractHeadline(
     return `Allow your outside operator to trade ${marketText} against ${draft.stableSymbol} within your per-trade caps, rate window, and Chainlink price floor.`;
   }
 
-  const orderClause =
-    draft.execution === "orders" && options.rangeOrdersEnabled
-      ? ` Posts up to ${draft.totalPerTradeUsd} ${draft.stableSymbol} in orders at a time, between 0.5% and 2% from the market price, each lasting up to a day.`
-      : "";
   const modelText = draft.decisionModel === "on" ? "with the decision model double-checking trades" : "using fixed rules only";
-  return `Build ${marketText} toward your targets and trim above your trim lines ${modelText}, with ${draft.newsCaution} news caution.${orderClause}`;
+  return `Build ${marketText} toward your targets and trim above your trim lines ${modelText}, with ${draft.newsCaution} news caution.`;
 }

@@ -4,10 +4,8 @@ import Link from "next/link";
 import { art } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
-import { RangeOrderLadder } from "@/components/RangeOrderLadder";
 import { SpotArt } from "@/components/SpotArt";
 import { PageHeading, Status } from "@/components/ui";
-import { features } from "@/config/features";
 import {
   deriveChainPerformance,
   deriveFarmhandStatus,
@@ -16,23 +14,12 @@ import {
   WEATHERVANE_STEPS,
 } from "@/lib/farmhandRoster";
 import { useActivity, useVaultState } from "@/lib/hooks";
-import type { RangeOrderHookAdapter } from "@/lib/rangeOrders";
-
-export interface FarmhandsScreenProps {
-  /** Optional FrogVault v2 range-order adapter rendered only when NEXT_PUBLIC_FEATURE_RANGE_ORDERS is enabled. */
-  rangeOrders?: {
-    adapter: RangeOrderHookAdapter;
-    marketSymbol?: string;
-    marketPriceUsd: number;
-    previewNotice?: string;
-  };
-}
 
 /**
- * Simplified Farmhands hub centered on one strategy family (Weathervane + Trench Digger + Balancer + Bring your own).
+ * Simplified Farmhands hub centered on a compact roster of differentiated Farmhands plus bring-your-own.
  * Answers the four live questions at a glance for the selected vault: status, journal, result vs holding, and actions.
  */
-export function FarmhandsScreen({ rangeOrders }: FarmhandsScreenProps = {}) {
+export function FarmhandsScreen() {
   const { config } = useFarm();
   const { vault } = useSelectedVault();
   const stateQuery = useVaultState(config, vault);
@@ -127,16 +114,6 @@ export function FarmhandsScreen({ rangeOrders }: FarmhandsScreenProps = {}) {
         </div>
       </section>
 
-      {/* Feature-flagged FrogVault v2 Range Orders price fence ladder (off by default) */}
-      {features.rangeOrders && rangeOrders && (
-        <RangeOrderLadder
-          adapter={rangeOrders.adapter}
-          marketSymbol={rangeOrders.marketSymbol}
-          marketPriceUsd={rangeOrders.marketPriceUsd}
-          previewNotice={rangeOrders.previewNotice}
-        />
-      )}
-
       {/* One strategy family roster */}
       <section className="stack" aria-label="Farmhand roster">
         <div className="fh-section-head">
@@ -206,9 +183,6 @@ export function FarmhandsScreen({ rangeOrders }: FarmhandsScreenProps = {}) {
             </li>
           ))}
         </ol>
-        <p className="muted small fh-range-note">
-          Coming next: Weathervane range orders will post fee-earning liquidity bands at price levels, like fence lines across the field.
-        </p>
       </section>
     </>
   );

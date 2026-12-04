@@ -93,14 +93,6 @@ export function ConfigureScreen() {
               Builds BTC or ETH on pullbacks and trims when heavy. News can only make it hold back, never force a trade.
             </p>
           </section>
-
-          <section className="card">
-            <span className="eyebrow">COMING NEXT</span>
-            <h3>Range orders</h3>
-            <p className="muted small">
-              Weathervane will be able to post fee-earning orders as Uniswap liquidity bands instead of swapping, like fence lines laid out at price levels.
-            </p>
-          </section>
         </aside>
       </div>
     </>

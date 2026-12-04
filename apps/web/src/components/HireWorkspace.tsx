@@ -4,7 +4,6 @@ import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
-import { features } from "@/config/features";
 import type { VaultState } from "@/lib/chainReads";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
@@ -26,7 +25,6 @@ import {
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
-import { DEFAULT_POSITION_GRANT, formatPositionGrantSentence, positionGrantFinePrintRows } from "@/lib/rangeOrders";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
 import { Icon } from "./icons";
@@ -83,8 +81,6 @@ export interface HireWorkspaceProps {
   overrideChecks?: readonly BasketAssetCheck[];
   /** Optional label banner rendered only by test-only fixture harnesses. */
   fixtureBanner?: string;
-  /** Feature gate for Weathervane range orders toggle. Defaults to features.rangeOrders (off). */
-  rangeOrdersEnabled?: boolean;
   /** Renders existing owner-action note banner. */
   ownerNote?: ReactNode;
   /** Renders existing Advanced adapter/token-feed disclosure body wired to live state. */
@@ -142,7 +138,6 @@ export function HireWorkspace({
   registryTokens,
   overrideChecks,
   fixtureBanner,
-  rangeOrdersEnabled = features.rangeOrders,
   ownerNote,
   advancedBody,
   customOperatorAddress,
@@ -181,17 +176,11 @@ export function HireWorkspace({
     [tokens, draft.stableAddress],
   );
 
-  const validationIssues = useMemo(
-    () => validateHireSettings(draft, { rangeOrdersEnabled }),
-    [draft, rangeOrdersEnabled],
-  );
+  const validationIssues = useMemo(() => validateHireSettings(draft), [draft]);
   const blockingIssues = validationIssues.filter((i) => i.severity === "error");
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
   const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
-  const headline = useMemo(
-    () => buildHireContractHeadline(draft, { rangeOrdersEnabled }),
-    [draft, rangeOrdersEnabled],
-  );
+  const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
 
   const assetChecks = useMemo(() => {
     if (overrideChecks) return overrideChecks;
@@ -216,19 +205,6 @@ export function HireWorkspace({
 
   const activeStrategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand) ?? STRATEGY_ROSTER[0];
   const farmhandLabel = draft.farmhand === "custom" ? "Your operator" : activeStrategy.name;
-
-  // Position-grant preview when Weathervane orders mode is active
-  const positionGrant = useMemo(
-    () => ({
-      ...DEFAULT_POSITION_GRANT,
-      quoteSymbol: draft.stableSymbol,
-      assetSymbol: draft.basket[0]?.symbol ?? "ETH",
-      maxPostAtOnce: String(draft.totalPerTradeUsd),
-      lifetimeBudget: String(draft.totalBudgetUsd),
-      expiryDays: draft.expiryDays,
-    }),
-    [draft.stableSymbol, draft.basket, draft.totalPerTradeUsd, draft.totalBudgetUsd, draft.expiryDays],
-  );
 
   const openDisclosure = (el: HTMLDetailsElement | null) => {
     if (!el) return;
@@ -767,59 +743,26 @@ export function HireWorkspace({
           )}
         </fieldset>
 
-        {/* STEP 3: COMFORT LEVEL (+ WEATHERVANE ORDERS TOGGLE) */}
-        <div className="hire-step-row">
-          <fieldset className="permit-presets hire-step-block">
-            <legend className="hire-step-legend">
-              <span className="home-beat-num">3</span> Comfort level
-            </legend>
-            <div className="ws-segment">
-              {(["careful", "standard", "busy"] as const).map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
-                  aria-pressed={draft.comfort === tier}
-                  onClick={() => pickComfort(tier)}
-                >
-                  {COMFORT_DEFAULTS[tier].label}
-                </button>
-              ))}
-            </div>
-            <small className="muted">{COMFORT_DEFAULTS[draft.comfort].summary}</small>
-          </fieldset>
-
-          {draft.farmhand === "weathervane" && (
-            <fieldset className="permit-presets hire-step-block">
-              <legend className="hire-step-legend">How it executes</legend>
-              <div className="ws-segment">
-                <button
-                  type="button"
-                  className={`ws-segment-btn ${draft.execution === "swap" ? "is-active" : ""}`}
-                  aria-pressed={draft.execution === "swap"}
-                  onClick={() => onDraftChange((prev) => ({ ...prev, execution: "swap" }))}
-                >
-                  Trade instantly · swap
-                </button>
-                <button
-                  type="button"
-                  className={`ws-segment-btn ${draft.execution === "orders" ? "is-active" : ""}`}
-                  aria-pressed={draft.execution === "orders"}
-                  disabled={!rangeOrdersEnabled}
-                  title={rangeOrdersEnabled ? "Post one-sided fee-earning liquidity bands" : "Range orders arrive with Vault v2"}
-                  onClick={() => onDraftChange((prev) => ({ ...prev, execution: "orders" }))}
-                >
-                  {rangeOrdersEnabled ? "Trade with orders · earn fees" : "Orders · coming soon"}
-                </button>
-              </div>
-              <small className="muted">
-                {draft.execution === "orders" && rangeOrdersEnabled
-                  ? formatPositionGrantSentence(positionGrant)
-                  : "Swaps execute directly through your vault's enabled DEX adapter."}
-              </small>
-            </fieldset>
-          )}
-        </div>
+        {/* STEP 3: COMFORT LEVEL (SWAP-ONLY HIRING) */}
+        <fieldset className="permit-presets hire-step-block">
+          <legend className="hire-step-legend">
+            <span className="home-beat-num">3</span> Comfort level
+          </legend>
+          <div className="ws-segment">
+            {(["careful", "standard", "busy"] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
+                aria-pressed={draft.comfort === tier}
+                onClick={() => pickComfort(tier)}
+              >
+                {COMFORT_DEFAULTS[tier].label}
+              </button>
+            ))}
+          </div>
+          <small className="muted">{COMFORT_DEFAULTS[draft.comfort].summary}</small>
+        </fieldset>
 
         {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
         {validationIssues.filter((i) => !i.assetAddress).length > 0 && (
@@ -1162,7 +1105,7 @@ export function HireWorkspace({
         </div>
       </details>
 
-      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + POSITION GRANT + MULTICALL */}
+      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + MULTICALL */}
       <details className="permit-layer" ref={finePrintRef}>
         <summary>Read the fine print · settings JSON, hash, and multicall</summary>
         <div className="permit-layer-body stack">
@@ -1195,14 +1138,6 @@ export function HireWorkspace({
               <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
                 {JSON.stringify(settingsBundle.payload, null, 2)}
               </pre>
-            </section>
-          )}
-
-          {draft.farmhand === "weathervane" && draft.execution === "orders" && rangeOrdersEnabled && (
-            <section className="card">
-              <span className="eyebrow">FROGV2 POSITION GRANT · RANGE ORDERS</span>
-              <h3>Exact order-grant bounds</h3>
-              <Kv rows={positionGrantFinePrintRows(positionGrant)} />
             </section>
           )}
         </div>

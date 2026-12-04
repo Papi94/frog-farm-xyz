@@ -26,7 +26,6 @@ export const rawEnv = {
   hederaTestnetTwbtc: process.env.NEXT_PUBLIC_HEDERA_TESTNET_TWBTC_ADDRESS,
   hederaTestnetFarmhandOperator: process.env.NEXT_PUBLIC_HEDERA_TESTNET_FARMHAND_OPERATOR_ADDRESS,
   featureAgentProposals: process.env.NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS,
-  featureRangeOrders: process.env.NEXT_PUBLIC_FEATURE_RANGE_ORDERS,
   indexerUrl: process.env.NEXT_PUBLIC_INDEXER_URL,
 } as const;
 
