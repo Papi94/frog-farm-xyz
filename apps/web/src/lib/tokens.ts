@@ -38,5 +38,6 @@ export function vaultBalanceSummary(state: Pick<VaultState, "tokens" | "nativeBa
     token.balance !== undefined && token.balance > 0n ? [amountText(token.balance, token)] : []);
   if (state.nativeBalance !== undefined && state.nativeBalance > 0n) amounts.push(amountText(state.nativeBalance, native));
   if (amounts.length > 0) return amounts.slice(0, 2).join(" · ");
-  return state.tokens.some((token) => token.balance === undefined) ? "Balances unavailable" : "Empty";
+  const missingBalance = state.nativeBalance === undefined || state.tokens.some((token) => token.balance === undefined);
+  return missingBalance ? "Balances unavailable" : "Empty";
 }
