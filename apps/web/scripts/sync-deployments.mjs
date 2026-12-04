@@ -1,16 +1,33 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const readRecord = (file) => JSON.parse(readFileSync(new URL(`../../../deploy/records/${file}`, import.meta.url), "utf8"));
+const recordsDir = new URL("../../../deploy/records/", import.meta.url);
+const readRecord = (file) => JSON.parse(readFileSync(new URL(file, recordsDir), "utf8"));
+/** The newest `<prefix>-<timestamp>.json` record of a chain, or undefined when there is none. */
+const latestRecord = (chainId, prefix) => {
+  const pattern = new RegExp(`^${prefix}-\\d+\\.json$`);
+  const latest = readdirSync(new URL(`${chainId}/`, recordsDir)).filter((name) => pattern.test(name)).sort().at(-1);
+  return latest ? readRecord(`${chainId}/${latest}`) : undefined;
+};
+
 const base = readRecord("84532/deploy-1796327008.json");
+const baseDemo = latestRecord(84532, "testnet-demo");
+const basePool = latestRecord(84532, "uniswap-pool");
 const hedera = readRecord("296/hedera-demo-1796328065.json");
 
 const deployments = {
   [base.chainId]: {
     blockNumber: base.blockNumber,
     factory: base.frogVaultFactory,
-    uniswapV3Adapter: base.uniswapV3Adapter,
+    uniswapV3Adapter: basePool.uniswapV3Adapter,
     swapRouter02: base.uniswapV3Router,
+    uniswapV3Pool: basePool.pool,
+    uniswapV3PoolFee: basePool.fee,
+    tUSDC: basePool.tUSDC,
+    tWBTC: basePool.tWBTC,
+    btcUsdFeed: baseDemo.tWBTC.chainlinkUsdFeed,
+    usdcUsdFeed: baseDemo.tUSDC.chainlinkUsdFeed,
     farmhandOperator: hedera.operator,
+    faucet: latestRecord(84532, "testnet-faucet")?.faucet,
   },
   [hedera.chainId]: {
     blockNumber: hedera.blockNumber,
@@ -21,6 +38,7 @@ const deployments = {
     btcUsdFeed: hedera.btcUsdFeed,
     usdcUsdFeed: hedera.usdcUsdFeed,
     farmhandOperator: hedera.operator,
+    faucet: latestRecord(296, "testnet-faucet")?.faucet,
   },
 };
 

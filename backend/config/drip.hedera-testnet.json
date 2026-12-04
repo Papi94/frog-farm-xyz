@@ -1,0 +1,42 @@
+{
+  "chainId": 296,
+  "rpcUrl": "https://testnet.hashio.io/api",
+  "listen": "127.0.0.1:8790",
+  "stateDir": "/var/lib/frogfarm-drip",
+  "enabled": true,
+  "pauseFile": "/etc/frogfarm-drip/pause",
+  "nativeSymbol": "HBAR",
+  "nativeAmount": "20",
+  "nativeStepWei": "10000000000",
+  "faucet": "0xc55a74307c32ba9a4E23b7DAf75536bA09e306cf",
+  "tokens": [
+    { "symbol": "tUSDC", "address": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb", "decimals": 6 },
+    { "symbol": "tWBTC", "address": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1", "decimals": 8 }
+  ],
+  "addressCooldownSeconds": 86400,
+  "ipCooldownSeconds": 86400,
+  "hourlyCap": "100",
+  "dailyCap": "400",
+  "minBalance": "50",
+  "refuse": [
+    "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+    "0x8959eCE1CC5B6B330598141D82258E96c45Fd05b",
+    "0xaC6441C7c63C02Eaee5A4cfB4464c4A6a8CB9549"
+  ],
+  "corsOrigins": ["https://frogfarm.xyz", "https://ui-game-preview.frogfarm.pages.dev"],
+  "trustCloudflareIP": true,
+  "turnstile": {
+    "required": true,
+    "siteKey": "0x4AAAAAAGgHKDL-IhJcRN-d",
+    "hostnames": ["frogfarm.xyz", "ui-game-preview.frogfarm.pages.dev"],
+    "action": "drip"
+  },
+  "maxGasPerTx": 1000000,
+  "maxFeePerGasWei": "4000000000000",
+  "gasBufferPercent": 20,
+  "respondWithinSeconds": 45,
+  "dropAfterSeconds": 240,
+  "maxAttempts": 3,
+  "maxQueue": 20,
+  "explorerTxUrl": "https://hashscan.io/testnet/transaction/"
+}
