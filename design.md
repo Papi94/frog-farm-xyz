@@ -23,6 +23,88 @@ Frog Farm is a DeFi smart vault that lets users delegate specific on-chain actio
 - The owner can execute arbitrary calls from the vault, with native value, in one atomic batch. This keeps funds recoverable whatever adapters, grants, or tokens the vault holds. Calls with data require contract code at the target. Plain native transfers can go to any address.
 - Only the owner can reach owner execution. Operators, adapters, and agents cannot call it, including by reentering during a swap. Each call emits its target, value, and selector.
 
+### Range orders and position grants (FrogVault v2, feature-flagged)
+
+A range order carries out a Farmhand's buy or trim decision as one-sided Uniswap liquidity in a narrow band just below the price (to buy) or just above it (to trim). It fills only if the market trades through the band, and it earns the pool fee instead of paying it. The backend and UI keep range orders behind a `rangeOrders` flag that is off by default. On-chain, nothing happens until the owner enables a venue, whitelists both pool tokens with oracle checks, and creates a position grant.
+
+**Contract layout.** `FrogVaultV2` inherits `FrogVault` and adds the module `FrogPositions`. `FrogVault.sol` and v1 deployments are unchanged. V2 appends its storage after v1's, and its test suite runs the unchanged v1 `FrogVault.t.sol` against v2 bytecode. Inheritance was chosen over a separate vault file for three reasons:
+- it keeps one copy of the owner, token whitelist, sequencer check, grant counter, revocation, rate window, reentrancy guard and `ownerExecute`;
+- swap grants behave exactly as before;
+- a second copy would drift.
+
+The range-order logic lives in the linked `PositionLogic` library, which keeps the vault under the 24 KiB limit. That library is deployed once per chain and fixed at deployment. `FrogVaultV2Factory` deploys vaults with the chain's sequencer feed and position drivers. It emits the same `VaultCreated` event as the v1 factory.
+
+**Drivers.** Venue code sits behind `IPositionDriver`. `UniswapV3PositionDriver` targets the v3 NonfungiblePositionManager. The v4 driver targets the v4 PositionManager and is described under Base and Uniswap. The vault DELEGATECALLs the driver to mint, collect and burn. The vault is therefore the position manager's caller, the owner of every position NFT and the recipient of every token. Each venue's driver address is an immutable, and the owner can only enable or disable the venue. Drivers hold no storage and refuse direct calls.
+
+**Position grants.** A grant pins one pool and one side for one operator: buy deposits the quote token, and sell deposits the asset. It sets:
+- the value that may be posted at once;
+- a lifetime budget;
+- the nearest and farthest distance a band may sit from the Chainlink price;
+- the widest band;
+- the largest pool-to-Chainlink gap at which an order may open;
+- the oldest an order may get;
+- opens per window;
+- an expiry;
+- how many orders may be open at once.
+
+All the economic numbers are grant parameters, chosen from the quant study; the contract only enforces loose hard caps:
+- offset at most 25%;
+- width at most 20%;
+- pool gap at most 5%;
+- at most 8 open orders.
+
+Both tokens must be whitelisted with the oracle check enabled, and position grants have no oracle opt-out. Only pools without hooks and with a static fee are accepted. Native ETH, written `address(0)` in v4 pool keys, uses the token setting stored under `0xEeee…EEeE`.
+
+Position grants share ids with swap grants. Each one also writes a swap-grant record with no adapter. As a result:
+- `revoke`, `getGrant(id).operator` and `executionsRemaining` work for both kinds;
+- `execute` always reverts for a position grant;
+- the indexer and reporter checks keep working.
+
+**Placing an order.** Distances and widths are measured in ticks, where one tick is a 0.01% price step, so a limit written as `n` bps means `n` ticks. Each open goes through these steps:
+1. The vault converts both Chainlink feeds into the pool's own price units and rounds down to a tick. The feeds must be fresh and the sequencer must be up.
+2. It checks the band against that tick: the band lies wholly on the grant's side, its near edge is at least the minimum distance away, its far edge is within the maximum distance, it is no wider than allowed, and it is aligned to the pool's tick spacing. The oracle tick is only known to lie between two ticks, so each rule uses whichever end is stricter. The rules are written once in "asset price" terms, so they hold whether the asset is token0 (WETH/USDC) or token1 (cbBTC/USDC).
+3. It refuses the open if the pool's tick is further from the oracle tick than the grant's limit.
+4. It requires the pool to sit on the deposit side of the band. Because the minimum distance is at least the gap limit, a band that passes these checks can never be in range when it opens.
+
+The band is anchored to Chainlink, not to the pool. A manipulated pool can only make an open revert, never move where the order sits.
+
+**One-sided deposit, verified three ways.**
+1. The other token's maximum is zero, so a pool price inside or past the band makes the mint revert.
+2. The vault's balance of the other token must not change.
+3. The deposit must match the amount the minted liquidity implies, within 1 wei.
+
+There is one exception to the third check. A native-ETH deposit in v4 may cost less, or even return ETH, because the driver sweeps stray ETH back to the vault. The vault then charges the implied amount.
+
+The budget is charged the larger of the measured and implied amount, valued at the Chainlink price with no spread. Spending is cumulative and never refunded, so repeatedly cancelling and re-posting uses up the budget. After the mint, the vault checks four things:
+- it owns the NFT;
+- the NFT has no approval;
+- the position is in the granted pool with the requested range;
+- no allowance is left over.
+
+**Exits favour liveness.** No exit reads an oracle, so a stale feed, a down sequencer, a disabled venue or a removed token never traps an order. Every exit sends all tokens to the vault:
+- The grant's operator may close or collect fees at any time, including after revocation or expiry.
+- The owner may close or collect fees at any time, close every order at once, or use `ownerExecute`.
+- Anyone may close an order that is fully crossed, meaning it holds none of its deposit token.
+- Anyone may unwind an order once its grant is revoked or expired, the order is older than the grant allows, its venue is disabled, or one of its tokens is no longer whitelisted.
+
+A close runs in a fixed order:
+1. The vault reads the pool price and the live liquidity, and computes the exact principal.
+2. It collects fees and emits `FeesCollected`.
+3. It removes the liquidity with that principal as the minimum and burns the NFT.
+4. It checks that the vault received at least the principal.
+5. It frees the order's open value and emits `PositionClosed` with the principal, the share filled and the pool tick.
+
+An exit has no price gate, by design. Anyone who moves the price through the band trades against the order at band prices, so a front-run can complete or reverse part of the fill but cannot take value. A price gate would only trap a filled order when it most needs collecting.
+
+**Custody.** No vault function approves, transfers or permits a position NFT, and nothing subscribes a v4 notifier. The vault has no `isValidSignature`, so the v3 manager's `permit` cannot accept a contract signature from it. It also has no ERC721 receiver, so NFTs cannot be pushed into it with a safe transfer. Only `ownerExecute` can move a position out. After that, anyone may call `reconcile`, which records the order as removed by the owner and frees its open value.
+
+**Residual risks.**
+- A token that blocks transfers, for example through an issuer pause, blocks that order's close until it resumes. The owner keeps `ownerExecute`.
+- The owner's close-all reverts if any single close reverts. The owner can then close orders one by one.
+- Adverse selection is the main economic risk: buy orders fill while the price is falling. The quant study must show range orders beat swaps before any Farmhand uses them.
+- Just-in-time liquidity can dilute the fee share. Fees are reported as earned, never forecast.
+- Swap and position grants for the same side add up, so the permit card shows their sum.
+
 ### Agent-proposed transactions (feature-flagged)
 
 A later feature lets an agent propose a transaction for the owner to review and sign through owner execution. Build it behind a backend and UI feature flag that is off by default. It needs these guardrails before release:

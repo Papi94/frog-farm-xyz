@@ -1,6 +1,6 @@
 # Frog Farm contracts
 
-Foundry project for `FrogVault`, its factory, and typed swap adapters.
+Foundry project for `FrogVault`, `FrogVaultV2` (range orders), their factories, typed swap adapters and position drivers.
 
 ## Tests
 
@@ -17,6 +17,29 @@ BASE_FORK_TESTS=true forge test --match-path 'test/fork/*' --network base --hard
 ```
 
 They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist.
+
+`BaseUniswapV3Positions.fork.t.sol` runs FrogVaultV2 range orders against the live v3 NonfungiblePositionManager. It uses the WETH/USDC 0.05% pool, where WETH is token0, and the cbBTC/USDC 0.05% pool, where USDC is token0. It records gas snapshots for open, close, `closeCrossed` and collect in `snapshots/FrogVaultV2-UniswapV3.json`.
+
+## Range orders (FrogVaultV2)
+
+`FrogVaultV2` is `FrogVault` plus the `FrogPositions` module. The range-order logic is in the linked `PositionLogic` library, which forge links automatically in tests and scripts. Venue code sits behind `IPositionDriver` and runs by delegatecall, so the vault owns every position NFT. `UniswapV3PositionDriver` targets the v3 NonfungiblePositionManager (`0x03a5…34f1` on Base).
+
+| Owner setup | Call |
+| --- | --- |
+| Enable a venue for new orders | `setVenue(venue, true)` |
+| Whitelist both pool tokens with oracle checks (native ETH under `NATIVE_CURRENCY`) | `setTokens` |
+| Create grants | `grantPositions(PositionGrantParams[])` |
+
+| Who | Call | When |
+| --- | --- | --- |
+| Operator | `openPosition(grantId, tickLower, tickUpper, amountIn, deadline)` | Live grant; band, gap, caps and window checks pass |
+| Operator or owner | `closePosition`, `collectFees` | Any time |
+| Owner | `closeAllPositions(deadline)` | Any time |
+| Anyone | `closeCrossed` | The order holds none of its deposit token |
+| Anyone | `unwind` | Grant revoked or expired, order too old, venue disabled, or token removed |
+| Anyone | `reconcile` | The owner moved the NFT out through `ownerExecute` |
+
+Views: `getPositionGrant`, `getPosition`, `positionStatus`, `unwindable`, `openPositionIds`, `oracleTick`, `grantKind` and `grantOperator`. See `design.md` for the rules.
 
 ## Grant limits
 
