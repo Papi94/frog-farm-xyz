@@ -57,6 +57,11 @@ type fakeChain struct {
 	estimates int
 	failRead  bool
 	revert    map[common.Address]bool // token transfers that revert
+	revertAll bool                    // every transaction reverts, native transfers too
+	// hideReceipts: mined transactions have no receipt yet (a lagging relay or mirror).
+	hideReceipts bool
+	// lagNonce, when set, is what the nonce reads return instead of the real mined nonce.
+	lagNonce *uint64
 }
 
 func newFakeChain(hot common.Address) *fakeChain {
@@ -96,6 +101,9 @@ func (c *fakeChain) BalanceAt(_ context.Context, a common.Address, _ *big.Int) (
 func (c *fakeChain) NonceAt(context.Context, common.Address, *big.Int) (uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.lagNonce != nil {
+		return *c.lagNonce, nil
+	}
 	return c.nonce, nil
 }
 
@@ -175,7 +183,9 @@ func (c *fakeChain) mineLocked(tx *types.Transaction) error {
 	}
 	c.nonce++
 	status := types.ReceiptStatusSuccessful
-	if len(tx.Data()) == 0 {
+	if c.revertAll {
+		status = types.ReceiptStatusFailed
+	} else if len(tx.Data()) == 0 {
 		to := *tx.To()
 		if c.balances[to] == nil {
 			c.balances[to] = new(big.Int)
@@ -201,7 +211,7 @@ func (c *fakeChain) mineLocked(tx *types.Transaction) error {
 func (c *fakeChain) TransactionReceipt(_ context.Context, h common.Hash) (*types.Receipt, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r := c.receipts[h]; r != nil {
+	if r := c.receipts[h]; r != nil && !c.hideReceipts {
 		return r, nil
 	}
 	return nil, ethereum.NotFound
@@ -328,6 +338,7 @@ func (h *harness) start() {
 		h.t.Fatal(err)
 	}
 	set.PollInterval = 5 * time.Millisecond
+	set.ResumeEvery = 20 * time.Millisecond
 	h.logs = &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(h.logs, nil))
 	svc, err := New(context.Background(), set, h.chain, exec.NewKeySigner(h.key, big.NewInt(296)), h.ver, log, h.clk.now)
@@ -907,6 +918,15 @@ func TestConfigRefusesMainnetAndMissingFeeCap(t *testing.T) {
 		t.Fatal("accepted no fee cap")
 	}
 	c = baseConfig(t.TempDir())
+	c.DropAfterSeconds = 200
+	if _, err := c.Settings(); err == nil {
+		t.Fatal("accepted a drop window inside Hedera's validity window plus margin")
+	}
+	c.DropAfterSeconds = 210
+	if _, err := c.Settings(); err != nil {
+		t.Fatal(err)
+	}
+	c = baseConfig(t.TempDir())
 	c.NativeAmount = "0.000000000000000001"
 	if _, err := c.Settings(); err == nil {
 		t.Fatal("accepted a sub-tinybar amount")
@@ -956,5 +976,222 @@ func TestShippedConfigLoads(t *testing.T) {
 	}
 	if strings.HasPrefix(s.Listen, "0.0.0.0") || !strings.HasPrefix(s.Listen, "127.0.0.1:") {
 		t.Fatal("the shipped config must listen on loopback")
+	}
+}
+
+
+func (c *fakeChain) set(f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f()
+}
+
+func (h *harness) lastStatus(a common.Address) string {
+	d, _ := h.status(a)["lastDrip"].(map[string]any)
+	if d == nil {
+		return ""
+	}
+	return d["status"].(string)
+}
+
+func (c *fakeChain) nativeSent() []*types.Transaction {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*types.Transaction
+	for _, tx := range c.sent {
+		if len(tx.Data()) == 0 {
+			out = append(out, tx)
+		}
+	}
+	return out
+}
+
+// A transaction that was mined but whose receipt lags past the drop window is never signed again while its nonce
+// reads as used; once the receipt shows, the drip completes having paid once.
+func TestDroppedThenMinedIsNeverSignedAgain(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	if r := h.drip(to.Hex(), "good", "203.0.113.7"); r.code != 202 {
+		t.Fatalf("pending: %d %s", r.code, r.raw)
+	}
+	h.chain.set(func() {
+		h.chain.hideReceipts, h.chain.hold = true, false
+		if err := h.chain.mineLocked(h.chain.sent[0]); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for i := 0; i < 20; i++ {
+		h.clk.add(241 * time.Second) // well past the drop window, still under the 30 min give-up
+		if i%5 == 4 {
+			h.clk.add(-241 * 5 * time.Second)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := len(h.chain.nativeSent()); n != 1 {
+		t.Fatalf("native transfer signed %d times", n)
+	}
+	h.chain.set(func() { h.chain.hideReceipts = false })
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusConfirmed })
+	if n := h.chain.sentCount(); n != 3 || h.chain.balances[to].Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 {
+		t.Fatalf("sent %d, paid %s", n, h.chain.balances[to])
+	}
+}
+
+// With the nonce used and no receipt for 30 minutes, the transfer is marked unknown (possibly paid), never re-signed,
+// and the drip still counts toward the cooldown.
+func TestNonceUsedWithoutReceiptBecomesUnknown(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	h.drip(to.Hex(), "good", "203.0.113.7")
+	h.chain.set(func() {
+		h.chain.hold = false
+		_ = h.chain.mineLocked(h.chain.sent[0])
+		delete(h.chain.receipts, h.chain.sent[0].Hash()) // the receipt never shows
+	})
+	waitFor(t, func() bool {
+		h.clk.add(5 * time.Minute)
+		return h.lastStatus(to) == StatusPartial
+	})
+	d := h.status(to)["lastDrip"].(map[string]any)
+	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegUnknown {
+		t.Fatalf("native transfer %v", tr)
+	}
+	if n := len(h.chain.nativeSent()); n != 1 {
+		t.Fatalf("native transfer signed %d times", n)
+	}
+	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.8"), 429, "address-cooldown")
+}
+
+// Even when the receipt and nonce reads both lag (the old signature did execute), a re-signature reuses the same
+// nonce, so it cannot also execute: the address is paid exactly once.
+func TestResignReusesNonceSoLaggingReadsCannotPayTwice(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	h.drip(to.Hex(), "good", "203.0.113.7")
+	zero := uint64(0)
+	h.chain.set(func() {
+		h.chain.hold, h.chain.hideReceipts, h.chain.lagNonce = false, true, &zero
+		_ = h.chain.mineLocked(h.chain.sent[0])
+	})
+	waitFor(t, func() bool {
+		h.clk.add(241 * time.Second)
+		return len(h.chain.nativeSent()) >= 2
+	})
+	for _, tx := range h.chain.nativeSent() {
+		if tx.Nonce() != 0 {
+			t.Fatalf("native transfer re-signed at nonce %d", tx.Nonce())
+		}
+	}
+	h.chain.mu.Lock()
+	paid := new(big.Int).Set(h.chain.balances[to])
+	h.chain.mu.Unlock()
+	if paid.Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 {
+		t.Fatalf("paid %s", paid)
+	}
+}
+
+// Reverted transfers spent gas: the drip counts toward the cooldown and the caps, so reverts cannot be farmed.
+func TestRevertedDripCountsTowardCooldownAndCaps(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.HourlyCap = "30" })
+	h.chain.revertAll = true
+	to := freshAddr(t)
+	r := h.drip(to.Hex(), "good", "203.0.113.7")
+	wantErr(t, r, 502, "drip-reverted")
+	if r.body["drip"].(map[string]any)["status"] != StatusReverted {
+		t.Fatalf("%s", r.raw)
+	}
+	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.8"), 429, "address-cooldown")
+	wantErr(t, h.drip(freshAddr(t).Hex(), "good", "203.0.113.9"), 429, "cap-reached")
+	h.restart()
+	wantErr(t, h.drip(to.Hex(), "good", "203.0.113.10"), 429, "address-cooldown")
+}
+
+// Pausing after a drip was accepted stops the worker from signing its remaining transfers; it resumes when unpaused.
+func TestPauseStopsQueuedWork(t *testing.T) {
+	pause := filepath.Join(t.TempDir(), "pause")
+	h := newHarness(t, func(c *Config) { c.PauseFile = pause; c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	if r := h.drip(to.Hex(), "good", "203.0.113.7"); r.code != 202 {
+		t.Fatalf("pending: %d %s", r.code, r.raw)
+	}
+	if err := os.WriteFile(pause, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The transfer already broadcast is still followed to its receipt.
+	h.chain.set(func() {
+		h.chain.hold = false
+		_ = h.chain.mineLocked(h.chain.sent[0])
+	})
+	time.Sleep(200 * time.Millisecond)
+	if n := h.chain.sentCount(); n != 1 {
+		t.Fatalf("signed %d transfers while paused", n)
+	}
+	d := h.status(to)["lastDrip"].(map[string]any)
+	if d["status"] != StatusPending || d["transfers"].([]any)[0].(map[string]any)["status"] != LegConfirmed {
+		t.Fatalf("while paused: %v", d)
+	}
+	// A restart while paused does not send either.
+	h.restart()
+	time.Sleep(100 * time.Millisecond)
+	if n := h.chain.sentCount(); n != 1 {
+		t.Fatalf("signed %d transfers after a paused restart", n)
+	}
+	os.Remove(pause)
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusConfirmed })
+	if n := h.chain.sentCount(); n != 3 {
+		t.Fatalf("sent %d", n)
+	}
+}
+
+// A failed drip is not replayed: a retry with the same key is a new attempt, and once that one exists the key replays
+// it. One key never pays twice.
+func TestReplayAfterFailure(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1; c.MaxAttempts = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	retryID := "retry-0001-abcdef"
+	first := h.drip(to.Hex(), "good", "203.0.113.7", retryID)
+	if first.code != 202 {
+		t.Fatalf("pending: %d %s", first.code, first.raw)
+	}
+	waitFor(t, func() bool {
+		h.clk.add(241 * time.Second)
+		return h.lastStatus(to) == StatusFailed
+	})
+	h.chain.set(func() { h.chain.hold = false })
+	calls := h.ver.calls
+	again := h.drip(to.Hex(), "good", "203.0.113.7", retryID)
+	if again.code != 200 || again.body["id"] == first.body["id"] || h.ver.calls != calls+1 {
+		t.Fatalf("retry after failure: %d %s (turnstile calls %d)", again.code, again.raw, h.ver.calls-calls)
+	}
+	third := h.drip(to.Hex(), "spent", "203.0.113.7", retryID)
+	if third.code != 200 || third.body["id"] != again.body["id"] || third.hdr.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("replay: %d %s", third.code, third.raw)
+	}
+	h.chain.mu.Lock()
+	paid := new(big.Int).Set(h.chain.balances[to])
+	h.chain.mu.Unlock()
+	if paid.Cmp(new(big.Int).Mul(big.NewInt(20), hbar)) != 0 {
+		t.Fatalf("paid %s", paid)
+	}
+}
+
+func TestRedactsLoggedErrors(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	red := &redact.Redactor{}
+	red.Add("https://rpc.example/key-abc123")
+	h.svc.SetRedactor(red)
+	h.chain.set(func() { h.chain.sendErr = errors.New("post https://rpc.example/key-abc123: timeout"); h.chain.hold = true })
+	h.drip(freshAddr(t).Hex(), "good", "203.0.113.7")
+	if strings.Contains(h.logs.String(), "key-abc123") {
+		t.Fatal("RPC URL in logs")
+	}
+	b, _ := os.ReadFile(filepath.Join(h.dir, logName))
+	if bytes.Contains(b, []byte("key-abc123")) {
+		t.Fatal("RPC URL in the drip log")
 	}
 }

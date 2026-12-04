@@ -76,9 +76,9 @@ type Config struct {
 	GasBufferPercent uint64 `json:"gasBufferPercent,omitempty"`
 	// RespondWithinSeconds is how long POST waits for the drip to finish before answering 202 with the pending drip.
 	RespondWithinSeconds int64 `json:"respondWithinSeconds,omitempty"`
-	// DropAfterSeconds is how long after its broadcast a transaction with no receipt is taken as never executed and is
-	// signed again (at most MaxAttempts times per transfer). It must exceed the chain's transaction validity window
-	// (Hedera: at most 180 s).
+	// DropAfterSeconds is how long after its broadcast a transaction with no receipt, whose nonce is still unused, is
+	// taken as never executed and is signed again at the same nonce (at most MaxAttempts signatures per transfer). It
+	// must be at least 210: Hedera's 180 s validity window plus a margin. Default 240.
 	DropAfterSeconds int64 `json:"dropAfterSeconds,omitempty"`
 	MaxAttempts      int   `json:"maxAttempts,omitempty"`
 	MaxQueue         int   `json:"maxQueue,omitempty"`
@@ -138,6 +138,8 @@ type Settings struct {
 	MaxQueue        int
 	ExplorerTxURL   string
 	PollInterval    time.Duration
+	// ResumeEvery is how often the worker retries pending drips, such as those held while paused.
+	ResumeEvery time.Duration
 }
 
 // Token is a demo token with its per-drip amount in raw units. A nil Amount is filled from the faucet at startup.
@@ -147,6 +149,13 @@ type Token struct {
 	Decimals uint8
 	Amount   *big.Int
 }
+
+// hederaValidity is the longest a Hedera transaction stays valid after its valid start (transactionValidDuration is
+// at most 180 s). MinDropAfter adds a margin for clock skew and relay delay.
+const (
+	hederaValidity = 180 * time.Second
+	MinDropAfter   = hederaValidity + 30*time.Second
+)
 
 // nativeDecimals is the EVM decimals of the native coin's transaction value (weibar on Hedera).
 const nativeDecimals = 18
@@ -172,7 +181,7 @@ func (c Config) Settings() (Settings, error) {
 		ChainID: c.ChainID, RPCURL: c.RPCURL, Listen: c.Listen, StateDir: c.StateDir, Enabled: c.Enabled,
 		PauseFile: c.PauseFile, NativeSymbol: or(c.NativeSymbol, "HBAR"), CORSOrigins: c.CORSOrigins,
 		TrustCFIP: c.TrustCloudflareIP, Turnstile: c.Turnstile, Refuse: map[common.Address]bool{},
-		ExplorerTxURL: c.ExplorerTxURL, PollInterval: 2 * time.Second,
+		ExplorerTxURL: c.ExplorerTxURL, PollInterval: 2 * time.Second, ResumeEvery: 15 * time.Second,
 	}
 	if !testnets[c.ChainID] {
 		return s, fmt.Errorf("chainId %d is not a supported testnet; the drip is testnet only", c.ChainID)
@@ -262,8 +271,9 @@ func (c Config) Settings() (Settings, error) {
 	}
 	s.RespondWithin = seconds(c.RespondWithinSeconds, 45)
 	s.DropAfter = seconds(c.DropAfterSeconds, 240)
-	if s.DropAfter < 30*time.Second {
-		return s, errors.New("dropAfterSeconds must be at least 30")
+	if s.DropAfter < MinDropAfter {
+		return s, fmt.Errorf("dropAfterSeconds must be at least %d: above Hedera's %d s transaction validity window plus a margin",
+			int(MinDropAfter/time.Second), int(hederaValidity/time.Second))
 	}
 	s.MaxAttempts = c.MaxAttempts
 	if s.MaxAttempts <= 0 {

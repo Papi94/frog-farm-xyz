@@ -21,6 +21,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/units"
 )
 
@@ -79,6 +80,20 @@ type Service struct {
 
 	cacheMu sync.Mutex
 	cache   *poolState
+
+	red *redact.Redactor
+}
+
+// SetRedactor scrubs known secret values (such as a keyed RPC URL) from every error the service logs or stores. Call it
+// before Run.
+func (s *Service) SetRedactor(r *redact.Redactor) { s.red = r }
+
+// clean bounds and redacts error text from RPC nodes before it is logged or stored.
+func (s *Service) clean(msg string) string {
+	if s.red != nil {
+		msg = s.red.String(msg)
+	}
+	return bounded(msg)
 }
 
 type poolState struct {
@@ -129,7 +144,7 @@ func New(ctx context.Context, cfg Settings, chain Chain, signer exec.Signer, ver
 	}
 	for _, rec := range st.All() {
 		for _, l := range rec.Legs {
-			if (l.Status == LegConfirmed || l.Status == LegReverted) && l.Nonce != nil && *l.Nonce+1 > s.nextNonce {
+			if (l.Status == LegConfirmed || l.Status == LegReverted || l.Status == LegUnknown) && l.Nonce != nil && *l.Nonce+1 > s.nextNonce {
 				s.nextNonce = *l.Nonce + 1
 			}
 		}
@@ -253,7 +268,7 @@ func (s *Service) Drip(ctx context.Context, req Request) (rec *Record, replay bo
 			s.log.Info("drip refused", "reason", "turnstile-failed", "detail", reason, "address", addr.Hex(), "ip", ipKey[:12])
 			return nil, false, refuse(403, "turnstile-failed", "the human check did not pass ("+reason+"); solve it again")
 		}
-		s.log.Warn("turnstile unavailable", "err", err)
+		s.log.Warn("turnstile unavailable", "err", s.clean(err.Error()))
 		return nil, false, &Refusal{HTTPStatus: 503, Code: "turnstile-unavailable", Message: "the human check service is unavailable; try again shortly", RetryAfter: 30 * time.Second}
 	}
 
@@ -299,13 +314,16 @@ func (s *Service) Drip(ctx context.Context, req Request) (rec *Record, replay bo
 	return s.await(ctx, rec.ID), false, nil
 }
 
-// replayLocked returns the earlier drip with the same idempotency key, or a refusal when it was for another address.
+// replayLocked returns the earlier drip with the same idempotency key that is not failed, or a refusal when it was for
+// another address.
 func (s *Service) replayLocked(idem string, addr common.Address) (*Record, *Refusal) {
 	if idem == "" {
 		return nil, nil
 	}
 	for _, rec := range s.store.All() {
-		if rec.IdemHash == idem {
+		// A failed drip paid nothing and is not replayed: a retry with its key is a new attempt (with a new Turnstile
+		// token). A key therefore has at most one drip that is not failed, so one key can never pay twice.
+		if rec.IdemHash == idem && rec.Status != StatusFailed {
 			if rec.Address != addr {
 				return nil, refuse(409, "idempotency-mismatch", "this idempotencyKey was used for another address")
 			}
@@ -426,7 +444,7 @@ type plan struct {
 
 func (s *Service) plan(ctx context.Context, addr common.Address) (*plan, *Refusal) {
 	unavailable := func(what string, err error) *Refusal {
-		s.log.Warn("drip chain read failed", "what", what, "err", bounded(err.Error()))
+		s.log.Warn("drip chain read failed", "what", what, "err", s.clean(err.Error()))
 		return &Refusal{HTTPStatus: 503, Code: "chain-unavailable", Message: "the testnet RPC is not answering; try again shortly", RetryAfter: 30 * time.Second}
 	}
 	code, err := s.chain.CodeAt(ctx, addr, nil)
@@ -584,8 +602,25 @@ func (s *Service) await(ctx context.Context, id string) *Record {
 // Worker: one drip, one transfer, one nonce at a time.
 // ---------------------------------------------------------------------------------------------------------------
 
-// Run resumes pending drips, oldest first, then serves the queue until ctx ends.
+// Run resumes pending drips, oldest first, then serves the queue until ctx ends. Every ResumeEvery it retries pending
+// drips, such as those held back while the drip was paused.
 func (s *Service) Run(ctx context.Context) {
+	s.resumePending(ctx, true)
+	t := time.NewTicker(s.cfg.ResumeEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-s.queue:
+			s.process(ctx, id)
+		case <-t.C:
+			s.resumePending(ctx, false)
+		}
+	}
+}
+
+func (s *Service) resumePending(ctx context.Context, startup bool) {
 	s.mu.Lock()
 	var pending []string
 	for _, rec := range s.store.All() {
@@ -593,23 +628,22 @@ func (s *Service) Run(ctx context.Context) {
 			pending = append(pending, rec.ID)
 		}
 	}
+	paused := s.availabilityLocked() != nil
 	s.mu.Unlock()
-	if len(pending) > 0 {
-		s.log.Info("drip resuming pending drips", "count", len(pending))
+	if len(pending) == 0 || (paused && !startup) {
+		return
+	}
+	if startup {
+		s.log.Info("drip resuming pending drips", "count", len(pending), "paused", paused)
 	}
 	for _, id := range pending {
 		s.process(ctx, id)
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case id := <-s.queue:
-			s.process(ctx, id)
-		}
-	}
 }
 
+// process advances one drip as far as it can. Transfers already broadcast are always followed to a receipt, but no
+// new transfer is signed while the drip is disabled or paused: the drip stays pending and resumes when switched back
+// on.
 func (s *Service) process(ctx context.Context, id string) {
 	s.mu.Lock()
 	rec := s.store.Get(id)
@@ -626,9 +660,14 @@ func (s *Service) process(ctx context.Context, id string) {
 			}
 			s.mu.Lock()
 			status := rec.Legs[i].Status
+			off := s.availabilityLocked()
 			s.mu.Unlock()
 			switch status {
 			case LegPlanned:
+				if off != nil {
+					s.log.Warn("drip held: not signing while switched off", "id", rec.ID, "reason", off.Code)
+					return
+				}
 				s.signSend(ctx, rec, i)
 			case LegSent:
 				s.awaitLeg(ctx, rec, i)
@@ -642,20 +681,7 @@ func (s *Service) process(ctx context.Context, id string) {
 		}
 	}
 	s.mu.Lock()
-	confirmed := 0
-	for _, l := range rec.Legs {
-		if l.Status == LegConfirmed {
-			confirmed++
-		}
-	}
-	switch {
-	case confirmed == len(rec.Legs):
-		rec.Status = StatusConfirmed
-	case confirmed == 0:
-		rec.Status = StatusFailed
-	default:
-		rec.Status = StatusPartial
-	}
+	rec.Status = finalStatus(rec.Legs)
 	s.persistLocked(rec)
 	if ch := s.done[id]; ch != nil {
 		close(ch)
@@ -667,6 +693,31 @@ func (s *Service) process(ctx context.Context, id string) {
 	}
 	s.mu.Unlock()
 	s.log.Info("drip finished", args...)
+}
+
+// finalStatus classifies a drip whose transfers are all terminal.
+func finalStatus(legs []*Leg) string {
+	var confirmed, paidMaybe, reverted int
+	for _, l := range legs {
+		switch l.Status {
+		case LegConfirmed:
+			confirmed++
+		case LegUnknown:
+			paidMaybe++
+		case LegReverted:
+			reverted++
+		}
+	}
+	switch {
+	case confirmed == len(legs):
+		return StatusConfirmed
+	case confirmed+paidMaybe == 0 && reverted == 0:
+		return StatusFailed // nothing reached the chain
+	case confirmed+paidMaybe == 0:
+		return StatusReverted // mined, cost gas, paid nothing
+	default:
+		return StatusPartial
+	}
 }
 
 func (s *Service) persistLocked(rec *Record) {
@@ -681,7 +732,7 @@ func (s *Service) legError(ctx context.Context, rec *Record, i int, msg string) 
 	s.mu.Lock()
 	l := rec.Legs[i]
 	l.Attempts++
-	l.Error = bounded(msg)
+	l.Error = s.clean(msg)
 	if l.Attempts >= s.cfg.MaxAttempts {
 		l.Status = LegFailed
 	}
@@ -719,15 +770,24 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 		s.legError(ctx, rec, i, "gas price "+price.String()+" above cap")
 		return
 	}
-	hot := s.signer.Address()
-	pn, err := s.chain.PendingNonceAt(ctx, hot)
-	if err != nil {
-		s.legError(ctx, rec, i, "nonce: "+err.Error())
-		return
-	}
+	// A transfer keeps the nonce of its first signature for every later attempt, so at most one of its signatures can
+	// ever execute.
 	s.mu.Lock()
-	nonce := max(pn, s.nextNonce)
+	pinned := l.PinnedNonce
 	s.mu.Unlock()
+	var nonce uint64
+	if pinned != nil {
+		nonce = *pinned
+	} else {
+		pn, err := s.chain.PendingNonceAt(ctx, s.signer.Address())
+		if err != nil {
+			s.legError(ctx, rec, i, "nonce: "+err.Error())
+			return
+		}
+		s.mu.Lock()
+		nonce = max(pn, s.nextNonce)
+		s.mu.Unlock()
+	}
 	tx := types.NewTx(&types.LegacyTx{Nonce: nonce, GasPrice: price, Gas: limit, To: msg.To, Value: msg.Value, Data: msg.Data})
 	signed, err := s.signer.SignTx(tx)
 	if err != nil {
@@ -744,10 +804,11 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 	// this exact transaction, never by signing another one for the same transfer.
 	s.mu.Lock()
 	l.Status, l.Nonce, l.TxHash, l.RawTx, l.BroadcastAt, l.Error = LegSent, &nonce, signed.Hash().Hex(), hexutilEncode(raw), s.now(), ""
+	l.PinnedNonce = &nonce
 	l.Attempts++
 	rec.UpdatedAt = s.now()
 	if err := s.store.Put(rec); err != nil {
-		l.Status, l.Nonce, l.TxHash, l.RawTx, l.BroadcastAt = LegPlanned, nil, "", "", time.Time{}
+		l.Status, l.Nonce, l.TxHash, l.RawTx, l.BroadcastAt, l.PinnedNonce = LegPlanned, nil, "", "", time.Time{}, pinned
 		l.Attempts--
 		s.mu.Unlock()
 		s.legError(ctx, rec, i, "store write failed; not broadcast")
@@ -758,23 +819,32 @@ func (s *Service) signSend(ctx context.Context, rec *Record, i int) {
 	sendErr := s.chain.SendTransaction(ctx, signed)
 	s.log.Info("drip transfer sent", "id", rec.ID, "address", rec.Address.Hex(), "asset", l.Asset,
 		"amount", units.Format(l.Amount, l.Decimals), "nonce", nonce, "tx", signed.Hash().Hex(), "gas", limit,
-		"gasPriceWei", price.String(), "sendErr", errString(sendErr))
+		"gasPriceWei", price.String(), "sendErr", s.errString(sendErr))
 	if sendErr != nil {
 		// The node may hold it anyway. awaitLeg decides from receipts, never from this error.
 		s.mu.Lock()
-		l.Error = bounded("send: " + sendErr.Error())
+		l.Error = s.clean("send: " + sendErr.Error())
 		s.persistLocked(rec)
 		s.mu.Unlock()
 	}
 }
 
-// awaitLeg polls for the transfer's receipt. With no receipt DropAfter after the broadcast, the transaction can no
-// longer execute (it is past the chain's validity window), so the transfer is signed again, up to MaxAttempts.
+// consumedGiveUp is how long a transfer whose nonce was used, but whose receipt never appeared, is waited for before
+// it is marked unknown. It is never signed again.
+const consumedGiveUp = 30 * time.Minute
+
+// awaitLeg polls for the transfer's receipt. It signs a transfer again only when all of these hold: no receipt
+// DropAfter after the broadcast (past Hedera's validity window, so that signature can no longer execute), and on two
+// consecutive polls the hot wallet's mined nonce has not passed the transfer's nonce, so no transaction used it. The new
+// signature reuses that same nonce: even if the reads lag and the old one executed, the new one cannot. When the
+// nonce was used but no receipt appears, the transfer is never signed again.
 func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 	s.mu.Lock()
 	l := rec.Legs[i]
 	hash := common.HexToHash(l.TxHash)
+	nonce := *l.Nonce
 	s.mu.Unlock()
+	freeSeen := 0
 	for ctx.Err() == nil {
 		rc, err := s.chain.TransactionReceipt(ctx, hash)
 		if err == nil && rc != nil {
@@ -788,31 +858,57 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 			} else {
 				l.Status, l.Error = LegReverted, "transaction reverted"
 			}
-			if *l.Nonce+1 > s.nextNonce {
-				s.nextNonce = *l.Nonce + 1
-			}
+			s.bumpNonceLocked(nonce)
 			s.persistLocked(rec)
 			s.mu.Unlock()
 			return
 		}
 		notFound := err == nil || errors.Is(err, ethereum.NotFound)
-		if notFound && s.now().Sub(l.BroadcastAt) >= s.cfg.DropAfter {
-			if _, nerr := s.chain.NonceAt(ctx, s.signer.Address(), nil); nerr == nil {
-				s.mu.Lock()
-				l.Dropped = append(l.Dropped, l.TxHash)
-				l.Nonce, l.TxHash, l.RawTx = nil, "", ""
-				l.Status = LegPlanned
-				if l.Attempts >= s.cfg.MaxAttempts {
-					l.Status = LegFailed
-					l.Error = "never executed after " + fmt.Sprint(l.Attempts) + " attempts"
+		if !notFound {
+			freeSeen = 0
+		} else if age := s.now().Sub(l.BroadcastAt); age >= s.cfg.DropAfter {
+			mined, nerr := s.chain.NonceAt(ctx, s.signer.Address(), nil)
+			switch {
+			case nerr != nil:
+				freeSeen = 0
+			case mined > nonce:
+				// The nonce was used, by this transfer (its receipt lagging) or by something else. Never sign it again.
+				freeSeen = 0
+				if age >= consumedGiveUp {
+					s.mu.Lock()
+					l.Status, l.Error = LegUnknown, fmt.Sprintf("nonce %d was used but no receipt for this transaction appeared; not signed again", nonce)
+					s.bumpNonceLocked(nonce)
+					s.persistLocked(rec)
+					s.mu.Unlock()
+					s.log.Error("drip transfer unknown: nonce used without a receipt; check the explorer", "id", rec.ID, "asset", l.Asset, "tx", l.TxHash, "nonce", nonce)
+					return
 				}
-				s.persistLocked(rec)
-				s.mu.Unlock()
-				s.log.Warn("drip transfer dropped", "id", rec.ID, "asset", l.Asset, "tx", l.Dropped[len(l.Dropped)-1], "attempts", l.Attempts)
-				return
+			default:
+				freeSeen++
+				if freeSeen >= 2 {
+					s.mu.Lock()
+					l.Dropped = append(l.Dropped, l.TxHash)
+					l.Nonce, l.TxHash, l.RawTx = nil, "", ""
+					l.Status = LegPlanned
+					if l.Attempts >= s.cfg.MaxAttempts {
+						l.Status = LegFailed
+						l.Error = "never executed after " + fmt.Sprint(l.Attempts) + " attempts"
+					}
+					s.persistLocked(rec)
+					s.mu.Unlock()
+					s.log.Warn("drip transfer dropped", "id", rec.ID, "asset", l.Asset, "tx", l.Dropped[len(l.Dropped)-1],
+						"nonce", nonce, "minedNonce", mined, "attempts", l.Attempts)
+					return
+				}
 			}
 		}
 		sleep(ctx, s.cfg.PollInterval)
+	}
+}
+
+func (s *Service) bumpNonceLocked(n uint64) {
+	if n+1 > s.nextNonce {
+		s.nextNonce = n + 1
 	}
 }
 
@@ -825,11 +921,11 @@ func sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
-func errString(err error) string {
+func (s *Service) errString(err error) string {
 	if err == nil {
 		return ""
 	}
-	return bounded(err.Error())
+	return s.clean(err.Error())
 }
 
 // bounded caps error text from RPC nodes, which can echo large untrusted bodies.

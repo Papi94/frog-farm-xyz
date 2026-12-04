@@ -23,7 +23,8 @@ const (
 	StatusPending   = "pending"   // transfers still to send or confirm
 	StatusConfirmed = "confirmed" // every transfer confirmed
 	StatusPartial   = "partial"   // some confirmed, some reverted or failed
-	StatusFailed    = "failed"    // nothing paid
+	StatusReverted  = "reverted"  // transfers were mined but reverted: gas spent, nothing paid
+	StatusFailed    = "failed"    // nothing reached the chain: nothing paid, no gas spent
 )
 
 // Transfer (leg) statuses.
@@ -33,6 +34,7 @@ const (
 	LegConfirmed = "confirmed" // receipt status 1
 	LegReverted  = "reverted"  // receipt status 0
 	LegFailed    = "failed"    // never executed, after MaxAttempts signatures
+	LegUnknown   = "unknown"   // its nonce was used but no receipt appeared; treated as possibly paid, never re-signed
 )
 
 // Record is one drip, persisted as a JSON line on every change. The last line for an ID wins.
@@ -63,6 +65,8 @@ type Leg struct {
 	Status      string    `json:"status"`
 	Attempts    int       `json:"attempts"`
 	Nonce       *uint64   `json:"nonce,omitempty"`
+	// PinnedNonce is the nonce of the first signature. Every later signature of this transfer reuses it.
+	PinnedNonce *uint64   `json:"pinnedNonce,omitempty"`
 	TxHash      string    `json:"txHash,omitempty"`
 	RawTx       string    `json:"rawTx,omitempty"`
 	BroadcastAt time.Time `json:"broadcastAt,omitzero"`
@@ -73,7 +77,7 @@ type Leg struct {
 }
 
 func (l *Leg) terminal() bool {
-	return l.Status == LegConfirmed || l.Status == LegReverted || l.Status == LegFailed
+	return l.Status == LegConfirmed || l.Status == LegReverted || l.Status == LegFailed || l.Status == LegUnknown
 }
 
 func (r *Record) clone() *Record {
@@ -88,8 +92,8 @@ func (r *Record) clone() *Record {
 	return &c
 }
 
-// counts reports whether a drip counts toward the cooldowns, caps, and reservations: anything that paid or may still
-// pay. A failed drip paid nothing.
+// counts reports whether a drip counts toward the cooldowns, caps, and reservations: anything that paid, may still pay,
+// or spent gas on mined transactions (reverted). Only a failed drip, which never reached the chain, does not count.
 func (r *Record) counts() bool { return r.Status != StatusFailed }
 
 // Store is the append-only drip log in the state directory. It is not safe for concurrent use; the Service guards it.

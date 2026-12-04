@@ -103,6 +103,7 @@ func run() error {
 		return errors.New(red.Error(err))
 	}
 	defer svc.Close()
+	svc.SetRedactor(red)
 	eff := svc.Settings()
 	args := []any{"chainId", cfg.ChainID, "hotWallet", signer.Address().Hex(), "listen", cfg.Listen, "enabled", cfg.Enabled,
 		"native", units.Format(cfg.NativeAmount, 18) + " " + cfg.NativeSymbol,

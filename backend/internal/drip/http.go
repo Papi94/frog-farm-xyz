@@ -152,6 +152,10 @@ func (h *Handler) drip(w http.ResponseWriter, r *http.Request) {
 		v := h.s.view(rec)
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "drip-failed", "message": "the transfers could not be sent; nothing was paid, so you can try again", "drip": v})
 		return
+	case StatusReverted:
+		v := h.s.view(rec)
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "drip-reverted", "message": "the transfers reverted on chain; nothing was paid. This address can try again after the cooldown", "drip": v, "nextEligibleAt": v.NextEligibleAt})
+		return
 	}
 	writeJSON(w, status, h.s.view(rec))
 }

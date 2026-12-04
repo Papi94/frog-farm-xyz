@@ -33,12 +33,32 @@ which is right only for a loopback listener behind a Cloudflare Tunnel.
 
 Drips run on one worker, one transfer at a time, so the hot wallet's nonces are serialized. Each transfer is signed,
 written to `drips.jsonl` and fsynced **before** it is broadcast. After a crash, the worker waits for that exact
-transaction. A transfer is signed again only when no receipt exists `dropAfterSeconds` (240) after its broadcast.
-That is past Hedera's validity window, so the old transaction can no longer execute. A transfer is signed at most
-`maxAttempts` (3) times. Its nonce is never below the chain's, so at most one signature can ever land.
+transaction.
 
-A drip that paid nothing (status `failed`) does not count toward the cooldowns or caps, so the tester can try again.
-A client retry with the same `idempotencyKey` returns the original drip without a new Turnstile token.
+**A transfer is signed again only when all of these hold:**
+1. no receipt exists `dropAfterSeconds` after its broadcast. The default is 240 and the minimum 210, which is past
+   Hedera's 180 s validity window plus a margin, so the old signature can no longer execute;
+2. on two consecutive polls, the hot wallet's mined nonce has not passed the transfer's nonce, so nothing used it.
+
+The new signature reuses **the same nonce** as the first one (`pinnedNonce`). Even if the receipt and nonce reads both
+lag and the old signature did execute, the new one cannot, so at most one signature of a transfer can ever land. A
+transfer is signed at most `maxAttempts` (3) times.
+
+If the nonce was used but no receipt for the transfer appears, the transfer is **never** signed again. After 30
+minutes it is marked `unknown`, which is treated as possibly paid, and an error is logged.
+
+**What counts:**
+- A drip with a transfer that was mined counts toward the cooldowns and caps. That covers `confirmed`, `partial`,
+  `unknown` and `reverted` (a reverted transfer still spent gas).
+- Only a `failed` drip, whose transfers never reached the chain, does not count, so the tester can try again.
+
+**Kill switch timing:** pausing (the pause file or `enabled: false`) stops new requests at once. It also stops the
+worker from signing any further transfer of drips already accepted. Those stay `pending` and continue within about
+15 s of switching back on. A transfer already broadcast is still followed to its receipt.
+
+**Idempotency:** a client retry with the same `idempotencyKey` returns the original drip without a new Turnstile token.
+A `failed` drip is not replayed: a retry with its key is a new attempt and needs a new token. A key therefore has at
+most one drip that is not `failed`, so **one key never pays twice**.
 
 ## API contract
 
@@ -113,10 +133,14 @@ Success: **200** (every transfer confirmed or reverted) or **202** (still pendin
 **Drip status** values:
 - `pending`;
 - `confirmed`;
-- `partial`: some transfers reverted or failed; this still counts toward the cooldown;
-- `failed`: nothing was paid; answered as 502 `drip-failed`, with the drip under `drip`.
+- `partial`: some transfers confirmed, others reverted, failed or `unknown`; this counts toward the cooldown;
+- `reverted`: every mined transfer reverted, so nothing was paid; it counts toward the cooldown. Answered as 502
+  `drip-reverted`, with the drip under `drip` and `nextEligibleAt`;
+- `failed`: nothing reached the chain, so nothing was paid; answered as 502 `drip-failed`, with the drip under
+  `drip`. Retrying is safe, with a new Turnstile token; the same `idempotencyKey` may be reused.
 
-**Transfer status** values: `planned`, `sent`, `confirmed`, `reverted`, `failed`.
+**Transfer status** values: `planned`, `sent`, `confirmed`, `reverted`, `failed`, `unknown` (its nonce was used but no
+receipt appeared; treated as possibly paid).
 
 **Errors** look like `{"error": "<code>", "message": "<human text>", "retryAfterSeconds": n?, "nextEligibleAt": "…"?, "drip": {…}?}`.
 When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
@@ -136,6 +160,7 @@ When `retryAfterSeconds` is set, a `Retry-After` header carries the same value.
 | 429 | `ip-cooldown` | the caller's IP had a drip in the last 24 h |
 | 429 | `cap-reached` | the hourly or daily budget is used up |
 | 502 | `drip-failed` | nothing could be sent; safe to retry |
+| 502 | `drip-reverted` | the transfers reverted on chain; nothing paid; the address is in cooldown |
 | 503 | `disabled`, `paused`, `low-balance`, `pool-empty`, `busy`, `chain-unavailable`, `gas-price-high`, `gas-too-high`, `turnstile-unavailable`, `unavailable` | temporarily off; retry later |
 
 At the edge, the Cloudflare WAF allows only `POST /v1/drip`, `GET /v1/drip/status` and their `OPTIONS` preflights on
