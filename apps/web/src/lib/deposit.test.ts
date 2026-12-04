@@ -70,6 +70,23 @@ describe("deposit builder and simulation", () => {
     await expect(simulateDeposit({ readContract, call }, preview)).rejects.toThrow(/no longer owns/);
     expect(call).toHaveBeenCalledExactlyOnceWith({ account, to: vault, data: "0x", value: 10_000_000_000_000_000n });
   });
+
+  it("enforces the vault whitelist gate in readDepositToken, buildDeposit, and simulateDeposit for every ERC-20", async () => {
+    const readContract = vi.fn().mockResolvedValueOnce({ allowed: false });
+    await expect(readDepositToken({ readContract }, vault, token)).rejects.toThrow(/whitelist/);
+    expect(readContract).toHaveBeenCalledTimes(1);
+
+    expect(() => buildDeposit({ ...input, asset: { ...asset, allowed: false } })).toThrow(/whitelist/);
+
+    const preview = buildDeposit(input);
+    const blockedClient = {
+      readContract: vi.fn().mockResolvedValueOnce(account).mockResolvedValueOnce({ allowed: false }),
+      call: vi.fn(),
+    };
+    await expect(simulateDeposit(blockedClient, preview)).rejects.toThrow(/whitelist/);
+    expect(blockedClient.readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "getToken", args: [token] }));
+    expect(blockedClient.call).not.toHaveBeenCalled();
+  });
 });
 
 

@@ -22,6 +22,22 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `resting-farmhand.webp` | 384 × 410 · 35,766 B · alpha | Seated sprite for fields waiting on rate-limit windows |
 | `seed-satchel.webp` | 384 × 256 · 27,000 B · alpha | Unassigned fields, setup parameters, loading and pending transactions |
 | `custom-agent-farmhand.webp` | 384 × 370 · 41,386 B · alpha | Pepe mechanic for the home shortcut to operator permissions |
+| `farm-world-bg.webp` | 1376 × 768 · 130,076 B | Calm countryside Frog Farm meadow backdrop for secondary folio screens |
+| `farm-world-bg-home.webp` | 1376 × 768 · 143,650 B | Home screen backdrop with solar-roofed barn, silo antenna, Weathervane beside the barn, Trench Digger in a black-and-purple Hedera "H" cap digging at the right field edge, and subtle multi-chain/DeFi farm markers (rustic "H" fence post, blue-circle mailbox, tiny brass hayloft hexagon), leaving the center calm behind the onboarding card |
+| `farmer-welcome.webp` | 474 × 680 · 83,682 B · alpha | Classic Pepe farmer with a single woven straw hat, plaid shirt, denim overalls, garden spade and potted seedling |
+| `farmhand-weathervane.webp` | 472 × 620 · 63,206 B · alpha | Weathervane, classic Pepe Farmhand in a single straw hat and field vest holding a brass weathervane staff and notebook (active pose) |
+| `farmhand-weathervane-resting.webp` | 452 × 560 · 70,600 B · alpha | Weathervane Pepe resting calmly on a wooden crate beside his brass weathervane staff (resting in cash / idle pose) |
+| `farmhand-trench-digger.webp` | 340 × 620 · 53,764 B · alpha | Trench Digger, classic Pepe dip buyer in a single khaki work cap and blue denim overalls holding a digging shovel |
+| `farmhand-blue-chip.webp` | 367 × 620 · 46,510 B · alpha | Blue Chip, classic Pepe stocks specialist in a single navy newsboy cap and denim overalls holding a brass-clasped ledger and carpenter pencil |
+| `price-guard-scale.webp` | 520 × 484 · 59,400 B · alpha | Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink price floor |
+| `vault-barn-chest.webp` | 560 × 496 · 102,862 B · alpha | Closed honey-oak vault chest with wrought-iron straps, golden padlock, two tied seed pouches, and a sprout for the Barn and Harvest screens |
+| `contract-scroll-seal.webp` | 516 × 560 · 55,278 B · alpha | Rolled cream parchment work contract with terracotta-crimson leaf wax seal and carpenter pencil for Permits and Revoke |
+| `docs-almanac-cover.webp` | 417 × 580 · 63,594 B · alpha | Classic Pepe farmer sitting on a wooden bench reading a sage-green linen field almanac beside a tiny tree frog, for the Field Guide cover |
+| `docs-chapter-start.webp` | 560 × 405 · 47,964 B · alpha | Open stitched field notebook, antique brass compass, honey-wood signpost arrow, and potted sprout, for the Start here chapter header |
+| `docs-chapter-permit.webp` | 484 × 580 · 65,156 B · alpha | Classic Pepe farmer stamping a cream parchment permit scroll with a crimson wax seal beside a wooden hourglass, for the Hiring a Farmhand chapter header |
+| `docs-chapter-scale.webp` | 519 × 560 · 68,372 B · alpha | Antique brass two-pan fair-price balance scale on a honey-oak plinth beside a wrought-iron sprout vault seal, for The price check chapter header |
+| `docs-chapter-crew.webp` | 560 × 540 · 70,672 B · alpha | Brass frog weathervane, honey-wood digging shovel, small wooden balance scale, and woven straw hat vignette, for the Meet the Farmhands chapter header |
+| `docs-chapter-journal.webp` | 560 × 407 · 52,248 B · alpha | Open stitched cream farm ledger book with green checkmarks, dip pen in green inkwell, and brass magnifying glass, for the Reading the journal and results chapter header |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -81,6 +97,30 @@ The built-in ImageGen tool mocked up the whole home screen from a browser screen
 - **`custom-agent-farmhand.webp`:** A waist-up classic Pepe farm mechanic with heavy eyelids, broad reddish-brown lips, one cream canvas cap, a rust-red bandana and faded denim overalls. He holds a small spanner and a potted sprout. Frame the silhouette on genuine alpha. Use flat ink and restrained stippling. Both assets exclude text, logos, UI and watermarks.
 - **Panorama revision:** Keep the wide background and fence intact. Match the original owner's wider head, relaxed eyes, curved lips, single straw hat and folded-arm pose. Save the full-size revision as `home-panorama-v2.png`.
 - **Field edge:** A low panoramic fringe of grass, clover and seedlings in muted olive ink with a shared root edge. Use sparse tufts and genuine alpha. Keep it text-free. The WebP crops the transparent margins of `crew-field-edge.png`.
+
+### Game world hero assets (Game UI pass)
+
+Three new illustrations extend the same dark forest-ink, flat matte storybook, vintage print-stippled world for the full-screen Game Shell and Farm Home:
+
+- **`farm-world-bg.webp`:** Calm 16:9 countryside meadow beneath an uncluttered dusty-blue sky and cream clouds with rolling sage hills, red vault barn, silo, frog pond, wooden fence, and open meadow used behind secondary folio screens.
+- **`farm-world-bg-home.webp`:** Full-bleed 16:9 home screen illustration preserving the same hand-inked countryside composition and calm center meadow while adding solar panels on the barn roof, a small antenna on the silo, Weathervane beside the barn reading the wind, Trench Digger digging at the right field edge, and subtle multi-chain/DeFi farm markers (a rustic "H" fence marker, a blue-circle mailbox beside the path, a tiny brass hayloft hexagon charm, and wildflowers around the pond).
+- **`farmhand-weathervane.webp` / `farmhand-weathervane-resting.webp`:** Full-body classic Pepe in a single woven straw hat and field vest holding a brass weathervane staff and notebook (active pose), plus a calm seated version resting on a wooden farm crate (resting in cash pose). Genuine alpha transparency.
+- **`farmhand-trench-digger.webp`:** Full-body classic Pepe in a single khaki cap, cream work shirt, and clean blue denim overalls holding a digging shovel. Genuine alpha transparency.
+- **`farmhand-blue-chip.webp`:** Full-body classic Pepe stocks specialist in a single navy newsboy flat cap, cream shirt, and indigo denim overalls with a gold wheat lapel pin, holding a brass-clasped leather ledger and yellow carpenter pencil. Genuine alpha transparency.
+- **`price-guard-scale.webp`:** Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink fair-price floor. Genuine alpha transparency.
+- **`vault-barn-chest.webp`:** Chunky honey-oak farm vault chest with dark wrought-iron straps, brass corner rivets, closed golden padlock, two tied cream seed pouches, and a tiny two-leaf sprout. Used on the Barn (`/vault`) and Harvest (`/withdraw`) screens. Genuine alpha transparency.
+- **`contract-scroll-seal.webp`:** Curled cream parchment permit scroll with blank hand-inked ruling lines, terracotta-crimson wax seal embossed with a simple two-leaf sprout, sage ribbon tails, and a yellow carpenter pencil. Used on the Permits (`/permissions`) and Stop-work Gate (`/revoke`) screens. Genuine alpha transparency.
+
+### Field Guide docs spot illustrations
+
+Three text-free transparent WebP illustrations extend the same hand-inked Pepe-farmer storybook style to the Field Guide (`/docs`):
+
+- **`docs-almanac-cover.webp`:** Classic Pepe farmer in one woven straw hat, red plaid shirt, blue denim overalls, and leather boots seated on a honey-oak bench reading a thick sage-green field almanac with a terracotta bookmark ribbon, beside a tiny green tree frog. Used on the Field Guide cover (`/docs`). Genuine alpha transparency.
+- **`docs-chapter-start.webp`:** Clustered field-guide vignette with an open stitched cream notebook showing blank ruling lines and a small sprout sketch, an unmarked brass pocket compass, a honey-wood signpost arrow, and a potted seedling. Used on the Start here chapter header. Genuine alpha transparency.
+- **`docs-chapter-permit.webp`:** Waist-up classic Pepe farmer behind a honey-oak desk pressing a brass wax seal stamp onto a rolled parchment scroll beside a wooden sand hourglass. Used on the Hiring a Farmhand chapter header. Genuine alpha transparency.
+- **`docs-chapter-scale.webp`:** Antique brass two-pan balance scale on a honey-oak plinth beside a wrought-iron and brass vault seal embossed with a simple two-leaf sprout. Represents the price check rule built into the vault. Used on The price check chapter header. Genuine alpha transparency.
+- **`docs-chapter-crew.webp`:** Clustered tool vignette pairing a frog-topped brass weathervane, honey-wood digging shovel, wooden balance beam, and straw hat to represent Weathervane, Trench Digger, and Balancer. Used on the Meet the Farmhands chapter header. Genuine alpha transparency.
+- **`docs-chapter-journal.webp`:** Open stitched cream farm ledger with ruled lines and green checkmarks beside a dip pen in a green inkwell and a brass magnifying glass. Used on the Reading the journal and results and Glossary chapter headers. Genuine alpha transparency.
 
 ## Replacing or extending artwork
 

@@ -116,11 +116,11 @@ export function routeAvailabilityText(result: RouteAvailability, input: TokenMet
     case "blocked": {
       const reason = `quote ${amountText(cap.quote, output)} < floor ${amountText(cap.floor, output)}`;
       return small?.kind === "passes"
-        ? `${label}: small size passed at ${amountText(small.input, input)}. Price Guard blocks the ${amount} cap right now (${reason}).`
-        : `${label}: blocked by Price Guard at ${amount} right now (${reason}).`;
+        ? `${label}: small size passed at ${amountText(small.input, input)}. Price check blocks the ${amount} cap right now (${reason}).`
+        : `${label}: blocked by price check at ${amount} right now (${reason}).`;
     }
-    case "passes": return `${label}: quote meets Price Guard at the ${amount} cap right now (quote ${amountText(cap.quote, output)}, floor ${amountText(cap.floor, output)}).`;
-    case "unprotected": return `${label}: Price Guard is off for this route.`;
-    case "unavailable": return `${label}: could not verify the quote against Price Guard at ${amount}.`;
+    case "passes": return `${label}: quote meets price check at the ${amount} cap right now (quote ${amountText(cap.quote, output)}, floor ${amountText(cap.floor, output)}).`;
+    case "unprotected": return `${label}: Price check is off for this route.`;
+    case "unavailable": return `${label}: could not verify the quote against the price check at ${amount}.`;
   }
 }

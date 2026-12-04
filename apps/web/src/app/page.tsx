@@ -1,5 +1,5 @@
-import { Landing } from "@/screens/Landing";
+import { FarmMapScreen } from "@/screens/FarmMapScreen";
 
 export default function Home() {
-  return <Landing />;
+  return <FarmMapScreen />;
 }

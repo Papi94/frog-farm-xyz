@@ -5,13 +5,16 @@ import type { Address } from "viem";
 import { useConfig } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
+import { art } from "@/art/manifest";
 import { adapterLabel } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { shortAddress } from "@/lib/format";
+import { nextStepAfter } from "@/lib/journey";
 import { permitRevocationCopy } from "@/lib/policy";
 import { symbolOf } from "@/lib/tokens";
 import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { OwnerTxDialog } from "./OwnerTxDialog";
+import { FlowDoneScene } from "./SignedFlowState";
 import { Notice } from "./ui";
 import type { VaultScope } from "./VaultGate";
 
@@ -68,7 +71,7 @@ export function useRevoke(
   const ids = grants?.map((g) => g.id) ?? [];
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? permitRevocationCopy.title : "Revoke operator permissions"}
+      title={options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
       seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
@@ -81,7 +84,7 @@ export function useRevoke(
             .map((g) => `#${g.id} ${symbolOf(state, g.tokenIn, scope.config)} → ${symbolOf(state, g.tokenOut, scope.config)}, operator ${shortAddress(g.operator)}`)
             .join("; "),
         ],
-        ["Effect", "Every later execution with these grants reverts with GrantRevokedError"],
+        ["Effect", "Permanently revokes these permissions on-chain; every later trade reverts with GrantRevokedError"],
         ["Funds transferred", "None"],
       ]}
       config={scope.config}
@@ -90,13 +93,45 @@ export function useRevoke(
       data={encodeRevoke(ids)}
       canSign={scope.ownerActions}
       keepOpenWhileBusy={options?.pause}
+      artwork={art.permissionGate}
       send={() =>
         writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
       }
       onClose={close}
+      onCheckAgain={() => void scope.state.refetch()}
+      unconfirmedFallback={nextStepAfter("revoke", scope.vault).primary}
+      onSubmitted={(outcome) => {
+        if (outcome.kind === "confirmed") void scope.state.refetch();
+      }}
+      renderConfirmed={(outcome) => {
+        const links = nextStepAfter("revoke", scope.vault!);
+        return (
+          <FlowDoneScene
+            config={scope.config}
+            hash={outcome.hash}
+            eyebrow="Revocation confirmed"
+            title={ids.length === 1 ? `Grant #${ids[0]} revoked` : `${ids.length} permissions revoked`}
+            artwork={art.permissionGate}
+            summary={
+              <p>
+                Permanently revoked <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+              </p>
+            }
+            details={<p className="small muted">Your funds stay safe in your vault, and you can hire again later with fresh permissions.</p>}
+            primary={links.primary}
+            secondary={links.secondary}
+            onNavigate={close}
+          />
+        );
+      }}
     >
-      {options?.pause && <Notice kind="warning">{permitRevocationCopy.confirmation}</Notice>}
-      <Notice kind="warning">Revocation does not undo swaps that already executed. Proposed but unexecuted actions are blocked once it confirms.</Notice>
+      {options?.pause && (
+        <Notice kind="warning">
+          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay safe in your vault, and you can hire again later with new permissions.
+        </Notice>
+      )}
+      <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>
     </OwnerTxDialog>
   );
   return { dialog, open: setGrants };

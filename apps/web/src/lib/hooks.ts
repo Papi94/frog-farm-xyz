@@ -2,13 +2,15 @@
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { getAddress, isAddress, zeroAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { waitForTransactionReceipt } from "wagmi/actions";
-import type { ChainConfig } from "@/config/chains";
+import { erc20Abi, frogVaultAbi } from "@/abi";
+import { findToken, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { errorMessage } from "./errors";
 import { fetchActivity, fetchGrant, fetchOwnedVaults, fetchVaultState, verifyVaultOrigin, type VaultOrigin } from "./chainReads";
+import type { DepositAssetOption } from "./depositForm";
 import { shortAddress } from "./format";
 import { executeTx, wasSubmitted, type TxOutcome, type TxState } from "./tx";
 
@@ -58,14 +60,17 @@ export function useActivity(config: ChainConfig, vault: Address | undefined) {
  */
 export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, fromFactoryScan: boolean) {
   const client = usePublicClient({ chainId: config.id });
+  const scanned: VaultOrigin | undefined =
+    fromFactoryScan && config.factory
+      ? { status: "verified", factory: config.factory, blockNumber: null, transactionHash: null }
+      : undefined;
   return useQuery<VaultOrigin>({
     queryKey: ["origin", config.id, config.factory, vault, fromFactoryScan],
     enabled: Boolean(vault && (fromFactoryScan || client)),
     staleTime: Infinity,
+    initialData: scanned,
     queryFn: async () => {
-      if (fromFactoryScan && config.factory) {
-        return { status: "verified", factory: config.factory, blockNumber: null, transactionHash: null };
-      }
+      if (scanned) return scanned;
       return verifyVaultOrigin(client!, config, vault!);
     },
   });
@@ -78,6 +83,75 @@ export function useGrantLookup(config: ChainConfig, vault: Address | undefined, 
     queryKey: ["grant", config.id, vault, id?.toString()],
     enabled: Boolean(vault && client) && id !== undefined,
     queryFn: async () => (await fetchGrant(client!, vault!, id!)) ?? null,
+  });
+}
+
+/** Reads the connected wallet's live ERC-20 balance for each token address on the active chain. */
+export function useWalletTokenBalances(
+  config: ChainConfig,
+  account: Address | undefined,
+  tokens: readonly Address[],
+) {
+  const client = usePublicClient({ chainId: config.id });
+  const key = tokens.map((t) => t.toLowerCase()).sort().join(",");
+  return useQuery<Record<string, bigint | undefined>>({
+    queryKey: ["walletTokenBalances", config.id, account?.toLowerCase(), key],
+    enabled: Boolean(client && account && tokens.length > 0),
+    queryFn: async () => {
+      const entries = await Promise.all(
+        tokens.map(async (address) => {
+          try {
+            const balance = await client!.readContract({
+              abi: erc20Abi,
+              address,
+              functionName: "balanceOf",
+              args: [account!],
+            });
+            return [address.toLowerCase(), balance] as const;
+          } catch {
+            return [address.toLowerCase(), undefined] as const;
+          }
+        }),
+      );
+      return Object.fromEntries(entries);
+    },
+  });
+}
+
+/** Inspects a user-entered ERC-20 address against the vault whitelist and the connected wallet's balance. */
+export function useCustomDepositToken(
+  config: ChainConfig,
+  vault: Address | undefined,
+  account: Address | undefined,
+  rawAddress: string,
+) {
+  const client = usePublicClient({ chainId: config.id });
+  const trimmed = rawAddress.trim();
+  const valid = isAddress(trimmed, { strict: false }) && trimmed.toLowerCase() !== zeroAddress;
+  const token = valid ? getAddress(trimmed) : undefined;
+  return useQuery<DepositAssetOption | null>({
+    queryKey: ["customDepositToken", config.id, vault?.toLowerCase(), account?.toLowerCase(), token?.toLowerCase()],
+    enabled: Boolean(client && vault && token),
+    queryFn: async () => {
+      const [{ allowed }, decimals, symbol, vaultBalance, walletBalance] = await Promise.all([
+        client!.readContract({ abi: frogVaultAbi, address: vault!, functionName: "getToken", args: [token!] }),
+        client!.readContract({ abi: erc20Abi, address: token!, functionName: "decimals" }),
+        client!.readContract({ abi: erc20Abi, address: token!, functionName: "symbol" }).catch(() => shortAddress(token!)),
+        client!.readContract({ abi: erc20Abi, address: token!, functionName: "balanceOf", args: [vault!] }).catch(() => undefined),
+        account
+          ? client!.readContract({ abi: erc20Abi, address: token!, functionName: "balanceOf", args: [account] }).catch(() => undefined)
+          : Promise.resolve(undefined),
+      ]);
+      return {
+        address: token!,
+        symbol: symbol.trim().slice(0, 24) || shortAddress(token!),
+        decimals,
+        allowed,
+        configured: Boolean(findToken(config, token!)),
+        vaultBalance,
+        walletBalance,
+      };
+    },
   });
 }
 

@@ -6,16 +6,20 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, formatEther, getAddress, isAddress, type Address, type Hex } from "viem";
 import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
-import { frogVaultAbi } from "@/abi";
+import { erc20Abi, frogVaultAbi } from "@/abi";
+import { art } from "@/art/manifest";
 import { AgentProposals } from "@/components/AgentProposals";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { OwnerTxDialog } from "@/components/OwnerTxDialog";
+import { FlowDoneScene } from "@/components/SignedFlowState";
+import { SpotArt } from "@/components/SpotArt";
 import { AddressText, Authority, ChainLabel, FieldError, fieldErrorProps, FieldPlaque, Notice, PoliteStatus, PageHeading, Receipt, TokenChip, TxStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { TokenView, VaultState } from "@/lib/chainReads";
-import { formatTokenAmount, parseAmount } from "@/lib/format";
+import { formatTokenAmount, parseAmount, shortAddress } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
+import { nextStepAfter } from "@/lib/journey";
 import { analyzeOwnerCall, encodeOwnerExecute, parseOwnerCalls, totalValue, type OwnerCallRow } from "@/lib/ownerCall";
 import { describeRevert } from "@/lib/revert";
 import { amountText, groupedUnits } from "@/lib/tokens";
@@ -34,7 +38,11 @@ export function WithdrawScreen() {
   }, [readyVault, showOwnerCall]);
   return (
     <>
-      <PageHeading eyebrow="Owner controls" title="Withdraw" description="Only the owner can withdraw funds. Farmhands cannot reach this function." />
+      <PageHeading
+        eyebrow="Vault · Withdraw"
+        title="Withdraw funds"
+        description="Move tokens out of your vault back to your wallet. Only the vault owner can withdraw."
+      />
       <VaultGate scope={scope}>
         {(state) => (
           <>
@@ -68,7 +76,7 @@ export function WithdrawScreen() {
                   <span className="flow-form-kicker">
                     <Icon name="alert" /> ADVANCED
                   </span>
-                  <strong>Owner call (ownerExecute)</strong>
+                  <strong>Owner call · ownerExecute</strong>
                 </summary>
                 <OwnerCallPanel scope={scope} state={state} />
               </details>
@@ -83,11 +91,17 @@ export function WithdrawScreen() {
 
 function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const wagmiConfig = useConfig();
+  const client = usePublicClient({ chainId: scope.config.id });
   const fieldId = useId();
   const tokens = state.tokens.filter((t) => t.decimals !== undefined);
   const [token, setToken] = useState<string>(tokens.find((t) => (t.balance ?? 0n) > 0n)?.address ?? tokens[0]?.address ?? "");
   const [to, setTo] = useState<string>(scope.account ?? "");
   const [amount, setAmount] = useState("");
+  const [confirmedBalance, setConfirmedBalance] = useState<
+    | { hash: Hex; status: "loading" }
+    | { hash: Hex; status: "ready"; balance: bigint }
+    | { hash: Hex; status: "unavailable" }
+  >();
   const [review, setReview] = useState<{
     vault: Address;
     chainId: number;
@@ -96,7 +110,10 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
     amount: bigint;
     recipient: Address;
   }>();
-  const closeReview = useCallback(() => setReview(undefined), []);
+  const closeReview = useCallback(() => {
+    setReview(undefined);
+    setConfirmedBalance(undefined);
+  }, [setReview, setConfirmedBalance]);
   const currentReview = review?.vault === state.address && review.chainId === scope.config.id ? review : undefined;
 
   const selected = tokens.find((t) => t.address === token);
@@ -113,10 +130,13 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
   return (
     <section className="card flow-form-sheet flow-withdraw-sheet ledger-sheet">
       <div className="flow-form-kicker">
-        <Icon name="wallet" /> OWNER WITHDRAWAL
+        <Icon name="crate" /> OWNER WITHDRAWAL
       </div>
       <div className="card-head">
-        <h2>Bring in your harvest.</h2>
+        <div className="game-inline-hero-title">
+          <SpotArt asset={art.vaultBarnChest} className="game-inline-chest" />
+          <h2>Withdraw to your wallet</h2>
+        </div>
         <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
       </div>
       <div className="flow-balance-wallet">
@@ -155,7 +175,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           <select value={token} onChange={(e) => setToken(e.target.value)}>
             {tokens.map((t) => (
               <option key={t.address} value={t.address}>
-                {t.symbol} ({t.balance !== undefined ? groupedUnits(t.balance, t.decimals!) : "?"})
+                {t.symbol} · {t.balance !== undefined ? groupedUnits(t.balance, t.decimals!) : "?"}
               </option>
             ))}
           </select>
@@ -203,6 +223,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
         <OwnerTxDialog
           title="Review your withdrawal"
           receiptTitle={amountText(currentReview.amount, currentReview.token)}
+          artwork={art.vaultBarnChest}
           rows={[
             ["From vault", <span key="v" className="mono break">{currentReview.vault}</span>],
             ["Function", "withdraw(address,address,uint256)"],
@@ -229,7 +250,78 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
             })
           }
           onClose={closeReview}
-          onSubmitted={() => setAmount("")}
+          onCheckAgain={() => void scope.state.refetch()}
+          unconfirmedFallback={nextStepAfter("withdraw", currentReview.vault).primary}
+          onSubmitted={(outcome) => {
+            setAmount("");
+            if (outcome.kind === "confirmed") {
+              setConfirmedBalance({ hash: outcome.hash, status: "loading" });
+              const tokenAddr = currentReview.token.address;
+              const vaultAddr = currentReview.vault;
+              const receiptBlock = outcome.receipt.blockNumber;
+              void (async () => {
+                try {
+                  let fresh: bigint | undefined;
+                  if (client) {
+                    try {
+                      fresh = await client.readContract({
+                        address: tokenAddr,
+                        abi: erc20Abi,
+                        functionName: "balanceOf",
+                        args: [vaultAddr],
+                        blockNumber: receiptBlock,
+                      });
+                    } catch {
+                      const refreshed = await scope.state.refetch();
+                      fresh = refreshed.data?.tokens.find((t) => t.address.toLowerCase() === tokenAddr.toLowerCase())?.balance;
+                    }
+                  } else {
+                    const refreshed = await scope.state.refetch();
+                    fresh = refreshed.data?.tokens.find((t) => t.address.toLowerCase() === tokenAddr.toLowerCase())?.balance;
+                  }
+                  if (fresh !== undefined) {
+                    setConfirmedBalance({ hash: outcome.hash, status: "ready", balance: fresh });
+                  } else {
+                    setConfirmedBalance({ hash: outcome.hash, status: "unavailable" });
+                  }
+                } catch {
+                  setConfirmedBalance({ hash: outcome.hash, status: "unavailable" });
+                } finally {
+                  void scope.state.refetch();
+                }
+              })();
+            }
+          }}
+          renderConfirmed={(outcome) => {
+            const links = nextStepAfter("withdraw", currentReview.vault);
+            const balanceState = confirmedBalance?.hash === outcome.hash ? confirmedBalance : { hash: outcome.hash, status: "loading" as const };
+            return (
+              <FlowDoneScene
+                config={scope.config}
+                hash={outcome.hash}
+                eyebrow="Withdrawal confirmed"
+                title="Funds withdrawn!"
+                artwork={art.vaultBarnChest}
+                summary={
+                  <p>
+                    Sent <strong>{amountText(currentReview.amount, currentReview.token)}</strong> to{" "}
+                    <strong>{shortAddress(currentReview.recipient)}</strong>.
+                  </p>
+                }
+                details={
+                  balanceState.status === "ready" ? (
+                    <p className="small muted">Updated vault balance: {amountText(balanceState.balance, currentReview.token)}.</p>
+                  ) : balanceState.status === "loading" ? (
+                    <p className="small muted">Updated vault balance: updating…</p>
+                  ) : undefined
+                }
+                primary={links.primary}
+                secondary={links.secondary}
+                onNavigate={closeReview}
+                onAgain={{ label: "Withdraw more", onClick: closeReview }}
+              />
+            );
+          }}
         />
       )}
     </section>
@@ -318,13 +410,13 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
                 <FieldError id={`${prefix}-target`} message={errors?.target} />
               </label>
               <label className="field">
-                <span>Value (wei)</span>
-                <input {...fieldErrorProps(`${prefix}-value`, errors?.value)} aria-label="Value (wei)" inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
+                <span>Value in wei</span>
+                <input {...fieldErrorProps(`${prefix}-value`, errors?.value)} aria-label="Value in wei" inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
                 <FieldError id={`${prefix}-value`} message={errors?.value} />
               </label>
               <label className="field">
-                <span>Calldata (hex)</span>
-                <textarea {...fieldErrorProps(`${prefix}-data`, errors?.data)} aria-label="Calldata (hex)" rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
+                <span>Calldata hex</span>
+                <textarea {...fieldErrorProps(`${prefix}-data`, errors?.data)} aria-label="Calldata hex" rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
                 <FieldError id={`${prefix}-data`} message={errors?.data} />
               </label>
             </div>
@@ -379,10 +471,10 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
         <>
           <Receipt
             eyebrow="Owner call preview"
-            title={`ownerExecute · ${parsed.calls.length} call(s)`}
+            title={`ownerExecute · ${parsed.calls.length} ${parsed.calls.length === 1 ? "call" : "calls"}`}
             rows={[
               ["To", <span key="to" className="mono break">{state.address}</span>],
-              ["Value", `${value.toString()} wei (${formatEther(value)} ${scope.config.nativeSymbol})`],
+              ["Value", `${value.toString()} wei · ${formatEther(value)} ${scope.config.nativeSymbol}`],
               ...parsed.calls.map((c, i): [string, React.ReactNode] => [
                 `Call ${i + 1}`,
                 <span key={i} className="mono break">{`${c.target} · ${c.value} wei · ${c.data}`}</span>,
@@ -390,12 +482,12 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
             ]}
           />
           <details className="flow-envelope" open>
-            <summary>Raw ownerExecute calldata ({(calldata.length - 2) / 2} bytes)</summary>
+            <summary>Raw ownerExecute calldata · {(calldata.length - 2) / 2} bytes</summary>
             <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw owner call bytes">{calldata}</pre>
           </details>
           <div className="actions">
             <button type="button" className="btn btn-secondary" onClick={simulate} disabled={simulating || !client || !scope.account}>
-              {simulating ? "Simulating…" : "Simulate (eth_call)"}
+              {simulating ? "Simulating…" : "Simulate via eth_call"}
             </button>
           </div>
         </>

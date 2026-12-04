@@ -54,23 +54,37 @@ export function buildDeposit(input: {
   return { chainId: input.chainId, vault, account, asset: { ...asset }, amount, ...transferCall(vault, asset, amount) };
 }
 
-async function tokenSetting(client: Pick<PublicClient, "readContract">, vault: Address, token: Address) {
+async function readTokenAllowed(client: Pick<PublicClient, "readContract">, vault: Address, token: Address): Promise<boolean> {
   const { allowed } = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "getToken", args: [token] });
-  if (!allowed) throw new Error("This token is not on the vault’s whitelist.");
+  return allowed;
 }
 
-export async function readDepositToken(client: Pick<PublicClient, "readContract">, vault: Address, address: string): Promise<DepositAsset> {
+export async function readDepositToken(
+  client: Pick<PublicClient, "readContract">,
+  vault: Address,
+  address: string,
+): Promise<DepositAsset> {
   const token = nonzero(address.trim());
-  await tokenSetting(client, vault, token);
+  const allowed = await readTokenAllowed(client, vault, token);
+  if (!allowed) throw new Error("This token is not on the vault’s whitelist.");
   const [decimals, symbol] = await Promise.all([
     client.readContract({ abi: erc20Abi, address: token, functionName: "decimals" }),
     client.readContract({ abi: erc20Abi, address: token, functionName: "symbol" }).catch(() => shortAddress(token)),
   ]);
-  return { kind: "erc20", address: token, decimals, symbol: symbol.trim().slice(0, 24) || shortAddress(token), allowed: true };
+  return {
+    kind: "erc20",
+    address: token,
+    decimals,
+    symbol: symbol.trim().slice(0, 24) || shortAddress(token),
+    allowed: true,
+  };
 }
 
-/** Recheck authority and simulate the exact wallet request. Legacy ERC-20s can return no bytes. */
-export async function simulateDeposit(client: Pick<PublicClient, "readContract" | "call">, preview: DepositPreview): Promise<void> {
+/** Recheck authority, whitelist gate, and simulate the exact wallet request. Legacy ERC-20s can return no bytes. */
+export async function simulateDeposit(
+  client: Pick<PublicClient, "readContract" | "call">,
+  preview: DepositPreview,
+): Promise<void> {
   const { account, vault, asset, amount, to, data, value } = preview;
   const expected = transferCall(vault, asset, amount);
   if (to !== expected.to || data !== expected.data || value !== expected.value) {
@@ -79,7 +93,8 @@ export async function simulateDeposit(client: Pick<PublicClient, "readContract" 
   const owner = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "owner" });
   if (owner.toLowerCase() !== account.toLowerCase()) throw new Error("The connected wallet no longer owns this vault.");
   if (asset.kind === "erc20") {
-    await tokenSetting(client, vault, asset.address);
+    const allowed = await readTokenAllowed(client, vault, asset.address);
+    if (!allowed) throw new Error("This token is not on the vault’s whitelist.");
     const decimals = await client.readContract({ abi: erc20Abi, address: asset.address, functionName: "decimals" });
     if (decimals !== asset.decimals) throw new Error("The token’s decimals changed. Build a fresh review.");
   }

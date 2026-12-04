@@ -33,6 +33,8 @@ export type BasketPermitOptions = {
   overrides?: Readonly<Record<string, BasketAdjust>>;
   stableSpreadBps?: number;
   advancedConfirmed?: boolean;
+  expiryDays?: number;
+  windowSeconds?: number;
 };
 export type BasketPermit = {
   transaction: ReturnType<typeof buildSettingsTransaction>;
@@ -98,6 +100,14 @@ export function buildBasketFromIntent(
     throw new Error("Choose a Farmhand operator separate from the owner wallet and vault.");
   }
   const preset = PERMIT_PRESETS[options.comfort];
+  const expiryDays = options.expiryDays ?? Number(preset.expiryDays);
+  if (!Number.isInteger(expiryDays) || expiryDays < 1 || expiryDays > 365) {
+    throw new Error("Expiry must be a whole number of days between 1 and 365.");
+  }
+  const windowSeconds = options.windowSeconds ?? DEFAULT_WINDOW_SECONDS;
+  if (!Number.isInteger(windowSeconds) || windowSeconds < 3_600 || windowSeconds > 168 * 3_600) {
+    throw new Error("Rate window must be between 1 and 168 hours.");
+  }
   const advanced = options.advancedConfirmed === true;
   const seen = new Set<string>();
   const assets = intents.map((intent) => {
@@ -119,7 +129,7 @@ export function buildBasketFromIntent(
   const totalWeight = assets.reduce((sum, { weight }) => sum + weight, 0n);
   const presetBudget = usd(preset.buy[1]);
   const count = assets.reduce((sum, { intent }) => sum + intent.sides.length, 0);
-  const expiry = nowSeconds + BigInt(preset.expiryDays) * 86_400n;
+  const expiry = nowSeconds + BigInt(expiryDays) * 86_400n;
   const perGrantExecutions = Math.max(1, Math.floor(Number(preset.runs) / Math.max(1, count)));
   let maxUsd = 0n;
 
@@ -143,7 +153,7 @@ export function buildBasketFromIntent(
       const params = {
         operator, adapter: adapter.address, tokenIn: input.address, tokenOut: output.address,
         maxAmountPerTrade: rawFromUsd(cap, input, price), totalBudget: rawFromUsd(budget, input, price), expiry,
-        maxExecutionsPerWindow: adjust?.executionsPerWindow ?? perGrantExecutions, windowSeconds: DEFAULT_WINDOW_SECONDS,
+        maxExecutionsPerWindow: adjust?.executionsPerWindow ?? perGrantExecutions, windowSeconds,
         routeHashes: [routeHash(route)],
       };
       if (side === "buy" && intent.requiredBuyStable !== undefined) {
@@ -172,11 +182,14 @@ export function buildBasketFromIntent(
     checks.push({ code: "stable-low", severity: "warning", token: stable.address, text: `The vault’s ${stable.symbol} balance is below the total buy budget.` });
   }
 
+  const windowLabel = windowSeconds === DEFAULT_WINDOW_SECONDS
+    ? "six hours"
+    : `${Math.round((windowSeconds / 3_600) * 100) / 100} hours`;
   return {
     transaction: buildSettingsTransaction(vault, calls, settings), grants, tokenSettings, checks,
     limits: {
       fixedWindowTradeCount, rollingSixHourTradeCount, maxReviewTradeUsd,
-      statement: `At most ${rollingSixHourTradeCount} trades in any six hours across these new permits, at most $${maxReviewTradeUsd} per trade at review prices.`,
+      statement: `At most ${rollingSixHourTradeCount} trades in any ${windowLabel} across these new permits, at most $${maxReviewTradeUsd} per trade at review prices.`,
     },
   };
 }

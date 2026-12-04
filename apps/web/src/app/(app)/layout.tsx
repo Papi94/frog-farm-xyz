@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { ClientShell } from "@/components/ClientShell";
 
-/** App screens share one client-only shell, so the wallet connection and read cache persist across navigation. */
+/** ClientShell now lives in RootLayout so / and every in-world screen share one persistent game shell. */
 export default function AppLayout({ children }: { children: ReactNode }) {
-  return <ClientShell>{children}</ClientShell>;
+  return <>{children}</>;
 }

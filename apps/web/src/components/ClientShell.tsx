@@ -3,9 +3,10 @@
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { Providers } from "@/app/providers";
+import { art } from "@/art/manifest";
 import { AppShell } from "./AppShell";
 import { FarmProvider } from "./FarmContext";
-import { FieldLoading } from "./VaultGate";
+import { SpotArt } from "./SpotArt";
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -21,8 +22,11 @@ function Shell({ children }: { children: ReactNode }) {
 export const ClientShell = dynamic(() => Promise.resolve(Shell), {
   ssr: false,
   loading: () => (
-    <main className="app-main">
-      <FieldLoading label="Loading Frog Farm" />
-    </main>
+    <div className="game-boot">
+      <div className="game-boot-card" role="status">
+        <SpotArt asset={art.seedSatchel} className="game-boot-art" />
+        <p>Opening the farm gate…</p>
+      </div>
+    </div>
   ),
 });

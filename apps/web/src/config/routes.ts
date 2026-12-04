@@ -5,21 +5,22 @@ export interface ScreenRoute {
   icon: string;
 }
 
-/** Every screen, for the screen search (Cmd/Ctrl+K). */
+/** Every screen, for the screen search (Cmd/Ctrl+K). Plain meaning leads; farm word is flavour. */
 export const SCREENS: readonly ScreenRoute[] = [
-  { path: "/", title: "Landing page", description: "The farm story, crew and ownership boundary.", icon: "leaf" },
-  { path: "/connect", title: "Connect & first field", description: "Owner wallet, network choice and the empty farm.", icon: "wallet" },
-  { path: "/deploy", title: "Create or add a vault", description: "Factory deployment, or add a factory-verified vault by address.", icon: "plus" },
-  { path: "/farm", title: "The farm map", description: "Your fields, their Farmhands, balances and permission health.", icon: "grid" },
-  { path: "/vault", title: "Vault detail", description: "Balances, grants with spend and rate limits, Farmhand and activity.", icon: "layers" },
-  { path: "/farmhands", title: "Meet the Farmhands", description: "Strategy templates and their network availability.", icon: "seed" },
-  { path: "/configure", title: "Working instructions", description: "Schema-driven parameters, kept separate from permissions.", icon: "tools" },
-  { path: "/permissions", title: "Permissions", description: "Work permits, token whitelist, rate limits and exact transaction review.", icon: "shield" },
-  { path: "/revoke", title: "Revoke permissions", description: "Revoke selected grants, including older grants by id.", icon: "lock" },
-  { path: "/adapters", title: "The tool shed", description: "Typed adapters: v3 paths, exact v4 PoolKeys, and pending reviews.", icon: "tools" },
-  { path: "/activity", title: "The farm journal", description: "On-chain swaps, grants, rate limits, revocations and owner calls.", icon: "book" },
-  { path: "/withdraw", title: "Owner controls", description: "Withdraw, and the advanced owner-call panel.", icon: "wallet" },
-  { path: "/settings", title: "Farm settings", description: "Display preferences and explicit chain configuration.", icon: "settings" },
+  { path: "/", title: "Home · your vaults", description: "View your vaults, balances, and Farmhand permissions.", icon: "leaf" },
+  { path: "/vault", title: "Vault · your funds", description: "Deposit, balances, trading permissions, Farmhand, and activity.", icon: "layers" },
+  { path: "/deploy", title: "Create vault", description: "Deploy a new personal FrogVault, or add an existing factory-verified vault.", icon: "plus" },
+  { path: "/withdraw", title: "Withdraw funds", description: "Move tokens back to your wallet, plus advanced owner calls.", icon: "wallet" },
+  { path: "/farmhands", title: "Farmhands · trading agents", description: "Weathervane, Trench Digger, Blue Chip, or bring your own agent.", icon: "seed" },
+  { path: "/permissions", title: "Permissions", description: "Hire a Farmhand with per-trade caps, budgets, rate limits, and expiry.", icon: "shield" },
+  { path: "/revoke", title: "Revoke permissions", description: "Permanently revoke active permissions or look up older IDs.", icon: "lock" },
+  { path: "/activity", title: "Activity · trade history", description: "Verified on-chain trades, deposits, withdrawals, and permission changes.", icon: "book" },
+  { path: "/configure", title: "How Weathervane works", description: "Read-only guide to Weathervane's rules, signals, and safeguards.", icon: "tools" },
+  { path: "/adapters", title: "Swap adapters", description: "DEX swap adapters, routes, and price check details.", icon: "tools" },
+  { path: "/settings", title: "Settings & networks", description: "Display preferences, motion, and live network contracts.", icon: "settings" },
+  { path: "/connect", title: "Wallet & network", description: "Connect an injected browser wallet and choose a supported network.", icon: "wallet" },
+  { path: "/docs", title: "Docs", description: "How Frog Farm works: vaults, agents, permissions, and the price check.", icon: "book" },
+  { path: "/farm", title: "All vaults", description: "Map and list view of every vault your wallet owns.", icon: "grid" },
 ];
 
 export const visibleScreens = SCREENS;
@@ -34,9 +35,9 @@ export function findScreens(query: string, screens: readonly ScreenRoute[] = vis
 
 export const NAV_GROUPS: { title: string; items: { path: string; label: string; icon: string; also?: string[] }[] }[] = [
   {
-    title: "Your farm",
+    title: "Your vaults",
     items: [
-      { path: "/farm", label: "Farm map", icon: "grid" },
+      { path: "/farm", label: "All vaults", icon: "grid" },
       { path: "/vault", label: "Vault detail", icon: "layers" },
       { path: "/farmhands", label: "Farmhands", icon: "seed", also: ["/configure"] },
       { path: "/activity", label: "Activity", icon: "book" },

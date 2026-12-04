@@ -7,5 +7,6 @@ afterEach(() => {
 
 it("keeps agent proposals off by default", async () => {
   vi.stubEnv("NEXT_PUBLIC_FEATURE_AGENT_PROPOSALS", undefined);
-  expect((await import("./features")).features.agentProposals).toBe(false);
+  const { features } = await import("./features");
+  expect(features.agentProposals).toBe(false);
 });

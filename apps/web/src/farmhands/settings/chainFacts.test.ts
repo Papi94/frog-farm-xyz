@@ -4,7 +4,7 @@ import { frogVaultAbi } from "@/abi";
 import { hederaTestnetConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { encodeTokenPair, routeHash } from "@/lib/route";
-import { checkHireRoutes, readHireSnapshot, type HireSnapshot } from "./chainFacts";
+import { checkHireRoutes, readActiveHirePermit, readHireSnapshot, type HireSnapshot } from "./chainFacts";
 import type { BuiltGrant } from "../stockTrader";
 
 const registry = getHireRegistry(hederaTestnetConfig);
@@ -58,13 +58,20 @@ it("compares the Hedera adapter quote and its inventory with the vault floor", a
 });
 
 it("finds the newest active grant for a settings-only update and skips revoked or foreign grants", async () => {
-  const { readActiveHirePermit } = await import("./chainFacts");
   const now = 1_000n;
-  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly bigint[] }) => {
+  const adapter = registry.adapter!.address;
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly (Address | bigint)[]; blockNumber: bigint }) => {
     if (functionName === "nextGrantId") return 4n;
+    if (functionName === "getToken") return {
+      allowed: true, oracleCheckDisabled: false, feed: args?.[0] === stable.address ? stable.feed.address : asset.feed.address,
+      maxSpreadBps: 100, maxStaleness: 90_000,
+    };
+    if (functionName === "latestRoundData") return [1n, 100n, 0n, now - 1n, 1n];
+    if (functionName === "isAdapterEnabled") return true;
+    expect(functionName).toBe("getGrant");
     const id = args?.[0];
     return {
-      operator: id === 3n ? owner : operator,
+      operator: id === 3n ? owner : operator, adapter,
       revoked: id === 2n,
       expiry: now + 1_000n,
       tokenIn: stable.address, tokenOut: asset.address,
@@ -73,8 +80,15 @@ it("finds the newest active grant for a settings-only update and skips revoked o
   });
   const client = { getBlock: vi.fn().mockResolvedValue({ number: 100n, timestamp: now }), readContract } as unknown as PublicClient;
   const context = await readActiveHirePermit(client, {
-    vault, operator, chainId: 296, stableDecimals: stable.decimals, pairs: [{ in: stable.address, out: asset.address }],
+    vault, operator, chainId: 296, stableDecimals: stable.decimals, pairs: [{ in: stable.address, out: asset.address }], updateAdapter: adapter,
   });
-  expect(context?.grants).toEqual([{ grantId: "1", in: stable.address, out: asset.address, maxAmountPerTrade: "12",
+  expect(context?.grants).toEqual([{ grantId: "1", in: stable.address, out: asset.address, adapter, adapterEnabled: true, maxAmountPerTrade: "12",
     totalBudget: "20", expiry: 2000, revoked: false, maxExecutionsPerWindow: 1, windowSeconds: 21600 }]);
+  expect(context?.tokens).toEqual([stable, asset].map(({ address, feed }) => ({
+    address, allowed: true, oracleCheckDisabled: false, feed: feed.address, maxSpreadBps: 100, maxStaleness: 90_000,
+    feedUpdatedAt: 999, feedAnswer: "100", feedRoundValid: true,
+  })));
+  expect(context?.updateAdapterEnabled).toBe(true);
+  expect(readContract.mock.calls.filter(([{ functionName }]) => functionName === "isAdapterEnabled")).toHaveLength(1);
+  expect(readContract.mock.calls.every(([{ blockNumber }]) => blockNumber === 100n)).toBe(true);
 });

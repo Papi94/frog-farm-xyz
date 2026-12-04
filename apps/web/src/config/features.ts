@@ -1,6 +1,6 @@
 import { flag, rawEnv } from "./env";
 
-/** Reserved for agent-proposed owner transactions. Its component renders nothing regardless of the flag. */
+/** Unreleased risky features stay off unless explicitly enabled. */
 export const features = {
   agentProposals: flag(rawEnv.featureAgentProposals),
 } as const;

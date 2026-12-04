@@ -27,7 +27,7 @@ export function useDeposit(config: ChainConfig, vault: Address, account: Address
       throw new Error("The deposit review no longer matches this wallet and vault.");
     }
     return simulateDeposit(client, preview);
-  }, [account, client, config.id, ownerActions, vault]);
+  }, [account, client, config, ownerActions, vault]);
 
   const send = useCallback(async (preview: DepositPreview) => {
     await simulate(preview);

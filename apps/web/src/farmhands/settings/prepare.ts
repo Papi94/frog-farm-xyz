@@ -1,5 +1,4 @@
 import type { Address } from "viem";
-import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
 import { findHireAsset, getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { errorMessage } from "@/lib/errors";
@@ -12,7 +11,9 @@ import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type Setting
 
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
 export type HirePreparationCheck = HireCheck | {
-  code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable";
+  code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
+    | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
+    | "feed-answer-invalid" | "adapter-disabled";
   severity: HireCheck["severity"];
   path?: string;
   text: string;
@@ -75,19 +76,28 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       return asset;
     });
     if (request.mode === "settings-only") {
-      const enabledAdapter = registry.adapter?.address;
-      if (!enabledAdapter || !await client.readContract({
-        address: vault, abi: frogVaultAbi, functionName: "isAdapterEnabled", args: [enabledAdapter],
-      })) throw new Error("A settings-only update requires the current adapter to be enabled.");
+      const updateAdapter = registry.adapter?.address;
+      if (!updateAdapter) throw new Error("A settings-only update requires a configured swap adapter.");
       const pairs = intents.flatMap(({ sides }, i) => sides.map((side) => side === "buy"
         ? { in: stable.address, out: assets[i].address } : { in: assets[i].address, out: stable.address }));
-      const current = await readActiveHirePermit(client, { vault, operator, chainId: config.id, stableDecimals: stable.decimals, pairs });
+      const current = await readActiveHirePermit(client, { vault, operator, chainId: config.id, stableDecimals: stable.decimals, pairs, updateAdapter });
       if (!current) return stop([{ code: "rpc-unavailable", severity: "blocking", text: "Could not check the active Farmhand permits." }]);
       const bound = readFarmhandSettings(parsed.settings, current);
-      if (!bound.ok) return stop(settingsIssues(bound.issues));
-      transaction = buildSettingsOnlyTransaction(vault, enabledAdapter, parsed.settings);
+      if (!bound.ok) return stop(bound.issues.map(({ code, path, message }) => {
+        switch (code) {
+          case "token-not-allowed": case "oracle-check-disabled": case "spread-above-default": case "staleness-above-default":
+          case "feed-stale": case "feed-answer-invalid": case "adapter-disabled":
+            return { code, path, severity: "blocking", text: message };
+          default:
+            return { code: "settings-invalid", path, severity: "blocking", text: message };
+        }
+      }));
+      if (!current.updateAdapterEnabled) return stop([{
+        code: "adapter-disabled", severity: "blocking", text: "A settings-only update requires the configured swap adapter to be enabled.",
+      }]);
+      transaction = buildSettingsOnlyTransaction(vault, updateAdapter, parsed.settings);
     } else {
-      if (parsed.settings.farmhand === "weathervane" && parsed.settings.comfort !== request.options.comfort.toLowerCase()) {
+      if (parsed.settings.farmhand === "weathervane" && parsed.settings.schemaVersion === "1" && parsed.settings.comfort !== request.options.comfort.toLowerCase()) {
         throw new Error("Match the comfort level in the settings and permit.");
       }
       const { snapshot, checks: snapshotChecks } = await readHireSnapshot(client, { vault, owner: account, operator, stable, tokens: [stable, ...assets] });
