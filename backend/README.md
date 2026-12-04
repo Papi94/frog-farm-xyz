@@ -45,7 +45,11 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
 | `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
 | `internal/provider` | `Provider` interface, the OpenRouter decisions client (pinned Liquid model), the JEV System One client, and a deterministic mock. |
-| `internal/strategy` | Strategy registry (`jev`, `mock`, `openrouter`, `rules.dca`), typed hold reasons, the vault-floor order builder, Hopper (`rules.dca`), and the Weathervane almanac and guide rules (not registered yet). |
+| `internal/strategy` | Strategy registry (`jev`, `mock`, `openrouter`, `rules.dca`, `rules.weathervane`), typed hold reasons, the vault-floor order builder, Hopper (`rules.dca`), and Weathervane's pieces: almanac, guide rules, safeguards and guard reports, post-model rules, sizing, situation labels, and the Phase C evidence harnesses. |
+| `internal/book` | A Farmhand's own result from `Executed` events on its grants, each valued at the Chainlink round current at its block: windows with the result, the same-average-holding benchmark, the timing result, and fees; realized results per sell; streaks. Loads over JSON-RPC in `eth_getLogs` chunks. |
+| `internal/chainlink` | Chainlink rounds over `eth_call` only: latest, by id, and the round current at a time (binary search over round ids, no archive node). |
+| `internal/signals` | `Source[T]`/`Reading[T]`, a typed fetch interface with provenance and freshness, and bounded public fetchers: Coinbase and Kraken candles, Hyperliquid funding, Deribit DVOL, Chainlink rounds on Hedera testnet and Base. Pure functions compute REF, moving averages, volatility, the typical move, and funding. |
+| `internal/news` | The Phase N-A news feed: official and structured sources as `signals.Source` implementations returning typed, text-free items, and a monitor that gives flags, health, macro quiet windows, and the news-storm reading. |
 | `internal/route` | Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
 | `internal/policy` | Answer, parameters, and chain state to a hold or swap decision. |
 | `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
@@ -54,6 +58,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
 | `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. |
+| `cmd/weathervane` | Read-only Weathervane dry run on live public data (`--dry-run` only; loads no key). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
 ## Usage
@@ -158,6 +163,14 @@ OPENROUTER_LIVE_TEST=1 go test -run TestOpenRouterLive -v ./internal/provider/
 
 It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on macOS the Keychain item `frogfarm-openrouter-api-key`, which the test process reads itself so the key never appears on a command line or in output. CI never sets `OPENROUTER_LIVE_TEST`.
 
+**Score rubric (flag).** `OpenRouterOptions.Rubric` selects the questions asked next to the action. The default, `checks`, asks the four yes/no checks. `score` asks a strategy's rubric as four ordered 1-5 `score` questions (Weathervane's C1-C4: fit with the notes, dip or breakdown, risk, and position), in both asks; strategies without a rubric keep the checks. Each score answer must have exactly five levels keyed `0` to `4`, each in [0, 1], summing to 1 within 2 bps, and a reported score within 0.02 of the expected level; otherwise the tick holds with `invalid-model-answer`. The reading records each criterion's levels averaged over both asks. `NoCache` turns the reading cache off for the stability test and anchor re-asks. A second opt-in live test checks the `score` type end to end:
+
+```sh
+OPENROUTER_LIVE_TEST=1 go test -run TestOpenRouterLiveScore -v ./internal/provider/
+```
+
+It passed on 2026-12-04 (served by Liquid, two requests, about $0.00006).
+
 **Mock.** Returns a fixed answer. Use it for dry runs and tests.
 
 ## Strategies
@@ -168,6 +181,7 @@ It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on mac
 | --- | --- | --- |
 | `jev`, `mock`, `openrouter` | model | The decision provider. Provider errors become `model-unavailable`, `invalid-model-answer`, or `config-error` holds, and an answer outside the offered options is rejected. |
 | `rules.dca` | rules | Hopper, the Steady Buyer. No model and no news. |
+| `rules.weathervane` | rules | Weathervane. Rules and an almanac decide; the model only confirms from Phase C. Reads news. |
 
 **Hopper (`rules.dca`).** Hopper buys a fixed 10 tUSDC of tWBTC every 6 hours until its budget is spent, and never sells. It checks, in this order, and the first failure holds:
 
@@ -178,7 +192,26 @@ It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on mac
 
 Only the Hedera testnet profile exists. Mainnet also needs news integrity rules, so `NewDCA` refuses it.
 
-**Weathervane (not registered).** The package has the pure parts of the Weathervane BTC accumulator: the almanac scorecard (T1 to T6, the market score without the field mix, firm leans only), the weather bucket, and the pre-trade guide rules R1 to R8, R28, R18, R20, R24, and R25. `EvaluatePhaseA` trades a firm lean at the small tier when its side is still allowed. A decision model reading, when given, is only recorded as a shadow of what the model would have confirmed; it never changes the verdict or the tier.
+**Weathervane (`rules.weathervane`).** Hedera testnet profile only: tUSDC/tWBTC through the OracleSwapAdapter on chain 296, rulebook `weathervane-btc 1.1.0`, Phase A by default. `Decide` reads a `WxTick` (grants, balances, gas, Chainlink rounds, the chain book, market signals, and news facts) and runs these stages in order; the first that says no holds, and `LastTrace` returns every stage's result:
+
+1. Book and guard history readable (`waiting-for-indexer`).
+2. Safety gate: a live permit (`permit-expired`), budget (`budget-spent`), at most 2 executions in a rolling 6 hours (`window`), the BTC/USD round at most 25 hours old (`price-stale`), USDC within 1% (`rule-block`), operator gas (`operator-gas-low`).
+3. Safeguards from the chain book. The timing result is the result minus holding the time-weighted average BTC. G1 parks at a $6 timing loss since hire or the last resume; G2 pauses 24 hours at a $2.25 loss in the timing result over 24 hours, and a second trip within 7 days parks; G3 pauses buys for 72 hours after three losing sells; G4 blocks the side opposite the last fill for 48 hours after three direction changes in 7 days; G5 parks when fees over 30 days reach 2% of the average field value, across renewals; G8 parks on poor fills (never on Hedera's fixed spread); M1 only alerts at a $12 loss since hire. Trips are typed `GuardReport`s appended to a `GuardLog`. `Restore` rebuilds the state at startup: unreadable history waits, malformed history parks, and a park stays parked. Owner-signed resume is a stub (`NoResumeVerifier`) that refuses.
+4. Signals and the almanac (always computed). Missing essential inputs (X1, REF, daily closes, the day-ago close, volatility, the typical move, or the share) make R1 hold and the almanac show no lean.
+5. Guide rules R1-R8, R28, R18, R20, R24, R25, after the sides the safety gate or a safeguard removed.
+6. The almanac gate: only a firm, market-driven lean (`almanac-not-firm`).
+7. The model by phase. Phase A never asks. Phase B asks in shadow whenever buy or sell is allowed and records R9-R12's result without changing anything. Phase C asks only for a firm lean and needs R9 (the same choice at 0.80 or more in both orders), R10 (at least two score criteria agreeing at moderate or stronger, none strongly against; it fails closed without the score rubric), R11 (agreement with the lean), and G7 (at most 6 failures in the last 20 live asks). Phase C needs `Rubric: score` and an `EvidenceGate` that passes; `NoEvidence` refuses.
+8. Sizing: small (40% of the per-trade cap) in Phases A and B; in Phase C medium (70%), or full (100%) at 0.92 in both orders with three agreeing criteria and calm weather. Always within the cap, the budget left, the balances, buys up to a 60% share and sells down to 35%; under $5 holds (`too-small`), and the adapter must cover the payout (`adapter-inventory`).
+
+`OrderProbe`, `StabilityTest`, and `AnchorDrift` are the Phase C evidence harnesses. The specification does not list the anchor states, so none are frozen yet.
+
+**Signals and news.** Fetchers implement `signals.Source[T]` and return a `Reading[T]` with the source name, the data time, the fetch time, and a freshness limit; a failed or stale reading leaves the signal unknown. News sources implement the same interface and return items made only of enums, times, and keccak item ids. The news monitor requires every Tier A source to have polled successfully within 30 minutes (R25). The BLS calendar is read from a file (`--bls-ics`), because bls.gov refuses automated clients without a contact User-Agent; SEC EDGAR is left out for the same reason. GDELT, used for R24, rate-limits aggressively; while its reading is unknown, buys are blocked.
+
+**Dry run.** `cmd/weathervane` reads live public data and prints one Phase A decision trace. It loads no key and never signs:
+
+```sh
+go run ./cmd/weathervane --dry-run [--buy-grant 3 --sell-grant 2 --hire-block N --bls-ics FILE]
+```
 
 ## Uniswap Trading API
 
