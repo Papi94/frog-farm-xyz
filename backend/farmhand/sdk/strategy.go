@@ -121,6 +121,14 @@ type Spec struct {
 	Signals []SignalNeed
 	// Sells is false for buy-only strategies; the engine refuses a sell intent from them.
 	Sells bool
+	// SellsWhen, when set, narrows Sells to the settings that ask for sells: with settings for which it returns false
+	// the strategy is buy-only, the engine refuses a sell intent, and the runner looks for no sell grant. Nil means
+	// Sells alone decides.
+	SellsWhen func(settings any) bool
+	// VerifyBasis marks a strategy whose sells depend on the cost basis of its own book. The runner reconciles the
+	// book's fills with on-chain Executed events before every sell and holds with CodeBasisUnverified when they do
+	// not agree exactly or cannot be checked.
+	VerifyBasis bool
 	// Roster marks a strategy on the default roster that owners can hire. Examples and templates leave it false.
 	Roster bool
 	// OverCap chooses clamp (the default) or hold for size requests above the permit.
@@ -147,6 +155,14 @@ var (
 	rolePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)*$`)
 )
 
+// SellsWith reports whether the strategy may sell under the decoded settings value: Sells, narrowed by SellsWhen.
+func (s Spec) SellsWith(settings any) bool {
+	if !s.Sells {
+		return false
+	}
+	return s.SellsWhen == nil || s.SellsWhen(settings)
+}
+
 // Validate checks the spec: names and versions, a settings codec, signals, and a valid template for every code.
 func (s Spec) Validate() error {
 	if len(s.Name) > 48 || !specNamePattern.MatchString(s.Name) {
@@ -163,6 +179,11 @@ func (s Spec) Validate() error {
 	}
 	if s.Settings == nil || !schemaIDPattern.MatchString(s.Settings.Schema()) {
 		return fmt.Errorf("%s: needs a settings codec with a schema id such as %s.v1", s.Name, s.Name)
+	}
+	for _, id := range CodecSchemas(s.Settings) {
+		if !schemaIDPattern.MatchString(id) {
+			return fmt.Errorf("%s: invalid settings schema id %q", s.Name, id)
+		}
 	}
 	if s.Build == nil {
 		return fmt.Errorf("%s: Build is required", s.Name)

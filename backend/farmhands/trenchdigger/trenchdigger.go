@@ -1,5 +1,5 @@
 // Package trenchdigger is Trench Digger, the reference Farmhand built only on the SDK. It buys when the market dips by
-// the amounts the owner sets, and never sells:
+// the amounts the owner sets:
 //
 //   - drop24hPct: the price is down at least X% over 24 hours;
 //   - belowHighPct: the price is at least Y% below its N-day high;
@@ -14,6 +14,12 @@
 // chainlink, the current price is the Chainlink round and Coinbase is the cross-check; the history behind the
 // look-back triggers always comes from Coinbase candles.
 //
+// The owner's exit (trench-digger.v2) decides how it ends. hold, the default and the only v1 behaviour, never sells.
+// takeProfit sells part of Trench Digger's own position in an asset once that position is worth upPct percent more
+// than its cost basis (package costbasis), and then stops buying that asset or, with after repeat, keeps buying dips.
+// The take-profit is rules only: no model is asked, the News Gate holds buys only, and the runner reconciles the
+// book's fills with the chain before the sale (sdk.Spec.VerifyBasis).
+//
 // Every skip has a typed reason, and every reason has a plain-language journal line.
 package trenchdigger
 
@@ -25,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/guards"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate"
@@ -33,8 +40,8 @@ import (
 // Registry key, version, and rulebook.
 const (
 	Name     = "trench-digger"
-	Version  = "1.0.0"
-	Rulebook = "trench-digger-1.0.0"
+	Version  = "2.0.0"
+	Rulebook = "trench-digger-2.0.0"
 )
 
 // Reason codes.
@@ -51,7 +58,19 @@ const (
 	CodeNoHistory  sdk.Code = "history-missing"
 	CodeMismatch   sdk.Code = "settings-mismatch"
 	CodeBookUnread sdk.Code = "book-unreadable"
+
+	// The take-profit exit.
+	CodeTPWaiting  sdk.Code = "take-profit-waiting"
+	CodeTPSold     sdk.Code = "take-profit-sold"
+	CodeFinished   sdk.Code = "finished-took-profit"
+	CodeTPPending  sdk.Code = "take-profit-pending"
+	CodeTPRearm    sdk.Code = "take-profit-rearm"
+	CodeBasisError sdk.Code = "basis-invalid"
 )
+
+// pendingSellWindow is how long an unconfirmed take-profit sale blocks another: long enough for the receipt to land
+// and the indexer to see it, after which the runner's reconciliation before any sale finds it if it landed.
+const pendingSellWindow = time.Hour
 
 // journal is the plain-language catalog. No parentheses and no em dashes.
 var journal = map[sdk.Code]string{
@@ -66,6 +85,12 @@ var journal = map[sdk.Code]string{
 	CodeNoHistory:  "Held. Not enough price history to check the {trigger} trigger.",
 	CodeMismatch:   "Held. The settings do not match this vault, chain or asset.",
 	CodeBookUnread: "Held. Past buys could not be read, so the pace cannot be checked.",
+	CodeTPWaiting:  "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
+	CodeTPSold:     "Sold {amount} to take profit on {asset}. It was up {upNowPct} on its cost of {basis}, past the +{targetPct} line.",
+	CodeFinished:   "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
+	CodeTPPending:  "Held. The take-profit sale of {asset} was sent and is not confirmed yet.",
+	CodeTPRearm:    "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
+	CodeBasisError: "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
 }
 
 // Signals Trench Digger reads, per asset market. The ticker and the round are required because every tick
@@ -79,30 +104,40 @@ var signals = []sdk.SignalNeed{
 
 // Spec returns Trench Digger's registry entry.
 func Spec() sdk.Spec {
-	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError}
+	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodeConfigError, sdk.CodePriceStale, sdk.CodeTooSmall, sdk.CodeBasisUnverified}
 	for c := range journal {
 		codes = append(codes, c)
 	}
 	spec := sdk.Spec{
 		Name: Name, Title: "Trench Digger", Version: Version, Rulebook: Rulebook,
-		Settings: sdk.CodecFunc(SettingsSchema, DecodeSettings),
+		Settings: codec{},
 		Signals:  signals,
-		Sells:    false,
-		Roster:   true,
-		OverCap:  sdk.OverCapClamp,
-		Codes:    codes,
-		Journal:  journal,
+		// Trench Digger sells only with the takeProfit exit. With hold the engine refuses a sell and the runner looks
+		// for no sell grant, so a sale is impossible.
+		Sells: true,
+		SellsWhen: func(v any) bool {
+			s, ok := v.(Settings)
+			return ok && s.Exit.TakeProfit()
+		},
+		VerifyBasis: true,
+		Roster:      true,
+		OverCap:     sdk.OverCapClamp,
+		Codes:       codes,
+		Journal:     journal,
 		Build: func(v any) (sdk.Parts, error) {
 			s, ok := v.(Settings)
 			if !ok {
-				return sdk.Parts{}, errors.New("settings are not trench-digger.v1")
+				return sdk.Parts{}, errors.New("settings are not trench-digger settings")
 			}
+			// The buy pacing holds the whole tick with hold, as in v1. With takeProfit it checks only buy orders, so a
+			// cooldown or the daily limit never holds back a take-profit sale.
+			orders := s.Exit.TakeProfit()
 			parts := sdk.Parts{
 				Strategy: &Strategy{s: s},
 				Guards: []sdk.Guard{
 					guards.BookReadable{Code: CodeBookUnread},
-					guards.Cooldown{Side: sdk.ActionBuy, Every: time.Duration(s.CooldownHours) * time.Hour, Code: CodeCooldown},
-					guards.DailyLimit{Side: sdk.ActionBuy, Max: s.MaxBuysPerDay, Code: CodeMaxBuys},
+					guards.Cooldown{Side: sdk.ActionBuy, Every: time.Duration(s.CooldownHours) * time.Hour, Code: CodeCooldown, OrdersOnly: orders},
+					guards.DailyLimit{Side: sdk.ActionBuy, Max: s.MaxBuysPerDay, Code: CodeMaxBuys, OrdersOnly: orders},
 				},
 			}
 			if s.NewsGate {
@@ -153,6 +188,33 @@ func (t *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if s.PriceSource == SourceChainlink {
 		price = round.Value.AnswerE8
 	}
+
+	// The exit comes before the dips: a due take-profit sells, a finished asset buys no more, and otherwise the
+	// position's progress rides along with the dip decision as its first hold reason.
+	var waiting []sdk.Reason
+	if s.Exit.TakeProfit() {
+		in, rs, done := t.exit(snap, round.Value.AnswerE8)
+		if done {
+			return in, rs
+		}
+		waiting = rs
+	}
+	if waiting != nil {
+		in, rs := t.dip(snap, price)
+		if in.Action == sdk.ActionHold {
+			return in, append(waiting, rs...)
+		}
+		return in, append(rs, waiting...)
+	}
+	return t.dip(snap, price)
+}
+
+// dip evaluates every trigger and buys on the deepest one that fires.
+func (t *Strategy) dip(snap sdk.Snapshot, price int64) (sdk.Intent, []sdk.Reason) {
+	hold := func(r sdk.Reason) (sdk.Intent, []sdk.Reason) { return sdk.Hold(), []sdk.Reason{r} }
+	s := t.s
+	asset := snap.Asset
+	market := asset.Market
 
 	hourly, okH := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(sdk.RoleCoinbaseHourly, market))
 	daily, okD := sdk.FreshSignal[sdk.Candles](snap, sdk.SignalKey(sdk.RoleCoinbaseDaily, market))
@@ -212,6 +274,73 @@ func (t *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 			sdk.Amount("size", size, dec, sym), sdk.Amount("base", base, dec, sym)))
 	}
 	return sdk.Buy(asset.Token.Symbol, size), reasons
+}
+
+// exit runs the takeProfit rule on the snapshot's asset. done is true when its answer settles the tick: a sale, the
+// finished state, or a hold the sale needs. Otherwise rs is the progress reason for the dip decision, or nil when
+// Trench Digger holds no position in the asset.
+//
+// The rule, on Trench Digger's own fills of this asset only (costbasis.BookFills, never the owner's deposits):
+//
+//   - finished: with after stop, once a take-profit sale of the asset filled under the current settings, it holds
+//     with finished-took-profit and buys no more;
+//   - an unconfirmed sale sent within the last hour holds with take-profit-pending;
+//   - the position is valued at the fresh Chainlink round of the asset and the vault's Chainlink price of the stable;
+//     the target is reached when value x 100 >= basis x (100 + upPct), exactly;
+//   - reached, and armed (no sale yet, or a buy since the last sale): sell sellSharePct percent of the position,
+//     rounded down, or all of it at 100. The engine then clamps the sale to the sell grant and the vault's balance;
+//   - reached but not armed: hold the sale with take-profit-rearm until a new dip buy;
+//   - otherwise: take-profit-waiting with the numbers.
+func (t *Strategy) exit(snap sdk.Snapshot, assetE8 int64) (in sdk.Intent, rs []sdk.Reason, done bool) {
+	s := t.s
+	hold := func(r sdk.Reason) (sdk.Intent, []sdk.Reason, bool) { return sdk.Hold(), []sdk.Reason{r}, true }
+	asset, stable := snap.Asset.Token, snap.Stable
+	fills := costbasis.BookFills(snap.Book.Trades, asset.Symbol)
+	pos, err := costbasis.Compute(fills)
+	if err != nil {
+		return hold(sdk.R(CodeBasisError))
+	}
+	if s.Exit.After == AfterStop {
+		for _, tr := range snap.Book.Trades {
+			if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && (tr.Filled || tr.DryRun) && !tr.Time.Before(snap.Book.ResetAt) {
+				return hold(sdk.R(CodeFinished, sdk.Amount("sold", pos.Sold, asset.Decimals, asset.Symbol),
+					sdk.Amount("proceeds", pos.Proceeds, stable.Decimals, stable.Symbol), sdk.Count("fills", int64(len(fills)))))
+			}
+		}
+	}
+	for _, tr := range snap.Book.Trades {
+		if tr.Asset == asset.Symbol && tr.Side == sdk.ActionSell && tr.Pending && !tr.Filled && !tr.DryRun &&
+			snap.Now.Sub(tr.Time) < pendingSellWindow {
+			return hold(sdk.R(CodeTPPending))
+		}
+	}
+	if stable.Oracle == nil || !stable.Oracle.Usable {
+		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", stable.Symbol)))
+	}
+	prog, err := costbasis.Evaluate(pos, costbasis.Prices{AssetE8: assetE8, StableE8: stable.Oracle.PriceE8,
+		AssetDecimals: asset.Decimals, StableDecimals: stable.Decimals}, s.Exit.UpPct)
+	if err != nil {
+		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", asset.Symbol)))
+	}
+	if !prog.HasPosition {
+		return sdk.Intent{}, nil, false
+	}
+	nums := []sdk.Field{sdk.Bps("upNowPct", prog.UpBps), sdk.Bps("targetPct", prog.TargetBps), sdk.PriceE8("basis", prog.BasisE8),
+		sdk.PriceE8("value", prog.ValueE8), sdk.PriceE8("avgCost", prog.AvgCostE8), sdk.PriceE8("price", assetE8),
+		sdk.Bps("share", s.Exit.SellSharePct*100), sdk.Amount("units", pos.Units, asset.Decimals, asset.Symbol),
+		sdk.Count("fills", int64(len(fills)))}
+	armed := pos.Sells == 0 || pos.BuysSinceSell > 0
+	switch {
+	case prog.Reached && armed:
+		amount := costbasis.SellAmount(pos.Units, s.Exit.SellSharePct)
+		if amount.Sign() <= 0 {
+			return hold(sdk.R(sdk.CodeTooSmall))
+		}
+		return sdk.Sell(asset.Symbol, amount), []sdk.Reason{sdk.R(CodeTPSold, nums...)}, true
+	case prog.Reached:
+		return sdk.Intent{}, []sdk.Reason{sdk.R(CodeTPRearm, nums...)}, false
+	}
+	return sdk.Intent{}, []sdk.Reason{sdk.R(CodeTPWaiting, nums...)}, false
 }
 
 func (t *Strategy) listed(addr string) bool {

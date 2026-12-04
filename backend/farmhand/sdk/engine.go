@@ -44,6 +44,8 @@ type Engine struct {
 	// reviewer checks sized buys after Evaluate (see ReviewBuy); nil when the spec or its settings ask for none.
 	reviewer     Reviewer
 	reviewerName string
+	// sells is the spec's Sells narrowed by SellsWhen for these settings.
+	sells bool
 }
 
 // Options tunes the engine.
@@ -103,7 +105,7 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if err := checkNeeds(spec.Name, signals); err != nil {
 		return nil, err
 	}
-	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts, signals: signals}
+	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts, signals: signals, sells: spec.SellsWith(set.Value)}
 	for i, g := range parts.Guards {
 		if g == nil {
 			return nil, fmt.Errorf("%s: guard %d is nil", spec.Name, i)
@@ -177,6 +179,9 @@ func signalAge(now, at time.Time, skew time.Duration) int64 {
 
 // Spec returns the engine's strategy spec.
 func (e *Engine) Spec() Spec { return e.spec }
+
+// Sells reports whether the engine may sell under its settings: Spec.SellsWith for the decoded settings.
+func (e *Engine) Sells() bool { return e.sells }
 
 // Settings returns the decoded settings. The Raw bytes are a copy.
 func (e *Engine) Settings() Settings {
@@ -284,7 +289,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 
 	// 2. permit: at least one side the strategy may trade must be usable.
 	if p := snap.Asset.Buy.Problem(now); p != "" {
-		if !e.spec.Sells || snap.Asset.Sell.Problem(now) != "" {
+		if !e.sells || snap.Asset.Sell.Problem(now) != "" {
 			return hold("permit", R(p))
 		}
 	}
@@ -383,7 +388,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	// 7. intent: side and grant
 	g, tokenIn, tokenOut, balance := snap.Asset.Buy, snap.Stable, snap.Asset.Token, snap.Stable.Balance
 	if in.Action == ActionSell {
-		if !e.spec.Sells {
+		if !e.sells {
 			o.Error = "a buy-only strategy asked to sell"
 			return hold("intent", R(CodeInvalidIntent))
 		}
