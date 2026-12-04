@@ -30,7 +30,11 @@ export type BasketAdjust = {
   maxSpreadBps?: number;
   v3Fee?: number;
 };
-type TradeAdjust = { capUsd?: string; budgetUsd?: string; executionsPerWindow?: number };
+type TradeAdjust = {
+  capUsd?: string; budgetUsd?: string; executionsPerWindow?: number;
+  /** Stable-token amounts for a signed hosted buy. Never price-convert these amounts. */
+  capTokens?: string; budgetTokens?: string;
+};
 export type BasketPermitOptions = {
   comfort: PermitPreset;
   overrides?: Readonly<Record<string, BasketAdjust>>;
@@ -145,6 +149,9 @@ export function buildBasketFromIntent(
     tokenSettings.push(tokenSetting(asset, override?.maxSpreadBps ?? DEFAULT_SPREAD_BPS, advanced));
     const defaultBudget = presetBudget * weight / totalWeight;
     const encoding = adapter.routeEncoding;
+    if (encoding !== "uniswap-v3-path" && override?.v3Fee !== undefined) {
+      throw new Error(`A v3 fee tier cannot be signed for the ${asset.symbol} adapter.`);
+    }
     const v3Fee = encoding === "uniswap-v3-path" ? chooseV3Fee(registry, stable, asset, override?.v3Fee) : undefined;
     let buyBudget: bigint | undefined;
     for (const side of intent.sides) {
@@ -156,7 +163,7 @@ export function buildBasketFromIntent(
       let totalBudget: bigint;
       let capUsd: bigint;
       if (side === "sell" && intent.sellBudgetFromBuy) {
-        if (adjust?.budgetUsd !== undefined || adjust?.capUsd !== undefined) {
+        if (adjust?.budgetUsd !== undefined || adjust?.capUsd !== undefined || adjust?.budgetTokens !== undefined || adjust?.capTokens !== undefined) {
           throw new Error(`The ${asset.symbol} take-profit sell cap and budget are sized from its buy budget.`);
         }
         const stablePrice = prices.get(stable.address.toLowerCase());
@@ -167,7 +174,20 @@ export function buildBasketFromIntent(
         });
         ({ maxAmountPerTrade, totalBudget } = limits);
         capUsd = ceilDivide(maxAmountPerTrade * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(asset.decimals + price.decimals));
+      } else if (side === "buy" && (adjust?.capTokens !== undefined || adjust?.budgetTokens !== undefined)) {
+        if (!adjust?.capTokens || !adjust.budgetTokens || adjust.capUsd !== undefined || adjust.budgetUsd !== undefined || intent.capUsd !== undefined) {
+          throw new Error(`Use one whole-token cap and budget for ${asset.symbol}.`);
+        }
+        if (!/^[1-9][0-9]{0,11}$/.test(adjust.capTokens) || !/^[1-9][0-9]{0,11}$/.test(adjust.budgetTokens)) {
+          throw new Error(`${asset.symbol} buy limits must be positive whole ${stable.symbol} amounts.`);
+        }
+        const scale = 10n ** BigInt(stable.decimals);
+        maxAmountPerTrade = BigInt(adjust.capTokens) * scale;
+        totalBudget = BigInt(adjust.budgetTokens) * scale;
+        buyBudget = totalBudget;
+        capUsd = ceilDivide(maxAmountPerTrade * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(stable.decimals + price.decimals));
       } else {
+        if (adjust?.capTokens !== undefined || adjust?.budgetTokens !== undefined) throw new Error("Whole stable-token limits only apply to buys.");
         const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);
         const ceiling = intent.capUsd === undefined ? maxUint128 : usd(intent.capUsd);
         const preferredCap = adjust?.capUsd === undefined ? usd(preset.buy[0]) : usd(adjust.capUsd);

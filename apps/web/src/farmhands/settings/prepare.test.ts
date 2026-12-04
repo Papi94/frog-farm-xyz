@@ -3,6 +3,7 @@ import { decodeFunctionData, encodeFunctionResult, numberToHex, parseAbi, zeroAd
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi } from "@/abi";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { hederaTestnetConfig } from "@/config/chains";
+import { createInitialHireDraft } from "@/lib/hireSettings";
 import settings from "../../../../../schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json";
 import { prepareHireReview, type HireScope } from "./prepare";
 import trenchDigger from "../../../../../schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json";
@@ -47,7 +48,7 @@ afterEach(() => {
 
 type ActivePermitFixture = SettingsPermitContext & { disabledAdapter?: Address; grantAdapter?: Address; unreadableFeed?: string };
 
-function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[], permit?: ActivePermitFixture) {
+function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[], permit?: ActivePermitFixture, active: readonly bigint[] = []) {
   const registry = getHireRegistry(scope.config);
   const stable = registry.settlement!;
   const [asset] = registry.assets;
@@ -89,6 +90,15 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
           windowSeconds: grant.windowSeconds, windowStart: 0n, executionsInWindow: 0,
         } }));
       }
+      if (decoded.functionName === "getGrant") {
+        expect(params[1]).toBe("0x64");
+        return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "getGrant", result: {
+          operator: scope.config.farmhandOperator!, adapter, tokenIn: stable.address, tokenOut: asset.address,
+          maxAmountPerTrade: 50_000_000n, totalBudget: 100_000_000n, spent: 0n, expiry: now + 1_000n,
+          revoked: !active.includes(decoded.args[0]), maxExecutionsPerWindow: 2, windowSeconds: 21_600,
+          windowStart: 0n, executionsInWindow: 0,
+        } }));
+      }
       if (permit && decoded.functionName === "getToken") {
         const config = permit.tokens!.find(({ address }) => address === decoded.args[0].toLowerCase())!;
         return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "getToken", result: { ...config, feed: config.feed as Address } }));
@@ -101,13 +111,13 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
         const [inner] = decoded.args;
         const last = decodeFunctionData({ abi: frogVaultAbi, data: inner.at(-1)! });
         if (last.functionName === "priceFloor") {
-          const floorCalls = inner.slice(3).map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+          const floorCalls = inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data })).filter(({ functionName }) => functionName === "priceFloor");
           expect(floorCalls.map(({ functionName, args }) => [functionName, args])).toEqual(
             caps.map((cap, index) => ["priceFloor", [7n + BigInt(index), cap]]),
           );
           const floor = encodeFunctionResult({ abi: frogVaultAbi, functionName: "priceFloor", result: [true, 196_000n] });
           return respond(encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall",
-            result: ["0x", "0x", "0x", ...floorCalls.map(() => floor)] }));
+            result: [...inner.slice(0, inner.length - floorCalls.length).map((): Hex => "0x"), ...floorCalls.map(() => floor)] }));
         }
         simulated.push(call);
         expect(decodeSettingsTransaction(call.data).value).toEqual(settings);
@@ -170,6 +180,25 @@ it("prepares and simulates a complete Trench Digger hire against mocked JSON-RPC
   expect(quotes.map(([input, output, amount]) => [input.toLowerCase(), output.toLowerCase(), amount]))
     .toEqual([[settings.stable, settings.assets[0], 100_000_000n]]);
   expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: result.transaction?.data }]);
+});
+
+it("requires the exact live revoke set and simulates a signed replacement as one multicall", async () => {
+  const registry = getHireRegistry(scope.config);
+  const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: registry.settlement, initialAssets: registry.assets.slice(0, 1) });
+  const settings = {
+    ...trenchDigger, schemaVersion: "2", rulebook: "trench-digger-2.0.0", buySize: draft.buySize,
+    triggers: draft.triggers, cooldownHours: draft.cooldownHours, maxBuysPerDay: draft.maxBuysPerDay,
+    newsGate: draft.newsGate, exit: draft.exit,
+  };
+  const { simulated } = mockHireRpc(scope, settings, [50_000_000n], undefined, [2n, 5n]);
+  const stale = await prepareHireReview(scope, { mode: "hire", draft, replaceGrantIds: [2n] });
+  expect(stale).toMatchObject({ canSign: false, simulation: "not-run" });
+  expect(simulated).toEqual([]);
+
+  const review = await prepareHireReview(scope, { mode: "hire", draft, replaceGrantIds: [5n, 2n] });
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", plan: { revokedGrantIds: [2n, 5n] } });
+  expect(review.transaction?.calls.map(({ functionName }) => functionName)).toEqual(["revoke", "setAdapter", "setTokens", "grant"]);
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
 });
 
 
