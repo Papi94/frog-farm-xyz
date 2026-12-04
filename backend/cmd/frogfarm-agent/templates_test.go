@@ -430,7 +430,8 @@ func TestBYOTemplatesPrompts(t *testing.T) {
 	}
 	// The README's setup checks the published hash list and manifest against the pins before downloading, and warns
 	// against the flags that switch the host permissions off.
-	for _, want := range []string{`curl -fsS -o SHA256SUMS "$base/SHA256SUMS"`, "| diff - skill.sha256",
+	for _, want := range []string{`for c in curl jq shasum; do command -v "$c" >/dev/null || echo "install $c first"; done`,
+		`curl -fsS -o SHA256SUMS "$base/SHA256SUMS"`, "| diff - skill.sha256",
 		`curl -fsS -o manifest.json "$origin/agents/v1/manifest.json"`, "diff published.sha256 pinned.sha256",
 		"shasum -a 256 -c skill.sha256", "Never add `--auto`", "`--dangerously-skip-permissions`"} {
 		if !strings.Contains(files["README.md"], want) {

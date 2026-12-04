@@ -80,9 +80,18 @@ export FROGFARM_REPORTER_KEY_FILE=/absolute/path/to/reporter.key
 
 Set them only in that shell. Never paste a key into the chat.
 
-Each template folder needs a local copy of the skill that matches its `skill.sha256`. Fetch the manifest, the
-published hash list and the skill files from one origin, and check all three against the pinned hashes. Run this in
-the template folder, `opencode` or `claude-code`, and stop at the first step that prints a difference or fails:
+Each template folder needs a local copy of the skill that matches its `skill.sha256`. The setup needs `curl`, `jq`
+and `shasum`. Check that all three are installed first. This prints nothing when they are:
+
+```sh
+for c in curl jq shasum; do command -v "$c" >/dev/null || echo "install $c first"; done
+```
+
+On Linux without `shasum`, `sha256sum -c skill.sha256` reads the same file.
+
+Then fetch the manifest, the published hash list and the skill files from one origin, and check all three against
+the pinned hashes. Run this in the template folder, `opencode` or `claude-code`, and stop at the first step that
+prints a difference or fails:
 
 ```sh
 origin=https://ui-game-preview.frogfarm.pages.dev
