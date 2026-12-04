@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useConnection, useConnect, useConnectors, useSwitchChain, type Connector } from "wagmi";
 import { useFarm, useFarmVaults } from "@/components/FarmContext";
+import { CONNECT_STEPS, selectWalletConnectors, useHasLegacyEthereum } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
 import { AddressText, ChainLabel, EmptyState, PageHeading, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
@@ -14,7 +15,9 @@ export function ConnectScreen() {
   const { config, account, pickChain } = useFarm();
   const { isConnected } = useConnection();
   const { mutate: connect, isPending, error } = useConnect();
-  const connectors: readonly Connector[] = useConnectors();
+  const rawConnectors: readonly Connector[] = useConnectors();
+  const hasLegacyInjected = useHasLegacyEthereum();
+  const connectors = selectWalletConnectors(rawConnectors, { hasLegacyInjected });
   const { mutate: switchChain } = useSwitchChain();
   const { list, owned, checkingRemembered } = useFarmVaults();
   const partial = owned.data?.partial === true;
@@ -23,14 +26,36 @@ export function ConnectScreen() {
     <>
       <PageHeading
         eyebrow="Owner access"
-        title={account ? "Your wallet" : "Connect wallet"}
-        description="Your wallet owns the vault. Your Farmhand only gets the actions you grant."
+        title={account ? "Your wallet" : "Connect your wallet"}
+        description="Your wallet owns your vault. Your Farmhand only gets the permissions you sign."
       />
+      <ol
+        aria-label="Getting started steps"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: "8px 18px",
+          listStyle: "none",
+          margin: "0 0 18px",
+          padding: "10px 14px",
+          borderRadius: "12px",
+          border: "1.5px solid var(--line)",
+          background: "var(--ff-linen)",
+          fontSize: "0.86rem",
+          fontWeight: 700,
+        }}
+      >
+        {CONNECT_STEPS.map((label, index) => (
+          <li key={label}>
+            {index + 1}. {label}
+          </li>
+        ))}
+      </ol>
       <div className="flow-entry-grid">
         <section className="vault-ledger flow-connect-card ledger-form">
           <header className="vault-ledger-rail"><h2><Icon name="wallet" /> Owner wallet</h2></header>
           <div className="ledger-form-body">
-            <p className="muted">Injected browser wallets only. No WalletConnect project, no custody, no keys in this app.</p>
+            <p className="muted">Browser wallets only. Frog Farm never holds your keys or funds.</p>
             {account ? (
               <div className="flow-owner-ticket">
                 <span className="flow-owner-ticket-mark">
@@ -46,10 +71,18 @@ export function ConnectScreen() {
               </div>
             ) : (
               <div className="stack">
-                {connectors.length === 0 && <p className="muted">No browser wallet found. Install an injected wallet extension.</p>}
-                {connectors.map((c) => (
-                  <button key={c.uid} type="button" className="btn btn-primary btn-block" disabled={isPending} onClick={() => connect({ connector: c, chainId: config.id as SupportedChainId })}>
-                    Connect {c.name}
+                {connectors.length === 0 && (
+                  <p className="muted">No browser wallet found. Install MetaMask, Rabby, or Coinbase Wallet and reload.</p>
+                )}
+                {connectors.map(({ connector, displayName }) => (
+                  <button
+                    key={connector.uid}
+                    type="button"
+                    className="btn btn-primary btn-block"
+                    disabled={isPending}
+                    onClick={() => connect({ connector, chainId: config.factory ? (config.id as SupportedChainId) : undefined })}
+                  >
+                    {isPending ? `Connecting ${displayName}…` : `Connect ${displayName}`}
                   </button>
                 ))}
                 {error && <p className="flow-inline-error">{error.message}</p>}

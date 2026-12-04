@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"math/big"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -423,4 +424,56 @@ func execs(r audit.Record) []vault.Executed {
 		return nil
 	}
 	return r.Execution.Executed
+}
+
+// Regression: a take-profit sale lands after an owner settings update, and the runner crashes before the sale's
+// audit record. The send log, written before the broadcast, puts the sale back in the book as pending on restart; its
+// receipt settles it before anything is decided, so the exit finishes and never sells again. The sale is the first
+// tick under the new settings, so the crash also lost every audit record of them: the send log dates their reset.
+func TestFleetCrashBetweenSendAndAudit(t *testing.T) {
+	exit := `,"exit":{"mode":"takeProfit","upPct":10,"sellSharePct":50,"after":"stop"}`
+	w := newWorld(t)
+	w.indexFills = true
+	v := vaultAddr(1)
+	per, total, _ := costbasis.SellGrantLimits(usdc(200), costbasis.Prices{AssetE8: btcE8, StableE8: 1e8, AssetDecimals: 8, StableDecimals: 6})
+	w.hire(v, tdExitDoc(tWBTC, exit), buyGrant(1, tWBTC), grant{id: 2, in: tWBTC, out: tUSDC, maxPer: per, budget: total})
+	clock := now
+	cfg := w.fleetConfig()
+	cfg.Now = func() time.Time { return clock }
+	cfg.Fills = fills.IndexerClient{BaseURL: w.srv.URL}
+	cfg.Logs = &noLogs{}
+	f := w.fleet(cfg)
+
+	w.market(&clock, now, btcE8, 6)
+	if e := tickUnit(t, f, v); e.Status != StatusTraded {
+		t.Fatalf("buy: %+v", e)
+	}
+	// The owner updates the settings (a shorter cooldown); the first tick under them sells half.
+	w.hire(v, strings.Replace(tdExitDoc(tWBTC, exit), `"cooldownHours":12`, `"cooldownHours":6`, 1))
+	w.market(&clock, now.Add(time.Hour), 56_000e8, 0)
+	if e := tickUnit(t, f, v); e.Status != StatusTraded || len(w.c.Sent) != 2 {
+		t.Fatalf("sale: %+v", e)
+	}
+	f.Close()
+
+	// The crash: the sale's audit record never reached the disk.
+	dir := UnitDir(cfg.StateDir, 296, v, "trench-digger", tWBTC)
+	auditPath := filepath.Join(dir, "audit.jsonl")
+	lines := strings.Split(strings.TrimSpace(readFile(t, auditPath)), "\n")
+	if err := os.WriteFile(auditPath, []byte(strings.Join(lines[:len(lines)-1], "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readFile(t, filepath.Join(dir, "sends.jsonl")), w.c.Sent[1].Hash().Hex()) {
+		t.Fatal("the sale is not in the send log")
+	}
+
+	// Restart, still above the line for several ticks: the exit is finished and nothing more is sold.
+	f2 := w.fleet(cfg)
+	for i := range 3 {
+		w.market(&clock, now.Add(time.Duration(2+i)*time.Hour), 56_000e8, 0)
+		e := tickUnit(t, f2, v)
+		if e.Status != StatusHeld || e.Reason != string(trenchdigger.CodeFinished) || len(w.c.Sent) != 2 {
+			t.Fatalf("tick %d after restart: %+v, %d sent", i, e, len(w.c.Sent))
+		}
+	}
 }

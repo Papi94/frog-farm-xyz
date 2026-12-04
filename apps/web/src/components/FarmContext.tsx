@@ -2,13 +2,14 @@
 
 import { useQueries } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { getAddress, isAddress, type Address } from "viem";
 import { useConnection, usePublicClient } from "wagmi";
 import { frogVaultAbi } from "@/abi";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { CHAIN_PREFERENCE_KEY, chainConfigs, defaultChainConfig, getChainConfig, type ChainConfig } from "@/config/chains";
 import { useLocalStorage, useOwnedVaults, useWatchedVaults } from "@/lib/hooks";
+import { resolveSelectedVault, selectedVaultKey } from "@/lib/selectedVault";
 
 export interface FarmContextValue {
   config: ChainConfig;
@@ -17,6 +18,9 @@ export interface FarmContextValue {
   walletChainId?: number;
   /** A wallet is connected on the selected chain and the factory is deployed there. */
   canSign: boolean;
+  /** Most recently selected vault on the current chain, persisted across screen navigation. */
+  selectedVault?: Address;
+  selectVault: (vault: Address | undefined) => void;
 }
 
 const FarmContext = createContext<FarmContextValue | null>(null);
@@ -25,6 +29,14 @@ export function FarmProvider({ children }: { children: ReactNode }) {
   const { address, chainId, isConnected } = useConnection();
   const [storedChain, setStoredChain] = useLocalStorage(CHAIN_PREFERENCE_KEY);
   const config = getChainConfig(Number(storedChain)) ?? defaultChainConfig;
+  const [storedVault, setStoredVault] = useLocalStorage(selectedVaultKey(config.id));
+  const selectedVault = storedVault && isAddress(storedVault, { strict: false }) ? getAddress(storedVault) : undefined;
+  const selectVault = useCallback(
+    (vault: Address | undefined) => {
+      setStoredVault(vault ? getAddress(vault) : null);
+    },
+    [setStoredVault],
+  );
   const value = useMemo<FarmContextValue>(
     () => ({
       config,
@@ -32,8 +44,10 @@ export function FarmProvider({ children }: { children: ReactNode }) {
       account: isConnected ? address : undefined,
       walletChainId: chainId,
       canSign: Boolean(config.factory) && isConnected && chainId === config.id,
+      selectedVault,
+      selectVault,
     }),
-    [config, setStoredChain, isConnected, address, chainId],
+    [config, setStoredChain, isConnected, address, chainId, selectedVault, selectVault],
   );
   return <FarmContext.Provider value={value}>{children}</FarmContext.Provider>;
 }
@@ -82,18 +96,19 @@ export function useFarmVaults() {
   return { list: [...vaults.values()], owned, watched, checkingRemembered: checks.some((check) => check.isFetching) };
 }
 
-/** The vault in `?vault=`, else the owner's first field. */
+/** The vault in `?vault=`, else the remembered selected vault on this chain, else the owner's first vault. */
 export function useSelectedVault() {
   const params = useSearchParams();
+  const { selectedVault, selectVault } = useFarm();
   const { list, owned } = useFarmVaults();
   const raw = params.get("vault")?.trim();
-  if (raw && isAddress(raw, { strict: false })) {
-    const vault = getAddress(raw);
-    const entry = list.find((v) => v.vault.toLowerCase() === vault.toLowerCase());
-    return { vault, fromFactoryScan: entry?.source === "factory", explicit: true, discovery: owned };
-  }
-  const first = list[0];
-  return { vault: first?.vault, fromFactoryScan: first?.source === "factory", explicit: false, discovery: owned };
+  const resolved = resolveSelectedVault({ urlVault: raw, rememberedVault: selectedVault, list });
+  useEffect(() => {
+    if (resolved.explicit && resolved.vault && resolved.vault.toLowerCase() !== selectedVault?.toLowerCase()) {
+      selectVault(resolved.vault);
+    }
+  }, [resolved.explicit, resolved.vault, selectedVault, selectVault]);
+  return { ...resolved, discovery: owned };
 }
 
 /** Route with the selected vault in the query string. */

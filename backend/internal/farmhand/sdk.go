@@ -63,7 +63,7 @@ type BasisChecker interface {
 	// Pending reports whether the book has a sent trade whose outcome is not known, and Resolve reads those trades'
 	// receipts and settles the ones that landed or failed.
 	Pending(book []sdk.Trade) bool
-	Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade, audit.PendingCheck)
+	Resolve(ctx context.Context, book []sdk.Trade, head uint64) ([]sdk.Trade, audit.PendingCheck)
 	// Verify reconciles the book with the indexer and, on a mismatch, the chain; head is the runner's latest block.
 	Verify(ctx context.Context, book []sdk.Trade, trigger string, head uint64) fills.Result
 }
@@ -121,7 +121,7 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 	if verify && r.Basis != nil && r.Basis.Pending(r.Book) {
 		// A sent trade whose receipt was not read in time: one targeted receipt read settles it, so the strategy never
 		// decides a sale on a book that may miss one.
-		book, pc := r.Basis.Resolve(ctx, r.Book)
+		book, pc := r.Basis.Resolve(ctx, r.Book, snap.BlockNumber)
 		r.Book, pending = book, &pc
 		if pc.Landed+pc.Failed+pc.Replaced > 0 {
 			r.basisDue = true

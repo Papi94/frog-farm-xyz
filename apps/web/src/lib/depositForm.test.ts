@@ -2,7 +2,13 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
-import { DepositForm, type DepositFormProps } from "@/components/DepositForm";
+import {
+  buildDepositPercentPresets,
+  buildWatchAssetParams,
+  DepositForm,
+  requestWatchAsset,
+  type DepositFormProps,
+} from "@/components/DepositForm";
 import { getChainConfig } from "@/config/chains";
 import { buildDeposit } from "./deposit";
 import {
@@ -243,7 +249,7 @@ describe("DepositForm component render and submit path", () => {
     }
   });
 
-  it("shows whitelist guidance for unwhitelisted tokens and disables presets above wallet balance", () => {
+  it("shows whitelist guidance for unwhitelisted tokens and renders balance-based 25%, 50%, and Max presets (P3)", () => {
     const unwhitelisted: DepositAssetOption = {
       ...whitelistedUsdc,
       allowed: false,
@@ -254,16 +260,75 @@ describe("DepositForm component render and submit path", () => {
     expect(htmlUnwhitelisted).toContain("Set permissions to whitelist it");
     expect(htmlUnwhitelisted).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>.*Deposit<\/button>/);
 
-    const whitelistedSmall: DepositAssetOption = {
-      ...whitelistedUsdc,
+    // Small 0.001 WETH balance still gets enabled 25%, 50%, and Max presets (fixes audit P3).
+    const smallWeth: DepositAssetOption = {
+      address: hedera.tokens[1].address,
+      symbol: "WETH",
+      decimals: 18,
       allowed: true,
-      walletBalance: 35_000_000n,
+      vaultBalance: 0n,
+      walletBalance: 1_000_000_000_000_000n,
     };
-    const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [whitelistedSmall] })));
-    // 10 tUSDC enabled, 50 and 100 disabled because wallet holds 35 tUSDC
-    expect(html).toMatch(/<button[^>]*aria-label="Fill 10 tUSDC"[^>]*>10 tUSDC<\/button>/);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*50 tUSDC exceeds your wallet balance of 35 tUSDC/);
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*100 tUSDC exceeds your wallet balance of 35 tUSDC/);
+    expect(buildDepositPercentPresets(smallWeth)).toEqual([
+      { id: "25", label: "25%", rawAmount: 250_000_000_000_000n, inputValue: "0.00025" },
+      { id: "50", label: "50%", rawAmount: 500_000_000_000_000n, inputValue: "0.0005" },
+      { id: "100", label: "Max", rawAmount: 1_000_000_000_000_000n, inputValue: "0.001" },
+    ]);
+    expect(buildDepositPercentPresets({ decimals: 6, walletBalance: 35_000_000n }).map((p) => p.inputValue)).toEqual([
+      "8.75",
+      "17.5",
+      "35",
+    ]);
+    expect(buildDepositPercentPresets({ decimals: 6, walletBalance: 0n }).every((p) => p.inputValue === undefined)).toBe(true);
+
+    const htmlWeth = renderToStaticMarkup(
+      React.createElement(
+        DepositForm,
+        baseFormProps({ tokens: [smallWeth], initialSelection: smallWeth.address, initialAmount: "0.0005" }),
+      ),
+    );
+    expect(htmlWeth).toMatch(/<button[^>]*aria-label="Fill 25% of your wallet balance, 0\.00025 WETH"[^>]*>25%<\/button>/);
+    expect(htmlWeth).toMatch(/<button[^>]*aria-label="Fill 50% of your wallet balance, 0\.0005 WETH"[^>]*>50%<\/button>/);
+    expect(htmlWeth).toMatch(/<button[^>]*aria-label="Use your full wallet balance, 0\.001 WETH"[^>]*>Max<\/button>/);
+    expect(htmlWeth).not.toContain("0.01 WETH");
+  });
+
+  it("offers optional wallet_watchAsset before the first deposit and builds valid EIP-747 params (C4)", async () => {
+    const freshToken: DepositAssetOption = {
+      ...whitelistedUsdc,
+      vaultBalance: 0n,
+    };
+    const htmlBeforeFirst = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [freshToken] })));
+    expect(htmlBeforeFirst).toContain("Add tUSDC to MetaMask");
+    expect(htmlBeforeFirst).toContain("Optional before your first deposit");
+
+    // Hidden once the vault already holds this token.
+    const htmlAfterDeposit = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [whitelistedUsdc] })));
+    expect(htmlAfterDeposit).not.toContain("Add tUSDC to MetaMask");
+
+    expect(buildWatchAssetParams(freshToken)).toEqual({
+      method: "wallet_watchAsset",
+      params: {
+        type: "ERC20",
+        options: {
+          address: TUSDC,
+          symbol: "tUSDC",
+          decimals: 6,
+        },
+      },
+    });
+
+    const providerAdded = { request: vi.fn().mockResolvedValue(true) };
+    expect(await requestWatchAsset(providerAdded, freshToken)).toBe("added");
+    expect(providerAdded.request).toHaveBeenCalledWith(buildWatchAssetParams(freshToken));
+
+    const providerRejected = { request: vi.fn().mockRejectedValue({ code: 4001 }) };
+    expect(await requestWatchAsset(providerRejected, freshToken)).toBe("dismissed");
+
+    const providerFalse = { request: vi.fn().mockResolvedValue(false) };
+    expect(await requestWatchAsset(providerFalse, freshToken)).toBe("dismissed");
+
+    expect(await requestWatchAsset(undefined, freshToken)).toBe("unavailable");
   });
 
   it("calls deposit prepare and simulate in sequence and reports pass/revert outcomes", async () => {

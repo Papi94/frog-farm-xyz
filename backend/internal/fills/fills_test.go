@@ -15,6 +15,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
@@ -329,7 +330,7 @@ func TestPendingSaleLandedWhileIndexerLags(t *testing.T) {
 	if res.OK || res.Record.Outcome != OutcomePending || w.ledgerCalls != 1 {
 		t.Fatalf("pending sale passed: %+v", res.Record)
 	}
-	resolved, pc := r.Resolve(context.Background(), book)
+	resolved, pc := r.Resolve(context.Background(), book, 100)
 	if pc.Checked != 1 || pc.Landed != 1 || w.receiptCalls != 1 {
 		t.Fatalf("resolve = %+v, %d receipt calls", pc, w.receiptCalls)
 	}
@@ -355,7 +356,7 @@ func TestPendingSaleUnknownStaysPending(t *testing.T) {
 	r := w.reconciler("")
 	unknown := sdk.Trade{Time: now, Side: sdk.ActionSell, Asset: "tWBTC", Amount: big.NewInt(1), Pending: true,
 		TxHash: common.BigToHash(big.NewInt(777)).Hex()}
-	book, pc := r.Resolve(context.Background(), append(w.book(), unknown))
+	book, pc := r.Resolve(context.Background(), append(w.book(), unknown), 100)
 	if pc.Unknown != 1 || !r.Pending(book) {
 		t.Fatalf("resolve = %+v", pc)
 	}
@@ -364,7 +365,7 @@ func TestPendingSaleUnknownStaysPending(t *testing.T) {
 	}
 	// A reverted sale is settled as no fill.
 	w.receipts = map[common.Hash]*types.Receipt{common.HexToHash(unknown.TxHash): {Status: types.ReceiptStatusFailed, BlockNumber: big.NewInt(99)}}
-	book, pc = r.Resolve(context.Background(), book)
+	book, pc = r.Resolve(context.Background(), book, 100)
 	if pc.Failed != 1 || r.Pending(book) || book[len(book)-1].Filled {
 		t.Fatalf("reverted = %+v %+v", pc, book[len(book)-1])
 	}
@@ -383,26 +384,64 @@ func (n *nonces) NonceAt(_ context.Context, a common.Address, _ *big.Int) (uint6
 	return n.mined, nil
 }
 
-// A sale that was dropped and replaced never mines: once the operator's mined nonce passes its nonce and it still has
-// no receipt, it is settled as no fill and stops blocking sales. While its nonce is unused it stays pending.
+// A sale that was dropped and replaced never mines. It is settled as no fill only when the operator's mined nonce is
+// past its nonce, its receipt is still not found, and the same holds again at least ReplaceBlocks blocks later: one
+// observation, which a lagging replica can produce for a sale that landed, never settles it.
 func TestReplacedPendingTradeIsSettled(t *testing.T) {
 	w := twoBuys()
 	r := w.reconciler("")
 	n := &nonces{mined: 5}
-	r.Nonces, r.Operator = n, operator
+	r.Nonces, r.Operator, r.ReplaceBlocks = n, operator, 5
 	five := uint64(5)
 	stuck := sdk.Trade{Time: now, Side: sdk.ActionSell, Asset: "tWBTC", Amount: big.NewInt(1), Pending: true,
 		TxHash: common.BigToHash(big.NewInt(888)).Hex(), Nonce: &five}
-	book, pc := r.Resolve(context.Background(), append(w.book(), stuck))
+	resolve := func(book []sdk.Trade, head uint64) ([]sdk.Trade, audit.PendingCheck) {
+		return r.Resolve(context.Background(), book, head)
+	}
+	book, pc := resolve(append(w.book(), stuck), 100)
 	if pc.Unknown != 1 || pc.Replaced != 0 || !r.Pending(book) {
 		t.Fatalf("nonce 5 not yet used: %+v", pc)
 	}
 	n.mined = 6
-	book, pc = r.Resolve(context.Background(), book)
-	if pc.Replaced != 1 || r.Pending(book) || book[len(book)-1].Filled {
+	// First observation: not enough.
+	if book, pc = resolve(book, 101); pc.Replaced != 0 || !r.Pending(book) {
+		t.Fatalf("one observation settled it: %+v", pc)
+	}
+	// Again, too soon.
+	if book, pc = resolve(book, 104); pc.Replaced != 0 || !r.Pending(book) {
+		t.Fatalf("settled within 5 blocks: %+v", pc)
+	}
+	// Unknown head never settles.
+	if book, pc = resolve(book, 0); pc.Replaced != 0 {
+		t.Fatalf("settled with no head: %+v", pc)
+	}
+	if book, pc = resolve(book, 106); pc.Replaced != 1 || r.Pending(book) || book[len(book)-1].Filled {
 		t.Fatalf("replaced: %+v %+v", pc, book[len(book)-1])
 	}
 	if res := r.Verify(context.Background(), book, "pre-sell", 0); !res.OK {
 		t.Fatalf("after settling: %+v", res.Record)
+	}
+}
+
+// A trade whose nonce looks used on one read but whose receipt then appears is a fill, not a replacement.
+func TestReplacedObservationResetsWhenTheSaleLands(t *testing.T) {
+	w := twoBuys()
+	r := w.reconciler("")
+	n := &nonces{mined: 9}
+	r.Nonces, r.Operator = n, operator
+	f, pend := w.pendingSale(22500, 11_000000, 90)
+	eight := uint64(8)
+	pend.Nonce = &eight
+	receipt := w.receipts[f.tx]
+	delete(w.receipts, f.tx) // a lagging replica does not have the receipt yet
+	book := append(w.book()[:2], pend)
+	book, pc := r.Resolve(context.Background(), book, 100)
+	if pc.Replaced != 0 || !r.Pending(book) {
+		t.Fatalf("first observation: %+v", pc)
+	}
+	w.receipts[f.tx] = receipt
+	book, pc = r.Resolve(context.Background(), book, 200)
+	if pc.Landed != 1 || !book[2].Filled {
+		t.Fatalf("landed sale: %+v %+v", pc, book[2])
 	}
 }

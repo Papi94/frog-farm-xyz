@@ -182,6 +182,9 @@ type Options struct {
 	ReceiptTimeout time.Duration
 	PollInterval   time.Duration
 	Now            func() time.Time
+	// BeforeSend, when set, is called with each signed transaction and its nonce before it is broadcast, such as to
+	// record it durably. An error stops the broadcast: the transaction is never sent.
+	BeforeSend func(tx *types.Transaction, nonce uint64) error
 }
 
 // Executor simulates and submits swap decisions.
@@ -351,6 +354,11 @@ func (e *Executor) submit(ctx context.Context, msg ethereum.CallMsg, res Result)
 	signed, err := e.o.Signer.SignTx(tx)
 	if err != nil {
 		return fail(errors.New("sign transaction failed"))
+	}
+	if e.o.BeforeSend != nil {
+		if err := e.o.BeforeSend(signed, nonce); err != nil {
+			return fail(fmt.Errorf("before send: %w", err))
+		}
 	}
 	res.Signed = true
 	res.TxHash = signed.Hash().Hex()

@@ -22,13 +22,16 @@ func TestTestnetConfigs(t *testing.T) {
 	//   84532: 0xcd08fdddffbf8fbbf7cbff916f41e3b82a035d734610652c9493fca7a8aec8c8 -> 67025755
 	// house marks the chains whose configs list the hosted Farmhand operator and the demo stable. Their deployment
 	// record must name both, and deploy/chains.json must agree on the stable's address and decimals.
+	// Hedera has deterministic finality, so its indexer waits 3 blocks (the margin covers Hashio node lag) and a new
+	// hire reaches the indexer within seconds; Base Sepolia keeps 10.
 	cases := []struct {
-		name, record string
-		startBlock   uint64
-		house        bool
+		name, record  string
+		startBlock    uint64
+		house         bool
+		confirmations uint64
 	}{
-		{"indexer.hedera-testnet.json", "296/hedera-demo-1796328065.json", 43891186, true},
-		{"indexer.base-sepolia.json", "84532/deploy-1796327008.json", 67025755, false},
+		{"indexer.hedera-testnet.json", "296/hedera-demo-1796328065.json", 43891186, true, 3},
+		{"indexer.base-sepolia.json", "84532/deploy-1796327008.json", 67025755, false, 10},
 	}
 	for _, tc := range cases {
 		name, record := tc.name, tc.record
@@ -44,6 +47,9 @@ func TestTestnetConfigs(t *testing.T) {
 			// Ingest stays on loopback until the tailnet listener is set up.
 			if err := CheckIngestAddress(c.Ingest.Listen, false); err != nil {
 				t.Errorf("%s: %v", name, err)
+			}
+			if c.Confirmations != tc.confirmations {
+				t.Errorf("%s: confirmations %d, want %d", name, c.Confirmations, tc.confirmations)
 			}
 		}
 		if local.ChainID != hosted.ChainID || local.Factory != hosted.Factory || local.StartBlock != hosted.StartBlock {
