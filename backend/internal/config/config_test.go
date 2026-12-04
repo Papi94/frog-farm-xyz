@@ -326,3 +326,47 @@ func TestOpenRouterKey(t *testing.T) {
 		t.Fatal("both value and file accepted")
 	}
 }
+
+func TestLoadFleet(t *testing.T) {
+	env := func(m map[string]string) Getenv { return func(k string) string { return m[k] } }
+	state := t.TempDir()
+	base := map[string]string{EnvChainConfig: "../../config/hedera-testnet.json", EnvIndexerURL: "https://indexer.example",
+		EnvStateDir: state}
+	f, err := LoadFleet(FleetPaths{}, env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Chain.ChainID != 296 || f.LockDir != state || f.OpenRouterAPIKey.IsSet() || f.RPCURL.Value() != "https://testnet.hashio.io/api" {
+		t.Fatalf("fleet config %+v", f)
+	}
+	for name, edit := range map[string]func(m map[string]string){
+		"no indexer":                  func(m map[string]string) { delete(m, EnvIndexerURL) },
+		"http indexer":                func(m map[string]string) { m[EnvIndexerURL] = "http://indexer.example" },
+		"indexer with path":           func(m map[string]string) { m[EnvIndexerURL] = "https://indexer.example/v1" },
+		"indexer with userinfo":       func(m map[string]string) { m[EnvIndexerURL] = "https://u:p@indexer.example" },
+		"relative state dir":          func(m map[string]string) { m[EnvStateDir] = "state" },
+		"no state dir":                func(m map[string]string) { delete(m, EnvStateDir) },
+		"reporter key without ingest": func(m map[string]string) { m[EnvReporterKeyFile] = "/secure/reporter.key" },
+		"authorization file":          func(m map[string]string) { m[EnvReporterAuthorizationFile] = "/secure/auth.json" },
+		"reporting without operator key": func(m map[string]string) {
+			m[EnvReporterKeyFile], m[EnvIndexerIngestURL] = "/secure/reporter.key", "http://100.101.102.103:8081"
+		},
+		"both openrouter vars": func(m map[string]string) {
+			m[EnvOpenRouterAPIKey], m[EnvOpenRouterAPIKeyFile] = "x", "/nonexistent"
+		},
+	} {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		edit(m)
+		if _, err := LoadFleet(FleetPaths{}, env(m)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, ok := range []string{"http://127.0.0.1:8080", "http://100.101.102.103:8080", "http://localhost:8080/", "https://indexer.example"} {
+		if err := CheckIndexerURL(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}

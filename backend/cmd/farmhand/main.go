@@ -3,6 +3,9 @@
 // With REPORTER_KEY_FILE, REPORTER_AUTHORIZATION_FILE, and INDEXER_INGEST_URL set, it also sends signed reports.
 //
 // `farmhand authorize-reporter` signs the reporter authorization file with the operator key.
+//
+// `farmhand fleet` is the hosted runner: one process per chain and operator key that serves every vault which hired
+// a Farmhand with grants to that operator, from the owners' on-chain settings.
 package main
 
 import (
@@ -44,9 +47,12 @@ const reportDrainTimeout = 20 * time.Second
 
 func main() {
 	var err error
-	if len(os.Args) > 1 && os.Args[1] == "authorize-reporter" {
+	switch {
+	case len(os.Args) > 1 && os.Args[1] == "authorize-reporter":
 		err = authorizeReporter(os.Args[2:], os.Getenv, os.Stdout, os.Stderr, time.Now)
-	} else {
+	case len(os.Args) > 1 && os.Args[1] == "fleet":
+		err = runFleet(os.Args[2:])
+	default:
 		err = run(os.Args[1:])
 	}
 	if err != nil {
@@ -73,7 +79,7 @@ func run(args []string) (err error) {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q; the only subcommand is authorize-reporter", fs.Arg(0))
+		return fmt.Errorf("unexpected argument %q; the subcommands are authorize-reporter and fleet", fs.Arg(0))
 	}
 	if interval != 0 && interval < 30*time.Second {
 		return errors.New("--interval must be 0 or at least 30s")

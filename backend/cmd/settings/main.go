@@ -148,6 +148,13 @@ func checkTx(args []string) error {
 		"owner": owner, "inputBytes": len(tx.Input),
 	}
 	failed := false
+	// On Hedera a long-zero sender is resolved through the mirror node, exactly as the indexer and runner do.
+	if err := settings.ResolveSender(ctx, id, &tx, owner, settings.NewMirrorClient(id, "")); err != nil {
+		return fmt.Errorf("resolve the sender through the mirror node: %w", err)
+	}
+	if tx.FromEVM != nil {
+		out["fromEvm"] = tx.FromEVM
+	}
 	if err := settings.Bind(tx, v, owner); err != nil {
 		out["binding"], failed = settings.CodeOf(err), true
 	} else {
@@ -221,7 +228,11 @@ func verify(args []string) error {
 		return errors.New("cannot reach the RPC endpoint")
 	}
 	defer client.Close()
-	s, h, err := settings.LoadAndVerify(ctx, settings.EthChain{RPC: client, Operator: op},
+	ec := settings.EthChain{RPC: client, Operator: op}
+	if id, err := ec.ChainID(ctx); err == nil && settings.IsHedera(id) {
+		ec.Mirror = settings.NewMirrorClient(id, "")
+	}
+	s, h, err := settings.LoadAndVerify(ctx, ec,
 		settings.IndexerClient{BaseURL: *indexerURL}, v, *farmhand)
 	var ue *settings.UnverifiedError
 	if errors.As(err, &ue) {

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // Record statuses.
@@ -141,74 +143,210 @@ func transient(reason string, err error) error {
 // The indexer chooses which transaction is current. A withholding indexer can serve an older owner-signed document;
 // it cannot serve one the owner never signed, and the permit still bounds every trade.
 func LoadAndVerify(ctx context.Context, chain Chain, indexer Indexer, v common.Address, farmhand string) (Settings, common.Hash, error) {
+	ver, err := Verify(ctx, chain, indexer, v, farmhand)
+	if err != nil {
+		return Settings{}, common.Hash{}, err
+	}
+	return ver.Settings, ver.Settings.Hash, nil
+}
+
+// Verified is what Verify checked: the settings, the indexer record it served, the mined transaction and receipt that
+// carry them, and the permit read at one block that the settings were validated against. A runner takes the grant IDs
+// it trades from Tx (GrantsCreated) and checks them against Permit.
+type Verified struct {
+	Settings Settings
+	Record   Record
+	Tx       Tx
+	Permit   *Permit
+	// ChainID and Owner are the chain and the vault's current owner the binding was checked against.
+	ChainID uint64
+	Owner   common.Address
+}
+
+// Verify is LoadAndVerify returning everything it checked. Every failure is an *UnverifiedError.
+func Verify(ctx context.Context, chain Chain, indexer Indexer, v common.Address, farmhand string) (Verified, error) {
 	vs, err := indexer.VaultSettings(ctx, v, 0, 1)
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonIndexerUnreachable, err)
+		return Verified{}, transient(ReasonIndexerUnreachable, err)
 	}
 	rec, ok := vs.Current[farmhand]
 	if !ok {
-		return Settings{}, common.Hash{}, unverified(ReasonMissing, nil)
+		return Verified{}, unverified(ReasonMissing, nil)
 	}
 	if vs.Vault != v || rec.Status != StatusValid || rec.Farmhand != farmhand || rec.SettingsHash == nil {
-		return Settings{}, common.Hash{}, unverified(ReasonIndexerMismatch, errors.New("indexer record does not describe valid settings for this vault and Farmhand"))
+		return Verified{}, unverified(ReasonIndexerMismatch, errors.New("indexer record does not describe valid settings for this vault and Farmhand"))
 	}
 	if err := checkNewer(ctx, indexer, v, rec); err != nil {
-		return Settings{}, common.Hash{}, err
+		return Verified{}, err
 	}
 	chainID, err := chain.ChainID(ctx)
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonChainUnreadable, err)
+		return Verified{}, transient(ReasonChainUnreadable, err)
 	}
 	if chainID != vs.ChainID {
-		return Settings{}, common.Hash{}, unverified(CodeChainMismatch, errors.New("indexer serves another chain"))
+		return Verified{}, unverified(CodeChainMismatch, errors.New("indexer serves another chain"))
 	}
 	tx, err := chain.Transaction(ctx, rec.TxHash)
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonChainUnreadable, err)
+		return Verified{}, transient(ReasonChainUnreadable, err)
 	}
 	if tx.Block != rec.Block {
-		return Settings{}, common.Hash{}, unverified(ReasonIndexerMismatch, errors.New("transaction block differs from the indexer's"))
+		return Verified{}, unverified(ReasonIndexerMismatch, errors.New("transaction block differs from the indexer's"))
 	}
 	owner, err := chain.Owner(ctx, v)
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonChainUnreadable, err)
+		return Verified{}, transient(ReasonChainUnreadable, err)
+	}
+	// On Hedera a sender may be reported as its long-zero address. Without a resolver, or with one that cannot reach
+	// the mirror node, the sender stays unresolved and Bind fails with not-owner; an unreachable mirror node is a
+	// transient hold, not a verdict.
+	var accounts AccountResolver
+	if r, ok := chain.(AccountResolver); ok {
+		accounts = r
+	}
+	if err := ResolveSender(ctx, chainID, &tx, owner, accounts); err != nil {
+		return Verified{}, &UnverifiedError{Reason: CodeNotOwner, Transient: true, Err: err}
 	}
 	if err := Bind(tx, v, owner); err != nil {
-		return Settings{}, common.Hash{}, unverified(CodeOf(err), err)
+		return Verified{}, unverified(CodeOf(err), err)
 	}
 	canonical, err := FromCalldata(tx.Input)
 	if err != nil {
-		return Settings{}, common.Hash{}, unverified(CodeOf(err), err)
+		return Verified{}, unverified(CodeOf(err), err)
 	}
 	if !bytes.Equal(canonical, []byte(rec.SettingsJSON)) || Hash(canonical) != *rec.SettingsHash {
-		return Settings{}, common.Hash{}, unverified(ReasonIndexerMismatch, errors.New("chain settings differ from the indexer's"))
+		return Verified{}, unverified(ReasonIndexerMismatch, errors.New("chain settings differ from the indexer's"))
 	}
 	head, issues, err := Check(canonical, nil)
 	if err != nil {
-		return Settings{}, common.Hash{}, unverified(CodeOf(err), err)
+		return Verified{}, unverified(CodeOf(err), err)
 	}
 	if len(issues) > 0 {
-		return Settings{}, common.Hash{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
+		return Verified{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
 	}
 	if head.Farmhand != farmhand {
-		return Settings{}, common.Hash{}, unverified(ReasonFarmhandMismatch, nil)
+		return Verified{}, unverified(ReasonFarmhandMismatch, nil)
 	}
 	grantIDs, err := indexer.OperatorGrantIDs(ctx, v, chain.OperatorAddress())
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonIndexerUnreachable, err)
+		return Verified{}, transient(ReasonIndexerUnreachable, err)
 	}
 	permit, err := chain.Permit(ctx, v, tokensOf(head), grantIDs)
 	if err != nil {
-		return Settings{}, common.Hash{}, transient(ReasonChainUnreadable, err)
+		return Verified{}, transient(ReasonChainUnreadable, err)
 	}
 	s, issues, err := Check(canonical, permit)
 	if err != nil {
-		return Settings{}, common.Hash{}, unverified(CodeOf(err), err)
+		return Verified{}, unverified(CodeOf(err), err)
 	}
 	if len(issues) > 0 {
-		return Settings{}, common.Hash{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
+		return Verified{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
 	}
-	return s, s.Hash, nil
+	return Verified{Settings: s, Record: rec, Tx: tx, Permit: permit, ChainID: chainID, Owner: owner}, nil
+}
+
+// TxSource fetches mined transactions with their receipts. Chain satisfies it; a runner may put a cache in front.
+type TxSource interface {
+	Transaction(ctx context.Context, hash common.Hash) (Tx, error)
+}
+
+// HireGrants returns the grants to operator that the Farmhand's own settings transactions on v created: the verified
+// current one, and every earlier record of the vault's settings history for the same Farmhand whose binding the
+// indexer accepted. Each earlier transaction is fetched from the chain again and counts only if it is in the
+// indexer's block, passes Bind against the current owner (resolving a Hedera long-zero sender as Verify does), and
+// carries a suffix for the same Farmhand; otherwise it is skipped, so a wrong history can only remove grants. A grant
+// is created in exactly one transaction, which carries one Farmhand's settings, so no two Farmhands ever share one.
+//
+// A runner must trade a Farmhand only on these grants: never on a grant another Farmhand's hire, or settings that are
+// unverified or unsupported, created. A read failure is a transient *UnverifiedError.
+func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer, v, operator common.Address, ver Verified) ([]*big.Int, error) {
+	farmhand := ver.Settings.Farmhand
+	var resolver AccountResolver
+	if r, ok := chain.(AccountResolver); ok {
+		resolver = r
+	}
+	seen := map[string]bool{}
+	var out []*big.Int
+	add := func(tx Tx) {
+		for _, id := range GrantsCreated(tx, v, operator) {
+			if !seen[id.String()] {
+				seen[id.String()] = true
+				out = append(out, id)
+			}
+		}
+	}
+	add(ver.Tx)
+	off := 0
+	for range MaxHistoryPages {
+		page, err := indexer.VaultSettings(ctx, v, off, MaxHistoryPage)
+		if err != nil {
+			return nil, transient(ReasonIndexerUnreachable, err)
+		}
+		for i, r := range page.History {
+			if r.Index != off+i {
+				return nil, unverified(ReasonIndexerMismatch, errors.New("history page out of order"))
+			}
+			if r.Farmhand != farmhand || r.TxHash == ver.Record.TxHash {
+				continue
+			}
+			switch r.Error {
+			case CodeTxFailed, CodeWrongTarget, CodeNotOwner, CodeNoOwnerEvent:
+				continue
+			}
+			tx, err := txs.Transaction(ctx, r.TxHash)
+			if err != nil {
+				return nil, transient(ReasonChainUnreadable, err)
+			}
+			if tx.Block != r.Block {
+				continue
+			}
+			if err := ResolveSender(ctx, ver.ChainID, &tx, ver.Owner, resolver); err != nil {
+				return nil, &UnverifiedError{Reason: CodeNotOwner, Transient: true, Err: err}
+			}
+			if Bind(tx, v, ver.Owner) != nil {
+				continue
+			}
+			canonical, err := FromCalldata(tx.Input)
+			if err != nil {
+				continue
+			}
+			if head, _, err := Check(canonical, nil); err != nil || head.Farmhand != farmhand {
+				continue
+			}
+			add(tx)
+		}
+		if page.NextOffset == nil {
+			return out, nil
+		}
+		if *page.NextOffset <= off {
+			return nil, unverified(ReasonIndexerMismatch, errors.New("history paging does not advance"))
+		}
+		off = *page.NextOffset
+	}
+	return nil, unverified(ReasonHistoryTooLong, nil)
+}
+
+// GrantsCreated returns the IDs of the grants to operator that v created in tx, from its GrantCreated events, in log
+// order. A hire's settings name no grant IDs: these events are where a runner takes them from.
+func GrantsCreated(tx Tx, v, operator common.Address) []*big.Int {
+	ev := vault.ABI.Events["GrantCreated"]
+	var out []*big.Int
+	for _, l := range tx.Logs {
+		if l == nil || l.Address != v || len(l.Topics) < 3 || l.Topics[0] != ev.ID {
+			continue
+		}
+		if common.BytesToAddress(l.Topics[2].Bytes()) != operator {
+			continue
+		}
+		out = append(out, new(big.Int).SetBytes(l.Topics[1].Bytes()))
+	}
+	return out
+}
+
+// Assets returns the stable and the assets the settings trade, in document order.
+func (s Settings) Assets() (stable common.Address, assets []common.Address) {
+	t := tokensOf(s)
+	return t[0], t[1:]
 }
 
 // newerInvalid reports whether history has an invalid record for cur's Farmhand after cur whose binding passed, so
@@ -318,7 +456,7 @@ func (c IndexerClient) get(ctx context.Context, out any, query url.Values, path 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("indexer answered %d", resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
@@ -379,6 +517,93 @@ func (c IndexerClient) OperatorGrantIDs(ctx context.Context, v, operator common.
 		off = *page.NextOffset
 	}
 	return nil, errors.New("too many grants on the vault")
+}
+
+// StatusError is a non-200 answer from the indexer read API.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("indexer answered %d", e.Code) }
+
+// GrantAuthorization is the reporter authorization the indexer stores for a grant: the highest nonce it accepted,
+// possibly a revocation (zero reporter).
+type GrantAuthorization struct {
+	Nonce     uint64
+	Reporter  common.Address
+	ExpiresAt uint64
+}
+
+// GrantAuthorization fetches GET {BaseURL}/v1/vaults/{vault}/grants/{grantId}/authorization. found is false when the
+// indexer stores none for the grant, or does not know the grant yet.
+func (c IndexerClient) GrantAuthorization(ctx context.Context, v common.Address, grantID *big.Int) (a GrantAuthorization, found bool, err error) {
+	var body struct {
+		ChainID       uint64 `json:"chainId"`
+		Authorization struct {
+			Vault     common.Address `json:"vault"`
+			GrantID   string         `json:"grantId"`
+			Reporter  common.Address `json:"reporter"`
+			Nonce     string         `json:"nonce"`
+			ExpiresAt string         `json:"expiresAt"`
+		} `json:"authorization"`
+	}
+	err = c.get(ctx, &body, nil, "v1", "vaults", strings.ToLower(v.Hex()), "grants", grantID.String(), "authorization")
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return GrantAuthorization{}, false, nil
+	}
+	if err != nil {
+		return GrantAuthorization{}, false, err
+	}
+	m := body.Authorization
+	if m.Vault != v || m.GrantID != grantID.String() {
+		return GrantAuthorization{}, false, errors.New("indexer authorization is for another vault or grant")
+	}
+	if a.Nonce, err = strconv.ParseUint(m.Nonce, 10, 64); err != nil {
+		return GrantAuthorization{}, false, errors.New("indexer authorization nonce is not a uint64")
+	}
+	if a.ExpiresAt, err = strconv.ParseUint(m.ExpiresAt, 10, 64); err != nil {
+		return GrantAuthorization{}, false, errors.New("indexer authorization expiresAt is not a uint64")
+	}
+	a.Reporter = m.Reporter
+	return a, true, nil
+}
+
+// maxOperatorVaultPages bounds how many pages of 200 vaults OperatorVaults reads.
+const maxOperatorVaultPages = 100
+
+// OperatorVaults pages through GET {BaseURL}/v1/operators/{operator}/vaults?active=true and returns the vaults that
+// gave operator at least one grant the indexer sees as live, in creation order. The list is advisory: a runner
+// re-verifies each vault's settings and grants on-chain before it trades.
+func (c IndexerClient) OperatorVaults(ctx context.Context, operator common.Address) ([]common.Address, error) {
+	var out []common.Address
+	seen := map[common.Address]bool{}
+	cursor := 0
+	for range maxOperatorVaultPages {
+		var page struct {
+			Items []struct {
+				Address common.Address `json:"address"`
+			} `json:"items"`
+			NextCursor *int `json:"nextCursor"`
+		}
+		q := url.Values{"active": {"true"}, "cursor": {strconv.Itoa(cursor)}, "limit": {"200"}}
+		if err := c.get(ctx, &page, q, "v1", "operators", strings.ToLower(operator.Hex()), "vaults"); err != nil {
+			return nil, err
+		}
+		for _, v := range page.Items {
+			if v.Address == (common.Address{}) || seen[v.Address] {
+				continue
+			}
+			seen[v.Address] = true
+			out = append(out, v.Address)
+		}
+		if page.NextCursor == nil {
+			return out, nil
+		}
+		if *page.NextCursor <= cursor {
+			return nil, errors.New("indexer vault paging does not advance")
+		}
+		cursor = *page.NextCursor
+	}
+	return nil, errors.New("too many vaults for the operator")
 }
 
 func stringsReader(s string) io.Reader { return strings.NewReader(s) }

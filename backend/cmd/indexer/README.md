@@ -49,6 +49,7 @@ At startup the indexer checks that the RPC reports the configured chain ID. It t
 | `addressesPerQuery` | `200` | The most vault addresses in one `eth_getLogs` filter. |
 | `pollIntervalSeconds` | `5` | Wait between polls once the follower has caught up. |
 | `dataDir` | required | Directory for the store. It is created with mode `0700` and the log file with `0600`. |
+| `mirrorUrl` | Hedera default | Hedera chains (295, 296) only: the mirror node origin that resolves a settings transaction's long-zero sender to its EVM address (see "Hedera senders" in [design.md](../../../design.md)). Defaults to `https://testnet.mirrornode.hedera.com` on 296 and `https://mainnet-public.mirrornode.hedera.com` on 295. While it cannot be reached, the follower retries the block range instead of recording the transaction. A store indexed before this rule must be rebuilt from `startBlock` (a fresh `dataDir`) for existing records to be re-validated. |
 | `ingest.listen` | required | `ip:port` on the tailnet interface. |
 | `ingest.reporterPerMinute`, `ingest.reporterBurst` | `60`, `20` | Token bucket per verified signer: the reporter for reports, the operator for authorizations. |
 | `ingest.globalPerMinute`, `ingest.globalBurst` | `600`, `100` | Token bucket for all ingest requests, checked before decoding. |
@@ -108,12 +109,13 @@ The factory must create a vault, and the follower must confirm that creation, be
 
 All endpoints are `GET`. Lists take `offset`, default 0, and `limit`, default 50 and at most 200. They return `{"items": [...], "total": n, "nextOffset": n|null}`. These lists only grow at the end, so offsets stay valid between pages.
 
-Vaults by owner is the exception, because a transfer removes a vault from one owner's list and adds it to another's, which would shift offsets. It takes `cursor`, default 0, and `limit`, refuses `offset`, and returns `{"items": [...], "total": n, "nextCursor": n|null}`. Pass `nextCursor` as the next request's `cursor`. The cursor is a position in the creation order of all the factory's vaults, which never changes, so a vault the owner keeps is never skipped or repeated when other vaults are transferred between page requests. A vault transferred to the owner meanwhile appears if it was created after the cursor. Addresses in paths are 40 hex digits in any case. Large integers are decimal strings.
+Vaults by owner and vaults by operator are the exception, because a transfer removes a vault from one owner's list and adds it to another's, which would shift offsets. It takes `cursor`, default 0, and `limit`, refuses `offset`, and returns `{"items": [...], "total": n, "nextCursor": n|null}`. Pass `nextCursor` as the next request's `cursor`. The cursor is a position in the creation order of all the factory's vaults, which never changes, so a vault the owner keeps is never skipped or repeated when other vaults are transferred between page requests. A vault transferred to the owner meanwhile appears if it was created after the cursor. Addresses in paths are 40 hex digits in any case. Large integers are decimal strings.
 
 | Path | Returns |
 | --- | --- |
 | `/v1/status` | Chain ID, factory, start block, last indexed block, and vault count. |
 | `/v1/owners/{owner}/vaults` | Vaults the owner currently owns, in creation order, paged with `cursor`. |
+| `/v1/operators/{operator}/vaults` | Vaults that gave the operator at least one grant, in creation order, paged with `cursor` like the owner list. Each item is the vault with `grants`: only that operator's grants, in the `/grants` shape. With `?active=true`, only grants that are not revoked and expire after the indexer's clock are kept, and vaults left without one are dropped. The hosted Farmhand runner (`farmhand fleet`) discovers its vaults here; the list is advisory, and the runner re-reads every grant and the settings on-chain before it trades. |
 | `/v1/vaults/{vault}` | One vault: owner, creator, and creation block, time, and transaction. |
 | `/v1/vaults/{vault}/tokens` | The latest `TokenSet` for each token. |
 | `/v1/vaults/{vault}/grants` | Grants with their limits, routes, and rate limit. Each includes `spent` (the sum of `Executed` `amountIn`), execution count, revocation block, time, and transaction, and `currentAuthorization` (the stored highest-nonce authorization in the `authorization-request.v1` shape, possibly a revocation). |

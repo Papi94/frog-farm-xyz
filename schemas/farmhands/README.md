@@ -130,6 +130,10 @@ Decoders check in this order and stop at the first failure:
 
 After decoding, the document is validated (`schema-invalid` or the rule codes above).
 
+### Sender vectors
+
+[sender-vectors.json](sender-vectors.json) holds the binding's sender cases: when a settings transaction's `from` counts as the vault owner, including Hedera long-zero senders resolved through the mirror node (rule in [design.md](../../design.md), "Hedera senders"). Each case gives the chain, `from`, `owner`, the mirror node's answer (or `null` when it must not be asked), and `owner`, `not-owner`, or `retry`. `backend/internal/settings` runs every case.
+
 ### Vectors
 
 [vectors.json](vectors.json) holds byte-exact vectors, including hostile inputs:

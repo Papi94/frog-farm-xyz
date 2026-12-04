@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -126,5 +127,60 @@ func TestSequenceReserveRefusesIssuedAtAfterLimit(t *testing.T) {
 	}
 	if seq, _, err := reopened.Reserve(k, 1000, 2000); err != nil || seq != 2 {
 		t.Fatalf("next reservation %d, %v", seq, err)
+	}
+}
+
+// One Sequences shared by several reporters, as the hosted fleet shares one per vault across its units: Reserve holds
+// the store's mutex across the increment and the durable write, so concurrent reservations never hand out a sequence
+// twice, and the file ends at the last one for every grant.
+func TestSequencesConcurrentReserve(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report-sequences.json")
+	s, err := OpenSequences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := common.HexToAddress("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")
+	keys := []CounterKey{
+		{ChainID: 296, Vault: vaultAddr, GrantID: big.NewInt(1), Operator: op},
+		{ChainID: 296, Vault: vaultAddr, GrantID: big.NewInt(2), Operator: op},
+	}
+	const per = 25
+	got := make([][]uint64, len(keys))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		for range per {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				seq, _, err := s.Reserve(k, 1000, math.MaxUint64)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				got[i] = append(got[i], seq)
+				mu.Unlock()
+			}()
+		}
+	}
+	wg.Wait()
+	for i := range keys {
+		seen := map[uint64]bool{}
+		for _, q := range got[i] {
+			if seen[q] || q < 1 || q > per {
+				t.Fatalf("grant %d: sequence %d repeated or out of range", i+1, q)
+			}
+			seen[q] = true
+		}
+	}
+	reopened, err := OpenSequences(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if seq, _ := reopened.Last(k); seq != per {
+			t.Fatalf("persisted %d, want %d", seq, per)
+		}
 	}
 }

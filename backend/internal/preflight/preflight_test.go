@@ -170,3 +170,36 @@ func TestNewValidates(t *testing.T) {
 		t.Error("nil chain accepted")
 	}
 }
+
+// With SellGasTrades, a sell needs gas for that many trades while a buy still needs GasTrades: a balance below the buy
+// reserve never strands a protective sell.
+func TestSellGasReserve(t *testing.T) {
+	chain := testutil.New(1)
+	chain.Return(tUSDC, market.ERC20, "balanceOf", big.NewInt(55_000_000))
+	chain.Return(tWBTC, market.ERC20, "balanceOf", big.NewInt(1e8))
+	one := Reserve(hashioPrice, 400_000, 1)
+	chain.Balances[operator] = new(big.Int).Mul(one, big.NewInt(2)) // two trades of gas
+	c, err := New(Config{Operator: operator, MaxGas: 400_000, GasTrades: 5, SellGasTrades: 1, InventoryAdapters: []common.Address{oracleSwap}},
+		chain, pricer{price: hashioPrice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.Check(context.Background(), sell(9_200_000))
+	if err != nil || names(got) != "gas-price=ok,operator-gas-low=ok,adapter-inventory=ok" {
+		t.Fatalf("sell: %s %v", names(got), err)
+	}
+	buy := policy.PreflightRequest{Side: "buy", Adapter: oracleSwap, TokenIn: tUSDC, TokenOut: tWBTC,
+		AmountIn: big.NewInt(10_000_000), MinAmountOut: big.NewInt(9000), ExpectedOut: big.NewInt(9500)}
+	got, err = c.Check(context.Background(), buy)
+	if err != nil || names(got) != "gas-price=ok,operator-gas-low=fail" || !strings.Contains(got[1].Detail, "for 5 trades") {
+		t.Fatalf("buy: %s %v", names(got), err)
+	}
+	// Without SellGasTrades, sells keep the full reserve, as before.
+	c, _ = New(Config{Operator: operator, MaxGas: 400_000, GasTrades: 5}, chain, pricer{price: hashioPrice})
+	if got, _ := c.Check(context.Background(), sell(9_200_000)); names(got) != "gas-price=ok,operator-gas-low=fail" {
+		t.Fatalf("default sell: %s", names(got))
+	}
+	if _, err := New(Config{Operator: operator, MaxGas: 400_000, GasTrades: 2, SellGasTrades: 3}, chain, pricer{price: hashioPrice}); err == nil {
+		t.Fatal("sell reserve above the buy reserve accepted")
+	}
+}
