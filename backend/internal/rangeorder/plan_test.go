@@ -61,7 +61,7 @@ func baseInput(t *testing.T, side Side) PlanInput {
 		Intent: Intent{Side: side, AmountIn: amt, DecisionSequence: 1, Episode: "e"},
 		Market: Market{Now: t0, AssetUsdE8: e8(3000), QuoteUsdE8: e8(1), OracleRoundID: big.NewInt(1), OracleUpdatedAt: t0,
 			RefPriceE8: e8(3000), RefAge: time.Second, GasTokenUsdE8: e8(3000)},
-		Grant: g, GrantCfg: gc, Operator: operator, PoolTick: tick, OracleTick: tick,
+		Grant: g, GrantCfg: gc, Operator: operator, GrantPoolID: V3PoolID(poolV3), PoolTick: tick, OracleTick: tick,
 		Fee:       FeeQuote{FeePerGasWei: big.NewInt(10_000_000), L1FeeWei: big.NewInt(1_000_000_000)},
 		KeeperAge: 10 * time.Second, Synced: true, MonitorFresh: true,
 	}
@@ -206,6 +206,11 @@ func TestPlanHolds(t *testing.T) {
 		{"revoked", func(in *PlanInput, _ *Params) { in.Grant.Revoked = true }, HoldPermitExpired, StageSafety},
 		{"expired", func(in *PlanInput, _ *Params) { in.Grant.Expiry = uint64(t0.Unix()) }, HoldPermitExpired, StageSafety},
 		{"wrong operator", func(in *PlanInput, _ *Params) { in.Operator = stranger }, HoldConfigError, StageSafety},
+		{"pool is not the grant's", func(in *PlanInput, _ *Params) { in.GrantPoolID = V3PoolID(stranger) }, HoldConfigError, StageSafety},
+		{"v4 pool id mismatch", func(in *PlanInput, _ *Params) {
+			in.Grant.Pool.Venue, in.GrantCfg.Venue, in.GrantCfg.PoolID = VenueUniswapV4, "uniswap-v4", common.Hash{1}
+			in.GrantPoolID = common.Hash{2}
+		}, HoldConfigError, StageSafety},
 		{"runner Y not tighter", func(_ *PlanInput, p *Params) { p.MaxPoolGapBps = 50 }, HoldConfigError, StageSafety},
 		{"oracle stale", func(in *PlanInput, _ *Params) { in.Market.OracleUpdatedAt = t0.Add(-2 * time.Hour) }, HoldPriceStale, StageSafety},
 		{"ref stale", func(in *PlanInput, _ *Params) { in.Market.RefAge = time.Hour }, HoldPriceStale, StageSafety},

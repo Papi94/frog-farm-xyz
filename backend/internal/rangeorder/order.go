@@ -90,6 +90,12 @@ type Order struct {
 	Side       Side        `json:"side"`
 	State      State       `json:"state"`
 	OpenTx     common.Hash `json:"openTx,omitzero"`
+	// OpenNonce is the open transaction's nonce, kept while it is pending to detect a drop or replacement.
+	OpenNonce *uint64 `json:"openNonce,omitempty"`
+	// Plan is the placement plan, kept while the open is pending so the placed report can be signed once it mines.
+	Plan *Plan `json:"plan,omitempty"`
+	// FailReason says why a failed order failed: not-sent, reverted, replaced, or no-position.
+	FailReason string      `json:"failReason,omitempty"`
 	CloseTx    common.Hash `json:"closeTx,omitzero"`
 
 	TickLower  int32    `json:"tickLower"`
@@ -131,6 +137,22 @@ type Order struct {
 	QuoteFees     *big.Int  `json:"quoteFees,omitempty"`
 	// LastFeesAt is when fees were last collected separately (collectFees), if ever.
 	LastFeesAt time.Time `json:"lastFeesAt,omitzero"`
+	// FeeTxs lists the transactions whose FeesCollected are already in AssetFees and QuoteFees.
+	FeeTxs []common.Hash `json:"feeTxs,omitempty"`
+}
+
+// countFees adds one FeesCollected to the order's totals unless its transaction was already counted. It reports
+// whether it added them.
+func (o *Order) countFees(f FeesCollected) bool {
+	for _, h := range o.FeeTxs {
+		if h == f.TxHash {
+			return false
+		}
+	}
+	o.FeeTxs = append(o.FeeTxs, f.TxHash)
+	o.AssetFees = addBig(o.AssetFees, f.AssetFees)
+	o.QuoteFees = addBig(o.QuoteFees, f.QuoteFees)
+	return true
 }
 
 // Key identifies the order: its position id once known, else its opening transaction.

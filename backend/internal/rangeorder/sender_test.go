@@ -44,7 +44,7 @@ func TestEthSender(t *testing.T) {
 			BlockNumber: big.NewInt(101), TxHash: tx.Hash()}
 	}
 	key := operatorKey(t)
-	s := &EthSender{Chain: chain, Raw: rawReceipt{l1Fee: "0x3b9aca00"}, Signer: keySigner{key, types.LatestSignerForChainID(big.NewInt(8453))},
+	s := &EthSender{Chain: nonceChain{chain, 7}, Raw: rawReceipt{l1Fee: "0x3b9aca00"}, Signer: keySigner{key, types.LatestSignerForChainID(big.NewInt(8453))},
 		ChainID: big.NewInt(8453), MaxGas: 1_000_000, PollInterval: time.Millisecond, ReceiptTimeout: time.Second,
 		Allowed: KeeperSelectors()}
 	ctx := context.Background()
@@ -86,5 +86,57 @@ func TestEthSender(t *testing.T) {
 	}
 	if _, found, err := s.Receipt(ctx, common.Hash{9}); found || err != nil {
 		t.Fatalf("missing receipt: %v %v", found, err)
+	}
+	if r.Nonce == nil || *r.Nonce != chain.Nonce {
+		t.Fatalf("receipt nonce %v", r.Nonce)
+	}
+	if n, err := s.ConfirmedNonce(ctx); err != nil || n != 7 {
+		t.Fatalf("confirmed nonce %d %v", n, err)
+	}
+}
+
+type nonceChain struct {
+	*testutil.Chain
+	confirmed uint64
+}
+
+func (c nonceChain) NonceAt(context.Context, common.Address, *big.Int) (uint64, error) {
+	return c.confirmed, nil
+}
+
+type codeErr struct {
+	code int
+	msg  string
+}
+
+func (e codeErr) Error() string  { return e.msg }
+func (e codeErr) ErrorCode() int { return e.code }
+
+// TestClassifyCallError separates contract reverts from transport failures: only node answers that say the call
+// reverted become a *RevertError.
+func TestClassifyCallError(t *testing.T) {
+	reverts := []error{
+		codeErr{3, "execution reverted: NotCrossed"},
+		codeErr{-32000, "execution reverted"},
+		&testutil.RevertError{Data: []byte{0xde, 0xad, 0xbe, 0xef}}, // code 3 with revert data
+	}
+	for _, err := range reverts {
+		if !IsRevert(classifyCallError(err)) {
+			t.Errorf("%v not classified as a revert", err)
+		}
+	}
+	transport := []error{
+		errors.New("Post \"https://rpc\": dial tcp: connection refused"),
+		context.DeadlineExceeded,
+		codeErr{-32005, "limit exceeded"},
+		errors.New("execution reverted"), // text alone, without a JSON-RPC error object, is not trusted
+	}
+	for _, err := range transport {
+		if IsRevert(classifyCallError(err)) {
+			t.Errorf("%v classified as a revert", err)
+		}
+	}
+	if classifyCallError(nil) != nil {
+		t.Error("nil")
 	}
 }

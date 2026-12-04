@@ -404,15 +404,15 @@ The package reaches the chain only through three interfaces:
 
 | Interface | Implementation | Purpose |
 | --- | --- | --- |
-| `PositionVault` | `VaultBinding` in `bindings.go` | The vault's position views (`getPositionGrant`, `getPosition`, `positionStatus`, `oracleTick`, `grantKind`), the `PositionOpened`, `FeesCollected`, and `PositionClosed` events, and calldata for `openPosition`, `closePosition`, `collectFees`, `closeCrossed`, and `unwind`. |
+| `PositionVault` | `VaultBinding` in `bindings.go` | The vault's position views (`getPositionGrant`, `getPosition`, `positionStatus`, `oracleTick`, `grantKind`, `positionGrantPoolId`), the `PositionOpened`, `FeesCollected`, and `PositionClosed` events, and calldata for `openPosition`, `closePosition`, `collectFees`, `closeCrossed`, and `unwind`. |
 | `PoolReader` | `PoolBinding` | The pool tick: v3 `slot0`, or v4 `StateView.getSlot0(poolId)`. |
-| `TxSender` | `EthSender` | `eth_call` simulation, EIP-1559 sending under a fee ceiling and gas cap, a priority fee that rises on retries, an optional selector allowlist, and receipt cost including the OP-stack L1 fee. |
+| `TxSender` | `EthSender` | `eth_call` simulation, EIP-1559 sending under a fee ceiling and gas cap, a priority fee that rises on retries, an optional selector allowlist, receipt cost including the OP-stack L1 fee, and the account's confirmed nonce. Contract reverts come back as `*RevertError` (decoded revert data, JSON-RPC code 3, or a node error saying the execution reverted), so callers can tell "the vault said no" from "the node could not be asked". |
 
 `bindings.go` is the only file that knows the vault v2 ABI. It is written from the range-order specification. Replacing it with generated bindings that satisfy `PositionVault` changes nothing else.
 
 ### Placing an order
 
-`Manager.Place` takes a Weathervane intent (side, size in the deposit token, decision sequence, lean episode) and the tick's prices. For each configured grant on that side it reads the grant, the pool tick, the vault's oracle tick, and the fee, then runs `PlanOrder`. It takes the most preferred plan: the preferred fee tier, then v3, then the lowest grant id. Before sending it re-reads the grant and simulates `openPosition` from the operator. A failed simulation is a hold. The planner can only shrink the size, to the grant's open cap, its remaining budget, and the runner's unwatched-exposure limit.
+`Manager.Place` takes a Weathervane intent (side, size in the deposit token, decision sequence, lean episode) and the tick's prices. For each configured grant on that side it reads the grant, the pool tick, the vault's oracle tick, and the fee, then runs `PlanOrder`. It takes the most preferred plan: the preferred fee tier, then v3, then the lowest grant id. Before sending it re-reads the grant and simulates `openPosition` from the operator. A reverted simulation holds `simulation-failed`; a simulation the node could not answer holds `waiting-for-chain`. The configured pool must be the grant's pool, compared with the vault's `positionGrantPoolId`, or the plan holds `config-error`; token decimals come from configuration. The planner can only shrink the size, to the grant's open cap, its remaining budget, and the runner's unwatched-exposure limit.
 
 Bands are planned in asset ticks, which rise with the asset price whatever the pool's token order. The anchor is the lowest of Chainlink, REF, and the pool for a buy, and the highest for a sell. The near edge sits `nearOffsetBps` beyond the anchor, and the width is snapped away from the price to the tick spacing. Both edges are then clamped into the grant's offsets and width with the vault's floor-tick rule: a near edge clears `minOffsetBps` from both ends of `[oracleTick, oracleTick+1]`, and a far edge stays within `maxOffsetBps` of both. A fuzz test checks every plan against those vault rules for both token orders.
 
@@ -424,7 +424,7 @@ Every refusal is a typed `HoldReason` with the rule that decided it:
 | `rule-block`, `guard-paused`, `buys-paused`, `guard-parked`, `waiting-for-indexer` | R34, R35, or the guard | The strategy blocks this side now. |
 | `keeper-down` | R36 | The keeper heartbeat is missing, foreign, from a dry-run keeper, or older than `keeperStaleMultiple × keeperInterval`. |
 | `market-closed` | R37 | A stock session is closed or about to close. |
-| `permit-expired`, `config-error`, `price-stale` | S2 | The grant is revoked or expired, does not match the configuration, or the runner's pool limit is not tighter than the grant's. A price is missing or too old. |
+| `permit-expired`, `config-error`, `price-stale` | S2 | The grant is revoked or expired, does not match the configuration (operator, side, venue, or pool), or the runner's pool limit is not tighter than the grant's. A price is missing or too old. |
 | `order-resting`, `order-repost-limit`, `window` | R33, S2 | One resting order per side. A re-post after a cancel must come on a later tick and within the lean's re-post limit. The grant's open window is used up. |
 | `budget-spent`, `unwatched-exposure-limit` | S2 | A cap leaves less than the minimum order. |
 | `pool-off-oracle` | R31 | The pool is further than `maxPoolGapBps` from Chainlink or REF. |
@@ -442,9 +442,13 @@ Every refusal is a typed `HoldReason` with the rule that decided it:
 - An order resting longer than half its TTL with fees above the dust threshold gets a separate `collectFees`.
 - Every receipt's gas cost, with the L1 fee, goes into a per-Farmhand daily ledger.
 
+An open whose receipt did not arrive in time stays `submitted`, with its nonce and plan. It keeps its side occupied and its notional counted for as long as it is pending; time alone never fails it. Each pass checks it again: a successful receipt adopts the position from its `PositionOpened` and signs the placed report, with the time limit counted from the mined open; a reverted receipt fails it; and a nonce that another transaction used, confirmed by a second receipt read, fails it as replaced. A restart finds a mined open in the event scan by its transaction hash.
+
 The states are `planned`, `submitted`, `resting`, `in-band`, `crossed`, `expired`, and `closing`, ending in `filled`, `partial`, `cancelled`, `reversed` (crossed, then the price came back before collection), `unwound` (closed by the keeper or anyone), `owner-closed`, or `failed`.
 
 `Manager.Rebuild` takes the order book from the chain, never only from local state. It scans `PositionOpened` and `PositionClosed` for the configured grants from `startBlock`, adopts open positions it has no record of, finalizes orders that local state calls open but the chain shows closed, and re-reads each open position. Local state, a `0600` JSON file written atomically (`FileStore`), adds only what the chain lacks: the decision sequence, the TTL, when a cross was first seen, the re-post counts, and the gas ledger. If a read fails, placement waits.
+
+Fees are counted once per transaction: a separate `collectFees` and the close each produce their own `fees-collected` report with only that transaction's fees, and a rescan after a restart does not add a counted collect again.
 
 Each event goes to a `Sink`. `ReportPayload` turns events into the signed `order-placed`, `order-filled`, `order-cancelled`, and `fees-collected` payloads, checked with `report.ValidatePayload`. `JournalLine` turns them into plain sentences from the table in `journal.go`, which is exported to [schemas/copy/range-orders.v1.json](../schemas/copy/range-orders.v1.json) for the UI. Regenerate it with `go test ./internal/rangeorder -run TestCatalogExport -update-catalog`.
 
@@ -473,7 +477,7 @@ Each event goes to a `Sink`. `ReportPayload` turns events into the signed `order
 
 ### Keeper
 
-`cmd/keeper` follows the vaults in its configuration. Each pass, it lists their open positions from events, reads `positionStatus`, sends `closeCrossed` for fully crossed orders, and sends `unwind` for orders whose simulated unwind succeeds: past the age limit, or the permit revoked or expired. It has no vault permission and never holds the operator key. Its sender can sign only those two selectors, enforced both by the keeper and by the `EthSender` allowlist checked at startup.
+`cmd/keeper` follows the vaults in its configuration. Each pass, it lists their open positions from events, reads `positionStatus`, sends `closeCrossed` for fully crossed orders, and sends `unwind` for orders whose simulated unwind succeeds: past the age limit, or the permit revoked or expired. It has no vault permission and never holds the operator key. Its sender can sign only those two selectors, enforced both by the keeper and by the `EthSender` allowlist checked at startup. Only a contract revert counts as "not eligible": a simulation or send the node does not answer fails the pass, and no heartbeat is published for it. The keeper must use its own gas-only key: a runner whose configured keeper address is its own operator address refuses to start, because the heartbeat stands for an independent collector.
 
 ```sh
 cd backend

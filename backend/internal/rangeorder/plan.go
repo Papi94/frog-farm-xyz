@@ -86,6 +86,9 @@ type PlanInput struct {
 	Grant    PositionGrant
 	GrantCfg GrantConfig
 	Operator common.Address
+	// GrantPoolID is the vault's positionGrantPoolId for the grant: the v3 pool address as a bytes32, or the v4
+	// PoolId. It must name the pool the runner reads ticks from.
+	GrantPoolID common.Hash
 	// PoolTick is the pool's current tick; OracleTick is the vault's oracleTick for the grant. Both are pool ticks.
 	PoolTick   int32
 	OracleTick int32
@@ -185,6 +188,14 @@ func PlanOrder(p Params, in PlanInput) (Plan, *Hold) {
 	cfgVenue, err2 := gc.VenueValue()
 	if err1 != nil || err2 != nil || !g.Exists() || g.Operator != in.Operator || g.Side != side || cfgSide != side ||
 		g.Pool.Venue != cfgVenue || (g.Asset != g.Pool.Token0 && g.Asset != g.Pool.Token1) || g.Pool.TickSpacing <= 0 {
+		return Plan{}, hold(HoldConfigError, StageSafety)
+	}
+	// The configured pool must be the grant's pool, or R31 and the anchor would read another pool's tick.
+	wantPool := gc.PoolID
+	if cfgVenue == VenueUniswapV3 {
+		wantPool = V3PoolID(gc.Pool)
+	}
+	if in.GrantPoolID != wantPool || wantPool == (common.Hash{}) {
 		return Plan{}, hold(HoldConfigError, StageSafety)
 	}
 	if g.Revoked || uint64(now.Unix()) >= g.Expiry {

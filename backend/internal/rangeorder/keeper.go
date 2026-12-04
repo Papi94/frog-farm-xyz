@@ -24,8 +24,10 @@ type KeeperVault struct {
 // closeCrossed and unwind, which the vault lets anyone call and which only ever pay the vault itself. Every pass it
 // lists each followed vault's open positions from PositionOpened minus PositionClosed, reads positionStatus,
 // collects fully crossed orders with closeCrossed, and unwinds orders the vault says are eligible (a simulated
-// unwind succeeds: aged, revoked, expired, venue disabled, or token disallowed). After a pass in which every read
-// succeeded it signs and publishes a heartbeat; runners refuse to place orders when that heartbeat is stale (R36).
+// unwind succeeds: aged, revoked, expired, venue disabled, or token disallowed). Only a contract revert counts as
+// "not eligible": a simulation or send that fails for any other reason fails the pass. After a pass in which every
+// read, simulation, and send got an answer from the chain it signs and publishes a heartbeat; runners refuse to place
+// orders when that heartbeat is stale (R36).
 type Keeper struct {
 	ChainID uint64
 	Vaults  []KeeperVault
@@ -205,7 +207,12 @@ func (k *Keeper) vaultPass(ctx context.Context, sender TxSender, i int, kv Keepe
 			return err
 		}
 		if err := sender.Simulate(ctx, kv.Vault.Address(), data); err != nil {
-			continue // not eligible now (or not crossed after all); nothing to do
+			if IsRevert(err) {
+				continue // the vault says not eligible now (or not crossed after all); nothing to do
+			}
+			// Could not ask: a keeper that cannot simulate cannot collect, so the pass fails and no heartbeat is
+			// published.
+			return fmt.Errorf("simulate position %s: %w", id, err)
 		}
 		if crossed {
 			res.Collected++
@@ -216,7 +223,12 @@ func (k *Keeper) vaultPass(ctx context.Context, sender TxSender, i int, kv Keepe
 			continue
 		}
 		r, err := sender.Send(ctx, kv.Vault.Address(), data, 0)
-		if err != nil || !r.Success {
+		switch {
+		case err != nil && !IsRevert(err):
+			// Not a contract answer: the node is unreachable or the receipt never came. Withhold the heartbeat.
+			return fmt.Errorf("send for position %s: %w", id, err)
+		case err != nil, !r.Success:
+			// The vault refused it, for example because someone else closed the position first. Retried next pass.
 			res.Failed++
 			continue
 		}

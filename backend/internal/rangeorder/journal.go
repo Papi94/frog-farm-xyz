@@ -199,8 +199,8 @@ func JournalLine(e Event, tk Tokens, collectWithin time.Duration) (string, error
 	case EventFailed:
 		return Render(TplFailed, nil)
 	case EventFees:
-		return Render(TplFees, map[string]string{"fees": FormatAmount(o.AssetFees, tk.AssetDecimals) + " " + tk.Asset +
-			" and " + FormatAmount(o.QuoteFees, tk.QuoteDecimals) + " " + tk.Quote})
+		return Render(TplFees, map[string]string{"fees": FormatAmount(e.AssetFees, tk.AssetDecimals) + " " + tk.Asset +
+			" and " + FormatAmount(e.QuoteFees, tk.QuoteDecimals) + " " + tk.Quote})
 	case EventSLABreach:
 		return Render(TplSLABreach, map[string]string{"limit": FormatDuration(collectWithin)})
 	case EventCancelled:

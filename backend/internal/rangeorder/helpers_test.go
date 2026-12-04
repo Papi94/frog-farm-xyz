@@ -83,6 +83,7 @@ func newEnv(t *testing.T) *env {
 	c.grants["1"], c.grants["2"] = testGrant(SideBuy), testGrant(SideSell)
 	c.oracleTick["1"], c.oracleTick["2"] = e.tick, e.tick
 	c.poolTick[poolV3] = e.tick
+	c.grantPool["1"], c.grantPool["2"] = poolV3, poolV3
 	key, err := crypto.HexToECDSA("5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a") // anvil dev account 2, public
 	if err != nil {
 		t.Fatal(err)

@@ -40,6 +40,8 @@ const positionVaultABI = `[
  "outputs":[{"name":"kind","type":"uint8"}]},
 {"type":"function","name":"oracleTick","stateMutability":"view","inputs":[{"name":"grantId","type":"uint256"}],
  "outputs":[{"name":"tick","type":"int24"}]},
+{"type":"function","name":"positionGrantPoolId","stateMutability":"view","inputs":[{"name":"grantId","type":"uint256"}],
+ "outputs":[{"name":"poolId","type":"bytes32"}]},
 {"type":"function","name":"getPositionGrant","stateMutability":"view","inputs":[{"name":"grantId","type":"uint256"}],
  "outputs":[{"name":"grant","type":"tuple","components":[
   {"name":"operator","type":"address"},{"name":"pool","type":"tuple","components":` + poolRefComponents + `},
@@ -151,6 +153,15 @@ func (b *VaultBinding) OracleTick(ctx context.Context, grantID *big.Int) (int32,
 		return 0, err
 	}
 	return int24(v[0])
+}
+
+// PositionGrantPoolID reads positionGrantPoolId.
+func (b *VaultBinding) PositionGrantPoolID(ctx context.Context, grantID *big.Int) (common.Hash, error) {
+	v, err := b.call(ctx, "positionGrantPoolId", grantID)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return common.Hash(v[0].([32]byte)), nil
 }
 
 type rawPoolRef struct {

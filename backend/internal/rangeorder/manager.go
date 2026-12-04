@@ -37,9 +37,10 @@ type Event struct {
 	Plan   *Plan
 	Hold   *Hold
 	TxHash common.Hash
-	// During is close or collect for fee events.
-	During string
-	DryRun bool
+	// During is close or collect for fee events, and AssetFees and QuoteFees are that one transaction's fees.
+	During               string
+	AssetFees, QuoteFees *big.Int
+	DryRun               bool
 }
 
 // Sink receives events. It must not block; the reporter and the journal read from it.
@@ -104,6 +105,9 @@ func (m *Manager) init() error {
 	}
 	if m.Vault == nil || m.Pools == nil || m.Sender == nil || m.Store == nil {
 		return errors.New("range-order manager needs a vault, pools, sender, and store")
+	}
+	if m.Keeper != (common.Address{}) && m.Keeper == m.Sender.From() {
+		return errors.New("the keeper must use its own gas-only key, not the operator's: its heartbeat stands for an independent collector")
 	}
 	m.grants = map[string]GrantConfig{}
 	for _, g := range m.Grants {
@@ -259,12 +263,17 @@ func (m *Manager) Rebuild(ctx context.Context) error {
 				}
 			}
 		}
+		wasSubmitted := o != nil && o.PositionID == nil
 		if o == nil {
 			o = m.adopt(op, gi)
 		} else {
 			m.applyOpened(o, op, gi)
 		}
 		m.data.Orders[key] = o
+		if wasSubmitted {
+			m.startClock(o, op, gi)
+			m.notePlaced(o, op)
+		}
 		if c, ok := closed[op.PositionID.String()]; ok {
 			if !o.State.Terminal() {
 				m.finalize(o, c, fees[op.PositionID.String()], gi, !o.Adopted)
@@ -279,9 +288,15 @@ func (m *Manager) Rebuild(ctx context.Context) error {
 			return fmt.Errorf("rebuild: %w", err)
 		}
 	}
-	// Local orders the scan did not explain.
-	for key, o := range m.data.Orders {
-		if seen[key] || o.State.Terminal() {
+	// Local orders the scan did not explain. Iterate over a snapshot: resolving a submitted order can re-key it.
+	keys := make([]string, 0, len(m.data.Orders))
+	for key := range m.data.Orders {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		o := m.data.Orders[key]
+		if o == nil || seen[key] || o.State.Terminal() {
 			continue
 		}
 		if o.PositionID != nil {
@@ -297,25 +312,115 @@ func (m *Manager) Rebuild(ctx context.Context) error {
 	return m.save()
 }
 
-// resolveSubmitted settles an order whose open was sent but whose position the event scan did not find.
+// resolveSubmitted settles an order whose open was sent but whose position is not known yet. Time alone never ends
+// it: while its transaction is pending the order keeps its side occupied and counts toward open notional. Only the
+// chain settles it: a successful receipt adopts the position from its PositionOpened, a reverted receipt fails it,
+// and a nonce that another transaction used (a drop or a replacement, confirmed by a second receipt read) fails it.
 func (m *Manager) resolveSubmitted(ctx context.Context, o *Order, cache map[string]*grantInfo, now time.Time) error {
 	if o.OpenTx == (common.Hash{}) {
-		o.State = StateFailed
+		o.State = StateFailed // never broadcast
 		return nil
 	}
 	r, found, err := m.Sender.Receipt(ctx, o.OpenTx)
 	if err != nil {
 		return err
 	}
-	switch {
-	case !found && now.Sub(o.OpenedAt) < 30*time.Minute:
-		return nil // still pending; its side stays occupied
-	case !found, !r.Success:
-		o.State = StateFailed
+	if !found {
+		if o.OpenNonce == nil {
+			return nil // without the nonce a drop cannot be proven; keep waiting
+		}
+		n, err := m.Sender.ConfirmedNonce(ctx)
+		if err != nil {
+			return err
+		}
+		if n <= *o.OpenNonce {
+			return nil // still pending
+		}
+		// The nonce is used. Read the receipt again in case the open itself mined between the two reads.
+		if r, found, err = m.Sender.Receipt(ctx, o.OpenTx); err != nil {
+			return err
+		}
+		if !found {
+			o.State, o.FailReason = StateFailed, "replaced"
+			m.emit(Event{Kind: EventFailed, Order: *o, TxHash: o.OpenTx})
+			return nil
+		}
+	}
+	if !r.Success {
+		o.State, o.FailReason = StateFailed, "reverted"
 		m.emit(Event{Kind: EventFailed, Order: *o, TxHash: o.OpenTx})
 		return nil
 	}
-	return errors.New("open transaction mined but its PositionOpened is beyond the scanned range")
+	return m.adoptFromReceipt(ctx, o, r, cache, now)
+}
+
+// adoptFromReceipt turns a submitted order into an open one from its mined receipt's PositionOpened.
+func (m *Manager) adoptFromReceipt(ctx context.Context, o *Order, r Receipt, cache map[string]*grantInfo, now time.Time) error {
+	ev, err := m.Vault.ParseReceipt(r.Logs)
+	if err != nil {
+		return err
+	}
+	var op *PositionOpened
+	for i := range ev.Opened {
+		if ev.Opened[i].GrantID.Cmp(o.GrantID) == 0 && ev.Opened[i].Operator == m.Sender.From() {
+			op = &ev.Opened[i]
+		}
+	}
+	if op == nil {
+		// A successful openPosition always emits PositionOpened, so this transaction opened nothing.
+		o.State, o.FailReason = StateFailed, "no-position"
+		m.emit(Event{Kind: EventFailed, Order: *o, TxHash: o.OpenTx})
+		return nil
+	}
+	gi, err := m.readGrant(ctx, cache, o.GrantID)
+	if err != nil {
+		return err
+	}
+	if op.Block == 0 {
+		op.Block = r.Block
+	}
+	if op.BlockTime == 0 {
+		op.BlockTime = uint64(now.Unix())
+	}
+	oldKey := o.Key()
+	m.applyOpened(o, *op, gi)
+	m.startClock(o, *op, gi)
+	delete(m.data.Orders, oldKey)
+	m.data.Orders[o.Key()] = o
+	m.notePlaced(o, *op)
+	return m.observe(ctx, o, gi, r.Block, now)
+}
+
+// startClock counts a submitted order's time limit from the open that mined, which can be much later than the
+// submission.
+func (m *Manager) startClock(o *Order, op PositionOpened, gi *grantInfo) {
+	if op.BlockTime > 0 {
+		o.OpenedAt = time.Unix(int64(op.BlockTime), 0)
+	}
+	ttl := m.ttlFor(gi)
+	if o.Plan != nil && o.Plan.TTL > 0 && o.Plan.TTL < ttl {
+		ttl = o.Plan.TTL
+	}
+	o.CancelAt = o.OpenedAt.Add(ttl)
+}
+
+// notePlaced records a placement that the chain confirmed: it counts the lean episode's placements and emits the
+// placed event with the plan saved at submission.
+func (m *Manager) notePlaced(o *Order, op PositionOpened) {
+	if o.Episode != "" {
+		m.data.Reposts[repostKey(o.Side, o.Episode)]++
+	}
+	m.emit(Event{Kind: EventPlaced, Order: *o, Plan: o.Plan, TxHash: op.TxHash})
+	o.Plan = nil
+}
+
+// ttlFor is the order time limit for a grant: the TTL parameter, capped by the grant's maxPositionAge.
+func (m *Manager) ttlFor(gi *grantInfo) time.Duration {
+	ttl := m.Params.TTL.D()
+	if age := time.Duration(gi.grant.MaxPositionAge) * time.Second; age > 0 && age < ttl {
+		ttl = age
+	}
+	return ttl
 }
 
 // adopt builds an order for a position found on chain without a local record.
@@ -323,11 +428,7 @@ func (m *Manager) adopt(op PositionOpened, gi *grantInfo) *Order {
 	o := &Order{GrantID: op.GrantID, State: StateResting, Adopted: true}
 	m.applyOpened(o, op, gi)
 	opened := time.Unix(int64(op.BlockTime), 0)
-	ttl := m.Params.TTL.D()
-	if age := time.Duration(gi.grant.MaxPositionAge) * time.Second; age > 0 && age < ttl {
-		ttl = age
-	}
-	o.OpenedAt, o.CancelAt = opened, opened.Add(ttl)
+	o.OpenedAt, o.CancelAt = opened, opened.Add(m.ttlFor(gi))
 	return o
 }
 
@@ -435,8 +536,8 @@ func (m *Manager) finalize(o *Order, c PositionClosed, f []FeesCollected, gi *gr
 		o.SeenCrossed, o.CrossedAtBlock, o.CrossedAt = true, c.Block, o.ClosedAt
 	}
 	for _, fe := range f {
-		o.AssetFees = addBig(o.AssetFees, fe.AssetFees)
-		o.QuoteFees = addBig(o.QuoteFees, fe.QuoteFees)
+		// Fees already counted, from a separate collectFees, are not added again when a restart rescans them.
+		o.countFees(fe)
 	}
 	if o.CloseReason == "ttl" || (o.CloseReason == "" && (c.Reason == CloseAged || c.Reason == CloseExpired)) {
 		m.data.LastCancel[o.Side.String()] = o.ClosedAt
@@ -445,12 +546,8 @@ func (m *Manager) finalize(o *Order, c PositionClosed, f []FeesCollected, gi *gr
 		return
 	}
 	for _, fe := range f {
-		during := "collect"
 		if fe.TxHash == c.TxHash {
-			during = "close"
-		}
-		if during == "close" {
-			m.emit(Event{Kind: EventFees, Order: *o, TxHash: fe.TxHash, During: during})
+			m.emit(Event{Kind: EventFees, Order: *o, TxHash: fe.TxHash, During: "close", AssetFees: fe.AssetFees, QuoteFees: fe.QuoteFees})
 		}
 	}
 	kind := map[State]EventKind{StateFilled: EventFilled, StatePartial: EventCancelled, StateCancelled: EventCancelled,
@@ -707,11 +804,11 @@ func (m *Manager) maybeCollectFees(ctx context.Context, o *Order, gi *grantInfo,
 	}
 	for _, f := range ev.Fees {
 		if f.PositionID.Cmp(o.PositionID) == 0 {
-			o.AssetFees = addBig(o.AssetFees, f.AssetFees)
-			o.QuoteFees = addBig(o.QuoteFees, f.QuoteFees)
-			cp := *o
-			cp.AssetFees, cp.QuoteFees = f.AssetFees, f.QuoteFees
-			m.emit(Event{Kind: EventFees, Order: cp, TxHash: r.TxHash, During: "collect"})
+			if f.TxHash == (common.Hash{}) {
+				f.TxHash = r.TxHash
+			}
+			o.countFees(f)
+			m.emit(Event{Kind: EventFees, Order: *o, TxHash: r.TxHash, During: "collect", AssetFees: f.AssetFees, QuoteFees: f.QuoteFees})
 		}
 	}
 	return nil
@@ -814,13 +911,17 @@ func (m *Manager) planOn(ctx context.Context, gc GrantConfig, intent Intent, mar
 	if err != nil {
 		return Plan{}, nil, err
 	}
+	poolID, err := m.Vault.PositionGrantPoolID(ctx, gc.GrantID)
+	if err != nil {
+		return Plan{}, nil, err
+	}
 	fee, err := m.Sender.FeeQuote(ctx)
 	if err != nil {
 		return Plan{}, nil, err
 	}
 	in := PlanInput{
 		Intent: intent, Market: market, Grant: g, GrantCfg: gc, Operator: m.Sender.From(),
-		PoolTick: s0.Tick, OracleTick: ot, Fee: fee, GasSpentTodayE6: m.data.Gas.SpentToday(market.Now),
+		GrantPoolID: poolID, PoolTick: s0.Tick, OracleTick: ot, Fee: fee, GasSpentTodayE6: m.data.Gas.SpentToday(market.Now),
 		Open: m.openOrders(), KeeperAge: keeperAge, Synced: m.synced, MonitorFresh: monitorFresh,
 		Blocks: blocks, Session: m.Session, EpisodePlacements: m.episodePlacements(intent),
 		LastCancelAt: m.data.LastCancel[intent.Side.String()],
@@ -875,7 +976,10 @@ func (m *Manager) submitPlan(ctx context.Context, plan Plan, now time.Time, mark
 		return nil, nil, err
 	}
 	if err := m.Sender.Simulate(ctx, m.Vault.Address(), data); err != nil {
-		return hold(HoldSimulationFailed)
+		if IsRevert(err) {
+			return hold(HoldSimulationFailed)
+		}
+		return hold(HoldWaitingForChain)
 	}
 	o := &Order{
 		GrantID: plan.GrantID, Side: plan.Side, State: StatePlanned, TickLower: plan.TickLower, TickUpper: plan.TickUpper,
@@ -889,53 +993,29 @@ func (m *Manager) submitPlan(ctx context.Context, plan Plan, now time.Time, mark
 	}
 	r, err := m.Sender.Send(ctx, m.Vault.Address(), data, 0)
 	m.data.Gas.Add(now, GasCostUsdE6(r.CostWei, market.GasTokenUsdE8))
-	if r.TxHash != (common.Hash{}) {
-		o.OpenTx = r.TxHash
-		_ = o.to(StateSubmitted)
-		m.data.Orders[o.Key()] = o
+	if r.TxHash == (common.Hash{}) {
+		// Nothing was signed or broadcast.
+		_ = o.to(StateFailed)
+		o.FailReason = "not-sent"
+		m.emit(Event{Kind: EventFailed, Order: *o, Plan: &plan})
+		return o, nil, errors.Join(fmt.Errorf("open: %w", err), m.save())
 	}
+	// From here the transaction may mine at any time. The order is tracked as submitted, with its nonce and plan,
+	// until the chain settles it (resolveSubmitted).
+	o.OpenTx, o.OpenNonce, o.Plan = r.TxHash, r.Nonce, &plan
+	_ = o.to(StateSubmitted)
+	m.data.Orders[o.Key()] = o
 	if err != nil {
-		if r.TxHash == (common.Hash{}) {
-			_ = o.to(StateFailed)
-			m.emit(Event{Kind: EventFailed, Order: *o, Plan: &plan})
-		}
-		if serr := m.save(); serr != nil {
-			return nil, nil, serr
-		}
-		return o, nil, fmt.Errorf("open: %w", err)
+		return o, nil, errors.Join(fmt.Errorf("open sent but not confirmed; tracked as submitted until it mines or is replaced: %w", err), m.save())
 	}
 	if !r.Success {
-		_ = o.to(StateFailed)
+		o.State, o.FailReason = StateFailed, "reverted"
 		m.emit(Event{Kind: EventFailed, Order: *o, Plan: &plan, TxHash: r.TxHash})
 		return o, nil, m.save()
 	}
-	ev, err := m.Vault.ParseReceipt(r.Logs)
-	if err != nil {
-		return o, nil, err
+	cache := map[string]*grantInfo{plan.GrantID.String(): {cfg: m.grants[plan.GrantID.String()], grant: g}}
+	if err := m.adoptFromReceipt(ctx, o, r, cache, now); err != nil {
+		return o, nil, errors.Join(err, m.save())
 	}
-	var opened *PositionOpened
-	for i := range ev.Opened {
-		if ev.Opened[i].GrantID.Cmp(plan.GrantID) == 0 {
-			opened = &ev.Opened[i]
-		}
-	}
-	if opened == nil {
-		return o, nil, errors.New("open receipt has no PositionOpened; Rebuild will reconcile it")
-	}
-	delete(m.data.Orders, o.Key())
-	gi := &grantInfo{cfg: m.grants[plan.GrantID.String()], grant: g}
-	opened.BlockTime = uint64(now.Unix())
-	m.applyOpened(o, *opened, gi)
-	o.OpenedAt, o.CancelAt = now, plan.CancelAt
-	o.State = Classify(opened.PoolTick, o.TickLower, o.TickUpper, o.DepositIsToken0)
-	if o.State != StateResting {
-		// The vault's one-sided check makes this unreachable; record it as observed and let Poll close it.
-		o.SeenCrossed = o.State == StateCrossed
-	}
-	m.data.Orders[o.Key()] = o
-	if plan.Episode != "" {
-		m.data.Reposts[repostKey(plan.Side, plan.Episode)]++
-	}
-	m.emit(Event{Kind: EventPlaced, Order: *o, Plan: &plan, TxHash: r.TxHash})
 	return o, nil, m.save()
 }

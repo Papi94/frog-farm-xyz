@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -25,6 +26,31 @@ type SenderChain interface {
 	HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error)
 	SendTransaction(ctx context.Context, tx *types.Transaction) error
 	TransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error)
+	NonceAt(ctx context.Context, account common.Address, blockNumber *big.Int) (uint64, error)
+}
+
+// rpcCodeError is a JSON-RPC error object from the node, as opposed to a transport failure.
+type rpcCodeError interface {
+	ErrorCode() int
+}
+
+// classifyCallError turns a node's answer to eth_call or eth_estimateGas into a *RevertError when the contract
+// reverted: decoded revert data, JSON-RPC code 3, or a JSON-RPC error whose message says the execution reverted.
+// Anything else, such as a timeout, a refused connection, or an HTTP error, passes through unchanged.
+func classifyCallError(err error) error {
+	if err == nil {
+		return nil
+	}
+	wrapped := vault.WrapRevert(err)
+	var vr *vault.RevertError
+	if errors.As(wrapped, &vr) {
+		return &RevertError{Reason: vr.Reason, Err: wrapped}
+	}
+	var ce rpcCodeError
+	if errors.As(err, &ce) && (ce.ErrorCode() == 3 || strings.Contains(err.Error(), "execution reverted")) {
+		return &RevertError{Reason: "execution reverted", Err: err}
+	}
+	return err
 }
 
 // RawCaller makes a raw JSON-RPC call. *rpc.Client satisfies it. EthSender uses it to read the L1 data fee that
@@ -95,10 +121,12 @@ func (s *EthSender) Simulate(ctx context.Context, to common.Address, data []byte
 		return err
 	}
 	_, err := s.Chain.CallContract(ctx, ethereum.CallMsg{From: s.From(), To: &to, Data: data}, nil)
-	if err != nil {
-		return vault.WrapRevert(err)
-	}
-	return nil
+	return classifyCallError(err)
+}
+
+// ConfirmedNonce reads the sender's nonce at the latest block.
+func (s *EthSender) ConfirmedNonce(ctx context.Context) (uint64, error) {
+	return s.Chain.NonceAt(ctx, s.From(), nil)
 }
 
 // FeeQuote returns the fee per gas this sender would pay now and, on OP-stack chains, the L1 fee upper bound for a
@@ -180,7 +208,7 @@ func (s *EthSender) Send(ctx context.Context, to common.Address, data []byte, at
 	msg := ethereum.CallMsg{From: from, To: &to, Data: data}
 	gas, err := s.Chain.EstimateGas(ctx, msg)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("estimate gas: %w", vault.WrapRevert(err))
+		return Receipt{}, fmt.Errorf("estimate gas: %w", classifyCallError(err))
 	}
 	limit := gas + gas/5
 	if s.MaxGas > 0 && limit > s.MaxGas {
@@ -200,7 +228,7 @@ func (s *EthSender) Send(ctx context.Context, to common.Address, data []byte, at
 	if err != nil {
 		return Receipt{}, errors.New("sign transaction failed")
 	}
-	r := Receipt{TxHash: signed.Hash(), Attempts: attempt + 1}
+	r := Receipt{TxHash: signed.Hash(), Attempts: attempt + 1, Nonce: &nonce}
 	if err := s.Chain.SendTransaction(ctx, signed); err != nil {
 		return r, fmt.Errorf("send: %w", vault.WrapRevert(err))
 	}
@@ -222,7 +250,7 @@ func (s *EthSender) wait(ctx context.Context, h common.Hash, r Receipt) (Receipt
 	for {
 		got, found, err := s.Receipt(ctx, h)
 		if err == nil && found {
-			got.Attempts = r.Attempts
+			got.Attempts, got.Nonce = r.Attempts, r.Nonce
 			return got, nil
 		}
 		select {

@@ -34,6 +34,19 @@ type fakeChain struct {
 	calls      []string // method names sent, with the sender
 	simReverts map[string]error
 	feeAccrual *big.Int // fees per close, in each token
+
+	grantPool map[string]common.Address // grant id → v3 pool, for positionGrantPoolId
+	nextNonce map[common.Address]uint64 // next nonce to assign, pending included
+	mined     map[common.Address]uint64 // confirmed nonce: transactions mined (or replaced)
+	reverted  map[common.Hash]bool      // mined and reverted
+	pending   map[common.Hash]pendingTx // signed and sent, not mined
+}
+
+type pendingTx struct {
+	from  common.Address
+	data  []byte
+	pools map[string]common.Address
+	nonce uint64
 }
 
 type fakePos struct {
@@ -48,7 +61,8 @@ func newFakeChain(now time.Time) *fakeChain {
 	return &fakeChain{vault: v, binding: NewVaultBinding(nil, v), now: now, block: 1000,
 		grants: map[string]*PositionGrant{}, oracleTick: map[string]int32{}, poolTick: map[common.Address]int32{},
 		positions: map[string]*fakePos{}, nextPos: 1, byTx: map[common.Hash]Events{}, simReverts: map[string]error{},
-		feeAccrual: big.NewInt(1000)}
+		feeAccrual: big.NewInt(1000), grantPool: map[string]common.Address{}, nextNonce: map[common.Address]uint64{},
+		mined: map[common.Address]uint64{}, reverted: map[common.Hash]bool{}, pending: map[common.Hash]pendingTx{}}
 }
 
 func (c *fakeChain) advance(d time.Duration, blocks uint64) {
@@ -133,7 +147,8 @@ func (c *fakeChain) statusLocked(p *fakePos) PositionStatus {
 	case StateInBand:
 		left.Div(p.pos.AmountIn, big.NewInt(2))
 	}
-	st := PositionStatus{Principal0: new(big.Int), Principal1: new(big.Int), Fees0: big.NewInt(0), Fees1: big.NewInt(0)}
+	st := PositionStatus{Principal0: new(big.Int), Principal1: new(big.Int), Fees0: new(big.Int).Set(c.feeAccrual),
+		Fees1: new(big.Int).Set(c.feeAccrual)}
 	if dep0 {
 		st.Principal0 = left
 	} else {
@@ -163,6 +178,15 @@ func (c *fakeChain) OracleTick(_ context.Context, id *big.Int) (int32, error) {
 		return 0, errDown
 	}
 	return c.oracleTick[id.String()], nil
+}
+
+func (c *fakeChain) PositionGrantPoolID(_ context.Context, id *big.Int) (common.Hash, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.down {
+		return common.Hash{}, errDown
+	}
+	return V3PoolID(c.grantPool[id.String()]), nil
 }
 
 func (c *fakeChain) LatestBlock(context.Context) (uint64, error) {
@@ -251,11 +275,17 @@ func (c *fakeChain) Slot0(_ context.Context, p Pool) (Slot0, error) {
 
 // fakeSender is one account on the fake chain.
 type fakeSender struct {
-	c    *fakeChain
-	from common.Address
-	pool map[string]common.Address // grant id → pool
-	fail bool                      // Send fails before broadcasting
+	c     *fakeChain
+	from  common.Address
+	pool  map[string]common.Address // grant id → pool
+	fail  bool                      // Send fails before signing: nothing is broadcast
+	lost  bool                      // Send mines the transaction but reports a receipt timeout
+	stuck bool                      // Send broadcasts, the transaction stays pending, and the wait times out
+	// simErr, when set, is a transport failure returned by Simulate.
+	simErr error
 }
+
+var errReceiptTimeout = errors.New("receipt wait timed out")
 
 func (c *fakeChain) sender(from common.Address, pools map[string]common.Address) *fakeSender {
 	return &fakeSender{c: c, from: from, pool: pools}
@@ -270,11 +300,23 @@ func (s *fakeSender) FeeQuote(context.Context) (FeeQuote, error) {
 	return FeeQuote{FeePerGasWei: big.NewInt(10_000_000), L1FeeWei: big.NewInt(1_000_000_000)}, nil // 0.01 gwei
 }
 
+func (s *fakeSender) ConfirmedNonce(context.Context) (uint64, error) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if s.c.down {
+		return 0, errDown
+	}
+	return s.c.mined[s.from], nil
+}
+
 func (s *fakeSender) Simulate(_ context.Context, _ common.Address, data []byte) error {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
 	if s.c.down {
 		return errDown
+	}
+	if s.simErr != nil {
+		return s.simErr
 	}
 	_, err := s.c.apply(s.from, data, s.pool, false)
 	return err
@@ -286,18 +328,56 @@ func (s *fakeSender) Send(_ context.Context, _ common.Address, data []byte, atte
 	if s.c.down || s.fail {
 		return Receipt{}, errDown
 	}
+	nonce := s.c.nextNonce[s.from]
+	s.c.nextNonce[s.from]++
 	s.c.nonce++
 	h := crypto.Keccak256Hash([]byte(fmt.Sprintf("tx-%d", s.c.nonce)))
-	s.c.block++
-	ev, err := s.c.applyTx(s.from, data, s.pool, h)
-	r := Receipt{TxHash: h, Block: s.c.block, GasUsed: 300_000, CostWei: big.NewInt(4_000_000_000_000), Attempts: attempt + 1,
-		Logs: []Log{{TxHash: h}}}
+	if s.stuck {
+		s.c.pending[h] = pendingTx{from: s.from, data: data, pools: s.pool, nonce: nonce}
+		return Receipt{TxHash: h, Attempts: attempt + 1, Nonce: &nonce}, errReceiptTimeout
+	}
+	r := s.c.mine(s.from, data, s.pool, h)
+	r.Attempts, r.Nonce = attempt+1, &nonce
+	if s.lost {
+		return Receipt{TxHash: h, Attempts: attempt + 1, Nonce: &nonce}, errReceiptTimeout
+	}
+	return r, nil
+}
+
+// mine executes a transaction in a new block. Callers hold c.mu.
+func (c *fakeChain) mine(from common.Address, data []byte, pools map[string]common.Address, h common.Hash) Receipt {
+	c.block++
+	c.mined[from]++
+	ev, err := c.applyTx(from, data, pools, h)
+	r := Receipt{TxHash: h, Block: c.block, GasUsed: 300_000, CostWei: big.NewInt(4_000_000_000_000), Logs: []Log{{TxHash: h}}}
 	if err != nil {
-		return r, nil // mined and reverted
+		c.reverted[h] = true
+		return r // mined and reverted
 	}
 	r.Success = true
-	s.c.byTx[h] = ev
-	return r, nil
+	c.byTx[h] = ev
+	return r
+}
+
+// minePending mines every pending transaction.
+func (c *fakeChain) minePending() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for h, p := range c.pending {
+		c.mine(p.from, p.data, p.pools, h)
+		delete(c.pending, h)
+	}
+}
+
+// replacePending drops every pending transaction and spends its nonce on another transaction.
+func (c *fakeChain) replacePending() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for h, p := range c.pending {
+		c.mined[p.from]++
+		c.block++
+		delete(c.pending, h)
+	}
 }
 
 func (s *fakeSender) Receipt(_ context.Context, h common.Hash) (Receipt, bool, error) {
@@ -307,7 +387,10 @@ func (s *fakeSender) Receipt(_ context.Context, h common.Hash) (Receipt, bool, e
 		return Receipt{}, false, errDown
 	}
 	if _, ok := s.c.byTx[h]; ok {
-		return Receipt{TxHash: h, Success: true, Logs: []Log{{TxHash: h}}}, true, nil
+		return Receipt{TxHash: h, Success: true, Block: s.c.block, Logs: []Log{{TxHash: h}}}, true, nil
+	}
+	if s.c.reverted[h] {
+		return Receipt{TxHash: h, Block: s.c.block}, true, nil
 	}
 	return Receipt{}, false, nil
 }
@@ -332,8 +415,16 @@ func (c *fakeChain) applyTx(from common.Address, data []byte, pools map[string]c
 	return ev, nil
 }
 
-// apply validates (and, with commit, executes) one vault call from `from`.
+// apply validates (and, with commit, executes) one vault call from `from`. Every rejection is a contract revert.
 func (c *fakeChain) apply(from common.Address, data []byte, pools map[string]common.Address, commit bool) (Events, error) {
+	ev, err := c.applyInner(from, data, pools, commit)
+	if err != nil && !IsRevert(err) {
+		err = &RevertError{Reason: err.Error(), Err: err}
+	}
+	return ev, err
+}
+
+func (c *fakeChain) applyInner(from common.Address, data []byte, pools map[string]common.Address, commit bool) (Events, error) {
 	m, err := VaultABI.MethodById(data[:4])
 	if err != nil {
 		return Events{}, err

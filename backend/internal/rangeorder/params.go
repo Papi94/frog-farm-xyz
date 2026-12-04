@@ -159,8 +159,10 @@ func (p Params) KeeperStaleAfter() time.Duration {
 	return time.Duration(p.KeeperStaleMultiple) * p.KeeperInterval.D()
 }
 
-// GrantConfig is one position grant the runner may post through. The pool and decimals must match the grant's
-// on-chain PoolRef; the planner checks the tokens and venue and holds with config-error on a mismatch.
+// GrantConfig is one position grant the runner may post through. The planner holds with config-error unless the
+// venue and side match the grant and the configured pool is the grant's pool: the v3 pool address, or the v4 PoolId,
+// must equal the vault's positionGrantPoolId. Token decimals come from this configuration and are not read from the
+// tokens, so they must be set correctly.
 type GrantConfig struct {
 	GrantID       *big.Int       `json:"grantId"`
 	Side          string         `json:"side"` // "buy" or "sell"

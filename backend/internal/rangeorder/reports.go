@@ -142,8 +142,12 @@ func ReportPayload(e Event, gc GrantConfig, collectWithin time.Duration) (string
 		}
 	case EventFees:
 		kind = report.KindFeesCollected
+		// Only this transaction's fees: an order's earlier collects were reported with their own transactions.
+		if e.AssetFees == nil && e.QuoteFees == nil {
+			return "", nil, ErrNoReport
+		}
 		v = feesCollectedV1{SchemaVersion: "1", TxHash: hexLower(e.TxHash), PositionID: o.PositionID.String(),
-			AssetFees: dec(o.AssetFees), QuoteFees: dec(o.QuoteFees), During: e.During}
+			AssetFees: dec(e.AssetFees), QuoteFees: dec(e.QuoteFees), During: e.During}
 	case EventFilled, EventReversed, EventUnwound, EventCancelled, EventOwnerClosed:
 		if (e.Kind == EventFilled || e.Kind == EventReversed || e.Kind == EventUnwound) && o.SeenCrossed &&
 			(o.FillBps >= 10_000 || e.Kind == EventReversed) {

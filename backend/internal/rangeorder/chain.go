@@ -2,6 +2,7 @@ package rangeorder
 
 import (
 	"context"
+	"errors"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -21,6 +22,8 @@ type PositionVault interface {
 	PositionStatus(ctx context.Context, positionID *big.Int) (PositionStatus, error)
 	// OracleTick is the vault's own Chainlink-derived pool tick for the grant's pool, the anchor its band rules use.
 	OracleTick(ctx context.Context, grantID *big.Int) (int32, error)
+	// PositionGrantPoolID is the grant's pool: the v3 pool address as a left-padded bytes32, or the v4 PoolId.
+	PositionGrantPoolID(ctx context.Context, grantID *big.Int) (common.Hash, error)
 
 	// LatestBlock is the chain head the event scan may read up to.
 	LatestBlock(ctx context.Context) (uint64, error)
@@ -75,6 +78,9 @@ type Receipt struct {
 	CostWei  *big.Int
 	Logs     []Log
 	Attempts int
+	// Nonce is the signed transaction's nonce, set by Send. A submitted order keeps it so a later check can tell a
+	// pending open from one that was dropped or replaced.
+	Nonce *uint64
 }
 
 // FeeQuote is the current price of gas: the L2 fee per gas the sender would pay and the L1 data fee per
@@ -96,4 +102,22 @@ type TxSender interface {
 	// Receipt returns a mined receipt for a hash the sender submitted earlier, or found=false.
 	Receipt(ctx context.Context, h common.Hash) (r Receipt, found bool, err error)
 	FeeQuote(ctx context.Context) (FeeQuote, error)
+	// ConfirmedNonce is the account's nonce at the latest block: every lower nonce is mined.
+	ConfirmedNonce(ctx context.Context) (uint64, error)
+}
+
+// RevertError marks a call the contract rejected, as opposed to a transport or node failure. Simulate and Send
+// return it for reverts, so callers can treat "not eligible" differently from "could not ask".
+type RevertError struct {
+	Reason string
+	Err    error
+}
+
+func (e *RevertError) Error() string { return "reverted: " + e.Reason }
+func (e *RevertError) Unwrap() error { return e.Err }
+
+// IsRevert reports whether err is a contract revert rather than a transport or node failure.
+func IsRevert(err error) bool {
+	var re *RevertError
+	return errors.As(err, &re)
 }
