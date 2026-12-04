@@ -24,11 +24,14 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
@@ -62,6 +65,7 @@ func run(args []string) (err error) {
 	fs.StringVar(&paths.ChainConfig, "chain-config", "", "chain config JSON (or "+config.EnvChainConfig+")")
 	fs.StringVar(&paths.Params, "params", "", "stock-trader.v1 parameters JSON (or "+config.EnvParams+")")
 	fs.StringVar(&paths.AuditLog, "audit-log", "", "append-only audit JSONL (or "+config.EnvAuditLog+")")
+	fs.StringVar(&paths.LockDir, "lock-dir", "", "directory for the per-operator lock a signing run takes (or "+config.EnvLockDir+"; default: the audit log's directory)")
 	fs.DurationVar(&interval, "interval", 0, "run a tick every interval; 0 runs one tick and exits")
 	fs.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
 	if err := fs.Parse(args); err != nil {
@@ -111,14 +115,15 @@ func run(args []string) (err error) {
 	// Operator: the signer's address, or in dry-run without a key, the operator recorded on the first grant.
 	var signer exec.Signer
 	var operator common.Address
-	if cfg.OperatorKeyFile != "" {
-		ks, err := exec.LoadKeySigner(cfg.OperatorKeyFile, chainID)
+	if cfg.OperatorKey.IsSet() {
+		ks, err := exec.LoadOperatorSigner(cfg.OperatorKey, chainID)
 		if err != nil {
 			return err
 		}
 		signer, operator = ks, ks.Address()
 	} else if !dryRun {
-		return fmt.Errorf("set %s to submit transactions, or use --dry-run", config.EnvOperatorKeyFile)
+		return fmt.Errorf("set %s, or %s with %s, to submit transactions, or use --dry-run",
+			config.EnvOperatorKeyFile, config.EnvOperatorKeystoreFile, config.EnvOperatorPasswordFile)
 	} else {
 		id := prm.GrantIDs.Buy
 		if id == nil {
@@ -134,6 +139,17 @@ func run(args []string) (err error) {
 		operator = g.Operator
 	}
 
+	// One signing process per operator: a second would race on nonces and rate-limit windows. Dry runs never sign, so
+	// they take no lock and can run beside a live farmhand.
+	if !dryRun {
+		lock, err := oplock.Acquire(cfg.LockDir, cfg.Chain.ChainID, operator)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
+		logger.Info("operator lock held", "path", lock.Path())
+	}
+
 	prov, err := newProvider(cfg)
 	if err != nil {
 		return err
@@ -141,8 +157,11 @@ func run(args []string) (err error) {
 
 	resolver := &route.Resolver{ChainID: cfg.Chain.ChainID}
 	for _, s := range cfg.Chain.Uniswap.StaticRoutes {
-		p, _ := s.Bytes() // validated at load
-		resolver.Static = append(resolver.Static, route.Static{TokenIn: s.TokenIn, TokenOut: s.TokenOut, Path: p})
+		r, err := s.Route() // validated at load
+		if err != nil {
+			return err
+		}
+		resolver.Static = append(resolver.Static, r)
 	}
 	if cfg.UniswapAPIKey.IsSet() {
 		api, err := route.NewUniswap(cfg.Chain.Uniswap.TradingAPIURL, cfg.UniswapAPIKey, 10*time.Second, nil)
@@ -157,19 +176,6 @@ func run(args []string) (err error) {
 		feeds[t.Address] = t.Feed
 	}
 	exe := cfg.Chain.Execution
-	pol, err := policy.New(policy.Config{
-		ChainID:       cfg.Chain.ChainID,
-		Params:        prm,
-		Operator:      operator,
-		ExpectedFeeds: feeds,
-		MarketOpen:    cfg.Chain.MarketHours.IsOpen,
-		DecisionTTL:   time.Duration(exe.DecisionTTLSeconds) * time.Second,
-		Deadline:      time.Duration(exe.DeadlineSeconds) * time.Second,
-	}, vc, resolver)
-	if err != nil {
-		return err
-	}
-
 	var maxFee *big.Int
 	if v := exe.MaxFeePerGas(); v > 0 {
 		maxFee = new(big.Int).SetUint64(v)
@@ -182,8 +188,32 @@ func run(args []string) (err error) {
 		DryRun:         dryRun,
 		MaxGas:         exe.MaxGas,
 		MaxFeePerGas:   maxFee,
+		FeeMode:        exe.FeeMode,
 		ReceiptTimeout: time.Duration(exe.ReceiptTimeoutSeconds) * time.Second,
 	})
+	if err != nil {
+		return err
+	}
+
+	checker, err := preflight.New(preflight.Config{
+		Operator:          operator,
+		MaxGas:            exe.MaxGas,
+		GasTrades:         cfg.Chain.Preflight.OperatorGasTrades,
+		InventoryAdapters: cfg.Chain.Preflight.InventoryAdapters,
+	}, client, executor)
+	if err != nil {
+		return err
+	}
+	pol, err := policy.New(policy.Config{
+		ChainID:       cfg.Chain.ChainID,
+		Params:        prm,
+		Operator:      operator,
+		ExpectedFeeds: feeds,
+		MarketOpen:    cfg.Chain.MarketHours.IsOpen,
+		DecisionTTL:   time.Duration(exe.DecisionTTLSeconds) * time.Second,
+		Deadline:      time.Duration(exe.DeadlineSeconds) * time.Second,
+		Preflight:     checker,
+	}, vc, resolver)
 	if err != nil {
 		return err
 	}
@@ -262,6 +292,7 @@ func run(args []string) (err error) {
 		if rec.Policy != nil && rec.Policy.RateLimit != nil {
 			attrs = append(attrs, "executionsRemaining", rec.Policy.RateLimit.Remaining)
 		}
+		attrs = append(attrs, swapAttrs(rec)...)
 		if rec.Execution != nil {
 			attrs = append(attrs, "execution", rec.Execution.Status, "tx", rec.Execution.TxHash)
 			if sim := rec.Execution.Simulation; sim != nil && !sim.OK && sim.Error != "" {
@@ -269,6 +300,9 @@ func run(args []string) (err error) {
 			}
 			if rec.Execution.Error != "" {
 				attrs = append(attrs, "executionError", red.String(rec.Execution.Error))
+			}
+			if f := rec.Execution.Fee; f != nil && f.Error != "" {
+				attrs = append(attrs, "feeError", red.String(f.Error))
 			}
 		}
 		if err != nil {
@@ -340,6 +374,45 @@ func startReporter(cfg config.Config, operator common.Address, log reporter.Audi
 			"reporter", rep.Address().Hex())
 	}
 	return rep, nil
+}
+
+// swapAttrs lists what a swap decision would do: size, oracle floor, route, simulated output, fee plan, and, in a dry
+// run, the exact execute calldata. Every value is public chain data; none is secret.
+func swapAttrs(rec audit.Record) []any {
+	var a []any
+	if p := rec.Policy; p != nil {
+		if p.TargetIn != nil {
+			a = append(a, "targetIn", p.TargetIn.String())
+		}
+		if p.Floor != nil {
+			a = append(a, "oracleFloor", p.Floor.String())
+		}
+		if r := p.Route; r != nil {
+			a = append(a, "routeEncoding", string(r.Encoding), "routeHash", r.Hash.Hex())
+		}
+		if p.Kind == decision.KindSwap {
+			d := p.Decision
+			a = append(a, "grant", d.GrantID.String(), "amountIn", d.AmountIn.String(), "minAmountOut", d.MinAmountOut.String())
+		}
+	}
+	if e := rec.Execution; e != nil {
+		if s := e.Simulation; s != nil && s.AmountOut != nil {
+			a = append(a, "simulatedOut", s.AmountOut.String())
+		}
+		if f := e.Fee; f != nil {
+			a = append(a, "feeMode", f.Mode, "gasEstimate", f.GasEstimate, "gasLimit", f.GasLimit)
+			if f.GasPrice != nil {
+				a = append(a, "gasPriceWei", f.GasPrice.String())
+			}
+			if f.MaxCost != nil {
+				a = append(a, "maxCostWei", f.MaxCost.String())
+			}
+		}
+		if e.Calldata != "" {
+			a = append(a, "calldata", e.Calldata)
+		}
+	}
+	return a
 }
 
 func kindOf(r audit.Record) string {

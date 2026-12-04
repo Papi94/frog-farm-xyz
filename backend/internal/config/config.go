@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 )
 
 // Environment variable names.
@@ -31,6 +33,7 @@ const (
 	EnvChainConfig           = "FARMHAND_CHAIN_CONFIG"
 	EnvParams                = "FARMHAND_PARAMS"
 	EnvAuditLog              = "FARMHAND_AUDIT_LOG"
+	EnvLockDir               = "FARMHAND_LOCK_DIR"
 	EnvRPCURL                = "RPC_URL"
 	EnvOperatorKeyFile       = "OPERATOR_KEY_FILE"
 	EnvTypesafeAPIKey        = "TYPESAFE_API_KEY"
@@ -74,7 +77,10 @@ type Token struct {
 type StaticRoute struct {
 	TokenIn  common.Address `json:"from"`
 	TokenOut common.Address `json:"to"`
-	// Path is the packed Uniswap v3 path as 0x hex.
+	// Encoding names how the grant's adapter reads Path: "v3-path" (UniswapV3Adapter), "token-pair"
+	// (OracleSwapAdapter), or "v4-poolkey" (UniswapV4Adapter). It is required, so a route is never guessed.
+	Encoding string `json:"encoding"`
+	// Path is the route as 0x hex, in the named encoding.
 	Path string `json:"path"`
 }
 
@@ -85,12 +91,23 @@ type Uniswap struct {
 }
 
 // MarketHours is the stock's regular session. Holidays are not modelled; stale feeds still block trades on-chain.
+// AlwaysOpen marks a 24/7 market, such as a crypto pair; it cannot be combined with a session.
 type MarketHours struct {
-	Timezone string   `json:"timezone"`
-	Open     string   `json:"open"`
-	Close    string   `json:"close"`
-	Weekdays []string `json:"weekdays"`
+	AlwaysOpen bool     `json:"alwaysOpen,omitempty"`
+	Timezone   string   `json:"timezone,omitempty"`
+	Open       string   `json:"open,omitempty"`
+	Close      string   `json:"close,omitempty"`
+	Weekdays   []string `json:"weekdays,omitempty"`
 }
+
+// Fee modes for execution.feeMode.
+const (
+	// FeeModeEIP1559 signs dynamic-fee transactions priced from the block base fee and the suggested tip.
+	FeeModeEIP1559 = "eip1559"
+	// FeeModeLegacyGasPrice signs EIP-155 legacy transactions at eth_gasPrice, for relays without a usable fee
+	// market such as Hedera's hashio.
+	FeeModeLegacyGasPrice = "legacy-gasprice"
+)
 
 // Execution bounds decision lifetimes and transaction costs.
 type Execution struct {
@@ -100,6 +117,21 @@ type Execution struct {
 	ProviderTimeoutSecs   int64  `json:"providerTimeoutSeconds"`
 	MaxGas                uint64 `json:"maxGas"`
 	MaxFeePerGasWei       string `json:"maxFeePerGasWei"`
+	// FeeMode is FeeModeEIP1559 (the default) or FeeModeLegacyGasPrice.
+	FeeMode string `json:"feeMode,omitempty"`
+}
+
+// DefaultOperatorGasTrades is how many trades' worth of gas the operator must hold by default.
+const DefaultOperatorGasTrades = 5
+
+// Preflight configures the operational checks run on a swap before it is simulated.
+type Preflight struct {
+	// OperatorGasTrades is how many trades the operator's native balance must cover, each priced at
+	// execution.maxGas and the current gas price. Default 5, at most 100.
+	OperatorGasTrades uint64 `json:"operatorGasTrades,omitempty"`
+	// InventoryAdapters are adapters that pay out from their own balance, such as the demo OracleSwapAdapter. A swap
+	// through one holds unless the adapter holds the expected output of tokenOut.
+	InventoryAdapters []common.Address `json:"inventoryAdapters,omitempty"`
 }
 
 // Chain is the explicit per-chain deployment configuration.
@@ -112,6 +144,7 @@ type Chain struct {
 	Uniswap             Uniswap        `json:"uniswap"`
 	MarketHours         MarketHours    `json:"marketHours"`
 	Execution           Execution      `json:"execution"`
+	Preflight           Preflight      `json:"preflight"`
 }
 
 // Config is everything the farmhand command needs.
@@ -121,13 +154,17 @@ type Config struct {
 
 	RPCURL          redact.Secret
 	OperatorKeyFile string
-	TypesafeAPIKey  redact.Secret
-	TypesafeAPIURL  string
+	// OperatorKey is where the operator key comes from: OperatorKeyFile, or an encrypted keystore and its password.
+	OperatorKey    OperatorKey
+	TypesafeAPIKey redact.Secret
+	TypesafeAPIURL string
 	// OpenRouterAPIKey is the dedicated, credit-capped key for the OpenRouter decision provider.
 	OpenRouterAPIKey redact.Secret
 	UniswapAPIKey    redact.Secret
 	AuditLog         string
-	MockAnswer       string
+	// LockDir holds the per-operator lock file a signing farmhand takes. Default: the audit log's directory.
+	LockDir    string
+	MockAnswer string
 
 	// Reporting holds the signed-report settings. Reporting is off unless all three are set.
 	Reporting Reporting
@@ -218,6 +255,7 @@ type Paths struct {
 	ChainConfig string
 	Params      string
 	AuditLog    string
+	LockDir     string
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -252,6 +290,10 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 		TypesafeAPIURL:  first(getenv(EnvTypesafeAPIURL), DefaultTypesafeAPIURL),
 		AuditLog:        first(p.AuditLog, getenv(EnvAuditLog), DefaultAuditLog),
 		MockAnswer:      getenv(EnvMockAnswer),
+	}
+	cfg.LockDir = first(p.LockDir, getenv(EnvLockDir), filepath.Dir(cfg.AuditLog))
+	if cfg.OperatorKey, err = OperatorKeyFromEnv(getenv); err != nil {
+		return Config{}, err
 	}
 	rpc := first(getenv(EnvRPCURL), chain.RPCURL)
 	if rpc == "" {
@@ -353,27 +395,9 @@ func secretFromEnv(getenv Getenv, valueVar, fileVar string) (redact.Secret, erro
 
 // ReadSecretFile reads a small credential file and trims whitespace. It refuses files that other users can read.
 func ReadSecretFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	b, err := readSecret(path, maxSecretFileBytes)
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("file mode %o is readable by other users; use 0600", st.Mode().Perm())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxSecretFileBytes {
-		return nil, errors.New("secret file too large")
 	}
 	return bytes.TrimSpace(b), nil
 }
@@ -444,7 +468,7 @@ func (c *Chain) applyDefaults() {
 	if c.Uniswap.TradingAPIURL == "" {
 		c.Uniswap.TradingAPIURL = DefaultUniswapAPIURL
 	}
-	if c.MarketHours.Timezone == "" {
+	if c.MarketHours.Timezone == "" && !c.MarketHours.AlwaysOpen {
 		c.MarketHours = MarketHours{
 			Timezone: "America/New_York", Open: "09:30", Close: "16:00",
 			Weekdays: []string{"Mon", "Tue", "Wed", "Thu", "Fri"},
@@ -465,6 +489,12 @@ func (c *Chain) applyDefaults() {
 	}
 	if e.MaxGas == 0 {
 		e.MaxGas = 1_000_000
+	}
+	if e.FeeMode == "" {
+		e.FeeMode = FeeModeEIP1559
+	}
+	if c.Preflight.OperatorGasTrades == 0 {
+		c.Preflight.OperatorGasTrades = DefaultOperatorGasTrades
 	}
 }
 
@@ -492,28 +522,21 @@ func (c Chain) Validate() error {
 	if len(c.Uniswap.StaticRoutes) > 32 {
 		return errors.New("too many static routes")
 	}
-	for _, r := range c.Uniswap.StaticRoutes {
-		if _, err := r.Bytes(); err != nil {
-			return err
+	for i, r := range c.Uniswap.StaticRoutes {
+		if _, err := r.Route(); err != nil {
+			return fmt.Errorf("uniswap.staticRoutes[%d]: %w", i, err)
+		}
+		_, okIn := c.Token(r.TokenIn)
+		_, okOut := c.Token(r.TokenOut)
+		if !okIn || !okOut {
+			return fmt.Errorf("uniswap.staticRoutes[%d]: from and to must be configured tokens", i)
 		}
 	}
 	if u, err := url.Parse(c.Uniswap.TradingAPIURL); err != nil || u.Scheme != "https" {
 		return errors.New("uniswap.tradingApiUrl must be an https URL")
 	}
-	if _, err := c.MarketHours.Location(); err != nil {
+	if err := c.MarketHours.validate(); err != nil {
 		return err
-	}
-	if !hhmmPattern.MatchString(c.MarketHours.Open) || !hhmmPattern.MatchString(c.MarketHours.Close) ||
-		c.MarketHours.Open >= c.MarketHours.Close {
-		return errors.New("marketHours open/close must be HH:MM with open before close")
-	}
-	if len(c.MarketHours.Weekdays) == 0 {
-		return errors.New("marketHours.weekdays is empty")
-	}
-	for _, d := range c.MarketHours.Weekdays {
-		if _, ok := weekdays[d]; !ok {
-			return fmt.Errorf("unknown weekday %q", d)
-		}
 	}
 	e := c.Execution
 	if e.DecisionTTLSeconds < 10 || e.DecisionTTLSeconds > 900 {
@@ -531,9 +554,26 @@ func (c Chain) Validate() error {
 	if e.MaxGas < 100_000 || e.MaxGas > 10_000_000 {
 		return errors.New("execution.maxGas must be within [100000, 10000000]")
 	}
+	if e.FeeMode != FeeModeEIP1559 && e.FeeMode != FeeModeLegacyGasPrice {
+		return fmt.Errorf("execution.feeMode %q must be %q or %q", e.FeeMode, FeeModeEIP1559, FeeModeLegacyGasPrice)
+	}
 	// A fee cap is required: without it the signer would accept whatever fee a faulty or hostile RPC suggests.
 	if _, ok := parseWei(e.MaxFeePerGasWei); !ok {
 		return errors.New("execution.maxFeePerGasWei is required and must be a positive decimal integer string")
+	}
+	pf := c.Preflight
+	if pf.OperatorGasTrades < 1 || pf.OperatorGasTrades > 100 {
+		return errors.New("preflight.operatorGasTrades must be within [1, 100]")
+	}
+	if len(pf.InventoryAdapters) > 8 {
+		return errors.New("preflight.inventoryAdapters lists more than 8 adapters")
+	}
+	seenAdapter := map[common.Address]bool{}
+	for _, a := range pf.InventoryAdapters {
+		if a == (common.Address{}) || seenAdapter[a] {
+			return errors.New("preflight.inventoryAdapters has a zero or duplicate address")
+		}
+		seenAdapter[a] = true
 	}
 	return nil
 }
@@ -547,6 +587,22 @@ func parseWei(s string) (uint64, bool) {
 func (e Execution) MaxFeePerGas() uint64 {
 	v, _ := parseWei(e.MaxFeePerGasWei)
 	return v
+}
+
+// Route decodes the static route and validates it strictly in its encoding for the from and to tokens.
+func (r StaticRoute) Route() (route.Static, error) {
+	enc, err := route.ParseEncoding(r.Encoding)
+	if err != nil {
+		return route.Static{}, err
+	}
+	p, err := r.Bytes()
+	if err != nil {
+		return route.Static{}, err
+	}
+	if err := enc.Validate(p, r.TokenIn, r.TokenOut); err != nil {
+		return route.Static{}, err
+	}
+	return route.Static{TokenIn: r.TokenIn, TokenOut: r.TokenOut, Encoding: enc, Path: p}, nil
 }
 
 // Bytes decodes the static route path.
@@ -572,6 +628,30 @@ func (c Chain) Token(addr common.Address) (Token, bool) {
 	return Token{}, false
 }
 
+func (m MarketHours) validate() error {
+	if m.AlwaysOpen {
+		if m.Timezone != "" || m.Open != "" || m.Close != "" || len(m.Weekdays) > 0 {
+			return errors.New("marketHours.alwaysOpen cannot be combined with timezone, open, close, or weekdays")
+		}
+		return nil
+	}
+	if _, err := m.Location(); err != nil {
+		return err
+	}
+	if !hhmmPattern.MatchString(m.Open) || !hhmmPattern.MatchString(m.Close) || m.Open >= m.Close {
+		return errors.New("marketHours open/close must be HH:MM with open before close")
+	}
+	if len(m.Weekdays) == 0 {
+		return errors.New("marketHours.weekdays is empty")
+	}
+	for _, d := range m.Weekdays {
+		if _, ok := weekdays[d]; !ok {
+			return fmt.Errorf("unknown weekday %q", d)
+		}
+	}
+	return nil
+}
+
 // Location returns the market's time zone.
 func (m MarketHours) Location() (*time.Location, error) {
 	loc, err := time.LoadLocation(m.Timezone)
@@ -581,8 +661,11 @@ func (m MarketHours) Location() (*time.Location, error) {
 	return loc, nil
 }
 
-// IsOpen reports whether t falls inside the configured regular session.
+// IsOpen reports whether t falls inside the configured regular session. An always-open market is always open.
 func (m MarketHours) IsOpen(t time.Time) bool {
+	if m.AlwaysOpen {
+		return true
+	}
 	loc, err := m.Location()
 	if err != nil {
 		return false

@@ -21,11 +21,13 @@
       {
         "from": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
         "to": "0xb20000000000000000000078ee7ce2fE4908108C",
+        "encoding": "v3-path",
         "path": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c"
       },
       {
         "from": "0xb20000000000000000000078ee7ce2fE4908108C",
         "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "encoding": "v3-path",
         "path": "0xb20000000000000000000078ee7ce2fe4908108c000bb8833589fcd6edb6e08f4c7c32d4f71b54bda02913"
       }
     ]

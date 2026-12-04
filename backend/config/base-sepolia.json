@@ -1,0 +1,49 @@
+{
+  "name": "base-sepolia",
+  "chainId": 84532,
+  "rpcUrl": "https://sepolia.base.org",
+  "sequencerUptimeFeed": "0x0000000000000000000000000000000000000000",
+  "tokens": [
+    {
+      "symbol": "USDC",
+      "address": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+      "feed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165"
+    },
+    {
+      "symbol": "WETH",
+      "address": "0x4200000000000000000000000000000000000006",
+      "feed": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1"
+    }
+  ],
+  "uniswap": {
+    "staticRoutes": [
+      {
+        "from": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "to": "0x4200000000000000000000000000000000000006",
+        "encoding": "v3-path",
+        "path": "0x036cbd53842c5426634e7929541ec2318f3dcf7e0000644200000000000000000000000000000000000006"
+      },
+      {
+        "from": "0x4200000000000000000000000000000000000006",
+        "to": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "encoding": "v3-path",
+        "path": "0x4200000000000000000000000000000000000006000064036cbd53842c5426634e7929541ec2318f3dcf7e"
+      }
+    ]
+  },
+  "marketHours": {
+    "alwaysOpen": true
+  },
+  "execution": {
+    "decisionTtlSeconds": 60,
+    "deadlineSeconds": 180,
+    "receiptTimeoutSeconds": 120,
+    "providerTimeoutSeconds": 20,
+    "maxGas": 600000,
+    "maxFeePerGasWei": "1000000000",
+    "feeMode": "eip1559"
+  },
+  "preflight": {
+    "operatorGasTrades": 5
+  }
+}

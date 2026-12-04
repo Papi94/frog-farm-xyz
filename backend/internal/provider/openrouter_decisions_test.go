@@ -444,6 +444,21 @@ func TestOpenRouterStatusesHold(t *testing.T) {
 	}
 }
 
+// quietCalls returns the server's call count once it has stopped changing. A request cancelled by the client
+// can still reach the test server after Decide returns, so reading the counter immediately races with it.
+func quietCalls(s *orServer) int32 {
+	prev := s.calls.Load()
+	for i := 0; i < 50; i++ {
+		time.Sleep(10 * time.Millisecond)
+		cur := s.calls.Load()
+		if cur == prev {
+			return cur
+		}
+		prev = cur
+	}
+	return prev
+}
+
 func TestOpenRouterTransientStatusBacksOff(t *testing.T) {
 	for _, st := range []int{502, 503, 524, 529} {
 		s := buyServer(t)
@@ -455,7 +470,7 @@ func TestOpenRouterTransientStatusBacksOff(t *testing.T) {
 		if !errors.As(err, &se) || !se.Transient || se.RetryAfter != 12*time.Second {
 			t.Fatalf("%d: err = %v", st, err)
 		}
-		calls := s.calls.Load()
+		calls := quietCalls(s)
 		_, err = o.Decide(context.Background(), wxInput)
 		var rl *RateLimitError
 		if !errors.As(err, &rl) || s.calls.Load() != calls {
@@ -479,7 +494,7 @@ func TestOpenRouterRateLimited(t *testing.T) {
 	if !errors.As(err, &rl) || rl.RetryAfter != 7*time.Second || !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("err = %v", err)
 	}
-	calls := s.calls.Load()
+	calls := quietCalls(s)
 	clk.add(5 * time.Second)
 	if _, err := o.Decide(context.Background(), wxInput); !errors.As(err, &rl) || s.calls.Load() != calls {
 		t.Fatalf("Retry-After not honoured: err %v", err)
