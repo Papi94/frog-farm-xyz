@@ -32,6 +32,12 @@ Web-optimised artwork for the Frog Farm web app, adapted from the staged UI pack
 | `price-guard-scale.webp` | 520 × 484 · 59,400 B · alpha | Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink price floor |
 | `vault-barn-chest.webp` | 560 × 496 · 102,862 B · alpha | Closed honey-oak vault chest with wrought-iron straps, golden padlock, two tied seed pouches, and a sprout for the Barn and Harvest screens |
 | `contract-scroll-seal.webp` | 516 × 560 · 55,278 B · alpha | Rolled cream parchment work contract with terracotta-crimson leaf wax seal and carpenter pencil for Permits and Revoke |
+| `docs-almanac-cover.webp` | 417 × 580 · 63,594 B · alpha | Classic Pepe farmer sitting on a wooden bench reading a sage-green linen field almanac beside a tiny tree frog, for the Field Guide cover |
+| `docs-chapter-start.webp` | 560 × 405 · 47,964 B · alpha | Open stitched field notebook, antique brass compass, honey-wood signpost arrow, and potted sprout, for the Start here chapter header |
+| `docs-chapter-permit.webp` | 484 × 580 · 65,156 B · alpha | Classic Pepe farmer stamping a cream parchment permit scroll with a crimson wax seal beside a wooden hourglass, for the Hiring a Farmhand chapter header |
+| `docs-chapter-scale.webp` | 519 × 560 · 68,372 B · alpha | Antique brass two-pan fair-price balance scale on a honey-oak plinth beside a wrought-iron sprout vault seal, for The price check chapter header |
+| `docs-chapter-crew.webp` | 560 × 540 · 70,672 B · alpha | Brass frog weathervane, honey-wood digging shovel, small wooden balance scale, and woven straw hat vignette, for the Meet the Farmhands chapter header |
+| `docs-chapter-journal.webp` | 560 × 407 · 52,248 B · alpha | Open stitched cream farm ledger book with green checkmarks, dip pen in green inkwell, and brass magnifying glass, for the Reading the journal and results chapter header |
 | `favicon.svg` | Vector | Browser tab icon |
 | `icons/frog-farm.svg` | 14 symbols, 24 px grid | Custom icon sprite: `field`, `permit`, `farmer`, `gate`, `barn`, `journal`, `crate`, `sprout`, `tools`, `shield`, `search`, `leaf`, `ticket`, `copy` |
 
@@ -104,6 +110,17 @@ Three new illustrations extend the same dark forest-ink, flat matte storybook, v
 - **`price-guard-scale.webp`:** Timber barn bracket holding a level antique brass balance scale representing the on-chain Chainlink fair-price floor. Genuine alpha transparency.
 - **`vault-barn-chest.webp`:** Chunky honey-oak farm vault chest with dark wrought-iron straps, brass corner rivets, closed golden padlock, two tied cream seed pouches, and a tiny two-leaf sprout. Used on the Barn (`/vault`) and Harvest (`/withdraw`) screens. Genuine alpha transparency.
 - **`contract-scroll-seal.webp`:** Curled cream parchment permit scroll with blank hand-inked ruling lines, terracotta-crimson wax seal embossed with a simple two-leaf sprout, sage ribbon tails, and a yellow carpenter pencil. Used on the Permits (`/permissions`) and Stop-work Gate (`/revoke`) screens. Genuine alpha transparency.
+
+### Field Guide docs spot illustrations
+
+Three text-free transparent WebP illustrations extend the same hand-inked Pepe-farmer storybook style to the Field Guide (`/docs`):
+
+- **`docs-almanac-cover.webp`:** Classic Pepe farmer in one woven straw hat, red plaid shirt, blue denim overalls, and leather boots seated on a honey-oak bench reading a thick sage-green field almanac with a terracotta bookmark ribbon, beside a tiny green tree frog. Used on the Field Guide cover (`/docs`). Genuine alpha transparency.
+- **`docs-chapter-start.webp`:** Clustered field-guide vignette with an open stitched cream notebook showing blank ruling lines and a small sprout sketch, an unmarked brass pocket compass, a honey-wood signpost arrow, and a potted seedling. Used on the Start here chapter header. Genuine alpha transparency.
+- **`docs-chapter-permit.webp`:** Waist-up classic Pepe farmer behind a honey-oak desk pressing a brass wax seal stamp onto a rolled parchment scroll beside a wooden sand hourglass. Used on the Hiring a Farmhand chapter header. Genuine alpha transparency.
+- **`docs-chapter-scale.webp`:** Antique brass two-pan balance scale on a honey-oak plinth beside a wrought-iron and brass vault seal embossed with a simple two-leaf sprout. Represents the price check rule built into the vault. Used on The price check chapter header. Genuine alpha transparency.
+- **`docs-chapter-crew.webp`:** Clustered tool vignette pairing a frog-topped brass weathervane, honey-wood digging shovel, wooden balance beam, and straw hat to represent Weathervane, Trench Digger, and Balancer. Used on the Meet the Farmhands chapter header. Genuine alpha transparency.
+- **`docs-chapter-journal.webp`:** Open stitched cream farm ledger with ruled lines and green checkmarks beside a dip pen in a green inkwell and a brass magnifying glass. Used on the Reading the journal and results and Glossary chapter headers. Genuine alpha transparency.
 
 ## Replacing or extending artwork
 

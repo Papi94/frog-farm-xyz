@@ -42,8 +42,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const shedRef = useRef<HTMLDivElement>(null);
 
   const isWorldStage = WORLD_ROUTES.has(route);
+  const isDocsRoute = route === "/docs" || route.startsWith("/docs/");
   const worldBackdrop = isWorldStage ? art.farmWorldBgHome : art.farmWorldBg;
-  const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route);
+  const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route) || isDocsRoute;
   const activeVault = list[0]?.vault;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
@@ -121,7 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     },
   ].filter((item) => Boolean(config.factory) || item.always);
 
-  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
+  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route) || isDocsRoute;
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (
@@ -330,6 +331,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <small>How your vault enforces on-chain limits</small>
                   </span>
                 </button>
+                <Link role="menuitem" href="/docs" onClick={closeShed} className="game-shed-link">
+                  <Icon name="journal" />
+                  <span>
+                    <strong>Docs</strong>
+                    <small>How vaults, agents, and permissions work</small>
+                  </span>
+                </Link>
                 <Link role="menuitem" href="/settings" onClick={closeShed} className="game-shed-link">
                   <Icon name="settings" />
                   <span>

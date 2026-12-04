@@ -1,0 +1,113 @@
+/**
+ * Single source of truth for the Frog Farm agent roster documented across Docs.
+ * Edit, add, or remove entries here to update The agents, What Frog Farm is, and catalog summaries together.
+ */
+
+export interface DocsRosterEntry {
+  id: string;
+  name: string;
+  howItWorks: string;
+  sells: string;
+  availability: string;
+  shortLine: string;
+  lead: string;
+  bullets: readonly { lead: string; text: string }[];
+  riskNote?: string;
+}
+
+export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
+  {
+    id: "weathervane",
+    name: "Weathervane",
+    howItWorks: "50-day trend rule with a 3% band, plus News Gate",
+    sells: "Yes",
+    availability: "Live on testnets",
+    shortLine:
+      "rides the 50-day trend. It holds 60% in the asset when price is more than 3% above its 50-day average, moves to cash when price is more than 3% below, and holds steady in between.",
+    lead: "Weathervane follows the 50-day price trend with a 3% buffer band so small wiggles do not trigger constant trades.",
+    bullets: [
+      {
+        lead: "More than 3% above the 50-day average:",
+        text: "targets 60% in the traded asset and keeps 40% in cash.",
+      },
+      {
+        lead: "More than 3% below the 50-day average:",
+        text: "moves to cash.",
+      },
+      {
+        lead: "Within 3% of the 50-day average:",
+        text: "holds steady and makes no change.",
+      },
+      {
+        lead: "Protected by the News Gate.",
+        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+      },
+    ],
+    riskNote:
+      "Honest risk: It can lose money, it lags simply holding during strong rallies, choppy markets cause repeated small losses, and its past edge came from a few large trend moves that may not repeat.",
+  },
+  {
+    id: "trench-digger",
+    name: "Trench Digger",
+    howItWorks: "Dip triggers you choose, Coinbase checked against Chainlink, plus News Gate",
+    sells: "Never",
+    availability: "Live on testnets",
+    shortLine:
+      "buys dips when price drops by amounts you choose, and never sells. Default triggers are a 5% drop in 24 hours, 15% below the 30-day high, or 7% below the 20-day average.",
+    lead: "Trench Digger buys dips on fixed rules that you configure and never sells.",
+    bullets: [
+      {
+        lead: "24-hour drop trigger:",
+        text: "buys when price falls by your chosen percentage in 24 hours. Default is 5%.",
+      },
+      {
+        lead: "Below 30-day high:",
+        text: "buys when price drops by your chosen percentage below its 30-day high. Default is 15%.",
+      },
+      {
+        lead: "Below 20-day average:",
+        text: "buys when price dips by your chosen percentage below its 20-day average. Default is 7%.",
+      },
+      {
+        lead: "Cross-checked market data.",
+        text: "Reads free Coinbase prices and checks them against Chainlink. It holds if the two disagree by more than about 2%.",
+      },
+      {
+        lead: "Protected by the News Gate.",
+        text: "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks.",
+      },
+    ],
+  },
+  {
+    id: "blue-chip",
+    name: "Blue Chip",
+    howItWorks: "10 tokenized stocks on Base, top 4 each month with volatility limit",
+    sells: "Yes",
+    availability: "Base mainnet only, coming later",
+    shortLine:
+      "is a stocks agent for 10 tokenized stocks on Base. It holds the 4 strongest each month with a volatility limit. Base mainnet only, coming later.",
+    lead: "Blue Chip is a monthly momentum agent built for 10 tokenized stocks on Base.",
+    bullets: [
+      {
+        lead: "Monthly top 4 selection.",
+        text: "Reviews 10 tokenized stocks on Base each month and holds the 4 strongest performers.",
+      },
+      {
+        lead: "Volatility limit.",
+        text: "Caps exposure when volatility rises above its set threshold.",
+      },
+      {
+        lead: "Base mainnet only, coming later.",
+        text: "Not active on testnets. Available only after Base mainnet launches.",
+      },
+    ],
+  },
+];
+
+export function formatRosterNames(entries: readonly DocsRosterEntry[] = DOCS_ROSTER): string {
+  const names = entries.map((entry) => entry.name);
+  if (names.length === 0) return "agents";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}

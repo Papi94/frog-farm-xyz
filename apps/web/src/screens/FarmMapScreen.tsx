@@ -108,7 +108,6 @@ export function FarmMapScreen() {
           onCreate={() => setPlantOpen(true)}
         />
       )}
-
       {partial && owned.data && (
         <div className="farm-home-error">
           <Notice>
@@ -192,7 +191,7 @@ export function FarmMapScreen() {
                 </span>
                 <span className="meadow-stat-chip" title="Vaults with active Farmhand permissions">
                   <Icon name="sprout" />
-                  <strong>{complete ? `${permitted} active` : "Reading…"}</strong>
+                  <strong>{complete && !partial ? `${permitted} active` : partial ? "Partial scan" : "Reading…"}</strong>
                 </span>
               </div>
             </div>
@@ -783,11 +782,12 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
 }
 
 function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
-  const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
+  const { config, name, origin, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
+  const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
 
   return (
     <article className={`ws-field ws-field-${scene}`}>
@@ -822,6 +822,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
           </span>
         </div>
       </div>
+      {partialOrigin && <Notice kind="warning">Origin not confirmed yet. {partialOrigin} Owner actions are off.</Notice>}
       {!state && !unverified && (
         error ? (
           <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>
