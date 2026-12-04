@@ -12,6 +12,7 @@ These files cover pairing an outside agent with a vault and the agent's permissi
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
 | [wordlist.json](wordlist.json) | The 256 fingerprint words. Never reorder or edit them. | D3 |
 | [vectors.json](vectors.json) | Shared vectors: EIP-712 hashes and signatures, bundles, links, rejection codes, fingerprints, `stateHash`. | D3 |
+| [tighten-vectors.json](tighten-vectors.json) | Shared permit-tightening cases for the web and Go indexer. | Copied byte for byte from PR #67 at `4e3f3cc9474581693a9368e9f4f1664066331800`. Update this fixture in both branches until D4 merges. |
 | [gen/main.go](gen/main.go) | Writes `vectors.json` with go-ethereum's `apitypes` and ABI packer, independently of `backend/internal/byo`. | D3 |
 | [cast-check.sh](cast-check.sh) | Cross-checks `vectors.json` with Foundry's `cast`. | D3 |
 
