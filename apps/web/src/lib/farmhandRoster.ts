@@ -18,6 +18,7 @@ export interface StrategyProfile {
   badge: string;
   tagline: string;
   howItDecides: string;
+  riskLine: string;
   markets: string;
   availability: string;
   activeArt: ArtAsset;
@@ -55,10 +56,11 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     schemaId: "weathervane.v1",
     name: "Weathervane",
     badge: "50-day trend",
-    tagline: "Holds 60% above its 50-day average plus 3%, moves to cash below minus 3%, and holds steady in between.",
-    howItDecides: "Fixed rules lead. Rides the 50-day trend, pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks, and checks your on-chain Chainlink floor.",
-    markets: "Hedera: BTC and ETH. Base: BTC and ETH.",
-    availability: "Permissions ready on live testnets. Hosted runner not active yet.",
+    tagline: "Rides the 50-day trend. In the market when the trend is up, in cash when it breaks.",
+    howItDecides: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around Fed and CPI announcements, USDC depegs, and for 72 hours after major crypto shocks.",
+    riskLine: "Can get whipsawed in choppy sideways markets, and sitting in cash during a sudden bounce can trail simply holding.",
+    markets: "Hedera testnet and Base: BTC and ETH.",
+    availability: "Permissions ready on live testnets. Hosted runner offline until launch.",
     activeArt: art.weathervane,
     restingArt: art.weathervaneResting,
   },
@@ -68,18 +70,20 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     name: "Trench Digger",
     badge: "Dip buyer",
     tagline: "Buys dips by amounts you set and never sells.",
-    howItDecides: "Watches your dip triggers cross-checked against Chainlink and pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
+    howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
+    riskLine: "Never sells and keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market.",
     markets: "Works on any whitelisted pair your vault permits.",
-    availability: "Configurable on the hire page using schema trench-digger.v1.",
+    availability: "Permissions ready on live testnets. Hosted runner offline until launch.",
     activeArt: art.trenchDigger,
     restingArt: art.trenchDigger,
   },
   {
     id: "blue-chip",
     name: "Blue Chip",
-    badge: "Coming later",
-    tagline: "Stocks agent on Base mainnet, coming later.",
-    howItDecides: "Built for tokenized stocks on Base mainnet with market-hours awareness and strict Chainlink price-floor protection.",
+    badge: "Tokenized stocks",
+    tagline: "Tokenized stocks specialist on Base mainnet, coming later.",
+    howItDecides: "Planned for tokenized stocks on Base mainnet with market-hours awareness and an on-chain Chainlink price check on every swap.",
+    riskLine: "Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.",
     markets: "Tokenized stocks on Base mainnet, coming later.",
     availability: "Coming later on Base mainnet.",
     activeArt: art.blueChipPepe,
@@ -89,11 +93,12 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "custom",
     name: "Bring your own agent",
-    badge: "Coming soon",
-    tagline: "Grant a scoped permit to your own bot or trading agent.",
-    howItDecides: "Not run by Frog Farm. Your vault still enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
+    badge: "Custom operator",
+    tagline: "Give your own bot or trading agent permission to trade.",
+    howItDecides: "Enter the operator wallet address your bot uses to submit swaps. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
+    riskLine: "Not operated or audited by Frog Farm. Bugs in your own bot can spend up to the full permission budget you sign.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
-    availability: "Coming soon. Paste your operator address when setting permissions.",
+    availability: "Paste your operator wallet address when setting permissions.",
     activeArt: art.customAgentFarmhand,
     restingArt: art.customAgentFarmhand,
     isOutsideAgent: true,

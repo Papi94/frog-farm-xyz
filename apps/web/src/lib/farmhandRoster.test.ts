@@ -81,7 +81,8 @@ function makeState(patch: Partial<VaultState> = {}): VaultState {
 describe("farmhandRoster copy and pure status derivation", () => {
   it("contains zero parentheses or em dashes in roster and decision-step copy", () => {
     for (const s of STRATEGY_ROSTER) {
-      const joined = `${s.name} ${s.badge} ${s.tagline} ${s.howItDecides} ${s.markets} ${s.availability}`;
+      expect(s.riskLine.length).toBeGreaterThan(20);
+      const joined = `${s.name} ${s.badge} ${s.tagline} ${s.howItDecides} ${s.riskLine} ${s.markets} ${s.availability}`;
       expect(joined).not.toContain("(");
       expect(joined).not.toContain(")");
       expect(joined).not.toContain("—");
