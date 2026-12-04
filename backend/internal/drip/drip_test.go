@@ -1307,3 +1307,142 @@ func TestRedactsLoggedErrors(t *testing.T) {
 		t.Fatal("RPC URL in the drip log")
 	}
 }
+
+// reconcile mutates records that HTTP readers return. Run several reconcilers (the worker's own ticker plus extra
+// goroutines calling it directly) while status reads, replays and Status() calls hammer the same records. Run under
+// -race, this proves every mutation and read goes through the service lock or a clone.
+func TestReconcileConcurrentWithStatusReads(t *testing.T) {
+	h := newHarness(t, func(c *Config) { c.RespondWithinSeconds = 1 })
+	h.chain.hold = true
+	to := freshAddr(t)
+	retryID := "race-0001-abcdef"
+	h.drip(to.Hex(), "good", "203.0.113.7", retryID)
+	zero := uint64(0)
+	h.chain.set(func() {
+		h.chain.hold, h.chain.hideReceipts, h.chain.lagNonce = false, true, &zero
+		_ = h.chain.mineLocked(h.chain.sent[0])
+	})
+	waitFor(t, func() bool {
+		h.clk.add(241 * time.Second)
+		return h.lastStatus(to) == StatusUnknown
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	for g := 0; g < 3; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				h.svc.reconcile(ctx)
+			}
+		}()
+	}
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				st := h.svc.Status(ctx, &to, "203.0.113.7")
+				if st.LastDrip != nil {
+					_ = h.svc.view(st.LastDrip) // read every field of the copy
+				}
+				req, _ := http.NewRequest("GET", h.srv.URL+PathStatus+"?address="+to.Hex(), nil)
+				if res, err := http.DefaultClient.Do(req); err == nil {
+					io.Copy(io.Discard, res.Body)
+					res.Body.Close()
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctx.Err() == nil {
+			body := fmt.Sprintf(`{"address":%q,"turnstileToken":"x","idempotencyKey":%q}`, to.Hex(), retryID)
+			req, _ := http.NewRequest("POST", h.srv.URL+PathDrip, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if res, err := http.DefaultClient.Do(req); err == nil {
+				io.Copy(io.Discard, res.Body)
+				res.Body.Close()
+			}
+		}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	// The receipts appear while everything above is running: reconcile now writes.
+	h.chain.set(func() { h.chain.hideReceipts, h.chain.lagNonce = false, nil })
+	waitFor(t, func() bool { return h.lastStatus(to) == StatusPartial })
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	wg.Wait()
+
+	d := h.status(to)["lastDrip"].(map[string]any)
+	if tr := d["transfers"].([]any)[0].(map[string]any); tr["status"] != LegConfirmed {
+		t.Fatalf("native %v", tr)
+	}
+	// Applied once, however many reconcilers raced: one "reconciled" log line for the native transfer.
+	if n := strings.Count(h.logs.String(), `msg="drip transfer reconciled"`); n != 1 {
+		t.Fatalf("reconciled %d times", n)
+	}
+}
+
+// Records finished by older builds are relabelled on load: a broadcast transfer that ended failed becomes unknown,
+// and the drip takes today's status, so the API and replay no longer call it "nothing paid".
+func TestMigratesLegacyFailedShapes(t *testing.T) {
+	h := newHarness(t, nil)
+	a, b := freshAddr(t), freshAddr(t)
+	h.drip(a.Hex(), "good", "203.0.113.7")
+	h.stop()
+	path := filepath.Join(h.dir, logName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	var base Record
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &base); err != nil {
+		t.Fatal(err)
+	}
+	idem := hashHex([]byte("idem\x00legacy-key-0001"))
+	// Shape 1 (dbb54ec / 375e027): every attempt dropped, transfer "failed", drip "failed".
+	broadcastFailed := base.clone()
+	broadcastFailed.ID, broadcastFailed.IdemHash = "drip_legacy_failed", idem
+	for _, l := range broadcastFailed.Legs {
+		l.Dropped = []string{l.TxHash}
+		l.Status, l.Nonce, l.TxHash, l.RawTx, l.PinnedNonce = LegFailed, nil, "", "", nil
+	}
+	broadcastFailed.Status = StatusFailed
+	// Shape 2 (dbb54ec): every transfer reverted, drip "failed".
+	reverted := base.clone()
+	reverted.ID, reverted.Address, reverted.IPHash = "drip_legacy_reverted", b, "other"
+	for _, l := range reverted.Legs {
+		l.Status = LegReverted
+	}
+	reverted.Status = StatusFailed
+	var buf bytes.Buffer
+	for _, r := range []*Record{broadcastFailed, reverted} {
+		j, _ := json.Marshal(r)
+		buf.Write(j)
+		buf.WriteByte('\n')
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	if got := h.lastStatus(a); got != StatusUnknown {
+		t.Fatalf("legacy broadcast-failed drip is %q", got)
+	}
+	if got := h.lastStatus(b); got != StatusReverted {
+		t.Fatalf("legacy all-reverted drip is %q", got)
+	}
+	// The key replays the relabelled drip (possibly paid), never starting a new payment.
+	r := h.drip(a.Hex(), "x", "203.0.113.20", "legacy-key-0001")
+	if r.code != 502 || r.body["error"] != "drip-unknown" {
+		t.Fatalf("replay: %d %s", r.code, r.raw)
+	}
+	wantErr(t, h.drip(a.Hex(), "good", "203.0.113.21"), 429, "address-cooldown")
+	wantErr(t, h.drip(b.Hex(), "good", "203.0.113.22"), 429, "address-cooldown")
+	if n := h.chain.sentCount(); n != 3 {
+		t.Fatalf("sent %d", n)
+	}
+}

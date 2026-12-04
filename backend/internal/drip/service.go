@@ -73,6 +73,11 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 
+	// mu guards the store and every Record and Leg in it. Every write to a Record happens with mu held. Goroutines
+	// other than the worker read Records only with mu held and hand out clones (await, Status, refusals), never the
+	// live pointers. The worker (Run: process, signSend, awaitLeg, legError, reconcile) is the only writer; outside mu
+	// it reads only fields that never change after creation (ID, Address, Asset, Amount, Decimals, Token) or values it
+	// copied under mu.
 	mu        sync.Mutex
 	done      map[string]chan struct{}
 	queue     chan string
@@ -178,15 +183,27 @@ func migrateLegs(rec *Record, log *slog.Logger) bool {
 			changed = true
 			log.Warn("drip migration: unpinned dropped transfer marked unknown", "id", rec.ID, "asset", l.Asset)
 		}
+		// Older builds ended a broadcast transfer as failed after its attempts. It may have executed.
+		if l.Status == LegFailed && l.everBroadcast() {
+			l.Status, l.Error = LegUnknown, "failed after broadcast under an older build; possibly paid, never signed again"
+			changed = true
+			log.Warn("drip migration: broadcast transfer marked unknown", "id", rec.ID, "asset", l.Asset)
+		}
 	}
-	if changed && rec.Status == StatusPending {
-		done := true
-		for _, l := range rec.Legs {
-			done = done && l.terminal()
+	done := true
+	for _, l := range rec.Legs {
+		done = done && l.terminal()
+	}
+	// A finished drip is classified again with today's rules: older builds labelled an all-reverted drip, or one with
+	// a broadcast transfer, as failed.
+	if done && rec.Status != StatusPending {
+		if st := finalStatus(rec.Legs); st != rec.Status {
+			log.Warn("drip migration: status relabelled", "id", rec.ID, "from", rec.Status, "to", st)
+			rec.Status = st
+			changed = true
 		}
-		if done {
-			rec.Status = finalStatus(rec.Legs)
-		}
+	} else if done && changed {
+		rec.Status = finalStatus(rec.Legs)
 	}
 	return changed
 }
@@ -781,9 +798,9 @@ func (s *Service) legError(ctx context.Context, rec *Record, i int, msg string) 
 		s.giveUpLocked(l)
 	}
 	s.persistLocked(rec)
-	failed := l.terminal()
+	failed, attempts, errText, status := l.terminal(), l.Attempts, l.Error, l.Status
 	s.mu.Unlock()
-	s.log.Warn("drip transfer error", "id", rec.ID, "asset", l.Asset, "attempt", l.Attempts, "failed", failed, "err", l.Error)
+	s.log.Warn("drip transfer error", "id", rec.ID, "asset", l.Asset, "attempt", attempts, "status", status, "err", errText)
 	if !failed {
 		sleep(ctx, 5*s.cfg.PollInterval)
 	}
@@ -889,6 +906,7 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 	l := rec.Legs[i]
 	hash := common.HexToHash(l.TxHash)
 	nonce := *l.Nonce
+	broadcastAt := l.BroadcastAt
 	s.mu.Unlock()
 	freeSeen, usedSeen := 0, 0
 	for ctx.Err() == nil {
@@ -904,7 +922,7 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 		notFound := err == nil || errors.Is(err, ethereum.NotFound)
 		if !notFound {
 			freeSeen, usedSeen = 0, 0
-		} else if s.now().Sub(l.BroadcastAt) >= s.cfg.DropAfter {
+		} else if s.now().Sub(broadcastAt) >= s.cfg.DropAfter {
 			mined, nerr := s.chain.NonceAt(ctx, s.signer.Address(), nil)
 			switch {
 			case nerr != nil:
@@ -917,7 +935,7 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 					s.bumpNonceLocked(nonce)
 					s.persistLocked(rec)
 					s.mu.Unlock()
-					s.log.Error("drip transfer unknown: nonce used without a receipt; possibly paid", "id", rec.ID, "asset", l.Asset, "tx", l.TxHash, "nonce", nonce, "minedNonce", mined)
+					s.log.Error("drip transfer unknown: nonce used without a receipt; possibly paid", "id", rec.ID, "asset", l.Asset, "tx", hash.Hex(), "nonce", nonce, "minedNonce", mined)
 					return
 				}
 			default:
@@ -930,10 +948,11 @@ func (s *Service) awaitLeg(ctx context.Context, rec *Record, i int) {
 					if l.Attempts >= s.cfg.MaxAttempts {
 						s.giveUpLocked(l)
 					}
+					attempts, status := l.Attempts, l.Status
 					s.persistLocked(rec)
 					s.mu.Unlock()
-					s.log.Warn("drip transfer dropped", "id", rec.ID, "asset", l.Asset, "tx", l.Dropped[len(l.Dropped)-1],
-						"nonce", nonce, "minedNonce", mined, "attempts", l.Attempts, "status", l.Status)
+					s.log.Warn("drip transfer dropped", "id", rec.ID, "asset", l.Asset, "tx", hash.Hex(),
+						"nonce", nonce, "minedNonce", mined, "attempts", attempts, "status", status)
 					return
 				}
 			}
@@ -997,14 +1016,18 @@ func (s *Service) reconcile(ctx context.Context) {
 				continue
 			}
 			s.mu.Lock()
-			if it.leg.Status == LegUnknown {
+			applied := it.leg.Status == LegUnknown
+			if applied {
 				applyReceipt(it.leg, rc)
 				it.leg.TxHash = h
 				it.rec.Status = finalStatus(it.rec.Legs)
 				s.persistLocked(it.rec)
 			}
+			id, asset, legStatus, dripStatus := it.rec.ID, it.leg.Asset, it.leg.Status, it.rec.Status
 			s.mu.Unlock()
-			s.log.Info("drip transfer reconciled", "id", it.rec.ID, "asset", it.leg.Asset, "tx", h, "status", it.leg.Status, "drip", it.rec.Status)
+			if applied {
+				s.log.Info("drip transfer reconciled", "id", id, "asset", asset, "tx", h, "status", legStatus, "drip", dripStatus)
+			}
 			break
 		}
 	}

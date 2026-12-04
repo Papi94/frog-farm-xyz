@@ -61,7 +61,9 @@ has a receipt, the transfer takes that outcome and the drip is classified again.
 
 **Migration:** records written before nonces were pinned are fixed on load. A recorded signature pins its own nonce.
 A dropped transfer that was waiting to be signed again has lost its earlier nonce, so it becomes `unknown` and is never
-signed again.
+signed again. A transfer that an older build ended as `failed` after it was broadcast becomes `unknown`. Every finished
+drip is classified again with today's rules: for example, an older all-reverted drip labelled `failed` becomes
+`reverted`.
 
 **Kill switch timing:** pausing (the pause file or `enabled: false`) stops new requests at once. It also stops the
 worker from signing any further transfer of drips already accepted. Those stay `pending` and continue within about
