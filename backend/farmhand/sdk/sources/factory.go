@@ -78,7 +78,7 @@ func init() {
 	})
 	RegisterRole(sdk.RoleChainlinkRound, func(market string, env Env) (sdk.AnySource, error) {
 		feed, ok := env.Feeds[market]
-		if !ok || env.Caller == nil {
+		if !ok || env.Caller == nil || feed == (common.Address{}) {
 			return nil, fmt.Errorf("no Chainlink feed configured for %s", market)
 		}
 		src := NewChainlinkRound(env.Caller, feed, market, 0)
@@ -113,6 +113,9 @@ func ForNeeds(needs []sdk.SignalNeed, markets []string, env Env) ([]sdk.AnySourc
 			ms = []string{""}
 		}
 		for _, m := range ms {
+			if n.PerAsset && !ValidMarket(m) {
+				return nil, fmt.Errorf("invalid market %q; use a name such as BTC-USD", m)
+			}
 			src, err := Build(n.Role, m, env)
 			if err != nil {
 				return nil, err

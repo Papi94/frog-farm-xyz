@@ -191,3 +191,20 @@ func TestTrenchDiggerThroughTheRunner(t *testing.T) {
 		t.Fatalf("second tick: %+v", rec.SDK)
 	}
 }
+
+func TestSDKBookFromAuditLog(t *testing.T) {
+	order := `{"side":"buy","asset":"tWBTC","grantId":1,"tokenIn":"0x1","tokenOut":"0x2","requested":10,"amountIn":10,"limitedBy":"request"}`
+	line := func(exec string) string {
+		return `{"time":"2026-12-03T16:00:00Z","dryRun":false,"sdk":{"outcome":{"strategy":"td","order":` + order + `}},"execution":` + exec + "}\n"
+	}
+	log := line(`{"status":"confirmed","submitted":true,"signed":true,"executed":[{"amountIn":7}]}`) + // no amountOut
+		line(`{"status":"dry-run","simulation":{"ok":true}}`) + // a dry run in a live book: skipped
+		`{"time":"2026-12-03T16:05:00Z","sdk":{"outc` // truncated by a crash
+	book, err := sdkBookFrom(strings.NewReader(log), "td")
+	if err != nil || len(book) != 1 || book[0].Amount.Int64() != 7 || book[0].Out != nil {
+		t.Fatalf("book %+v %v", book, err)
+	}
+	if _, err := sdkBookFrom(strings.NewReader(`{"time":`+"\n"+line(`{"status":"confirmed","submitted":true}`)), "td"); err == nil {
+		t.Fatal("a corrupt line before the end must fail")
+	}
+}

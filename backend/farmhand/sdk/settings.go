@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/crypto"
 )
@@ -79,7 +81,10 @@ func LoadSettings(codec SettingsCodec, raw []byte) (Settings, error) {
 var schemaIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}\.v[1-9][0-9]{0,2}$`)
 
 // DecodeStrict decodes one JSON object into v. It rejects documents over MaxSettingsBytes, unknown fields, repeated
-// member names at any depth (JSON parsers disagree on which repeated value wins), a byte order mark, and trailing data.
+// member names at any depth (JSON parsers disagree on which repeated value wins), a byte order mark, trailing data,
+// and member names that match a field only case-insensitively: encoding/json would accept "COOLDOWNHOURS" or a Kelvin
+// sign for "k", so DecodeStrict requires the exact spelling of each JSON tag. json.RawMessage fields are left for the
+// caller to decode, with DecodeStrict again.
 func DecodeStrict(raw []byte, v any) error {
 	if len(raw) > MaxSettingsBytes {
 		return fmt.Errorf("document exceeds %d bytes", MaxSettingsBytes)
@@ -88,6 +93,9 @@ func DecodeStrict(raw []byte, v any) error {
 		return errors.New("document starts with a byte order mark")
 	}
 	if err := checkDuplicateKeys(raw); err != nil {
+		return err
+	}
+	if err := checkExactKeys(raw, reflect.TypeOf(v)); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -148,4 +156,99 @@ func checkDuplicateKeys(raw []byte) error {
 		return nil
 	}
 	return walk(0)
+}
+
+var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
+
+// checkExactKeys walks the document alongside the target type and requires every member of an object decoded into a
+// struct to be exactly one of the struct's JSON names.
+func checkExactKeys(raw []byte, t reflect.Type) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc any
+	if err := dec.Decode(&doc); err != nil {
+		return fmt.Errorf("decode: %w", err)
+	}
+	return exactKeys(doc, t, 0)
+}
+
+func exactKeys(v any, t reflect.Type, depth int) error {
+	if depth > 32 {
+		return errors.New("document nests too deeply")
+	}
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t == rawMessageType {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return nil // a type error, which the decoder reports
+		}
+		fields := jsonFields(t)
+		for k, val := range obj {
+			ft, ok := fields[k]
+			if !ok {
+				return errors.New("unknown or misspelled member")
+			}
+			if err := exactKeys(val, ft, depth+1); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		if arr, ok := v.([]any); ok {
+			for _, el := range arr {
+				if err := exactKeys(el, t.Elem(), depth+1); err != nil {
+					return err
+				}
+			}
+		}
+	case reflect.Map:
+		if obj, ok := v.(map[string]any); ok {
+			for _, val := range obj {
+				if err := exactKeys(val, t.Elem(), depth+1); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// jsonFields maps a struct's exact JSON member names to their types, following encoding/json's naming.
+func jsonFields(t reflect.Type) map[string]reflect.Type {
+	out := map[string]reflect.Type{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if f.Anonymous && name == "" {
+			ft := f.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				for k, v := range jsonFields(ft) {
+					if _, dup := out[k]; !dup {
+						out[k] = v
+					}
+				}
+				continue
+			}
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		out[name] = f.Type
+	}
+	return out
 }

@@ -256,6 +256,13 @@ func TestParseCoinbaseCandlesRejects(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+	if _, err := ParseCoinbaseCandles([]byte(`[[1796367600,1,2,1,1,-5]]`), time.Hour); err == nil {
+		t.Error("negative volume accepted")
+	}
+	// A volume too large for the price scale is fine.
+	if _, err := ParseCoinbaseCandles([]byte(`[[1796367600,1,2,1,1,123456789012345678901234567890]]`), time.Hour); err != nil {
+		t.Errorf("huge volume rejected: %v", err)
+	}
 	cs, err := ParseCoinbaseCandles([]byte(`[[1796367600,1.2e-5,2.5e-5,2e-5,2e-5,1e3]]`), time.Hour)
 	if err != nil || cs[0].LowE8 != 1200 || cs[0].HighE8 != 2500 {
 		t.Fatalf("exponents: %+v %v", cs, err)
@@ -396,6 +403,13 @@ func TestForNeeds(t *testing.T) {
 	}
 	if _, err := ForNeeds(needs, []string{"SOL-USD"}, env); err == nil {
 		t.Fatal("missing feed accepted")
+	}
+	env.Feeds["SOL-USD"] = common.Address{}
+	if _, err := ForNeeds(needs, []string{"SOL-USD"}, env); err == nil {
+		t.Fatal("zero feed accepted")
+	}
+	if _, err := ForNeeds(needs, []string{"btc/usd"}, env); err == nil {
+		t.Fatal("malformed market accepted")
 	}
 	if _, err := ForNeeds([]sdk.SignalNeed{{Role: "binance.ticker"}}, nil, env); err == nil {
 		t.Fatal("unknown role accepted")

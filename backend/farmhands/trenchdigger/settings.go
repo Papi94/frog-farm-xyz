@@ -173,7 +173,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 	if !atLeast(gap, "0.1") || !atMost(gap, "10") {
 		return Settings{}, errors.New("maxSourceGapPct must be within 0.1 and 10")
 	}
-	// A gap limit rounds down: the Farmhand holds on a gap at or above the rounded limit.
+	// A gap limit rounds down, and the Farmhand holds on a gap at or above it, so it never tolerates more than written.
 	if s.MaxSourceGapBps, err = ratio(gap, 100, false); err != nil {
 		return Settings{}, fmt.Errorf("maxSourceGapPct: %w", err)
 	}

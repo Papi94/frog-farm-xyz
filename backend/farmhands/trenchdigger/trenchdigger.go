@@ -10,7 +10,7 @@
 // every size to the permit. A cooldown and a daily limit pace the buys.
 //
 // Prices: the triggers read Coinbase's public market data by default, and the current price is always cross-checked
-// against the asset's Chainlink round. When the two differ by more than maxSourceGapPct, it holds. With priceSource
+// against the asset's Chainlink round. When the two differ by maxSourceGapPct or more, it holds. With priceSource
 // chainlink, the current price is the Chainlink round and Coinbase is the cross-check; the history behind the
 // look-back triggers always comes from Coinbase candles.
 //
@@ -61,7 +61,7 @@ var journal = map[sdk.Code]string{
 	CodeNoDip:      "Held. No dip big enough yet. The closest trigger waits for {need} and {asset} is down {depth}.",
 	CodeCooldown:   "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
 	CodeMaxBuys:    "Held. Already bought {count} times in the last 24 hours, the most allowed.",
-	CodeSourceGap:  "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, more than the {limit} allowed.",
+	CodeSourceGap:  "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, at or above the {limit} limit.",
 	CodeNoHistory:  "Held. Not enough price history to check the {trigger} trigger.",
 	CodeMismatch:   "Held. The settings do not match this vault, chain or asset.",
 	CodeBookUnread: "Held. Past buys could not be read, so the pace cannot be checked.",
@@ -138,7 +138,7 @@ func (t *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if !okR {
 		return hold(sdk.R(sdk.CodeSourceStale, sdk.Name("source", sdk.SignalKey(sdk.RoleChainlinkRound, market))))
 	}
-	if gap := sdk.GapBps(tick.Value.PriceE8, round.Value.AnswerE8); gap > s.MaxSourceGapBps {
+	if gap := sdk.GapBps(tick.Value.PriceE8, round.Value.AnswerE8); gap >= s.MaxSourceGapBps {
 		return hold(sdk.R(CodeSourceGap, sdk.Bps("gap", gap), sdk.Bps("limit", s.MaxSourceGapBps),
 			sdk.PriceE8("coinbase", tick.Value.PriceE8), sdk.PriceE8("chainlink", round.Value.AnswerE8)))
 	}

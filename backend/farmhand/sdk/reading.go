@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"sync"
 	"time"
 )
 
@@ -19,15 +18,19 @@ type Reading[T any] struct {
 	Value     T             `json:"value"`
 }
 
-// Fresh reports whether the reading's data is at most MaxAge old at now and not from the future. A reading without a
-// time or a max age is never fresh.
+// Fresh reports whether the reading's data is at most MaxAge old at now and at most FutureSkew ahead of it. A reading
+// without a time or a max age is never fresh.
 func (r Reading[T]) Fresh(now time.Time) bool { return fresh(r.At, r.MaxAge, now) }
 
 // Age is how old the reading's data is at now.
 func (r Reading[T]) Age(now time.Time) time.Duration { return now.Sub(r.At) }
 
+// FutureSkew is how far after now a reading's time may be and still count as fresh. The runner takes the tick time
+// before it fetches, so a ticker trade can land a moment after it; anything further ahead is treated as bad data.
+const FutureSkew = 30 * time.Second
+
 func fresh(at time.Time, maxAge time.Duration, now time.Time) bool {
-	return !at.IsZero() && maxAge > 0 && !at.After(now) && now.Sub(at) <= maxAge
+	return !at.IsZero() && maxAge > 0 && !at.After(now.Add(FutureSkew)) && now.Sub(at) <= maxAge
 }
 
 // SignalSource fetches one kind of typed reading. Implementations bound their own time, response size, and parsing,
@@ -113,45 +116,86 @@ type FetchStatus struct {
 // ErrSourceTimeout marks a source that did not answer within the gather timeout.
 var ErrSourceTimeout = errors.New("signal source timed out")
 
+// gatherGrace is how long Gather waits past the timeout for sources that ignore their context.
+const gatherGrace = time.Second
+
+type fetched struct {
+	sig Signal
+	st  FetchStatus
+}
+
 // Gather fetches every source concurrently, each bounded by timeout, and returns the readings by source name plus a
 // status per source sorted by name. A failed source is simply absent from the map; the engine then treats any
-// required signal it should have produced as stale. Error text is not returned, because it can carry URLs.
+// required signal it should have produced as stale. Error text is not returned, because it can carry URLs. A source
+// that panics counts as failed, and Gather returns by the timeout plus a short grace even if a source ignores its
+// context; such a source counts as timed out.
 func Gather(ctx context.Context, sources []AnySource, timeout time.Duration) (map[string]Signal, []FetchStatus) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	out := make(map[string]Signal, len(sources))
-	status := make([]FetchStatus, 0, len(sources))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for _, src := range sources {
-		wg.Add(1)
-		go func(src AnySource) {
-			defer wg.Done()
+	names := make([]string, len(sources))
+	results := make(chan fetched, len(sources))
+	for i, src := range sources {
+		names[i] = safeName(src, i)
+		go func(src AnySource, name string) {
+			res := fetched{st: FetchStatus{Source: name, Category: "error"}}
+			defer func() {
+				if recover() != nil {
+					res = fetched{st: FetchStatus{Source: name, Category: "error"}}
+				}
+				results <- res
+			}()
 			cctx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
 			sig, err := src.FetchSignal(cctx)
-			st := FetchStatus{Source: src.Name(), OK: err == nil}
 			switch {
 			case err == nil:
+				res = fetched{sig: sig, st: FetchStatus{Source: name, OK: true}}
 			case errors.Is(err, context.DeadlineExceeded) || errors.Is(cctx.Err(), context.DeadlineExceeded):
-				st.Category = "timeout"
-			default:
-				st.Category = "error"
+				res.st.Category = "timeout"
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err == nil {
-				if _, dup := out[sig.Source]; dup {
-					st.OK, st.Category = false, "mismatch"
+		}(src, names[i])
+	}
+	out := make(map[string]Signal, len(sources))
+	status := make([]FetchStatus, 0, len(sources))
+	seen := map[string]bool{}
+	deadline := time.NewTimer(timeout + gatherGrace)
+	defer deadline.Stop()
+collect:
+	for range sources {
+		select {
+		case r := <-results:
+			seen[r.st.Source] = true
+			if r.st.OK {
+				if _, dup := out[r.sig.Source]; dup {
+					r.st.OK, r.st.Category = false, "mismatch"
 				} else {
-					out[sig.Source] = sig
+					out[r.sig.Source] = r.sig
 				}
 			}
-			status = append(status, st)
-		}(src)
+			status = append(status, r.st)
+		case <-deadline.C:
+			break collect
+		case <-ctx.Done():
+			break collect
+		}
 	}
-	wg.Wait()
+	for _, n := range names {
+		if !seen[n] {
+			seen[n] = true
+			status = append(status, FetchStatus{Source: n, Category: "timeout"})
+		}
+	}
 	sort.Slice(status, func(i, j int) bool { return status[i].Source < status[j].Source })
 	return out, status
+}
+
+// safeName returns a source's name, or a placeholder if Name panics.
+func safeName(src AnySource, i int) (name string) {
+	defer func() {
+		if recover() != nil {
+			name = fmt.Sprintf("source-%d", i)
+		}
+	}()
+	return src.Name()
 }

@@ -33,6 +33,9 @@ const clockSkew = 30 * time.Second
 
 var productPattern = regexp.MustCompile(`^[A-Z0-9]{2,10}-[A-Z]{2,6}$`)
 
+// ValidMarket reports whether m is a well-formed market name, such as "BTC-USD".
+func ValidMarket(m string) bool { return productPattern.MatchString(m) }
+
 // CoinbaseTicker reads a product's last trade price from GET /products/{id}/ticker. The reading's time is the trade
 // time, so a market without recent trades goes stale.
 type CoinbaseTicker struct {
@@ -194,11 +197,15 @@ func ParseCoinbaseCandles(body []byte, interval time.Duration) (sdk.Candles, err
 		if err != nil || ts <= 0 || secs <= 0 || ts%secs != 0 {
 			return nil, fmt.Errorf("%w: candle time is not an aligned unix time", ErrFetch)
 		}
-		var v [5]int64
-		for i := 1; i < 6; i++ {
+		var v [4]int64
+		for i := 1; i < 5; i++ {
 			if v[i-1], err = numberE8(r[i]); err != nil {
 				return nil, err
 			}
+		}
+		// Volume is only checked to be a non-negative number: it can exceed what prices fit in, and is not used.
+		if vol, ok := new(big.Rat).SetString(r[5].String()); !ok || vol.Sign() < 0 || len(r[5]) > 64 {
+			return nil, fmt.Errorf("%w: malformed volume", ErrFetch)
 		}
 		low, high, open, cls := v[0], v[1], v[2], v[3]
 		if low <= 0 || low > open || low > cls || high < open || high < cls {

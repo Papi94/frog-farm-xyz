@@ -104,33 +104,33 @@ func Name(key, s string) Field { return Field{Key: key, Kind: KindName, Text: s}
 // Validate checks the field's key and that its value matches its kind.
 func (f Field) Validate() error {
 	if !keyPattern.MatchString(f.Key) {
-		return fmt.Errorf("invalid field key %q", f.Key)
+		return errors.New("invalid field key")
 	}
 	switch f.Kind {
 	case KindBps, KindCount, KindSeconds, KindTime, KindPriceE8:
 		if f.Raw != nil || f.Text != "" || f.Decimals != 0 {
-			return fmt.Errorf("field %s: %s carries only an integer", f.Key, f.Kind)
+			return errors.New("an integer field carries another value")
 		}
 		if f.Kind != KindBps && f.Int < 0 {
-			return fmt.Errorf("field %s: %s must not be negative", f.Key, f.Kind)
+			return errors.New("a count, duration, time, or price is negative")
 		}
 	case KindAmount:
 		if f.Raw == nil || f.Raw.Sign() < 0 || f.Raw.BitLen() > 256 || f.Decimals > 36 || f.Int != 0 {
-			return fmt.Errorf("field %s: invalid amount", f.Key)
+			return errors.New("invalid amount field")
 		}
 		if !symbolPattern.MatchString(f.Text) {
-			return fmt.Errorf("field %s: invalid amount symbol", f.Key)
+			return errors.New("invalid amount symbol")
 		}
 	case KindSymbol:
 		if !symbolPattern.MatchString(f.Text) || f.Raw != nil || f.Int != 0 {
-			return fmt.Errorf("field %s: invalid symbol", f.Key)
+			return errors.New("invalid symbol field")
 		}
 	case KindName:
 		if !namePattern.MatchString(f.Text) || f.Raw != nil || f.Int != 0 {
-			return fmt.Errorf("field %s: invalid name", f.Key)
+			return errors.New("invalid name field")
 		}
 	default:
-		return fmt.Errorf("field %s: unknown kind %q", f.Key, f.Kind)
+		return errors.New("unknown field kind")
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func R(code Code, fields ...Field) Reason { return Reason{Code: code, Fields: fi
 // Validate checks the code, the field count, unique keys, and every field.
 func (r Reason) Validate() error {
 	if !r.Code.Valid() {
-		return fmt.Errorf("invalid reason code %q", r.Code)
+		return errors.New("invalid reason code")
 	}
 	if len(r.Fields) > MaxReasonFields {
 		return fmt.Errorf("reason %s has more than %d fields", r.Code, MaxReasonFields)

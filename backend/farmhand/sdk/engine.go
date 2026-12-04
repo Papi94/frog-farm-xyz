@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"time"
+	"unicode/utf8"
 )
 
 // Engine evaluates one strategy with its settings. It is the pure part of the runner: it reads only the snapshot it
@@ -34,6 +35,9 @@ type Engine struct {
 	settings Settings
 	parts    Parts
 	opts     Options
+	// Names are read once, at construction, so a misbehaving Name never runs on a tick.
+	guardNames []string
+	sizerName  string
 }
 
 // Options tunes the engine.
@@ -59,9 +63,10 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if parts.Strategy == nil {
 		return nil, fmt.Errorf("%s: build returned no strategy", spec.Name)
 	}
-	if parts.Strategy.Name() != spec.Name || parts.Strategy.Version() != spec.Version {
-		return nil, fmt.Errorf("%s: strategy reports %s %s, spec says %s %s", spec.Name, parts.Strategy.Name(),
-			parts.Strategy.Version(), spec.Name, spec.Version)
+	sname, err1 := callName(parts.Strategy.Name)
+	sver, err2 := callName(parts.Strategy.Version)
+	if err1 != nil || err2 != nil || sname != spec.Name || sver != spec.Version {
+		return nil, fmt.Errorf("%s: the strategy's name and version must match the spec, %s %s", spec.Name, spec.Name, spec.Version)
 	}
 	if parts.Sizer == nil {
 		parts.Sizer = RequestSizer{}
@@ -72,7 +77,52 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if opts.MinTradeE8 <= 0 {
 		opts.MinTradeE8 = 100_000_000
 	}
-	return &Engine{spec: spec, settings: set, parts: parts, opts: opts}, nil
+	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts}
+	for i, g := range parts.Guards {
+		if g == nil {
+			return nil, fmt.Errorf("%s: guard %d is nil", spec.Name, i)
+		}
+		name, err := callName(g.Name)
+		if err != nil || !rolePattern.MatchString(name) && !specNamePattern.MatchString(name) || len(name) > 48 {
+			return nil, fmt.Errorf("%s: guard %d needs a short lowercase name", spec.Name, i)
+		}
+		e.guardNames = append(e.guardNames, name)
+	}
+	if e.sizerName, err = callName(parts.Sizer.Name); err != nil || len(e.sizerName) > 48 {
+		return nil, fmt.Errorf("%s: sizer needs a short name", spec.Name)
+	}
+	return e, nil
+}
+
+func callName(f func() string) (name string, err error) {
+	defer func() {
+		if recover() != nil {
+			name, err = "", errPanic
+		}
+	}()
+	return f(), nil
+}
+
+// view returns a deep copy of the snapshot with a freshly decoded settings value, so no call can change what the
+// next call, or the next tick, reads.
+func (e *Engine) view(snap Snapshot) (Snapshot, error) {
+	v := snap.Clone()
+	val, err := e.spec.Settings.Decode(e.settings.Raw)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	v.Settings.Value = val
+	return v, nil
+}
+
+// maxErrorBytes bounds Outcome.Error.
+const maxErrorBytes = 200
+
+func boundError(s string) string {
+	if len(s) <= maxErrorBytes {
+		return s
+	}
+	return s[:maxErrorBytes]
 }
 
 // Spec returns the engine's strategy spec.
@@ -153,10 +203,9 @@ type Outcome struct {
 func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	snap = snap.Clone()
 	snap.Settings = e.Settings()
-	snap.Settings.Value = e.settings.Value
 	o := Outcome{
 		Strategy: e.spec.Name, Version: e.spec.Version, Rulebook: e.spec.Rulebook,
-		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: snap.Asset.Token.Symbol,
+		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
 	}
 	ctxFields := []Field{}
 	if symbolPattern.MatchString(snap.Asset.Token.Symbol) {
@@ -215,46 +264,56 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		return hold("signals", R(CodeSourceStale, Name("source", stale.Key)))
 	}
 
+	if _, err := e.view(snap); err != nil {
+		o.Error = "settings no longer decode"
+		return hold("input", R(CodeConfigError))
+	}
+	fresh := func() Snapshot { v, _ := e.view(snap); return v }
+
 	// 5. guards, pre
 	var caps []capLimit
-	for _, g := range e.parts.Guards {
-		c, err := callGuard(func() Check { return g.Pre(ctx, snap.Clone()) })
+	for i, g := range e.parts.Guards {
+		gname := e.guardNames[i]
+		c, err := callGuard(func() Check { return g.Pre(ctx, fresh()) })
 		if err != nil {
-			o.Error = "guard " + g.Name() + " pre: " + err.Error()
-			return hold("guard:"+g.Name(), R(CodeStrategyError))
+			o.Error = "guard " + gname + " pre: " + err.Error()
+			return hold("guard:"+gname, R(CodeStrategyError))
 		}
 		if r, stop, bad := e.vetoed(c, &o); stop {
 			if bad {
-				return hold("guard:"+g.Name(), R(CodeInvalidIntent))
+				return hold("guard:"+gname, R(CodeInvalidIntent))
 			}
-			return hold("guard:"+g.Name(), r)
+			return hold("guard:"+gname, r)
 		}
 		if c.CapIn != nil {
-			caps = append(caps, capLimit{"guard:" + g.Name(), c.CapIn})
-			if c.CapReason != nil && c.CapReason.Validate() == nil {
+			caps = append(caps, capLimit{"guard:" + gname, cloneInt(c.CapIn)})
+			if c.CapReason != nil && c.CapReason.Validate() == nil && len(o.Caps) < MaxReasons {
 				o.Caps = append(o.Caps, c.CapReason.clone())
 			}
 		}
 	}
 
 	// 6. strategy
-	in, reasons, err := callDecide(func() (Intent, []Reason) { return e.parts.Strategy.Decide(ctx, snap.Clone()) })
+	in, reasons, err := callDecide(func() (Intent, []Reason) { return e.parts.Strategy.Decide(ctx, fresh()) })
 	if err != nil {
 		o.Error = "strategy: " + err.Error()
 		return hold("strategy", R(CodeStrategyError))
 	}
-	o.Intent = &Intent{Action: in.Action, Asset: in.Asset, AmountIn: cloneInt(in.AmountIn)}
+	// From here on the engine works on its own copy of the request, and records the intent and reasons only after
+	// they validate, so nothing unbounded from the strategy reaches the audit log.
+	in.AmountIn = cloneInt(in.AmountIn)
 	if err := validateReasons(reasons); err != nil {
-		o.Error = "strategy reasons: " + err.Error()
+		o.Error = boundError("strategy reasons: " + err.Error())
 		return hold("intent", R(CodeInvalidIntent))
 	}
+	if err := in.Validate(snap.Asset.Token.Symbol); err != nil {
+		o.Error = boundError("strategy intent: " + err.Error())
+		return hold("intent", R(CodeInvalidIntent))
+	}
+	o.Intent = &Intent{Action: in.Action, Asset: in.Asset, AmountIn: cloneInt(in.AmountIn)}
 	o.Reasons = make([]Reason, len(reasons))
 	for i, r := range reasons {
 		o.Reasons[i] = r.clone()
-	}
-	if err := in.Validate(snap.Asset.Token.Symbol); err != nil {
-		o.Error = "strategy intent: " + err.Error()
-		return hold("intent", R(CodeInvalidIntent))
 	}
 	if in.Action == ActionHold {
 		return hold("strategy", reasons[0])
@@ -274,11 +333,13 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	}
 
 	// 8. sizer
-	sized, sizeReasons, err := callSize(func() (*big.Int, []Reason) { return e.parts.Sizer.Size(ctx, snap.Clone(), in) })
+	sizerIn := Intent{Action: in.Action, Asset: in.Asset, AmountIn: cloneInt(in.AmountIn)}
+	sized, sizeReasons, err := callSize(func() (*big.Int, []Reason) { return e.parts.Sizer.Size(ctx, fresh(), sizerIn) })
 	if err != nil {
-		o.Error = "sizer " + e.parts.Sizer.Name() + ": " + err.Error()
+		o.Error = "sizer " + e.sizerName + ": " + err.Error()
 		return hold("sizer", R(CodeStrategyError))
 	}
+	sized = cloneInt(sized)
 	for _, r := range sizeReasons {
 		if r.Validate() == nil && len(o.Caps) < MaxReasons {
 			o.Caps = append(o.Caps, r.clone())
@@ -322,28 +383,29 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	}
 
 	// 11. guards, post
-	for _, gd := range e.parts.Guards {
-		c, err := callGuard(func() Check { return gd.Post(ctx, snap.Clone(), order.clone()) })
+	for i, gd := range e.parts.Guards {
+		gname := e.guardNames[i]
+		c, err := callGuard(func() Check { return gd.Post(ctx, fresh(), order.clone()) })
 		if err != nil {
-			o.Error = "guard " + gd.Name() + " post: " + err.Error()
-			return hold("post:"+gd.Name(), R(CodeStrategyError))
+			o.Error = "guard " + gname + " post: " + err.Error()
+			return hold("post:"+gname, R(CodeStrategyError))
 		}
 		if r, stop, bad := e.vetoed(c, &o); stop {
 			if bad {
-				return hold("post:"+gd.Name(), R(CodeInvalidIntent))
+				return hold("post:"+gname, R(CodeInvalidIntent))
 			}
-			return hold("post:"+gd.Name(), r)
+			return hold("post:"+gname, r)
 		}
-		if c.CapIn != nil && c.CapIn.Cmp(order.AmountIn) < 0 {
-			if c.CapIn.Sign() <= 0 {
-				return hold("post:"+gd.Name(), R(CodeTooSmall))
+		if capIn := cloneInt(c.CapIn); capIn != nil && capIn.Cmp(order.AmountIn) < 0 {
+			if capIn.Sign() <= 0 {
+				return hold("post:"+gname, R(CodeTooSmall))
 			}
-			order.AmountIn, order.LimitedBy = new(big.Int).Set(c.CapIn), "guard:"+gd.Name()
-			if c.CapReason != nil && c.CapReason.Validate() == nil {
+			order.AmountIn, order.LimitedBy = capIn, "guard:"+gname
+			if c.CapReason != nil && c.CapReason.Validate() == nil && len(o.Caps) < MaxReasons {
 				o.Caps = append(o.Caps, c.CapReason.clone())
 			}
 			if !e.worthTrading(order.AmountIn, tokenIn) {
-				return hold("post:"+gd.Name(), R(CodeTooSmall))
+				return hold("post:"+gname, R(CodeTooSmall))
 			}
 		}
 	}
@@ -368,7 +430,7 @@ func (e *Engine) vetoed(c Check, o *Outcome) (r Reason, stop, bad bool) {
 		return Reason{}, false, false
 	}
 	if err := c.Veto.Validate(); err != nil {
-		o.Error = "guard veto: " + err.Error()
+		o.Error = boundError("guard veto: " + err.Error())
 		return Reason{}, true, true
 	}
 	return *c.Veto, true, false
@@ -418,4 +480,15 @@ func callSize(f func() (*big.Int, []Reason)) (v *big.Int, rs []Reason, err error
 	}()
 	v, rs = f()
 	return v, rs, nil
+}
+
+// truncate cuts s to at most n bytes on a UTF-8 boundary.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

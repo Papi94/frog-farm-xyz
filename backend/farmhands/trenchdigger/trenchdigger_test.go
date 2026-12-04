@@ -156,7 +156,11 @@ func TestSources(t *testing.T) {
 	dip := func() *sdktest.Builder { return dropped24h(calm(), 53_000_00000000) }
 	// 3% apart: hold.
 	o := eval(t, settings(""), dip().Round(51_500_00000000, time.Hour))
-	wantHold(t, o, CodeSourceGap, "Held. Coinbase and Chainlink disagree on the tWBTC price by 2.91%, more than the 2% allowed.")
+	wantHold(t, o, CodeSourceGap, "Held. Coinbase and Chainlink disagree on the tWBTC price by 2.91%, at or above the 2% limit.")
+	// Exactly at the limit holds; just under it trades.
+	wantHold(t, eval(t, settings(""), dip().Ticker(51_000_00000000, time.Minute).Round(50_000_00000000, time.Hour)), CodeSourceGap, "")
+	under := dropped24h(calm(), 54_000_00000000).Ticker(50_990_00000000, time.Minute).Round(50_000_00000000, time.Hour)
+	wantBuy(t, eval(t, settings(""), under), 10, CodeDip24h, "")
 	// Stale or missing required sources hold before the strategy runs.
 	wantHold(t, eval(t, settings(""), dip().Ticker(price, 10*time.Minute)), sdk.CodeSourceStale,
 		"Held. Price data from coinbase.ticker/BTC-USD is missing or out of date.")
@@ -216,5 +220,23 @@ func TestEveryCodeHasAPlainTemplate(t *testing.T) {
 		if strings.ContainsAny(tmpl, "()—–") {
 			t.Errorf("%s template has parentheses or a dash: %q", c, tmpl)
 		}
+	}
+}
+
+func TestSettingsKeysAreExact(t *testing.T) {
+	base := settings("")
+	for _, bad := range []string{
+		strings.Replace(base, `"cooldownHours":12`, `"cooldownHours":1,"COOLDOWNHOURS":168`, 1),
+		strings.Replace(base, `"cooldownHours":12`, `"CooldownHours":12`, 1),
+		strings.Replace(base, `{"kind":"drop24hPct","pct":5}`, `{"KIND":"drop24hPct","pct":5}`, 1),
+		strings.Replace(base, `{"kind":"drop24hPct","pct":5}`, `{"\u212aind":"drop24hPct","pct":5}`, 1),
+		strings.Replace(base, `{"kind":"drop24hPct","pct":5}`, `{"kind":"drop24hPct","Pct":5}`, 1),
+	} {
+		if _, err := DecodeSettings([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if _, err := DecodeSettings([]byte(base)); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -49,12 +49,18 @@ func TestSDKFlags(t *testing.T) {
 	}
 	bad := filepath.Join(t.TempDir(), "s.json")
 	_ = os.WriteFile(bad, []byte(`{"schemaVersion":"1"}`), 0o600)
+	good := filepath.Join(t.TempDir(), "td.json")
+	_ = os.WriteFile(good, []byte(`{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0","chainId":296,
+"stable":"0x600d1f5c7116e9b9001fd8d633446f902c8be5fb","assets":["0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"],
+"triggers":[{"kind":"drop24hPct","pct":5}],"buySize":"10","cooldownHours":12,"maxBuysPerDay":2,
+"priceSource":"coinbase","maxSourceGapPct":2}`), 0o600)
 	for _, args := range [][]string{
 		{"--settings", bad},
 		{"--strategy", "nope", "--settings", bad},
 		{"--strategy", "trench-digger"},
 		{"--strategy", "trench-digger", "--settings", bad},
 		{"--strategy", "trench-digger", "--settings", t.TempDir()},
+		{"--strategy", "trench-digger", "--settings", good, "--market", "btc/usd"},
 	} {
 		if err := parse(args...).attach(fh, config.Config{}, nil, nil, logger); err == nil {
 			t.Errorf("%v accepted", args)

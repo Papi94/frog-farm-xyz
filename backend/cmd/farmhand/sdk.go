@@ -69,6 +69,9 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 			return fmt.Errorf("no reference market known for %s; set --market, such as BTC-USD", stock.Symbol)
 		}
 	}
+	if !sources.ValidMarket(mkt) {
+		return errors.New("--market must look like BTC-USD")
+	}
 	srcs, err := sources.ForNeeds(spec.Signals, []string{mkt}, sources.Env{
 		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
 	})

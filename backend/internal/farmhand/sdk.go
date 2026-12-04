@@ -106,9 +106,14 @@ func tradeFrom(now time.Time, o *sdk.Order, e *exec.Result, dryRun bool) (sdk.Tr
 	default:
 		return sdk.Trade{}, false
 	}
-	if len(e.Executed) > 0 && e.Executed[0].AmountIn != nil {
-		t.Amount = new(big.Int).Set(e.Executed[0].AmountIn)
-		t.Out = new(big.Int).Set(e.Executed[0].AmountOut)
+	if len(e.Executed) > 0 {
+		if x := e.Executed[0]; x.AmountIn != nil && x.AmountIn.Sign() > 0 {
+			t.Amount = new(big.Int).Set(x.AmountIn)
+			t.Out = nil
+			if x.AmountOut != nil {
+				t.Out = new(big.Int).Set(x.AmountOut)
+			}
+		}
 	}
 	return t, true
 }
@@ -186,7 +191,7 @@ func copyInt(v *big.Int) *big.Int {
 
 // LoadSDKBook rebuilds an SDK strategy's book from the audit log: every tick of that strategy with a sized order whose
 // transaction was signed or submitted, and every dry-run tick whose simulation passed, marked DryRun. A missing log
-// is an empty, readable book.
+// is an empty, readable book; a truncated final line, as a crash can leave, is skipped.
 func LoadSDKBook(path, strategy string) ([]sdk.Trade, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -203,7 +208,12 @@ func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	var out []sdk.Trade
+	// A line that does not parse is an error, except the last one: a crash can leave a truncated final line.
+	var pending error
 	for sc.Scan() {
+		if pending != nil {
+			return nil, pending
+		}
 		var rec struct {
 			Time      time.Time      `json:"time"`
 			DryRun    bool           `json:"dryRun"`
@@ -211,7 +221,8 @@ func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
 			Execution *exec.Result   `json:"execution"`
 		}
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
-			return nil, fmt.Errorf("audit log line: %w", err)
+			pending = fmt.Errorf("audit log line: %w", err)
+			continue
 		}
 		if rec.SDK == nil || rec.SDK.Outcome.Strategy != strategy || rec.SDK.Outcome.Order == nil {
 			continue

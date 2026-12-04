@@ -2,7 +2,6 @@ package sdk
 
 import (
 	"errors"
-	"fmt"
 	"math/big"
 )
 
@@ -50,10 +49,10 @@ func (i Intent) Validate(focus string) error {
 		return nil
 	case ActionBuy, ActionSell:
 	default:
-		return fmt.Errorf("unknown action %q", i.Action)
+		return errors.New("unknown action")
 	}
 	if i.Asset != focus {
-		return fmt.Errorf("intent names asset %q, but this tick decides %q", i.Asset, focus)
+		return errors.New("intent names an asset other than the one this tick decides")
 	}
 	if i.AmountIn == nil || i.AmountIn.Sign() <= 0 || i.AmountIn.BitLen() > 256 {
 		return errors.New("a trade needs a positive uint256 amount")
