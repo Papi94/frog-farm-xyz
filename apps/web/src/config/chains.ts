@@ -104,6 +104,13 @@ export interface ChainConfig {
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
+  /**
+   * GuardedUniswapV3Adapter deployments (PR #74). They enforce the owner's per-vault slippage limit against a TWAP quote
+   * on-chain, so a grant through one keeps an on-chain price bound with the vault's price check off. Add the address
+   * here once the adapter is deployed; until then every adapter counts as plain, and a price-check-off grant is
+   * unbounded-price (blocked on mainnet, a warning on testnets).
+   */
+  guardedAdapters: readonly Address[];
   tokens: TokenInfo[];
   /** Feeds available for custom tokens on this chain. */
   feeds: PriceFeed[];
@@ -170,6 +177,7 @@ const baseV3Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V3_ADAPTER_ADDRE
 const baseV4Adapter = optionalAddress("NEXT_PUBLIC_BASE_UNISWAP_V4_ADAPTER_ADDRESS", rawEnv.baseUniswapV4Adapter);
 
 export const baseConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: base,
   id: base.id,
   name: "Base",
@@ -309,6 +317,7 @@ const SEPOLIA_ETH_FEED: PriceFeed = {
 const baseSepoliaFactory = optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_ADDRESS", rawEnv.baseSepoliaFactory);
 
 export const baseSepoliaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: baseSepolia,
   id: baseSepolia.id,
   name: "Base Sepolia",
@@ -375,6 +384,7 @@ const HEDERA_USDC_USD_FEED: PriceFeed = {
 };
 
 export const hederaTestnetConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hederaTestnet,
   id: hederaTestnet.id,
   name: "Hedera testnet",
@@ -412,6 +422,7 @@ export const hederaTestnetConfig: ChainConfig = {
 };
 
 export const hederaConfig: ChainConfig = {
+  guardedAdapters: [],
   chain: hedera,
   id: hedera.id,
   name: "Hedera mainnet",
