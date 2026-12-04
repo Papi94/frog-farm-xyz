@@ -1,11 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { art } from "@/art/manifest";
 import { previewToText, type SetupPreview } from "@/lib/preview";
 import { Icon } from "./icons";
+import { SpotArt } from "./SpotArt";
 
 /** Renders every call and field of the setup batch, with raw calldata, before the owner signs. */
-export function PreviewView({ preview }: { preview: SetupPreview }) {
+export function PreviewView({ preview, showWarnings = true }: { preview: SetupPreview; showWarnings?: boolean }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     await navigator.clipboard.writeText(previewToText(preview));
@@ -15,6 +17,7 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
   return (
     <div className="ff-preview">
       <div className="ff-preview-head">
+        <SpotArt asset={art.permissionGate} className="farm-preview-art" />
         <div>
           <p className="eyebrow">Exact preview</p>
           <strong className="mono break">
@@ -28,7 +31,7 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
           <Icon name="copy" /> {copied ? "Copied" : "Copy as text"}
         </button>
       </div>
-      {preview.warnings.map((w) => (
+      {showWarnings && preview.warnings.map((w) => (
         <div key={w} className="notice notice-danger">
           <Icon name="alert" />
           <div>{w}</div>
@@ -58,13 +61,13 @@ export function PreviewView({ preview }: { preview: SetupPreview }) {
           ))}
           <details className="flow-envelope">
             <summary>Raw calldata ({(call.data.length - 2) / 2} bytes)</summary>
-            <pre className="ff-raw">{call.data}</pre>
+            <pre className="ff-raw" tabIndex={0} role="region" aria-label={`Raw calldata for call ${call.index + 1}`}>{call.data}</pre>
           </details>
         </section>
       ))}
       <details className="flow-envelope">
         <summary>Raw multicall calldata ({(preview.data.length - 2) / 2} bytes)</summary>
-        <pre className="ff-raw">{preview.data}</pre>
+        <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw multicall bytes">{preview.data}</pre>
       </details>
     </div>
   );

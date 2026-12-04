@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Providers } from "@/app/providers";
 import { AppShell } from "./AppShell";
 import { FarmProvider } from "./FarmContext";
+import { FieldLoading } from "./VaultGate";
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -21,7 +22,7 @@ export const ClientShell = dynamic(() => Promise.resolve(Shell), {
   ssr: false,
   loading: () => (
     <main className="app-main">
-      <p className="muted">Loading Frog Farm…</p>
+      <FieldLoading label="Loading Frog Farm" />
     </main>
   ),
 });

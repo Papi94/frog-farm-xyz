@@ -1,0 +1,127 @@
+/* Issued permits read as compact records on both the map and vault. */
+.read-permit {
+  background: var(--surface);
+}
+
+.read-permit[data-selected] {
+  outline: 2px solid #8b9e6b;
+  outline-offset: 2px;
+}
+
+.read-permit-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #526c47;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.read-permit-id .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.read-permit-badges,
+.read-permit-actions,
+.read-permit .ws-grant-heading > div:first-child,
+.field-permit-heading,
+.permit-activity-header {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.read-permit-actions .text-link {
+  font-size: .86rem;
+}
+
+.read-permit-copy {
+  overflow-wrap: anywhere;
+}
+
+.read-permit-copy p {
+  margin: 0 0 8px;
+}
+
+.read-permit-meter {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.read-permit-meter .pf-budget-heading,
+.read-permit-meter .pf-budget-caption {
+  align-items: baseline;
+  gap: 3px 10px;
+}
+
+.read-permit-details {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.read-permit-details summary {
+  padding: 10px 0 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.field-permits {
+  grid-column: 1 / -1;
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.field-permits > summary {
+  width: fit-content;
+  color: var(--ink);
+  font: 700 1.15rem/1.3 var(--display);
+  cursor: pointer;
+}
+
+.field-permit-list {
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  margin: 10px 0 0;
+  list-style: none;
+}
+
+.field-permit-list > li {
+  padding: 14px 0 0;
+  margin: 0;
+  border-top: 1px solid #e1e4d5;
+  min-width: 0;
+}
+
+.field-permit-heading {
+  margin-bottom: 8px;
+}
+
+.field-plot-unprotected {
+  color: #8c312b;
+  font-size: .82em;
+  font-weight: 700;
+}
+
+.permit-activity-header {
+  justify-content: space-between;
+}
+
+.permit-activity-header h2 {
+  margin: 0;
+}
+
+.permit-replacement-focus {
+  scroll-margin-top: 90px;
+}
+
+@media (min-width: 900px) {
+  .field-permit-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

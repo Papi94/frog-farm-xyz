@@ -2,9 +2,8 @@
 
 import { useState } from "react";
 import { ActivityList } from "@/components/ActivityList";
-import { Icon } from "@/components/icons";
-import { Notice, PageHeading } from "@/components/ui";
-import { useVaultScope, VaultGate } from "@/components/VaultGate";
+import { PageHeading } from "@/components/ui";
+import { ReadError, Skeleton, useVaultScope, VaultGate } from "@/components/VaultGate";
 import { ACTIVITY_FILTERS, describeActivity, type ActivityFilter } from "@/lib/activityText";
 import { errorMessage, useActivity } from "@/lib/hooks";
 import { tokenMeta } from "@/lib/tokens";
@@ -19,20 +18,10 @@ export function ActivityScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="The farm journal"
-        title="Every action leaves a trail."
-        description={`On-chain events for ${scope.vault ? scope.name : "your field"}: swaps, grants and their rate limits, revocations, token and adapter settings, withdrawals and owner calls.`}
+        eyebrow="Vault journal"
+        title="Activity"
+        description={`On-chain events for ${scope.vault ? scope.name : "your field"}.`}
       />
-      <div className="ws-journal-banner">
-        <div>
-          <Icon name="activity" />
-          <strong>Grant → rate limit → execution → revocation</strong>
-        </div>
-        <p>
-          Every row is a vault event you can verify on-chain. Off-chain decision records (validation, policy and simulation) come later from the backend,
-          behind a feature flag.
-        </p>
-      </div>
       <VaultGate scope={scope}>
         {(state) => {
           const kinds = ACTIVITY_FILTERS.find((f) => f.id === filter)?.kinds ?? [];
@@ -74,16 +63,14 @@ export function ActivityScreen() {
                 </form>
                 <span className="ws-count mono">{items.length} ENTRIES</span>
               </div>
-              {activity.error && <Notice kind="warning">Activity scan failed: {errorMessage(activity.error)}</Notice>}
+              {activity.error && <ReadError title="Activity scan failed" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
               {!activity.data ? (
-                <p className="muted">Reading vault events…</p>
+                !activity.error && <Skeleton label="Reading vault events" />
               ) : (
                 <>
-                  <ActivityList items={items} state={state} config={scope.config} demo={scope.demo} />
+                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
-                    {scope.demo
-                      ? "Demo data: every address, block and transaction here is sample data."
-                      : `Blocks ${activity.data.fromBlock}–${activity.data.toBlock} on ${scope.config.name}, scanned in bounded eth_getLogs chunks.`}
+                    Blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()} on {scope.config.name}.
                   </p>
                 </>
               )}
@@ -91,6 +78,7 @@ export function ActivityScreen() {
           );
         }}
       </VaultGate>
+      {!scope.vault && !scope.config.indexerUrl && <p className="muted small">Reports not connected</p>}
     </>
   );
 }

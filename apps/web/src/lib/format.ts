@@ -11,6 +11,12 @@ export function formatTokenAmount(raw: bigint, decimals: number, symbol?: string
   return symbol ? `${value} ${symbol}` : value;
 }
 
+/** The displayed native amount and the exact value sent through the chain's JSON-RPC. */
+export function formatNativeValue(raw: bigint, currency: { symbol: string; decimals: number }): string {
+  const unit = currency.symbol === "HBAR" ? "weibars" : "wei";
+  return `${formatTokenAmount(raw, currency.decimals, currency.symbol)} (${raw} ${unit})`;
+}
+
 /** Raw integer plus its decimal reading, e.g. `100000000 (100 USDC)`. */
 export function formatRawAmount(raw: bigint, decimals: number | undefined, symbol?: string): string {
   if (decimals === undefined) return `${raw.toString()} (decimals unknown)`;

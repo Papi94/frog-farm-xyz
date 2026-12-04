@@ -1,248 +1,156 @@
 import Link from "next/link";
-import { art } from "@/art/manifest";
+import { art, farmhands } from "@/art/manifest";
 import { Brand } from "@/components/Brand";
+import { HomeNetworkSwitch } from "@/components/HomeNetworkSwitch";
 import { Icon } from "@/components/icons";
-import { Avatar, ChainLabel, Status, TokenPair } from "@/components/ui";
-import { features } from "@/config/features";
+import { SpotArt } from "@/components/SpotArt";
+import { Status } from "@/components/ui";
+import { chainConfigs } from "@/config/chains";
 
-/** Public landing page: the prototype's hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
+/** Public landing page: the illustrated hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
 export function Landing() {
   return (
     <>
       <a href="#main" className="skip-link">
         Skip to content
       </a>
-      <header className="public-header">
+      <header className="public-header home-header">
         <Brand />
+        <HomeNetworkSwitch />
         <nav className="public-nav" aria-label="Main navigation">
           <a href="#how-it-works">How it works</a>
           <Link href="/farmhands">Farmhands</Link>
-          {features.demoMode && <span className="demo-tag ff-demo-tag">DEMO DATA</span>}
-          <Link className="btn btn-secondary" href="/connect">
-            {features.demoMode ? "Open the demo farm" : "Connect wallet"}
-          </Link>
+          <Link className="btn btn-secondary" href="/connect">Connect wallet</Link>
         </nav>
       </header>
-      <main id="main" className="landing-main" tabIndex={-1}>
-        <section className="landing-hero">
-          <div className="hero-copy">
-            <p className="eyebrow">
-              <Icon name="seed" /> A new season of DeFi
-            </p>
-            <h1>
-              <span>Your farm.</span>
-              <span>Your rules.</span>
-            </h1>
-            <p className="hero-subhead">
-              Your keys. Your funds.
-              <br />
-              Delegated actions only.
-            </p>
-            <p>A few good Farmhands, a field of your own, and clear limits on every job.</p>
-            <div className="actions">
-              <Link className="btn btn-wheat" href={features.demoMode ? "/farm" : "/connect"}>
-                Enter the farm
-              </Link>
-              <Link className="text-link" href="/farmhands">
-                Meet the crew
-              </Link>
-            </div>
-            <div className="hero-footnote">
-              <span className="base-mark">−</span> BASE FIRST · HEDERA TESTNET DEMO
-            </div>
-          </div>
-          <figure className="hero-art" style={{ margin: 0 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- hero art, cropped by CSS */}
-            <img src={art.hero.src} alt={art.hero.alt} width={art.hero.width} height={art.hero.height} fetchPriority="high" />
-            <figcaption className="art-caption">
-              <Icon name="shield" /> GOOD FENCES. CLEAR PERMISSIONS.
-            </figcaption>
-          </figure>
-        </section>
-        <section className="ownership-strip" aria-label="The ownership boundary">
-          <div>
-            <Icon name="wallet" />
-            <span>
-              <strong>You own the vault.</strong>
-              <small>The funds stay in your field.</small>
-            </span>
-          </div>
-          <div>
-            <Icon name="seed" />
-            <span>
-              <strong>Your Farmhands do the work.</strong>
-              <small>Only the actions you grant, as often as you allow.</small>
-            </span>
-          </div>
-          <div>
-            <Icon name="shield" />
-            <span>
-              <strong>The vault enforces the limits.</strong>
-              <small>Checked on-chain at every execution.</small>
-            </span>
-          </div>
-        </section>
-        <section className="landing-section" id="crew">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Meet your crew</p>
-              <h2>A few good Farmhands.</h2>
-              <p>Different faces. Clear jobs. Your permissions.</p>
-            </div>
-            <Link className="text-link" href="/farmhands">
-              Explore the Farmhands
-            </Link>
-          </div>
-          <div className="crew-grid">
-            <article className="crew-card">
-              <div className="crew-art">
-                {/* eslint-disable-next-line @next/next/no-img-element -- portrait art */}
-                <img src={art.blueChip.src} alt={art.blueChip.alt} loading="lazy" />
-                <span className="badge">THE MARKET HAND</span>
-              </div>
-              <div className="crew-copy">
-                <div className="crew-name">
-                  <h3>Blue Chip</h3>
-                  <ChainLabel name="Base" />
-                </div>
-                <p className="mono">STOCK TRADER / v1.0.0</p>
-                <p>Tends USDC and Coinbase stock tokens such as NVDAc, one permitted swap at a time.</p>
-                <Link className="text-link" href="/configure">
-                  Give Blue Chip a job
+      <main id="main" className="landing-main home-scene" tabIndex={-1}>
+        <section className="home-banner" aria-labelledby="home-title">
+          <div className="landing-hero">
+            <div className="hero-copy">
+              <h1 id="home-title">
+                <span>Your farm.</span>
+                <span>Your rules.</span>
+              </h1>
+              <p className="hero-subhead">Set up a vault for your Farmhand.</p>
+              <p>You choose which trades it can make and how much it can spend.</p>
+              <div className="actions">
+                <Link className="btn btn-primary" href="/connect">
+                  Enter the farm <Icon name="arrow" />
                 </Link>
+                <a className="text-link home-crew-jump" href="#crew">Meet the crew <Icon name="arrow" /></a>
               </div>
-            </article>
-            <article className="crew-card">
-              <div className="crew-art">
-                {/* eslint-disable-next-line @next/next/no-img-element -- portrait art */}
-                <img src={art.hash.src} alt={art.hash.alt} loading="lazy" />
-                <span className="badge">TESTNET DEMO</span>
+            </div>
+            <picture className="hero-art">
+              <source media="(min-width: 940px)" srcSet={art.homePanorama.src} width={art.homePanorama.width} height={art.homePanorama.height} />
+              <img src={art.hero.src} alt={art.hero.alt} width={art.hero.width} height={art.hero.height} fetchPriority="high" />
+            </picture>
+          </div>
+          <div className="home-panel">
+            <section className="ownership-strip" aria-label="The ownership boundary">
+              <div>
+                <Icon name="wallet" />
+                <span>
+                  <strong>You own the vault</strong>
+                  <small>Only you can withdraw funds.</small>
+                </span>
               </div>
-              <div className="crew-copy">
-                <div className="crew-name">
-                  <h3>Hash</h3>
-                  <Status label="Testnet demo" kind="info" />
-                </div>
-                <p className="mono">CRYPTO TRADER / HEDERA TESTNET</p>
-                <p>Swaps tWBTC and tUSDC on the Hedera testnet, with the same vault permissions and revocation.</p>
-                <Link className="text-link" href="/farmhands">
-                  Meet Hash
-                </Link>
+              <div>
+                <Icon name="seed" />
+                <span>
+                  <strong>You set the permissions</strong>
+                  <small>Choose the trades, budgets and expiry.</small>
+                </span>
               </div>
-            </article>
-            <article className="crew-card">
-              <div className="crew-art crew-custom">
-                <div className="portrait-outline">
-                  <Icon name="upload" />
-                </div>
-                <span className="placeholder-label">YOUR CUSTOM PORTRAIT</span>
+              <div>
+                <Icon name="shield" />
+                <span>
+                  <strong>Limits are enforced on-chain</strong>
+                  <small>The vault checks every trade.</small>
+                </span>
               </div>
-              <div className="crew-copy">
-                <div className="crew-name">
-                  <h3>A familiar face.</h3>
-                </div>
-                <p className="mono">YOUR ART / SAME PERMISSIONS</p>
-                <p>Give your Farmhand a look of its own. Its template, version and limits stay in view.</p>
-                <Link className="text-link" href="/farmhands">
-                  Make it your own
-                </Link>
-              </div>
-            </article>
+            </section>
+            <section className="home-crew" id="crew" aria-labelledby="crew-title">
+              <h2 id="crew-title">A few good Farmhands.</h2>
+              <ul className="home-crew-list">
+                <li>
+                  <Link className="home-crew-link" href="/farmhands">
+                    <SpotArt asset={art.blueChipAtWork} className="home-crew-portrait" />
+                    <span><strong>{farmhands["blue-chip"].name}</strong><small>Stock Trader · Base mainnet pending</small></span>
+                    <Icon name="arrow" className="home-crew-arrow" />
+                  </Link>
+                </li>
+                <li>
+                  <Link className="home-crew-link" href="/farmhands">
+                    <SpotArt asset={art.hashAtWork} className="home-crew-portrait" />
+                    <span><strong>{farmhands.hash.name}</strong><small>Testnets · Not working yet</small></span>
+                    <Icon name="arrow" className="home-crew-arrow" />
+                  </Link>
+                </li>
+                <li>
+                  <Link className="home-crew-link" href="/permissions?operator=custom">
+                    <SpotArt asset={art.customAgentFarmhand} className="home-crew-portrait" />
+                    <span><strong>Bring your own agent</strong><small>Set operator permissions</small></span>
+                    <Icon name="arrow" className="home-crew-arrow" />
+                  </Link>
+                </li>
+              </ul>
+            </section>
           </div>
         </section>
-        <section className="landing-section how-section" id="how-it-works">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">How the farm works</p>
-              <h2>You set the boundaries.</h2>
-              <p>The farmer keeps the keys. The crew gets a specific job.</p>
-            </div>
-          </div>
+        <section className="home-how" id="how-it-works">
+          <h2>How it works</h2>
           <div className="how-grid">
             <article className="how-step">
-              <Icon name="wallet" />
-              <h3>Plant your field.</h3>
-              <p>Create a vault you own. You control withdrawals, adapters, the token whitelist, grants and revocation.</p>
+              <span className="home-step-icon"><Icon name="wallet" /></span>
+              <h3>Create a vault</h3>
+              <p>You control withdrawals, adapters, the token whitelist and permissions.</p>
             </article>
             <article className="how-step">
-              <Icon name="seed" />
-              <h3>Choose a Farmhand.</h3>
-              <p>Pick a versioned strategy template and set its operating parameters. These instructions grant no authority.</p>
+              <span className="home-step-icon"><Icon name="seed" /></span>
+              <h3>Choose a Farmhand</h3>
+              <p>Pick a strategy and tell it how to trade. Permissions are set separately.</p>
             </article>
             <article className="how-step">
-              <Icon name="shield" />
-              <h3>Set the fence.</h3>
+              <span className="home-step-icon"><Icon name="shield" /></span>
+              <h3>Grant permissions</h3>
               <p>Whitelist tokens with Chainlink bounds, then grant an exact route, spend caps, a rate limit and an expiry.</p>
             </article>
             <article className="how-step">
-              <Icon name="book" />
-              <h3>Check the journal.</h3>
-              <p>Every swap, grant, rate limit, revocation and owner call is an on-chain event you can inspect.</p>
+              <span className="home-step-icon"><Icon name="book" /></span>
+              <h3>Review activity</h3>
+              <p>See swaps, grants, rate-limit changes, revocations and owner calls on-chain.</p>
             </article>
           </div>
         </section>
-        <section className="landing-section farm-preview-section">
-          <div className="farm-preview-art">
-            {/* eslint-disable-next-line @next/next/no-img-element -- map art */}
-            <img src={art.farmMap.src} alt={art.farmMap.alt} loading="lazy" />
-            <div className="preview-field-label">
-              <Avatar size="sm" />
-              <div>
-                <strong>Your field</strong>
-                <small>Your vault · your Farmhand · your limits</small>
-              </div>
-              <Status label="Active" kind="success" />
-            </div>
+        <section className="home-preview" aria-labelledby="home-map-title">
+          <div className="home-preview-copy">
+            <h2 id="home-map-title">Farm map</h2>
+            <p>See balances, assigned Farmhands and the trades left in each grant’s current window.</p>
+            <Link className="text-link" href="/activity">Read the journal <Icon name="arrow" /></Link>
           </div>
-          <div className="farm-preview-copy">
-            <p className="eyebrow">A place for every vault</p>
-            <h2>
-              The whole farm.
-              <br />
-              At a glance.
-            </h2>
-            <p>See your funds, your crew and the health of every grant, including how many executions each Farmhand has left this window.</p>
-            <p>
-              <TokenPair from="USDC" to="NVDAc" size="sm" />
-            </p>
-            <p>Revoking permission stops every later execution. Your funds remain in the vault you own.</p>
-            <div className="actions">
-              <Link className="btn btn-primary" href="/farm">
-                {features.demoMode ? "Explore the demo farm" : "Open your farm"}
-              </Link>
-              <Link className="text-link" href="/activity">
-                Read the journal
-              </Link>
-            </div>
+          <div className="home-preview-art">
+            {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised farm map artwork */}
+            <img src={art.farmMap.src} alt={art.farmMap.alt} width={art.farmMap.width} height={art.farmMap.height} loading="lazy" decoding="async" />
+            <Link className="btn btn-wheat home-map-link" href="/farm">
+              Open your farm map <Icon name="arrow" />
+            </Link>
           </div>
         </section>
         <section className="chain-strip" aria-label="Chain availability">
-          <div>
-            <span className="chain-icon">−</span>
-            <span>
-              <strong>Base</strong>
-              <p>First field. Uniswap v3 and v4 typed swaps.</p>
-            </span>
-            <Status label="Available" kind="success" />
-          </div>
-          <div>
-            <span className="chain-icon hedera">H</span>
-            <span>
-              <strong>Hedera testnet</strong>
-              <p>Separate deployment. Demo tokens and an oracle-priced demo adapter.</p>
-            </span>
-            <Status label="Testnet demo" kind="info" />
-          </div>
-        </section>
-        <section className="landing-cta">
-          <p className="eyebrow">A little work, on your terms</p>
-          <h2>Make yourself at home.</h2>
-          <p>Your Farmhand works within the limits. You remain the owner.</p>
-          <div className="actions">
-            <Link className="btn btn-wheat" href={features.demoMode ? "/farm" : "/connect"}>
-              Start your farm
-            </Link>
-          </div>
+          {chainConfigs.map((chain) => {
+            const isBase = chain.id === 8453 || chain.id === 84532;
+            return (
+              <div key={chain.id}>
+                <span className={`chain-icon ${isBase ? "" : "hedera"}`} aria-hidden="true">{isBase ? "−" : "H"}</span>
+                <span>
+                  <strong>{chain.name}</strong>
+                  <p>{chain.factory ? (chain.routeUnavailable ?? (isBase ? "Vaults and test tokens." : "Vaults, test tokens and an oracle-priced adapter."))
+                    : `Not deployed on ${chain.name} yet`}</p>
+                </span>
+                {chain.factory && <Status label={chain.testnet ? "Live testnet" : "Deployed"} kind="info" />}
+              </div>
+            );
+          })}
         </section>
       </main>
       <footer className="public-footer">
@@ -252,11 +160,9 @@ export function Landing() {
         </div>
         <nav aria-label="Footer navigation">
           <Link href="/farm">Farm map</Link>
-          <Link href="/states">UI states</Link>
           <Link href="/settings">Settings</Link>
-          {features.showDesignRoutes && <Link href="/index">All screens</Link>}
         </nav>
-        <small>{features.demoMode ? "DEMO DATA / UI v0.2" : "FROG FARM / UI v0.2"}</small>
+        <small>FROG FARM</small>
       </footer>
     </>
   );
