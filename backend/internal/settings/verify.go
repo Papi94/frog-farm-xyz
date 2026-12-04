@@ -186,8 +186,9 @@ func stableOf(s Settings) string {
 	return ""
 }
 
-// MaxResponseBytes bounds an indexer settings response.
-const MaxResponseBytes = 1 << 20
+// MaxResponseBytes bounds an indexer settings response. A record is at most about 10 KB (the canonical JSON twice
+// plus metadata), so this leaves room for hundreds of updates per vault.
+const MaxResponseBytes = 8 << 20
 
 // IndexerClient reads settings from the indexer's public read API.
 type IndexerClient struct {
