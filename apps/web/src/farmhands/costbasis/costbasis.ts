@@ -84,13 +84,27 @@ export function sellAmount(units: bigint, sharePct: bigint): bigint {
   return sharePct >= 100n ? units : units * sharePct / 100n;
 }
 
-/** Convert the actual raw stable budget into asset units at the hire snapshot, plus 10% rounded up. */
-export function sellGrantSize(buyBudget: bigint, prices: BasisPrices): bigint {
+/** Convert the raw stable budget at hire prices. Round the 110% cap and 200% budget independently. */
+export function sellGrantLimits(buyBudget: bigint, prices: BasisPrices) {
   const { assetScale, stableScale } = priceScales(prices);
   if (buyBudget < 0n) throw new CostBasisError("invalid", "The buy budget is negative.");
-  const numerator = buyBudget * prices.stableE8 * assetScale * 110n;
+  const numerator = buyBudget * prices.stableE8 * assetScale;
   const denominator = prices.assetE8 * stableScale * 100n;
-  return ceilDivide(numerator, denominator);
+  return { maxAmountPerTrade: ceilDivide(numerator * 110n, denominator), totalBudget: ceilDivide(numerator * 200n, denominator) };
+}
+
+/** A take-profit sale run is the consecutive sells after the most recent buy. */
+export function exitOf(fills: readonly BasisFill[], sharePct: bigint) {
+  let start = fills.length;
+  while (start > 0 && fills[start - 1].side === "sell") start--;
+  if (start === fills.length) return { open: false, start: -1, target: 0n, sold: 0n, remaining: 0n };
+
+  const before = computePosition(fills.slice(0, start));
+  const after = computePosition(fills);
+  const target = sellAmount(before.units, sharePct);
+  const sold = after.sold - before.sold;
+  const left = sold < target ? target - sold : 0n;
+  return { open: true, start, target, sold, remaining: left < after.units ? left : after.units };
 }
 
 export const ceilDivide = (numerator: bigint, denominator: bigint) => (numerator + denominator - 1n) / denominator;

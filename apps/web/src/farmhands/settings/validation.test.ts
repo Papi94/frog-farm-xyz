@@ -20,14 +20,9 @@ function fixtureFiles(version: string, group: "valid" | "invalid" | "rules") {
 }
 
 it("keeps every shared settings file byte-identical to the committed upstream blob", () => {
-  // PR #36 supersedes these two entries in the historical settings snapshot.
-  const exitReleaseBlobs: Record<string, string> = {
-    "schemas/farmhands/README.md": "2832747c9034d0f91c42f0a8a7ef196ae02fa366",
-    "schemas/farmhands/vectors.json": "43c4f1cd61186c91a5032cd7dab755fba1e3b8e7",
-  };
   for (const { path, gitBlob } of snapshot.blobs) {
     const bytes = readFileSync(new URL(path, root));
-    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), path).toBe(exitReleaseBlobs[path] ?? gitBlob);
+    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), path).toBe(gitBlob);
   }
 });
 

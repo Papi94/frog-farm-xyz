@@ -195,13 +195,14 @@ it("sizes one exact take-profit sell grant per asset from its signed buy budget"
   expect(review).toMatchObject({ canSign: true, simulation: "passed", settings });
   expect(review.permit?.grants.map(({ side, params }) => [side, params.tokenIn.toLowerCase(), params.maxAmountPerTrade, params.totalBudget])).toEqual([
     ["buy", settings.stable, 100_000_000n, 200_000_000n],
-    ["sell", settings.assets[0], 440_000n, 440_000n],
+    ["sell", settings.assets[0], 440_000n, 800_000n],
     ["buy", settings.stable, 100_000_000n, 200_000_000n],
-    ["sell", settings.assets[1], 11_000_000n, 11_000_000n],
+    ["sell", settings.assets[1], 11_000_000n, 20_000_000n],
   ]);
   const [setAdapter, setTokens, grant] = review.transaction!.inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
   expect([setAdapter.functionName, setTokens.functionName, grant.functionName]).toEqual(["setAdapter", "setTokens", "grant"]);
   expect(grant.args?.[0]).toEqual(review.permit?.grants.map(({ params }) => params));
+  expect(review.permit?.limits.maxReviewTradeUsd).toBe("220");
   expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
 });
 

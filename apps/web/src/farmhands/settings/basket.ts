@@ -6,7 +6,7 @@ import { PERMIT_PRESETS, type PermitPreset } from "@/lib/permit";
 import { encodeSingleHop, encodeTokenPair, routeHash } from "@/lib/route";
 import { buildSetupCalls, DEFAULT_WINDOW_SECONDS, validateSetup, type TokenSettingInput } from "@/lib/vaultCalls";
 import type { BuiltGrant } from "../stockTrader";
-import { ceilDivide, chainlinkPriceE8, sellGrantSize } from "../costbasis/costbasis";
+import { ceilDivide, chainlinkPriceE8, sellGrantLimits } from "../costbasis/costbasis";
 import { MAX_HIRE_ASSETS, type HireCheck, type HirePrice, type HireSnapshot } from "./chainFacts";
 import { buildSettingsTransaction } from "./transaction";
 
@@ -21,7 +21,7 @@ export type BasketAssetIntent = {
   capUsd?: string;
   /** A strategy buys at this size. The permit must cover it. */
   requiredBuyStable?: string;
-  /** A take-profit sell is capped at the position the buy budget can acquire, with headroom. */
+  /** Size the take-profit cap and budget from the buy budget at hire prices. */
   sellBudgetFromBuy?: boolean;
 };
 export type BasketAdjust = {
@@ -156,12 +156,12 @@ export function buildBasketFromIntent(
         }
         const stablePrice = prices.get(stable.address.toLowerCase());
         if (buyBudget === undefined || !stablePrice) throw new Error(`A priced ${asset.symbol} buy grant is required to size its exit.`);
-        totalBudget = sellGrantSize(buyBudget, {
+        const limits = sellGrantLimits(buyBudget, {
           assetE8: chainlinkPriceE8(price.answer, price.decimals), stableE8: chainlinkPriceE8(stablePrice.answer, stablePrice.decimals),
           assetDecimals: asset.decimals, stableDecimals: stable.decimals,
         });
-        maxAmountPerTrade = totalBudget;
-        capUsd = ceilDivide(totalBudget * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(asset.decimals + price.decimals));
+        ({ maxAmountPerTrade, totalBudget } = limits);
+        capUsd = ceilDivide(maxAmountPerTrade * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(asset.decimals + price.decimals));
       } else {
         const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);
         const ceiling = intent.capUsd === undefined ? maxUint128 : usd(intent.capUsd);

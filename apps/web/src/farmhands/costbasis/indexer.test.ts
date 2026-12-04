@@ -1,4 +1,4 @@
-import type { Address, Hex } from "viem";
+import { numberToHex, type Address, type Hex } from "viem";
 import { afterEach, expect, it, vi } from "vitest";
 import { fillFingerprint } from "./costbasis";
 import { readFillsLedger } from "./indexer";
@@ -9,7 +9,7 @@ const stable = "0x2222222222222222222222222222222222222222";
 const asset = "0x3333333333333333333333333333333333333333";
 const hashes = ["0x" + "11".repeat(32), "0x" + "22".repeat(32), "0x" + "33".repeat(32)] as Hex[];
 const config = { id: 296, indexerUrl: "https://indexer.example" };
-const request = { vault, stable, asset, buyGrantId: 2n, sellGrantId: 10n, upPct: 10 } as const;
+const request = { vault, stable, asset, buyGrantId: 2n, sellGrantId: 10n, upPct: 10, sellSharePct: 100 } as const;
 const signal = new AbortController().signal;
 const status = { chainId: config.id, factory: vault, startBlock: 1, indexedBlock: 9, vaults: 1 };
 
@@ -19,7 +19,7 @@ function fill(grantId: string, tokenIn: Address, tokenOut: Address, amountIn: st
 
 function wireLedger() {
   return {
-    vault, grants: ["2", "10"], indexedBlock: 9, fromBlock: 2, count: 3, lastBlock: 7,
+    vault, grants: ["2", "10"], indexedBlock: 9, fromBlock: 2, count: 3, lastBlock: 7, nextOffset: null,
     fingerprint: fillFingerprint(hashes),
     byGrant: [
       { grantId: "2", count: 2, amountIn: "40000000", amountOut: "90000" },
@@ -45,12 +45,13 @@ it("fetches the chain-scoped Go ledger, exposes its exact position and compares 
   const fetch = endpoint(wireLedger());
   const ledger = await readFillsLedger(config, vault, [10n, 2n], signal);
   expect(fetch.mock.calls.map(([url]) => `${url.pathname}${url.search}`)).toEqual([
-    "/v1/status", `/v1/vaults/${vault}/fills?grants=2,10`,
+    "/v1/status", `/v1/vaults/${vault}/fills?grants=2,10&limit=200&offset=0`,
   ]);
   expect(ledger).toMatchObject({ grants: ["2", "10"], count: 3, indexedBlock: 9n, lastBlock: 7n, fingerprint: fillFingerprint(hashes) });
   const prices = { assetE8: 4_888_888_888_889n, stableE8: 100_000_000n, assetDecimals: 8, stableDecimals: 6 };
   const progress = positionProgress(ledger!, request, prices);
   expect(progress.position).toMatchObject({ units: 45_000n, cost: 20_000_000n, realized: 2_000_000n, buysSinceSell: 0n });
+  expect(progress.exit).toEqual({ open: true, start: 2, target: 90_000n, sold: 45_000n, remaining: 45_000n });
   expect(progress).toMatchObject({ basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, targetPct: 1000n, reached: true });
   expect(progress.fills.map(({ side, txHash }) => [side, txHash])).toEqual([["buy", hashes[0]], ["buy", hashes[1]], ["sell", hashes[2]]]);
   expect(positionProgress(ledger!, request)).toMatchObject({ basisE8: undefined, valueE8: undefined, reached: undefined });
@@ -75,8 +76,27 @@ it("preserves raw amounts above the safe integer range", async () => {
   expect(ledger?.byGrant[0].amountIn).toBe(amount + 20_000_000n);
 });
 
+it.each([false, true])("checks the complete ledger across two Go pages (changed totals: %j)", async (changed) => {
+  const fills = Array.from({ length: 201 }, (_, i) => ({
+    ...fill("2", stable, asset, "1", "2", 5, numberToHex(i + 1, { size: 32 })), logIndex: i,
+  }));
+  const ledger = {
+    ...wireLedger(), count: fills.length, lastBlock: 5, fingerprint: fillFingerprint(fills.map(({ txHash }) => txHash)),
+    byGrant: [{ grantId: "2", count: fills.length, amountIn: "201", amountOut: "402" },
+      { grantId: "10", count: 0, amountIn: "0", amountOut: "0" }],
+  };
+  const fetch = endpoint({ ...ledger, fills: fills.slice(0, 200), nextOffset: 200 });
+  fetch.mockResolvedValueOnce(Response.json({ ...ledger, indexedBlock: 10, fills: fills.slice(200),
+    fingerprint: changed ? fillFingerprint(hashes) : ledger.fingerprint }));
+  const result = readFillsLedger(config, vault, [2n, 10n], signal);
+
+  if (changed) await expect(result).rejects.toThrow("fills ledger changed while it was loading");
+  else await expect(result).resolves.toMatchObject({ count: 201, indexedBlock: 10n, fills: fills.map(({ txHash }) => ({ txHash })) });
+  expect(fetch.mock.calls[2][0].search).toBe("?grants=2,10&limit=200&offset=200");
+});
+
 it.each([
-  { count: 2 }, { fingerprint: fillFingerprint(hashes.slice(1)) }, { fills: wireLedger().fills.reverse() },
+  { count: 2 }, { nextOffset: 1 }, { fingerprint: fillFingerprint(hashes.slice(1)) }, { fills: wireLedger().fills.reverse() },
   { byGrant: [{ ...wireLedger().byGrant[0], amountIn: "40000001" }, wireLedger().byGrant[1]] },
 ])("rejects a ledger whose facts are inconsistent: %j", async (changes) => {
   endpoint({ ...wireLedger(), ...changes });

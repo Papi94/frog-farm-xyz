@@ -2,7 +2,7 @@ import { zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi } from "@/abi";
 import { withRouteDeadline } from "@/lib/routeAvailability";
 import { HIRE_READ_TIMEOUT_MS } from "../settings/chainFacts";
-import { chainlinkPriceE8, computePosition, evaluatePosition, type BasisFill, type BasisPrices } from "./costbasis";
+import { chainlinkPriceE8, computePosition, evaluatePosition, exitOf, type BasisFill, type BasisPrices } from "./costbasis";
 import type { FillsLedger, LedgerFill } from "./indexer";
 
 export type TakeProfitPosition = {
@@ -10,6 +10,7 @@ export type TakeProfitPosition = {
   buyGrantId: bigint; sellGrantId: bigint;
   /** Whole percentage points from the signed exit settings. */
   upPct: number;
+  sellSharePct?: 25 | 50 | 100;
 };
 
 /** Optional evidence from the runner's journal (`basis.book` or `position.fingerprint`). */
@@ -65,7 +66,7 @@ export function basisVerification(ledger: FillsLedger, journal?: JournalBasisEvi
 
 /** Build the indexer's position for the selected pair. Status separately records journal reconciliation. */
 export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition, prices?: BasisPrices) {
-  const { stable, asset, buyGrantId, sellGrantId, upPct } = input;
+  const { stable, asset, buyGrantId, sellGrantId, upPct, sellSharePct } = input;
   if (!Number.isInteger(upPct) || upPct < 5 || upPct > 500 || stable.toLowerCase() === asset.toLowerCase()) {
     throw new Error("Choose a valid take-profit target and token pair.");
   }
@@ -79,10 +80,12 @@ export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition,
     }
     return { ...fill, side };
   });
-  const position = computePosition(fills.map(({ side, amountIn, amountOut }): BasisFill => ({ side, paid: amountIn, got: amountOut })));
+  const basisFills = fills.map(({ side, amountIn, amountOut }): BasisFill => ({ side, paid: amountIn, got: amountOut }));
+  const position = computePosition(basisFills);
+  const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct));
   const valued = prices ? evaluatePosition(position, prices, BigInt(upPct)) : undefined;
   return {
-    ledger, fills, position, prices, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
+    ledger, fills, position, exit, prices, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
     // These names follow the journal. Both percentages are basis points.
     upNowPct: valued?.hasPosition ? valued.upBps : undefined, targetPct: BigInt(upPct) * 100n, reached: valued?.reached,
   };

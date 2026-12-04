@@ -1,16 +1,16 @@
 import type { Hex } from "viem";
 import { expect, it } from "vitest";
 import vectors from "../../../../../schemas/farmhands/costbasis-vectors.json";
-import { computePosition, evaluatePosition, fillFingerprint, sellAmount, sellGrantSize, type BasisFill } from "./costbasis";
+import { computePosition, evaluatePosition, exitOf, fillFingerprint, sellAmount, sellGrantLimits, type BasisFill } from "./costbasis";
 
 const pricesFrom = ({ assetE8, stableE8, ...decimals }: typeof vectors.cases[number]["prices"]) =>
   ({ ...decimals, assetE8: BigInt(assetE8), stableE8: BigInt(stableE8) });
+const fillsFrom = (fills: readonly { side: string; paid: string; got: string }[]): BasisFill[] =>
+  fills.map(({ side, paid, got }) => ({ side: side as BasisFill["side"], paid: BigInt(paid), got: BigInt(got) }));
 
 it.each(vectors.cases)("matches cost-basis vector $name", ({ fills, prices, upPct, sellSharePct, expect: expected, error }) => {
   const run = () => {
-    const position = computePosition(fills.map(({ side, paid, got }) => ({
-      side: side as BasisFill["side"], paid: BigInt(paid), got: BigInt(got),
-    })));
+    const position = computePosition(fillsFrom(fills));
     return { ...position, ...evaluatePosition(position, pricesFrom(prices), BigInt(upPct)),
       sellAmount: sellAmount(position.units, BigInt(sellSharePct)) };
   };
@@ -20,7 +20,15 @@ it.each(vectors.cases)("matches cost-basis vector $name", ({ fills, prices, upPc
 });
 
 it.each(vectors.sellGrant)("matches sell sizing vector $name", ({ buyBudget, prices, expect: expected }) => {
-  expect(sellGrantSize(BigInt(buyBudget), pricesFrom(prices))).toBe(BigInt(expected));
+  expect(sellGrantLimits(BigInt(buyBudget), pricesFrom(prices))).toEqual({
+    maxAmountPerTrade: BigInt(expected.maxAmountPerTrade), totalBudget: BigInt(expected.totalBudget),
+  });
+});
+
+it.each(vectors.exit)("matches exit vector $name", ({ fills, sellSharePct, expect: expected }) => {
+  expect(exitOf(fillsFrom(fills), BigInt(sellSharePct))).toMatchObject({
+    open: expected.open, target: BigInt(expected.target), sold: BigInt(expected.sold), remaining: BigInt(expected.remaining),
+  });
 });
 
 it.each(vectors.fingerprint)("matches fingerprint vector $name", ({ txHashes, expect: expected }) => {

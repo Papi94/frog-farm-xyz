@@ -1,5 +1,5 @@
 {
-  "schemaCommit": "9b06f0deb07bc04f2bd83c01df28d46ec5c2cbdb",
+  "schemaCommit": "7fc3343bfbe3d9a5d4b513c970eacd23ff9d821f",
   "blobs": [
     {
       "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
@@ -402,6 +402,122 @@
       "gitBlob": "9b0d8c48c154ebd10bf9db3fc39789bddca97a86"
     },
     {
+      "path": "schemas/examples/farmhands/trench-digger.v1/valid/news-gate-off.json",
+      "gitBlob": "d2a53652aa965e5fb2c10b0256faeb1153ba7f48"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/after-unknown.json",
+      "gitBlob": "9fec0f811aaeec1ac433efee30bae84019390e1b"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/exit-empty.json",
+      "gitBlob": "554cac1f637051e08cc832da36a46b17d97ef8b5"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/exit-extra-member.json",
+      "gitBlob": "450a51d079ddd92aceabd85ba97926cdb5130326"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/hold-with-uppct.json",
+      "gitBlob": "ff2cf027733f300fea87fb21559af11a24bc4dae"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/mode-unknown.json",
+      "gitBlob": "c50f5fe5d9103aabb4088b687d645ce20a773a4c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/rulebook-1.0.0.json",
+      "gitBlob": "b88482c22b70ef933f760425fd900aad30847e52"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/schema-version-1.json",
+      "gitBlob": "304ba821efffb448197b7d83963ab8020642479c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/share-30.json",
+      "gitBlob": "cd222e15bde74b09d5488707acccc9cb8562a4d3"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/share-string.json",
+      "gitBlob": "074249ce74398dd5917573c872768dac9af3dfeb"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/takeprofit-missing-after.json",
+      "gitBlob": "663291e2e656046fa17f1303293d7542494e312b"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/up-4.json",
+      "gitBlob": "9d88a1e41805eb471038376c6edcad922d692a08"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/up-501.json",
+      "gitBlob": "6926d53aab7159ca64221d9394d40a7500fb6b02"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/invalid/up-fraction.json",
+      "gitBlob": "426aa65988a966917bf7677c8c72ee9c2856bf92"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/amount-above-cap.json",
+      "gitBlob": "a66d35651f551e96c6e1db67b3a1c8d900546508"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/chain-mismatch.json",
+      "gitBlob": "1b8e508edb6ca270da868a92871f80e91cab9928"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/exit-absent-no-sell-needed.json",
+      "gitBlob": "c8e2251d5aa1091b7d16b0a2f61271e1d60122e8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/hold-no-sell-needed.json",
+      "gitBlob": "8011765195672494fdddf8a9d6deb0fdf4e6d2e7"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/take-profit-basket-per-asset.json",
+      "gitBlob": "5e91068e24afe97592f47042893a98a63ce92625"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/take-profit-sell-not-granted.json",
+      "gitBlob": "22ddf2f3244a05d33e1ae3171f2c80cdeb13e9a3"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/take-profit-sell-ok.json",
+      "gitBlob": "0b9d75fa6405016bf1ddd2f20e66c80838ba1fb7"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/take-profit-sell-revoked.json",
+      "gitBlob": "18405c5f04184e4f4db38cec7ee6931a26f054e1"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/rules/token-oracle-disabled.json",
+      "gitBlob": "047a78d09eff75e30cf5b3690cd9df62735de7d8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/exit-absent.json",
+      "gitBlob": "5b7bc9fd24efdcc9a6053d2d70e8b9c3b6970d2e"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/hedera-basket-take-profit.json",
+      "gitBlob": "2e7625ad0a973a627e23e4f48a821912ceee7fb7"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/hold-explicit.json",
+      "gitBlob": "69f25fca892779e6e5255208e0ba97d53d984678"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/take-profit-bounds-max.json",
+      "gitBlob": "69303ae11ff8bccd7afb0ab2d72242a3ea90f667"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/take-profit-repeat-bounds-min.json",
+      "gitBlob": "c701a7c55c81453500b5c7ef52c26b0e44f62aca"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v2/valid/take-profit-stop.json",
+      "gitBlob": "a9379876367b2e8f5518a109f8e471fa52a5b6c4"
+    },
+    {
       "path": "schemas/examples/farmhands/weathervane.v1/invalid/basket-empty.json",
       "gitBlob": "819bccceea52210cf9fc490e3588170461f6eedc"
     },
@@ -735,19 +851,27 @@
     },
     {
       "path": "schemas/farmhands/README.md",
-      "gitBlob": "d37dbbe7cf647b53a78cbfb6f3fbb6aa8532767f"
+      "gitBlob": "2832747c9034d0f91c42f0a8a7ef196ae02fa366"
     },
     {
       "path": "schemas/farmhands/balancer.v1.schema.json",
       "gitBlob": "b88627212e6ad8688763eaab00514523da1b77c1"
     },
     {
+      "path": "schemas/farmhands/costbasis-vectors.json",
+      "gitBlob": "3b73b3427db23922cd88e27598c3bdc4bf723e5e"
+    },
+    {
       "path": "schemas/farmhands/trench-digger.v1.schema.json",
       "gitBlob": "01d5438a762aad175bf47e5930ee49a3256493ed"
     },
     {
+      "path": "schemas/farmhands/trench-digger.v2.schema.json",
+      "gitBlob": "5695c4f741e788159b492cb317c818a9c064f5ab"
+    },
+    {
       "path": "schemas/farmhands/vectors.json",
-      "gitBlob": "b9c9f8272a1b114fbb24cf7282eb1173449f181b"
+      "gitBlob": "43c4f1cd61186c91a5032cd7dab755fba1e3b8e7"
     },
     {
       "path": "schemas/farmhands/weathervane.v1.schema.json",
@@ -758,5 +882,5 @@
       "gitBlob": "f88d744921d1a58f8eb17f78b748edcb417c5b70"
     }
   ],
-  "vectorCommit": "9b06f0deb07bc04f2bd83c01df28d46ec5c2cbdb"
+  "vectorCommit": "7fc3343bfbe3d9a5d4b513c970eacd23ff9d821f"
 }
