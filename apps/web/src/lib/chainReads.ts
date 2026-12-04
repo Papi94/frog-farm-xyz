@@ -160,7 +160,7 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
       transactionHash: match.transactionHash,
     };
   }
-  const reason = `No VaultCreated event from the configured factory ${factory} names this address (blocks ${fromBlock}–${latest}).`;
+  const reason = `No VaultCreated event from the configured factory ${factory} names this address in blocks ${fromBlock} to ${latest}.`;
   return partial
     ? { status: "unverified", partial: true, reason: `${reason} Earlier blocks were outside the scan window.` }
     : { status: "unverified", reason: `${reason} It may be a look-alike contract.` };

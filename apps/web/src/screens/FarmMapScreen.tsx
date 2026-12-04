@@ -79,7 +79,7 @@ export function FarmMapScreen() {
         {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
       </div>
       {owned.error && <ReadError title="Vault scan failed" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>}
-      {partial && owned.data && <Notice>Farm discovery covered blocks {owned.data.fromBlock.toString()}–{owned.data.toBlock.toString()}. Older farms may be missing.</Notice>}
+      {partial && owned.data && <Notice>Farm discovery covered blocks {owned.data.fromBlock.toString()} to {owned.data.toBlock.toString()}. Older farms may be missing.</Notice>}
 
       <div className="farm-workspace" data-view={view}>
         <section className="farm-map-pane" aria-labelledby="farm-map-title">
@@ -152,7 +152,7 @@ export function FarmMapScreen() {
       </div>
       {list.length > 0 && (
         <aside className="farm-overview-notes" aria-label="Notices and activity">
-          <Noticeboard entries={list} states={loaded} complete={complete} pending={statusPending} />
+          <Noticeboard entries={list} states={loaded} complete={complete && !partial} partial={partial} pending={statusPending} />
           <Journal vault={selected?.vault} />
           <OwnerNote />
         </aside>
@@ -333,14 +333,17 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
 }
 
 function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldReadProps & { compact?: boolean }) {
-  const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
+  const { config, name, origin, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
   const knownFarmhand = operators.some((operator) => operator.toLowerCase() === config.farmhandOperator?.toLowerCase());
   const pair = active[0] ?? state?.grants[0];
-  const note = unverified
+  const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
+  const note = partialOrigin
+    ? `Origin not confirmed yet. ${partialOrigin} Owner actions are off.`
+    : unverified
     ? "Not created by the configured factory. Owner actions are off."
     : !state
       ? error
@@ -428,8 +431,8 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
   );
 }
 
-function Noticeboard({ entries, states, complete, pending }: {
-  entries: FarmVault[]; states: VaultState[]; complete: boolean; pending: boolean;
+function Noticeboard({ entries, states, complete, partial, pending }: {
+  entries: FarmVault[]; states: VaultState[]; complete: boolean; partial: boolean; pending: boolean;
 }) {
   const items = states
     .map((s) => ({ s, status: fieldStatus(s) }))
@@ -440,7 +443,8 @@ function Noticeboard({ entries, states, complete, pending }: {
     <section className="card ws-bulletin">
       <div className="eyebrow">THE NOTICEBOARD</div>
       <h3>{items.length || local ? "A little attention here." : complete ? "Fences in good order." : "Farm status"}</h3>
-      {!complete && (pending ? <FieldLoading label="Checking farm status" /> : <p className="small muted">Some farms could not be checked.</p>)}
+      {!complete && (pending ? <FieldLoading label="Checking farm status" />
+        : <p className="small muted">{partial ? "Older farms may be missing." : "Some farms could not be checked."}</p>)}
       {items.map(({ s, status }) => (
         <NoticeItem key={s.address} vault={s.address} status={status} />
       ))}
