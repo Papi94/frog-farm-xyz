@@ -26,6 +26,9 @@ func TestCheckPublishedMatchesHostedManifest(t *testing.T) {
 	if bad, _ := Pinned().CheckPublished(view); len(bad) != 0 {
 		t.Fatalf("own view: %v", bad)
 	}
+	if !strings.Contains(string(view), `"houseOperators": []`) {
+		t.Fatal("an empty houseOperators list must print as [], as the generated manifest does")
+	}
 	var doc map[string]any
 	_ = json.Unmarshal(view, &doc)
 	chain := doc["chains"].(map[string]any)["296"].(map[string]any)

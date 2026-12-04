@@ -37,7 +37,7 @@ type PublishedChain struct {
 	AppBaseURLs     []string                  `json:"appBaseUrls,omitempty"`
 	FeeMode         string                    `json:"feeMode,omitempty"`
 	ExecuteGasLimit uint64                    `json:"executeGasLimit,omitempty"`
-	HouseOperators  []string                  `json:"houseOperators,omitempty"`
+	HouseOperators  *[]string                 `json:"houseOperators,omitempty"`
 	Adapters        []PublishedAdapter        `json:"adapters,omitempty"`
 	Tokens          map[string]PublishedToken `json:"tokens,omitempty"`
 }
@@ -81,10 +81,11 @@ func (m Manifest) Published() PublishedManifest {
 			p.RPCURLs, p.ReadAPIURL, p.BYOIngestURL = c.RPCURLs, c.ReadAPIURL, c.BYOIngestURL
 			p.AppBaseURL, p.AppBaseURLs = c.AppBaseURL, c.AppBaseURLs
 			p.FeeMode, p.ExecuteGasLimit = c.FeeMode, c.ExecuteGasLimit
-			p.HouseOperators = []string{}
+			ops := []string{}
 			for _, h := range c.HouseOperators {
-				p.HouseOperators = append(p.HouseOperators, hexAddr(h))
+				ops = append(ops, hexAddr(h))
 			}
+			p.HouseOperators = &ops
 			for _, a := range c.Adapters {
 				p.Adapters = append(p.Adapters, PublishedAdapter{Address: hexAddr(a.Address), Name: a.Name, Tier: a.Tier,
 					DemoOnly: a.DemoOnly, RouteEncoding: publishedEncoding(a.Encoding)})
@@ -145,7 +146,7 @@ func (m Manifest) CheckPublished(b []byte) ([]string, error) {
 		diff(p+"appBaseUrls", got.AppBaseURLs == nil || slices.Equal(got.AppBaseURLs, w.AppBaseURLs))
 		diff(p+"feeMode", got.FeeMode == w.FeeMode)
 		diff(p+"executeGasLimit", got.ExecuteGasLimit == w.ExecuteGasLimit)
-		diff(p+"houseOperators", slices.EqualFunc(got.HouseOperators, w.HouseOperators, strings.EqualFold))
+		diff(p+"houseOperators", got.HouseOperators != nil && slices.EqualFunc(*got.HouseOperators, *w.HouseOperators, strings.EqualFold))
 		diff(p+"adapters", slices.EqualFunc(got.Adapters, w.Adapters, func(a, b PublishedAdapter) bool {
 			return strings.EqualFold(a.Address, b.Address) && a.Name == b.Name && a.Tier == b.Tier && a.DemoOnly == b.DemoOnly &&
 				a.RouteEncoding == b.RouteEncoding
