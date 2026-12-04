@@ -4,7 +4,7 @@
   "listen": "127.0.0.1:8790",
   "stateDir": "/var/lib/frogfarm-drip",
   "enabled": true,
-  "pauseFile": "/etc/frogfarm/drip.pause",
+  "pauseFile": "/etc/frogfarm-drip/pause",
   "nativeSymbol": "HBAR",
   "nativeAmount": "20",
   "nativeStepWei": "10000000000",

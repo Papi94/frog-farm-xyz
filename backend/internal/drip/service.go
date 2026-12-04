@@ -321,7 +321,8 @@ func (s *Service) availabilityLocked() *Refusal {
 		return refuse(503, "disabled", "the test funds drip is turned off")
 	}
 	if s.cfg.PauseFile != "" {
-		if _, err := os.Stat(s.cfg.PauseFile); err == nil {
+		// Fail closed: a pause file the service cannot check (permissions, I/O) pauses the drip too.
+		if _, err := os.Stat(s.cfg.PauseFile); !errors.Is(err, os.ErrNotExist) {
 			return refuse(503, "paused", "the test funds drip is paused")
 		}
 	}

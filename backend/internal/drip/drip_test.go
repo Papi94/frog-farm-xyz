@@ -657,6 +657,20 @@ func TestKillSwitches(t *testing.T) {
 		t.Fatalf("unpaused: %d %s", r.code, r.raw)
 	}
 
+	// A pause file that cannot be checked counts as present.
+	locked := filepath.Join(t.TempDir(), "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h5 := newHarness(t, func(c *Config) { c.PauseFile = filepath.Join(locked, "pause") })
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o700) })
+	if os.Geteuid() != 0 {
+		wantErr(t, h5.drip(freshAddr(t).Hex(), "good", "203.0.113.7"), 503, "paused")
+	}
+
 	// Balance floor: 1000 HBAR, floor 990: one 20 HBAR drip would cross it.
 	h3 := newHarness(t, func(c *Config) { c.MinBalance = "990" })
 	wantErr(t, h3.drip(freshAddr(t).Hex(), "good", "203.0.113.7"), 503, "low-balance")

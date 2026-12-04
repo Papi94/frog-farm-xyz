@@ -21,7 +21,7 @@ pass a Cloudflare Turnstile check, and the service sends three transfers from it
 | Refusal list (house operator, owner, reporter, funders), the hot wallet, the faucet and tokens, the zero address and Hedera's reserved `0.0.1`–`0.0.1000` | config | 403 `refused-address` |
 | Contract addresses (`eth_getCode` non-empty) | always | 403 `contract-address` |
 | Kill switch: `enabled: false` | | 503 `disabled` |
-| Kill switch: the pause file exists (no restart needed) | `/etc/frogfarm/drip.pause` | 503 `paused` |
+| Kill switch: the pause file exists (no restart needed) | `/etc/frogfarm-drip/pause` (fails closed if it cannot be checked) | 503 `paused` |
 | Hot wallet would fall below the floor, counting pending drips | 50 HBAR | 503 `low-balance` |
 | Token pool cannot cover the drip | | 503 `pool-empty` |
 
