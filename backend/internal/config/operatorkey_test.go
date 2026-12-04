@@ -159,3 +159,58 @@ func TestOperatorKeyFromEnv(t *testing.T) {
 		t.Fatalf("config operator key %+v %v", cfg.OperatorKey, err)
 	}
 }
+
+// systemd 259 exposes LoadCredential= files as 0440. They are accepted only inside $CREDENTIALS_DIRECTORY; the same
+// mode anywhere else, any other group or world bit, and a symlink from the directory to a file outside it are refused.
+func TestSystemdCredentialMode(t *testing.T) {
+	creds := t.TempDir()
+	outside := t.TempDir()
+	write := func(dir, name, content string, mode os.FileMode) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	key := strings.Repeat("ab", 32)
+	inside := write(creds, "openrouter.key", "sk-test-credential\n", 0o440)
+	insideKey := write(creds, "operator.key", key, 0o440)
+	other := write(outside, "openrouter.key", "sk-test-credential\n", 0o440)
+	link := filepath.Join(creds, "link.key")
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	groupWrite := write(creds, "gw.key", "x", 0o460)
+	world := write(creds, "world.key", "x", 0o444)
+
+	t.Setenv(EnvCredentialsDirectory, "")
+	if _, err := ReadSecretFile(inside); err == nil {
+		t.Fatal("0440 accepted without CREDENTIALS_DIRECTORY")
+	}
+
+	t.Setenv(EnvCredentialsDirectory, creds)
+	if b, err := ReadSecretFile(inside); err != nil || string(b) != "sk-test-credential" {
+		t.Fatalf("0440 credential inside CREDENTIALS_DIRECTORY: %q %v", b, err)
+	}
+	if _, err := ReadKeyFile(insideKey); err != nil {
+		t.Fatalf("0440 key credential: %v", err)
+	}
+	for name, p := range map[string]string{"outside": other, "symlink out": link, "group write": groupWrite, "world read": world} {
+		if _, err := ReadSecretFile(p); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A relative CREDENTIALS_DIRECTORY is not trusted.
+	t.Setenv(EnvCredentialsDirectory, "relative/dir")
+	if _, err := ReadSecretFile(inside); err == nil {
+		t.Fatal("relative CREDENTIALS_DIRECTORY trusted")
+	}
+	// 0600 files keep working anywhere.
+	if _, err := ReadSecretFile(write(outside, "ok.key", "v", 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}

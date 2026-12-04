@@ -446,7 +446,10 @@ func (r *Reporter) process(t tick) {
 		if !r.active(t.grantID) {
 			return
 		}
-		seq := r.send(t, t.grantID, report.KindDecision, func() ([]byte, error) { return r.build.decision(t) })
+		// A signed transaction always gets its execution-context report. When the decision payload does not fit the
+		// v1 schema (an SDK strategy's provider "rules"), the decision still takes its sequence, unsent, so the
+		// execution-context can name it: a visible gap, like a dropped report, which verifiers already allow.
+		seq := r.sendOpt(t, t.grantID, report.KindDecision, func() ([]byte, error) { return r.build.decision(t) }, t.txHash != "")
 		if seq != 0 && t.txHash != "" {
 			r.send(t, t.grantID, report.KindExecutionContext, func() ([]byte, error) { return r.build.executionContext(t, seq) })
 		}
@@ -468,6 +471,13 @@ func (r *Reporter) active(g *big.Int) bool {
 // re-signs. A signed report the indexer has not answered after those attempts is dropped and audited with its
 // sequence. The sequence is never reused, so the drop is a visible gap.
 func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byte, error)) uint64 {
+	return r.sendOpt(t, grant, kind, build, false)
+}
+
+// sendOpt is send. With reserveInvalid, a payload that fails its schema still reserves a sequence, which it returns
+// unsigned and unsent; the outcome is audited as skipped payload-invalid with that sequence. Only the decision of a
+// signed transaction uses it, so its execution-context report has a decisionSequence to name.
+func (r *Reporter) sendOpt(t tick, grant *big.Int, kind string, build func() ([]byte, error), reserveInvalid bool) uint64 {
 	gk := grantKey(grant)
 	outcome := audit.ReportOutcome{Kind: kind, GrantID: gk}
 	if r.ctx.Err() != nil {
@@ -492,16 +502,24 @@ func (r *Reporter) send(t tick, grant *big.Int, kind string, build func() ([]byt
 		return 0
 	}
 	payload, err := build()
+	key := CounterKey{ChainID: r.o.ChainID, Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator}
 	if err != nil {
 		outcome.Status, outcome.Code = "skipped", SkipPayloadInvalid
+		if reserveInvalid {
+			if seq, _, rerr := r.o.Sequences.Reserve(key, now, auth.ExpiresAt); rerr == nil {
+				outcome.Sequence = seq
+				r.record(t, outcome)
+				return seq
+			}
+		}
 		r.record(t, outcome)
 		return 0
 	}
-	key := CounterKey{ChainID: r.o.ChainID, Vault: r.o.Vault, GrantID: grant, Operator: r.o.Operator}
 	// Every skip happens before this point or inside Reserve, which reserves nothing when the issuedAt it would assign
 	// (never below the last one, so it can exceed now after the clock went backwards) is past the authorization's
-	// expiry. A skipped report therefore uses no sequence. Only a failure after the reservation, such as a signing
-	// error, leaves a gap, as a crash would.
+	// expiry. A skipped report therefore uses no sequence, except the decision of a signed transaction whose payload
+	// failed its schema, which reserves one above (reserveInvalid) for its execution-context report to name. Only that
+	// and a failure after the reservation, such as a signing error, leave a gap, as a crash would.
 	seq, issuedAt, err := r.o.Sequences.Reserve(key, now, auth.ExpiresAt)
 	if errors.Is(err, ErrIssuedAfterLimit) {
 		outcome.Status, outcome.Code = "skipped", SkipAuthorizationExpired

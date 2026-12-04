@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -30,11 +31,12 @@ type Handler struct {
 	st      *store.Store
 	origins map[string]bool
 	mux     *http.ServeMux
+	now     func() time.Time
 }
 
 // New returns the read API. corsOrigins is the exact list of browser origins allowed to read it.
 func New(st *store.Store, corsOrigins []string) (*Handler, error) {
-	h := &Handler{st: st, origins: map[string]bool{}, mux: http.NewServeMux()}
+	h := &Handler{st: st, origins: map[string]bool{}, mux: http.NewServeMux(), now: time.Now}
 	for _, o := range corsOrigins {
 		if err := ValidateOrigin(o); err != nil {
 			return nil, err
@@ -43,6 +45,7 @@ func New(st *store.Store, corsOrigins []string) (*Handler, error) {
 	}
 	h.mux.HandleFunc("GET /v1/status", h.status)
 	h.mux.HandleFunc("GET /v1/owners/{owner}/vaults", h.vaultsByOwner)
+	h.mux.HandleFunc("GET /v1/operators/{operator}/vaults", h.vaultsByOperator)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}", h.vault)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/tokens", h.tokens)
 	h.mux.HandleFunc("GET /v1/vaults/{vault}/grants", h.grants)
@@ -131,6 +134,40 @@ func (h *Handler) vaultsByOwner(w http.ResponseWriter, r *http.Request) {
 	}
 	items, total, next := h.st.VaultsByOwner(owner, p)
 	ok(w, cursorList[store.Vault]{Items: items, Total: total, NextCursor: next})
+}
+
+// SetClock replaces the clock that ?active=true compares grant expiries with. For tests.
+func (h *Handler) SetClock(now func() time.Time) { h.now = now }
+
+// vaultsByOperator serves the vaults that gave an operator grants, each with only that operator's grants, paged by
+// creation-index cursor like the owner list. With active=true it keeps only grants that are not revoked and have not
+// expired by the server's clock, and only vaults that still have one: the hosted Farmhand runner's discovery list.
+// It is advisory; the runner re-reads every grant and the settings on-chain before it trades.
+func (h *Handler) vaultsByOperator(w http.ResponseWriter, r *http.Request) {
+	op, good := address(w, r.PathValue("operator"))
+	if !good {
+		return
+	}
+	p, good := ownerPagination(w, r)
+	if !good {
+		return
+	}
+	var activeAt uint64
+	switch q := r.URL.Query(); q.Get("active") {
+	case "":
+		if q.Has("active") {
+			fail(w, http.StatusBadRequest, "bad-active")
+			return
+		}
+	case "true":
+		activeAt = uint64(h.now().Unix())
+	case "false":
+	default:
+		fail(w, http.StatusBadRequest, "bad-active")
+		return
+	}
+	items, total, next := h.st.VaultsByOperator(op, activeAt, p)
+	ok(w, cursorList[store.OperatorVault]{Items: items, Total: total, NextCursor: next})
 }
 
 // cursorList is a page of a list that is not append-only. NextCursor is null on the last page.

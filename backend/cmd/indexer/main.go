@@ -26,6 +26,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/ingest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 func main() {
@@ -107,6 +108,7 @@ func run() (err error) {
 		PollInterval:      cfg.PollInterval(),
 		PersistEvery:      time.Minute,
 		RedactError:       red.Error,
+		Accounts:          mirrorResolver(cfg.ChainID, cfg.MirrorURL),
 	}, logger)
 	if err != nil {
 		return err
@@ -179,4 +181,12 @@ func serve(srv *http.Server, ln net.Listener, name string) error {
 		return fmt.Errorf("%s server: %w", name, err)
 	}
 	return nil
+}
+
+// mirrorResolver is the Hedera mirror node client that resolves long-zero settings senders, or nil on other chains.
+func mirrorResolver(chainID uint64, url string) settings.AccountResolver {
+	if !settings.IsHedera(chainID) {
+		return nil
+	}
+	return settings.NewMirrorClient(chainID, url)
 }

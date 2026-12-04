@@ -34,10 +34,15 @@ type Tx struct {
 	Block     uint64
 	BlockHash common.Hash
 	Logs      []*types.Log
+	// FromEVM is the EVM address the Hedera mirror node gives for a long-zero From, set only by ResolveSender on a
+	// Hedera chain. Bind accepts it in place of From.
+	FromEVM *common.Address
 }
 
 // Bind checks that tx proves the owner of v sent its calldata: it succeeded, it was sent to v itself, v emitted
-// GrantCreated or AdapterSet in it (both owner-only), and its sender is owner. Checked in that order.
+// GrantCreated or AdapterSet in it (both owner-only), and its sender is owner. Checked in that order. The sender is
+// owner when From equals it, or, on Hedera, when From is a long-zero address and FromEVM, the mirror node's
+// evm_address for that account (see ResolveSender), equals it byte for byte.
 //
 // The owner-only event is what makes the suffix authoritative: a successful transaction to the vault that ran an
 // owner-only function was signed by the owner, with exactly this calldata. The sender check also rules out an owner
@@ -59,8 +64,11 @@ func Bind(tx Tx, v, owner common.Address) error {
 	if !found {
 		return fail(CodeNoOwnerEvent, "")
 	}
-	if tx.From != owner {
-		return fail(CodeNotOwner, "")
+	if tx.From == owner {
+		return nil
 	}
-	return nil
+	if _, longZero := LongZeroAccount(tx.From); longZero && tx.FromEVM != nil && *tx.FromEVM == owner {
+		return nil
+	}
+	return fail(CodeNotOwner, "")
 }

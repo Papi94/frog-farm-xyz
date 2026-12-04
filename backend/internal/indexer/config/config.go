@@ -18,6 +18,7 @@ import (
 	backendconfig "github.com/Papi94/frog-farm-xyz/backend/internal/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/api"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 // Environment variables.
@@ -56,8 +57,11 @@ type File struct {
 	AddressesPerQuery   int            `json:"addressesPerQuery"`
 	PollIntervalSeconds int            `json:"pollIntervalSeconds"`
 	DataDir             string         `json:"dataDir"`
-	Ingest              Ingest         `json:"ingest"`
-	ReadAPI             ReadAPI        `json:"readApi"`
+	// MirrorURL is the Hedera mirror node that resolves long-zero senders of settings transactions. Hedera chains
+	// only; it defaults to settings.DefaultMirrorURL.
+	MirrorURL string  `json:"mirrorUrl,omitempty"`
+	Ingest    Ingest  `json:"ingest"`
+	ReadAPI   ReadAPI `json:"readApi"`
 }
 
 // Config is the loaded configuration.
@@ -177,6 +181,11 @@ func (f File) Validate() error {
 	}
 	if strings.TrimSpace(f.DataDir) == "" {
 		return errors.New("dataDir is required")
+	}
+	if f.MirrorURL != "" {
+		if err := settings.CheckMirrorURL(f.ChainID, f.MirrorURL); err != nil {
+			return err
+		}
 	}
 	in := f.Ingest
 	if in.ReporterPerMinute < 1 || in.ReporterPerMinute > 6000 || in.ReporterBurst < 1 || in.ReporterBurst > 1000 ||

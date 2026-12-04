@@ -13,6 +13,21 @@
       "symbol": "tWBTC",
       "address": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
       "feed": "0x058fE79CB5775d4b167920Ca6036B824805A9ABd"
+    },
+    {
+      "symbol": "tWETH",
+      "address": "0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7",
+      "feed": "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9"
+    },
+    {
+      "symbol": "tHBAR",
+      "address": "0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441",
+      "feed": "0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a"
+    },
+    {
+      "symbol": "tLINK",
+      "address": "0xCb5634fd1f46848175541Ee292D23f7dC9731D59",
+      "feed": "0xF111b70231E89D69eBC9f6C9208e9890383Ef432"
     }
   ],
   "uniswap": {
@@ -28,6 +43,42 @@
         "to": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
         "encoding": "token-pair",
         "path": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1600d1f5c7116e9b9001fd8d633446f902c8be5fb"
+      },
+      {
+        "from": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "to": "0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7",
+        "encoding": "token-pair",
+        "path": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7"
+      },
+      {
+        "from": "0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7",
+        "to": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "encoding": "token-pair",
+        "path": "0x5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7600d1f5c7116e9b9001fd8d633446f902c8be5fb"
+      },
+      {
+        "from": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "to": "0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441",
+        "encoding": "token-pair",
+        "path": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb4ff2cdd39ce318daa5e7f9e22df098210840f441"
+      },
+      {
+        "from": "0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441",
+        "to": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "encoding": "token-pair",
+        "path": "0x4ff2cdd39ce318daa5e7f9e22df098210840f441600d1f5c7116e9b9001fd8d633446f902c8be5fb"
+      },
+      {
+        "from": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "to": "0xCb5634fd1f46848175541Ee292D23f7dC9731D59",
+        "encoding": "token-pair",
+        "path": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fbcb5634fd1f46848175541ee292d23f7dc9731d59"
+      },
+      {
+        "from": "0xCb5634fd1f46848175541Ee292D23f7dC9731D59",
+        "to": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+        "encoding": "token-pair",
+        "path": "0xcb5634fd1f46848175541ee292d23f7dc9731d59600d1f5c7116e9b9001fd8d633446f902c8be5fb"
       }
     ]
   },
@@ -45,6 +96,8 @@
   },
   "preflight": {
     "operatorGasTrades": 5,
-    "inventoryAdapters": ["0xcfe85927E3A426608A8a69B5e907aF6349E172Ee"]
+    "inventoryAdapters": [
+      "0xcfe85927E3A426608A8a69B5e907aF6349E172Ee"
+    ]
   }
 }
