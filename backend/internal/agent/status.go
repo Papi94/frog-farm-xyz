@@ -212,6 +212,10 @@ func (a *Agent) summary(ctx context.Context) (*summaryDoc, error) {
 		return nil, err
 	}
 	if s.Plan != nil {
+		// summary.v1: a BYO plan has no Farmhand; a hosted plan always names one.
+		if (s.Plan.Kind == "byo") != (s.Plan.Farmhand == nil) {
+			return nil, errInvalid
+		}
 		if len(s.Plan.Assets) > maxSummaryAssets {
 			return nil, errInvalid
 		}

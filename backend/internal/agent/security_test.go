@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -265,5 +267,36 @@ func TestCheckKeysRefusesOwner(t *testing.T) {
 	a, _, _ := newAgent(t, agent.NewKeys(op, rp))
 	if err := a.CheckKeys(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every valid S0 summary fixture is read; one that breaks the BYO/hosted Farmhand rule is not used.
+func TestSummaryFixtures(t *testing.T) {
+	dir := agenttest.RepoPath("schemas/examples/indexer/summary.v1")
+	for _, c := range []struct {
+		file, source string
+	}{
+		{"valid/byo-starting.json", agent.SourceSummary},
+		{"valid/finished-took-profit.json", agent.SourceSummary},
+		{"valid/legacy-overlap.json", agent.SourceSummary},
+		{"valid/no-plan-partial-pricing.json", agent.SourceSummary},
+		{"valid/trench-digger-take-profit.json", agent.SourceSummary},
+		{"valid/weathervane-sell-only.json", agent.SourceSummary},
+		{"invalid/hosted-without-farmhand.json", agent.SourceInvalid},
+	} {
+		body, err := os.ReadFile(filepath.Join(dir, c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _, ix := newAgent(t, agent.Keys{})
+		ix.Routes["/v1/vaults/0xc27ee903d5dba3bb844a3aa15f303231ed9a1272/summary"] = agenttest.Response{Status: 200, Body: string(body)}
+		res := call(t, a, agent.ToolVaultStatus, `{}`)
+		if !bytes.Contains(res.Text, []byte(`"source":"`+c.source+`"`)) {
+			t.Errorf("%s: %s", c.file, res.Text)
+		}
+		res = call(t, a, agent.ToolActivity, `{}`)
+		if res.IsError {
+			t.Errorf("%s: activity %s", c.file, res.Text)
+		}
 	}
 }
