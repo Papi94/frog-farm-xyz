@@ -349,7 +349,7 @@ def lc: ascii_downcase;
 def fail($m): error("agent-manifest: " + $m);
 # The creation transaction of $addr named $name in records $recs, or null.
 def created($recs; $name; $addr):
-  [ $recs[] as $r | ($r.data.transactions // [])[]
+  [ $recs[] as $r | ($r.data.transactions // [])[] | objects
     | select(.contractName == $name and .function == null and .status == "0x1" and (.contractAddress | lc) == ($addr | lc))
     | {deployTx: .hash, record: $r.path} ] | first;
 def confirmed($recs; $name; $addr):
