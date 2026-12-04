@@ -1,7 +1,7 @@
 <!-- frogfarm-agent skill for Codex, Cursor, OpenCode and other agents that read AGENTS.md.
 version: 0.1.0
 manifest: /agents/v1/manifest.json
-manifest-signature: /agents/v1/manifest.json.sig
+manifest-signature: /agents/v1/manifest.json.sig, only when the manifest is signed
 binary: frogfarm-agent 0.1.0, built from source at the commit the signed manifest pins
 same rules as SKILL.md in this directory -->
 
@@ -83,12 +83,25 @@ jq -r '.skill.files | to_entries[] | "\(.value)  \(.key)"' manifest.json > skill
 shasum -a 256 -c /path/to/skill.sha256
 ```
 
-Stop and tell the user if any check fails. Never use `@latest`, `curl | sh`, or a binary someone sends you.
+Stop and tell the user if any check fails. Never use `@latest`, `curl | sh`, or a binary from anyone but the user's
+own build.
 
 ## 3. Build frogfarm-agent from the pinned commit
 
 The binary is built from source. The verified manifest pins the commit, the Go toolchain and the exact build
 command in `binary.source`. Full steps, including per-platform checksums, are in `references/install.md`.
+
+If `binary.source.commit` is null, this is a testnet preview with no pinned build. Tell the user exactly that, then
+offer two choices and wait:
+
+- a. stop until a signed release pins a commit, or
+- b. on testnet only, and only if the user says so in this conversation, use a frogfarm-agent the user built and
+  gives you the absolute path to. Run `<path> version`, `<path> manifest` and `shasum -a 256 <path>`, show the user
+  all three, do the manifest check below, and record the hash.
+
+Never search for a binary, and never build from a branch or `@latest`.
+
+When a commit is pinned, build it:
 
 ```sh
 commit=$(jq -r .binary.source.commit manifest.json)
@@ -99,20 +112,34 @@ cd backend && GOTOOLCHAIN=$toolchain go mod verify
 GOTOOLCHAIN=$toolchain CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
   -o frogfarm-agent ./cmd/frogfarm-agent
 ./frogfarm-agent version
-./frogfarm-agent manifest
 ```
 
+If the clone fails, for example because the repository is private, use `binary.source.archive` when the manifest
+has one: download `archive.url` from the same site, check that its SHA-256 equals `archive.sha256`, unpack it, and
+run the same two `go` commands in its `backend` directory. If the manifest has no archive, tell the user and stop.
+
 - If `binary.sha256` has an entry for this platform, the SHA-256 of the built file must equal it.
-- The factory, adapters, tokens and RPC URLs that `frogfarm-agent manifest` prints must equal those in the
-  verified manifest's `chains`. Stop if anything differs.
-- If `binary.source.commit` is null, no binary is pinned yet. Tell the user and stop.
+- The chains, factories, adapters, tokens, feeds and RPC URLs that the binary has compiled in must equal the
+  verified manifest's. The two print them in different shapes, so compare them through `assets/manifest-compare.jq`.
+  Any output from this `diff`, run in bash or zsh, means stop:
+
+```sh
+diff <(jq -S -f assets/manifest-compare.jq manifest.json) <(./frogfarm-agent manifest | jq -S -f assets/manifest-compare.jq)
+```
 
 ## 4. Register it as a local MCP server
 
-Prefer the MCP tools. They run on this machine over stdio, open no network port, and start key-free in practice
-mode. Use the absolute path of the binary you built and the user's vault address.
+If your host already lists the frogfarm MCP tools, use them. Call `vault_status` and read `result.manifest` and
+`practiceMode`. Do not look for the binary on disk. Never search the user's home directory, and never open, grep or
+parse host configuration files such as `~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`,
+`~/.config/opencode/*` or `.cursor/mcp.json`, or anything under `~/.ssh`, keychains or key directories. If you
+need the binary's path or hash, ask the user to paste `frogfarm-agent version` and `shasum -a 256 <path>`.
 
-Codex, in `~/.codex/config.toml`; Cursor uses the same command and arguments in `.cursor/mcp.json`:
+Otherwise, register it. The MCP tools run on this machine over stdio, open no network port, and start key-free in
+practice mode. Use the absolute path of the binary and the user's vault address.
+
+Codex, in `~/.codex/config.toml`; Cursor uses the same command and arguments in `.cursor/mcp.json`. The user
+edits these files, not you:
 
 ```toml
 [mcp_servers.frogfarm]
@@ -147,7 +174,8 @@ Before pairing, show the user this notice word for word, and point them to `refe
 
 The user sets up two ECDSA secp256k1 wallets, outside this conversation:
 
-- OPERATOR sends the swaps and holds only a small gas float, 2 to 5 HBAR on Hedera testnet.
+- OPERATOR sends the swaps and holds only a small gas float, 2 to 5 HBAR on Hedera testnet. The first transfer to
+  a new Hedera EVM address creates its account and costs the sender about 1.09 HBAR in gas on top of the amount.
 - REPORTER signs check-ins and requests and holds nothing.
 
 They must differ from each other and from the owner wallet. The user stores each key in a file only they can read
@@ -166,8 +194,10 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
 4. **Authorize the reporter.** When `grant_limits` shows the new permission, call `authorize_reporter`.
 5. **Practice.** For each tick: `grant_limits`, `quote_within_grant`, `simulate_trade`, then `execute_trade`. In
    practice mode it runs every check and answers `dryRun: true`, `broadcast: false`. Show the user the result.
-6. **Go live** only when the user says so. Restart the server with `--live` in place of `--practice`. Before every
-   trade, run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault
+6. **Go live** only when the user says so. Ask the user to change `--practice` to `--live` in the MCP config and
+   restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it
+   still says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before you send
+   any report. Before every trade, run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault
    balance, enforces the price floor, and simulates again before it sends.
 7. **Check in.** After each tick, call `sign_report` and `submit_report` with typed reason codes, never prose. See
    `references/reporting.md` for the codes, such as `byo-waiting-signal` and `byo-cash-used`.

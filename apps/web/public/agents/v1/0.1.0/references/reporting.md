@@ -7,7 +7,8 @@ so the owner's browser can check who wrote them. They hold codes and numbers, ne
 
 Once the owner has signed the permission, call `authorize_reporter` with its grant ID. The operator key signs a
 `ReporterAuthorization` naming your reporter address, domain "Frog Farm Reporter Authorization". It is sent to the
-check-in intake and stays valid until the permission ends. In practice mode nothing is sent.
+check-in intake and stays valid until the permission ends. In practice mode nothing is sent, so after going live,
+call `authorize_reporter` again and see `submission.status: accepted` before you send any report.
 
 ## Check in after every tick
 
@@ -51,6 +52,30 @@ A minimal hold, as `sign_report` builds it:
  "watch":[],"checkedAt":"1796388600","nextCheckAt":"1796390400",
  "coalesce":{"count":"1","sinceAt":"1796388600"},"checks":[]}
 ```
+
+A minimal decision, before `execute_trade`. Amounts are raw base units, `deadline` and `expiresAt` are integer
+unix seconds, and `routeHash` is keccak256 of the 40-byte route `tokenIn ‖ tokenOut`:
+
+```json
+{"schemaVersion":"2","strategy":{"name":"my-dip-agent","version":"0.1.0"},"provider":{"name":"external"},
+ "assetIn":"0x600d1f5c7116e9b9001fd8d633446f902c8be5fb","assetOut":"0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+ "amountIn":"10000000","minAmountOut":"19300",
+ "routeHash":"0xc2c225540bedd21069b704edef7247759da198ab012fcb8b0d147835f74a4190",
+ "deadline":1796388720,"expiresAt":1796388660,"checks":[{"name":"oracle-floor","ok":true}],
+ "simulation":{"ok":true,"amountOut":"19420"},"dryRun":false,"state":"buying",
+ "reasons":[{"code":"byo-buy-signal","fields":[{"key":"asset","kind":"symbol","value":"tWBTC"},
+   {"key":"price","kind":"price-e8","value":"5297610000000"}]}],
+ "watch":[],"checkedAt":"1796388600","nextCheckAt":"1796388900"}
+```
+
+A minimal execution context, after the trade lands. `decisionSequence` is the sequence `sign_report` gave the
+decision above:
+
+```json
+{"schemaVersion":"2","txHash":"0x9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d","decisionSequence":"3"}
+```
+
+The exact rules for all three kinds are in `assets/report-payloads.v2.schema.json`.
 
 ## Rules
 

@@ -45,7 +45,8 @@ OracleSwapAdapter fills at the Chainlink price less a 50 bps spread, from its ow
 - Hedera bills at least 80 percent of the gas limit even when a transaction fails, so keep the limit tight and
   always simulate first.
 - There is no trace or `eth_simulateV1` RPC, so only plain `eth_call` simulation is available.
-- The first transfer to a new address creates its account; the owner's first "Send gas to your agent" does this.
+- The first transfer to a new EVM address creates its Hedera account. It costs the sender about 1.09 HBAR in gas
+  on top of the amount sent; the owner's first "Send gas to your agent" pays this.
 
 ## Base Sepolia, 84532
 
