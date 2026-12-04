@@ -217,7 +217,7 @@ describe("PlanResults", () => {
     expect(text).toContain("Buying is stopped. Weathervane can still move your tWBTC to cash.");
     expect(text).toContain("Loss stop rule:");
 
-    // Verify oversell fallback when pre-existing vault tokens were sold.
+    // Verify oversell hides the average-cost tile instead of showing a "Not applicable" tile.
     const oversellSummary: VaultSummaryV1 = {
       ...summary,
       plan: summary.plan
@@ -231,7 +231,8 @@ describe("PlanResults", () => {
         : null,
     };
     const oversellText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: oversellSummary })));
-    expect(oversellText).toContain("Not applicable");
+    expect(oversellText).not.toContain("Not applicable");
+    expect(oversellText).not.toContain("AVG COST OF HELD TWBTC");
     expect(oversellText).toContain("Sold tWBTC that was already in your vault before hire.");
   });
 

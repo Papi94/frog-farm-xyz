@@ -16,7 +16,7 @@ import {
   formatUtcTime,
 } from "./format";
 import type { MoneyActionKind, VaultSummaryV1 } from "./types";
-import { WalletPreview } from "./WalletPreview";
+import { WalletPreview } from "@/components/ui/WalletPreview";
 
 export interface MoneyActionOption {
   id: MoneyActionKind;

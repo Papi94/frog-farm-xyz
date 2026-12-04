@@ -5,6 +5,7 @@ import { art } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { Notice, Status } from "@/components/ui";
+import { MetricTile, MetricTileGrid } from "@/components/ui/MetricTile";
 import { shortAddress } from "@/lib/format";
 import {
   describeSummaryStatus,
@@ -42,7 +43,7 @@ export interface MoneyTilesProps {
 
 /**
  * Money-first vault summary card and metric tiles driven strictly by GET /v1/vaults/{vault}/summary.
- * Every displayed figure comes directly from the summary payload with explicit Chainlink or on-chain provenance.
+ * Built on the shared MetricTile and MetricTileGrid primitives with explicit Chainlink or on-chain provenance.
  */
 export function MoneyTiles({
   summary,
@@ -95,31 +96,29 @@ export function MoneyTiles({
   const hasNativeBalance = BigInt(money.nativeExcluded.balanceRaw) > 0n;
 
   const tiles = (
-    <div
-      className={`money-tiles-grid ${hasComparison ? "money-tiles-grid-4" : "money-tiles-grid-3"}`}
-      role="group"
-      aria-label="Vault money summary"
+    <MetricTileGrid
+      columns={hasComparison ? 4 : 3}
+      ariaLabel="Vault money summary"
+      className={hasComparison ? "money-tiles-grid-4" : "money-tiles-grid-3"}
     >
-      <article className="fh-qa-tile money-tile">
-        <div className="money-tile-head">
-          <span className="fh-qa-kicker">NET DEPOSITED</span>
-          <span className="badge">On-chain</span>
-        </div>
-        <strong className="money-tile-value">{formatUsdE6(money.netDepositedUsdE6)}</strong>
+      <MetricTile
+        label="NET DEPOSITED"
+        badge={<span className="badge">On-chain</span>}
+        value={formatUsdE6(money.netDepositedUsdE6)}
+      >
         <p className="muted small">
           Put in {formatUsdE6(money.totalDepositedUsdE6)} · Taken out {formatUsdE6(money.totalWithdrawnUsdE6)}
         </p>
         <p className="muted small">
           {netTokenSummary ? `Net ${netTokenSummary} at deposit Chainlink prices` : `Measured on-chain at block ${summary.asOf.block}`}
         </p>
-      </article>
+      </MetricTile>
 
-      <article className="fh-qa-tile money-tile">
-        <div className="money-tile-head">
-          <span className="fh-qa-kicker">WORTH TODAY</span>
-          <span className="badge badge-info">{worthSourceBadge}</span>
-        </div>
-        <strong className="money-tile-value">{formatUsdE6(money.worthTodayUsdE6)}</strong>
+      <MetricTile
+        label="WORTH TODAY"
+        badge={<span className="badge badge-info">{worthSourceBadge}</span>}
+        value={formatUsdE6(money.worthTodayUsdE6)}
+      >
         {money.byToken.length > 0 ? (
           <div className="money-tile-lines">
             {money.byToken.map((token) => (
@@ -139,14 +138,13 @@ export function MoneyTiles({
         {hasNativeBalance && (
           <p className="muted small">Native {money.nativeExcluded.symbol} excluded from USD totals</p>
         )}
-      </article>
+      </MetricTile>
 
-      <article className="fh-qa-tile money-tile">
-        <div className="money-tile-head">
-          <span className="fh-qa-kicker">TOTAL GAIN OR LOSS</span>
-          <span className="badge badge-info">Chainlink estimate</span>
-        </div>
-        <strong className="money-tile-value">{gainLabel}</strong>
+      <MetricTile
+        label="TOTAL GAIN OR LOSS"
+        badge={<span className="badge badge-info">Chainlink estimate</span>}
+        value={gainLabel}
+      >
         <p className="muted small">
           {money.gainLossBps !== null
             ? hasWithdrawn
@@ -155,19 +153,18 @@ export function MoneyTiles({
             : "Percentage return needs a positive net deposit"}
         </p>
         <p className="muted small">Worth today minus net deposited</p>
-      </article>
+      </MetricTile>
 
       {hasComparison && (
-        <article className="fh-qa-tile money-tile">
-          <div className="money-tile-head">
-            <span className="fh-qa-kicker">VS HOLDING DEPOSITS</span>
-            <span className="badge">On-chain · Chainlink</span>
-          </div>
-          <strong className="money-tile-value">
-            {money.planTradesEffectUsdE6 !== null
+        <MetricTile
+          label="VS HOLDING DEPOSITS"
+          badge={<span className="badge">On-chain · Chainlink</span>}
+          value={
+            money.planTradesEffectUsdE6 !== null
               ? formatAheadTrailingUsdE6(money.planTradesEffectUsdE6)
-              : "Unavailable"}
-          </strong>
+              : "Unavailable"
+          }
+        >
           <dl className="money-tile-split">
             <div className="money-tile-split-row">
               <dt className="muted small">Market move on deposits</dt>
@@ -186,9 +183,9 @@ export function MoneyTiles({
               </div>
             )}
           </dl>
-        </article>
+        </MetricTile>
       )}
-    </div>
+    </MetricTileGrid>
   );
 
   if (!showHero) {

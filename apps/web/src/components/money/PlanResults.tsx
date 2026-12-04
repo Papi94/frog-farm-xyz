@@ -1,9 +1,14 @@
 "use client";
 
+import { useEffect, useRef, type ReactNode } from "react";
+import { formatUnits } from "viem";
 import { art, type ArtAsset } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { BudgetMeter, Notice, Status, durationLabel } from "@/components/ui";
+import { Notice, Status, durationLabel } from "@/components/ui";
+import { Meter } from "@/components/ui/Meter";
+import { MetricTile, MetricTileGrid } from "@/components/ui/MetricTile";
+import { PlanPath } from "@/components/ui/PlanPath";
 import { shortAddress } from "@/lib/format";
 import {
   computeEffectivePriceE8,
@@ -100,6 +105,37 @@ function computeStance(summary: VaultSummaryV1, planAsset: PlanAsset | undefined
   };
 }
 
+/**
+ * Collapses secondary plan details behind "More details" on narrow viewports while showing them inline on desktop.
+ * Uses CSS ::details-content for static parity and syncs details.open from viewport width without React state churn.
+ */
+function ResponsiveMoreDetails({
+  summaryLabel = "More details",
+  children,
+}: {
+  summaryLabel?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof window === "undefined") return;
+    const sync = () => {
+      if (window.innerWidth >= 641) el.open = true;
+    };
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
+
+  return (
+    <details ref={ref} className="ff-more-details">
+      <summary>{summaryLabel}</summary>
+      <div className="ff-more-details-body">{children}</div>
+    </details>
+  );
+}
+
 function GrantBudgetBlock({
   grant,
   symbol,
@@ -113,24 +149,44 @@ function GrantBudgetBlock({
   label: string;
   endsAt: string | null;
 }) {
+  const used = BigInt(grant.spentRaw);
+  const limit = BigInt(grant.totalBudgetRaw);
+  const over = used > limit;
+  const pct = limit > 0n ? Math.min(100, Number((used * 10_000n) / limit) / 100) : 0;
+  const remaining = limit > used ? limit - used : 0n;
+  const usedStr = formatUnits(used, decimals);
+  const limitStr = formatUnits(limit, decimals);
+  const remainingStr = formatUnits(remaining, decimals);
   const remainingExecs = Math.max(0, grant.window.max - grant.window.usedNow);
+
   return (
     <div className="money-grant-meter">
-      <BudgetMeter
-        used={BigInt(grant.spentRaw)}
-        limit={BigInt(grant.totalBudgetRaw)}
-        decimals={decimals}
-        symbol={symbol}
+      <Meter
+        percent={pct}
+        role="meter"
+        tone={over ? "over" : "budget"}
         label={label}
+        rightHeader={
+          <>
+            {usedStr}{" "}
+            <span className="ff-meter-value-muted">
+              / {limitStr} {symbol}
+            </span>
+          </>
+        }
+        ariaLabel={label}
+        ariaValueText={`${usedStr} of ${limitStr} ${symbol} spent${over ? ", over limit" : ""}`}
+        leftCaption={
+          over
+            ? "Over the configured cap"
+            : `${remainingStr} ${symbol} remaining · ${
+                grant.revoked
+                  ? "Permission stopped on-chain"
+                  : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`
+              }`
+        }
+        rightCaption={endsAt ? `Ends ${formatUtcDateTime(endsAt)}` : "Input-token spend"}
       />
-      <div className="money-meter-meta small muted">
-        <span>
-          {grant.revoked
-            ? "Permission stopped on-chain"
-            : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`}
-        </span>
-        {endsAt && <span>Ends {formatUtcDateTime(endsAt)}</span>}
-      </div>
     </div>
   );
 }
@@ -235,9 +291,8 @@ function FillsSection({
 }
 
 /**
- * Per-plan results card driven strictly by GET /v1/vaults/{vault}/summary (plus optional /fills).
- * Renders Trench Digger cost basis, take-profit progress, buy budget, and fills; or Weathervane market-vs-cash
- * stance and comparison against holding.
+ * Per-plan results card driven strictly by GET /v1/vaults/{vault}/summary plus optional /fills.
+ * Built on the shared PlanPath, Meter, and MetricTile primitives so U2 and U3 speak one visual language.
  */
 export function PlanResults({
   summary,
@@ -290,7 +345,7 @@ export function PlanResults({
         ? "Buy and sell limits"
         : "Scoped on-chain limits";
 
-  const pathStepTwo = isTrenchDigger
+  const rightNowValue = isTrenchDigger
     ? book && book.upBps !== null && planAsset?.takeProfit
       ? `${formatBpsPct(book.upBps)} toward +${planAsset.takeProfit.upPct}%`
       : buyGrant && planAsset
@@ -301,6 +356,14 @@ export function PlanResults({
         ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
         : `In cash · 100% ${stance.stableSymbol}`
       : statusBadge.label;
+
+  const rightNowDetail = plan.activity === "sell-only"
+    ? "Buying is stopped."
+    : plan.liveness.lastCheckAt
+      ? `Last signed check at ${formatUtcTime(plan.liveness.lastCheckAt)}`
+      : plan.state === "starting"
+        ? "Waiting for the first signed check."
+        : undefined;
 
   const tpProgressPct =
     book && book.upBps !== null && planAsset?.takeProfit
@@ -313,6 +376,137 @@ export function PlanResults({
   const hasWithdrawnAfterBuy = Boolean(
     book && planAsset && BigInt(book.vaultHoldsRaw) !== BigInt(book.units),
   );
+
+  // Build visible non-N/A secondary tiles so tiles that would say "Not applicable" or "Unavailable" never render.
+  const tdPrimaryTiles: ReactNode[] = [];
+  const tdSecondaryTiles: ReactNode[] = [];
+  if (isTrenchDigger && planAsset && book) {
+    if (book.valueE8 !== null) {
+      tdPrimaryTiles.push(
+        <MetricTile
+          key="td-value"
+          label="CURRENT VALUE"
+          badge={<span className="badge badge-info">{priceBadgeText}</span>}
+          value={formatUsdE8(book.valueE8)}
+        >
+          <p className="small muted">
+            {price
+              ? `Chainlink ${formatPriceE8(price.assetE8)}${priceAgeText ? ` · ${priceAgeText}` : ""}`
+              : "Waiting for fresh Chainlink price"}
+          </p>
+        </MetricTile>,
+      );
+    }
+    tdPrimaryTiles.push(
+      <MetricTile
+        key="td-result"
+        label="RESULT SINCE HIRE"
+        badge={<span className="badge badge-info">Chainlink estimate</span>}
+        value={formatDirectionUsdE6(book.resultSinceHireUsdE6)}
+      >
+        <p className="small muted">
+          {book.upBps !== null ? `${formatBpsPct(book.upBps)} · ` : ""}
+          {book.fills} on-chain {book.fills === 1 ? "fill" : "fills"}
+        </p>
+      </MetricTile>,
+    );
+
+    if (book.avgCostE8 !== null) {
+      tdSecondaryTiles.push(
+        <MetricTile
+          key="td-avg"
+          label="AVERAGE BUY PRICE"
+          badge={<span className="badge">On-chain</span>}
+          value={formatPriceE8(book.avgCostE8)}
+        >
+          <p className="small muted">Per {assetSymbol} across own fills</p>
+        </MetricTile>,
+      );
+    }
+    tdSecondaryTiles.push(
+      <MetricTile
+        key="td-bought"
+        label="AMOUNT BOUGHT"
+        badge={<span className="badge">On-chain</span>}
+        value={formatTokenRaw(book.bought, planAsset.asset.decimals, assetSymbol)}
+      >
+        <p className="small muted">
+          Cost {formatTokenRaw(book.cost, planAsset.stable.decimals, stableSymbol)}
+          {BigInt(book.sold) > 0n
+            ? ` · Sold ${formatTokenRaw(book.sold, planAsset.asset.decimals, assetSymbol)}`
+            : ""}
+        </p>
+      </MetricTile>,
+    );
+  }
+
+  const wvPrimaryTiles: ReactNode[] = [];
+  const wvSecondaryTiles: ReactNode[] = [];
+  if (isWeathervane && planAsset && book) {
+    wvPrimaryTiles.push(
+      <MetricTile
+        key="wv-result"
+        label="RESULT SINCE HIRE"
+        badge={<span className="badge badge-info">{priceBadgeText}</span>}
+        value={formatDirectionUsdE6(book.resultSinceHireUsdE6)}
+      >
+        <p className="small muted">
+          Realized {formatSignedTokenRaw(book.realized, planAsset.stable.decimals, stableSymbol)}
+        </p>
+      </MetricTile>,
+    );
+    if (summary.money.planTradesEffectUsdE6 !== null) {
+      wvPrimaryTiles.push(
+        <MetricTile
+          key="wv-holding"
+          label="COMPARED WITH HOLDING"
+          badge={<span className="badge">On-chain · Chainlink</span>}
+          value={formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6)}
+        >
+          <p className="small muted">
+            {summary.money.marketMoveUsdE6 !== null && summary.money.holdDepositsNowUsdE6 !== null
+              ? `Market move ${formatSignedUsdE6(summary.money.marketMoveUsdE6)} · If held ${formatUsdE6(summary.money.holdDepositsNowUsdE6)}`
+              : "Comparison requires complete Chainlink prices"}
+          </p>
+        </MetricTile>,
+      );
+    }
+
+    // Hide the average-cost tile entirely when oversell is true (never show a "Not applicable" tile).
+    if (!book.oversell && book.avgCostE8 !== null) {
+      wvSecondaryTiles.push(
+        <MetricTile
+          key="wv-avg"
+          label={`AVG COST OF HELD ${assetSymbol.toUpperCase()}`}
+          badge={<span className="badge">On-chain</span>}
+          value={formatPriceE8(book.avgCostE8)}
+        >
+          <p className="small muted">
+            {price
+              ? `Chainlink now ${formatPriceE8(price.assetE8)}${priceAgeText ? ` · ${priceAgeText}` : ""}`
+              : "Waiting for Chainlink price"}
+          </p>
+        </MetricTile>,
+      );
+    }
+
+    wvSecondaryTiles.push(
+      <MetricTile
+        key="wv-position"
+        label="POSITION IN VAULT"
+        badge={<span className="badge">On-chain</span>}
+        value={formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)}
+      >
+        <p className="small muted">
+          Bought {formatTokenRaw(book.bought, planAsset.asset.decimals, assetSymbol)} · Sold{" "}
+          {formatTokenRaw(book.sold, planAsset.asset.decimals, assetSymbol)}
+        </p>
+        {book.oversell && (
+          <p className="small muted">Sold {assetSymbol} that was already in your vault before hire.</p>
+        )}
+      </MetricTile>,
+    );
+  }
 
   return (
     <div className="stack">
@@ -355,30 +549,21 @@ export function PlanResults({
           </div>
         </header>
 
-        <dl className="money-plan-path" aria-label="Plan path">
-          <div>
-            <dt className="fh-qa-kicker">1. STARTED</dt>
-            <dd>
-              <strong>
-                {formatUtcShortDate(plan.hiredAt.time)} · {buyBudgetSummary}
-              </strong>
-            </dd>
-          </div>
-          <div>
-            <dt className="fh-qa-kicker">2. ON YOUR PATH</dt>
-            <dd>
-              <strong>{pathStepTwo}</strong>
-            </dd>
-          </div>
-          <div>
-            <dt className="fh-qa-kicker">3. HOW IT ENDS</dt>
-            <dd>
-              <strong>{describeExitRule(plan, assetSymbol)}</strong>
-            </dd>
-          </div>
-        </dl>
-
         <div className="money-plan-body">
+          <PlanPath
+            started={{
+              value: `${formatUtcShortDate(plan.hiredAt.time)} · ${buyBudgetSummary}`,
+            }}
+            rightNow={{
+              value: rightNowValue,
+              detail: rightNowDetail,
+            }}
+            howItEnds={{
+              value: describeExitRule(plan, assetSymbol),
+            }}
+            activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
+          />
+
           {/* TRENCH DIGGER VIEW */}
           {isTrenchDigger && planAsset && (
             <>
@@ -418,36 +603,32 @@ export function PlanResults({
                     </div>
                   </div>
 
-                  <div
-                    className="pf-budget-track farm-crop-track"
-                    role="meter"
-                    aria-label="Progress to take profit target"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(tpProgressPct)}
-                    aria-valuetext={
+                  <Meter
+                    percent={tpProgressPct}
+                    role="progressbar"
+                    tone={planAsset.takeProfit.finished || planAsset.takeProfit.reached ? "complete" : "progress"}
+                    targetPct={100}
+                    targetLabel={`Target +${planAsset.takeProfit.upPct}%`}
+                    ariaLabel="Progress to take profit target"
+                    ariaValueText={
                       book?.upBps !== null && book?.upBps !== undefined
                         ? `${formatBpsPct(book.upBps)} of +${planAsset.takeProfit.upPct}% target`
                         : `0% of +${planAsset.takeProfit.upPct}% target`
                     }
-                  >
-                    <span style={{ ["--pf-budget" as string]: `${tpProgressPct.toFixed(2)}%` }} />
-                  </div>
-
-                  <div className="money-meter-meta small muted">
-                    <span>
-                      {book?.valueE8 && book?.basisE8
+                    leftCaption={
+                      book?.valueE8 && book?.basisE8
                         ? `Now ${formatUsdE8(book.valueE8)} · Cost basis ${formatUsdE8(book.basisE8)}`
-                        : "Cost basis starts after the first buy fill"}
-                    </span>
-                    <span>
-                      {BigInt(planAsset.takeProfit.sellAmountRaw) > 0n
+                        : "Cost basis starts after the first buy fill"
+                    }
+                    rightCaption={
+                      BigInt(planAsset.takeProfit.sellAmountRaw) > 0n
                         ? `Planned sale ${formatTokenRaw(planAsset.takeProfit.sellAmountRaw, planAsset.asset.decimals, assetSymbol)}`
                         : planAsset.takeProfit.finished
                           ? "Take-profit sale completed"
-                          : `Target +${planAsset.takeProfit.upPct}% above cost`}
-                    </span>
-                  </div>
+                          : `Target +${planAsset.takeProfit.upPct}% above cost`
+                    }
+                  />
+
                   <p className="small muted">
                     Counts only Trench Digger&apos;s own buys. Tokens you deposited directly are not counted.
                   </p>
@@ -460,83 +641,43 @@ export function PlanResults({
                 </p>
               )}
 
-              {book && (
-                <div className="fh-glance-grid" role="group" aria-label="Trench Digger cost basis metrics">
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">AVERAGE BUY PRICE</span>
-                      <span className="badge">On-chain</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {book.avgCostE8 !== null ? formatPriceE8(book.avgCostE8) : "Unavailable"}
-                    </strong>
-                    <p className="small muted">Per {assetSymbol} across own fills</p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">AMOUNT BOUGHT</span>
-                      <span className="badge">On-chain</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {formatTokenRaw(book.bought, planAsset.asset.decimals, assetSymbol)}
-                    </strong>
-                    <p className="small muted">
-                      Cost {formatTokenRaw(book.cost, planAsset.stable.decimals, stableSymbol)}
-                      {BigInt(book.sold) > 0n
-                        ? ` · Sold ${formatTokenRaw(book.sold, planAsset.asset.decimals, assetSymbol)}`
-                        : ""}
-                    </p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">CURRENT VALUE</span>
-                      <span className="badge badge-info">{priceBadgeText}</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {book.valueE8 !== null ? formatUsdE8(book.valueE8) : "Unavailable"}
-                    </strong>
-                    <p className="small muted">
-                      {price
-                        ? `Chainlink ${formatPriceE8(price.assetE8)}${priceAgeText ? ` · ${priceAgeText}` : ""}`
-                        : "Waiting for fresh Chainlink price"}
-                    </p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">RESULT SINCE HIRE</span>
-                      <span className="badge badge-info">Chainlink estimate</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {formatDirectionUsdE6(book.resultSinceHireUsdE6)}
-                    </strong>
-                    <p className="small muted">
-                      {book.upBps !== null ? `${formatBpsPct(book.upBps)} · ` : ""}
-                      {book.fills} on-chain {book.fills === 1 ? "fill" : "fills"}
-                    </p>
-                  </article>
-                </div>
+              {tdPrimaryTiles.length > 0 && (
+                <MetricTileGrid
+                  columns={tdPrimaryTiles.length === 1 ? 1 : 2}
+                  ariaLabel="Trench Digger primary metrics"
+                >
+                  {tdPrimaryTiles}
+                </MetricTileGrid>
               )}
 
-              {buyGrant && (
-                <GrantBudgetBlock
-                  grant={buyGrant}
-                  symbol={stableSymbol}
-                  decimals={planAsset.stable.decimals}
-                  label="Buy budget used"
-                  endsAt={plan.endsAt}
+              <ResponsiveMoreDetails summaryLabel="More details">
+                {tdSecondaryTiles.length > 0 && (
+                  <MetricTileGrid
+                    columns={tdSecondaryTiles.length === 1 ? 1 : 2}
+                    ariaLabel="Trench Digger cost basis details"
+                  >
+                    {tdSecondaryTiles}
+                  </MetricTileGrid>
+                )}
+
+                {buyGrant && (
+                  <GrantBudgetBlock
+                    grant={buyGrant}
+                    symbol={stableSymbol}
+                    decimals={planAsset.stable.decimals}
+                    label="Buy budget used"
+                    endsAt={plan.endsAt}
+                  />
+                )}
+
+                <FillsSection
+                  fills={fills}
+                  planAsset={planAsset}
+                  bookFillCount={book?.fills ?? 0}
+                  fingerprint={book?.fingerprint}
+                  explorerBaseUrl={explorerBaseUrl}
                 />
-              )}
-
-              <FillsSection
-                fills={fills}
-                planAsset={planAsset}
-                bookFillCount={book?.fills ?? 0}
-                fingerprint={book?.fingerprint}
-                explorerBaseUrl={explorerBaseUrl}
-              />
+              </ResponsiveMoreDetails>
             </>
           )}
 
@@ -554,34 +695,15 @@ export function PlanResults({
                     <span className="badge badge-info">{priceBadgeText}</span>
                   </div>
 
-                  <div className="hire-mix-wrap">
-                    <div
-                      className="hire-mix-bar"
-                      role="meter"
-                      aria-label={`${stance.assetSymbol} share of vault`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={stance.assetPct}
-                      aria-valuetext={`${stance.assetPct}% ${stance.assetSymbol}, ${stance.stablePct}% ${stance.stableSymbol}`}
-                    >
-                      {stance.assetPct > 0 && (
-                        <span
-                          className="hire-mix-seg money-mix-asset"
-                          style={{ width: `${stance.assetPct}%` }}
-                        />
-                      )}
-                      {stance.stablePct > 0 && (
-                        <span
-                          className="hire-mix-seg hire-mix-cash"
-                          style={{ width: `${stance.stablePct}%` }}
-                        />
-                      )}
-                    </div>
-                    <div className="hire-mix-legend">
-                      <span>{stance.assetBalance}</span>
-                      <span>{stance.stableBalance}</span>
-                    </div>
-                  </div>
+                  <Meter
+                    percent={stance.assetPct}
+                    role="meter"
+                    tone="share"
+                    ariaLabel={`${stance.assetSymbol} share of vault`}
+                    ariaValueText={`${stance.assetPct}% ${stance.assetSymbol}, ${stance.stablePct}% ${stance.stableSymbol}`}
+                    leftCaption={stance.assetBalance}
+                    rightCaption={stance.stableBalance}
+                  />
 
                   {plan.activity === "sell-only" && (
                     <p className="small muted">
@@ -610,116 +732,67 @@ export function PlanResults({
                 </p>
               </div>
 
-              {book && (
-                <div className="fh-glance-grid" role="group" aria-label="Weathervane performance metrics">
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">RESULT SINCE HIRE</span>
-                      <span className="badge badge-info">{priceBadgeText}</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {formatDirectionUsdE6(book.resultSinceHireUsdE6)}
-                    </strong>
-                    <p className="small muted">
-                      Realized {formatSignedTokenRaw(book.realized, planAsset.stable.decimals, stableSymbol)}
-                    </p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">COMPARED WITH HOLDING</span>
-                      <span className="badge">On-chain · Chainlink</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {summary.money.planTradesEffectUsdE6 !== null
-                        ? formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6)
-                        : "Unavailable"}
-                    </strong>
-                    <p className="small muted">
-                      {summary.money.marketMoveUsdE6 !== null && summary.money.holdDepositsNowUsdE6 !== null
-                        ? `Market move ${formatSignedUsdE6(summary.money.marketMoveUsdE6)} · If held ${formatUsdE6(summary.money.holdDepositsNowUsdE6)}`
-                        : "Comparison requires complete Chainlink prices"}
-                    </p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">AVG COST OF HELD {assetSymbol.toUpperCase()}</span>
-                      <span className="badge">On-chain</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {book.oversell
-                        ? "Not applicable"
-                        : book.avgCostE8 !== null
-                          ? formatPriceE8(book.avgCostE8)
-                          : "In cash"}
-                    </strong>
-                    <p className="small muted">
-                      {book.oversell
-                        ? `Sold ${assetSymbol} that was already in your vault before hire.`
-                        : price
-                          ? `Chainlink now ${formatPriceE8(price.assetE8)}${priceAgeText ? ` · ${priceAgeText}` : ""}`
-                          : "Waiting for Chainlink price"}
-                    </p>
-                  </article>
-
-                  <article className="fh-qa-tile">
-                    <div className="money-tile-head">
-                      <span className="fh-qa-kicker">POSITION IN VAULT</span>
-                      <span className="badge">On-chain</span>
-                    </div>
-                    <strong className="money-tile-value">
-                      {formatTokenRaw(book.vaultHoldsRaw, planAsset.asset.decimals, assetSymbol)}
-                    </strong>
-                    <p className="small muted">
-                      Bought {formatTokenRaw(book.bought, planAsset.asset.decimals, assetSymbol)} · Sold{" "}
-                      {formatTokenRaw(book.sold, planAsset.asset.decimals, assetSymbol)}
-                    </p>
-                  </article>
-                </div>
+              {wvPrimaryTiles.length > 0 && (
+                <MetricTileGrid
+                  columns={wvPrimaryTiles.length === 1 ? 1 : 2}
+                  ariaLabel="Weathervane primary metrics"
+                >
+                  {wvPrimaryTiles}
+                </MetricTileGrid>
               )}
 
-              {plan.settings?.onPark && (
-                <div className="barn-stock-preview money-park-rule">
-                  <span className="small">
-                    <strong>Loss stop rule:</strong>{" "}
-                    {plan.settings.onPark === "exit-to-cash"
-                      ? `Moves back to ${stableSymbol} and pauses if the loss stop trips.`
-                      : "Pauses trading and holds your current tokens if the loss stop trips."}
-                  </span>
-                  <span className="badge">Plan rule</span>
-                </div>
-              )}
+              <ResponsiveMoreDetails summaryLabel="More details">
+                {wvSecondaryTiles.length > 0 && (
+                  <MetricTileGrid
+                    columns={wvSecondaryTiles.length === 1 ? 1 : 2}
+                    ariaLabel="Weathervane position details"
+                  >
+                    {wvSecondaryTiles}
+                  </MetricTileGrid>
+                )}
 
-              {buyGrant && (
-                <GrantBudgetBlock
-                  grant={buyGrant}
-                  symbol={stableSymbol}
-                  decimals={planAsset.stable.decimals}
-                  label="Buy budget"
-                  endsAt={plan.endsAt}
-                />
-              )}
+                {plan.settings?.onPark && (
+                  <div className="barn-stock-preview money-park-rule">
+                    <span className="small">
+                      <strong>Loss stop rule:</strong>{" "}
+                      {plan.settings.onPark === "exit-to-cash"
+                        ? `Moves back to ${stableSymbol} and pauses if the loss stop trips.`
+                        : "Pauses trading and holds your current tokens if the loss stop trips."}
+                    </span>
+                    <span className="badge">Plan rule</span>
+                  </div>
+                )}
 
-              {sellGrant && (
-                <GrantBudgetBlock
-                  grant={sellGrant}
-                  symbol={assetSymbol}
-                  decimals={planAsset.asset.decimals}
-                  label="Sell budget"
-                  endsAt={plan.endsAt}
-                />
-              )}
+                {buyGrant && (
+                  <GrantBudgetBlock
+                    grant={buyGrant}
+                    symbol={stableSymbol}
+                    decimals={planAsset.stable.decimals}
+                    label="Buy budget"
+                    endsAt={plan.endsAt}
+                  />
+                )}
 
-              {fills && fills.length > 0 && (
-                <FillsSection
-                  fills={fills}
-                  planAsset={planAsset}
-                  bookFillCount={book?.fills ?? fills.length}
-                  fingerprint={book?.fingerprint}
-                  explorerBaseUrl={explorerBaseUrl}
-                />
-              )}
+                {sellGrant && (
+                  <GrantBudgetBlock
+                    grant={sellGrant}
+                    symbol={assetSymbol}
+                    decimals={planAsset.asset.decimals}
+                    label="Sell budget"
+                    endsAt={plan.endsAt}
+                  />
+                )}
+
+                {fills && fills.length > 0 && (
+                  <FillsSection
+                    fills={fills}
+                    planAsset={planAsset}
+                    bookFillCount={book?.fills ?? fills.length}
+                    fingerprint={book?.fingerprint}
+                    explorerBaseUrl={explorerBaseUrl}
+                  />
+                )}
+              </ResponsiveMoreDetails>
             </>
           )}
 
@@ -742,24 +815,27 @@ export function PlanResults({
                 </p>
               </div>
 
-              {buyGrant && planAsset && (
-                <GrantBudgetBlock
-                  grant={buyGrant}
-                  symbol={stableSymbol}
-                  decimals={planAsset.stable.decimals}
-                  label="Buy budget"
-                  endsAt={plan.endsAt}
-                />
-              )}
-
-              {sellGrant && planAsset && (
-                <GrantBudgetBlock
-                  grant={sellGrant}
-                  symbol={assetSymbol}
-                  decimals={planAsset.asset.decimals}
-                  label="Sell budget"
-                  endsAt={plan.endsAt}
-                />
+              {(buyGrant || sellGrant) && planAsset && (
+                <ResponsiveMoreDetails summaryLabel="More details">
+                  {buyGrant && (
+                    <GrantBudgetBlock
+                      grant={buyGrant}
+                      symbol={stableSymbol}
+                      decimals={planAsset.stable.decimals}
+                      label="Buy budget"
+                      endsAt={plan.endsAt}
+                    />
+                  )}
+                  {sellGrant && (
+                    <GrantBudgetBlock
+                      grant={sellGrant}
+                      symbol={assetSymbol}
+                      decimals={planAsset.asset.decimals}
+                      label="Sell budget"
+                      endsAt={plan.endsAt}
+                    />
+                  )}
+                </ResponsiveMoreDetails>
               )}
             </>
           )}

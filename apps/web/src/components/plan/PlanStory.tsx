@@ -3,6 +3,9 @@
 import "@/styles/plan.css";
 import Link from "next/link";
 import type { ChainConfig } from "@/config/chains";
+import { formatTokenAmount } from "@/lib/format";
+import { Meter } from "../ui/Meter";
+import { PlanPath } from "../ui/PlanPath";
 import { Notice, Status, type StatusKind } from "../ui";
 import {
   catalogDisplayName,
@@ -39,6 +42,13 @@ export interface PlanStoryProps {
   className?: string;
 }
 
+/** Canonical money-first subtitles for vault plan action tiles (shared with screens mounting PlanStory). */
+export const PLAN_ACTION_COPY = {
+  depositDescription: (stableSymbol: string) => `Add ${stableSymbol} to your vault.`,
+  changeLimitsDescription: "Adjust trade cap or budget.",
+  stopDescription: "Stops all trading. Your money stays in your vault.",
+} as const;
+
 function planBadge(plan: VaultPlanSummary): { label: string; kind: StatusKind } {
   if (plan.state === "starting") return { label: "Starting", kind: "info" };
   if (plan.state === "parked") return { label: "Parked", kind: "warning" };
@@ -67,13 +77,6 @@ function planKicker(plan: VaultPlanSummary): string {
   if (plan.kind === "byo") return "Your own agent plan";
   return "Active Farmhand plan";
 }
-
-/** Canonical money-first subtitles for vault plan action tiles (shared with screens mounting PlanStory). */
-export const PLAN_ACTION_COPY = {
-  depositDescription: (stableSymbol: string) => `Add ${stableSymbol} to your vault.`,
-  changeLimitsDescription: "Adjust trade cap or budget.",
-  stopDescription: "Stops all trading. Your money stays in your vault.",
-} as const;
 
 function planHeadline(
   plan: VaultPlanSummary,
@@ -115,6 +118,16 @@ function planHeadline(
     };
   }
   return { text: renderLivenessLine(plan.liveness), usedPrimaryReason: false };
+}
+
+function planStartedValue(plan: VaultPlanSummary): string {
+  const startDate = formatUtcDay(plan.hiredAt.time, false);
+  const buyGrant = plan.grants.find((g) => g.role === "buy");
+  const primaryStable = plan.assets[0]?.stable;
+  if (buyGrant && primaryStable) {
+    return `${startDate} · ${formatTokenAmount(BigInt(buyGrant.totalBudgetRaw), primaryStable.decimals, primaryStable.symbol)} budget`;
+  }
+  return `${startDate} · Scoped on-chain limits`;
 }
 
 function planHowItEnds(plan: VaultPlanSummary): string {
@@ -180,7 +193,7 @@ function computeTermProgress(
 }
 
 /**
- * Complete story for a vault's one Farmhand plan: header, term progress, three plain beats,
+ * Complete story for a vault's one Farmhand plan: header, term progress, unified PlanPath strip,
  * live Heartbeat, signed WatchLine, and Trench Digger TakeProfitBar when applicable.
  */
 export function PlanStory({
@@ -223,41 +236,32 @@ export function PlanStory({
         </header>
 
         {term && (
-          <div className="plan-story-term">
-            <div className="plan-story-term-row">
-              <span>
-                Day {term.dayNow} of {term.totalDays}
-              </span>
-              <span>Ends {term.endsLabel}</span>
-            </div>
-            <div
-              className="plan-tp-track"
-              role="progressbar"
-              aria-label="Plan permit term progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(term.pct)}
-              aria-valuetext={`Day ${term.dayNow} of ${term.totalDays}`}
-            >
-              <div className="plan-tp-fill" style={{ width: `${term.pct.toFixed(1)}%` }} />
-            </div>
-          </div>
+          <Meter
+            percent={term.pct}
+            role="progressbar"
+            tone={plan.state === "finished" ? "complete" : "progress"}
+            label={`Day ${term.dayNow} of ${term.totalDays}`}
+            rightHeader={`Ends ${term.endsLabel}`}
+            ariaLabel="Plan permit term progress"
+            ariaValueText={`Day ${term.dayNow} of ${term.totalDays}`}
+          />
         )}
 
-        <div className="plan-story-beats">
-          <div className="plan-story-beat">
-            <small>Right now</small>
-            <strong>{renderLivenessLine(plan.liveness)}</strong>
-          </div>
-          <div className="plan-story-beat">
-            <small>What makes it act next</small>
-            <strong>{planNextBeat(plan, latestReport)}</strong>
-          </div>
-          <div className="plan-story-beat">
-            <small>How this plan ends</small>
-            <strong>{planHowItEnds(plan)}</strong>
-          </div>
-        </div>
+        <PlanPath
+          started={{
+            value: planStartedValue(plan),
+            detail: term ? `Day ${term.dayNow} of ${term.totalDays}` : undefined,
+          }}
+          rightNow={{
+            value: renderLivenessLine(plan.liveness),
+            detail: planNextBeat(plan, latestReport),
+          }}
+          howItEnds={{
+            value: planHowItEnds(plan),
+            detail: term && plan.state !== "finished" ? `Ends ${term.endsLabel}` : undefined,
+          }}
+          activeBeat={plan.state === "finished" ? "how-it-ends" : "right-now"}
+        />
 
         {actions.length > 0 && (
           <div className="plan-story-actions">

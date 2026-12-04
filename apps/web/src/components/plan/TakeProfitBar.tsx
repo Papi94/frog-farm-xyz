@@ -2,6 +2,8 @@
 
 import "@/styles/plan.css";
 import { formatTokenAmount } from "@/lib/format";
+import { Meter } from "../ui/Meter";
+import { MetricTile, MetricTileGrid } from "../ui/MetricTile";
 import { Status } from "../ui";
 import { formatBpsPercent, formatPriceE8, formatUtcClock } from "./catalogAdapter";
 import type { PlanAssetSummary, PlanExitRule } from "./types";
@@ -34,7 +36,7 @@ function computeProgressPct(upBpsRaw: string | null | undefined, targetBpsRaw: s
 }
 
 /**
- * Trench Digger v2 take-profit progress card.
+ * Trench Digger v2 take-profit progress card built on the shared Meter and MetricTile primitives.
  * Keeps signed report check time separate from indexer Chainlink price time and renders progress in neutral ink.
  */
 export function TakeProfitBar({
@@ -84,41 +86,35 @@ export function TakeProfitBar({
         <Status label={statusBadge.label} kind={statusBadge.kind} />
       </div>
 
-      <div className="plan-tp-meter-wrap">
-        <div className="plan-tp-meter-labels">
-          <span>{leftMeterLabel}</span>
-          <span>{rightMeterLabel}</span>
-        </div>
-        <div
-          className="plan-tp-track"
-          role="progressbar"
-          aria-label={`Take-profit progress for ${asset.asset.symbol}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progressPct)}
-          aria-valuetext={`${leftMeterLabel} toward ${rightMeterLabel}`}
-        >
-          <div
-            className={`plan-tp-fill${reachedOrFinished ? " is-reached" : ""}`}
-            style={{ width: `${progressPct.toFixed(1)}%` }}
-          />
-        </div>
-      </div>
+      <Meter
+        percent={progressPct}
+        role="progressbar"
+        tone={reachedOrFinished ? "complete" : "progress"}
+        label={leftMeterLabel}
+        rightHeader={rightMeterLabel}
+        targetPct={100}
+        targetLabel={rightMeterLabel}
+        ariaLabel={`Take-profit progress for ${asset.asset.symbol}`}
+        ariaValueText={`${leftMeterLabel} toward ${rightMeterLabel}`}
+      />
 
-      <div className="plan-tp-stats">
-        <div className="plan-tp-stat">
-          <small>Own buys cost basis</small>
-          <strong>{book?.basisE8 ? formatPriceE8(book.basisE8) : "None yet"}</strong>
-        </div>
-        <div className="plan-tp-stat">
-          <small>Position worth now</small>
-          <strong>{book?.valueE8 ? formatPriceE8(book.valueE8) : "None yet"}</strong>
-        </div>
-        <div className="plan-tp-stat">
-          <small>{sellShareNote ? `Sells at target · ${sellShareNote}` : "Sells at target"}</small>
-          <strong>{targetValueE8 !== null ? formatPriceE8(targetValueE8) : `+${tp.upPct}%`}</strong>
-        </div>
-      </div>
+      <MetricTileGrid columns={3} ariaLabel={`Take-profit breakdown for ${asset.asset.symbol}`}>
+        <MetricTile
+          compact
+          label="Own buys cost basis"
+          value={book?.basisE8 ? formatPriceE8(book.basisE8) : "None yet"}
+        />
+        <MetricTile
+          compact
+          label="Position worth now"
+          value={book?.valueE8 ? formatPriceE8(book.valueE8) : "None yet"}
+        />
+        <MetricTile
+          compact
+          label={sellShareNote ? `Sells at target · ${sellShareNote}` : "Sells at target"}
+          value={targetValueE8 !== null ? formatPriceE8(targetValueE8) : `+${tp.upPct}%`}
+        />
+      </MetricTileGrid>
 
       <p className="plan-tp-sources">
         {reportCheckedAt && <span>Signed check at {formatUtcClock(reportCheckedAt)}</span>}

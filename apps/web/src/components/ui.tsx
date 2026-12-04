@@ -702,3 +702,8 @@ export function IconLabel({ icon, children }: { icon: IconName; children: ReactN
     </>
   );
 }
+
+export { Meter, type MeterProps, type MeterTone } from "./ui/Meter";
+export { MetricTile, MetricTileGrid, type MetricTileGridProps, type MetricTileProps } from "./ui/MetricTile";
+export { PlanPath, type PlanPathProps, type PlanPathStep } from "./ui/PlanPath";
+export { WalletPreview, type WalletBalanceChange, type WalletPreviewProps } from "./ui/WalletPreview";
