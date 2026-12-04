@@ -38,6 +38,12 @@ export interface DripAmount {
 
 export type DripTransferStatus = "planned" | "sent" | "confirmed" | "reverted" | "failed" | "unknown";
 
+export interface DripSignedTx {
+  txHash: Hex;
+  /** Validated `https://hashscan.io/...` transaction URL from the drip service. */
+  hashscanUrl?: string;
+}
+
 export interface DripTransfer {
   asset: string;
   amount: string;
@@ -48,6 +54,11 @@ export interface DripTransfer {
   txHash?: Hex;
   /** Validated `https://hashscan.io/...` transaction URL from the drip service. */
   hashscanUrl?: string;
+  /**
+   * Every distinct transaction ever signed for this transfer, oldest first.
+   * Present when there were multiple signatures or the transfer is `unknown` (any of them may have paid).
+   */
+  signed?: readonly DripSignedTx[];
   error?: string;
 }
 
@@ -399,6 +410,26 @@ function parseAmountItem(raw: unknown): DripAmount | undefined {
   return { asset, amount, rawAmount, decimals, contract };
 }
 
+function parseSignedTxList(raw: unknown): readonly DripSignedTx[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const seen = new Set<string>();
+  const list: DripSignedTx[] = [];
+  for (const item of raw.slice(0, MAX_ITEMS)) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const txCandidate = cleanText(rec.txHash ?? rec.tx_hash ?? rec.hash, 80);
+    if (!txCandidate || !TX_HASH_RE.test(txCandidate)) continue;
+    const key = txCandidate.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      txHash: txCandidate as Hex,
+      hashscanUrl: parseHashscanUrl(rec.hashscanUrl),
+    });
+  }
+  return list.length > 0 ? list : undefined;
+}
+
 function parseTransferItem(raw: unknown): DripTransfer | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
@@ -426,6 +457,7 @@ function parseTransferItem(raw: unknown): DripTransfer | undefined {
                 : txHash
                   ? "sent"
                   : "planned";
+  const signed = parseSignedTxList(rec.signed);
   return {
     asset,
     amount,
@@ -435,6 +467,7 @@ function parseTransferItem(raw: unknown): DripTransfer | undefined {
     status,
     txHash,
     hashscanUrl: parseHashscanUrl(rec.hashscanUrl),
+    signed,
     error: cleanText(rec.error ?? rec.reason),
   };
 }

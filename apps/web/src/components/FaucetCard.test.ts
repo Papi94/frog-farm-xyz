@@ -25,6 +25,7 @@ import {
   readEnrichedFaucetStatus,
   sanitizeTokenSymbol,
   submitFaucetClaim,
+  transferExplorerLinks,
 } from "@/components/FaucetCard";
 import { TURNSTILE_DRIP_ACTION, TurnstileWidget } from "@/components/TurnstileWidget";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
@@ -926,6 +927,92 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
     expect(timedOutUnknownText).not.toContain("Checking status automatically for updates…");
     expect(timedOutUnknownText).toContain("Check status");
     expect(timedOutUnknownHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+  });
+
+  it("links every entry in transfer.signed when a transfer was re-signed or is unknown", () => {
+    const tx1 = "0x1111111111111111111111111111111111111111111111111111111111111111" as Hex;
+    const tx2 = "0x2222222222222222222222222222222222222222222222222222222222222222" as Hex;
+    const tx3 = "0x3333333333333333333333333333333333333333333333333333333333333333" as Hex;
+
+    const multiSignedTransfer = {
+      asset: "HBAR",
+      amount: "20",
+      status: "unknown" as const,
+      txHash: tx3,
+      hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}`,
+      signed: [
+        { txHash: tx1, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx1}` },
+        { txHash: tx2 }, // falls back to chain explorer URL when hashscanUrl omitted
+        { txHash: tx3, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}` },
+      ],
+    };
+
+    const resolved = transferExplorerLinks(hederaTestnetConfig, multiSignedTransfer);
+    expect(resolved).toHaveLength(3);
+    expect(resolved[0].url).toBe(`https://hashscan.io/testnet/transaction/${tx1}`);
+    expect(resolved[1].url).toBe(`https://hashscan.io/testnet/tx/${tx2}`);
+    expect(resolved[2].url).toBe(`https://hashscan.io/testnet/transaction/${tx3}`);
+
+    const unknownMultiHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        activeDrip: {
+          id: "drip_multi_signed",
+          status: "unknown",
+          transfers: [multiSignedTransfer],
+        },
+        onRequestDrip: noop,
+      }),
+    );
+    const unknownMultiText = stripTags(unknownMultiHtml);
+    expect(unknownMultiHtml).toContain(`href="https://hashscan.io/testnet/transaction/${tx1}"`);
+    expect(unknownMultiHtml).toContain(`href="https://hashscan.io/testnet/tx/${tx2}"`);
+    expect(unknownMultiHtml).toContain(`href="https://hashscan.io/testnet/transaction/${tx3}"`);
+    expect(unknownMultiText).toContain("Tx 1 on HashScan");
+    expect(unknownMultiText).toContain("Tx 2 on HashScan");
+    expect(unknownMultiText).toContain("Tx 3 on HashScan");
+
+    // Reverted transfer with multiple signed hashes also links every attempt
+    const revertedMultiHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        postResult: {
+          ok: false,
+          httpStatus: 502,
+          error: "drip-reverted",
+          message: "The transfers reverted on-chain and nothing was paid.",
+          drip: {
+            id: "drip_rev_multi",
+            status: "reverted",
+            transfers: [
+              {
+                asset: "tUSDC",
+                contract: tUSDC.address,
+                amount: "1000",
+                status: "reverted",
+                txHash: tx2,
+                hashscanUrl: `https://hashscan.io/testnet/transaction/${tx2}`,
+                signed: [
+                  { txHash: tx1, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx1}` },
+                  { txHash: tx2, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx2}` },
+                ],
+              },
+            ],
+          },
+        },
+        onRequestDrip: noop,
+      }),
+    );
+    expect(revertedMultiHtml).toContain(`href="https://hashscan.io/testnet/transaction/${tx1}"`);
+    expect(revertedMultiHtml).toContain(`href="https://hashscan.io/testnet/transaction/${tx2}"`);
+    expect(stripTags(revertedMultiHtml)).toContain("Tx 1 on HashScan");
+    expect(stripTags(revertedMultiHtml)).toContain("Tx 2 on HashScan");
   });
 });
 

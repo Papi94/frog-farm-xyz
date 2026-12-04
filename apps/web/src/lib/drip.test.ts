@@ -419,4 +419,49 @@ describe("PR #70 drip API client and error catalog", () => {
       expect(waf429.message).toContain("30s");
     }
   });
+
+  it("parses transfer signed tx lists in oldest-first order, deduplicates hashes, and strips non-HashScan URLs", () => {
+    const tx1 = "0x1111111111111111111111111111111111111111111111111111111111111111";
+    const tx2 = "0x2222222222222222222222222222222222222222222222222222222222222222";
+    const tx3 = "0x3333333333333333333333333333333333333333333333333333333333333333";
+
+    const parsed = parseDripPostResponse(
+      {
+        error: "drip-unknown",
+        message: "unknown",
+        nextEligibleAt: "2027-01-16T08:00:00Z",
+        drip: {
+          id: "drip_resigned",
+          status: "unknown",
+          transfers: [
+            {
+              asset: "HBAR",
+              amount: "20",
+              status: "unknown",
+              txHash: tx3,
+              hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}`,
+              signed: [
+                { txHash: tx1, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx1}` },
+                { txHash: tx1, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx1}` },
+                { txHash: tx2, hashscanUrl: "https://evil.example/tx/2" },
+                { txHash: "not-a-hash", hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}` },
+                { txHash: tx3, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}` },
+              ],
+            },
+          ],
+        },
+      },
+      502,
+    );
+
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      const signed = parsed.drip?.transfers[0].signed;
+      expect(signed).toEqual([
+        { txHash: tx1, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx1}` },
+        { txHash: tx2, hashscanUrl: undefined },
+        { txHash: tx3, hashscanUrl: `https://hashscan.io/testnet/transaction/${tx3}` },
+      ]);
+    }
+  });
 });

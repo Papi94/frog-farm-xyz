@@ -306,10 +306,91 @@ function transferStatusText(transfer: DripTransfer): string {
   }
 }
 
-function transferLinkUrl(config: ChainConfig, transfer: DripTransfer): string | undefined {
-  if (transfer.hashscanUrl) return transfer.hashscanUrl;
-  if (transfer.txHash) return explorerUrl(config, "tx", transfer.txHash);
-  return undefined;
+export interface TransferExplorerLink {
+  txHash?: Hex;
+  url?: string;
+}
+
+/**
+ * Resolves every explorer link for a drip transfer.
+ * When the API supplies `signed` (multiple signatures or `unknown` status), every distinct signed tx is linked
+ * in oldest-first order because any of them may be the one that paid.
+ */
+export function transferExplorerLinks(config: ChainConfig, transfer: DripTransfer): readonly TransferExplorerLink[] {
+  const links: TransferExplorerLink[] = [];
+  const seen = new Set<string>();
+
+  if (transfer.signed && transfer.signed.length > 0) {
+    for (const entry of transfer.signed) {
+      const key = entry.txHash.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      links.push({
+        txHash: entry.txHash,
+        url: entry.hashscanUrl ?? explorerUrl(config, "tx", entry.txHash),
+      });
+    }
+  }
+
+  if (transfer.txHash) {
+    const key = transfer.txHash.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      links.push({
+        txHash: transfer.txHash,
+        url: transfer.hashscanUrl ?? explorerUrl(config, "tx", transfer.txHash),
+      });
+    }
+  } else if (links.length === 0 && transfer.hashscanUrl) {
+    links.push({ url: transfer.hashscanUrl });
+  }
+
+  return links;
+}
+
+function DripTransferLinks({
+  config,
+  transfer,
+  explorerName,
+}: {
+  config: ChainConfig;
+  transfer: DripTransfer;
+  explorerName: string;
+}) {
+  const links = transferExplorerLinks(config, transfer);
+  if (links.length === 0) return null;
+  if (links.length === 1) {
+    const [only] = links;
+    return only.url ? (
+      <a className="text-link" href={only.url} target="_blank" rel="noopener noreferrer">
+        View on {explorerName} <Icon name="external" />
+      </a>
+    ) : only.txHash ? (
+      <span className="mono">{shortAddress(only.txHash)}</span>
+    ) : null;
+  }
+  return (
+    <span className="faucet-transfer-links">
+      {links.map((entry, idx) =>
+        entry.url ? (
+          <a
+            key={entry.txHash ?? `${entry.url}-${idx}`}
+            className="text-link"
+            href={entry.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={entry.txHash}
+          >
+            Tx {idx + 1} on {explorerName} <Icon name="external" />
+          </a>
+        ) : entry.txHash ? (
+          <span key={entry.txHash} className="mono">
+            {shortAddress(entry.txHash)}
+          </span>
+        ) : null,
+      )}
+    </span>
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -708,7 +789,6 @@ export function DripCardView({
             {dripRecord && dripRecord.transfers.length > 0 && (
               <ul className="faucet-transfer-list">
                 {dripRecord.transfers.map((transfer, index) => {
-                  const txUrl = transferLinkUrl(config, transfer);
                   const statusLabel =
                     pollTimedOut && (transfer.status === "sent" || transfer.status === "planned")
                       ? "still confirming, check the explorer"
@@ -721,13 +801,7 @@ export function DripCardView({
                           ? ` · ${transfer.error}`
                           : ""}
                       </span>
-                      {txUrl ? (
-                        <a className="text-link" href={txUrl} target="_blank" rel="noopener noreferrer">
-                          View on {explorerName} <Icon name="external" />
-                        </a>
-                      ) : transfer.txHash ? (
-                        <span className="mono">{shortAddress(transfer.txHash)}</span>
-                      ) : null}
+                      <DripTransferLinks config={config} transfer={transfer} explorerName={explorerName} />
                     </li>
                   );
                 })}
@@ -761,23 +835,14 @@ export function DripCardView({
             <span>{failureMessage}</span>
             {failedTransfers.length > 0 && (
               <ul className="faucet-transfer-list">
-                {failedTransfers.map((transfer, index) => {
-                  const txUrl = transferLinkUrl(config, transfer);
-                  return (
-                    <li key={`${transfer.asset}-${index}`} className="faucet-transfer-item">
-                      <span>
-                        <strong>{formatDripAmountLabel(transfer)}</strong> {transferStatusText(transfer)}
-                      </span>
-                      {txUrl ? (
-                        <a className="text-link" href={txUrl} target="_blank" rel="noopener noreferrer">
-                          View on {explorerName} <Icon name="external" />
-                        </a>
-                      ) : transfer.txHash ? (
-                        <span className="mono">{shortAddress(transfer.txHash)}</span>
-                      ) : null}
-                    </li>
-                  );
-                })}
+                {failedTransfers.map((transfer, index) => (
+                  <li key={`${transfer.asset}-${index}`} className="faucet-transfer-item">
+                    <span>
+                      <strong>{formatDripAmountLabel(transfer)}</strong> {transferStatusText(transfer)}
+                    </span>
+                    <DripTransferLinks config={config} transfer={transfer} explorerName={explorerName} />
+                  </li>
+                ))}
               </ul>
             )}
           </div>

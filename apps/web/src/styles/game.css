@@ -4969,6 +4969,13 @@ body {
   gap: var(--pf-space-2);
 }
 
+.faucet-transfer-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+}
+
 .faucet-balance-line,
 .faucet-gas-line {
   margin: 0;
