@@ -15,7 +15,20 @@ function typeText(node, local, depth = 0) {
   }
   if (Object.hasOwn(node, "const")) return JSON.stringify(node.const);
   if (node.enum) return node.enum.map((value) => JSON.stringify(value)).join(" | ");
-  if (node.oneOf) return node.oneOf.map((member) => typeText(member, local, depth)).join(" | ");
+  if (node.oneOf) {
+    if (node.type === "object" && node.properties) {
+      const { oneOf, ...base } = node;
+      return oneOf.map((member) => {
+        if (!member.properties || Object.keys(member).some((key) => key !== "properties" && key !== "required") ||
+            Object.keys(member.properties).some((key) => !Object.hasOwn(base.properties, key))) {
+          throw new Error("Object alternatives must narrow the shared properties.");
+        }
+        return typeText({ ...base, properties: { ...base.properties, ...member.properties },
+          required: [...(base.required ?? []), ...(member.required ?? [])] }, local, depth);
+      }).join(" | ");
+    }
+    return node.oneOf.map((member) => typeText(member, local, depth)).join(" | ");
+  }
   if (Array.isArray(node.type)) return node.type.map((type) => typeText({ ...node, type }, local, depth)).join(" | ");
   if (node.type === "array") return `ReadonlyArray<${typeText(node.items, local, depth)}>`;
   if (node.type === "object") {
