@@ -113,31 +113,47 @@ type rpcError struct {
 }
 
 // Serve reads requests from r until EOF or ctx ends and writes responses to w. Requests are handled in order, one at
-// a time. It returns nil at EOF.
+// a time. It returns nil at EOF and ctx's error when ctx ends, even while a read from r is still blocked: the reader
+// runs in its own goroutine, which the caller's process exit (or r's closing) ends.
 func (s *Server) Serve(ctx context.Context, r io.Reader, w io.Writer) error {
 	s.out = bufio.NewWriter(w)
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), MaxMessageBytes)
-	for sc.Scan() {
-		if err := ctx.Err(); err != nil {
-			return err
+	lines := make(chan []byte)
+	done := make(chan error, 1)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		sc := bufio.NewScanner(r)
+		sc.Buffer(make([]byte, 0, 64<<10), MaxMessageBytes)
+		for sc.Scan() {
+			line := append([]byte(nil), sc.Bytes()...)
+			select {
+			case lines <- line:
+			case <-stop:
+				return
+			}
 		}
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		if err := s.handle(ctx, line); err != nil {
+		done <- sc.Err()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-done:
+			if errors.Is(err, bufio.ErrTooLong) {
+				_ = s.write(response{JSONRPC: "2.0", ID: json.RawMessage("null"),
+					Error: &rpcError{Code: CodeInvalidRequest, Message: "message too large"}})
+			}
 			return err
+		case line := <-lines:
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 {
+				continue
+			}
+			if err := s.handle(ctx, line); err != nil {
+				return err
+			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			_ = s.write(response{JSONRPC: "2.0", ID: json.RawMessage("null"),
-				Error: &rpcError{Code: CodeInvalidRequest, Message: "message too large"}})
-		}
-		return err
-	}
-	return nil
 }
 
 func (s *Server) handle(ctx context.Context, line []byte) error {

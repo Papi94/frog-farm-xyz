@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 type echoTools struct{ calls int }
@@ -164,5 +166,27 @@ func TestOversizedMessage(t *testing.T) {
 	err := NewServer(&echoTools{}, Info{}).Serve(context.Background(), strings.NewReader(in), &out)
 	if err == nil || !strings.Contains(out.String(), "message too large") {
 		t.Fatalf("err = %v, out = %q", err, out.String())
+	}
+}
+
+// Serve returns on cancellation while the read from stdin is blocked.
+func TestServeStopsOnCancel(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	errc := make(chan error, 1)
+	go func() { errc <- NewServer(&echoTools{}, Info{}).Serve(ctx, pr, &out) }()
+	if _, err := pw.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-errc:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancel while stdin was blocked")
 	}
 }

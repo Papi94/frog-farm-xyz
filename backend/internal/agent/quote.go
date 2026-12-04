@@ -109,26 +109,12 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 	}
 	q.EffectiveAmountIn = effective.String()
 
-	if st.adapter != nil {
-		if p, ok := st.adapter.Route(g.TokenIn, g.TokenOut); ok {
-			h := vault.RouteHash(p)
-			r, hs := hexutil.Encode(p), h.Hex()
-			q.Route, q.RouteHash = &r, &hs
-			allowed, err := a.vault().IsRouteAllowed(ctx, id, h)
-			if err != nil {
-				return nil, fail(CodeRPCUnavailable)
-			}
-			q.RouteAllowed = allowed
-		}
-	}
-	if q.Route == nil {
-		add(BlockRouteNotPinned)
-	} else if !q.RouteAllowed {
-		add(BlockRouteNotAllowed)
-	}
+	q.Route, q.RouteHash, q.RouteAllowed = st.out.Route, st.out.RouteHash, st.out.RouteAllowed
+	_, outPinned := a.o.Chain.Token(g.TokenOut)
 
 	var floor, quoted *big.Int
-	if effective.Sign() > 0 {
+	// priceFloor runs the grant's tokens' feeds inside the vault, so it too waits for a pinned route.
+	if effective.Sign() > 0 && st.route != nil {
 		checked, f, err := a.vault().PriceFloor(ctx, id, effective)
 		switch {
 		case err != nil:
@@ -142,7 +128,8 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 			floor = f
 			q.OracleFloorOut = decPtr(f)
 		}
-		if st.adapter != nil && st.adapter.Quote == QuoteOracleSwap {
+		// The adapter and tokenOut are called only when the manifest pins them.
+		if st.adapter != nil && st.adapter.Quote == QuoteOracleSwap && outPinned && st.route != nil {
 			vals, err := a.call(ctx, oracleSwap, g.Adapter, "quote", g.TokenIn, g.TokenOut, effective)
 			if err != nil {
 				if _, isRevert := revertCode(err); !isRevert {
@@ -165,7 +152,7 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 		if quoted != nil && floor != nil && quoted.Cmp(floor) < 0 {
 			add(BlockBelowFloor)
 		}
-	} else {
+	} else if effective.Sign() == 0 {
 		add(BlockNoVaultBalance)
 	}
 	if price, err := a.o.RPC.SuggestGasPrice(ctx); err == nil && price != nil {
@@ -244,9 +231,12 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 	if !g.Exists() {
 		return nil, &ToolError{Code: CodeUnknownGrant, Field: "/grantId"}
 	}
-	ad, ok := a.o.Chain.Adapter(g.Adapter)
-	if !ok {
-		return nil, fail(CodeRouteUnavailable)
+	ad, adPinned := a.o.Chain.Adapter(g.Adapter)
+	_, inPinned := a.o.Chain.Token(g.TokenIn)
+	_, outPinned := a.o.Chain.Token(g.TokenOut)
+	if !adPinned || !inPinned || !outPinned {
+		// execute would call the adapter and both tokens; none of them is called unless pinned.
+		return nil, fail(CodeNotPinned)
 	}
 	route, ok := ad.Route(g.TokenIn, g.TokenOut)
 	if !ok {

@@ -258,6 +258,12 @@ func TestKeysFromEnvOnly(t *testing.T) {
 	if strings.Contains(h.stdout.String(), path) || strings.Contains(h.stdout.String(), fmt.Sprintf("%x", crypto.FromECDSA(op))) {
 		t.Fatal("output carries the key path or key")
 	}
+	// The vault owner's key: refused at startup, before any tool runs.
+	h.chain.Owner = crypto.PubkeyToAddress(op.PublicKey)
+	if code := h.run("", "status", "--chain", "296", "--vault", vaultHex); code != exitUsage || h.stdout.Len() != 0 {
+		t.Fatalf("owner key: exit %d, stdout %q", code, h.stdout.String())
+	}
+	h.chain.Owner = agenttest.Owner
 	// Same key as reporter: refused at startup.
 	h.env["REPORTER_KEY_FILE"] = path
 	if code := h.run("", "status", "--chain", "296", "--vault", vaultHex); code != exitUsage {
