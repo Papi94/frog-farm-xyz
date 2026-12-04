@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "2",
+  "txHash": "0x9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+  "decisionSequence": "126",
+  "simulatedAmountOut": "97168",
+  "quotedAmountOut": "97200",
+  "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+  "note": "submitted after a passing simulation"
+}

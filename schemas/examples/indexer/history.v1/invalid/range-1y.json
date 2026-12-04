@@ -1,0 +1,134 @@
+{
+  "chainId": 296,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "range": "1y",
+  "fromTime": "1795783800",
+  "toTime": "1796388600",
+  "feeds": [
+    {
+      "token": "0x9a65000000000000000000000000000000000002",
+      "symbol": "tWBTC",
+      "feed": "0x058f000000000000000000000000000000000003",
+      "maxStaleness": 90000
+    }
+  ],
+  "points": [
+    {
+      "t": "1795783800",
+      "vaultValueUsdE6": "0",
+      "netDepositedUsdE6": "0",
+      "holdDepositsUsdE6": "0",
+      "partial": false,
+      "staleTokens": []
+    },
+    {
+      "t": "1796000000",
+      "vaultValueUsdE6": "600000000",
+      "netDepositedUsdE6": "600000000",
+      "holdDepositsUsdE6": "600000000",
+      "partial": false,
+      "staleTokens": []
+    },
+    {
+      "t": "1796300000",
+      "vaultValueUsdE6": "500000000",
+      "netDepositedUsdE6": "500000000",
+      "holdDepositsUsdE6": "500000000",
+      "partial": false,
+      "staleTokens": []
+    },
+    {
+      "t": "1796388600",
+      "vaultValueUsdE6": "505219973",
+      "netDepositedUsdE6": "500000000",
+      "holdDepositsUsdE6": "500000000",
+      "partial": false,
+      "staleTokens": []
+    }
+  ],
+  "markers": [
+    {
+      "t": "1795990000",
+      "kind": "deposit",
+      "txHash": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
+      "block": 43790000,
+      "vaultValueUsdE6": "600000000",
+      "token": "0x600d000000000000000000000000000000000001",
+      "amountRaw": "600000000",
+      "priceE8": "100000000",
+      "roundId": "18446744073709552229"
+    },
+    {
+      "t": "1796150000",
+      "kind": "stop",
+      "farmhand": "weathervane",
+      "txHash": "0x3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a",
+      "block": 43835000,
+      "vaultValueUsdE6": "600000000"
+    },
+    {
+      "t": "1796200000",
+      "kind": "withdraw",
+      "txHash": "0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+      "block": 43850000,
+      "vaultValueUsdE6": "500000000",
+      "token": "0x600d000000000000000000000000000000000001",
+      "amountRaw": "100000000",
+      "priceE8": "100000000",
+      "roundId": "18446744073709552229"
+    },
+    {
+      "t": "1796357293",
+      "kind": "hire",
+      "farmhand": "trench-digger",
+      "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+      "block": 43905462,
+      "vaultValueUsdE6": "500000000"
+    },
+    {
+      "t": "1796358000",
+      "kind": "buy",
+      "farmhand": "trench-digger",
+      "grantId": "7",
+      "txHash": "0x7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
+      "block": 43906000,
+      "vaultValueUsdE6": "499935120",
+      "tokenIn": "0x600d000000000000000000000000000000000001",
+      "tokenOut": "0x9a65000000000000000000000000000000000002",
+      "amountIn": "50000000",
+      "amountOut": "97912",
+      "priceE8": "5100000000000",
+      "roundId": "18446744073709562400"
+    },
+    {
+      "t": "1796361000",
+      "kind": "buy",
+      "farmhand": "trench-digger",
+      "grantId": "7",
+      "txHash": "0x7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b",
+      "block": 43908000,
+      "vaultValueUsdE6": "499776404",
+      "tokenIn": "0x600d000000000000000000000000000000000001",
+      "tokenOut": "0x9a65000000000000000000000000000000000002",
+      "amountIn": "50000000",
+      "amountOut": "97920",
+      "priceE8": "5095000000000",
+      "roundId": "18446744073709562401"
+    },
+    {
+      "t": "1796365000",
+      "kind": "buy",
+      "farmhand": "trench-digger",
+      "grantId": "7",
+      "txHash": "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
+      "block": 43910000,
+      "vaultValueUsdE6": "500602000",
+      "tokenIn": "0x600d000000000000000000000000000000000001",
+      "tokenOut": "0x9a65000000000000000000000000000000000002",
+      "amountIn": "50000000",
+      "amountOut": "97168",
+      "priceE8": "5140000000000",
+      "roundId": "18446744073709562402"
+    }
+  ]
+}

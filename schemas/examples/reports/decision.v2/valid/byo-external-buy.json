@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "2",
+  "strategy": {
+    "name": "my-dip-agent",
+    "version": "0.1.0"
+  },
+  "provider": {
+    "name": "external"
+  },
+  "assetIn": "0x600d000000000000000000000000000000000001",
+  "assetOut": "0x9a65000000000000000000000000000000000002",
+  "amountIn": "50000000",
+  "minAmountOut": "96500",
+  "routeHash": "0x2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
+  "routeSource": "static",
+  "quotedAmountOut": "97200",
+  "deadline": 1796388720,
+  "expiresAt": 1796388660,
+  "checks": [
+    {
+      "name": "oracle-floor",
+      "ok": true
+    }
+  ],
+  "simulation": {
+    "ok": true,
+    "amountOut": "97168"
+  },
+  "dryRun": false,
+  "state": "buying",
+  "reasons": [
+    {
+      "code": "byo-buy-signal",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol",
+          "value": "tWBTC"
+        },
+        {
+          "key": "price",
+          "kind": "price-e8",
+          "value": "5297610000000"
+        }
+      ]
+    },
+    {
+      "code": "x-rsi-low",
+      "fields": [
+        {
+          "key": "rsi",
+          "kind": "bps",
+          "value": "2800"
+        }
+      ]
+    }
+  ],
+  "watch": [],
+  "checkedAt": "1796388600",
+  "nextCheckAt": "1796388900"
+}
