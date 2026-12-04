@@ -1,12 +1,13 @@
 import { decodeFunctionData } from "viem";
 import { expect, it } from "vitest";
 import { frogVaultAbi } from "@/abi";
+import { selectHireComfort } from "@/components/HireWorkspace";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import { getHireRegistry, type HireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
 import vectors from "../../../../schemas/farmhands/hire-plan-vectors.json";
-import { applyHirePreset, buildBasketPermitOptions, buildCanonicalSettings, buildSignedHirePlan, createInitialHireDraft,
+import { buildBasketPermitOptions, buildCanonicalSettings, buildSignedHirePlan, createInitialHireDraft,
   splitHireBasketByTarget, summarizeHireTotals, trenchDiggerBuyCap, TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS, validateHireSettings,
   type HireBasketRow, type HireSettingsDraft, type HostedHireAdvanced } from "./hireSettings";
 import { initialWizardForm } from "./wizard";
@@ -39,12 +40,17 @@ function build(draft: HireSettingsDraft, advanced?: HostedHireAdvanced, market: 
 type Mutation = readonly [string, (draft: HireSettingsDraft) => HireSettingsDraft];
 const field = (change: Partial<HireSettingsDraft>) => (draft: HireSettingsDraft) => ({ ...draft, ...change });
 const row = (change: Partial<HireBasketRow>) => (draft: HireSettingsDraft) => ({ ...draft, basket: [{ ...draft.basket[0], ...change }] });
+const selectBusy = (draft: HireSettingsDraft) => {
+  let next = draft;
+  selectHireComfort((update) => { next = update(next); }, "busy");
+  return next;
+};
 const budget = (cap: number, total: number) => (draft: HireSettingsDraft) => ({ ...draft,
   totalPerTradeUsd: cap, totalBudgetUsd: total, basket: splitHireBasketByTarget({ ...draft, totalPerTradeUsd: cap, totalBudgetUsd: total }),
 });
 
 const common: Mutation[] = [
-  ["asset", row({ address: eth.address })], ["comfort", (draft) => applyHirePreset(draft, "busy")],
+  ["asset", row({ address: eth.address })], ["comfort", selectBusy],
   ["date", field({ expiryDays: 21 })], ["window", field({ windowHours: 12 })], ["runs", field({ maxTradesPerWindow: 5 })],
   ["total budget", budget(100, 420)], ["per-asset buy budget", row({ buyBudget: "420" })], ["News Gate", field({ newsGate: "off" })],
 ];
@@ -129,6 +135,15 @@ it("encodes changes from basket target splits and manual budget overrides", () =
   expect(budgets(weighted)).toEqual([375_000_000n, 125_000_000n]);
   expect(budgets(manual)).toEqual([180_000_000n, 125_000_000n]);
   expect(new Set([baseline, weighted, manual].map(({ transaction }) => transaction.data)).size).toBe(3);
+});
+
+it("the editor's Comfort handler updates Weathervane's totals, strategy settings and signed grants together", () => {
+  const draft = selectBusy(makeDraft("weathervane"));
+  expect(draft).toMatchObject({ comfort: "busy", totalPerTradeUsd: 250, totalBudgetUsd: 2_000,
+    riskOnSharePct: 75, lossParkPct: 16, basket: [{ buyCap: "250", buyBudget: "2000", targetPct: 75 }] });
+  const plan = build(draft);
+  expect(decodeSettingsTransaction(plan.transaction.data).value).toMatchObject({ riskOnSharePct: 75, lossParkPct: 16 });
+  expect(plan.grants[0].params).toMatchObject({ maxAmountPerTrade: 250_000_000n, totalBudget: 2_000_000_000n });
 });
 
 it("signs only hosted Advanced controls and rejects a fee that cannot affect the route", () => {

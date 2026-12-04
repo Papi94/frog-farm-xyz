@@ -19,6 +19,7 @@ import {
 } from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
 import {
+  applyHirePreset,
   buildCanonicalSettings,
   buildHireContractHeadline,
   COMFORT_DEFAULTS,
@@ -158,6 +159,10 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
  * Simple first (pick Farmhand -> drop assets into basket -> pick comfort -> read one sentence & sign),
  * with progressive disclosure for Adjust, Read the fine print (canonical JSON + hash + multicall), and Advanced.
  */
+export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChange"], tier: ComfortTier) {
+  onDraftChange((draft) => applyHirePreset(draft, tier));
+}
+
 export function HireWorkspace({
   config,
   vaultName,
@@ -331,21 +336,6 @@ export function HireWorkspace({
         basket: split,
       };
     });
-  };
-
-  const pickComfort = (tier: ComfortTier) => {
-    const preset = COMFORT_DEFAULTS[tier];
-    onDraftChange((prev) => ({
-      ...prev,
-      comfort: tier,
-      totalPerTradeUsd: preset.totalPerTradeUsd,
-      totalBudgetUsd: preset.totalBudgetUsd,
-      maxTradesPerWindow: preset.maxTradesPerWindow,
-      windowHours: preset.windowHours,
-      expiryDays: preset.expiryDays,
-      buySize: preset.buySize,
-      basket: splitHireBasketByTarget({ ...prev, totalPerTradeUsd: preset.totalPerTradeUsd, totalBudgetUsd: preset.totalBudgetUsd }),
-    }));
   };
 
   const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
@@ -951,7 +941,7 @@ export function HireWorkspace({
                 type="button"
                 className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
                 aria-pressed={draft.comfort === tier}
-                onClick={() => pickComfort(tier)}
+                onClick={() => selectHireComfort(onDraftChange, tier)}
               >
                 {COMFORT_DEFAULTS[tier].label}
               </button>

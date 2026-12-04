@@ -353,10 +353,12 @@ export function createInitialHireDraft(input: {
 export function applyHirePreset(draft: HireSettingsDraft, comfort: ComfortTier): HireSettingsDraft {
   const preset = COMFORT_DEFAULTS[comfort];
   const trend = draft.farmhand === "weathervane" ? WEATHERVANE_PRESETS[comfort] : undefined;
+  const basket = trend ? draft.basket.map((row) => ({ ...row, targetPct: trend.riskOnSharePct,
+    trimAbovePct: Math.min(80, trend.riskOnSharePct + 15) })) : draft.basket;
   return { ...draft, comfort, expiryDays: preset.expiryDays, windowHours: preset.windowHours,
     maxTradesPerWindow: preset.maxTradesPerWindow, totalPerTradeUsd: preset.totalPerTradeUsd,
     totalBudgetUsd: preset.totalBudgetUsd, buySize: preset.buySize, ...trend,
-    basket: splitHireBasketByTarget({ ...draft, totalPerTradeUsd: preset.totalPerTradeUsd, totalBudgetUsd: preset.totalBudgetUsd }),
+    basket: splitHireBasketByTarget({ ...draft, basket, totalPerTradeUsd: preset.totalPerTradeUsd, totalBudgetUsd: preset.totalBudgetUsd }),
   };
 }
 
