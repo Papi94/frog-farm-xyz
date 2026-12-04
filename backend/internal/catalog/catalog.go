@@ -118,6 +118,7 @@ var names = map[string]string{
 	"size":                  "no room for a trade",
 	"route-allowed":         "route not allowed",
 	"oracle-floor":          "no fair price floor",
+	"unbounded-price":       "price not bounded on chain",
 	"quote-unavailable":     "no fresh quote from the swap route",
 	"token-price-check-off": "vault price check turned off",
 	"min-out":               "minimum output not set",

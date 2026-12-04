@@ -34,6 +34,7 @@
     "token-price-check-off": "vault price check turned off",
     "token-spread": "spread above the default",
     "trench-digger": "Trench Digger",
+    "unbounded-price": "price not bounded on chain",
     "us-cpi": "US inflation data",
     "weathervane": "Weathervane"
   },
@@ -1863,6 +1864,11 @@
     "tx-failed": {
       "group": "plan",
       "template": "The hire transaction failed.",
+      "fields": []
+    },
+    "unbounded-price": {
+      "group": "plan",
+      "template": "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
       "fields": []
     },
     "wrong-target": {

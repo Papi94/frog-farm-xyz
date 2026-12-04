@@ -85,6 +85,9 @@ type Chain struct {
 	PriceCheckOff map[common.Address]bool
 	// QuoteReverts makes OracleSwapAdapter.quote revert, as with a feed missing on the adapter.
 	QuoteReverts bool
+	// FloorZero makes priceFloor return an oracle-checked zero floor, and FloorReverts makes it revert with
+	// StalePrice, as with a stale feed.
+	FloorZero, FloorReverts bool
 }
 
 // Unpinned is a token no manifest pins. Grant 3 buys it.
@@ -261,6 +264,12 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 		g, _ := grant(0)
 		if c.PriceCheckOff[g.TokenIn] || c.PriceCheckOff[g.TokenOut] {
 			return pack(m, false, new(big.Int)), nil
+		}
+		if c.FloorReverts {
+			return nil, revert("StalePrice", FeedBTC)
+		}
+		if c.FloorZero {
+			return pack(m, true, new(big.Int)), nil
 		}
 		return pack(m, true, fair(g.TokenIn, g.TokenOut, args[1].(*big.Int), 100)), nil
 	case "isRouteAllowed":
@@ -474,4 +483,11 @@ func SignedReportBy(opKey, repKey *ecdsa.PrivateKey, grantID int64, sequence, is
 		"authorization": map[string]any{"authorization": auth.Authorization, "signature": auth.Signature},
 		"receivedAt":    BlockTime - 499,
 	})
+}
+
+// Set replaces one route's canned answer.
+func (ix *Indexer) Set(uri string, status int, body string) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.Routes[uri] = Response{status, body}
 }

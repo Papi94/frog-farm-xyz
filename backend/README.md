@@ -18,6 +18,7 @@ The provider chooses only the action. Code sets everything else:
 Policy holds with a reason in these cases:
 
 - The grant uses a token with `oracleCheckDisabled` and no venue quote can be read (`quote-unavailable`). With a quote it trades; the price check is the owner's option.
+- On a mainnet, the grant uses a token with `oracleCheckDisabled` through an adapter that is not in `uniswap.guardedAdapters` (`unbounded-price`): nothing on-chain would bound its price.
 - A token with the price check on has `maxSpreadBps` above the recommended 100.
 - A token's vault feed differs from the chain config. A token with the check off and no vault feed skips this check.
 - The grant is revoked, expired, owned by another operator, or covers the wrong token pair.

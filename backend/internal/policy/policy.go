@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,6 +86,9 @@ type Config struct {
 	Quotes minout.Quoter
 	// MaxSlippageBps is the owner's slippage limit from the signed settings; zero means the default, 50 bps.
 	MaxSlippageBps int64
+	// GuardedAdapters are the chain's guarded adapters. On a mainnet, a swap with a price-check-off token holds with
+	// unbounded-price unless the grant's adapter is one of them: only then does something on-chain bound its price.
+	GuardedAdapters []common.Address
 }
 
 // Check is one named policy check, recorded in the audit log.
@@ -336,6 +340,7 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 
 	// Refuse unsafe token settings: an oracle-checked token must be at or below the default spread. A token whose price
 	// check the owner turned off has no on-chain floor or spread; its swaps are bounded by a venue quote instead.
+	checkOff := false
 	for _, t := range []common.Address{tokenIn, tokenOut} {
 		tc, err := p.reader.GetToken(ctx, t)
 		if err != nil {
@@ -344,6 +349,7 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 		name := "token " + t.Hex()
 		ok := res.observe("token-allowed", tc.Allowed, name)
 		if ok && tc.OracleCheckDisabled {
+			checkOff = true
 			res.observe("token-price-check-off", true, name+" has the price check off: the minimum output comes from a venue quote")
 		} else if ok {
 			ok = res.check("token-oracle-checked", true, "") &&
@@ -357,6 +363,14 @@ func (p *Policy) decide(ctx context.Context, now time.Time, snap market.Snapshot
 			}
 		}
 		if !ok {
+			return p.hold(now, res, failedReason(res), a), nil
+		}
+	}
+	// With a token's price check off, the vault enforces no floor. On a mainnet that is allowed only through a guarded
+	// adapter, whose TWAP floor is on-chain; the runner's own quote bound is never the only protection there.
+	if checkOff && minout.Mainnet(p.cfg.ChainID) {
+		bound := minout.PriceBound(false, slices.Contains(p.cfg.GuardedAdapters, g.Adapter))
+		if !res.check(minout.UnboundedPrice, bound != minout.BoundNone, "price check off and adapter "+g.Adapter.Hex()+" is not a guarded adapter") {
 			return p.hold(now, res, failedReason(res), a), nil
 		}
 	}

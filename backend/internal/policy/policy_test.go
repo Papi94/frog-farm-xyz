@@ -118,6 +118,7 @@ func setup(t *testing.T) (*Policy, *fakeReader, market.Snapshot) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.cfg.GuardedAdapters = []common.Address{adapter}
 	snap := market.Snapshot{
 		ChainID: 8453, Vault: vaultAddr, BlockTime: now.Unix(),
 		Stock: market.Token{Symbol: "NVDAc", Address: nvdac, Decimals: 8, VaultBalance: big.NewInt(50_000_000),
@@ -480,6 +481,8 @@ func (f *fakeQuotes) Quote(_ context.Context, r minout.Request) (minout.Quote, e
 //   - Off: the vault has no floor, so the minimum is the venue quote less the slippage limit (or the guarded
 //     adapter's TWAP floor, if higher). It is never zero, and without a quote the swap holds with quote-unavailable.
 func TestPriceCheckOptional(t *testing.T) {
+	// These cases run on Base, a mainnet, and setup lists the fixture adapter as guarded: through a plain adapter a
+	// price-check-off swap holds with unbounded-price there (TestUnboundedPrice).
 	off := func(r *fakeReader, feed common.Address) {
 		c := r.tokens[nvdac]
 		c.OracleCheckDisabled, c.Feed, c.MaxSpreadBps = true, feed, 2500
@@ -573,5 +576,45 @@ func TestPriceCheckOptional(t *testing.T) {
 	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{GuardFloor: big.NewInt(19_000_000), GuardSlippageBps: 50}}
 	if res := decide(t, p, snap, buy); res.Decision.MinAmountOut.Int64() != 19_000_000 || res.MinOut.Basis != minout.BasisGuardTWAP {
 		t.Fatalf("guarded, TWAP only: %v %+v", res.Decision.MinAmountOut, res.MinOut)
+	}
+}
+
+// On a mainnet, a swap with a price-check-off token through a plain adapter holds with unbounded-price before any
+// floor or quote read: nothing on-chain would bound its price. Through a guarded adapter it trades. On a testnet the
+// plain adapter is allowed.
+func TestUnboundedPrice(t *testing.T) {
+	buy := answer(decision.ChoiceBuy, 0.9)
+	off := func(r *fakeReader) {
+		c := r.tokens[nvdac]
+		c.OracleCheckDisabled = true
+		r.tokens[nvdac] = c
+		r.checked, r.floor = false, new(big.Int)
+	}
+	p, r, snap := setup(t)
+	off(r)
+	p.cfg.GuardedAdapters = nil
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	res := decide(t, p, snap, buy)
+	wantHold(t, res, minout.UnboundedPrice)
+	if len(r.floorIn) != 0 {
+		t.Fatal("floor read after an unbounded-price refusal")
+	}
+	p.cfg.GuardedAdapters = []common.Address{adapter}
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap {
+		t.Fatalf("guarded: %s", res.Reason)
+	}
+	// With the check on, a plain adapter is bounded by the vault floor.
+	p, _, snap = setup(t)
+	p.cfg.GuardedAdapters = nil
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap {
+		t.Fatalf("check on, plain adapter: %s", res.Reason)
+	}
+	// On a testnet a plain adapter with the check off trades, bounded by the quote.
+	p, r, snap = setup(t)
+	off(r)
+	p.cfg.GuardedAdapters, p.cfg.ChainID, p.cfg.Params.ChainID, snap.ChainID = nil, 84532, 84532, 84532
+	p.cfg.Quotes = &fakeQuotes{q: minout.Quote{AmountOut: big.NewInt(20_000_000)}}
+	if res := decide(t, p, snap, buy); res.Kind != decision.KindSwap || res.Decision.MinAmountOut.Int64() != 19_900_000 {
+		t.Fatalf("testnet, plain adapter: %s %v", res.Reason, res.Decision.MinAmountOut)
 	}
 }

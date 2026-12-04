@@ -225,6 +225,7 @@ func run(args []string) (err error) {
 		Preflight:     checker,
 		Quotes: &minout.Venue{Caller: client, Vault: prm.Vault, QuoterV2: cfg.Chain.Uniswap.QuoterV2,
 			V4Quoter: cfg.Chain.Uniswap.V4Quoter, Guarded: cfg.Chain.Uniswap.GuardedAdapters},
+		GuardedAdapters: cfg.Chain.Uniswap.GuardedAdapters,
 	}, vc, resolver)
 	if err != nil {
 		return err

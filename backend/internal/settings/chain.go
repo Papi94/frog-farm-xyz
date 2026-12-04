@@ -28,6 +28,8 @@ type EthChain struct {
 	// Mirror resolves Hedera long-zero senders (see ResolveSender). Leave it nil on other chains; on Hedera a nil
 	// Mirror holds such senders as a transient not-owner.
 	Mirror *MirrorClient
+	// GuardedAdapters are the chain config's guarded adapters, passed to the permit for unbounded-price.
+	GuardedAdapters []common.Address
 }
 
 // AccountEVMAddress implements AccountResolver through Mirror.
@@ -172,7 +174,8 @@ func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.
 	if !ok {
 		return nil, errors.New("decimals(): unexpected result")
 	}
-	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec, Tokens: []PermitToken{}}
+	p := &Permit{ChainID: id, Now: uint64(head.Timestamp), StableDecimals: &dec, Tokens: []PermitToken{},
+		GuardedAdapters: append([]common.Address(nil), c.GuardedAdapters...)}
 	caller := pinned{c: ethclient.NewClient(c.RPC), block: block}
 	vc := vault.NewClient(caller, v)
 	for _, t := range tokens {
@@ -205,7 +208,7 @@ func (c EthChain) Permit(ctx context.Context, v common.Address, tokens []common.
 			continue
 		}
 		p.Grants = append(p.Grants, PermitGrant{
-			GrantID: new(big.Int).Set(gid), In: g.TokenIn, Out: g.TokenOut,
+			GrantID: new(big.Int).Set(gid), Adapter: g.Adapter, In: g.TokenIn, Out: g.TokenOut,
 			MaxAmountPerTrade: g.MaxAmountPerTrade, TotalBudget: g.TotalBudget, Expiry: g.Expiry, Revoked: g.Revoked,
 			MaxExecutionsPerWindow: g.MaxExecutionsPerWindow, WindowSeconds: g.WindowSeconds,
 		})

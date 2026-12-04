@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -213,6 +214,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	t.Route, t.RouteHash = st.out.Route, st.out.RouteHash
 	if !st.out.RouteAllowed {
 		return hold(BlockRouteNotAllowed)
+	}
+	if slices.Contains(st.out.Blockers, BlockUnboundedPrice) {
+		return hold(BlockUnboundedPrice)
 	}
 	now := st.head.Time
 	if !g.Revoked && now < g.Expiry && g.Expiry-now <= ExpiryGuardSeconds {

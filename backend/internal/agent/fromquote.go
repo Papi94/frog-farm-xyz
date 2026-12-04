@@ -86,6 +86,9 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 	if st.route == nil || st.out.RouteHash == nil {
 		return nil, &ToolError{Code: CodeRouteNotPinned, Field: "/fromQuote"}
 	}
+	if st.out.PriceBound == minout.BoundNone && minout.Mainnet(a.o.Chain.ChainID) {
+		return nil, &ToolError{Code: BlockUnboundedPrice, Field: "/fromQuote"}
+	}
 	_, outPinned := a.o.Chain.Token(g.TokenOut)
 	m, terr := a.minOut(ctx, id, g, st.adapter, outPinned, st.route, amountIn)
 	if terr != nil {

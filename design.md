@@ -30,7 +30,8 @@ The owner decides per token whether the vault checks swaps against Chainlink. Fa
 
 - The venue quote is read on-chain for the exact route and amount: the adapter's own `quote` for token-pair routes (Hedera's OracleSwapAdapter), Uniswap QuoterV2 for v3 paths, and the V4Quoter for v4 pool keys.
 - The slippage limit is the settings' `maxSlippageBps`: 1 to 500 bps, 50 when absent. For a swap through the guarded Uniswap adapter it is that adapter's own per-vault setting, which the adapter also enforces on-chain against its TWAP quote. The quote bound is rounded up, so it is never looser than the limit, and it is never zero.
-- The vault itself only requires a non-zero minimum when the check is off, and verifies the balance it receives. The guarded adapter is the on-chain protection for such swaps; the runner's bound is the off-chain one.
+- The vault itself only requires a non-zero minimum when the check is off, and verifies the balance it receives. The guarded adapter is the on-chain protection for such swaps; the runner's bound is the off-chain one, and a compromised operator client could skip it.
+- So "Chainlink optional" never means "trust the agent": a grant with a check-off token through a plain adapter is `unbounded-price`. On mainnets it is blocked in hire validation (settings rule 21), in the runner's policy, in frogfarm-agent, and in proposal validation; only a guarded adapter, whose TWAP floor is on-chain, makes the check optional there. On testnets it is allowed with a plain warning. frogfarm-agent never proposes it on any chain.
 - Every outcome with a check-off token carries the note `price-check-off`: "Price check off for {token}; using your slippage limit of X%".
 
 ### Owner execution
