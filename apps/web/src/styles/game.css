@@ -1616,51 +1616,52 @@ body {
   }
 
   .game-hud {
-    padding: 10px 10px 6px;
-    gap: 6px;
+    padding: 8px 8px 6px;
+    gap: 4px;
   }
 
   .game-hud-left,
   .game-hud-right {
-    gap: 5px;
+    gap: 4px;
   }
 
   .game-crest {
     min-height: 44px;
-    padding: 3px 9px 3px 4px;
-    gap: 6px;
+    padding: 3px 7px 3px 4px;
+    gap: 5px;
   }
 
   .game-crest-medallion {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
   }
 
   .game-crest-wordmark {
-    font-size: 0.96rem;
+    font-size: 0.82rem;
   }
 
   .game-chain-pill {
     min-height: 44px;
-    padding: 0 2px 0 8px;
-    gap: 5px;
-    max-width: 112px;
+    padding: 0 2px 0 7px;
+    gap: 3px;
+    max-width: 94px;
   }
 
   .game-chain-pill select {
-    max-width: 88px;
-    font-size: 0.8rem;
-    padding: 4px 20px 4px 2px;
+    max-width: 72px;
+    font-size: 0.74rem;
+    padding: 4px 16px 4px 2px;
     background-position: right 2px center;
-    background-size: 14px;
+    background-size: 12px;
     text-overflow: ellipsis;
   }
 
   .game-btn-hud {
     min-height: 44px;
-    padding: 7px 10px;
-    font-size: 0.8rem;
-    gap: 4px;
+    padding: 6px 7px;
+    font-size: 0.7rem;
+    gap: 3px;
+    white-space: nowrap;
   }
 
   .game-btn-hud .icon {
@@ -1669,8 +1670,8 @@ body {
 
   .game-compass-btn {
     padding: 0;
-    width: 40px;
-    min-width: 40px;
+    width: 38px;
+    min-width: 38px;
   }
 
   .game-compass-btn kbd {
@@ -1855,6 +1856,519 @@ body {
   .game-modal-intro {
     flex-direction: column;
     text-align: center;
+  }
+}
+
+/* ============================================================================
+   Phase 2: Unified Storybook Folio & In-World Room Styles
+   Barn, Harvest, Crew, Contract Desk, Stop-Work Gate, Ledger, and Tool Shed
+   ============================================================================ */
+
+/* Harmonize shared components inside the Field Folio tabletop */
+.game-folio-sheet .card,
+.game-folio-sheet .vault-ledger,
+.game-folio-sheet .permit-slip,
+.game-folio-sheet .permit-layer,
+.game-folio-sheet .pf-passport,
+.game-folio-sheet .pf-receipt {
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  background: #fffdf6;
+  box-shadow: 0 4px 0 rgba(22, 46, 32, 0.16);
+}
+
+.game-folio-sheet .vault-ledger {
+  overflow: hidden;
+}
+
+.game-folio-sheet .vault-ledger-rail {
+  background: linear-gradient(180deg, #f6ebd1 0%, #ecdcb8 100%);
+  border-bottom: 2px solid var(--ff-ink);
+  padding: 14px 20px;
+}
+
+.game-folio-sheet .vault-ledger-rail h1,
+.game-folio-sheet .vault-ledger-rail h2 {
+  font-family: var(--display);
+  color: var(--ff-ink);
+}
+
+.game-folio-sheet .btn {
+  border: 2px solid var(--ff-ink);
+  border-radius: 11px;
+  font-weight: 700;
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.5), 0 3px 0 var(--ff-ink);
+}
+
+.game-folio-sheet .btn-primary {
+  background: linear-gradient(180deg, var(--ff-gold-hi) 0%, var(--ff-gold) 100%);
+  color: var(--ff-ink);
+}
+
+.game-folio-sheet .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fce8a2 0%, var(--ff-gold-hover) 100%);
+}
+
+.game-folio-sheet .btn-secondary {
+  background: linear-gradient(180deg, #fbf4e3 0%, #eee1c0 100%);
+  color: var(--ff-ink);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.7), 0 3px 0 var(--ff-timber);
+}
+
+.game-folio-sheet .btn-secondary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fffaf0 0%, #f4e7c7 100%);
+}
+
+.game-folio-sheet .btn-danger {
+  border-color: var(--ff-wax);
+  color: #7d291e;
+  background: linear-gradient(180deg, #fff4ef 0%, #f9dfd5 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 #7d291e;
+}
+
+.game-folio-sheet .btn-danger:hover:not(:disabled) {
+  background: #f6d5c8;
+}
+
+.game-folio-sheet .btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ff-ink);
+}
+
+/* Folder-style tabs inside the Barn */
+.game-folio-sheet .ws-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 2px solid var(--ff-ink);
+  margin: 22px 0 20px;
+  padding-bottom: 0;
+}
+
+.game-folio-sheet .ws-tab {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 2px solid transparent;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: rgba(240, 227, 197, 0.55);
+  color: var(--ff-sage-ink);
+  font-weight: 700;
+  margin-bottom: -2px;
+}
+
+.game-folio-sheet .ws-tab:hover {
+  background: var(--ff-linen);
+  color: var(--ff-ink);
+}
+
+.game-folio-sheet .ws-tab.is-active {
+  background: #fffdf6;
+  color: var(--ff-ink);
+  border-color: var(--ff-ink);
+  box-shadow: inset 0 4px 0 var(--ff-gold);
+}
+
+/* The Barn Hero Card */
+.barn-hero-card {
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  background: #fffdf6;
+  overflow: hidden;
+  box-shadow: 0 6px 0 var(--ff-ink);
+  margin-bottom: 18px;
+}
+
+.barn-hero-rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 20px;
+  background: linear-gradient(180deg, #f6ebd1 0%, #ead8b1 100%);
+  border-bottom: 2px solid var(--ff-ink);
+}
+
+.barn-hero-id h1 {
+  margin: 2px 0 0;
+  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
+  font-family: var(--display);
+}
+
+.barn-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ff-pine);
+}
+
+.barn-kicker .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.barn-hero-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 20px;
+}
+
+.barn-hero-chest {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.barn-chest-art {
+  width: 112px;
+  height: auto;
+  flex-shrink: 0;
+  filter: drop-shadow(0 4px 6px rgba(22, 46, 32, 0.16));
+}
+
+.barn-balance-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.barn-hero-value {
+  display: block;
+  font-family: var(--display);
+  font-size: clamp(1.8rem, 3vw, 2.45rem);
+  line-height: 1.1;
+  margin: 2px 0 4px;
+}
+
+.barn-owner-actions {
+  display: grid;
+  justify-items: end;
+  gap: 10px;
+}
+
+.barn-deposit-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 16px 20px;
+  border: 2px dashed #b9a474;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #faf3e1 0%, #f3e7c9 100%);
+}
+
+.barn-deposit-copy {
+  flex: 1 1 320px;
+}
+
+.barn-deposit-copy p {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  color: var(--ff-sage-ink);
+  line-height: 1.5;
+}
+
+.barn-deposit-address {
+  padding: 10px 14px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 12px;
+  background: #fffdf6;
+  box-shadow: 0 3px 0 rgba(22, 46, 32, 0.2);
+}
+
+.barn-deposit-address small {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+  margin-bottom: 2px;
+}
+
+.game-inline-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.game-inline-chest {
+  width: 58px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+/* Contract Desk Hero Banner */
+.permit-hero-banner {
+  padding: 12px 18px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #faf3e1 0%, #f1e4c6 100%);
+  box-shadow: 0 5px 0 rgba(22, 46, 32, 0.16);
+  margin-bottom: 14px;
+}
+
+.permit-hero-lead {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.permit-hero-lead .eyebrow {
+  margin-bottom: 2px;
+  color: var(--ff-pine);
+}
+
+.permit-hero-scroll {
+  width: 62px;
+  height: auto;
+  flex-shrink: 0;
+  filter: drop-shadow(0 3px 4px rgba(22, 46, 32, 0.16));
+}
+
+.game-folio-sheet .permit-slip {
+  border-top: 6px solid var(--ff-wax);
+  box-shadow: 0 6px 0 rgba(22, 46, 32, 0.16);
+}
+
+.game-folio-sheet .permit-summary {
+  background: #faf3e0;
+  border: 1.5px solid #cbb789;
+  border-left: 4px solid var(--ff-pine);
+  border-radius: 10px;
+}
+
+.game-folio-sheet .permit-stamp {
+  border: 2.5px double var(--ff-wax);
+  background: #f9ebe6;
+  color: #7d291e;
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+.game-folio-sheet .permit-stamp[data-draft] {
+  border-color: #9e752a;
+  background: #f8edd0;
+  color: #644512;
+}
+
+/* Friendly Price-Guard Scarecrow Caveat (Base Sepolia & route notes) */
+.scarecrow-caveat {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 16px;
+  margin-bottom: 14px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fcf5e0 0%, #f4e6c2 100%);
+  box-shadow: 0 4px 0 rgba(22, 46, 32, 0.16);
+}
+
+.scarecrow-caveat-art {
+  width: 64px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+/* Withdraw balance box & Crew passport polish inside Field Folio */
+.game-folio-sheet .card-head {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.game-folio-sheet .flow-two-columns > * {
+  min-width: 0;
+}
+
+.game-folio-sheet .flow-wallet-pair > span {
+  max-width: none;
+  text-align: left;
+}
+
+.game-folio-sheet .flow-balance-wallet .flow-balance-strip > div {
+  min-width: 0;
+}
+
+.game-folio-sheet .flow-balance-wallet .flow-balance-strip strong {
+  overflow-wrap: anywhere;
+}
+
+.game-folio-sheet .flow-template-option .pf-passport-portrait > img {
+  aspect-ratio: 16 / 9;
+  object-position: 50% 22%;
+}
+
+.scarecrow-caveat strong {
+  display: block;
+  font-family: var(--display);
+  font-size: 1.05rem;
+  margin-bottom: 4px;
+}
+
+.scarecrow-caveat p {
+  margin: 0 0 6px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ff-ink);
+}
+
+.scarecrow-caveat small {
+  display: block;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* Resting Farmhand Honest Status Banner */
+.game-resting-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border: 2px solid #96a483;
+  border-radius: 16px;
+  background: #f3f1e1;
+}
+
+.game-resting-art {
+  width: 72px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.game-resting-banner h3 {
+  margin: 6px 0 4px;
+  font-size: 1.08rem;
+}
+
+.game-resting-banner p {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+/* Bring your own agent card in Crew Barracks */
+.game-byo-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.game-byo-art {
+  width: 70px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.game-byo-card h2 {
+  margin: 4px 0 0;
+  font-size: 1.32rem;
+}
+
+/* Bound Ledger styling on Activity */
+.game-folio-sheet .ws-activity-row {
+  padding: 18px 20px;
+}
+
+.game-folio-sheet .farmhand-report-slot > p {
+  padding: 16px 20px;
+  margin: 0;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+@media (max-width: 640px) {
+  .barn-hero-body {
+    padding: 16px;
+  }
+
+  .barn-hero-chest {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .barn-chest-art {
+    width: 84px;
+  }
+
+  .barn-owner-actions {
+    justify-items: start;
+    width: 100%;
+  }
+
+  .barn-owner-actions .actions {
+    width: 100%;
+  }
+
+  .barn-deposit-strip {
+    padding: 14px;
+  }
+
+  .barn-deposit-address {
+    width: 100%;
+  }
+
+  .permit-hero-banner {
+    padding: 14px;
+  }
+
+  .permit-hero-scroll {
+    width: 54px;
+  }
+
+  .scarecrow-caveat,
+  .game-resting-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .scarecrow-caveat-art,
+  .game-resting-art {
+    width: 64px;
+  }
+
+  .game-folio-sheet .ws-tabs {
+    gap: 4px;
+  }
+
+  .game-folio-sheet .ws-tab {
+    padding: 10px 12px;
+    font-size: 0.84rem;
+  }
+
+  .game-folio-sheet .flow-balance-wallet .flow-balance-strip {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .game-folio-sheet .flow-balance-wallet .flow-balance-strip > div + div {
+    border-left: 0;
+    border-top: 1px dashed #b8c4a6;
+    padding-left: 0;
+    padding-top: 12px;
+  }
+
+  .game-folio-sheet .flow-balance-wallet .flow-balance-strip strong {
+    font-size: 1.35rem;
+  }
+
+  .game-folio-sheet .flow-withdraw-sheet .flow-amount-field input {
+    font-size: 1.9rem;
+    min-height: 66px;
   }
 }
 

@@ -80,13 +80,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const dockItems = [
     { href: "/", label: "Farm", icon: "field", active: pathname === "/" || pathname === "/farm", always: true },
-    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault", always: false },
+    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault" || pathname === "/withdraw", always: false },
     { href: "/farmhands", label: "Crew", icon: "farmer", active: pathname === "/farmhands" || pathname === "/configure", always: true },
-    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions", always: false },
+    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions" || pathname === "/revoke", always: false },
     { href: vaultHref("/activity", activeVault), label: "Ledger", icon: "journal", active: pathname === "/activity", always: false },
   ].filter((item) => Boolean(config.factory) || item.always);
 
-  const shedActive = ["/deploy", "/withdraw", "/revoke", "/adapters", "/settings", "/connect"].includes(pathname);
+  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(pathname);
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (

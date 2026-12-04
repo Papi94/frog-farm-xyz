@@ -89,7 +89,27 @@ export function ConnectScreen() {
         </section>
         <div className="flow-entry-empty">
           {!config.factory ? (
-            <EmptyState title={`Not deployed on ${config.name} yet`} description="Choose a testnet to use Frog Farm." />
+            <EmptyState
+              title={`Not deployed on ${config.name} yet`}
+              description="Switch to a live testnet to plant a real vault and try on-chain permits."
+              actions={
+                <>
+                  {chainConfigs.filter((c) => Boolean(c.factory)).map((live) => (
+                    <button
+                      key={live.id}
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        pickChain(live.id);
+                        if (isConnected) switchChain({ chainId: live.id as SupportedChainId });
+                      }}
+                    >
+                      Switch to {live.name}
+                    </button>
+                  ))}
+                </>
+              }
+            />
           ) : account && owned.error ? (
             <ReadError title="Could not find your fields" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>
           ) : account && (owned.isLoading || checkingRemembered) ? <Skeleton label="Finding your fields" /> : (

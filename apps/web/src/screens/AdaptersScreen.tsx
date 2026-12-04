@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import type { Address } from "viem";
+import { art } from "@/art/manifest";
 import { vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { useAdapterToggle } from "@/components/ownerActions";
+import { SpotArt } from "@/components/SpotArt";
 import { AddressText, FieldPlaque, Kv, Notice, OwnerNote, PageHeading, Status } from "@/components/ui";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import type { AdapterInfo, ChainConfig } from "@/config/chains";
@@ -24,9 +26,9 @@ export function AdaptersScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Owner controls"
-        title="Adapters"
-        description="Adapters expose typed swaps through explicitly configured deployments. The owner decides which adapters each vault enables, and each grant pins its exact route."
+        eyebrow="The Tool Shed"
+        title="Swap tools & adapters"
+        description="Typed swap tools for your vault. Only the owner can turn a tool on or off, and every permit pins its exact route."
       />
       {vault && <FieldPlaque name={scope.name} config={config} />}
       {vault && <OwnerActionNote scope={scope} />}
@@ -34,7 +36,16 @@ export function AdaptersScreen() {
       {vault && scope.origin.error && <ReadError title="Could not verify vault origin" retrying={scope.origin.isFetching} onRetry={() => void scope.origin.refetch()}>{errorMessage(scope.origin.error)}</ReadError>}
       {vault && scope.verified && scope.state.error && <ReadError title="Could not read enabled adapters" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>{errorMessage(scope.state.error)}</ReadError>}
       {vault && scope.origin.data?.status === "unverified" && <Notice kind="danger">{scope.origin.data.reason} Adapter changes are not offered.</Notice>}
-      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
+      {config.routeUnavailable && (
+        <aside className="scarecrow-caveat" aria-label="Price Guard heads-up">
+          <SpotArt asset={art.priceScarecrow} className="scarecrow-caveat-art" />
+          <div>
+            <strong>Price Guard heads-up on {config.name}</strong>
+            <p>&ldquo;This test pool&apos;s price is far from Chainlink&apos;s real price, so I&apos;d block buy trades here to keep your vault safe.&rdquo;</p>
+            <small className="muted">{config.routeUnavailable}</small>
+          </div>
+        </aside>
+      )}
       <div className="flow-adapter-stack">
         {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables (see .env.example).</Notice>}
         {adapters.map((a) => (
