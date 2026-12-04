@@ -4,21 +4,23 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/ingest"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 )
 
-// BYOIngest configures the public bring-your-own-agent ingest listener (POST /v1/byo/reports and
-// POST /v1/byo/authorizations). It is off unless the section is present. The listener binds loopback only; the
-// Cloudflare Tunnel publishes it on its own hostname (DEPLOY.md). While it is on, the house ingest must bind loopback
+// BYOIngest configures the public bring-your-own-agent ingest listener (POST /v1/byo/reports,
+// POST /v1/byo/authorizations, and POST /v1/byo/proposals). It is off unless the section is present. The listener
+// binds loopback only; the Cloudflare Tunnel publishes it on its own hostname (DEPLOY.md). While it is on, the house ingest must bind loopback
 // too, so the private and public paths never meet.
 type BYOIngest struct {
 	// Listen is a loopback address, such as 127.0.0.1:8785.
 	Listen string `json:"listen"`
 	// SignerPerMinute and SignerBurst limit each verified signer: the operator for authorizations, the reporter for
-	// reports. MaxSigners bounds the signers tracked at once; it defaults to, and must be at least,
+	// reports, the proposer for proposals. MaxSigners bounds the signers tracked at once; it defaults to, and must be at least,
 	// ingest.MinBYOSigners of the four limits.
 	SignerPerMinute int `json:"signerPerMinute"`
 	SignerBurst     int `json:"signerBurst"`
@@ -29,6 +31,19 @@ type BYOIngest struct {
 	// HouseOperators are the hosted Farmhand operators, which this listener refuses: they report on the loopback
 	// house ingest. At least one is required.
 	HouseOperators []common.Address `json:"houseOperators"`
+	// ProposalOpenPerAgent, ProposalOpenPerVault, and ProposalDailyPerAgent are the POST /v1/byo/proposals quotas:
+	// pending proposals per vault and operator, pending proposals per vault, and proposals stored per operator in any
+	// 24 h. They default to 5, 20, and 30.
+	ProposalOpenPerAgent  int `json:"proposalOpenPerAgent"`
+	ProposalOpenPerVault  int `json:"proposalOpenPerVault"`
+	ProposalDailyPerAgent int `json:"proposalDailyPerAgent"`
+	// ProposalGrantGraceDays is how many days after its newest grant expired an operator can still propose. Default 7.
+	ProposalGrantGraceDays int `json:"proposalGrantGraceDays"`
+	// ProposalPerMinute and ProposalBurst limit all proposal requests together, before the global bucket. They must
+	// stay below globalPerMinute and globalBurst, so proposals cannot take the whole global limit from reports.
+	// Defaults 60 and 20.
+	ProposalPerMinute int `json:"proposalPerMinute"`
+	ProposalBurst     int `json:"proposalBurst"`
 }
 
 // BYO ingest limits. The defaults suit an agent that checks in every few minutes.
@@ -55,6 +70,24 @@ func (b *BYOIngest) applyDefaults() {
 	}
 	if b.GlobalBurst == 0 {
 		b.GlobalBurst = defaultBYOGlobalBurst
+	}
+	if b.ProposalOpenPerAgent == 0 {
+		b.ProposalOpenPerAgent = ingest.DefaultProposalOpenPerAgent
+	}
+	if b.ProposalOpenPerVault == 0 {
+		b.ProposalOpenPerVault = ingest.DefaultProposalOpenPerVault
+	}
+	if b.ProposalDailyPerAgent == 0 {
+		b.ProposalDailyPerAgent = ingest.DefaultProposalDailyPerAgent
+	}
+	if b.ProposalPerMinute == 0 {
+		b.ProposalPerMinute = ingest.DefaultProposalPerMinute
+	}
+	if b.ProposalBurst == 0 {
+		b.ProposalBurst = ingest.DefaultProposalBurst
+	}
+	if b.ProposalGrantGraceDays == 0 {
+		b.ProposalGrantGraceDays = int(ingest.DefaultProposalGrantGrace / (24 * time.Hour))
 	}
 	if b.MaxSigners == 0 {
 		b.MaxSigners = ingest.MinBYOSigners(b.SignerPerMinute, b.SignerBurst, b.GlobalPerMinute, b.GlobalBurst)
@@ -83,6 +116,16 @@ func (f File) validateBYO() error {
 	}
 	if b.MaxSigners < ingest.MinBYOSigners(b.SignerPerMinute, b.SignerBurst, b.GlobalPerMinute, b.GlobalBurst) {
 		return errors.New("byoIngest.maxSigners is below what the global limit can fill")
+	}
+	if b.ProposalOpenPerAgent < 1 || b.ProposalOpenPerAgent > 100 || b.ProposalOpenPerVault < 1 ||
+		b.ProposalOpenPerVault > 1000 || b.ProposalOpenPerAgent > b.ProposalOpenPerVault ||
+		b.ProposalDailyPerAgent < 1 || b.ProposalDailyPerAgent > 10_000 ||
+		b.ProposalGrantGraceDays < 1 || b.ProposalGrantGraceDays > 30 {
+		return errors.New("byoIngest proposal quotas are out of range")
+	}
+	if b.ProposalPerMinute < 1 || b.ProposalPerMinute >= b.GlobalPerMinute || b.ProposalBurst < 1 ||
+		b.ProposalBurst >= b.GlobalBurst {
+		return errors.New("byoIngest proposalPerMinute and proposalBurst must be positive and below the global limits")
 	}
 	if len(b.HouseOperators) == 0 || len(b.HouseOperators) > maxBYOHouseOperators {
 		return errors.New("byoIngest.houseOperators must list 1 to 64 addresses")
@@ -133,5 +176,12 @@ func (f File) BYOConfig() (ingest.BYOConfig, bool) {
 		GlobalPerMinute: b.GlobalPerMinute,
 		GlobalBurst:     b.GlobalBurst,
 		HouseOperators:  append([]common.Address(nil), b.HouseOperators...),
+		Proposals: store.ProposalLimits{
+			OpenPerAgent: b.ProposalOpenPerAgent, OpenPerVault: b.ProposalOpenPerVault,
+			DailyPerAgent: b.ProposalDailyPerAgent,
+		},
+		ProposalGrantGrace: time.Duration(b.ProposalGrantGraceDays) * 24 * time.Hour,
+		ProposalPerMinute:  b.ProposalPerMinute,
+		ProposalBurst:      b.ProposalBurst,
 	}, true
 }

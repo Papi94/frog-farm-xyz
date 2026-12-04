@@ -153,7 +153,13 @@
           "upBps": "347",
           "resultSinceHireUsdE6": "5219973",
           "vaultHoldsRaw": "293000",
-          "oversell": false
+          "oversell": false,
+          "gasPaidByPlatform": {
+            "symbol": "HBAR",
+            "decimals": 18,
+            "amountRaw": "1215608550000000000",
+            "reason": null
+          }
         },
         "takeProfit": {
           "upPct": 10,

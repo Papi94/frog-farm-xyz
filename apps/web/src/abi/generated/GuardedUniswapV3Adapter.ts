@@ -18,6 +18,11 @@ export const guardedUniswapV3AdapterAbi = [
         "name": "poolInitCodeHash_",
         "type": "bytes32",
         "internalType": "bytes32"
+      },
+      {
+        "name": "oracleRequired_",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "nonpayable"
@@ -76,6 +81,19 @@ export const guardedUniswapV3AdapterAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_FEED_DECIMALS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_SLIPPAGE_BPS",
     "inputs": [],
     "outputs": [
@@ -109,6 +127,19 @@ export const guardedUniswapV3AdapterAbi = [
         "name": "",
         "type": "uint16",
         "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_TOKEN_DECIMALS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -294,6 +325,19 @@ export const guardedUniswapV3AdapterAbi = [
         "name": "",
         "type": "uint16",
         "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "oracleRequired",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
@@ -690,6 +734,22 @@ export const guardedUniswapV3AdapterAbi = [
   },
   {
     "type": "error",
+    "name": "InputNotReceived",
+    "inputs": [
+      {
+        "name": "received",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InvalidGuardConfig",
     "inputs": []
   },
@@ -745,6 +805,22 @@ export const guardedUniswapV3AdapterAbi = [
         "internalType": "uint32"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "OracleCheckRequired",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "OracleOptOutNotAllowed",
+    "inputs": []
   },
   {
     "type": "error",
@@ -831,6 +907,11 @@ export const guardedUniswapV3AdapterAbi = [
   },
   {
     "type": "error",
+    "name": "QuoteOverflow",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "RecipientNotCaller",
     "inputs": []
   },
@@ -879,6 +960,38 @@ export const guardedUniswapV3AdapterAbi = [
         "name": "feed",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsupportedFeedDecimals",
+    "inputs": [
+      {
+        "name": "feed",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "decimals",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UnsupportedTokenDecimals",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "decimals",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ]
   },

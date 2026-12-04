@@ -296,13 +296,14 @@ func (w *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	return in, rs
 }
 
-// assetPrice is the price Weathervane values the asset at: the vault's Chainlink price whenever the asset has a feed,
-// whether or not its price check is on. An asset with no feed and the check off is valued at the Coinbase spot price
-// instead, and skipped reports that the oracle against spot cross-check cannot run. ok is false when neither exists.
+// assetPrice is the price Weathervane values the asset at: the vault's Chainlink price whenever the asset has a usable
+// feed, whether or not its price check is on. An asset with no usable feed (none, an unusable round, or a price at or
+// below zero) and the check off is valued at the Coinbase spot price instead, and skipped reports that the oracle
+// against spot cross-check cannot run. ok is false when neither exists, and Decide then holds with price-stale.
 func assetPrice(snap sdk.Snapshot) (e8 int64, at time.Time, skipped, ok bool) {
 	t := snap.Asset.Token
-	if t.Oracle != nil {
-		return t.Oracle.PriceE8, t.Oracle.UpdatedAt, false, true
+	if o := t.Oracle; o != nil && o.Usable && o.PriceE8 > 0 {
+		return o.PriceE8, o.UpdatedAt, false, true
 	}
 	if !t.OracleCheckDisabled {
 		return 0, time.Time{}, false, false

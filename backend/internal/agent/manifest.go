@@ -67,6 +67,9 @@ type Adapter struct {
 	Quote    string         `json:"quote"`
 	// Routes lists the only routes the agent builds for a v3-path adapter. A token-pair route is derived.
 	Routes []Route `json:"routes,omitempty"`
+	// Guarded marks a GuardedUniswapV3Adapter: it enforces the owner's per-vault slippage limit against its TWAP
+	// quote on-chain, so the agent reads that limit and the TWAP floor from it. None is pinned yet.
+	Guarded bool `json:"guarded,omitempty"`
 }
 
 // Chain is one pinned chain.

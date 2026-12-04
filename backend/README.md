@@ -18,6 +18,7 @@ The provider chooses only the action. Code sets everything else:
 Policy holds with a reason in these cases:
 
 - The grant uses a token with `oracleCheckDisabled` and no venue quote can be read (`quote-unavailable`). With a quote it trades; the price check is the owner's option.
+- On a mainnet, the grant uses a token with `oracleCheckDisabled` through an adapter that is not in `uniswap.guardedAdapters` (`unbounded-price`): nothing on-chain would bound its price.
 - A token with the price check on has `maxSpreadBps` above the recommended 100.
 - A token's vault feed differs from the chain config. A token with the check off and no vault feed skips this check.
 - The grant is revoked, expired, owned by another operator, or covers the wrong token pair.
@@ -495,7 +496,7 @@ Reporting never blocks or changes a tick. The queue never blocks, and a full que
 
 ## Vault ABI
 
-`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
+`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, `oracle-check-required`, `input-not-received`, `token-decimals-unsupported`, `feed-decimals-unsupported`, `pool-quote-overflow`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
 
 ```sh
 ./scripts/gen-vault-abi.sh          # regenerate

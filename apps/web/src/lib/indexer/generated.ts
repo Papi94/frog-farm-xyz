@@ -52,6 +52,7 @@ export type VaultSummaryBook = {
   resultSinceHireUsdE6: VaultSummaryInt;
   vaultHoldsRaw: VaultSummaryUint;
   oversell: boolean;
+  gasPaidByPlatform?: VaultSummaryGasTotal;
 };
 export type VaultSummaryByToken = {
   token: Address;
@@ -76,6 +77,17 @@ export type VaultSummaryExit = {
   after?: "stop" | "repeat";
 };
 export type VaultSummaryFarmhand = string | null;
+export type VaultSummaryGasTotal = {
+  symbol: VaultSummarySymbol;
+  decimals: 18;
+  amountRaw: VaultSummaryUint;
+  reason: null;
+} | {
+  symbol: VaultSummarySymbol;
+  decimals: 18;
+  amountRaw: null;
+  reason: "gas-pending" | "gas-unavailable" | "gas-shared-tx";
+};
 export type VaultSummaryGrant = {
   grantId: VaultSummaryGrantId;
   role: "buy" | "sell";
@@ -144,6 +156,7 @@ export type VaultSummaryPlan = {
     hash: Hex;
     exit?: VaultSummaryExit;
     onPark?: "hold" | "exit-to-cash";
+    maxSlippageBps?: number;
   } | null;
   hiredAt: VaultSummaryBlockTime;
   state: "starting" | "running" | "parked" | "finished";

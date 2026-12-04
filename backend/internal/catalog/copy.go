@@ -65,6 +65,7 @@ var planEntries = map[string]Entry{
 	"staleness-above-default":      entry("plan", "A token's price feed may be older than the default allows."),
 	"feed-stale":                   entry("plan", "A token's price feed is out of date."),
 	"feed-answer-invalid":          entry("plan", "A token's price feed reads zero or below."),
+	"unbounded-price":              entry("plan", "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow."),
 	"tx-failed":                    entry("plan", "The hire transaction failed."),
 	"wrong-target":                 entry("plan", "The hire transaction was not sent to this vault."),
 	"not-owner":                    entry("plan", "The hire transaction was not sent by the vault owner."),

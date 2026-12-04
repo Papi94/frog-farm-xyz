@@ -144,7 +144,7 @@ describe("describeRevert", () => {
     const stale = encodeErrorResult({ abi: frogVaultAbi, errorName: "StalePrice", args: [USDC] });
     const wrapped = new BaseError("call failed", { cause: new RawContractError({ data: stale }) });
     expect(describeRevert(wrapped)).toBe(
-      `StalePrice(${USDC}) [FrogVault or GuardedUniswapV3Adapter]: the Chainlink feed is older than the token's max feed age`,
+      `StalePrice(${USDC}) [FrogVault]: the Chainlink feed is older than the token's max feed age`,
     );
 
     const rpc = new RpcRequestError({ body: {}, url: "http://localhost", error: { code: 3, message: "execution reverted", data: "0xd6bda275" } });

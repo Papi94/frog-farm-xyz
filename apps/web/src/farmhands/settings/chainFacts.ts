@@ -25,7 +25,7 @@ export const MAX_HIRE_ASSETS = 15;
 export type HireCheckCode =
   | "rpc-unavailable" | "owner-mismatch" | "feed-fresh" | "feed-stale" | "feed-unavailable" | "spread-confirmation"
   | "route-exists" | "route-missing" | "quote-passes" | "price-blocked" | "price-check-off" | "quote-unavailable" | "inventory-low"
-  | "operator-funded" | "operator-unfunded" | "stable-low" | "stable-unavailable";
+  | "operator-funded" | "operator-unfunded" | "stable-low" | "stable-unavailable" | "unbounded-price";
 export type HireCheck = {
   code: HireCheckCode;
   severity: "ok" | "warning" | "blocking";

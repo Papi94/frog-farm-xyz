@@ -329,18 +329,23 @@ describe("probeVaultGuardSettings", () => {
   });
 
   it("returns active when an enabled adapter responds to guardSettings", async () => {
-    const readContract = vi.fn().mockResolvedValue([DEFAULT_GUARD_CONFIG, true]);
+    const readContract = vi.fn(({ functionName }: { functionName: string }) =>
+      functionName === "oracleRequired"
+        ? Promise.resolve(false)
+        : Promise.resolve([DEFAULT_GUARD_CONFIG, true]),
+    );
     const probe = await probeVaultGuardSettings(
       { readContract } as unknown as Pick<PublicClient, "readContract">,
       baseConfig,
       baseVaultState,
     );
-    expect(readContract).toHaveBeenCalledOnce();
+    expect(readContract).toHaveBeenCalledTimes(2);
     expect(probe).toEqual({
       status: "active",
       adapter: GUARDED_ADAPTER,
       label: "Adapter not in this chain's config",
       settings: { config: DEFAULT_GUARD_CONFIG, isDefault: true },
+      profile: { oracleRequired: false },
     });
   });
 

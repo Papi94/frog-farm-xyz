@@ -204,7 +204,16 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
         config: { allowed: true, oracleCheckDisabled, feed: token.feed!.address, maxSpreadBps: 100, maxStaleness: 90_000 } }],
     }) as unknown as VaultState;
     const off = deriveBasketAssetChecks({ config: hedera, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
-    expect(off).toMatchObject({ status: "ready", priceCheck: "off", detail: `Price check off for ${token.symbol}; using your slippage limit of 0.75%.` });
+    // Hedera testnet's adapter is a plain one, so the off check is ready with a plain testnet warning.
+    expect(off).toMatchObject({ status: "ready", priceCheck: "off", priceBound: "unbounded", unboundedPrice: "warning",
+      detail: expect.stringMatching(new RegExp(`^Price check off for ${token.symbol}; using your slippage limit of 0\\.75%\\. Testnet only: `)) });
+    const adapter = getHireRegistry(hedera).adapter!.address;
+    const guarded = deriveBasketAssetChecks({ config: { ...hedera, guardedAdapters: [adapter] }, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
+    expect(guarded).toMatchObject({ status: "ready", priceBound: "guard-twap", detail: `Price check off for ${token.symbol}; using your slippage limit of 0.75%.` });
+    expect(guarded.unboundedPrice).toBeUndefined();
+    // On a mainnet the same plain-adapter row is blocked.
+    const mainnet = deriveBasketAssetChecks({ config: { ...hedera, id: 8453 }, state: state(true), basket: draft.basket })[0];
+    expect(mainnet).toMatchObject({ status: "blocked-price", label: "No on-chain price bound", unboundedPrice: "error" });
     const on = deriveBasketAssetChecks({ config: hedera, state: state(false), basket: draft.basket })[0];
     expect(on).toMatchObject({ status: "feed-stale", priceCheck: "on" });
   });

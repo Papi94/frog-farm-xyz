@@ -14,16 +14,29 @@ library PoolGuardMath {
     /// deviation bound the adapter accepts, and it keeps the exact computation free of overflow.
     uint256 internal constant MAX_EXACT_TICK_DELTA = 10_000;
 
+    /// @notice A quote or price conversion whose exact result does not fit in 256 bits.
+    error QuoteOverflow();
+
+    /// @notice x * y / denominator in full precision, rounded down. Reverts with QuoteOverflow, rather than a panic,
+    /// when the result does not fit in 256 bits; the 512-bit product never overflows.
+    function mulDivChecked(uint256 x, uint256 y, uint256 denominator) internal pure returns (uint256) {
+        (uint256 high,) = Math.mul512(x, y);
+        if (denominator == 0 || high >= denominator) revert QuoteOverflow();
+        return Math.mulDiv(x, y, denominator);
+    }
+
     /// @notice Output of `amountIn` of one pool token in the other at `sqrtPriceX96`, without fee or price impact.
-    /// Rounds down. The same computation as Uniswap's OracleLibrary.getQuoteAtTick, from a sqrt price.
+    /// Rounds down. The same computation as Uniswap's OracleLibrary.getQuoteAtTick, from a sqrt price. Reverts with
+    /// QuoteOverflow when the output does not fit in 256 bits.
     /// @param zeroForOne True when the input is the pool's token0.
     function quoteAtSqrtPrice(uint160 sqrtPriceX96, uint256 amountIn, bool zeroForOne) internal pure returns (uint256) {
         if (sqrtPriceX96 <= type(uint128).max) {
             uint256 ratioX192 = uint256(sqrtPriceX96) * sqrtPriceX96;
-            return zeroForOne ? Math.mulDiv(ratioX192, amountIn, 1 << 192) : Math.mulDiv(1 << 192, amountIn, ratioX192);
+            return
+                zeroForOne ? mulDivChecked(ratioX192, amountIn, 1 << 192) : mulDivChecked(1 << 192, amountIn, ratioX192);
         }
         uint256 ratioX128 = Math.mulDiv(sqrtPriceX96, sqrtPriceX96, 1 << 64);
-        return zeroForOne ? Math.mulDiv(ratioX128, amountIn, 1 << 128) : Math.mulDiv(1 << 128, amountIn, ratioX128);
+        return zeroForOne ? mulDivChecked(ratioX128, amountIn, 1 << 128) : mulDivChecked(1 << 128, amountIn, ratioX128);
     }
 
     /// @notice `quoteAtSqrtPrice` at a tick.

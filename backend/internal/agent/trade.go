@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,6 +215,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if !st.out.RouteAllowed {
 		return hold(BlockRouteNotAllowed)
 	}
+	if slices.Contains(st.out.Blockers, BlockUnboundedPrice) {
+		return hold(BlockUnboundedPrice)
+	}
 	now := st.head.Time
 	if !g.Revoked && now < g.Expiry && g.Expiry-now <= ExpiryGuardSeconds {
 		return hold(HoldExpiryNear)
@@ -249,6 +253,8 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 		return hold(BlockPriceUnavailable)
 	case m.res.Hold == minout.HoldQuoteUnavailable:
 		return hold(BlockQuoteUnavailable)
+	case m.res.Hold == minout.HoldOracleCheckRequired:
+		return hold(minout.HoldOracleCheckRequired)
 	}
 	t.OracleFloorOut, t.MaxSlippageBps = decPtr(m.floor), m.res.SlippageBps
 	minOut := new(big.Int).Set(m.res.MinOut)

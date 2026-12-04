@@ -94,13 +94,14 @@ type SummaryPlan struct {
 	Assets              []SummaryAsset    `json:"assets"`
 }
 
-// SummarySettings is the plan's verified settings: the schema id, the settingsHash, and the exit (Trench Digger) or
-// onPark (Weathervane v2) echoed verbatim.
+// SummarySettings is the plan's verified settings: the schema id, the settingsHash, the exit (Trench Digger) or
+// onPark (Weathervane v2), and maxSlippageBps when the document sets it, echoed verbatim.
 type SummarySettings struct {
-	Schema string        `json:"schema"`
-	Hash   string        `json:"hash"`
-	Exit   *SettingsExit `json:"exit,omitempty"`
-	OnPark string        `json:"onPark,omitempty"`
+	Schema         string        `json:"schema"`
+	Hash           string        `json:"hash"`
+	Exit           *SettingsExit `json:"exit,omitempty"`
+	OnPark         string        `json:"onPark,omitempty"`
+	MaxSlippageBps *int64        `json:"maxSlippageBps,omitempty"`
 }
 
 // SettingsExit is trench-digger.v2 exit (PLAN D4).
@@ -175,6 +176,8 @@ type SummaryBook struct {
 	ResultSinceHireUsdE6 string  `json:"resultSinceHireUsdE6"`
 	VaultHoldsRaw        string  `json:"vaultHoldsRaw"`
 	Oversell             bool    `json:"oversell"`
+	// GasPaidByPlatform is what house operators paid in fees for the book's fills (gas.go, B9).
+	GasPaidByPlatform *GasTotal `json:"gasPaidByPlatform,omitempty"`
 }
 
 // SummaryTakeProfit is the take-profit line of a Trench Digger takeProfit plan.
@@ -257,6 +260,8 @@ type summarySnap struct {
 	// hireLog and revokeLog are the first GrantCreated and GrantRevoked log index of each transaction, so a marker
 	// sorts in its place within a block.
 	hireLog, revokeLog map[common.Hash]uint
+	// txExecs are the executions per transaction of the vault's fills, across the store (gas.go).
+	txExecs map[common.Hash]int
 }
 
 func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
@@ -306,6 +311,7 @@ func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
 			m[e.TxHash] = e.LogIndex
 		}
 	}
+	sn.txExecs = s.st.gas.counts(sn.execs)
 	sn.planIn = s.planInputLocked(v, now)
 	// Plan tokens are listed even before they have a fact (a stable whose history is still being backfilled): a
 	// placeholder balance puts them in the money input, and moneyInput replaces it with the head read or drops it.
@@ -533,7 +539,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	for _, row := range m.ByToken {
 		holds[common.HexToAddress(row.Token)] = row.BalanceNowRaw
 	}
-	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd}
+	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd, native: native.Symbol}
 	if p := plans.Current; p != nil {
 		out.Plan = b.plan(p, now)
 	}
@@ -553,6 +559,8 @@ type bookCtx struct {
 	pb    *money.PriceBook
 	holds map[common.Address]string
 	head  head
+	// native is the native coin's symbol, for the book's gas.
+	native string
 }
 
 func strOrNil(s string) *string {
@@ -622,7 +630,7 @@ type tpRule struct {
 }
 
 // settings finds the record behind p.SettingsHash: the newest valid record with that hash for the plan's Farmhand at
-// or after the hire. It echoes exit and onPark from the document.
+// or after the hire. It echoes exit, onPark, and maxSlippageBps from the document.
 func (b *bookCtx) settings(p *Plan) *planSettings {
 	if p.SettingsHash == nil || p.SettingsSchema == "" {
 		return nil
@@ -646,10 +654,14 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 			SellSharePct *int64 `json:"sellSharePct"`
 			After        string `json:"after"`
 		} `json:"exit"`
-		OnPark string `json:"onPark"`
+		OnPark         string `json:"onPark"`
+		MaxSlippageBps *int64 `json:"maxSlippageBps"`
 	}
 	if json.Unmarshal(rec.Settings, &doc) != nil {
 		return out
+	}
+	if v := doc.MaxSlippageBps; v != nil && *v >= 1 && *v <= 500 {
+		out.view.MaxSlippageBps = v
 	}
 	switch p.SettingsSchema {
 	case "trench-digger.v2":
@@ -784,6 +796,8 @@ func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t, bef
 	if h, ok := b.holds[asset]; ok {
 		bk.VaultHoldsRaw = h
 	}
+	bk.GasPaidByPlatform = bookGas(b.sn.bookExecs(ids, asset, *p.Stable, before), b.sn.txExecs,
+		b.sn.planIn.HouseOperators, b.native)
 	out.view.Book, out.unpriced = bk, false
 	out.result, _ = new(big.Int).SetString(bk.ResultSinceHireUsdE6, 10)
 	if tp != nil && !bk.Oversell {
