@@ -94,13 +94,13 @@ type SummaryPlan struct {
 	Assets              []SummaryAsset    `json:"assets"`
 }
 
-// SummarySettings is the plan's verified settings: the schema id, the settingsHash, and the exit (Trench Digger) or
-// onPark (Weathervane v2) echoed verbatim.
+// SummarySettings is the plan's verified settings. Weathervane v3 reports false when the owner omitted the final-day exit.
 type SummarySettings struct {
-	Schema string        `json:"schema"`
-	Hash   string        `json:"hash"`
-	Exit   *SettingsExit `json:"exit,omitempty"`
-	OnPark string        `json:"onPark,omitempty"`
+	Schema           string        `json:"schema"`
+	Hash             string        `json:"hash"`
+	Exit             *SettingsExit `json:"exit,omitempty"`
+	OnPark           string        `json:"onPark,omitempty"`
+	ExitBeforeExpiry *bool         `json:"exitBeforeExpiry,omitempty"`
 }
 
 // SettingsExit is trench-digger.v2 exit (PLAN D4).
@@ -653,7 +653,8 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 			SellSharePct *int64 `json:"sellSharePct"`
 			After        string `json:"after"`
 		} `json:"exit"`
-		OnPark string `json:"onPark"`
+		OnPark           string `json:"onPark"`
+		ExitBeforeExpiry bool   `json:"exitBeforeExpiry"`
 	}
 	if json.Unmarshal(rec.Settings, &doc) != nil {
 		return out
@@ -673,6 +674,9 @@ func (b *bookCtx) settings(p *Plan) *planSettings {
 	case "weathervane.v2", "weathervane.v3":
 		if doc.OnPark == "hold" || doc.OnPark == "exit-to-cash" {
 			out.view.OnPark = doc.OnPark
+		}
+		if p.SettingsSchema == "weathervane.v3" {
+			out.view.ExitBeforeExpiry = &doc.ExitBeforeExpiry
 		}
 	}
 	return out

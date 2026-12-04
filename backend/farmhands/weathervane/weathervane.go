@@ -623,11 +623,18 @@ func (w *Strategy) expiryExitActive(snap sdk.Snapshot) bool {
 func (w *Strategy) exitBeforeExpiry(st state) (sdk.Intent, []sdk.Reason) {
 	snap, tok := st.snap, st.snap.Asset.Token
 	g := snap.Asset.Sell
+	flat := tok.Balance != nil && tok.Balance.Sign() == 0
+	if g == nil {
+		if flat {
+			return hold(sdk.R(CodeExpiryCashNoDate))
+		}
+		return hold(sdk.R(CodeExpiryNoSell))
+	}
 	if pendingTrade(snap) {
 		return hold(sdk.R(CodeExpiryPending))
 	}
-	if tok.Balance != nil && tok.Balance.Sign() == 0 {
-		if g == nil || g.Expiry.IsZero() {
+	if flat {
+		if g.Expiry.IsZero() {
 			return hold(sdk.R(CodeExpiryCashNoDate))
 		}
 		return hold(sdk.R(CodeExpiryCash, sdk.At("at", g.Expiry)))

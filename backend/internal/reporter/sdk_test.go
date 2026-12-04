@@ -229,3 +229,25 @@ func TestCoalescer(t *testing.T) {
 		t.Fatalf("unreadable file: %d", n)
 	}
 }
+
+func TestPermitDeadlineHoldsReportDistinctReasons(t *testing.T) {
+	for _, tc := range []struct{ check, reason string }{
+		{"grant-not-expired", "permit-expired"},
+		{"deadline-exceeds-permit", "deadline-exceeds-permit"},
+	} {
+		t.Run(tc.check, func(t *testing.T) {
+			idx := newFakeIndexer(t)
+			setup := newSetup(t)
+			r := setup.mustStart(t, idx.srv.URL)
+			strategy := decision.Strategy{Name: "weathervane", Version: "2.0.0"}
+			rec := sdkHold(t, strategy, tc.check, sdk.Outcome{Action: sdk.ActionSell})
+			r.Enqueue(rec)
+			closeReporter(t, r)
+			got, rejects, _ := idx.snapshot()
+			holds := holdsV2(t, got)["1"]
+			if len(rejects) != 0 || len(holds) != 1 || string(holds[0]["reasonCode"]) != `"`+tc.reason+`"` {
+				t.Fatalf("reason %q: holds %+v, rejects %v", tc.reason, holds, rejects)
+			}
+		})
+	}
+}

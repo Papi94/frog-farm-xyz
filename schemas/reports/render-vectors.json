@@ -498,6 +498,16 @@
         "fields": []
       },
       "want": "Held. This runner cannot enforce the signed quote slippage limit."
+    },
+    {
+      "name": "deadline-exceeds-permit",
+      "description": "A live grant cannot cover the proposed swap deadline.",
+      "strategy": "weathervane",
+      "reason": {
+        "code": "deadline-exceeds-permit",
+        "fields": []
+      },
+      "want": "Held. The swap deadline is later than the permit expiry."
     }
   ]
 }

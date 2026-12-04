@@ -1034,6 +1034,27 @@
                     "hold",
                     "exit-to-cash"
                   ]
+                },
+                "exitBeforeExpiry": {
+                  "description": "The owner’s final-day exit choice for Weathervane v3. False when omitted from the signed document.",
+                  "type": "boolean"
+                }
+              },
+              "if": {
+                "properties": {
+                  "schema": {
+                    "const": "weathervane.v3"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "exitBeforeExpiry"
+                ]
+              },
+              "else": {
+                "properties": {
+                  "exitBeforeExpiry": false
                 }
               }
             },

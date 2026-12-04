@@ -103,6 +103,7 @@ func TestFinalDayExitClosedSellPreventsReentryBeforeWindow(t *testing.T) {
 					s.Asset.Sell.AdapterEnabled = false
 				case "missing":
 					s.Asset.Sell = nil
+					s.Book.Trades = []sdk.Trade{{Asset: sdktest.AssetSymbol, Side: sdk.ActionSell, Pending: true}}
 				}
 			})
 			wantHold(t, eval(t, set, b), CodeExpiryNoSell, "")
