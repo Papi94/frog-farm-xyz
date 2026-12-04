@@ -61,6 +61,8 @@
     "kind": "hosted",
     "farmhand": "weathervane",
     "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "settingsStatus": "verified",
+    "settingsInvalidCode": null,
     "settings": {
       "schema": "weathervane.v2",
       "hash": "0x7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d",

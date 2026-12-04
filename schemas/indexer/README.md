@@ -19,7 +19,13 @@ Value conventions:
 - `chainId`, block numbers, `logIndex`, token `decimals`, `book.fills`, and the small config integers (`window.max`, `window.seconds`, `window.usedNow`, `exit.upPct`, `exit.sellSharePct`, `takeProfit.upPct`, `feeds[].maxStaleness`) are JSON integers, as in PLAN's examples.
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
-`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these. A hosted `hire` item has both `farmhand` and `settingsHash`; a BYO hire has both null. In `summary`, a `byo` plan has `farmhand` and `settings` null, and a `hosted` plan has both set. The schemas enforce these pairings.
+`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these. A hosted `hire` item has both `farmhand` and `settingsHash`; a BYO hire has both null. In `summary`, a `byo` plan has `farmhand`, `settings`, `settingsStatus`, and `settingsInvalidCode` all null. A `hosted` plan always has a `settingsStatus`:
+
+- `verified`: `farmhand` and `settings` are set.
+- `missing` (no settings suffix on-chain) or `invalid`: `farmhand` and `settings` are null, and the Farmhand holds.
+- `settingsInvalidCode` is set exactly when the status is `invalid`. It names the settings verifier code (`backend/internal/settings/codes.go`), such as `schema-invalid` or `buy-not-granted`.
+
+The UI renders the catalog's plan entries `settings-missing` or `settings-invalid`, plus the plan entry for the code in the fine print. Every verifier code has one. The schemas enforce these pairings.
 
 The valid fixtures form one coherent story. Embedded `report-record.v1` objects are really signed with anvil's public development keys, the same ones `schemas/reports/vectors.json` uses. They match their fixture's vault, grant, transaction, tokens, amounts, strategy, state, and times. Money and book numbers follow from balances and prices. `backend/internal/schemas` checks all of this (`TestIndexerFixtureConsistency`).
 

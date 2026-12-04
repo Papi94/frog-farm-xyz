@@ -18,6 +18,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 // compileID compiles the schema in file rel by its $id, with every schema under schemas/ registered by its $id, so
@@ -250,11 +251,30 @@ func TestCatalog(t *testing.T) {
 	}
 	for _, code := range []string{"plan-starting", "plan-sell-only", "plan-no-cash", "plan-ended-stopped", "plan-ended-took-profit",
 		"plan-ended-budget-used", "plan-ended-on-date", "plan-ended-replaced", "liveness-first-check-pending", "liveness-live",
-		"liveness-late", "liveness-quiet", "chain-no-trading"} {
+		"liveness-late", "liveness-quiet", "chain-no-trading", "settings-missing", "settings-invalid"} {
 		if _, ok := c.Plan[code]; !ok {
 			t.Errorf("plan code %s missing", code)
 		}
 	}
+	// Every settings verifier code can be a summary plan.settingsInvalidCode, so each needs a sentence.
+	for _, code := range settingsCodes {
+		if _, ok := c.Plan[code]; !ok {
+			t.Errorf("settings verifier code %s has no plan entry", code)
+		}
+	}
+}
+
+// settingsCodes are the settings verifier's codes, the values summary.v1 plan.settingsInvalidCode can take.
+var settingsCodes = []string{
+	settings.CodeCalldataMalformed, settings.CodeSuffixMissing, settings.CodeBadMagic, settings.CodeTruncated,
+	settings.CodeTooLarge, settings.CodeTrailingBytes, settings.CodeBadJSON, settings.CodeDuplicateKey,
+	settings.CodeNotCanonical, settings.CodeSchemaInvalid, settings.CodeAssetIsStable, settings.CodeDuplicateAsset,
+	settings.CodeTriggerDuplicate, settings.CodeBasketSum, settings.CodeBasketTargetTotal, settings.CodeTrimNotAboveTarget,
+	settings.CodeBandOutsideRange, settings.CodeExecutionUnavailable, settings.CodeChainMismatch, settings.CodeBuyNotGranted,
+	settings.CodeSellNotGranted, settings.CodeAmountPrecision, settings.CodeAmountAboveCap, settings.CodeMaxBuysAboveRate,
+	settings.CodeTokenNotAllowed, settings.CodeOracleCheckDisabled, settings.CodeSpreadAboveDefault,
+	settings.CodeStalenessAboveDefault, settings.CodeFeedStale, settings.CodeFeedAnswerInvalid, settings.CodeTxFailed,
+	settings.CodeWrongTarget, settings.CodeNotOwner, settings.CodeNoOwnerEvent,
 }
 
 type v2Reason struct {
