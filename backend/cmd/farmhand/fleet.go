@@ -102,6 +102,10 @@ func runFleet(args []string) (err error) {
 	if err != nil {
 		return errors.New(red.Error(err))
 	}
+	if dryRun && cfg.Reporting() {
+		// A dry run takes no lock and may run beside the live fleet: it must never sign authorizations or reports.
+		return fmt.Errorf("--dry-run does not send signed reports; unset %s and %s", config.EnvReporterKeyFile, config.EnvIndexerIngestURL)
+	}
 	red.Add(cfg.Secrets()...)
 	if cfg.FeatureAgentProposals {
 		return fmt.Errorf("%s is reserved for agent-proposed transactions and is not implemented; unset it", config.EnvFeatureAgentProposals)
@@ -111,7 +115,7 @@ func runFleet(args []string) (err error) {
 	exe := cfg.Chain.Execution
 	reserve := time.Duration(exe.ReceiptTimeoutSeconds)*time.Second + time.Duration(exe.ProviderTimeoutSecs)*time.Second + 15*time.Second
 	if reserve >= window {
-		return fmt.Errorf("--tick-window %s must exceed the per-vault reserve %s (receipt timeout, provider timeout, and signal fetches)", window, reserve)
+		return fmt.Errorf("--tick-window %s must exceed the per-unit reserve %s (receipt timeout, provider timeout, and signal fetches)", window, reserve)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -185,13 +189,7 @@ func runFleet(args []string) (err error) {
 		resolver.API = api
 	}
 
-	skew := sdkSkew(exe.FeedFutureSkew())
-	httpSrc := sources.NewHTTP(sources.CoinbaseHost)
-	srcFactory := func(eng *sdk.Engine, market string, feed common.Address) ([]sdk.AnySource, error) {
-		return sources.ForNeeds(eng.Signals(), []string{market}, sources.Env{
-			HTTP: httpSrc, Caller: client, Feeds: map[string]common.Address{market: feed}, ClockSkew: skew,
-		})
-	}
+	srcFactory := fleetSources(sources.NewHTTP(sources.CoinbaseHost), client, sdkSkew(exe.FeedFutureSkew()))
 	model := func() (sdk.DecisionModel, error) {
 		if !cfg.OpenRouterAPIKey.IsSet() {
 			return nil, nil
@@ -253,4 +251,14 @@ func fleetReporting(cfg config.Fleet, idx settings.IndexerClient, red *redact.Re
 		return nil, err
 	}
 	return &fleet.Reporting{Key: key, OperatorKey: opKey, Ingest: ingest, Current: idx.GrantAuthorization}, nil
+}
+
+// fleetSources is the production signal source factory: the same sources.ForNeeds the single farmhand uses, for every
+// signal the unit's engine needs, including the News Gate's when its settings turn it on.
+func fleetSources(httpSrc *sources.HTTP, caller sources.Caller, skew time.Duration) fleet.SourceFactory {
+	return func(eng *sdk.Engine, market string, feed common.Address) ([]sdk.AnySource, error) {
+		return sources.ForNeeds(eng.Signals(), []string{market}, sources.Env{
+			HTTP: httpSrc, Caller: caller, Feeds: map[string]common.Address{market: feed}, ClockSkew: skew,
+		})
+	}
 }

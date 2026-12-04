@@ -320,6 +320,9 @@ func (w *world) hire(v common.Address, doc string, grants ...grant) common.Hash 
 		data, _ := vault.ABI.Events["TokenSet"].Inputs.NonIndexed().Pack(true, false, info.feed, uint16(100), uint32(90000))
 		add([]common.Hash{vault.ABI.Events["TokenSet"].ID, common.BytesToHash(tk.Bytes())}, data)
 	}
+	// The multicall's setAdapter(adapter, true): the owner-only event a settings-only update binds with.
+	adapterSet, _ := vault.ABI.Events["AdapterSet"].Inputs.NonIndexed().Pack(true)
+	add([]common.Hash{vault.ABI.Events["AdapterSet"].ID, common.BytesToHash(adapter.Bytes())}, adapterSet)
 	for _, g := range grants {
 		op := g.operator
 		if op == (common.Address{}) {

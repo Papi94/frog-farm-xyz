@@ -158,6 +158,9 @@ type Verified struct {
 	Record   Record
 	Tx       Tx
 	Permit   *Permit
+	// ChainID and Owner are the chain and the vault's current owner the binding was checked against.
+	ChainID uint64
+	Owner   common.Address
 }
 
 // Verify is LoadAndVerify returning everything it checked. Every failure is an *UnverifiedError.
@@ -239,7 +242,88 @@ func Verify(ctx context.Context, chain Chain, indexer Indexer, v common.Address,
 	if len(issues) > 0 {
 		return Verified{}, unverified(issues[0].Code, fmt.Errorf("at %s", issues[0].Path))
 	}
-	return Verified{Settings: s, Record: rec, Tx: tx, Permit: permit}, nil
+	return Verified{Settings: s, Record: rec, Tx: tx, Permit: permit, ChainID: chainID, Owner: owner}, nil
+}
+
+// TxSource fetches mined transactions with their receipts. Chain satisfies it; a runner may put a cache in front.
+type TxSource interface {
+	Transaction(ctx context.Context, hash common.Hash) (Tx, error)
+}
+
+// HireGrants returns the grants to operator that the Farmhand's own settings transactions on v created: the verified
+// current one, and every earlier record of the vault's settings history for the same Farmhand whose binding the
+// indexer accepted. Each earlier transaction is fetched from the chain again and counts only if it is in the
+// indexer's block, passes Bind against the current owner (resolving a Hedera long-zero sender as Verify does), and
+// carries a suffix for the same Farmhand; otherwise it is skipped, so a wrong history can only remove grants. A grant
+// is created in exactly one transaction, which carries one Farmhand's settings, so no two Farmhands ever share one.
+//
+// A runner must trade a Farmhand only on these grants: never on a grant another Farmhand's hire, or settings that are
+// unverified or unsupported, created. A read failure is a transient *UnverifiedError.
+func HireGrants(ctx context.Context, chain Chain, txs TxSource, indexer Indexer, v, operator common.Address, ver Verified) ([]*big.Int, error) {
+	farmhand := ver.Settings.Farmhand
+	var resolver AccountResolver
+	if r, ok := chain.(AccountResolver); ok {
+		resolver = r
+	}
+	seen := map[string]bool{}
+	var out []*big.Int
+	add := func(tx Tx) {
+		for _, id := range GrantsCreated(tx, v, operator) {
+			if !seen[id.String()] {
+				seen[id.String()] = true
+				out = append(out, id)
+			}
+		}
+	}
+	add(ver.Tx)
+	off := 0
+	for range MaxHistoryPages {
+		page, err := indexer.VaultSettings(ctx, v, off, MaxHistoryPage)
+		if err != nil {
+			return nil, transient(ReasonIndexerUnreachable, err)
+		}
+		for i, r := range page.History {
+			if r.Index != off+i {
+				return nil, unverified(ReasonIndexerMismatch, errors.New("history page out of order"))
+			}
+			if r.Farmhand != farmhand || r.TxHash == ver.Record.TxHash {
+				continue
+			}
+			switch r.Error {
+			case CodeTxFailed, CodeWrongTarget, CodeNotOwner, CodeNoOwnerEvent:
+				continue
+			}
+			tx, err := txs.Transaction(ctx, r.TxHash)
+			if err != nil {
+				return nil, transient(ReasonChainUnreadable, err)
+			}
+			if tx.Block != r.Block {
+				continue
+			}
+			if err := ResolveSender(ctx, ver.ChainID, &tx, ver.Owner, resolver); err != nil {
+				return nil, &UnverifiedError{Reason: CodeNotOwner, Transient: true, Err: err}
+			}
+			if Bind(tx, v, ver.Owner) != nil {
+				continue
+			}
+			canonical, err := FromCalldata(tx.Input)
+			if err != nil {
+				continue
+			}
+			if head, _, err := Check(canonical, nil); err != nil || head.Farmhand != farmhand {
+				continue
+			}
+			add(tx)
+		}
+		if page.NextOffset == nil {
+			return out, nil
+		}
+		if *page.NextOffset <= off {
+			return nil, unverified(ReasonIndexerMismatch, errors.New("history paging does not advance"))
+		}
+		off = *page.NextOffset
+	}
+	return nil, unverified(ReasonHistoryTooLong, nil)
 }
 
 // GrantsCreated returns the IDs of the grants to operator that v created in tx, from its GrantCreated events, in log

@@ -91,6 +91,8 @@ const (
 	ReasonTickWindow = "tick-window"
 	ReasonCanceled   = "canceled"
 	ReasonPanic      = "panic"
+	// ReasonDiscoveryFailed: the indexer's vault list could not be read within its timeout. No vault is served.
+	ReasonDiscoveryFailed = "discovery-failed"
 )
 
 // Config configures a fleet.
@@ -122,8 +124,12 @@ type Config struct {
 	// NonceHintTTL is how long the nonce manager trusts its own count over the node's pending nonce. Zero means 10
 	// minutes.
 	NonceHintTTL time.Duration
-	// Reporting, when set, sends every unit's ticks to the indexer as signed reports.
+	// Reporting, when set, sends every unit's ticks to the indexer as signed reports. Not with DryRun.
 	Reporting *Reporting
+	// DiscoveryTimeout and GasTimeout bound the discovery list and the gas guard's reads within the tick window. Zero
+	// means 30 and 15 seconds.
+	DiscoveryTimeout time.Duration
+	GasTimeout       time.Duration
 }
 
 // Fleet serves every vault of one operator on one chain. It is not safe for concurrent ticks.
@@ -132,6 +138,7 @@ type Fleet struct {
 	backend  *NonceManager
 	indexer  Indexer
 	verifier settings.Chain
+	txs      *txCache
 	pricer   *exec.Executor
 
 	mu      sync.Mutex
@@ -161,7 +168,7 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	case cfg.MaxVaults <= 0:
 		return nil, errors.New("max vaults per tick must be positive")
 	case cfg.Window <= 0 || cfg.VaultReserve < 0 || cfg.VaultReserve >= cfg.Window:
-		return nil, errors.New("tick window must be positive and above the per-vault reserve")
+		return nil, errors.New("tick window must be positive and above the per-unit reserve")
 	case cfg.Sources == nil || cfg.MarketFor == nil || cfg.Resolver == nil:
 		return nil, errors.New("fleet needs signal sources, a market map, and a route resolver")
 	}
@@ -176,6 +183,16 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	}
 	if cfg.NonceHintTTL <= 0 {
 		cfg.NonceHintTTL = 10 * time.Minute
+	}
+	if cfg.DiscoveryTimeout <= 0 {
+		cfg.DiscoveryTimeout = 30 * time.Second
+	}
+	if cfg.GasTimeout <= 0 {
+		cfg.GasTimeout = 15 * time.Second
+	}
+	if cfg.Reporting != nil && cfg.DryRun {
+		// A dry run takes no lock and may run beside the live fleet; it must never sign authorizations or reports.
+		return nil, errors.New("signed reporting is not allowed with --dry-run")
 	}
 	if cfg.Reporting != nil {
 		r := *cfg.Reporting
@@ -202,7 +219,8 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	if err != nil {
 		return nil, err
 	}
-	return &Fleet{cfg: cfg, backend: nm, indexer: indexer, verifier: verifier, pricer: pricer, units: map[unitKey]*unit{},
+	return &Fleet{cfg: cfg, backend: nm, indexer: indexer, verifier: verifier, txs: &txCache{src: verifier, m: map[common.Hash]settings.Tx{}},
+		pricer: pricer, units: map[unitKey]*unit{},
 		seqs: map[common.Address]*reporter.Sequences{}}, nil
 }
 
@@ -254,11 +272,17 @@ func (f *Fleet) Tick(ctx context.Context) TickReport {
 	start := f.cfg.Now()
 	rep := TickReport{Start: start, Skipped: map[common.Address]string{}}
 	deadline := start.Add(f.cfg.Window)
+	// Everything in the tick, discovery and the gas guard included, ends with the window.
+	ctx, cancelTick := context.WithTimeout(ctx, f.cfg.Window)
+	defer cancelTick()
 
-	vaults, err := f.indexer.OperatorVaults(ctx, f.cfg.Operator)
+	dctx, cancel := context.WithTimeout(ctx, f.cfg.DiscoveryTimeout)
+	vaults, err := f.indexer.OperatorVaults(dctx, f.cfg.Operator)
+	cancel()
 	if err != nil {
 		rep.Err = errors.New(f.cfg.Redactor.Error(fmt.Errorf("discover vaults: %w", err)))
 		log.Error("fleet tick: discovery failed; no vault served", "operator", f.cfg.Operator.Hex(), "err", rep.Err)
+		f.journalFleet(JournalEntry{Status: StatusHeld, Reason: ReasonDiscoveryFailed, Detail: rep.Err.Error()})
 		return rep
 	}
 	rep.Discovered = len(vaults)
@@ -268,8 +292,13 @@ func (f *Fleet) Tick(ctx context.Context) TickReport {
 		rep.Skipped[v] = ReasonMaxVaults
 	}
 
-	rep.GasHold = f.gasGuard(ctx)
+	gctx, cancel := context.WithTimeout(ctx, f.cfg.GasTimeout)
+	rep.GasHold = f.gasGuard(gctx)
+	cancel()
 	f.gasHold = rep.GasHold
+	if rep.GasHold != nil {
+		f.journalFleet(JournalEntry{Status: StatusHeld, Reason: "buys:" + rep.GasHold.Name, Detail: rep.GasHold.Detail})
+	}
 
 	for i, v := range batch {
 		switch {
@@ -284,7 +313,7 @@ func (f *Fleet) Tick(ctx context.Context) TickReport {
 		default:
 			// The window is measured on the fleet's clock; the context gets what is left of it as a duration.
 			vctx, cancel := context.WithTimeout(ctx, deadline.Sub(f.cfg.Now()))
-			rep.Vaults = append(rep.Vaults, f.serveVault(vctx, v))
+			rep.Vaults = append(rep.Vaults, f.serveVault(vctx, v, deadline))
 			cancel()
 			continue
 		}
@@ -373,7 +402,7 @@ func (f *Fleet) buyGate() *policy.Check {
 }
 
 // serveVault runs every verified Farmhand on one vault. A panic or error is journaled for this vault only.
-func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultReport) {
+func (f *Fleet) serveVault(ctx context.Context, v common.Address, deadline time.Time) (rep VaultReport) {
 	rep.Vault = v
 	defer func() {
 		if r := recover(); r != nil {
@@ -415,25 +444,23 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 	}
 	sort.Strings(names)
 
+	// Units of this vault that this pass does not serve or skip, such as an asset the owner removed from the settings
+	// or a Farmhand that is no longer verified, are retired: their reporter drains and their audit log closes. Their
+	// state stays on disk and is restored if they come back.
+	touched := map[unitKey]bool{}
+	defer f.retireVaultUnits(v, touched)
+
 	type hired struct {
-		name    string
-		ver     settings.Verified
-		spec    sdk.Spec
-		created []*big.Int
+		name   string
+		ver    settings.Verified
+		spec   sdk.Spec
+		grants []*big.Int
 	}
 	var ok []hired
-	// claimed maps a grant ID to the Farmhand whose current settings transaction created it, so a Farmhand without
-	// grants of its own never takes another's.
-	claimed := map[string]string{}
 	for _, name := range names {
 		ver, err := settings.Verify(ctx, f.verifier, f.indexer, v, name)
 		if err != nil {
-			reason := settings.HoldCode
-			var ue *settings.UnverifiedError
-			if errors.As(err, &ue) {
-				reason += ":" + ue.Reason
-			}
-			record(JournalEntry{Farmhand: name, Status: StatusHeld, Reason: reason, Detail: err.Error()})
+			record(JournalEntry{Farmhand: name, Status: StatusHeld, Reason: unverifiedReason(err), Detail: err.Error()})
 			continue
 		}
 		spec, found := sdk.Lookup(ver.Settings.Farmhand)
@@ -442,22 +469,33 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 				Detail: "no default-roster strategy for " + ver.Settings.Schema, SettingsHash: ver.Settings.Hash.Hex()})
 			continue
 		}
-		created := settings.GrantsCreated(ver.Tx, v, f.cfg.Operator)
-		for _, id := range created {
-			claimed[id.String()] = name
+		// Only grants this Farmhand's own hires created, across its settings history; never another Farmhand's.
+		grants, err := settings.HireGrants(ctx, f.verifier, f.txs, f.indexer, v, f.cfg.Operator, ver)
+		if err != nil {
+			record(JournalEntry{Farmhand: name, Status: StatusHeld, Reason: unverifiedReason(err), Detail: err.Error(),
+				SettingsHash: ver.Settings.Hash.Hex()})
+			continue
 		}
-		ok = append(ok, hired{name: name, ver: ver, spec: spec, created: created})
+		ok = append(ok, hired{name: name, ver: ver, spec: spec, grants: grants})
 	}
 
 	for _, h := range ok {
 		stable, assets := h.ver.Settings.Assets()
 		for _, asset := range assets {
+			k := unitKey{vault: v, farmhand: h.name, asset: asset}
 			e := JournalEntry{Farmhand: h.name, Asset: strings.ToLower(asset.Hex()), SettingsHash: h.ver.Settings.Hash.Hex(),
 				SettingsTx: h.ver.Record.TxHash.Hex()}
-			buy := pickGrant(h.ver.Permit, stable, asset, h.created, claimed, h.name)
+			// The reserve is checked before every unit, so a basket never starts a unit that cannot finish in the window.
+			if f.cfg.Now().Add(f.cfg.VaultReserve).After(deadline) {
+				touched[k] = true
+				e.Status, e.Reason = StatusSkipped, ReasonTickWindow
+				record(e)
+				continue
+			}
+			buy := pickGrant(h.ver.Permit, stable, asset, h.grants)
 			var sell *big.Int
 			if h.spec.Sells {
-				sell = pickGrant(h.ver.Permit, asset, stable, h.created, claimed, h.name)
+				sell = pickGrant(h.ver.Permit, asset, stable, h.grants)
 			}
 			e.BuyGrant, e.SellGrant = idString(buy), idString(sell)
 			if buy == nil && sell == nil {
@@ -465,7 +503,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 				record(e)
 				continue
 			}
-			u, err := f.unitFor(ctx, unitKey{vault: v, farmhand: h.name, asset: asset}, h.ver, h.spec, stable, buy, sell)
+			u, err := f.unitFor(ctx, k, h.ver, h.spec, stable, buy, sell)
 			if err != nil {
 				e.Status, e.Reason, e.Detail = StatusHeld, ReasonUnitError, err.Error()
 				var he *holdError
@@ -475,6 +513,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 				record(e)
 				continue
 			}
+			touched[k] = true
 			rec, terr := u.fh.Tick(ctx)
 			e = fromRecord(e, rec)
 			if terr != nil {
@@ -486,36 +525,41 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 	return rep
 }
 
-// pickGrant chooses the grant a unit trades on in → out. When the settings transaction created grants to the operator
-// for this pair, only those count, and the highest live one is used; if none is live (revoked, expired) the unit
-// holds, so revoking a hire's grant always stops it. When the transaction created none for the pair, such as a
-// settings-only update, the permit rule applies: the highest live operator grant for the pair that no other current
-// Farmhand's settings transaction created.
-func pickGrant(p *settings.Permit, in, out common.Address, created []*big.Int, claimed map[string]string, self string) *big.Int {
-	own := map[string]bool{}
-	for _, id := range created {
-		own[id.String()] = true
+// unverifiedReason is settings-unverified with the verifier's typed reason.
+func unverifiedReason(err error) string {
+	reason := settings.HoldCode
+	var ue *settings.UnverifiedError
+	if errors.As(err, &ue) {
+		reason += ":" + ue.Reason
 	}
-	pairCreated := false
-	for i := range p.Grants {
-		g := p.Grants[i]
-		if g.GrantID != nil && own[g.GrantID.String()] && g.In == in && g.Out == out {
-			pairCreated = true
-		}
+	return reason
+}
+
+// pickGrant chooses the grant a unit trades on in → out: the highest live one among the grants the Farmhand's own
+// hires created (settings.HireGrants). There is no fallback. When all of them are revoked or expired the unit holds,
+// so revoking a hire's grants always stops that Farmhand, and a Farmhand never trades on a grant another Farmhand's
+// hire, or unverified or unsupported settings, created.
+func pickGrant(p *settings.Permit, in, out common.Address, own []*big.Int) *big.Int {
+	mine := map[string]bool{}
+	for _, id := range own {
+		mine[id.String()] = true
 	}
-	var g *settings.PermitGrant
-	if pairCreated {
-		g = p.Live(in, out, func(id *big.Int) bool { return own[id.String()] })
-	} else {
-		g = p.Live(in, out, func(id *big.Int) bool {
-			c, taken := claimed[id.String()]
-			return !taken || c == self
-		})
-	}
+	g := p.Live(in, out, func(id *big.Int) bool { return mine[id.String()] })
 	if g == nil {
 		return nil
 	}
 	return new(big.Int).Set(g.GrantID)
+}
+
+// retireVaultUnits closes v's cached units that this pass did not touch.
+func (f *Fleet) retireVaultUnits(v common.Address, touched map[unitKey]bool) {
+	for k, u := range f.units {
+		if k.vault == v && !touched[k] {
+			u.close()
+			delete(f.units, k)
+			f.cfg.Logger.Info("fleet: unit retired", "vault", v.Hex(), "farmhand", k.farmhand, "asset", k.asset.Hex())
+		}
+	}
 }
 
 func idString(id *big.Int) string {
@@ -644,7 +688,11 @@ func bound(s string) string {
 
 // ReadJournal reads a vault's journal, oldest first. For tests and operators.
 func ReadJournal(stateDir string, chainID uint64, v common.Address) ([]JournalEntry, error) {
-	b, err := os.ReadFile(filepath.Join(vaultDir(stateDir, chainID, v), "journal.jsonl"))
+	return readJournal(filepath.Join(vaultDir(stateDir, chainID, v), "journal.jsonl"))
+}
+
+func readJournal(path string) ([]JournalEntry, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -660,6 +708,52 @@ func ReadJournal(stateDir string, chainID uint64, v common.Address) ([]JournalEn
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// journalFleet appends a fleet-level entry, such as a discovery failure or a fleet-wide buy hold, to
+// <state>/<chainId>/fleet.jsonl.
+func (f *Fleet) journalFleet(e JournalEntry) {
+	e.Time = f.cfg.Now().UTC()
+	e.ChainID = f.cfg.Chain.ChainID
+	e.Operator = strings.ToLower(f.cfg.Operator.Hex())
+	e.DryRun = f.cfg.DryRun
+	e.Detail = bound(f.cfg.Redactor.String(e.Detail))
+	line, err := json.Marshal(e)
+	if err == nil {
+		err = appendLine(filepath.Join(f.cfg.StateDir, fmt.Sprint(f.cfg.Chain.ChainID), "fleet.jsonl"), line)
+	}
+	if err != nil {
+		f.cfg.Logger.Error("fleet: journal write failed", "err", f.cfg.Redactor.Error(err))
+	}
+}
+
+// ReadFleetJournal reads the fleet-level journal, oldest first.
+func ReadFleetJournal(stateDir string, chainID uint64) ([]JournalEntry, error) {
+	return readJournal(filepath.Join(stateDir, fmt.Sprint(chainID), "fleet.jsonl"))
+}
+
+// txCache keeps mined settings transactions, which never change, so the settings history is fetched once.
+type txCache struct {
+	src settings.TxSource
+	mu  sync.Mutex
+	m   map[common.Hash]settings.Tx
+}
+
+func (c *txCache) Transaction(ctx context.Context, h common.Hash) (settings.Tx, error) {
+	c.mu.Lock()
+	tx, ok := c.m[h]
+	c.mu.Unlock()
+	if ok {
+		return tx, nil
+	}
+	tx, err := c.src.Transaction(ctx, h)
+	if err != nil {
+		return settings.Tx{}, err
+	}
+	c.mu.Lock()
+	c.m[h] = tx
+	c.mu.Unlock()
+	return tx, nil
 }
 
 // vaultDir is <state>/<chainId>/<vault>.

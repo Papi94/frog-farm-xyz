@@ -474,20 +474,18 @@ func TestPickGrant(t *testing.T) {
 		return out
 	}
 	cases := []struct {
-		name    string
-		created []*big.Int
-		claimed map[string]string
-		in, out common.Address
-		want    int64
+		name string
+		own  []*big.Int
+		want int64
 	}{
-		{"own grant", ids(1), map[string]string{"1": "td"}, tUSDC, tWBTC, 1},
-		{"own revoked, no fallback", ids(3), map[string]string{"3": "td"}, tUSDC, tWBTC, 0},
-		{"settings-only update: highest live", nil, nil, tUSDC, tWBTC, 2},
-		{"settings-only update skips another hire's grant", nil, map[string]string{"2": "wv"}, tUSDC, tWBTC, 1},
-		{"grants for another pair do not count", ids(4), map[string]string{"4": "td"}, tUSDC, tWBTC, 2},
+		{"own grant", ids(1), 1},
+		{"highest own live grant", ids(1, 2), 2},
+		{"own grant revoked: no fallback to grant 1 or 2", ids(3), 0},
+		{"own grants for another pair do not count", ids(4), 0},
+		{"no own grants: nothing, even with live grants on the pair", nil, 0},
 	}
 	for _, c := range cases {
-		got := pickGrant(p, c.in, c.out, c.created, c.claimed, "td")
+		got := pickGrant(p, tUSDC, tWBTC, c.own)
 		if (got == nil && c.want != 0) || (got != nil && got.Int64() != c.want) {
 			t.Errorf("%s: got %v want %d", c.name, got, c.want)
 		}
