@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Address, Hex } from "viem";
 import { usePublicClient } from "wagmi";
 import type { ChainConfig } from "@/config/chains";
+import { formatNativeValue } from "@/lib/format";
 import { useTx } from "@/lib/hooks";
 import { describeRevert } from "@/lib/revert";
 import { wasSubmitted, type TxOutcome } from "@/lib/tx";
@@ -110,7 +111,7 @@ export function OwnerTxDialog({
             ...rows,
             ["Signer", <span key="account" className="mono break">{account ?? "Not connected"}</span>],
             ["To", <span key="to" className="mono break">{to}</span>],
-            ["Value", value.toString()],
+            ["Value", value === 0n ? "0" : formatNativeValue(value, config.chain.nativeCurrency)],
           ]}
           footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
         />

@@ -4,7 +4,7 @@ import { useCallback, useId, useRef, useState } from "react";
 import type { ChainConfig } from "@/config/chains";
 import type { VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc } from "@/lib/format";
-import { IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
+import { IndexerBadRequestError, IndexerChainMismatchError, REPORTS_PAGE_SIZE, type PageRequest } from "@/lib/reports/indexer";
 import { decisionFor } from "@/lib/reports/presentation";
 import type { ReportRow } from "@/lib/reports/stream";
 import type { useReports } from "@/lib/reports/useReports";
@@ -131,7 +131,7 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
           </div>
           {query.isPending ? <FieldLoading label="Checking report signatures" /> : query.isError ? (
             <div className="report-controls" role="status">
-              <p>{query.error instanceof IndexerChainMismatchError
+              <p>{query.error instanceof IndexerChainMismatchError || query.error instanceof IndexerBadRequestError
                 ? query.error.message : "Could not check reports. Try the indexer and chain reads again."}</p>
               <button type="button" className="btn btn-secondary" aria-disabled={query.isFetching}
                 onClick={() => { if (!query.isFetching) void query.refetch(); }}>Retry reports</button>

@@ -501,7 +501,7 @@ function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: Vau
       <p className="muted small">
         Vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
       </p>
-      <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} state={state} permit={permit} config={scope.config} />
+      <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} permit={permit} config={scope.config} />
     </>
   );
 }

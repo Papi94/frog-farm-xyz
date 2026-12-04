@@ -1,6 +1,7 @@
 import { decodeFunctionData, encodeFunctionResult, type Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { erc20Abi } from "@/abi";
+import { formatNativeValue } from "./format";
 import { buildDeposit, readDepositToken, simulateDeposit } from "./deposit";
 
 const vault: Address = "0x4444444444444444444444444444444444444444";
@@ -69,4 +70,11 @@ describe("deposit builder and simulation", () => {
     await expect(simulateDeposit({ readContract, call }, preview)).rejects.toThrow(/no longer owns/);
     expect(call).toHaveBeenCalledExactlyOnceWith({ account, to: vault, data: "0x", value: 10_000_000_000_000_000n });
   });
+});
+
+
+it("formats the native review value and its exact RPC denomination", () => {
+  expect(formatNativeValue(500_000_000_000_000_000n, { symbol: "HBAR", decimals: 18 }))
+    .toBe("0.5 HBAR (500000000000000000 weibars)");
+  expect(formatNativeValue(1n, { symbol: "ETH", decimals: 18 })).toBe("0.000000000000000001 ETH (1 wei)");
 });

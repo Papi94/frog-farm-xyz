@@ -10,6 +10,20 @@ const maxStatusBytes = 2048;
 const maxOffset = 1 << 30;
 
 export type Missing = "unknown-vault" | "unknown-grant" | "no-authorization";
+const requestErrors = {
+  "bad-grant-id": "The indexer rejected the grant ID. Choose a valid grant.",
+  "bad-address": "The indexer rejected the vault address. Check that it is a valid address.",
+  "bad-limit": "The indexer rejected the page size. Reopen the report list to reset paging.",
+  "bad-offset": "The indexer rejected the report offset. Reopen the report list to reset paging.",
+} as const;
+type RequestErrorCode = keyof typeof requestErrors;
+
+export class IndexerBadRequestError extends Error {
+  constructor(readonly code: RequestErrorCode) {
+    super(requestErrors[code]);
+  }
+}
+
 type ResponseBody = { body: unknown } | { missing: Missing };
 
 async function read(base: URL, path: string, cap: number, signal: AbortSignal): Promise<ResponseBody> {
@@ -22,8 +36,9 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
     credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json" },
   });
-  const maxBytes = response.status === 404 ? Math.min(512, cap) : cap;
-  if ((!response.ok && response.status !== 404) || Number(response.headers.get("content-length")) > maxBytes ||
+  const recognizedErrorStatus = response.status === 400 || response.status === 404;
+  const maxBytes = recognizedErrorStatus ? Math.min(512, cap) : cap;
+  if ((!response.ok && !recognizedErrorStatus) || Number(response.headers.get("content-length")) > maxBytes ||
     !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || !response.body) {
     await response.body?.cancel();
     throw new Error("The indexer did not return a bounded JSON response.");
@@ -42,8 +57,14 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
     }
     const body = strictJson(source + decoder.decode());
     if (response.ok) return { body };
-    if (exact(body, ["error"]) && (body.error === "unknown-vault" || body.error === "unknown-grant" || body.error === "no-authorization")) {
-      return { missing: body.error };
+    if (exact(body, ["error"])) {
+      const code = body.error;
+      if (response.status === 400 && typeof code === "string" && Object.hasOwn(requestErrors, code)) {
+        throw new IndexerBadRequestError(code as RequestErrorCode);
+      }
+      if (response.status === 404 && (code === "unknown-vault" || code === "unknown-grant" || code === "no-authorization")) {
+        return { missing: code };
+      }
     }
     throw new Error("The indexer returned an unrecognized response.");
   } finally {

@@ -68,7 +68,7 @@ export function ActivityScreen() {
                 !activity.error && <Skeleton label="Reading vault events" />
               ) : (
                 <>
-                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} state={state} config={scope.config} />
+                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
                     Blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()} on {scope.config.name}.
                   </p>

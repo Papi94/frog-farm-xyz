@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import type { Address } from "viem";
-import { checkIndexerChain, IndexerChainMismatchError, reportClient } from "./indexer";
+import { checkIndexerChain, IndexerBadRequestError, IndexerChainMismatchError, reportClient } from "./indexer";
 
 const base = new URL("https://example.test/indexer");
 const client = reportClient(base, vectors.vault as Address, 1n);
@@ -79,6 +79,23 @@ describe("public indexer reports reader", () => {
     await expect(checkIndexerChain(new URL("http://127.0.0.1:8788"), 84532, signal())).resolves.toBeUndefined();
     await expect(checkIndexerChain(new URL("http://127.0.0.1:8788"), 296, signal())).rejects.toBeInstanceOf(IndexerChainMismatchError);
     expect(get.mock.calls.map(([url]) => url.pathname)).toEqual(["/v1/status", "/v1/status", "/v1/status"]);
+  });
+
+  it.each([
+    ["bad-grant-id", /rejected the grant ID/],
+    ["bad-address", /rejected the vault address/],
+    ["bad-limit", /rejected the page size/],
+    ["bad-offset", /rejected the report offset/],
+  ])("maps HTTP 400 %s to a safe message", async (code, message) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error: code }, 400)));
+    const error = await client.page(signal()).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(IndexerBadRequestError);
+    expect(error).toMatchObject({ code, message });
+  });
+
+  it("rejects unrecognized HTTP 400 error bodies without echoing their text", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ error: "untrusted detail" }, 400)));
+    await expect(client.page(signal())).rejects.toThrow("The indexer returned an unrecognized response.");
   });
 
   it("rejects invalid sizes, duplicate JSON and inconsistent offset metadata", async () => {

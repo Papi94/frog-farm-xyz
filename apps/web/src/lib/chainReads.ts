@@ -1,4 +1,4 @@
-import { getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
 import type { TokenConfigInput } from "./vaultCalls";
@@ -48,24 +48,30 @@ class LogRequestLimitError extends Error {
 
 const rangeRejected = /(?:limited to a .* range|block range|ranges over .* blocks|query (?:returned more than|exceeds)|too many (?:results|logs)|response size exceeded)/i;
 
+function createLogScanner(requestLimit: number) {
+  let requests = 0;
+  return async function scanRangesWithLimit<T>(ranges: readonly BlockRange[], read: (range: BlockRange) => Promise<T[]>): Promise<T[]> {
+    const scan = async (range: BlockRange): Promise<T[]> => {
+      if (++requests > requestLimit) throw new LogRequestLimitError();
+      try {
+        return await read(range);
+      } catch (error) {
+        if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
+        const mid = (range.fromBlock + range.toBlock) / 2n;
+        return [...await scan({ fromBlock: range.fromBlock, toBlock: mid }), ...await scan({ fromBlock: mid + 1n, toBlock: range.toBlock })];
+      }
+    };
+    return (await mapLimit(ranges, 4, scan)).flat();
+  };
+}
+
 /** Split provider-rejected log ranges. A failed or incomplete scan does not become an empty result. */
 export async function scanLogRanges<T>(
   ranges: readonly BlockRange[],
   read: (range: BlockRange) => Promise<T[]>,
   requestLimit = DEFAULT_LOG_REQUEST_LIMIT,
 ): Promise<T[]> {
-  let requests = 0;
-  const scan = async (range: BlockRange): Promise<T[]> => {
-    if (++requests > requestLimit) throw new LogRequestLimitError();
-    try {
-      return await read(range);
-    } catch (error) {
-      if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
-      const mid = (range.fromBlock + range.toBlock) / 2n;
-      return [...await scan({ fromBlock: range.fromBlock, toBlock: mid }), ...await scan({ fromBlock: mid + 1n, toBlock: range.toBlock })];
-    }
-  };
-  return (await mapLimit(ranges, 4, scan)).flat();
+  return createLogScanner(requestLimit)(ranges, read);
 }
 
 function factoryRanges(config: ChainConfig, latest: bigint, chunkLimit: number) {
@@ -164,12 +170,15 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
 // Activity
 // ---------------------------------------------------------------------------------------------------------------------
 
+const tokenSetEvent = getAbiItem({ abi: frogVaultAbi, name: "TokenSet" });
+const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
+
 const activityEvents = [
   getAbiItem({ abi: frogVaultAbi, name: "Executed" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantRateLimitSet" }),
   getAbiItem({ abi: frogVaultAbi, name: "GrantRevoked" }),
-  getAbiItem({ abi: frogVaultAbi, name: "TokenSet" }),
+  tokenSetEvent,
   getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
   getAbiItem({ abi: frogVaultAbi, name: "Withdrawn" }),
   getAbiItem({ abi: frogVaultAbi, name: "OwnerCallExecuted" }),
@@ -183,9 +192,10 @@ export type ActivityKind =
   | "TokenSet"
   | "AdapterSet"
   | "Withdrawn"
+  | "TokenReceived"
   | "OwnerCallExecuted";
 
-/** One vault event. `args` holds the decoded event arguments exactly as emitted. */
+/** An on-chain event affecting the vault. Token receipts include the emitting token address in `args`. */
 export interface ActivityItem {
   kind: ActivityKind;
   args: Record<string, unknown>;
@@ -200,27 +210,79 @@ export function sortActivity(items: ActivityItem[]): ActivityItem[] {
   return [...items].sort((a, b) => (key(a) === key(b) ? 0 : key(a) > key(b) ? -1 : 1));
 }
 
-/** Recent vault events (swaps, grants, rate limits, revocations, token and adapter settings, owner calls), newest first. */
-export async function fetchActivity(client: PublicClient, config: ChainConfig, vault: Address): Promise<ScanResult<ActivityItem>> {
+/** Recent vault events and inbound ERC-20 transfers, newest first. Native value transfers emit no log. */
+export async function fetchActivity(
+  client: PublicClient, config: ChainConfig, vault: Address,
+): Promise<ScanResult<ActivityItem> & { inboundTransfersPartial: boolean }> {
   const latest = await client.getBlockNumber({ cacheTime: 0 });
+  const { rpcRequests, originChunks } = config.factoryScanLimits;
+  const rangeBudget = config.logChunkBlocks * BigInt(rpcRequests);
   const ranges = scanRanges(latest, {
     startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks,
+    maxScanBlocks: config.maxScanBlocks < rangeBudget ? config.maxScanBlocks : rangeBudget,
     chunkBlocks: config.logChunkBlocks,
   });
-  const logs = await scanLogRanges(ranges, (range) => client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }));
-  const items = logs
-    .filter((log) => !log.removed && sameAddress(log.address, vault))
-    .map(
-      (log): ActivityItem => ({
-        kind: log.eventName as ActivityKind,
-        args: log.args as Record<string, unknown>,
-        blockNumber: log.blockNumber,
-        logIndex: log.logIndex,
-        transactionHash: log.transactionHash,
-      }),
-    );
-  return { items: sortActivity(items), fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
+  const fromBlock = ranges[0]?.fromBlock ?? latest;
+  if (!ranges.length) return { items: [], fromBlock, toBlock: latest, inboundTransfersPartial: false };
+
+  const scan = createLogScanner(rpcRequests);
+  const logs = (await scan(ranges, (range) =>
+    client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }),
+  )).filter((log) => !log.removed && sameAddress(log.address, vault));
+  const items: ActivityItem[] = logs.map((log) => ({
+    kind: log.eventName,
+    args: log.args,
+    blockNumber: log.blockNumber,
+    logIndex: log.logIndex,
+    transactionHash: log.transactionHash,
+  }));
+
+  const tokens = new Map<string, Address>(config.tokens.map(({ address }) => [address.toLowerCase(), address]));
+  const addToken = (log: { address: Address; removed?: boolean; args: { token: Address; allowed: boolean } }) => {
+    if (!log.removed && sameAddress(log.address, vault) && log.args.allowed) {
+      tokens.set(log.args.token.toLowerCase(), log.args.token);
+    }
+  };
+  for (const log of logs) if (log.eventName === "TokenSet") addToken(log);
+
+  // Older whitelist events can name custom tokens whose transfers fall inside the recent activity window.
+  const history = factoryRanges(config, latest, originChunks);
+  let inboundTransfersPartial = history.partial;
+  if (history.fromBlock < fromBlock) {
+    const older = scanRanges(fromBlock - 1n, {
+      startBlock: history.fromBlock,
+      maxScanBlocks: fromBlock - history.fromBlock,
+      chunkBlocks: config.logChunkBlocks,
+    });
+    try {
+      const settings = await scan(older, (range) =>
+        client.getLogs({ address: vault, event: tokenSetEvent, ...range, strict: true }),
+      );
+      for (const log of settings) addToken(log);
+    } catch {
+      inboundTransfersPartial = true;
+    }
+  }
+
+  if (tokens.size > 0) {
+    const addresses = [...tokens.values()];
+    try {
+      const transfers = await scan(ranges, (range) => client.getLogs({
+        address: addresses, event: transferEvent, args: { to: vault }, ...range, strict: true,
+      }));
+      for (const log of transfers) {
+        const { from, to, value } = log.args;
+        if (log.removed || !tokens.has(log.address.toLowerCase()) || !sameAddress(to, vault) || sameAddress(from, vault) || value === 0n) continue;
+        items.push({
+          kind: "TokenReceived", args: { token: log.address, from, to, value },
+          blockNumber: log.blockNumber, logIndex: log.logIndex, transactionHash: log.transactionHash,
+        });
+      }
+    } catch {
+      inboundTransfersPartial = true;
+    }
+  }
+  return { items: sortActivity(items), fromBlock, toBlock: latest, inboundTransfersPartial };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
