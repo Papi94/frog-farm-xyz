@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 )
 
 // These fixtures are also read by the settings verifier and the browser validators.
@@ -129,5 +131,19 @@ func TestSettingsDecode(t *testing.T) {
 	}
 	if _, err := DecodeSettings(append(b[:len(b)-2:len(b)-2], []byte(`, "maDays": 60}`)...)); err == nil {
 		t.Fatal("repeated member accepted")
+	}
+}
+
+func TestExplicitSlippageRequiresQuoteBoundRunner(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(fixtureRoot, SettingsSchema, "valid/exit-slippage-limit.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := DecodeSettings(b)
+	if err != nil || settings.MaxSlippageBps != 45 {
+		t.Fatalf("v3 slippage: %+v %v", settings, err)
+	}
+	if _, err := sdk.NewEngine(Spec(), b, sdk.Options{}); err == nil {
+		t.Fatal("the oracle-only runner accepted an explicit slippage limit")
 	}
 }

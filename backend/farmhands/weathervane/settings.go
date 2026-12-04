@@ -50,6 +50,8 @@ type Settings struct {
 	ModelThresholdBps int64  `json:"modelThresholdBps"`
 	NewsGate          string `json:"newsGate"`
 	ExitBeforeExpiry  bool   `json:"exitBeforeExpiry,omitempty"`
+	// MaxSlippageBps is zero when the owner did not supply a quote slippage limit.
+	MaxSlippageBps int64 `json:"maxSlippageBps,omitempty"`
 }
 
 // Defaults returns the default settings for a chain, stable, and asset: MA 50, 3% buffer, 60% share, 10 point band,
@@ -81,6 +83,7 @@ type wire struct {
 	ModelThreshold   json.RawMessage `json:"modelThresholdPct"`
 	NewsGate         *string         `json:"newsGate"`
 	ExitBeforeExpiry json.RawMessage `json:"exitBeforeExpiry"`
+	MaxSlippageBps   json.RawMessage `json:"maxSlippageBps"`
 }
 
 var addressPattern = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
@@ -96,6 +99,8 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		return Settings{}, errors.New(`schemaVersion must be "2" or "3"`)
 	case *w.SchemaVersion == "2" && w.ExitBeforeExpiry != nil:
 		return Settings{}, errors.New("exitBeforeExpiry requires weathervane.v3")
+	case *w.SchemaVersion == "2" && w.MaxSlippageBps != nil:
+		return Settings{}, errors.New("maxSlippageBps requires weathervane.v3")
 	case w.Farmhand == nil || *w.Farmhand != Name:
 		return Settings{}, errors.New(`farmhand must be "weathervane"`)
 	case w.Rulebook == nil || *w.Rulebook != Rulebook:
@@ -111,9 +116,9 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		switch string(w.ExitBeforeExpiry) {
 		case "true":
 			s.ExitBeforeExpiry = true
-		case "", "false":
+		case "":
 		default:
-			return Settings{}, errors.New("exitBeforeExpiry must be a boolean")
+			return Settings{}, errors.New("exitBeforeExpiry must be true when present")
 		}
 	}
 	ints := []struct {
@@ -129,6 +134,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		{"lossParkPct", w.LossParkPct, 8, 20, func(v int64) { s.LossParkBps = v * 100 }},
 		{"resumeNonce", w.ResumeNonce, 0, 4294967295, func(v int64) { s.ResumeNonce = v }},
 		{"fillCostAlertBps", w.FillCostAlertBps, 10, 140, func(v int64) { s.FillCostAlertBps = v }},
+		{"maxSlippageBps", w.MaxSlippageBps, 1, 500, func(v int64) { s.MaxSlippageBps = v }},
 		{"modelThresholdPct", w.ModelThreshold, MinModelThresholdPct, MaxModelThresholdPct, func(v int64) { s.ModelThresholdBps = v * 100 }},
 	}
 	for _, f := range ints {
@@ -137,7 +143,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s: %w", f.name, err)
 		}
 		if n == nil {
-			continue // only the optional fillCostAlertBps and modelThresholdPct can be absent here
+			continue // only optional values can be absent here
 		}
 		v, err := integer(*n, f.lo, f.hi)
 		if err != nil {

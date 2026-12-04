@@ -718,7 +718,7 @@ const WeathervaneV2Schema = {
 } as const;
 export const validateWeathervaneV2Shape = (value: unknown) => schemaIssues(WeathervaneV2Schema, value);
 
-export type WeathervaneV3Settings = { "schemaVersion": "3"; "farmhand": "weathervane"; "rulebook": "regime-switch-2.0.0"; "chainId": number; "stable": string; "asset": string; "maDays": number; "hysteresisPct": number; "riskOnSharePct": number; "rebalanceBandPct": number; "lossParkPct": number; "onPark": "hold" | "exit-to-cash"; "resumeNonce": number; "fillCostAlertBps"?: number; "decisionModel": "off" | "shadow" | "on"; "modelThresholdPct"?: number; "newsGate": "on" | "off"; "exitBeforeExpiry"?: boolean };
+export type WeathervaneV3Settings = { "schemaVersion": "3"; "farmhand": "weathervane"; "rulebook": "regime-switch-2.0.0"; "chainId": number; "stable": string; "asset": string; "maDays": number; "hysteresisPct": number; "riskOnSharePct": number; "rebalanceBandPct": number; "lossParkPct": number; "onPark": "hold" | "exit-to-cash"; "resumeNonce": number; "fillCostAlertBps"?: number; "decisionModel": "off" | "shadow" | "on"; "modelThresholdPct"?: number; "newsGate": "on" | "off"; "exitBeforeExpiry"?: true; "maxSlippageBps"?: number };
 const WeathervaneV3Schema = {
   "type": "object",
   "additionalProperties": false,
@@ -822,7 +822,13 @@ const WeathervaneV3Schema = {
       ]
     },
     "exitBeforeExpiry": {
-      "type": "boolean"
+      "type": "boolean",
+      "const": true
+    },
+    "maxSlippageBps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
     }
   },
   "$defs": {

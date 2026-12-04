@@ -279,12 +279,8 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	expiryExit := ver.Settings.WeathervaneV3 != nil && ver.Settings.WeathervaneV3.ExitBeforeExpiry
 	if (spec.VerifyBasis && eng.Sells() && cfg.Fills != nil) || expiryExit {
 		basis = &fills.Reconciler{Vault: k.vault, Asset: assetTok.Symbol, BuyGrant: buy, SellGrant: sell, Ledgers: cfg.Fills,
-			Logs: cfg.Logs, Receipts: f.backend, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange, StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
-	}
-	if rc, ok := basis.(*fills.Reconciler); ok {
-		if n, ok := cfg.Logs.(fills.Nonces); ok {
-			rc.Nonces = n
-		}
+			Logs: cfg.Logs, Receipts: f.backend, Nonces: f.nonces, Operator: cfg.Operator, MaxRange: cfg.MaxLogRange,
+			StatePath: filepath.Join(dir, "basis-checkpoint.json"), Now: cfg.Now}
 	}
 	fh := &farmhand.Farmhand{
 		Params: prm,

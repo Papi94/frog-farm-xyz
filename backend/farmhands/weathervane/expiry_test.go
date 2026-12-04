@@ -22,7 +22,6 @@ func TestFinalDayExit(t *testing.T) {
 	for _, set := range []string{
 		settings(nil),
 		settings(map[string]string{"schemaVersion": `"3"`}),
-		settings(map[string]string{"schemaVersion": `"3"`, "exitBeforeExpiry": "false"}),
 	} {
 		wantTrade(t, eval(t, set, market(now, 0)), sdk.ActionBuy, sdktest.USDC(20), CodeTrendBuy, "")
 	}
@@ -49,10 +48,17 @@ func TestFinalDayExit(t *testing.T) {
 		s.Asset.Sell.Remaining = big.NewInt(30_000)
 	})
 	wantTrade(t, eval(t, set, next), sdk.ActionSell, big.NewInt(30_000), CodeExpiryExit, "")
-	wantTrade(t, eval(t, set, market(expiry.Add(-time.Second), 20_000)), sdk.ActionSell, big.NewInt(20_000), CodeExpiryExit, "")
+	wantTrade(t, eval(t, set, market(expiry.Add(-expirySubmitMargin-time.Second), 20_000)), sdk.ActionSell, big.NewInt(20_000), CodeExpiryExit, "")
+	wantHold(t, eval(t, set, market(expiry.Add(-expirySubmitMargin), 20_000)), CodeExpiryCutoff, "")
+	wantHold(t, eval(t, set, market(expiry.Add(-time.Second), 20_000)), CodeExpiryCutoff, "")
 	wantHold(t, eval(t, set, market(now.Add(2*time.Hour), 0)), CodeExpiryCash, "")
-	wantHold(t, eval(t, set, market(expiry, 0)), CodeExpiryNoSell, "")
-	wantHold(t, eval(t, set, market(expiry.Add(time.Second), 0).Edit(func(s *sdk.Snapshot) { s.Asset.Sell = nil })), CodeExpiryNoSell, "")
+	flat := eval(t, set, market(expiry, 0))
+	wantHold(t, flat, CodeExpiryCash, "")
+	if field, found := flat.Hold.Field("at"); !found || field.Int != expiry.Unix() {
+		t.Fatalf("flat hold lacks the expired permit's timestamp: %+v", flat.Hold)
+	}
+	wantHold(t, eval(t, set, market(expiry.Add(time.Second), 20_000)), CodeExpiryNoSell, "")
+	wantHold(t, eval(t, set, market(expiry.Add(time.Second), 0).Edit(func(s *sdk.Snapshot) { s.Asset.Sell = nil })), CodeExpiryCashNoDate, "")
 }
 
 func TestFinalDayExitSafeguards(t *testing.T) {

@@ -120,9 +120,16 @@
       ]
     },
     "exitBeforeExpiry": {
-      "description": "When true, sell toward the stable during the final 24 hours before the sell grant expires, subject to the grant and existing trade safeguards. Defaults to false.",
+      "description": "Include true to sell toward the stable in the final 24 hours of the sell permit, leaving time for execution. Omit the field to keep ordinary trend trading.",
       "type": "boolean",
-      "default": false
+      "const": true
+    },
+    "maxSlippageBps": {
+      "description": "The most the Farmhand accepts below a fresh quote from the swap venue, in basis points of the quoted output. It bounds every trade's minimum output: alone when the vault's price check is off for a traded token, and together with the vault's oracle floor when it is on. Absent means 50 (0.5%). The guarded Uniswap adapter's own on-chain setting replaces it for swaps through that adapter.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 50
     }
   },
   "$defs": {

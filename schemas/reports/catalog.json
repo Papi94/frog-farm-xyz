@@ -969,7 +969,7 @@
       },
       "expiry-cash": {
         "group": "reason",
-        "template": "Holding {stable} until the sell permit expires at {at}.",
+        "template": "Holding {stable}. The sell permit expiry is {at}.",
         "fields": [
           {
             "key": "stable",
@@ -978,6 +978,20 @@
           {
             "key": "at",
             "kind": "time"
+          }
+        ]
+      },
+      "expiry-cash-no-date": {
+        "group": "reason",
+        "template": "Holding {stable}. There is no {asset} left to sell.",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
           }
         ]
       },
@@ -993,6 +1007,16 @@
             "key": "stable",
             "kind": "symbol"
           },
+          {
+            "key": "at",
+            "kind": "time"
+          }
+        ]
+      },
+      "expiry-exit-cutoff": {
+        "group": "reason",
+        "template": "Held. The sell permit is too close to expiry at {at}.",
+        "fields": [
           {
             "key": "at",
             "kind": "time"

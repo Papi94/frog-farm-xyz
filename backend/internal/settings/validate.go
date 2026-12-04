@@ -47,6 +47,8 @@ type Common struct {
 	Rulebook      string `json:"rulebook"`
 	ChainID       uint64 `json:"chainId"`
 	Stable        string `json:"stable"`
+	// The schema determines whether this version accepts an explicit quote slippage limit.
+	MaxSlippageBps *int `json:"maxSlippageBps,omitempty"`
 }
 
 // Trigger is one Trench Digger dip trigger. Days is 0 for drop24hPct.
