@@ -72,7 +72,10 @@ export async function verifyStream(
     const nonce = BigInt(authorization.authorization.nonce);
     const digest = result.proof.authorization!.digest;
     const priorDigest = checked.get(nonce);
-    if (previous && (sequence <= BigInt(previous.report.sequence) || BigInt(entry.report.issuedAt) < BigInt(previous.report.issuedAt))) {
+    // A higher authorization nonce starts a new epoch, where the sequence may start again (the indexer's recovery
+    // from a reporter that pinned the sequence, design.md "Backend hardening"). issuedAt never goes backwards.
+    const newEpoch = previous !== undefined && nonce > BigInt(previous.authorization.authorization.nonce);
+    if (previous && ((!newEpoch && sequence <= BigInt(previous.report.sequence)) || BigInt(entry.report.issuedAt) < BigInt(previous.report.issuedAt))) {
       rows.push({ record: entry, result: failedProof("sequence-not-increasing", result.proof) });
       continue;
     }
@@ -81,7 +84,7 @@ export async function verifyStream(
       continue;
     }
 
-    const expected = previous ? BigInt(previous.report.sequence) + 1n : startsAtBeginning ? 1n : sequence;
+    const expected = previous ? (newEpoch ? sequence : BigInt(previous.report.sequence) + 1n) : startsAtBeginning ? 1n : sequence;
     const row: ReportRow = { record: entry, result: { ...result, payload: displayPayload(result.payload) }, gap: sequence > expected ? sequence - expected : undefined };
     checked.set(nonce, digest);
     if (result.payload.kind === "decision" && result.proof.expectedSettingsHash !== undefined) {
