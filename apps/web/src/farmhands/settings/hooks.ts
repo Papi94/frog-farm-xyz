@@ -7,11 +7,13 @@ import { useConfig } from "wagmi";
 import { getConnection, writeContract } from "wagmi/actions";
 import { frogVaultAbi } from "@/abi";
 import { getHireRegistry, sameToken } from "@/config/hireRegistry";
+import { orderedGrantIds } from "@/lib/grantReplacement";
+import type { HireSettingsDraft, HostedHireAdvanced } from "@/lib/hireSettings";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import type { ActivityItem } from "@/lib/chainReads";
 import { wasSubmitted } from "@/lib/tx";
 import type { BasketPermitOptions } from "./basket";
-import { hireReadClient } from "./chainFacts";
+import { hireReadClient, readLiveHireGrantIds } from "./chainFacts";
 import { readCurrentFarmhandSettings, SettingsOwnerCheckRetryError, type SettingsChainConfig } from "./current";
 import { prepareHireReview, type HireReview, type HireScope } from "./prepare";
 import { captureHireSigningApproval, requireHireSigningReview, type HireSigningApproval } from "./signing";
@@ -50,6 +52,17 @@ export function useHireFarmhand(scope: HireScope) {
             !sameToken(call.args[0], expected) || call.args[1] !== true || !await client.readContract({
               address: vault, abi: frogVaultAbi, functionName: "isAdapterEnabled", args: [expected],
             })) throw new Error("The adapter for this settings-only update is no longer enabled.");
+      } else {
+        const calls = inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+        const grant = calls.find((call) => call.functionName === "grant");
+        const revoke = calls.find((call) => call.functionName === "revoke");
+        const operator = grant?.args[0][0]?.operator;
+        if (!operator) throw new Error("The hire review is missing its Farmhand grant.");
+        const expected = orderedGrantIds(revoke?.args[0] ?? []);
+        const live = await readLiveHireGrantIds(client, { vault, operator });
+        if (!live || live.length !== expected.length || live.some((id, index) => id !== expected[index])) {
+          throw new Error("Active Farmhand permissions changed. Reopen the hire review.");
+        }
       }
       await client.call({ account, to: vault, data });
       const connection = getConnection(wagmi);
@@ -69,6 +82,8 @@ export function useHireFarmhand(scope: HireScope) {
   return {
     registry: getHireRegistry(scope.config),
     prepareHire: (settings: unknown, options: BasketPermitOptions, operator?: Address) => prepare({ mode: "hire", settings, options, operator }),
+    prepareSignedHire: (draft: HireSettingsDraft, options: { advanced?: HostedHireAdvanced; replaceGrantIds?: readonly bigint[] } = {}) =>
+      prepare({ mode: "hire", draft, ...options }),
     prepareSettingsUpdate: (settings: unknown, operator?: Address) => prepare({ mode: "settings-only", settings, operator }),
     clearReview, sign, tx,
   };
