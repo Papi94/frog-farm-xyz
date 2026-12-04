@@ -20,6 +20,8 @@ They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist
 
 `BaseUniswapV3Positions.fork.t.sol` runs FrogVaultV2 range orders against the live v3 NonfungiblePositionManager. It uses the WETH/USDC 0.05% pool, where WETH is token0, and the cbBTC/USDC 0.05% pool, where USDC is token0. It records gas snapshots for open, close, `closeCrossed` and collect in `snapshots/FrogVaultV2-UniswapV3.json`.
 
+`BaseFrogVaultV2Venues.fork.t.sol` runs the real FrogVaultV2 with both drivers. It places v4 orders in the live hookless native-ETH/USDC 0.05% pool, places v3 and v4 orders side by side in one vault, and checks that the DynamicFee stock-pool hook is refused. It records v4 gas snapshots in `snapshots/FrogVaultV2-UniswapV4.json`.
+
 `BaseUniswapV4Positions.fork.t.sol` runs the Uniswap v4 position driver against the live PositionManager, PoolManager and Permit2. It uses the hookless native-ETH/USDC 0.05% and WETH/USDC 0.3% pools, plus hookless pools the test initialises itself, and drives the driver through `test/harness/V4VaultHarness.sol`, a stand-in for how FrogVault v2 delegatecalls it. Its pinned block is recent, so `BASE_RPC_URL=https://mainnet.base.org` also serves it when the default endpoint rate-limits.
 
 ## Range orders (FrogVaultV2)
