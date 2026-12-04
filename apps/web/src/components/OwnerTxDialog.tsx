@@ -112,7 +112,7 @@ export function OwnerTxDialog({
         )}
         <PoliteStatus>{!canSign ? "Signing is unavailable." : !simulation ? "Simulating the exact call."
           : simulation.ok ? "Simulation of the exact call succeeded." : `Simulation reverted: ${simulation.error}`}</PoliteStatus>
-        {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name} (demo mode never signs).</Notice>}
+        {!canSign && <Notice kind="info">Signing is unavailable here: connect the owner wallet on {config.name}.</Notice>}
         {canSign && !simulation && <Notice kind="info">Simulating with eth_call from your account…</Notice>}
         {simulation?.ok && <Notice kind="success">Simulation of this exact call succeeded.</Notice>}
         {simulation && !simulation.ok && <Notice kind="danger" announce={false}>Simulation reverted: {simulation.error}</Notice>}

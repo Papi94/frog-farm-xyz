@@ -3,7 +3,6 @@
 import { useCallback, useState } from "react";
 import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
-import { features } from "@/config/features";
 import type { PageRequest } from "@/lib/reports/indexer";
 import { executionMatches } from "@/lib/reports/presentation";
 import type { ReportRow } from "@/lib/reports/stream";
@@ -21,16 +20,16 @@ function argText(value: unknown): string {
 }
 
 /** Vault events as journal rows; each opens an inspector with the exact event arguments. */
-export function ActivityList({ items, chainItems, state, config, demo, permit }: {
-  items: ActivityItem[]; chainItems: ActivityItem[]; state: VaultState; config: ChainConfig; demo: boolean; permit?: bigint;
+export function ActivityList({ items, chainItems, state, config, permit }: {
+  items: ActivityItem[]; chainItems: ActivityItem[]; state: VaultState; config: ChainConfig; permit?: bigint;
 }) {
   const [open, setOpen] = useState<ActivityItem | null>(null);
   const [proof, setProof] = useState<ReportRow | null>(null);
   const [selection, setSelection] = useState<{ vault: Address; grant: bigint; page?: PageRequest }>();
   const selected = selection?.vault === state.address ? selection : undefined;
-  const grant = permit ?? selected?.grant ?? (demo ? 1n : state.grants.find((item) => !item.revoked)?.id ?? state.grants[0]?.id);
+  const grant = permit ?? selected?.grant ?? state.grants.find((item) => !item.revoked)?.id ?? state.grants[0]?.id;
   const page = selected?.grant === grant ? selected?.page : undefined;
-  const reports = useReports(config, state, chainItems, demo, grant, page);
+  const reports = useReports(config, state, chainItems, grant, page);
   const reportRows = reports.isError ? [] : reports.data?.rows ?? [];
   const executionNotes = reportRows.map((row) => ({ row, event: items.find((event) => executionMatches(row, event)) }));
   const close = useCallback(() => setOpen(null), []);
@@ -40,13 +39,13 @@ export function ActivityList({ items, chainItems, state, config, demo, permit }:
     if (grant !== undefined) setSelection({ vault: state.address, grant, page });
   };
   const text = open ? describeActivity(open, meta) : undefined;
-  const tx = open?.transactionHash && !demo ? explorerUrl(config, "tx", open.transactionHash) : undefined;
+  const tx = open?.transactionHash ? explorerUrl(config, "tx", open.transactionHash) : undefined;
   return (
     <>
-      {features.farmhandReports && <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
-        demo={demo} grant={grant} onGrant={permit === undefined && state.grants.length > 1
+      <FarmhandReports query={reports} rows={reportRows} state={state} config={config}
+        grant={grant} onGrant={permit === undefined && state.grants.length > 1
           ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
-        changePage={onPage} onProof={setProof} />}
+        changePage={onPage} onProof={setProof} />
       {items.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> On-chain events</h2>

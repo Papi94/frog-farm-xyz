@@ -7,7 +7,8 @@ import { farmhands } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { Notice, PageHeading, Passport } from "@/components/ui";
-import { baseConfig, hederaTestnetConfig } from "@/config/chains";
+import { chainConfigs } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
 
 const MAX_PORTRAIT_BYTES = 2 * 1024 * 1024;
 
@@ -36,16 +37,16 @@ export function usePortrait() {
 }
 
 export function FarmhandsScreen() {
-  const { config, pickChain, demo } = useFarm();
+  const { config, pickChain } = useFarm();
   const { vault } = useSelectedVault();
   const portrait = usePortrait();
   const [openedOn] = useState(config.id);
   const { isConnected } = useConnection();
   const { mutate: switchChain, isPending, error } = useSwitchChain();
   const configureHref = vaultHref("/configure", openedOn === config.id ? vault : undefined);
-  const chooseChain = (chainId: typeof baseConfig.id | typeof hederaTestnetConfig.id) => {
-    if (demo || !isConnected) pickChain(chainId);
-    else switchChain({ chainId }, { onSuccess: () => pickChain(chainId) });
+  const chooseChain = (chainId: SupportedChainId) => {
+    pickChain(chainId);
+    if (isConnected && chainConfigs.find((chain) => chain.id === chainId)?.factory) switchChain({ chainId });
   };
   return (
     <>
@@ -54,33 +55,34 @@ export function FarmhandsScreen() {
         title="Farmhands"
         description="Choose a strategy, then set its parameters and vault permissions."
         actions={
-          isPending ? <span className="muted" role="status">Switching network…</span> : (
+          isPending ? <span className="muted" role="status">Switching network…</span> : config.factory ? (
             <Link className="btn btn-primary" href={configureHref}>Configure {farmhands[config.farmhand].name}</Link>
-          )
+          ) : <span className="muted">Not deployed on {config.name} yet</span>
         }
       />
       <div className="flow-template-layout">
         <fieldset className="flow-template-picker">
           <legend>Select a versioned template</legend>
           <div className="flow-template-options">
-            {[baseConfig, hederaTestnetConfig].map((chain) => {
+            {chainConfigs.filter((chain) => chain.testnet || chain.id === 8453).map((chain) => {
               const hand = farmhands[chain.farmhand];
               const selected = config.id === chain.id;
               return (
                 <div key={chain.id} className={`flow-template-option ${selected ? "is-selected" : ""}`}>
                   <label className="flow-template-selector">
                     <input className="sr-only" type="radio" name="farmhand-template" checked={selected} disabled={isPending}
-                      onChange={() => chooseChain(chain.id as typeof baseConfig.id | typeof hederaTestnetConfig.id)} />
+                      onChange={() => chooseChain(chain.id as SupportedChainId)} />
                     <span>{hand.name} · {chain.name}</span>
                     {selected && <span className="flow-choice-check" aria-hidden="true"><Icon name="check" /></span>}
                   </label>
-                  <Passport farmhand={chain.farmhand}
-                    status={chain.testnet ? { label: "Testnet demo", kind: "info" } : { label: "Available", kind: "success" }}
+                  <Passport farmhand={chain.farmhand} chain={chain}
+                    status={{ label: "Not working yet", kind: "neutral" }}
                     portraitSrc={chain.farmhand === "blue-chip" ? portrait.src : undefined} />
                   <p className="flow-template-description">
-                    {chain.testnet
-                      ? "Swaps tWBTC and tUSDC through the Hedera testnet OracleSwapAdapter. Test assets only."
-                      : "Swaps USDC and supported stock tokens such as NVDAc through Uniswap v3 or an exact v4 pool."}
+                    {chain.routeUnavailable ?? (chain.id === 296
+                      ? "Uses tWBTC and tUSDC, two test tokens, through the Hedera testnet adapter."
+                      : chain.testnet ? "For test-token routes on Base Sepolia."
+                      : "Tokenized stocks are planned for Base mainnet.")}
                   </p>
                 </div>
               );
@@ -137,9 +139,6 @@ export function FarmhandsScreen() {
           Explore permissions
         </Link>
       </section>
-      {config.id === hederaTestnetConfig.id && config.tokens.length < 2 && (
-        <Notice kind="warning">The Hedera testnet demo tokens are not configured. Set the tUSDC and tWBTC addresses in the environment.</Notice>
-      )}
     </>
   );
 }

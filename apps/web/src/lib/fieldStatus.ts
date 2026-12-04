@@ -63,8 +63,8 @@ export function totalUsd(state: Pick<VaultState, "tokens">): { value?: number; p
   let value: number | undefined;
   let partial = false;
   for (const t of state.tokens) {
-    if (t.balance === undefined || t.balance === 0n) continue;
-    if (t.usdValue === undefined) partial = true;
+    if (t.balance === 0n) continue;
+    if (t.balance === undefined || t.usdValue === undefined) partial = true;
     else value = (value ?? 0) + t.usdValue;
   }
   return { value, partial };

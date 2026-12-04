@@ -5,9 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
-import { chainConfigs } from "@/config/chains";
+import { chainConfigs, getChainConfig } from "@/config/chains";
 import { configWarnings } from "@/config/env";
-import { features } from "@/config/features";
 import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
 import { shortAddress } from "@/lib/format";
@@ -15,9 +14,11 @@ import { useLocalStorage } from "@/lib/hooks";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
 import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
+import { SpotArt } from "./SpotArt";
 import { AddressText, Kv, Modal, Notice } from "./ui";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
+const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands"]);
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -27,13 +28,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
-  const { config, walletChainId, account } = useFarm();
-  const { list } = useFarmVaults();
+  const { config, walletChainId, account, pickChain } = useFarm();
+  const { isConnected } = useConnection();
+  const { list, owned, checkingRemembered } = useFarmVaults();
   const { mutate: switchChain } = useSwitchChain();
   const shedRef = useRef<HTMLDivElement>(null);
 
   const isWorldStage = WORLD_ROUTES.has(pathname);
+  const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(pathname);
   const activeVault = list[0]?.vault;
+  const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -67,15 +71,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   const closeSearch = useCallback(() => setSearch(false), []);
   const closeShed = useCallback(() => setShedOpen(false), []);
 
-  const dockItems = [
-    { href: "/", label: "Farm", icon: "field", active: pathname === "/" || pathname === "/farm" },
-    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault" },
-    { href: "/farmhands", label: "Crew", icon: "farmer", active: pathname === "/farmhands" || pathname === "/configure" },
-    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions" },
-    { href: vaultHref("/activity", activeVault), label: "Ledger", icon: "journal", active: pathname === "/activity" },
-  ];
+  const switchToChain = (id: number) => {
+    pickChain(id);
+    if (isConnected && chainConfigs.find((c) => c.id === id)?.factory) {
+      switchChain({ chainId: id as SupportedChainId });
+    }
+  };
 
-  const shedActive = ["/deploy", "/withdraw", "/revoke", "/adapters", "/settings", "/states", "/connect"].includes(pathname);
+  const dockItems = [
+    { href: "/", label: "Farm", icon: "field", active: pathname === "/" || pathname === "/farm", always: true },
+    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault", always: false },
+    { href: "/farmhands", label: "Crew", icon: "farmer", active: pathname === "/farmhands" || pathname === "/configure", always: true },
+    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions", always: false },
+    { href: vaultHref("/activity", activeVault), label: "Ledger", icon: "journal", active: pathname === "/activity", always: false },
+  ].filter((item) => Boolean(config.factory) || item.always);
+
+  const shedActive = ["/deploy", "/withdraw", "/revoke", "/adapters", "/settings", "/connect"].includes(pathname);
+  const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (
     <div className="game-shell" data-stage={isWorldStage ? "world" : "folio"}>
@@ -111,9 +123,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>
               {!account
                 ? "Your keys · Your vault"
-                : list.length === 0
-                  ? `0 farms on ${config.name}`
-                  : `${list.length} ${list.length === 1 ? "farm" : "farms"} · ${config.name}`}
+                : !config.factory
+                  ? `${config.name} · Not deployed yet`
+                  : !farmsReady
+                    ? `Checking ${config.name}…`
+                    : `${list.length} ${list.length === 1 ? "farm" : "farms"} · ${config.name}`}
             </span>
           </button>
         </div>
@@ -136,17 +150,17 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
       <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1}>
-        {(configWarnings.length > 0 || (account && walletChainId !== undefined && walletChainId !== config.id)) && (
+        {(configWarnings.length > 0 || (config.factory && account && walletChainId !== undefined && walletChainId !== config.id)) && (
           <div className="game-alerts">
             {configWarnings.length > 0 && (
               <Notice kind="warning">
                 <strong>Configuration.</strong> {configWarnings.join(" ")}
               </Notice>
             )}
-            {account && walletChainId !== undefined && walletChainId !== config.id && (
-              <Notice kind="warning">
+            {config.factory && account && walletChainId !== undefined && walletChainId !== config.id && (
+              <Notice kind="info">
                 <div className="game-alert-row">
-                  <span>Your wallet is on another network. Showing {config.name}; switch before signing.</span>
+                  <span>Your wallet is on another network. Switch it to {config.name} before signing.</span>
                   <button
                     type="button"
                     className="game-btn game-btn-wood game-btn-sm"
@@ -161,7 +175,29 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
 
         <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
-          <Suspense fallback={<p className="muted">Walking out to the meadow…</p>}>{children}</Suspense>
+          {showScreen ? (
+            <Suspense fallback={<p className="muted">Walking out to the meadow…</p>}>{children}</Suspense>
+          ) : (
+            <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
+              <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
+              <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
+              <p className="muted">
+                Frog Farm isn&apos;t live on {config.name} yet. Switch to a live testnet to plant a farm and try real on-chain permits.
+              </p>
+              <div className="game-inline-switches">
+                {liveChains.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="game-btn game-btn-gold"
+                    onClick={() => switchToChain(c.id)}
+                  >
+                    Switch to {c.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </main>
 
@@ -200,34 +236,38 @@ export function AppShell({ children }: { children: ReactNode }) {
             {shedOpen && (
               <div className="game-shed-menu" role="menu" aria-label="Tool shed">
                 <p className="game-shed-heading">The Tool Shed</p>
-                <Link role="menuitem" href="/deploy" onClick={closeShed} className="game-shed-link">
-                  <Icon name="sprout" />
-                  <span>
-                    <strong>Plant a farm</strong>
-                    <small>Deploy or adopt a vault</small>
-                  </span>
-                </Link>
-                <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
-                  <Icon name="crate" />
-                  <span>
-                    <strong>Harvest &amp; withdraw</strong>
-                    <small>Bring tokens back to your wallet</small>
-                  </span>
-                </Link>
-                <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
-                  <Icon name="gate" />
-                  <span>
-                    <strong>Stop-work gate</strong>
-                    <small>Revoke permits or look up by ID</small>
-                  </span>
-                </Link>
-                <Link role="menuitem" href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
-                  <Icon name="tools" />
-                  <span>
-                    <strong>Swap tools</strong>
-                    <small>Uniswap &amp; testnet adapters</small>
-                  </span>
-                </Link>
+                {config.factory && (
+                  <>
+                    <Link role="menuitem" href="/deploy" onClick={closeShed} className="game-shed-link">
+                      <Icon name="sprout" />
+                      <span>
+                        <strong>Plant a farm</strong>
+                        <small>Deploy or adopt a vault</small>
+                      </span>
+                    </Link>
+                    <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
+                      <Icon name="crate" />
+                      <span>
+                        <strong>Harvest &amp; withdraw</strong>
+                        <small>Bring tokens back to your wallet</small>
+                      </span>
+                    </Link>
+                    <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
+                      <Icon name="gate" />
+                      <span>
+                        <strong>Stop-work gate</strong>
+                        <small>Revoke permits or look up by ID</small>
+                      </span>
+                    </Link>
+                    <Link role="menuitem" href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
+                      <Icon name="tools" />
+                      <span>
+                        <strong>Swap tools</strong>
+                        <small>Uniswap &amp; testnet adapters</small>
+                      </span>
+                    </Link>
+                  </>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -247,18 +287,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Icon name="settings" />
                   <span>
                     <strong>Settings</strong>
-                    <small>Display, motion &amp; network info</small>
+                    <small>Display, motion &amp; network status</small>
                   </span>
                 </Link>
-                {features.showDesignRoutes && (
-                  <Link role="menuitem" href="/index" onClick={closeShed} className="game-shed-link">
-                    <Icon name="field" />
-                    <span>
-                      <strong>All screens</strong>
-                      <small>Design routes &amp; states</small>
-                    </span>
-                  </Link>
-                )}
               </div>
             )}
           </div>
@@ -288,7 +319,9 @@ function ChainSignpost() {
         onChange={(e) => {
           const id = Number(e.target.value);
           pickChain(id);
-          if (isConnected) switchChain({ chainId: id as SupportedChainId });
+          if (isConnected && chainConfigs.find((chain) => chain.id === id)?.factory) {
+            switchChain({ chainId: id as SupportedChainId });
+          }
         }}
       >
         {chainConfigs.map((c) => (
@@ -304,6 +337,7 @@ function ChainSignpost() {
 function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
   const { account, config } = useFarm();
   const { chainId } = useConnection();
+  const walletConfig = getChainConfig(chainId);
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain } = useSwitchChain();
   const [open, setOpen] = useState(false);
@@ -348,12 +382,13 @@ function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
           <Kv
             rows={[
               ["Owner wallet", <AddressText key="a" config={config} address={account} />],
-              ["Active world", `${config.name} · chain ${config.id}`],
+              ["Viewing world", `${config.name} · chain ${config.id}`],
+              ["Wallet network", walletConfig ? `${walletConfig.name} · chain ${walletConfig.id}` : chainId ? `Chain ${chainId}` : "Unknown"],
               ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
               ["Connection", "Injected browser wallet"],
             ]}
           />
-          {chainId !== config.id && (
+          {config.factory && chainId !== config.id && (
             <button
               type="button"
               className="game-btn game-btn-wood game-btn-sm"

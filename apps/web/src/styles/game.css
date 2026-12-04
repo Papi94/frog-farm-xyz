@@ -793,6 +793,81 @@ body {
   font-weight: 700;
 }
 
+.meadow-live-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e2efd2;
+  border: 1px solid #759c52;
+  color: #264a1f;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.meadow-plot-packets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.seed-packet-mini {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1.5px solid var(--ff-ink);
+  border-radius: 7px 7px 9px 9px;
+  background: linear-gradient(180deg, #fffdf5 0%, #f1e4c5 100%);
+  box-shadow: inset 0 3px 0 #d5c090, 0 2px 0 rgba(22, 46, 32, 0.3);
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.seed-packet-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.seed-packet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border: 1.5px solid #ad996e;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fffdf5 0%, #f3e7ca 100%);
+  box-shadow: inset 0 3px 0 rgba(200, 141, 64, 0.2), 0 2px 0 rgba(22, 46, 32, 0.14);
+  font-size: 0.84rem;
+}
+
+.game-undeployed-gate {
+  max-width: 560px;
+  margin: 24px auto;
+  padding: 28px 24px;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.game-undeployed-art {
+  width: 168px;
+  height: auto;
+}
+
+.game-undeployed-gate h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 2.6vw, 2.15rem);
+}
+
+.game-undeployed-gate p {
+  margin: 0;
+  max-width: 44ch;
+}
+
 .meadow-signpost h1 {
   font-family: var(--display);
   font-size: clamp(1.85rem, 3vw, 2.55rem);

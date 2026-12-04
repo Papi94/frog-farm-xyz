@@ -34,6 +34,7 @@ export function AdaptersScreen() {
       {vault && scope.origin.error && <ReadError title="Could not verify vault origin" retrying={scope.origin.isFetching} onRetry={() => void scope.origin.refetch()}>{errorMessage(scope.origin.error)}</ReadError>}
       {vault && scope.verified && scope.state.error && <ReadError title="Could not read enabled adapters" retrying={scope.state.isFetching} onRetry={() => void scope.state.refetch()}>{errorMessage(scope.state.error)}</ReadError>}
       {vault && scope.origin.data?.status === "unverified" && <Notice kind="danger">{scope.origin.data.reason} Adapter changes are not offered.</Notice>}
+      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
       <div className="flow-adapter-stack">
         {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables (see .env.example).</Notice>}
         {adapters.map((a) => (
@@ -91,7 +92,7 @@ function AdapterCard({
       <header className="vault-ledger-rail">
         <h2><Icon name="tools" /> {adapter.label}</h2>
         <div className="flow-tags">
-          <Status label={adapter.demoOnly ? "Testnet demo only" : "Configured deployment"} kind={adapter.demoOnly ? "warning" : "success"} />
+          <Status label={adapter.demoOnly ? "Testnet only" : "Configured deployment"} kind={adapter.demoOnly ? "warning" : "success"} />
           {enabled !== undefined && <Status label={enabled ? "Enabled for this vault" : "Disabled for this vault"} kind={enabled ? "info" : "neutral"} />}
         </div>
       </header>
@@ -99,12 +100,12 @@ function AdapterCard({
         <p className="small muted">
           {adapter.kind === "uniswap-v3" && "Typed swaps via SwapRouter02 exactInput"}
           {adapter.kind === "uniswap-v4" && "PoolManager unlock and swap, without Universal Router or Permit2"}
-          {adapter.kind === "oracle-swap" && "Testnet demo swaps from adapter inventory at the Chainlink price"}
+          {adapter.kind === "oracle-swap" && "Swaps test tokens from the adapter’s inventory at the Chainlink price"}
         </p>
         <Kv
           rows={[
             ["Chain", `${config.name} · ${config.id}`],
-            ["Adapter deployment", <AddressText key="a" config={scope.demo ? undefined : config} address={adapter.address} />],
+            ["Adapter deployment", <AddressText key="a" config={config} address={adapter.address} />],
             [
               "Route encoding",
               adapter.routeEncoding === "uniswap-v3-path"
@@ -123,7 +124,7 @@ function AdapterCard({
           ]}
         />
         {adapter.kind === "uniswap-v4" && <V4Pools config={config} />}
-        {adapter.demoOnly && <Notice kind="warning">Demo adapter for the Hedera testnet. It is not a market and must never be enabled in a production vault.</Notice>}
+        {adapter.demoOnly && <Notice kind="warning">Hedera testnet only. The adapter uses its own test-token inventory and must never be enabled in a production vault.</Notice>}
         <div className="actions">
           {enabled !== undefined && (
             <button type="button" className="btn btn-secondary" onClick={() => onToggle(adapter.address, !enabled)}>

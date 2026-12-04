@@ -38,6 +38,35 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return results;
 }
 
+const MAX_LOG_REQUESTS = 2_000;
+const rangeRejected = /(?:limited to a .* range|block range|ranges over .* blocks|query (?:returned more than|exceeds)|too many (?:results|logs)|response size exceeded)/i;
+
+/** Split provider-rejected log ranges. A failed or incomplete scan does not become an empty result. */
+export async function scanLogRanges<T>(ranges: readonly BlockRange[], read: (range: BlockRange) => Promise<T[]>): Promise<T[]> {
+  let requests = 0;
+  const scan = async (range: BlockRange): Promise<T[]> => {
+    if (++requests > MAX_LOG_REQUESTS) throw new Error("The RPC log scan reached its request limit. Use an RPC with wider log ranges.");
+    try {
+      return await read(range);
+    } catch (error) {
+      if (range.fromBlock >= range.toBlock || !rangeRejected.test(String(error))) throw error;
+      const mid = (range.fromBlock + range.toBlock) / 2n;
+      return [...await scan({ fromBlock: range.fromBlock, toBlock: mid }), ...await scan({ fromBlock: mid + 1n, toBlock: range.toBlock })];
+    }
+  };
+  return (await mapLimit(ranges, 4, scan)).flat();
+}
+
+function factoryRanges(config: ChainConfig, latest: bigint, limit: number): BlockRange[] {
+  const startBlock = config.factoryDeployBlock;
+  if (startBlock !== undefined && latest < startBlock) throw new Error("The RPC head is behind the factory deployment.");
+  const span = startBlock === undefined ? config.maxScanBlocks : latest - startBlock + 1n;
+  if (span > config.logChunkBlocks * BigInt(limit)) {
+    throw new Error("Factory history exceeds the bounded log scan. Use an RPC with wider log ranges.");
+  }
+  return scanRanges(latest, { startBlock, maxScanBlocks: span, chunkBlocks: config.logChunkBlocks });
+}
+
 const vaultCreatedEvent = getAbiItem({ abi: frogVaultFactoryAbi, name: "VaultCreated" });
 
 export interface ScanResult<T> {
@@ -46,7 +75,7 @@ export interface ScanResult<T> {
   toBlock: bigint;
 }
 
-/** Vaults created for `owner` by the configured factory within the bounded scan window. */
+/** Factory-created vaults owned by the wallet now, including vaults transferred to it after creation. */
 export async function fetchOwnedVaults(
   client: PublicClient,
   config: ChainConfig,
@@ -55,19 +84,21 @@ export async function fetchOwnedVaults(
   if (!config.factory) throw new Error(`No factory configured for ${config.name}.`);
   const factory = config.factory;
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const ranges = scanRanges(latest, {
-    startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks,
-    chunkBlocks: config.logChunkBlocks,
-  });
-  const chunks = await mapLimit(ranges, 4, (r) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { owner }, ...r }),
+  const ranges = factoryRanges(config, latest, MAX_LOG_REQUESTS);
+  const logs = await scanLogRanges(ranges, (range) =>
+    client.getLogs({ address: factory, event: vaultCreatedEvent, ...range, strict: true }),
   );
-  const items = chunks
-    .flat()
-    .filter((log) => sameAddress(log.address, factory))
-    .flatMap((log) => (log.args.vault ? [{ vault: log.args.vault, blockNumber: log.blockNumber }] : []));
-  return { items, fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
+  const candidates = new Map<string, { vault: Address; blockNumber: bigint | null }>();
+  for (const log of logs) {
+    if (!log.removed && sameAddress(log.address, factory) && log.args.vault) {
+      candidates.set(log.args.vault.toLowerCase(), { vault: log.args.vault, blockNumber: log.blockNumber });
+    }
+  }
+  const owned = await mapLimit([...candidates.values()], 6, async (entry) => {
+    const nowOwnedBy = await client.readContract({ address: entry.vault, abi: frogVaultAbi, functionName: "owner" });
+    return sameAddress(nowOwnedBy, owner) ? entry : undefined;
+  });
+  return { items: owned.filter((entry) => entry !== undefined), fromBlock: ranges[0]?.fromBlock ?? latest, toBlock: latest };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -79,7 +110,7 @@ export type VaultOrigin =
   | { status: "verified"; factory: Address; createdFor?: Address; blockNumber: bigint | null; transactionHash: Hex | null }
   | { status: "unverified"; reason: string };
 
-/** Most eth_getLogs requests one origin check may issue. Beyond that the result is "not found in the scanned range". */
+/** Maximum configured range count for a factory origin check. Narrower provider limits can split each range. */
 export const MAX_ORIGIN_CHUNKS = 400;
 
 export async function verifyVaultOrigin(client: PublicClient, config: ChainConfig, vault: Address): Promise<VaultOrigin> {
@@ -93,15 +124,11 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
   // Uncached: viem reuses a block number for a few seconds, which would leave a vault created in the last blocks
   // outside the scan and mark it unverified.
   const latest = await client.getBlockNumber({ cacheTime: 0 });
-  // Scan from the factory's deploy block when it is configured; otherwise only the usual bounded window.
-  const span = config.factoryDeployBlock !== undefined ? latest - config.factoryDeployBlock + 1n : config.maxScanBlocks;
-  const maxScanBlocks = span > 0n ? span : 1n;
-  let ranges = scanRanges(latest, { startBlock: config.factoryDeployBlock, maxScanBlocks, chunkBlocks: config.logChunkBlocks });
-  if (ranges.length > MAX_ORIGIN_CHUNKS) ranges = ranges.slice(-MAX_ORIGIN_CHUNKS);
-  const chunks = await mapLimit(ranges, 4, (r) =>
-    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...r }),
+  const ranges = factoryRanges(config, latest, MAX_ORIGIN_CHUNKS);
+  const logs = await scanLogRanges(ranges, (range) =>
+    client.getLogs({ address: factory, event: vaultCreatedEvent, args: { vault }, ...range, strict: true }),
   );
-  const match = chunks.flat().find((log) => sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
+  const match = logs.find((log) => !log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault));
   if (match?.args.owner) {
     return {
       status: "verified",
@@ -166,10 +193,9 @@ export async function fetchActivity(client: PublicClient, config: ChainConfig, v
     maxScanBlocks: config.maxScanBlocks,
     chunkBlocks: config.logChunkBlocks,
   });
-  const chunks = await mapLimit(ranges, 4, (r) => client.getLogs({ address: vault, events: activityEvents, ...r }));
-  const items = chunks
-    .flat()
-    .filter((log) => sameAddress(log.address, vault))
+  const logs = await scanLogRanges(ranges, (range) => client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }));
+  const items = logs
+    .filter((log) => !log.removed && sameAddress(log.address, vault))
     .map(
       (log): ActivityItem => ({
         kind: log.eventName as ActivityKind,
@@ -264,7 +290,7 @@ async function readUsd(
       client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "decimals" }),
     ]);
     const updatedAt = round[3];
-    if (nowSeconds - updatedAt > BigInt(maxAgeSeconds)) return { priceUpdatedAt: updatedAt };
+    if (updatedAt <= 0n || updatedAt > nowSeconds || nowSeconds - updatedAt > BigInt(maxAgeSeconds)) return { priceUpdatedAt: updatedAt };
     return { usdValue: usdEstimate(raw, tokenDecimals, round[1], feedDecimals), priceUpdatedAt: updatedAt };
   } catch {
     return {};

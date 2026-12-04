@@ -49,7 +49,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   grant: GrantView;
   onClose: () => void;
 }) {
-  const { config, account, demo } = scope;
+  const { config, account } = scope;
   const vault = state.address;
   const client = usePublicClient({ chainId: config.id });
   const wagmi = useConfig();
@@ -110,18 +110,17 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       setError("Enter a valid budget, trade cap, rate limit and UTC expiry.");
       return;
     }
-    if (!demo && !client) {
+    if (!client) {
       setError("The network is unavailable. Try again to check the original grant.");
       return;
     }
 
     setReviewing(true);
     try {
-      const live = !demo && client ? await fetchReplacementSnapshot(client, vault, original) : undefined;
-      const snapshot = live ?? baseline;
+      const snapshot = await fetchReplacementSnapshot(client, vault, original);
       const different = replacementReviewError(baseline, snapshot, false);
       if (different) {
-        if (!demo) void scope.state.refetch();
+        void scope.state.refetch();
         throw new Error(different);
       }
       const replacement = replacementGrant(original, draftLimits, draftExpiry, routes);
@@ -136,10 +135,10 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
       if (validation.length > 0) throw new Error(validation.join(" "));
 
       let floors: (FloorResult | { error: string })[] | undefined;
-      if (live && client && account) {
+      if (account) {
         try {
           const simulation = buildFloorSimulation(replacementCalls(original.id, replacement), [replacement], snapshot.nextGrantId);
-          const result = await client.call({ to: vault, account, data: simulation.data, blockNumber: live.blockNumber });
+          const result = await client.call({ to: vault, account, data: simulation.data, blockNumber: snapshot.blockNumber });
           floors = result.data ? decodeFloorSimulation(result.data, simulation.floorOffset) : [{ error: "Empty RPC response." }];
         } catch (err) {
           floors = [{ error: describeRevert(err) }];
@@ -180,7 +179,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
   };
 
   const send = async () => {
-    if (!review || !client || !account || !canSign || !acknowledged || needsReview || demo) {
+    if (!review || !client || !account || !canSign || !acknowledged || needsReview) {
       throw new Error("Open a fresh review with the vault owner's wallet before signing.");
     }
     const live = await fetchReplacementSnapshot(client, vault, original);

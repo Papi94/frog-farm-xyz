@@ -59,7 +59,7 @@ export function VaultScreen() {
         {(state) => (
           <>
             <Summary scope={scope} state={state} />
-            {!scope.demo && <OwnerActionNote scope={scope} />}
+            <OwnerActionNote scope={scope} />
             <VaultSections
               key={`${scope.config.id}:${state.address}:${requestedTab}:${requestedPermit}:${action}`}
               scope={scope}
@@ -150,8 +150,8 @@ function Summary({ scope, state }: { scope: VaultScope; state: VaultState }) {
         <div className="vault-detail-summary">
           <div>
             <strong className="vault-detail-value">{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
-            <small className="muted">{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}{scope.demo && " · Demo data"}</small>
-            <div className="vault-detail-address">Owner <AddressText config={scope.demo ? undefined : scope.config} address={state.owner} /></div>
+            <small className="muted">{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>
+            <div className="vault-detail-address">Owner <AddressText config={scope.config} address={state.owner} /></div>
           </div>
           <div className="vault-owner-tools" aria-label="Owner-only actions">
             <span className="vault-owner-label"><Icon name="lock" /> Owner only</span>
@@ -174,7 +174,6 @@ function Summary({ scope, state }: { scope: VaultScope; state: VaultState }) {
 
 function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const tx = useAdapterToggle(scope);
-  const [nameDraft, setNameDraft] = useState("");
   return (
     <>
       <section className="vault-ledger" aria-label="Balances">
@@ -201,9 +200,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
         </table>
         {state.tokens.length === 0 && <p className="vault-ledger-note">No token balances available.</p>}
         <p className="vault-ledger-note">
-          {scope.demo
-            ? "Demo balances and prices. No live market data."
-            : "USD values use each token's Chainlink feed when it is fresh. They are estimates for display; swaps are bounded by the vault's oracle floor."}
+          USD values use each token&apos;s Chainlink feed when it is fresh. They are estimates for display; swaps are bounded by the vault&apos;s oracle floor.
         </p>
       </section>
       <section className="card">
@@ -266,8 +263,8 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
         </div>
         <Kv
           rows={[
-            ["Vault", <AddressText key="v" config={scope.demo ? undefined : scope.config} address={state.address} />],
-            ["Owner", <AddressText key="o" config={scope.demo ? undefined : scope.config} address={state.owner} />],
+            ["Vault", <AddressText key="v" config={scope.config} address={state.address} />],
+            ["Owner", <AddressText key="o" config={scope.config} address={state.owner} />],
             ["Chain", `${scope.config.name} · ${scope.config.id}`],
             [
               "Factory origin",
@@ -295,22 +292,6 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
           </div>
         ))}
         {tx.dialog}
-        <form
-          className="ff-rename"
-          onSubmit={(e) => {
-            e.preventDefault();
-            scope.setName(nameDraft);
-            setNameDraft("");
-          }}
-        >
-          <label className="field">
-            <span>Field name (kept in this browser only)</span>
-            <input value={nameDraft} maxLength={40} placeholder={scope.name} onChange={(e) => setNameDraft(e.target.value)} />
-          </label>
-          <button type="submit" className="btn btn-secondary btn-small">
-            Rename field
-          </button>
-        </form>
       </section>
     </>
   );
@@ -447,23 +428,24 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
       />
     );
   }
-  const status = FIELD_STATUS[fieldStatus(state)];
   const operators = [...new Set(state.grants.map((g) => g.operator))];
+  const knownFarmhand = operators.some((operator) => operator.toLowerCase() === scope.config.farmhandOperator?.toLowerCase());
   return (
     <>
       <section className="ws-assignment-passport">
-        <Passport
+        {knownFarmhand && <Passport
           farmhand={scope.config.farmhand}
-          status={status}
+          chain={scope.config}
+          status={{ label: "Not working yet", kind: "neutral" }}
           actions={
             <Link className="btn btn-primary" href={vaultHref("/configure", scope.vault)}>
               Edit operating parameters
             </Link>
           }
-        />
+        />}
         <p className="ws-passport-note">
-          The operator {operators.map((o) => shortAddress(o)).join(", ")} runs this predefined strategy template inside the permissions your
-          vault enforces.
+          On-chain grants name {operators.map((o) => shortAddress(o)).join(", ")} as operator.
+          {knownFarmhand && " The Farmhand service is not running yet."}
         </p>
       </section>
       <div className="grid-2">
@@ -487,7 +469,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
           <Link className="btn btn-secondary" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
             View work permits
           </Link>
-          <p className="ws-support-copy">Changing a portrait or a nickname never changes authority.</p>
+          <p className="ws-support-copy">Changing a portrait never changes authority.</p>
         </section>
       </div>
     </>
@@ -510,7 +492,7 @@ function VaultActivity({ scope, state, permit }: { scope: VaultScope; state: Vau
       <p className="muted small">
         Vault events in blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()}.
       </p>
-      <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} state={state} permit={permit} config={scope.config} demo={scope.demo} />
+      <ActivityList key={`${state.address}:${permit ?? ""}`} items={items} chainItems={activity.data.items} state={state} permit={permit} config={scope.config} />
     </>
   );
 }

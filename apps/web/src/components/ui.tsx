@@ -143,12 +143,14 @@ export function Avatar({
 /** Farmhand passport: the character's identity, kept separate from its strategy template and version. */
 export function Passport({
   farmhand,
+  chain,
   status,
   compact = false,
   actions,
   portraitSrc,
 }: {
   farmhand: FarmhandId;
+  chain?: Pick<ChainConfig, "name" | "testnet">;
   status: { label: string; kind: StatusKind };
   compact?: boolean;
   actions?: ReactNode;
@@ -161,7 +163,7 @@ export function Passport({
         <span>
           <Icon name="farmer" /> FARMHAND
         </span>
-        <ChainLabel name={f.chain} />
+        <ChainLabel name={chain?.name ?? f.chain} testnet={chain?.testnet} />
       </header>
       <div className="pf-passport-main">
         <div className="pf-passport-portrait">

@@ -5,9 +5,9 @@ import { HomeNetworkSwitch } from "@/components/HomeNetworkSwitch";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { Status } from "@/components/ui";
-import { features } from "@/config/features";
+import { chainConfigs } from "@/config/chains";
 
-/** Public landing page: the prototype's hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
+/** Public landing page: the illustrated hero, ownership strip, crew, how-it-works, farm preview and chain strip. */
 export function Landing() {
   return (
     <>
@@ -20,10 +20,7 @@ export function Landing() {
         <nav className="public-nav" aria-label="Main navigation">
           <a href="#how-it-works">How it works</a>
           <Link href="/farmhands">Farmhands</Link>
-          {features.demoMode && <span className="demo-tag ff-demo-tag">DEMO DATA</span>}
-          <Link className="btn btn-secondary" href={features.demoMode ? "/farm" : "/connect"}>
-            {features.demoMode ? "Demo farm" : "Connect wallet"}
-          </Link>
+          <Link className="btn btn-secondary" href="/connect">Connect wallet</Link>
         </nav>
       </header>
       <main id="main" className="landing-main home-scene" tabIndex={-1}>
@@ -34,10 +31,10 @@ export function Landing() {
                 <span>Your farm.</span>
                 <span>Your rules.</span>
               </h1>
-              <p className="hero-subhead">Run a Farmhand from your own vault.</p>
+              <p className="hero-subhead">Set up a vault for your Farmhand.</p>
               <p>You choose which trades it can make and how much it can spend.</p>
               <div className="actions">
-                <Link className="btn btn-primary" href={features.demoMode ? "/farm" : "/connect"}>
+                <Link className="btn btn-primary" href="/connect">
                   Enter the farm <Icon name="arrow" />
                 </Link>
                 <a className="text-link home-crew-jump" href="#crew">Meet the crew <Icon name="arrow" /></a>
@@ -78,14 +75,14 @@ export function Landing() {
                 <li>
                   <Link className="home-crew-link" href="/farmhands">
                     <SpotArt asset={art.blueChipAtWork} className="home-crew-portrait" />
-                    <span><strong>{farmhands["blue-chip"].name}</strong><small>Stock Trader · Base</small></span>
+                    <span><strong>{farmhands["blue-chip"].name}</strong><small>Stock Trader · Base mainnet pending</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />
                   </Link>
                 </li>
                 <li>
                   <Link className="home-crew-link" href="/farmhands">
                     <SpotArt asset={art.hashAtWork} className="home-crew-portrait" />
-                    <span><strong>{farmhands.hash.name}</strong><small>Hedera testnet demo</small></span>
+                    <span><strong>{farmhands.hash.name}</strong><small>Testnets · Not working yet</small></span>
                     <Icon name="arrow" className="home-crew-arrow" />
                   </Link>
                 </li>
@@ -135,27 +132,25 @@ export function Landing() {
             {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised farm map artwork */}
             <img src={art.farmMap.src} alt={art.farmMap.alt} width={art.farmMap.width} height={art.farmMap.height} loading="lazy" decoding="async" />
             <Link className="btn btn-wheat home-map-link" href="/farm">
-              {features.demoMode ? "Open demo farm map" : "Open your farm map"} <Icon name="arrow" />
+              Open your farm map <Icon name="arrow" />
             </Link>
           </div>
         </section>
         <section className="chain-strip" aria-label="Chain availability">
-          <div>
-            <span className="chain-icon">−</span>
-            <span>
-              <strong>Base</strong>
-              <p>Uniswap v3 and v4 swaps.</p>
-            </span>
-            <Status label="Available" kind="success" />
-          </div>
-          <div>
-            <span className="chain-icon hedera">H</span>
-            <span>
-              <strong>Hedera testnet</strong>
-              <p>Test tokens and an oracle-priced swap adapter.</p>
-            </span>
-            <Status label="Testnet demo" kind="info" />
-          </div>
+          {chainConfigs.map((chain) => {
+            const isBase = chain.id === 8453 || chain.id === 84532;
+            return (
+              <div key={chain.id}>
+                <span className={`chain-icon ${isBase ? "" : "hedera"}`} aria-hidden="true">{isBase ? "−" : "H"}</span>
+                <span>
+                  <strong>{chain.name}</strong>
+                  <p>{chain.factory ? (chain.routeUnavailable ?? (isBase ? "Vaults and test tokens." : "Vaults, test tokens and an oracle-priced adapter."))
+                    : `Not deployed on ${chain.name} yet`}</p>
+                </span>
+                {chain.factory && <Status label={chain.testnet ? "Live testnet" : "Deployed"} kind="info" />}
+              </div>
+            );
+          })}
         </section>
       </main>
       <footer className="public-footer">
@@ -165,11 +160,9 @@ export function Landing() {
         </div>
         <nav aria-label="Footer navigation">
           <Link href="/farm">Farm map</Link>
-          <Link href="/states">UI states</Link>
           <Link href="/settings">Settings</Link>
-          {features.showDesignRoutes && <Link href="/index">All screens</Link>}
         </nav>
-        <small>{features.demoMode ? "DEMO DATA / UI v0.2" : "FROG FARM / UI v0.2"}</small>
+        <small>FROG FARM</small>
       </footer>
     </>
   );

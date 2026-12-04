@@ -1,8 +1,8 @@
-import { decodeFunctionData, type Hex, type PublicClient } from "viem";
+import { decodeFunctionData, type Address, type Hex, type PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { frogVaultAbi } from "@/abi";
 import { baseConfig } from "@/config/chains";
-import { DEMO_FIELDS, demoActivity, demoVaultState } from "@/demo/fixture";
+import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import {
   fetchReplacementSnapshot, keepSamePermitTotal, matchingReplacementRoutes, parseReplacementExpiry, remainingPermitBudget, replacementBudgetText, replacementReviewError, replacementSnapshot,
 } from "./grantReplacement";
@@ -11,16 +11,36 @@ import { buildReplacementPreview, previewToText } from "./preview";
 import { encodeSingleHop, routeHash } from "./route";
 import { encodeMulticall } from "./vaultCalls";
 
-function clover() {
-  const vault = DEMO_FIELDS[0].address;
-  const state = demoVaultState(vault)!;
-  const grant = state.grants.find((item) => item.id === 1n)!;
+function replacementFixture() {
+  const vault: Address = "0x4444444444444444444444444444444444444444";
+  const { stableToken, stockToken } = baseConfig.stockTrader!;
+  const grant: GrantView = {
+    id: 1n, operator: "0x1111111111111111111111111111111111111111", adapter: "0x2222222222222222222222222222222222222222",
+    tokenIn: stableToken, tokenOut: stockToken, maxAmountPerTrade: 250_000_000n, totalBudget: 1_000_000_000n, spent: 250_000_000n,
+    expiry: 1_798_761_540n, revoked: false, maxExecutionsPerWindow: 4, windowSeconds: 21_600, windowStart: 1_796_373_720n,
+    executionsInWindow: 1, remaining: 3n, windowResetsAt: 1_796_395_320n,
+  };
+  const state: VaultState = {
+    address: vault, owner: "0x3333333333333333333333333333333333333333", nextGrantId: 2n, omittedGrants: 0n, grants: [grant],
+    tokens: baseConfig.tokens.filter((token) => [stableToken, stockToken].includes(token.address)).map((token) => ({
+      address: token.address, symbol: token.symbol, decimals: token.decimals, balance: 500_000_000n,
+      config: { allowed: true, oracleCheckDisabled: false, feed: token.feed!.address, maxSpreadBps: 100, maxStaleness: 90_000 },
+    })),
+    adapters: [{ address: grant.adapter, enabled: true }], nowSeconds: 1_796_381_400n,
+  };
   return { vault, state, grant };
+}
+
+function creationEvent(grant: GrantView, routes: Hex[]): ActivityItem {
+  return {
+    kind: "GrantCreated", args: { grantId: grant.id, operator: grant.operator, adapter: grant.adapter, tokenIn: grant.tokenIn, tokenOut: grant.tokenOut, routeHashes: routes },
+    blockNumber: 100n, logIndex: 0, transactionHash: null,
+  };
 }
 
 describe("replace grant limits", () => {
   it("starts from unspent budget and clamps an exhausted grant at zero", () => {
-    const { grant } = clover();
+    const { grant } = replacementFixture();
     expect(remainingPermitBudget(grant)).toBe(750_000_000n);
     expect(remainingPermitBudget({ ...grant, spent: grant.totalBudget + 1n })).toBe(0n);
     expect(keepSamePermitTotal(grant, 90_000_000n)).toEqual({ totalBudget: 750_000_000n, maxAmountPerTrade: 90_000_000n });
@@ -29,20 +49,18 @@ describe("replace grant limits", () => {
   });
 
   it("explains that the new allowance is additional to the amount already spent", () => {
-    const { grant } = clover();
+    const { grant } = replacementFixture();
     expect(replacementBudgetText(grant, 750_000_000n, { symbol: "USDC", decimals: 6 })).toBe(
       "This creates a new grant. Its spend and trade counters start at zero. The Farmhand can spend up to 750 USDC more, on top of the 250 USDC already spent under grant #1.",
     );
   });
 
   it("builds one exact revoke-plus-grant multicall, preserving every original route hash", () => {
-    const { vault, state, grant } = clover();
+    const { vault, state, grant } = replacementFixture();
     const firstRoute = encodeSingleHop(grant.tokenIn, 3000, grant.tokenOut);
     const secondRoute = encodeSingleHop(grant.tokenIn, 500, grant.tokenOut);
     const routes = [routeHash(firstRoute), routeHash(secondRoute)];
-    const activity = demoActivity(vault).items.map((event) => event.kind === "GrantCreated" && event.args.grantId === grant.id
-      ? { ...event, args: { ...event.args, routeHashes: routes } }
-      : event);
+    const activity = [creationEvent(grant, routes)];
     const originalRoutes = grantCreationRoutes(grant, activity);
     expect(originalRoutes).toEqual(routes);
     const terms = {
@@ -86,8 +104,8 @@ describe("replace grant limits", () => {
   });
 
   it("requires a matching grant-created event and shows decoded routes only for matching hashes", () => {
-    const { vault, grant } = clover();
-    const activity = demoActivity(vault).items;
+    const { grant } = replacementFixture();
+    const activity = [creationEvent(grant, [routeHash(encodeSingleHop(grant.tokenIn, 3000, grant.tokenOut))])];
     expect(grantCreationRoutes(grant, [])).toBeUndefined();
     expect(grantCreationRoutes({ ...grant, tokenOut: grant.tokenIn }, activity)).toBeUndefined();
     const unknown: Hex = `0x${"7f".repeat(32)}`;
@@ -95,7 +113,7 @@ describe("replace grant limits", () => {
   });
 
   it("requires a fresh review for usage, expiry, permission, or predicted ID changes", () => {
-    const { state, grant } = clover();
+    const { state, grant } = replacementFixture();
     const saved = replacementSnapshot(state, grant);
     expect(replacementReviewError(saved, { ...saved, nowSeconds: saved.nowSeconds + 1n }, true)).toBeUndefined();
     expect(replacementReviewError(saved, { ...saved, grant: { ...grant, spent: grant.spent + 1n } }, true)).toContain("Grant usage");
@@ -109,7 +127,7 @@ describe("replace grant limits", () => {
   });
 
   it("reads the grant, window, protection and next ID at one concrete block", async () => {
-    const { state, grant, vault } = clover();
+    const { state, grant, vault } = replacementFixture();
     const snapshot = replacementSnapshot(state, grant);
     const replies = {
       getGrant: grant,

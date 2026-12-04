@@ -262,7 +262,7 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
   };
 
   const simulate = async () => {
-    if (!calldata || !client || !scope.account || scope.demo) return;
+    if (!calldata || !client || !scope.account) return;
     simulationStatus.current?.focus();
     setSimulating(true);
     setAcknowledged(false);
@@ -394,11 +394,10 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
             <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw owner call bytes">{calldata}</pre>
           </details>
           <div className="actions">
-            <button type="button" className="btn btn-secondary" onClick={simulate} disabled={simulating || !client || scope.demo || !scope.account}>
+            <button type="button" className="btn btn-secondary" onClick={simulate} disabled={simulating || !client || !scope.account}>
               {simulating ? "Simulating…" : "Simulate (eth_call)"}
             </button>
           </div>
-          {scope.demo && <Notice kind="info">Demo data: owner calls are not simulated or signed.</Notice>}
         </>
       )}
       <div ref={simulationStatus} tabIndex={-1} role="group" aria-label="Simulation result">
@@ -432,7 +431,7 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
       <div ref={transactionStatus} tabIndex={-1} role="group" aria-label="Transaction status">
         <TxStatus config={scope.config} state={tx.state} />
       </div>
-      {!scope.demo && scope.vault && (
+      {scope.vault && (
         <p className="small muted">
           Vault <AddressText config={scope.config} address={scope.vault} />
         </p>
