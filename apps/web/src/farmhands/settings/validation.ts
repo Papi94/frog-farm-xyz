@@ -1,0 +1,226 @@
+import { zeroAddress } from "viem";
+import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS } from "@/config/chains";
+import { formatTokenAmount, parseAmount } from "@/lib/format";
+import { object } from "@/lib/reports/json";
+import type { BasketAssetIntent } from "./basket";
+import {
+  validateBalancerShape, validateTrenchDiggerShape, validateWeathervaneShape,
+  type BalancerSettings, type TrenchDiggerSettings, type WeathervaneSettings,
+} from "./generated";
+import type { SettingsIssue } from "./schemaRules";
+
+export type FarmhandSettings = TrenchDiggerSettings | BalancerSettings | WeathervaneSettings;
+export type SettingsPermitGrant = {
+  grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
+  revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
+};
+export type SettingsPermitToken = {
+  address: string;
+  allowed: boolean;
+  oracleCheckDisabled: boolean;
+  feed: string;
+  maxSpreadBps: number;
+  maxStaleness: number;
+} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string });
+export type SettingsPermitContext = {
+  chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
+  tokens?: readonly SettingsPermitToken[];
+};
+type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: SettingsPermitContext }
+  | SettingsPermitContext;
+type SettingsValidation = { ok: true; settings: FarmhandSettings } | { ok: false; issues: SettingsIssue[] };
+
+export const TRENCH_DIGGER_DEFAULTS = { newsGate: "on" } as const satisfies Pick<TrenchDiggerSettings, "newsGate">;
+
+export const PUBLIC_SETTINGS_NOTES = "Notes are public on-chain and are displayed only.";
+
+export function sanitizeFarmhandNotes(text: string): string {
+  const withoutFormatting = text.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/gu, "");
+  return [...withoutFormatting.trim()].slice(0, 280).join("").trimEnd();
+}
+
+const checks = {
+  "trench-digger": validateTrenchDiggerShape,
+  balancer: validateBalancerShape,
+  weathervane: validateWeathervaneShape,
+};
+
+function getTypedSettings(input: unknown): SettingsValidation {
+  if (!object(input) || typeof input.farmhand !== "string" || !Object.hasOwn(checks, input.farmhand)) {
+    return { ok: false, issues: [{ code: "schema-invalid", path: "/farmhand", message: "Choose a supported Farmhand." }] };
+  }
+  const issues = checks[input.farmhand as keyof typeof checks](input);
+  if (issues.length) {
+    const first = issues[0];
+    return { ok: false, issues: [{
+      code: "schema-invalid", path: first.path.replace(/^\$\.?/, "/").replace(/\[(\d+)\]/g, "/$1").replaceAll(".", "/"),
+      message: first.message,
+    }] };
+  }
+  return { ok: true, settings: input as FarmhandSettings };
+}
+
+const tokenRules = {
+  "token-not-allowed": "Whitelist this token in the vault.",
+  "oracle-check-disabled": "Enable the oracle check and configure a feed for this token.",
+  "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
+  "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
+  "feed-stale": "The token’s price feed is stale.",
+  "feed-answer-invalid": "The token’s price feed must return a positive answer.",
+} as const;
+
+function permitTokenIssues(
+  stable: string, assets: readonly { token: string; path: string }[], permit?: SettingsPermitContext,
+): SettingsIssue[] {
+  if (!permit || !permit.tokens) return [];
+  const ranked = new Map<keyof typeof tokenRules, string[]>();
+  const add = (code: keyof typeof tokenRules, path: string) => {
+    const paths = ranked.get(code);
+    if (paths) paths.push(path);
+    else ranked.set(code, [path]);
+  };
+  for (const { token, path } of [{ token: stable, path: "/stable" }, ...assets]) {
+    const setting = permit.tokens.find(({ address }) => address.toLowerCase() === token);
+    if (!setting?.allowed) {
+      add("token-not-allowed", path);
+      continue;
+    }
+    if (setting.oracleCheckDisabled || setting.feed.toLowerCase() === zeroAddress) {
+      add("oracle-check-disabled", path);
+      continue;
+    }
+    if (setting.maxSpreadBps > DEFAULT_SPREAD_BPS) add("spread-above-default", path);
+    if (setting.maxStaleness === 0 || setting.maxStaleness > DEFAULT_MAX_FEED_AGE_SECONDS) {
+      add("staleness-above-default", path);
+    }
+    if (setting.feedUpdatedAt !== undefined) {
+      if (setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) add("feed-stale", path);
+      if (BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
+    }
+  }
+  // Backend issues are ordered by rule, with the stable first and then assets in document order.
+  return (Object.keys(tokenRules) as (keyof typeof tokenRules)[]).flatMap((code) =>
+    (ranked.get(code) ?? []).map((path) => ({ code, path, message: tokenRules[code] })));
+}
+
+export function readFarmhandSettings(input: unknown, context: ValidationContext = {}): SettingsValidation {
+  const parsed = getTypedSettings(input);
+  if (!parsed.ok) return parsed;
+  const { settings } = parsed;
+  const permit = "grants" in context ? context : context.permit;
+  const chainId = permit?.chainId ?? context.chainId;
+  const stableDecimals = permit?.stableDecimals ?? context.stableDecimals;
+  const issues: SettingsIssue[] = [];
+  const issue = (code: string, path: string, message: string) => issues.push({ code, path, message });
+  const assets = settings.farmhand === "trench-digger" ? settings.assets.map((token, index) => ({ token, path: `/assets/${index}` }))
+    : settings.basket.map(({ asset }, index) => ({ token: asset, path: `/basket/${index}/asset` }));
+  const seen = new Set<string>();
+  for (const { token, path } of assets) if (token === settings.stable) issue("asset-is-stable", path, "Choose an asset other than the settlement token.");
+  for (const { token, path } of assets) {
+    if (seen.has(token)) issue("basket-duplicate-asset", path, "This asset already appears in the basket.");
+    seen.add(token);
+  }
+
+  if (settings.farmhand === "trench-digger") {
+    const triggers = new Set<string>();
+    settings.triggers.forEach((trigger, index) => {
+      const key = `${trigger.kind}:${"days" in trigger ? trigger.days : ""}`;
+      if (triggers.has(key)) issue("trigger-duplicate", `/triggers/${index}`, "Keep one trigger for each kind and look-back.");
+      triggers.add(key);
+    });
+  }
+
+  if (settings.farmhand === "balancer") {
+    const total = settings.basket.reduce((sum, { targetPct }) => sum + targetPct, settings.stableTargetPct);
+    if (total !== 100) issue("basket-sum", "/basket", "Asset and stable targets must add up to 100%.");
+  }
+  if (settings.farmhand === "weathervane") {
+    if (settings.basket.reduce((sum, { targetPct }) => sum + targetPct, 0) > 90) {
+      issue("basket-target-total", "/basket", "Basket targets can use up to 90%.");
+    }
+    settings.basket.forEach(({ trimAbovePct, targetPct }, index) => {
+      if (trimAbovePct <= targetPct) issue("trim-not-above-target", `/basket/${index}/trimAbovePct`, "Set the trim line above the target.");
+    });
+  }
+  if (settings.farmhand === "balancer") {
+    settings.basket.forEach(({ targetPct }, index) => {
+      if (targetPct - settings.bandPts < 1 || targetPct + settings.bandPts > 99) {
+        issue("band-outside-range", `/basket/${index}/targetPct`, "The target and band must stay within 1% and 99%.");
+      }
+    });
+  }
+  if (settings.farmhand === "weathervane" && settings.execution === "orders") {
+    issue("execution-unavailable", "/execution", "Range orders require a vault that supports them.");
+  }
+
+  if (chainId !== undefined && settings.chainId !== chainId) issue("chain-mismatch", "/chainId", "Choose settings for this chain.");
+  const live = (from: string, to: string) => permit?.grants.reduce<SettingsPermitGrant | undefined>((best, grant) => {
+    if (grant.revoked || grant.expiry <= permit.now || grant.in.toLowerCase() !== from || grant.out.toLowerCase() !== to) return best;
+    return !best || BigInt(grant.grantId) > BigInt(best.grantId) ? grant : best;
+  }, undefined);
+  const buys = assets.map(({ token }) => live(settings.stable, token));
+  if (permit) {
+    assets.forEach(({ path }, i) => {
+      if (!buys[i]) issue("buy-not-granted", path, "Add an active buy permit for this asset.");
+    });
+    if (settings.farmhand !== "trench-digger") {
+      for (const { token, path } of assets) {
+        if (!live(token, settings.stable)) issue("sell-not-granted", path, "Add an active sell permit for this asset.");
+      }
+    }
+  }
+
+  const amountPath = settings.farmhand === "trench-digger" ? "/buySize" : "/stepUsd";
+  if (settings.farmhand !== "weathervane" && stableDecimals !== undefined) {
+    const amount = parseAmount(settings.farmhand === "trench-digger" ? settings.buySize : settings.stepUsd, stableDecimals);
+    if (amount === undefined) issue("amount-precision", amountPath, "Use a size that fits the settlement token’s precision.");
+    else {
+      for (const grant of buys) {
+        if (!grant) continue;
+        const cap = BigInt(grant.maxAmountPerTrade);
+        if (amount > cap) issue("amount-above-cap", amountPath, "The size must fit the active buy permit.");
+        if (settings.farmhand === "trench-digger" && settings.deeperDipMultiplier !== undefined &&
+            deeperBuySize(amount, settings.deeperDipMultiplier) > cap) {
+          issue("amount-above-cap", "/deeperDipMultiplier", "The largest deeper-dip buy must fit the active permit.");
+        }
+      }
+    }
+  }
+  if (settings.farmhand === "trench-digger") {
+    for (const grant of buys) {
+      if (grant && settings.maxBuysPerDay > grant.maxExecutionsPerWindow * Math.ceil(86_400 / grant.windowSeconds)) {
+        issue("max-buys-above-rate", "/maxBuysPerDay", "Lower the daily buy count to fit the active permit.");
+      }
+    }
+  }
+  issues.push(...permitTokenIssues(settings.stable, assets, permit));
+  return issues.length ? { ok: false, issues } : parsed;
+}
+
+export function deeperBuySize(raw: bigint, multiplier: number | undefined): bigint {
+  if (multiplier === undefined) return raw;
+  const [whole, fraction = ""] = multiplier.toString().split(".");
+  const numerator = BigInt(whole + fraction);
+  const denominator = 10n ** BigInt(fraction.length);
+  return raw * numerator * numerator / (denominator * denominator);
+}
+
+export function settingsBasket(settings: FarmhandSettings, stableDecimals: number): BasketAssetIntent[] {
+  if (settings.farmhand === "trench-digger") {
+    const raw = parseAmount(settings.buySize, stableDecimals);
+    if (raw === undefined) throw new Error("The buy size must fit the settlement token’s precision.");
+    const amount = formatTokenAmount(deeperBuySize(raw, settings.deeperDipMultiplier), stableDecimals);
+    return settings.assets.map((token) => ({ token, sides: ["buy"], requiredBuyStable: amount }));
+  }
+  return settings.basket.map(({ asset, targetPct }) => ({
+    token: asset, weight: targetPct, sides: ["buy", "sell"],
+    requiredBuyStable: settings.farmhand === "balancer" ? settings.stepUsd : undefined,
+  }));
+}
+
+/** App hire policy for a six-hour permit. Kept separate from the published wire-format parity rules. */
+export function hireCadenceIssue(settings: FarmhandSettings, windowHours = 6): SettingsIssue | undefined {
+  if (settings.farmhand === "trench-digger" && (settings.cooldownHours < 6 || settings.cooldownHours % windowHours !== 0)) {
+    return { path: "/cooldownHours", code: "cadence-alignment", message: "Choose a cooldown of at least six hours in whole permit windows." };
+  }
+}
