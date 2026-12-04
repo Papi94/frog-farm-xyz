@@ -141,8 +141,11 @@ func run(args []string) (err error) {
 
 	resolver := &route.Resolver{ChainID: cfg.Chain.ChainID}
 	for _, s := range cfg.Chain.Uniswap.StaticRoutes {
-		p, _ := s.Bytes() // validated at load
-		resolver.Static = append(resolver.Static, route.Static{TokenIn: s.TokenIn, TokenOut: s.TokenOut, Path: p})
+		r, err := s.Route() // validated at load
+		if err != nil {
+			return err
+		}
+		resolver.Static = append(resolver.Static, r)
 	}
 	if cfg.UniswapAPIKey.IsSet() {
 		api, err := route.NewUniswap(cfg.Chain.Uniswap.TradingAPIURL, cfg.UniswapAPIKey, 10*time.Second, nil)

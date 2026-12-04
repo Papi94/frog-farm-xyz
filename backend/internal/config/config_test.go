@@ -45,6 +45,24 @@ func TestParseChainRejects(t *testing.T) {
 		"bad route": func(m map[string]any) {
 			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["path"] = "0xabc"
 		},
+		"route without encoding": func(m map[string]any) {
+			delete(m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any), "encoding")
+		},
+		"unknown route encoding": func(m map[string]any) {
+			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["encoding"] = "v2-path"
+		},
+		"route in the wrong encoding": func(m map[string]any) {
+			m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)["encoding"] = "token-pair"
+		},
+		"route reversed": func(m map[string]any) {
+			r := m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)
+			r["from"], r["to"] = r["to"], r["from"]
+		},
+		"route token not configured": func(m map[string]any) {
+			r := m["uniswap"].(map[string]any)["staticRoutes"].([]any)[0].(map[string]any)
+			r["encoding"], r["to"] = "token-pair", "0x0000000000000000000000000000000000000bb8"
+			r["path"] = "0x833589fcd6edb6e08f4c7c32d4f71b54bda029130000000000000000000000000000000000000bb8"
+		},
 		"bad timezone":    func(m map[string]any) { m["marketHours"].(map[string]any)["timezone"] = "Mars/Olympus" },
 		"bad weekday":     func(m map[string]any) { m["marketHours"].(map[string]any)["weekdays"] = []string{"Funday"} },
 		"ttl too long":    func(m map[string]any) { m["execution"].(map[string]any)["decisionTtlSeconds"] = 5000 },

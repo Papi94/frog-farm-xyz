@@ -1,6 +1,7 @@
 // Package route finds adapter routes for a swap: a Uniswap Trading API quote (advisory only) converted to a packed v3
-// path, and configured static routes as a fallback. The vault only executes routes whose keccak256 hash the grant
-// allows, and the policy checks that on-chain before using any candidate.
+// path, and configured static routes as a fallback. Each static route names its encoding (v3-path, token-pair, or
+// v4-poolkey) and is validated strictly against the swap's tokens. The vault only executes routes whose keccak256 hash
+// the grant allows, and the policy checks that on-chain before using any candidate.
 package route
 
 import (
@@ -50,9 +51,13 @@ var (
 // Candidate is one route the policy may try.
 type Candidate struct {
 	Source string `json:"source"`
-	Path   []byte `json:"-"`
+	// Encoding is how the adapter reads Path.
+	Encoding Encoding `json:"encoding"`
+	Path     []byte   `json:"-"`
 	// PathHex is Path as 0x hex, for audit records.
 	PathHex string `json:"path"`
+	// Hash is keccak256(Path), the value the grant must allow.
+	Hash common.Hash `json:"routeHash"`
 	// AdvisoryAmountOut is the API's quoted output. It is untrusted and never used as a minimum.
 	AdvisoryAmountOut *big.Int `json:"advisoryAmountOut,omitempty"`
 }
@@ -285,6 +290,7 @@ func (c *Uniswap) Quote(ctx context.Context, r QuoteRequest) (Quote, error) {
 type Static struct {
 	TokenIn  common.Address
 	TokenOut common.Address
+	Encoding Encoding
 	Path     []byte
 }
 
@@ -312,7 +318,7 @@ func (r *Resolver) Candidates(ctx context.Context, tokenIn, tokenOut common.Addr
 		} else if p, err := V3Path(q, tokenIn, tokenOut); err != nil {
 			notes = append(notes, "uniswap api: "+err.Error())
 		} else {
-			out = append(out, newCandidate(SourceUniswapAPI, p, q.AmountOut()))
+			out = append(out, newCandidate(SourceUniswapAPI, EncodingV3Path, p, q.AmountOut()))
 		}
 	} else {
 		notes = append(notes, "uniswap api: no API key, using static routes")
@@ -321,8 +327,8 @@ func (r *Resolver) Candidates(ctx context.Context, tokenIn, tokenOut common.Addr
 		if s.TokenIn != tokenIn || s.TokenOut != tokenOut {
 			continue
 		}
-		if !V3PathConnects(s.Path, tokenIn, tokenOut) {
-			notes = append(notes, "static route does not connect the pair")
+		if err := s.Encoding.Validate(s.Path, tokenIn, tokenOut); err != nil {
+			notes = append(notes, "static route skipped: "+err.Error())
 			continue
 		}
 		dup := false
@@ -332,20 +338,17 @@ func (r *Resolver) Candidates(ctx context.Context, tokenIn, tokenOut common.Addr
 			}
 		}
 		if !dup {
-			out = append(out, newCandidate(SourceStatic, s.Path, nil))
+			out = append(out, newCandidate(SourceStatic, s.Encoding, s.Path, nil))
 		}
 	}
 	return out, notes
 }
 
-func newCandidate(src string, p []byte, adv *big.Int) Candidate {
-	return Candidate{Source: src, Path: p, PathHex: "0x" + common.Bytes2Hex(p), AdvisoryAmountOut: adv}
+func newCandidate(src string, enc Encoding, p []byte, adv *big.Int) Candidate {
+	return Candidate{Source: src, Encoding: enc, Path: p, PathHex: "0x" + common.Bytes2Hex(p), Hash: Hash(p), AdvisoryAmountOut: adv}
 }
 
 // V3PathConnects reports whether a packed v3 path is well formed and starts and ends at the given tokens.
 func V3PathConnects(p []byte, tokenIn, tokenOut common.Address) bool {
-	if len(p) < 43 || (len(p)-20)%23 != 0 || (len(p)-20)/23 > MaxV3Hops {
-		return false
-	}
-	return common.BytesToAddress(p[:20]) == tokenIn && common.BytesToAddress(p[len(p)-20:]) == tokenOut
+	return EncodingV3Path.Validate(p, tokenIn, tokenOut) == nil
 }

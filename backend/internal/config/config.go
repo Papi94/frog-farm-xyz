@@ -24,6 +24,7 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/params"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 )
 
 // Environment variable names.
@@ -72,7 +73,10 @@ type Token struct {
 type StaticRoute struct {
 	TokenIn  common.Address `json:"from"`
 	TokenOut common.Address `json:"to"`
-	// Path is the packed Uniswap v3 path as 0x hex.
+	// Encoding names how the grant's adapter reads Path: "v3-path" (UniswapV3Adapter), "token-pair"
+	// (OracleSwapAdapter), or "v4-poolkey" (UniswapV4Adapter). It is required, so a route is never guessed.
+	Encoding string `json:"encoding"`
+	// Path is the route as 0x hex, in the named encoding.
 	Path string `json:"path"`
 }
 
@@ -482,9 +486,14 @@ func (c Chain) Validate() error {
 	if len(c.Uniswap.StaticRoutes) > 32 {
 		return errors.New("too many static routes")
 	}
-	for _, r := range c.Uniswap.StaticRoutes {
-		if _, err := r.Bytes(); err != nil {
-			return err
+	for i, r := range c.Uniswap.StaticRoutes {
+		if _, err := r.Route(); err != nil {
+			return fmt.Errorf("uniswap.staticRoutes[%d]: %w", i, err)
+		}
+		_, okIn := c.Token(r.TokenIn)
+		_, okOut := c.Token(r.TokenOut)
+		if !okIn || !okOut {
+			return fmt.Errorf("uniswap.staticRoutes[%d]: from and to must be configured tokens", i)
 		}
 	}
 	if u, err := url.Parse(c.Uniswap.TradingAPIURL); err != nil || u.Scheme != "https" {
@@ -537,6 +546,22 @@ func parseWei(s string) (uint64, bool) {
 func (e Execution) MaxFeePerGas() uint64 {
 	v, _ := parseWei(e.MaxFeePerGasWei)
 	return v
+}
+
+// Route decodes the static route and validates it strictly in its encoding for the from and to tokens.
+func (r StaticRoute) Route() (route.Static, error) {
+	enc, err := route.ParseEncoding(r.Encoding)
+	if err != nil {
+		return route.Static{}, err
+	}
+	p, err := r.Bytes()
+	if err != nil {
+		return route.Static{}, err
+	}
+	if err := enc.Validate(p, r.TokenIn, r.TokenOut); err != nil {
+		return route.Static{}, err
+	}
+	return route.Static{TokenIn: r.TokenIn, TokenOut: r.TokenOut, Encoding: enc, Path: p}, nil
 }
 
 // Bytes decodes the static route path.
