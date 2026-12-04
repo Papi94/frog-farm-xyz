@@ -2,7 +2,7 @@
 
 This is the Go orchestrator for the Stock Trader Farmhand. Each tick reads a bounded snapshot of vault and oracle state and asks a decision provider for `hold`, `buy`, or `sell`. Policy then turns that answer into a `decision.v1`. The orchestrator simulates `FrogVault.execute` from the operator address and submits the swap only when validation and simulation both pass. Every tick appends a record to a JSONL audit log. When [signed reporting](#signed-reports) is configured, a background reporter then sends the tick to the indexer as a signed report.
 
-Requirements: Go 1.26 or later. `go.mod` pins the build toolchain to go1.27.4, so with `GOTOOLCHAIN=auto` (the Go default) an older local Go downloads that toolchain, verified through the Go checksum database. If your environment sets `GOTOOLCHAIN=path`, install go1.27.4 or run `GOTOOLCHAIN=auto go build ./cmd/farmhand`.
+Requirements: Go 1.26 or later. `go.mod` pins the build toolchain to go1.27.4, so with `GOTOOLCHAIN=auto` (the Go default) an older local Go downloads that toolchain, verified through the Go checksum database. If your environment sets `GOTOOLCHAIN=path`, install go1.27.4 or run `GOTOOLCHAIN=auto go build -o bin/farmhand ./cmd/farmhand`.
 
 `RPC_URL` must use `https` or `wss`. Plain `http` or `ws` is accepted only for loopback hosts, such as a local anvil node, because the orchestrator signs with the operator key.
 
@@ -50,25 +50,28 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/policy` | Answer, parameters, and chain state to a hold or swap decision. |
 | `internal/exec` | `eth_call` simulation, operator signing, submission, receipt, and `Executed` event. |
 | `internal/audit` | Append-only JSONL records with secrets redacted. |
-| `internal/farmhand` | One tick, wiring the packages above. |
+| `internal/farmhand` | One tick, wiring the packages above, and the bridge that runs an SDK strategy inside it. |
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
-| `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. |
+| `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. `plugins.go` links in the SDK strategies. |
+| `farmhand/sdk`, `farmhand/sdk/sources`, `farmhand/sdk/guards`, `farmhand/sdk/sdktest` | The public Farmhand SDK: interfaces, the pure engine, Coinbase and Chainlink signal sources, reusable guards, and test helpers. See [farmhand/sdk/README.md](farmhand/sdk/README.md). |
+| `farmhands/trenchdigger`, `farmhands/schedulebuyer` | SDK Farmhands: Trench Digger, on the default roster, and the schedule buyer, Hopper's port and the smallest example. |
+| `examples/farmhand-template` | A minimal Farmhand to copy, with a walkthrough. See [examples/farmhand-template/README.md](examples/farmhand-template/README.md). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
 ## Usage
 
 ```sh
 cd backend
-go build ./cmd/farmhand
+go build -o bin/farmhand ./cmd/farmhand   # backend/farmhand/ is the SDK directory, so name the binary
 
 # Simulate one tick. Never signs or submits. Without OPERATOR_KEY_FILE, simulates from the grant's operator.
-FARMHAND_MOCK_ANSWER=buy:0.9 ./farmhand --dry-run \
+FARMHAND_MOCK_ANSWER=buy:0.9 ./bin/farmhand --dry-run \
   --chain-config config/base.json --params path/to/stock-trader.json
 
 # Live loop: signs with the scoped operator key and submits only after validation and simulation pass.
 OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.key \
-  ./farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
+  ./bin/farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
 ```
 
 | Flag | Meaning |
@@ -78,6 +81,9 @@ OPERATOR_KEY_FILE=/secure/operator.key TYPESAFE_API_KEY_FILE=/secure/typesafe.ke
 | `--audit-log` | Append-only JSONL audit file. Default `farmhand-audit.jsonl`. Signed or submitted trades in it count toward the cooldown and daily limit after a restart. A signed transaction whose send failed still counts, because the node may have accepted it. It is the only source of that history; see [Trade limits across restarts and instances](#trade-limits-across-restarts-and-instances). |
 | `--interval` | Run a tick every interval. `0`, the default, runs one tick. The minimum is 30s. |
 | `--dry-run` | Simulate only. Never signs or submits. |
+| `--strategy` | Decide with a registered SDK strategy, such as `trench-digger`, instead of the parameter file's provider. See [Farmhand SDK strategies](#farmhand-sdk-strategies). |
+| `--settings` | The SDK strategy's settings document, such as a `trench-digger.v1` file. Required with `--strategy`. |
+| `--market` | The asset's reference market for SDK signals, such as `BTC-USD`. Defaults from the token symbol for BTC, ETH, HBAR, and LINK tokens and their wrapped and test forms. |
 
 The chain config holds the deployment settings for one chain: chain ID, RPC URL, sequencer uptime feed (zero address when there is none, as on Hedera), tokens with their Chainlink feeds, static routes, the Uniswap API URL, market hours, and execution bounds. The parameter file holds the owner's operating choices: vault, grant IDs, tokens, size, limits, and provider. The two files must agree on the chain ID and tokens.
 
@@ -180,6 +186,26 @@ Only the Hedera testnet profile exists. Mainnet also needs news integrity rules,
 
 **Weathervane (not registered).** The package has the pure parts of the Weathervane BTC accumulator: the almanac scorecard (T1 to T6, the market score without the field mix, firm leans only), the weather bucket, and the pre-trade guide rules R1 to R8, R28, R18, R20, R24, and R25. `EvaluatePhaseA` trades a firm lean at the small tier when its side is still allowed. A decision model reading, when given, is only recorded as a shadow of what the model would have confirmed; it never changes the verdict or the tier.
 
+### Farmhand SDK strategies
+
+Strategies built on the [Farmhand SDK](farmhand/sdk/README.md) are selected with `--strategy` and configured with `--settings`. The parameter file still supplies the chain, vault, grants, and tokens; its provider is not asked. Each tick runs the policy gate, then the SDK engine, then `Policy.DecideSized`, which repeats every on-chain check and sets the minimum output to the vault floor, and then the usual decision round trip, simulation, signing, audit record, and reports. The audit record carries the engine outcome under `sdk`. Decisions name the strategy and the provider `rules` with the rulebook id as the model.
+
+| Name | Default roster | What it does |
+| --- | --- | --- |
+| `trench-digger` | yes | Buys when a 24-hour drop, a distance below the N-day high, or a distance below the N-day average reaches the owner's threshold, with optional deeper-dip tiers, a cooldown, and a daily limit. Coinbase price, cross-checked against Chainlink. Never sells. Settings: `trench-digger.v1`. |
+| `schedule-buyer` | no | Hopper on the SDK: a fixed amount every `cadenceHours`, with Hopper's reference-price check. Never sells. Settings: `schedule-buyer.v1`. |
+
+```sh
+./bin/farmhand --dry-run --chain-config <chain.json> --params <params.json> \
+  --strategy trench-digger --settings <trench-digger.json>
+```
+
+To backtest Trench Digger on hourly closes (CSV `ts_unix,close`):
+
+```sh
+go run ./farmhands/trenchdigger/backtest -csv btc_usd_1h.csv,eth_usd_1h.csv -market BTC-USD,ETH-USD
+```
+
 ## Uniswap Trading API
 
 The client only calls `POST /v1/quote`, with `type: EXACT_INPUT`, `protocols: [V2, V3, V4]`, and the vault as the swapper. It requires `routing == "CLASSIC"` and converts the quote only when it has a single path of `v3-pool` hops that connects the grant's tokens. The quoted output is recorded as advisory and never used as a minimum. The orchestrator never calls `/swap` and never forwards API calldata. v4 routes, split routes, and UniswapX quotes fall back to the static route. The test fixtures in `internal/route/testdata` follow the documented response shape; they were written for tests, not captured from the live API.
@@ -217,7 +243,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
 
    ```sh
    OPERATOR_KEY_FILE=/secure/operator.key REPORTER_KEY_FILE=/secure/reporter.key \
-     ./farmhand authorize-reporter --params path/to/stock-trader.json --expires-in 720h \
+     ./bin/farmhand authorize-reporter --params path/to/stock-trader.json --expires-in 720h \
      --out /secure/reporter-authorization.json
    ```
 
@@ -228,7 +254,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
    ```sh
    OPERATOR_KEY_FILE=/secure/operator.key REPORTER_KEY_FILE=/secure/reporter.key \
    REPORTER_AUTHORIZATION_FILE=/secure/reporter-authorization.json INDEXER_INGEST_URL=http://100.101.102.103:8081 \
-     ./farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
+     ./bin/farmhand --chain-config config/base.json --params path/to/stock-trader.json --interval 5m
    ```
 
    At startup the farmhand verifies the authorization signatures. It requires the file's chain, vault, and operator to match its own, and every authorization that is not a revocation to name the reporter key's address. A mismatch stops startup. If the file revokes or omits every configured grant, the farmhand logs a warning and runs with reporting off. It still delivers the file's revocations, as described in step 4.
@@ -237,7 +263,7 @@ The farmhand can push signed reports of its ticks to the indexer, as specified i
 
    ```sh
    OPERATOR_KEY_FILE=/secure/operator.key INDEXER_INGEST_URL=http://100.101.102.103:8081 \
-     ./farmhand authorize-reporter --params path/to/stock-trader.json --revoke \
+     ./bin/farmhand authorize-reporter --params path/to/stock-trader.json --revoke \
      --out /secure/reporter-authorization.json --submit
    ```
 

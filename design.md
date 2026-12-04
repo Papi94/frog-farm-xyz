@@ -67,10 +67,36 @@ The default decision provider is Liquid's `d1.3-ultra` decision model, reached t
 
 A strategy returns only hold, buy, or sell with a confidence, and every hold carries a typed reason and the rule that decided it. Code sizes each trade within the grant, and the minimum output is always the vault's oracle floor for that amount. Strategies are selected from a registry: the model strategies `jev`, `mock`, and `openrouter`, and rules strategies.
 
-- **Hopper, the Steady Buyer (`rules.dca`).** It buys a fixed amount on a fixed schedule until its budget is spent and never sells. It skips a buy only when the permit, the budget, its own records, prices, the stablecoin peg, the trade cost, gas, or adapter inventory look wrong. It uses no model and no news, and it has no drawdown stop, because stopping a buy-only strategy after a fall would only stop it buying when it is meant to. The owner's stop is revoking the permit. Only the testnet profile exists; mainnet waits for news integrity checks.
+- **Trench Digger (`trench-digger`, SDK).** On the default roster; see [Farmhand SDK](#farmhand-sdk).
+- **Hopper, the Steady Buyer (`rules.dca`).** Now an example, not on the default roster; the SDK port is the schedule buyer. It buys a fixed amount on a fixed schedule until its budget is spent and never sells. It skips a buy only when the permit, the budget, its own records, prices, the stablecoin peg, the trade cost, gas, or adapter inventory look wrong. It uses no model and no news, and it has no drawdown stop, because stopping a buy-only strategy after a fall would only stop it buying when it is meant to. The owner's stop is revoking the permit. Only the testnet profile exists; mainnet waits for news integrity checks.
 - **Weathervane (in progress).** Rules decide what is allowed, a published almanac of market signals proposes a direction, and the decision model may later confirm it. The first phase trades only firm almanac leans at a small size, with the model running in shadow: its reading is recorded and never changes the action. Unknown inputs are scored in the direction that blocks a trade, and news can only remove actions.
 
 A later release can ask independent providers to approve the same canonical action by quorum. Bind approvals to the chain, vault, action, limits, expiry, and nonce. Keep on-chain authorization and risk checks in place for quorum-approved actions.
+
+### Farmhand SDK
+
+New Farmhands are written against a public SDK, `backend/farmhand/sdk`, and registered at compile time. The SDK splits a Farmhand into the part that decides and the part that acts, and gives strategy authors only the first.
+
+- **What a strategy writes.** A strategy reads a snapshot and returns an intent: hold, buy, or sell the focus asset, with a size request. It also returns typed reasons: a code such as `no-dip` and typed fields such as a percentage, a price, or an amount, never free text. Each code has a plain-language journal template. A strategy declares the signal sources it reads, its settings schema, whether it may sell, and optional guards and a sizer.
+- **What the snapshot holds.** The tick time, the chain and block, the vault's balances, the vault's oracle prices and token spreads, the buy and sell grants with their caps, budgets, expiry, and rate windows, the fetched signal readings with their freshness, the decoded settings, and the Farmhand's own trade book. Each strategy, guard, and sizer call receives its own copy.
+- **Signal sources.** A source has a name and a fetch that returns a typed reading stamped with its source, the time the data describes, and its maximum age. The built-in sources read Coinbase Exchange's keyless public market data and Chainlink rounds over any RPC. They bound time and response size, parse strictly, retry transient failures with backoff, and keep URLs out of errors. New source roles are registered the same way strategies are.
+- **The engine.** A pure evaluation, in the SDK so authors can test against it, applies a fixed order and the first stage that says no settles the tick: the input, the permit (live, unexpired, budget left, a trade left in the window), the vault's price feeds, the freshness of required signals, guards before the strategy, the strategy, checks on its intent, the sizer, the clamp, a minimum trade size, and guards after sizing.
+- **What the runner keeps.** The runner turns an engine order into a decision through the same policy the Stock Trader uses. The policy re-reads the grant, the token settings, the rate limit, the route, and the balance on-chain, takes the smaller of the engine's amount and the grant's limits again, and sets the minimum output to the vault's oracle floor for that amount. Then come the preflights, the strict decision round trip, simulation, signing with the scoped operator key, the audit record, and signed reports.
+
+**Invariants.** These hold for every SDK strategy, and tests cover each:
+
+1. A strategy cannot set a minimum output, route, deadline, grant, or recipient. Its only outputs are an intent and typed reasons.
+2. A trade's size never exceeds the request, the per-trade cap, the remaining budget, the vault balance, or any guard cap. A strategy that asks for more is clamped, or holds when its spec asks for all or nothing. The policy applies the same limits again from the chain.
+3. Guards and sizers can only veto or lower a size.
+4. The minimum output is always the vault's oracle floor for the exact amount.
+5. Missing or stale required signals, unusable price feeds, and unusable grants hold before the strategy runs. A panic, a malformed reason, or an intent for another asset, a forbidden side, or a non-positive amount holds with a typed code.
+6. Holds and trades are audited with the engine's outcome and journal line. Holds are reported with their code. Swap decisions from SDK strategies carry the provider name `rules` and the rulebook id; the v1 report schemas do not list `rules`, so those decision reports are skipped until the v2 schemas add it, while execution-context reports still go out.
+
+**Trench Digger.** Trench Digger replaces Hopper on the default roster. It buys when the market dips by the amounts the owner sets and never sells: a 24-hour drop, a distance below the N-day high, or a distance below the N-day average, any one of which can fire. Optional size tiers ask for more on deeper dips, always clamped to the permit. A cooldown and a daily limit pace it. Its current price comes from Coinbase by default and is always cross-checked against the asset's Chainlink round; when the two differ by more than the owner's limit, it holds. Its history comes from Coinbase candles, and a trigger whose history is missing never fires. Over hourly BTC and ETH data from February 2025 to December 2026, the combined default triggers bought at an average price 8 to 12 percent below weekly DCA at the same spend, but most of that came from spending more while prices fell: against the same buys moved to random hours within 15 days, the timing itself was worth about 1 to 2.5 percent. It lost money whenever the market fell, like any buyer.
+
+**Hopper as an example.** Hopper is ported onto the SDK as the schedule buyer, the smallest example Farmhand. It stays registered so builders can read and run it but is no longer on the default roster. The original `rules.dca` strategy is unchanged.
+
+**Bring your own agent.** Owners can bring an outside agent. It works inside the same on-chain permits and reports through the same signed-report path, with a reporter key its operator authorizes. A Farmhand built on this SDK and linked into this runner gets the floor, simulation, audit log, and reports without writing them.
 
 ## Indexer and backend reporting
 
@@ -145,6 +171,7 @@ Use a Pepe Farmer art direction inspired by the DeFi farming meme. Display vault
 | --- | --- |
 | `contracts/` | Vault, permissions, typed on-chain adapters, and contract tests |
 | `backend/` | Go orchestrator, provider integration, simulations, execution audit, and signed reports |
+| `backend/farmhand/sdk/`, `backend/farmhands/`, `backend/examples/farmhand-template/` | The public Farmhand SDK and its signal sources, the SDK Farmhands (Trench Digger and the schedule buyer), and the template for new Farmhands |
 | `backend/cmd/indexer/`, `backend/internal/indexer/` | Chain indexer, signed-report ingest, and the read API for the web UI. It shares the backend module to import `internal/report` and the vault bindings |
 | `apps/web/` | Vault setup, Farmhand assignment, permissions, and activity |
 | `schemas/` | Versioned Farmhand parameter, provider decision, and signed report schemas, with report test vectors |
