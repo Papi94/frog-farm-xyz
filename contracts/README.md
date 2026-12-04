@@ -18,6 +18,12 @@ BASE_FORK_TESTS=true forge test --match-path 'test/fork/*' --network base --hard
 
 They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist.
 
+`BaseUniswapV4Positions.fork.t.sol` runs the Uniswap v4 position driver against the live PositionManager, PoolManager and Permit2. It uses the hookless native-ETH/USDC 0.05% and WETH/USDC 0.3% pools, plus hookless pools the test initialises itself, and drives the driver through `test/harness/V4VaultHarness.sol`, a stand-in for how FrogVault v2 delegatecalls it. Its pinned block is recent, so `BASE_RPC_URL=https://mainnet.base.org` also serves it when the default endpoint rate-limits.
+
+## Position drivers
+
+`src/drivers/UniswapV4PositionDriver.sol` implements `IPositionDriver` for one-sided range orders in hookless, static-fee Uniswap v4 pools, including native-ETH pools. FrogVault v2 delegatecalls it; see `design.md` for the guardrails.
+
 ## Grant limits
 
 Each grant bounds the operator with a per-trade cap, a total budget, an expiry, allowed route hashes, and a rate limit of `maxExecutionsPerWindow` successful executions per `windowSeconds` fixed window. The recommended default is 4 per 6 hours. `executionsRemaining(grantId)` returns the executions left and when the current window resets.
