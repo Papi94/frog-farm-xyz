@@ -1407,8 +1407,10 @@ func TestMigratesLegacyFailedShapes(t *testing.T) {
 	// Shape 1 (dbb54ec / 375e027): every attempt dropped, transfer "failed", drip "failed".
 	broadcastFailed := base.clone()
 	broadcastFailed.ID, broadcastFailed.IdemHash = "drip_legacy_failed", idem
-	for _, l := range broadcastFailed.Legs {
-		l.Dropped = []string{l.TxHash}
+	for i, l := range broadcastFailed.Legs {
+		// Hashes that were never mined: the reconciler must find nothing, so the drip stays unknown. (Reusing the first
+		// drip's mined hashes would let the reconciler correctly upgrade it within one tick.)
+		l.Dropped = []string{common.BytesToHash([]byte(fmt.Sprintf("never-mined-%d", i))).Hex()}
 		l.Status, l.Nonce, l.TxHash, l.RawTx, l.PinnedNonce = LegFailed, nil, "", "", nil
 	}
 	broadcastFailed.Status = StatusFailed
