@@ -8,6 +8,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {Multicall} from "@openzeppelin/contracts/utils/Multicall.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IAggregatorV3} from "./interfaces/IAggregatorV3.sol";
 import {ISwapAdapter} from "./interfaces/ISwapAdapter.sol";
 import {PriceFloor} from "./libraries/PriceFloor.sol";
 
@@ -17,26 +18,46 @@ import {PriceFloor} from "./libraries/PriceFloor.sol";
 /// execution. An operator can only call `execute` for its own active grants. Every execution is checked against the
 /// grant, the owner's per-token price settings, and the vault's own balance changes. The owner can batch setup calls
 /// with `multicall`.
+///
+/// Mainnet hardening (audit response): ownership cannot be renounced; a vault deployed with `requireOracle` (every
+/// factory outside testnets) refuses the per-token oracle opt-out, so every swap has an on-chain price floor; spreads
+/// and feed ages are capped; and a token settings change that weakens protection invalidates every existing grant that
+/// uses the token, so it never silently loosens a grant the owner already approved.
 contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     using SafeERC20 for IERC20;
 
     uint16 internal constant BPS = 10_000;
-    /// @notice Upper bound for one token's spread. A swap's allowed spread is the sum for both tokens.
-    uint16 public constant MAX_TOKEN_SPREAD_BPS = 2_500;
+    /// @notice Upper bound for one token's spread. A swap's allowed spread is the sum for both tokens, so it is at
+    /// most twice this: 10%.
+    uint16 public constant MAX_TOKEN_SPREAD_BPS = 500;
+    /// @notice Upper bound for a token's maximum feed age. Chainlink USD feeds have heartbeats of at most 24 hours.
+    uint32 public constant MAX_STALENESS = 2 days;
 
     /// @notice Owner settings for one token.
     /// @param allowed Whether grants may use the token.
     /// @param oracleCheckDisabled Explicit owner opt-out: swaps involving this token get no oracle floor and rely only
-    /// on the operator's non-zero minimum output. Unsafe for automated strategies; default Farmhands refuse it.
+    /// on the operator's non-zero minimum output. Unsafe for automated strategies; default Farmhands refuse it. Refused
+    /// when the vault has `requireOracle`.
     /// @param feed Chainlink feed quoting the token in USD. Ignored when the oracle check is disabled.
     /// @param maxSpreadBps Maximum shortfall below the oracle value attributed to this token.
-    /// @param maxStaleness Maximum feed age in seconds.
+    /// @param maxStaleness Maximum feed age in seconds, at most MAX_STALENESS.
     struct TokenConfig {
         bool allowed;
         bool oracleCheckDisabled;
         address feed;
         uint16 maxSpreadBps;
         uint32 maxStaleness;
+    }
+
+    /// @dev Stored form of TokenConfig, in one slot. `firstValidGrantId` is the lowest grant id that may still use the
+    /// token: raising it invalidates every older grant involving the token (see `setTokens`).
+    struct TokenState {
+        bool allowed;
+        bool oracleCheckDisabled;
+        address feed;
+        uint16 maxSpreadBps;
+        uint32 maxStaleness;
+        uint32 firstValidGrantId;
     }
 
     struct TokenSetting {
@@ -81,12 +102,15 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
 
     /// @notice L2 sequencer uptime feed checked before reading prices, or address(0) where none applies.
     address public immutable sequencerUptimeFeed;
+    /// @notice True when the oracle check is mandatory: no token can be allowed with the oracle check disabled, so
+    /// every grant and execution has the oracle price floor. Set by the factory for every chain except testnets.
+    bool public immutable requireOracle;
 
     uint256 public nextGrantId = 1;
     mapping(uint256 grantId => Grant) internal _grants;
     mapping(uint256 grantId => mapping(bytes32 routeHash => bool)) public isRouteAllowed;
     mapping(address adapter => bool) public isAdapterEnabled;
-    mapping(address token => TokenConfig) internal _tokens;
+    mapping(address token => TokenState) internal _tokens;
 
     event AdapterSet(address indexed adapter, bool enabled);
     event TokenSet(
@@ -97,6 +121,10 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         uint16 maxSpreadBps,
         uint32 maxStaleness
     );
+    /// @notice A `setTokens` change weakened `token`'s protection (disallowed it, turned its oracle check off, changed
+    /// its feed, or raised its spread or feed age). Every grant using `token` with an id below `firstValidGrantId` is
+    /// permanently invalidated and must be recreated under the new settings.
+    event TokenProtectionWeakened(address indexed token, uint256 firstValidGrantId);
     event GrantCreated(
         uint256 indexed grantId,
         address indexed operator,
@@ -141,9 +169,13 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     error MinOutputRequired();
     error OverSpent(uint256 spent, uint256 amountIn);
     error InsufficientOutput(uint256 received, uint256 minAmountOut);
+    error RenounceDisabled();
+    error OracleCheckRequired(address token);
+    error GrantInvalidated(uint256 grantId);
 
-    constructor(address owner_, address sequencerUptimeFeed_) Ownable(owner_) {
+    constructor(address owner_, address sequencerUptimeFeed_, bool requireOracle_) Ownable(owner_) {
         sequencerUptimeFeed = sequencerUptimeFeed_;
+        requireOracle = requireOracle_;
     }
 
     /// @notice Accepts native currency so owner calls can receive it. Only `ownerExecute` can move it out.
@@ -159,17 +191,40 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         emit AdapterSet(adapter, enabled);
     }
 
+    /// @notice Ownership cannot be renounced: an ownerless vault could never withdraw or revoke its grants.
+    function renounceOwnership() public pure override {
+        revert RenounceDisabled();
+    }
+
     /// @notice Whitelists, reconfigures, or removes tokens. Changes apply to every later execution.
+    /// @dev Tightening a token (lower spread or feed age, turning its oracle check on) applies to existing grants. A
+    /// change that weakens it (disallowing it, turning its oracle check off, changing its feed, raising its spread or
+    /// feed age) instead invalidates every existing grant that uses the token, and emits TokenProtectionWeakened. The
+    /// owner recreates any grant still wanted, reviewing it under the new settings.
     function setTokens(TokenSetting[] calldata settings) external onlyOwner {
         for (uint256 i; i < settings.length; ++i) {
             address token = settings[i].token;
             TokenConfig calldata c = settings[i].config;
             if (token == address(0)) revert ZeroAddress();
-            if (
-                c.allowed && !c.oracleCheckDisabled
-                    && (c.feed == address(0) || c.maxStaleness == 0 || c.maxSpreadBps > MAX_TOKEN_SPREAD_BPS)
-            ) revert InvalidTokenConfig(token);
-            _tokens[token] = c;
+            if (c.allowed) _validateTokenConfig(token, c);
+
+            TokenState storage prev = _tokens[token];
+            uint32 firstValid = prev.firstValidGrantId;
+            if (_weakens(prev, c)) {
+                uint256 next = nextGrantId;
+                // Unreachable in practice: it would take 2^32 grants.
+                if (next > type(uint32).max) revert InvalidTokenConfig(token);
+                firstValid = uint32(next);
+                emit TokenProtectionWeakened(token, next);
+            }
+            _tokens[token] = TokenState({
+                allowed: c.allowed,
+                oracleCheckDisabled: c.oracleCheckDisabled,
+                feed: c.feed,
+                maxSpreadBps: c.maxSpreadBps,
+                maxStaleness: c.maxStaleness,
+                firstValidGrantId: firstValid
+            });
             emit TokenSet(token, c.allowed, c.oracleCheckDisabled, c.feed, c.maxSpreadBps, c.maxStaleness);
         }
     }
@@ -240,12 +295,14 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         if (g.operator == address(0)) revert UnknownGrant(grantId);
         if (msg.sender != g.operator) revert NotOperator();
         if (g.revoked) revert GrantRevokedError(grantId);
+        if (_invalidated(grantId, g)) revert GrantInvalidated(grantId);
         if (block.timestamp > g.expiry) revert GrantExpired(grantId);
         if (block.timestamp > deadline) revert DeadlinePassed();
         if (!isAdapterEnabled[g.adapter]) revert AdapterDisabled(g.adapter);
         if (amountIn == 0) revert ZeroAmount();
         if (amountIn > g.maxAmountPerTrade) revert AmountAboveTradeLimit();
-        if (g.spent + amountIn > g.totalBudget) revert BudgetExceeded();
+        // spent never exceeds totalBudget, so this cannot underflow, and unlike spent + amountIn it cannot overflow.
+        if (amountIn > g.totalBudget - g.spent) revert BudgetExceeded();
         _consumeExecution(g);
 
         bytes32 routeHash = keccak256(route);
@@ -280,7 +337,28 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
     }
 
     function getToken(address token) external view returns (TokenConfig memory) {
-        return _tokens[token];
+        TokenState storage s = _tokens[token];
+        return TokenConfig({
+            allowed: s.allowed,
+            oracleCheckDisabled: s.oracleCheckDisabled,
+            feed: s.feed,
+            maxSpreadBps: s.maxSpreadBps,
+            maxStaleness: s.maxStaleness
+        });
+    }
+
+    /// @notice The lowest grant id that may still use `token`. Grants below it were invalidated by a settings change
+    /// that weakened the token's protection.
+    function tokenFirstValidGrantId(address token) external view returns (uint256) {
+        return _tokens[token].firstValidGrantId;
+    }
+
+    /// @notice True when a later token settings change weakened the protection of either of the grant's tokens. An
+    /// invalidated grant can never execute again, like a revoked one.
+    function grantInvalidated(uint256 grantId) external view returns (bool) {
+        Grant storage g = _grants[grantId];
+        if (g.operator == address(0)) revert UnknownGrant(grantId);
+        return _invalidated(grantId, g);
     }
 
     /// @notice The oracle component of the minimum output for `amountIn` under a grant, read at current prices.
@@ -308,8 +386,8 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
                 || p.windowSeconds == 0
         ) revert InvalidGrant();
         if (!isAdapterEnabled[p.adapter]) revert AdapterDisabled(p.adapter);
-        if (!_tokens[p.tokenIn].allowed) revert TokenNotAllowed(p.tokenIn);
-        if (!_tokens[p.tokenOut].allowed) revert TokenNotAllowed(p.tokenOut);
+        _checkGrantToken(p.tokenIn);
+        _checkGrantToken(p.tokenOut);
 
         grantId = nextGrantId++;
         _grants[grantId] = Grant({
@@ -343,6 +421,42 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
             p.routeHashes
         );
         emit GrantRateLimitSet(grantId, p.maxExecutionsPerWindow, p.windowSeconds);
+    }
+
+    function _checkGrantToken(address token) internal view {
+        TokenState storage s = _tokens[token];
+        if (!s.allowed) revert TokenNotAllowed(token);
+        // setTokens already refuses the opt-out under requireOracle; this keeps grant creation independent of that.
+        if (requireOracle && s.oracleCheckDisabled) revert OracleCheckRequired(token);
+    }
+
+    /// @dev Bounds for an allowed token. An oracle-checked token needs a feed, a feed age in (0, MAX_STALENESS], a
+    /// spread of at most MAX_TOKEN_SPREAD_BPS, and token and feed decimals the price math supports.
+    function _validateTokenConfig(address token, TokenConfig calldata c) internal view {
+        if (c.oracleCheckDisabled) {
+            if (requireOracle) revert OracleCheckRequired(token);
+            return;
+        }
+        if (
+            c.feed == address(0) || c.maxStaleness == 0 || c.maxStaleness > MAX_STALENESS
+                || c.maxSpreadBps > MAX_TOKEN_SPREAD_BPS
+        ) revert InvalidTokenConfig(token);
+        PriceFloor.checkTokenDecimals(token, IERC20Metadata(token).decimals());
+        PriceFloor.checkFeedDecimals(c.feed, IAggregatorV3(c.feed).decimals());
+    }
+
+    /// @dev Whether replacing `prev` with `next` weakens the token's protection for grants created under `prev`.
+    /// A token that was not allowed has no live grants: disallowing it already invalidated them.
+    function _weakens(TokenState storage prev, TokenConfig calldata next) internal view returns (bool) {
+        if (!prev.allowed) return false;
+        if (!next.allowed) return true;
+        if (prev.oracleCheckDisabled) return false;
+        if (next.oracleCheckDisabled) return true;
+        return next.feed != prev.feed || next.maxSpreadBps > prev.maxSpreadBps || next.maxStaleness > prev.maxStaleness;
+    }
+
+    function _invalidated(uint256 grantId, Grant storage g) internal view returns (bool) {
+        return grantId < _tokens[g.tokenIn].firstValidGrantId || grantId < _tokens[g.tokenOut].firstValidGrantId;
     }
 
     /// @dev Counts one execution against the grant's fixed window. A window starts at the first execution after the
@@ -401,18 +515,22 @@ contract FrogVault is Ownable2Step, ReentrancyGuard, Multicall {
         view
         returns (bool oracleChecked, uint256 floor)
     {
-        TokenConfig storage cIn = _tokens[tokenIn];
-        TokenConfig storage cOut = _tokens[tokenOut];
+        TokenState storage cIn = _tokens[tokenIn];
+        TokenState storage cOut = _tokens[tokenOut];
         if (!cIn.allowed) revert TokenNotAllowed(tokenIn);
         if (!cOut.allowed) revert TokenNotAllowed(tokenOut);
-        if (cIn.oracleCheckDisabled || cOut.oracleCheckDisabled) return (false, 0);
+        if (cIn.oracleCheckDisabled || cOut.oracleCheckDisabled) {
+            // Unreachable through setTokens under requireOracle; enforced here too so execution never runs unbounded.
+            if (requireOracle) revert OracleCheckRequired(cIn.oracleCheckDisabled ? tokenIn : tokenOut);
+            return (false, 0);
+        }
 
         PriceFloor.checkSequencer(sequencerUptimeFeed);
         floor = PriceFloor.minAmountOut(
-            PriceFloor.Side(cIn.feed, cIn.maxStaleness, IERC20Metadata(tokenIn).decimals()),
-            PriceFloor.Side(cOut.feed, cOut.maxStaleness, IERC20Metadata(tokenOut).decimals()),
+            PriceFloor.Side(tokenIn, IERC20Metadata(tokenIn).decimals(), cIn.feed, cIn.maxStaleness),
+            PriceFloor.Side(tokenOut, IERC20Metadata(tokenOut).decimals(), cOut.feed, cOut.maxStaleness),
             amountIn,
-            cIn.maxSpreadBps + cOut.maxSpreadBps
+            uint256(cIn.maxSpreadBps) + cOut.maxSpreadBps
         );
         return (true, floor);
     }

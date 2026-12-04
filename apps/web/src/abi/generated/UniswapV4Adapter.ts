@@ -172,6 +172,22 @@ export const uniswapV4AdapterAbi = [
   },
   {
     "type": "error",
+    "name": "InputNotReceived",
+    "inputs": [
+      {
+        "name": "received",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "InsufficientOutput",
     "inputs": [
       {
@@ -237,5 +253,10 @@ export const uniswapV4AdapterAbi = [
         "internalType": "int128"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
   }
 ] as const;

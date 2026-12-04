@@ -65,11 +65,7 @@ contract FrogVaultTest is Test {
 
     function _cfg(address feed, uint16 spreadBps) internal pure returns (FrogVault.TokenConfig memory) {
         return FrogVault.TokenConfig({
-            allowed: true,
-            oracleCheckDisabled: false,
-            feed: feed,
-            maxSpreadBps: spreadBps,
-            maxStaleness: 1 hours
+            allowed: true, oracleCheckDisabled: false, feed: feed, maxSpreadBps: spreadBps, maxStaleness: 1 hours
         });
     }
 
@@ -126,12 +122,17 @@ contract FrogVaultTest is Test {
         vault.revoke(ids);
     }
 
+    /// @dev Turns STOCK's oracle check off. That weakens STOCK, which invalidates the existing grant, so the grant is
+    /// recreated under the new settings, as an owner would.
     function _disableStockOracle() internal {
         FrogVault.TokenConfig memory c;
         c.allowed = true;
         c.oracleCheckDisabled = true;
-        vm.prank(owner);
+        vm.startPrank(owner);
         vault.setTokens(_setting(address(stock), c));
+        assertTrue(vault.grantInvalidated(grantId));
+        grantId = vault.grant(_params())[0];
+        vm.stopPrank();
     }
 
     // ------------------------------------------------------------------
@@ -203,9 +204,7 @@ contract FrogVaultTest is Test {
         calls[0] =
             FrogVault.Call({target: address(usdc), value: 0, data: abi.encodeCall(IERC20.transfer, (owner, 1_000e6))});
         calls[1] = FrogVault.Call({
-            target: address(usdc),
-            value: 0,
-            data: abi.encodeCall(IERC20.transfer, (owner, 1_000_000e6))
+            target: address(usdc), value: 0, data: abi.encodeCall(IERC20.transfer, (owner, 1_000_000e6))
         });
         vm.prank(owner);
         vm.expectRevert();
@@ -226,9 +225,7 @@ contract FrogVaultTest is Test {
         // An adapter reentering ownerExecute during a swap is not the owner, so it is rejected.
         FrogVault.Call[] memory calls = new FrogVault.Call[](1);
         calls[0] = FrogVault.Call({
-            target: address(usdc),
-            value: 0,
-            data: abi.encodeCall(IERC20.transfer, (attacker, 1_000e6))
+            target: address(usdc), value: 0, data: abi.encodeCall(IERC20.transfer, (attacker, 1_000e6))
         });
         adapter.setMode(MockSwapAdapter.Mode.Reenter);
         adapter.setReenterCall(abi.encodeCall(FrogVault.ownerExecute, (calls)));
@@ -300,8 +297,19 @@ contract FrogVaultTest is Test {
         vm.prank(owner);
         vault.setTokens(_setting(address(stock), c));
 
+        // Removing a token invalidates its grants, and re-allowing it does not bring them back.
         vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.GrantInvalidated.selector, grantId));
+        vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
+
+        vm.prank(owner);
         vm.expectRevert(abi.encodeWithSelector(FrogVault.TokenNotAllowed.selector, address(stock)));
+        vault.grant(_params());
+
+        vm.prank(owner);
+        vault.setTokens(_tokenSettings());
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(FrogVault.GrantInvalidated.selector, grantId));
         vault.execute(grantId, 100e6, 0, ROUTE, block.timestamp);
     }
 
