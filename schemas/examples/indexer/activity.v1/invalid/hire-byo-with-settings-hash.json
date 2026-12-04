@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "id": "tx:0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "kind": "hire",
+      "time": "1796360000",
+      "block": 43907000,
+      "txHash": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "farmhand": null,
+      "replacedPlanId": null,
+      "grants": [
+        "9"
+      ],
+      "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "raw": [
+        {
+          "event": "GrantCreated",
+          "logIndex": 2,
+          "args": {
+            "grantId": "9",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "routeHashes": [
+              "0x2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}

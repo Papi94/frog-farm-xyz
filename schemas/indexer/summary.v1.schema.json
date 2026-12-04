@@ -948,6 +948,35 @@
         {
           "if": {
             "properties": {
+              "kind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              },
+              "settings": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "state": {
                 "const": "running"
               }
