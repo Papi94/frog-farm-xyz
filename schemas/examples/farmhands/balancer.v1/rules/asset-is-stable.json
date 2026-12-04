@@ -1,0 +1,25 @@
+{
+  "description": "The stable cannot also be a basket asset.",
+  "settings": {
+    "schemaVersion": "1",
+    "farmhand": "balancer",
+    "rulebook": "band-1.1.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "stableTargetPct": 50,
+    "basket": [
+      {
+        "asset": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "targetPct": 50
+      }
+    ],
+    "bandPts": 5,
+    "stepUsd": "25"
+  },
+  "expect": [
+    {
+      "code": "asset-is-stable",
+      "path": "/basket/0/asset"
+    }
+  ]
+}
