@@ -14,6 +14,7 @@ import {
   deriveSpriteState,
   FarmhandSprite,
   Heartbeat,
+  PLAN_ACTION_COPY,
   PlanStory,
   ProofPill,
   renderCatalogReason,
@@ -61,7 +62,8 @@ const repByoCustom = holdByoCustom as unknown as HoldPayloadV2;
 const repTdBuy = decisionTdDipBuy as unknown as DecisionPayloadV2;
 const repTdSell = decisionTdTpSell as unknown as DecisionPayloadV2;
 
-const liveReportEnvelope = (hbLive.reports[0] as {
+const liveEnvelope = hbLive.reports[0] as {
+  payloadBase64: string;
   report: {
     grantId: string;
     sequence: string;
@@ -69,16 +71,21 @@ const liveReportEnvelope = (hbLive.reports[0] as {
     operator: string;
     payloadHash: string;
   };
-}).report;
+};
+
+// Coherent signed v2 payload embedded in heartbeat.v1/valid/live-plan.json (matches summary upBps 347).
+const repLiveEmbedded = JSON.parse(
+  Buffer.from(liveEnvelope.payloadBase64, "base64").toString("utf8"),
+) as HoldPayloadV2;
 
 const verifiedProof: ReportVerificationProof = {
   verified: true,
-  grantId: liveReportEnvelope.grantId,
-  sequence: liveReportEnvelope.sequence,
-  reporter: liveReportEnvelope.reporter,
-  operator: liveReportEnvelope.operator,
-  payloadHash: liveReportEnvelope.payloadHash,
-  settingsHash: repTdWaiting.settingsHash,
+  grantId: liveEnvelope.report.grantId,
+  sequence: liveEnvelope.report.sequence,
+  reporter: liveEnvelope.report.reporter,
+  operator: liveEnvelope.report.operator,
+  payloadHash: liveEnvelope.report.payloadHash,
+  settingsHash: repLiveEmbedded.settingsHash,
 };
 
 function stripTags(html: string): string {
@@ -145,6 +152,20 @@ describe("catalogAdapter over schemas/reports/render-vectors.json", () => {
     expect(renderedByName.get("plan-sell-only")).toBe(
       "Buying is stopped. Weathervane can still move your tWBTC to cash.",
     );
+
+    // Strategy-scoped settings-mismatch and book-unreadable codes from S0 review.
+    expect(renderCatalogReason({ code: "settings-mismatch", fields: [] }, "trench-digger")).toBe(
+      "Held. The settings do not match this vault, chain or asset.",
+    );
+    expect(renderCatalogReason({ code: "book-unreadable", fields: [] }, "trench-digger")).toBe(
+      "Held. Past buys could not be read, so the pace cannot be checked.",
+    );
+    expect(renderCatalogReason({ code: "settings-mismatch", fields: [] }, "weathervane")).toBe(
+      "Held. The settings do not match this vault, chain or asset.",
+    );
+    expect(renderCatalogReason({ code: "book-unreadable", fields: [] }, "weathervane")).toBe(
+      "Held. Past trades could not be read, so the safeguards cannot be checked.",
+    );
   });
 });
 
@@ -194,7 +215,7 @@ describe("FarmhandSprite", () => {
 
 describe("ProofPill", () => {
   it("shows Matches your signed settings only on exact settingsHash match", () => {
-    expect(settingsHashMatches(repTdWaiting.settingsHash, tdPlan.settings?.hash)).toBe(true);
+    expect(settingsHashMatches(repLiveEmbedded.settingsHash, tdPlan.settings?.hash)).toBe(true);
     expect(settingsHashMatches(repWvInCash.settingsHash, tdPlan.settings?.hash)).toBe(false);
     expect(settingsHashMatches(undefined, tdPlan.settings?.hash)).toBe(false);
 
@@ -270,16 +291,16 @@ describe("WatchLine", () => {
 });
 
 describe("TakeProfitBar", () => {
-  it("renders Trench Digger take-profit progress with separate signed-check and indexer-price times", () => {
+  it("renders plain Take-profit goal title, neutral progress, and separate signed-check and indexer-price times", () => {
     const html = renderToStaticMarkup(
       createElement(TakeProfitBar, {
         asset: tdPlan.assets[0],
         exitRule: tdPlan.settings?.exit,
-        reportReason: repTdWaiting.reasons[0],
-        reportCheckedAt: repTdWaiting.checkedAt,
+        reportCheckedAt: repLiveEmbedded.checkedAt,
       }),
     );
-    expect(html).toContain("Up 3.48% on tWBTC. Selling 50% at +10%.");
+    expect(html).toContain("<h3>Take-profit goal</h3>");
+    expect(html).toContain("Up 3.47%");
     expect(html).toContain("$150.00");
     expect(html).toContain("$155.22");
     expect(html).toContain("$165.00");
@@ -303,7 +324,7 @@ describe("Heartbeat", () => {
     const liveHtml = renderToStaticMarkup(
       createElement(Heartbeat, {
         liveness: hbLive.liveness!,
-        report: repTdWaiting,
+        report: repLiveEmbedded,
         proof: verifiedProof,
         expectedSettingsHash: hbLive.settingsHash,
         farmhand: "trench-digger",
@@ -311,7 +332,7 @@ describe("Heartbeat", () => {
       }),
     );
     expect(liveHtml).toContain("Live");
-    expect(liveHtml).toContain("Up 3.48% on tWBTC. Selling 50% at +10%.");
+    expect(liveHtml).toContain("Up 3.47% on tWBTC. Selling 50% at +10%.");
     expect(liveHtml).toContain("Checked 6 times since");
     expect(liveHtml).toContain("Matches your signed settings");
     expect(liveHtml).toContain("Checks before every trade: 1 of 1 passed");
@@ -387,25 +408,53 @@ describe("Heartbeat", () => {
 });
 
 describe("PlanStory", () => {
-  it("renders Trench Digger with TakeProfitBar and never renders TakeProfitBar on Weathervane", () => {
+  it("avoids repeating the take-profit subtitle across PlanStory, Heartbeat, and TakeProfitBar", () => {
+    expect(PLAN_ACTION_COPY.stopDescription).toBe("Stops all trading. Your money stays in your vault.");
+
     const tdStoryHtml = renderToStaticMarkup(
       createElement(PlanStory, {
         plan: tdPlan,
-        latestReport: repTdWaiting,
+        latestReport: repLiveEmbedded,
         proof: verifiedProof,
         nowSeconds: summaryTrenchDiggerTp.asOf.time,
         config: hedera,
         actions: [
-          { id: "deposit", label: "Deposit", description: "Add tUSDC to your vault.", tone: "primary", href: "/deposit" },
-          { id: "stop", label: "Stop Farmhand", description: "Revoke live permissions.", tone: "danger", href: "/revoke" },
+          {
+            id: "deposit",
+            label: "Deposit",
+            description: PLAN_ACTION_COPY.depositDescription("tUSDC"),
+            tone: "primary",
+            href: "/vault",
+          },
+          {
+            id: "limits",
+            label: "Change limits",
+            description: PLAN_ACTION_COPY.changeLimitsDescription,
+            href: "/permissions",
+          },
+          {
+            id: "stop",
+            label: "Stop Farmhand",
+            description: PLAN_ACTION_COPY.stopDescription,
+            tone: "danger",
+            href: "/revoke",
+          },
         ],
       }),
     );
     expect(tdStoryHtml).toContain("Trench Digger");
     expect(tdStoryHtml).toContain("Day 1 of 30");
-    expect(tdStoryHtml).toContain("Take-profit goal");
+    expect(tdStoryHtml).toContain("<h3>Take-profit goal</h3>");
     expect(tdStoryHtml).toContain("Sells 50% at +10% and stops.");
-    expect(tdStoryHtml).toContain("Stop Farmhand");
+    expect(tdStoryHtml).toContain("Stops all trading. Your money stays in your vault.");
+
+    // Take-profit status sentence appears ONCE as the PlanStory subtitle; Heartbeat leads with its own check reason.
+    const tpLine = "Up 3.47% on tWBTC. Selling 50% at +10%.";
+    const occurrences = tdStoryHtml.split(tpLine).length - 1;
+    expect(occurrences).toBe(1);
+    expect(tdStoryHtml).toContain(
+      '<div class="plan-heartbeat-sentence">Held. No dip big enough yet. The closest trigger waits for 3% and tWBTC is down 1.1%.</div>',
+    );
     assertCopyRules(tdStoryHtml, "PlanStory:trench-digger");
 
     const wvStoryHtml = renderToStaticMarkup(
@@ -419,6 +468,9 @@ describe("PlanStory", () => {
     expect(wvStoryHtml).toContain("Weathervane");
     expect(wvStoryHtml).toContain("Sell-only");
     expect(wvStoryHtml).toContain("Buying is stopped. Weathervane can still move your tWBTC to cash.");
+    expect(wvStoryHtml).toContain(
+      '<div class="plan-heartbeat-sentence">Stayed in tUSDC. The 50-day trend for tWBTC is off, so Weathervane waits in cash.</div>',
+    );
     expect(wvStoryHtml).not.toContain("Take-profit goal");
     assertCopyRules(wvStoryHtml, "PlanStory:weathervane-sell-only");
 
@@ -450,7 +502,7 @@ describe("PlanStory", () => {
 describe("SignedFlowState HireWakeupScene", () => {
   const txHash = (hbLive.latestExecution?.txHash ?? tdPlan.planId) as Hex;
 
-  it("renders three honest steps, triggers the 90-second fallback cleanly, and rejects mismatched settings hashes", () => {
+  it("uses plain step copy, keeps technical details in Read the fine print, and enforces 90s fallback and settingsHash", () => {
     expect(WAKEUP_FALLBACK_SECONDS).toBe(90);
 
     const beforeFallbackSteps = deriveHireWakeupSteps({
@@ -461,6 +513,8 @@ describe("SignedFlowState HireWakeupScene", () => {
     });
     expect(beforeFallbackSteps).toHaveLength(3);
     expect(beforeFallbackSteps.map((s) => s.status)).toEqual(["done", "done", "active"]);
+    expect(beforeFallbackSteps[0].detail).toBe("Your permissions are recorded on-chain.");
+    expect(beforeFallbackSteps[1].detail).toBe("Your settings are part of the transaction you signed.");
 
     const beforeFallbackHtml = renderToStaticMarkup(
       createElement(HireWakeupScene, {
@@ -477,6 +531,11 @@ describe("SignedFlowState HireWakeupScene", () => {
     );
     expect(beforeFallbackHtml).toContain('data-wakeup-state="starting"');
     expect(beforeFallbackHtml).not.toContain("Check again");
+    expect(beforeFallbackHtml).toContain("Your permissions are recorded on-chain.");
+    expect(beforeFallbackHtml).toContain("Your settings are part of the transaction you signed.");
+    expect(beforeFallbackHtml).toContain("<summary>Read the fine print</summary>");
+    expect(beforeFallbackHtml).toContain("GrantCreated confirmed in the block receipt.");
+    expect(beforeFallbackHtml).toContain("Your browser matched the settings suffix in the transaction input.");
     assertCopyRules(beforeFallbackHtml, "HireWakeupScene:starting");
 
     const fallbackHtml = renderToStaticMarkup(
@@ -522,7 +581,7 @@ describe("SignedFlowState HireWakeupScene", () => {
         farmhand: "trench-digger",
         expectedSettingsHash: tdPlan.settings?.hash,
         liveness: hbLive.liveness,
-        latestReport: repTdWaiting,
+        latestReport: repLiveEmbedded,
         proof: verifiedProof,
         elapsedSeconds: 8,
         primary: { label: "Open vault", href: "/vault" },
@@ -532,7 +591,7 @@ describe("SignedFlowState HireWakeupScene", () => {
     expect(liveWakeupHtml).toContain('data-wakeup-state="live"');
     expect(liveWakeupHtml).toContain("Trench Digger is live");
     expect(liveWakeupHtml).toContain("Matches your signed settings");
-    expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $90,290.00.");
+    expect(liveWakeupHtml).toContain("Buys 50 tUSDC if the price falls to $51,958.00.");
     expect(liveWakeupHtml).not.toContain("Check again");
     assertCopyRules(liveWakeupHtml, "HireWakeupScene:live");
   });

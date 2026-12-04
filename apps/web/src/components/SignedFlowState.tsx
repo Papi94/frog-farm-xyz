@@ -22,7 +22,7 @@ import {
   type ReportVerificationProof,
 } from "./plan";
 import { SpotArt } from "./SpotArt";
-import { explorerUrl, Notice } from "./ui";
+import { explorerUrl, Kv, Notice } from "./ui";
 
 /** Calm in-world waiting card shown in place of the form while a transaction is being signed or mined. */
 export function FlowInFlightCard({
@@ -323,8 +323,8 @@ export function deriveHireWakeupSteps(input: {
       id: "on-chain",
       title: "Sealed on-chain",
       detail: input.onChainConfirmed
-        ? "GrantCreated confirmed in the block receipt."
-        : "Waiting for the block receipt and GrantCreated event.",
+        ? "Your permissions are recorded on-chain."
+        : "Waiting for your permissions to be recorded on-chain.",
       tag: input.onChainConfirmed ? "Confirmed" : "Confirming",
       status: onChainStatus,
     },
@@ -334,8 +334,8 @@ export function deriveHireWakeupSteps(input: {
         ? "Your permit limits are bound to this transaction"
         : "Your settings are bound to this transaction",
       detail: isByo
-        ? "Your browser checked the receipt against the limits you signed."
-        : "Your browser matched the settings suffix in the transaction input.",
+        ? "Your permit limits are part of the transaction you signed."
+        : "Your settings are part of the transaction you signed.",
       tag: input.settingsBound ? "Verified" : "Checking",
       status: settingsStatus,
     },
@@ -399,6 +399,37 @@ export function HireWakeupScene({
     nextCheckAt: latestReport?.nextCheckAt ?? null,
   };
 
+  const finePrintRows: [ReactNode, ReactNode][] = [
+    [
+      "On-chain event",
+      onChainConfirmed
+        ? "GrantCreated confirmed in the block receipt."
+        : "Waiting for GrantCreated in the block receipt.",
+    ],
+    [
+      "Transaction input",
+      kind === "byo"
+        ? "Your browser checked the receipt against the limits you signed."
+        : "Your browser matched the settings suffix in the transaction input.",
+    ],
+  ];
+  if (hash) {
+    finePrintRows.push([
+      "Transaction hash",
+      <span key="tx" className="mono" title={hash}>
+        {shortAddress(hash)}
+      </span>,
+    ]);
+  }
+  if (expectedSettingsHash) {
+    finePrintRows.push([
+      "Settings hash",
+      <span key="sh" className="mono" title={expectedSettingsHash}>
+        {shortAddress(expectedSettingsHash)}
+      </span>,
+    ]);
+  }
+
   return (
     <section
       className="wakeup-scene"
@@ -460,6 +491,11 @@ export function HireWakeupScene({
           ))}
         </ol>
       </div>
+
+      <details className="plan-checks-disclosure">
+        <summary>Read the fine print</summary>
+        <Kv rows={finePrintRows} />
+      </details>
 
       {showFallback && (
         <Notice kind="info">

@@ -3,21 +3,14 @@
 import "@/styles/plan.css";
 import { formatTokenAmount } from "@/lib/format";
 import { Status } from "../ui";
-import {
-  formatBpsPercent,
-  formatPriceE8,
-  formatUtcClock,
-  renderCatalogReason,
-} from "./catalogAdapter";
-import type { PlanAssetSummary, PlanExitRule, ReportReason } from "./types";
+import { formatBpsPercent, formatPriceE8, formatUtcClock } from "./catalogAdapter";
+import type { PlanAssetSummary, PlanExitRule } from "./types";
 
 export interface TakeProfitBarProps {
   /** Asset entry from /summary plan.assets. Returns null when takeProfit is null. */
   asset: PlanAssetSummary;
   /** Optional exit rule from plan.settings.exit for sell share and repeat/stop labeling. */
   exitRule?: PlanExitRule;
-  /** Optional signed report reason rendered directly through catalog.json. */
-  reportReason?: ReportReason | null;
   /** Unix seconds from the signed v2 report checkedAt, kept separate from indexer price.updatedAt. */
   reportCheckedAt?: string | null;
   className?: string;
@@ -47,7 +40,6 @@ function computeProgressPct(upBpsRaw: string | null | undefined, targetBpsRaw: s
 export function TakeProfitBar({
   asset,
   exitRule,
-  reportReason,
   reportCheckedAt,
   className = "",
 }: TakeProfitBarProps) {
@@ -69,26 +61,6 @@ export function TakeProfitBar({
         ? { label: "Waiting for buys", kind: "neutral" as const }
         : { label: "Tracking", kind: "neutral" as const };
 
-  let leadSentence: string;
-  if (reportReason) {
-    leadSentence = renderCatalogReason(reportReason, "trench-digger");
-  } else if (book?.upBps !== null && book?.upBps !== undefined && exitRule?.mode === "takeProfit") {
-    leadSentence = renderCatalogReason(
-      {
-        code: "take-profit-waiting",
-        fields: [
-          { key: "asset", kind: "symbol", value: asset.asset.symbol },
-          { key: "upNowPct", kind: "bps", value: book.upBps },
-          { key: "targetPct", kind: "bps", value: tp.targetBps },
-          { key: "share", kind: "bps", value: String(exitRule.sellSharePct * 100) },
-        ],
-      },
-      "trench-digger",
-    );
-  } else {
-    leadSentence = `Tracking ${asset.asset.symbol} toward +${formatBpsPercent(tp.targetBps)} above this plan's buys.`;
-  }
-
   const leftMeterLabel =
     book?.upBps !== null && book?.upBps !== undefined
       ? formatNeutralUpLabel(book.upBps)
@@ -102,12 +74,12 @@ export function TakeProfitBar({
   return (
     <section
       className={`plan-tp-card${className ? ` ${className}` : ""}`}
-      aria-label={`Take profit for ${asset.asset.symbol}`}
+      aria-label={`Take-profit goal for ${asset.asset.symbol}`}
     >
       <div className="plan-tp-head">
         <div>
-          <span className="plan-watch-kicker">Take-profit goal · {asset.asset.symbol}</span>
-          <h3>{leadSentence}</h3>
+          <span className="plan-watch-kicker">{asset.asset.symbol}</span>
+          <h3>Take-profit goal</h3>
         </div>
         <Status label={statusBadge.label} kind={statusBadge.kind} />
       </div>

@@ -68,31 +68,53 @@ function planKicker(plan: VaultPlanSummary): string {
   return "Active Farmhand plan";
 }
 
-function planHeadlineSentence(plan: VaultPlanSummary, latestReport: ReportPayloadV2 | null): string {
+/** Canonical money-first subtitles for vault plan action tiles (shared with screens mounting PlanStory). */
+export const PLAN_ACTION_COPY = {
+  depositDescription: (stableSymbol: string) => `Add ${stableSymbol} to your vault.`,
+  changeLimitsDescription: "Adjust trade cap or budget.",
+  stopDescription: "Stops all trading. Your money stays in your vault.",
+} as const;
+
+function planHeadline(
+  plan: VaultPlanSummary,
+  latestReport: ReportPayloadV2 | null,
+): { text: string; usedPrimaryReason: boolean } {
   const farmhandValue = plan.farmhand ?? catalogDisplayName(null, plan.kind);
   const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
   const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
 
   if (plan.state === "finished" && plan.endReason) {
     const endCode = `plan-ended-${plan.endReason}`;
-    return renderPlanCatalogLine(endCode, [{ key: "farmhand", kind: "name", value: farmhandValue }]);
+    return {
+      text: renderPlanCatalogLine(endCode, [{ key: "farmhand", kind: "name", value: farmhandValue }]),
+      usedPrimaryReason: false,
+    };
   }
   if (plan.state === "starting") {
-    return renderPlanCatalogLine("plan-starting");
+    return { text: renderPlanCatalogLine("plan-starting"), usedPrimaryReason: false };
   }
   if (plan.state === "running" && plan.activity === "sell-only") {
-    return renderPlanCatalogLine("plan-sell-only", [
-      { key: "farmhand", kind: "name", value: farmhandValue },
-      { key: "asset", kind: "symbol", value: primaryAsset },
-    ]);
+    return {
+      text: renderPlanCatalogLine("plan-sell-only", [
+        { key: "farmhand", kind: "name", value: farmhandValue },
+        { key: "asset", kind: "symbol", value: primaryAsset },
+      ]),
+      usedPrimaryReason: false,
+    };
   }
   if (plan.state === "running" && plan.activity === "no-cash") {
-    return renderPlanCatalogLine("plan-no-cash", [{ key: "stable", kind: "symbol", value: primaryStable }]);
+    return {
+      text: renderPlanCatalogLine("plan-no-cash", [{ key: "stable", kind: "symbol", value: primaryStable }]),
+      usedPrimaryReason: false,
+    };
   }
   if (latestReport && latestReport.reasons.length > 0) {
-    return renderCatalogReason(latestReport.reasons[0], latestReport.strategy.name);
+    return {
+      text: renderCatalogReason(latestReport.reasons[0], latestReport.strategy.name),
+      usedPrimaryReason: true,
+    };
   }
-  return renderLivenessLine(plan.liveness);
+  return { text: renderLivenessLine(plan.liveness), usedPrimaryReason: false };
 }
 
 function planHowItEnds(plan: VaultPlanSummary): string {
@@ -173,7 +195,7 @@ export function PlanStory({
 }: PlanStoryProps) {
   const displayName = catalogDisplayName(plan.farmhand, plan.kind);
   const badge = planBadge(plan);
-  const headline = planHeadlineSentence(plan, latestReport);
+  const headline = planHeadline(plan, latestReport);
 
   const fallbackNow = Number(
     nowSeconds ?? latestReport?.checkedAt ?? plan.liveness.lastCheckAt ?? plan.hiredAt.time,
@@ -185,13 +207,6 @@ export function PlanStory({
     plan.farmhand === "trench-digger"
       ? plan.assets.filter((asset) => asset.takeProfit !== null)
       : [];
-  const takeProfitReason =
-    latestReport?.reasons.find(
-      (r) =>
-        r.code === "take-profit-waiting" ||
-        r.code === "take-profit-sold" ||
-        r.code === "finished-took-profit",
-    ) ?? null;
 
   return (
     <div className={`plan-story${className ? ` ${className}` : ""}`} data-plan-state={plan.state}>
@@ -202,7 +217,7 @@ export function PlanStory({
           <div>
             <span className="plan-watch-kicker">{planKicker(plan)}</span>
             <h2 className="plan-story-title">{displayName}</h2>
-            <p className="plan-story-lead">{headline}</p>
+            <p className="plan-story-lead">{headline.text}</p>
           </div>
           <Status label={badge.label} kind={badge.kind} />
         </header>
@@ -288,6 +303,7 @@ export function PlanStory({
         planState={plan.state}
         activity={plan.activity}
         config={config}
+        omitLeadingReason={headline.usedPrimaryReason}
       />
 
       {latestReport && latestReport.watch.length > 0 && (
@@ -299,7 +315,6 @@ export function PlanStory({
           key={asset.asset.address}
           asset={asset}
           exitRule={plan.settings?.exit}
-          reportReason={takeProfitReason}
           reportCheckedAt={latestReport?.checkedAt ?? null}
         />
       ))}

@@ -46,6 +46,11 @@ export interface HeartbeatProps {
   compact?: boolean;
   /** Hides the left sprite column when an outer stage (such as HireWakeupScene) already shows it. */
   hideSprite?: boolean;
+  /**
+   * Skips repeating report.reasons[0] when PlanStory already renders it as the hero subtitle,
+   * promoting the latest check's own reason (reasons[1]) to the Heartbeat headline.
+   */
+  omitLeadingReason?: boolean;
   className?: string;
 }
 
@@ -95,6 +100,7 @@ export function Heartbeat({
   config,
   compact = false,
   hideSprite = false,
+  omitLeadingReason = false,
   className = "",
 }: HeartbeatProps) {
   const effectiveFarmhand = farmhand ?? (kind === "hosted" ? report?.strategy.name ?? null : null);
@@ -121,8 +127,14 @@ export function Heartbeat({
         : undefined;
 
   const strategy = report?.strategy.name ?? effectiveFarmhand ?? "";
-  const primaryReason = report?.reasons[0] ?? null;
-  const secondaryReasons = report ? report.reasons.slice(1) : [];
+  const visibleReasons = report
+    ? omitLeadingReason
+      ? report.reasons.slice(1)
+      : report.reasons
+    : [];
+  const primaryReason = visibleReasons[0] ?? null;
+  const secondaryReasons = visibleReasons.slice(1);
+  const showStartingFallback = !report;
   const coalesce = report && "coalesce" in report ? report.coalesce : null;
   const showCoalesce = coalesce !== null && BigInt(coalesce.count) > 1n;
   const passedChecks = report ? report.checks.filter((c) => c.ok).length : 0;
@@ -165,13 +177,15 @@ export function Heartbeat({
           <span className="plan-heartbeat-meta">{livenessLine}</span>
         </div>
 
-        <div className="plan-heartbeat-sentence">
-          {primaryReason ? (
-            renderReasonBlock(primaryReason, strategy)
-          ) : (
-            renderPlanCatalogLine("plan-starting")
-          )}
-        </div>
+        {(primaryReason || showStartingFallback) && (
+          <div className="plan-heartbeat-sentence">
+            {primaryReason ? (
+              renderReasonBlock(primaryReason, strategy)
+            ) : (
+              renderPlanCatalogLine("plan-starting")
+            )}
+          </div>
+        )}
 
         {secondaryReasons.length > 0 && (
           <ul className="plan-heartbeat-secondary">

@@ -13,7 +13,7 @@ export {
 } from "./catalogAdapter";
 export { deriveSpriteState, FarmhandSprite, type FarmhandSpriteProps } from "./FarmhandSprite";
 export { Heartbeat, type HeartbeatProps } from "./Heartbeat";
-export { PlanStory, type PlanStoryProps } from "./PlanStory";
+export { PLAN_ACTION_COPY, PlanStory, type PlanStoryProps } from "./PlanStory";
 export { ProofPill, type ProofPillProps } from "./ProofPill";
 export { TakeProfitBar, type TakeProfitBarProps } from "./TakeProfitBar";
 export { WatchLine, type WatchLineProps } from "./WatchLine";

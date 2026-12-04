@@ -522,6 +522,10 @@
   cursor: pointer;
 }
 
+.plan-checks-disclosure .kv {
+  margin-top: 10px;
+}
+
 .plan-checks-grid {
   list-style: none;
   margin: 10px 0 0;
