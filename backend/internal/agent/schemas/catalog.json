@@ -167,6 +167,16 @@
       "template": "Held. The settings or inputs are not set up correctly.",
       "fields": []
     },
+    "feed-decimals-unsupported": {
+      "group": "reason",
+      "template": "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports.",
+      "fields": []
+    },
+    "input-not-received": {
+      "group": "reason",
+      "template": "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer.",
+      "fields": []
+    },
     "invalid-intent": {
       "group": "reason",
       "template": "Held. The answer from the rules did not pass the runner checks.",
@@ -293,6 +303,11 @@
       "template": "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue.",
       "fields": []
     },
+    "oracle-check-required": {
+      "group": "reason",
+      "template": "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade.",
+      "fields": []
+    },
     "oracle-unchecked": {
       "group": "reason",
       "template": "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
@@ -302,6 +317,11 @@
           "kind": "symbol"
         }
       ]
+    },
+    "output-below-floor": {
+      "group": "reason",
+      "template": "Held. The trade would have returned less than the minimum your settings allow.",
+      "fields": []
     },
     "over-cap": {
       "group": "reason",
@@ -317,6 +337,31 @@
           "kind": "symbol"
         }
       ]
+    },
+    "pool-history-short": {
+      "group": "reason",
+      "template": "Held. The pool does not keep enough price history yet for your vault's pool check.",
+      "fields": []
+    },
+    "pool-not-found": {
+      "group": "reason",
+      "template": "Held. The trade route names a pool that does not exist.",
+      "fields": []
+    },
+    "pool-oracle-deviation": {
+      "group": "reason",
+      "template": "Held. The pool price was too far from the Chainlink price, so your vault's pool check refused the trade.",
+      "fields": []
+    },
+    "pool-quote-overflow": {
+      "group": "reason",
+      "template": "Held. A pool price on this route is too extreme for your vault's pool check to quote.",
+      "fields": []
+    },
+    "pool-spot-twap-deviation": {
+      "group": "reason",
+      "template": "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade.",
+      "fields": []
     },
     "price-stale": {
       "group": "reason",
@@ -369,6 +414,11 @@
     "strategy-error": {
       "group": "reason",
       "template": "Held. The rules failed to run.",
+      "fields": []
+    },
+    "token-decimals-unsupported": {
+      "group": "reason",
+      "template": "Held. A token in this trade uses more decimals than your vault's pool check supports.",
       "fields": []
     },
     "too-small": {

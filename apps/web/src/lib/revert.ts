@@ -10,7 +10,13 @@ import {
   type Abi,
   type Hex,
 } from "viem";
-import { frogVaultAbi, oracleSwapAdapterErrorsAbi, uniswapV3AdapterAbi, uniswapV4AdapterAbi } from "@/abi";
+import {
+  frogVaultAbi,
+  guardedUniswapV3AdapterAbi,
+  oracleSwapAdapterErrorsAbi,
+  uniswapV3AdapterAbi,
+  uniswapV4AdapterAbi,
+} from "@/abi";
 import { errorMessage } from "./errors";
 import { formatUtc } from "./format";
 
@@ -38,9 +44,12 @@ export function revertData(error: unknown): Hex | undefined {
  * PriceFloor library and OpenZeppelin errors it can raise) and the swap adapters, whose reverts bubble up through
  * `execute`. Errors with the same signature in several contracts share one selector, so all sources are kept.
  */
-const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[] }[] = [
+const ERROR_SOURCES: readonly { source: string; abi: readonly unknown[]; ownErrorsOnly?: boolean }[] = [
   { source: "FrogVault", abi: frogVaultAbi },
   { source: "UniswapV3Adapter", abi: uniswapV3AdapterAbi },
+  // The guarded adapter re-raises the vault's PriceFloor and OpenZeppelin errors (StalePrice, ...). Those keep the
+  // vault's attribution, so an ordinary vault revert never names the adapter; only its own errors list it.
+  { source: "GuardedUniswapV3Adapter", abi: guardedUniswapV3AdapterAbi, ownErrorsOnly: true },
   { source: "UniswapV4Adapter", abi: uniswapV4AdapterAbi },
   { source: "OracleSwapAdapter", abi: oracleSwapAdapterErrorsAbi },
 ];
@@ -54,12 +63,15 @@ interface KnownError {
 
 const errorsBySelector: ReadonlyMap<Hex, KnownError> = (() => {
   const map = new Map<Hex, KnownError>();
-  for (const { source, abi } of ERROR_SOURCES) {
+  const vaultSelectors = new Set<Hex>();
+  for (const { source, abi, ownErrorsOnly } of ERROR_SOURCES) {
     for (const item of abi as readonly { type: string }[]) {
       if (item.type !== "error") continue;
       const error = item as AbiError;
       // Error selectors are computed exactly like function selectors from the canonical signature.
       const selector = toFunctionSelector(toFunctionSignature({ ...error, type: "function", outputs: [], stateMutability: "nonpayable" }));
+      if (source === "FrogVault") vaultSelectors.add(selector);
+      if (ownErrorsOnly && vaultSelectors.has(selector)) continue;
       const entry = map.get(selector);
       if (!entry) map.set(selector, { item: error, sources: [source] });
       else if (!entry.sources.includes(source)) entry.sources.push(source);
@@ -77,7 +89,7 @@ export interface DecodedRevert {
   hint?: string;
 }
 
-const HINTS: Record<string, (args: readonly unknown[]) => string> = {
+const HINTS: Record<string, (args: readonly unknown[]) => string | undefined> = {
   RateLimited: (a) => `rate limit reached; the window resets at ${formatUtc(a[0] as bigint)}`,
   GrantRevokedError: () => "the grant is revoked",
   GrantExpired: () => "the grant has expired",
@@ -99,7 +111,37 @@ const HINTS: Record<string, (args: readonly unknown[]) => string> = {
   InsufficientInventory: () => "the testnet adapter has too little inventory of the output token",
   InputShortfall: () => "the testnet adapter received less input than requested (fee-on-transfer token?)",
   OwnableUnauthorizedAccount: () => "only the vault owner can do this",
+  PoolSpotTwapDeviation: (a) =>
+    `the pool price is ${bps(a[3])} away from its recent average, above your ${bps(a[4])} limit; it may be manipulated`,
+  PoolOracleDeviation: (a) =>
+    `the pool price is ${bps(a[2])} away from the Chainlink price, above your ${bps(a[3])} limit; it may be manipulated`,
+  ObservationTooShort: (a) =>
+    `the pool keeps too little price history for a ${String(a[2])}-second average; its observation cardinality must be raised`,
+  PoolNotFound: () => "the route names a Uniswap pool that does not exist",
+  // SwapRouter02's minimum check, which the guarded adapter raises to its TWAP slippage floor.
+  Error: (a) =>
+    a[0] === "Too little received"
+      ? "the swap would return less than the enforced minimum: the vault's Chainlink floor or the pool guard's slippage limit"
+      : undefined,
+  NotVaultOwner: () => "only the vault owner can change its pool protections",
+  InvalidGuardConfig: () => "a pool protection setting is outside its allowed range",
+  OracleCheckRequired: () =>
+    "this adapter requires the Chainlink check, and the vault has it turned off for a token in this trade",
+  OracleOptOutNotAllowed: () => "this adapter's Chainlink check cannot be turned off",
+  UnsupportedTokenDecimals: () => "a token's decimals are outside the range the pool check supports",
+  UnsupportedFeedDecimals: () => "a Chainlink feed's decimals are outside the range the pool check supports",
+  InputNotReceived: () => "the adapter received less input than sent (fee-on-transfer token?)",
+  QuoteOverflow: () => "the pool price is too extreme to quote",
 };
+
+/** Formats a basis-point revert argument as a percentage, such as 512n as 5.12%. */
+function bps(value: unknown): string {
+  if (typeof value !== "bigint") return String(value);
+  if (value > 1_000_000n) return "over 10000%";
+  const whole = value / 100n;
+  const frac = (value % 100n).toString().padStart(2, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}%` : `${whole}%`;
+}
 
 /** Decodes revert data against every known contract error, Error(string), and Panic(uint256). */
 export function decodeRevert(data: Hex): DecodedRevert | undefined {

@@ -496,7 +496,7 @@ Reporting never blocks or changes a tick. The queue never blocks, and a full que
 
 ## Vault ABI
 
-`internal/vault/abi/FrogVault.abi.json` is generated from the Foundry build:
+`internal/vault/abi/FrogVault.abi.json` and `internal/vault/abi/GuardedUniswapV3Adapter.abi.json` are generated from the Foundry build. Reverts from either decode by name, and `vault.SimulationCode` maps the guarded adapter's pool checks, and an output below the enforced floor, to the simulation error codes `pool-spot-twap-deviation`, `pool-oracle-deviation`, `pool-history-short`, `pool-not-found`, `oracle-check-required`, `input-not-received`, `token-decimals-unsupported`, `feed-decimals-unsupported`, `pool-quote-overflow`, and `output-below-floor`, each with a shared catalog line. `vault.NewGuardedAdapter` reads a vault's guard settings and the adapter's TWAP quote and floor.
 
 ```sh
 ./scripts/gen-vault-abi.sh          # regenerate
