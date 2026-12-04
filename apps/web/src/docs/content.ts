@@ -14,6 +14,7 @@ export interface DocChapter {
   summary: string;
   readTime: string;
   art?: DocsArtKey;
+  comingSoon?: boolean;
   ctaLabel?: string;
   ctaHref?: string;
   blocks: DocBlock[];
@@ -60,6 +61,7 @@ export function loadDocChapter(slug: string): DocChapter | null {
     summary: fm.summary || entry.summary,
     readTime: fm.readTime || "2 min read",
     art: artKey,
+    comingSoon: fm.comingSoon === "true" || Boolean(entry.comingSoon),
     ctaLabel: fm.ctaLabel || undefined,
     ctaHref: fm.ctaHref || undefined,
     blocks: parsed.blocks,

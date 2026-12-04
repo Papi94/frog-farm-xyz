@@ -41,7 +41,7 @@ export function DocsHome() {
         </div>
 
         <div className="docs-featured-grid">
-          {LIVE_CHAPTERS.map((item) => {
+          {LIVE_CHAPTERS.filter((item) => !item.comingSoon).map((item) => {
             const artAsset = item.art ? docsArt[item.art] : undefined;
             return (
               <Link key={item.slug} href={`/docs/${item.slug}`} className="docs-featured-card">
@@ -89,7 +89,9 @@ export function DocsHome() {
                               <strong>{item.title}</strong>
                               <small>{item.summary}</small>
                             </span>
-                            <span className="docs-map-status is-live">Read</span>
+                            <span className={`docs-map-status ${item.comingSoon ? "is-soon" : "is-live"}`}>
+                              {item.comingSoon ? "Coming soon" : "Read"}
+                            </span>
                           </Link>
                         ) : (
                           <div className="docs-map-row">

@@ -1,4 +1,4 @@
-import type { ArtAsset } from "@/art/manifest";
+import { art, type ArtAsset } from "@/art/manifest";
 
 /** Spot illustrations dedicated to the Field Guide (/docs), logged in public/art/ASSETS.md. */
 export const docsArt = {
@@ -19,6 +19,12 @@ export const docsArt = {
     width: 484,
     height: 580,
     alt: "Pepe frog farmer at a wooden desk sealing a parchment permit scroll beside a small hourglass.",
+  },
+  chapterBuild: {
+    src: art.customAgentFarmhand.src,
+    width: art.customAgentFarmhand.width,
+    height: art.customAgentFarmhand.height,
+    alt: "Pepe farm mechanic in a canvas cap holding a spanner and a potted green sprout.",
   },
 } as const satisfies Record<string, ArtAsset>;
 

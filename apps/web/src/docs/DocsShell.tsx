@@ -46,6 +46,7 @@ function ChapterNavList({
                           {num}
                         </span>
                         <span className="docs-nav-text">{item.title}</span>
+                        {item.comingSoon && <span className="docs-nav-tag is-soon">Soon</span>}
                       </Link>
                     </li>
                   );

@@ -17,6 +17,7 @@ export function DocsChapterView({ chapter }: { chapter: DocChapter }) {
         <div className="docs-chapter-hero-copy">
           <div className="docs-chapter-meta">
             <span className="docs-kicker">{chapter.eyebrow}</span>
+            {chapter.comingSoon && <span className="docs-soon-pill">Coming soon</span>}
             <span className="docs-readtime">
               <Icon name="clock" /> {chapter.readTime}
             </span>

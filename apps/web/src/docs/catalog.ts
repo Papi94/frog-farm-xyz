@@ -77,7 +77,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     order: 6,
     section: "crew-and-ledger",
     title: "Meet the Farmhands",
-    summary: "Weathervane, Steady Buyer, and Balancer explained in plain words.",
+    summary: "Weathervane, Trench Digger, and Balancer explained in plain words.",
     status: "planned",
   },
   {
@@ -107,8 +107,18 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     comingSoon: true,
   },
   {
-    slug: "networks-and-test-tokens",
+    slug: "build-your-own-farmhand",
     order: 10,
+    section: "coming-soon",
+    title: "Build your own Farmhand",
+    summary: "Write strategies that express intent while the runner enforces limits and signing.",
+    status: "live",
+    comingSoon: true,
+    art: "chapterBuild",
+  },
+  {
+    slug: "networks-and-test-tokens",
+    order: 11,
     section: "reference",
     title: "Networks and test tokens",
     summary: "Base Sepolia, Hedera testnet, tUSDC, tWBTC, and upcoming mainnets.",
@@ -116,7 +126,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   },
   {
     slug: "glossary",
-    order: 11,
+    order: 12,
     section: "reference",
     title: "Glossary",
     summary: "Every plain word paired with its farm word.",
@@ -124,7 +134,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   },
   {
     slug: "faq",
-    order: 12,
+    order: 13,
     section: "reference",
     title: "FAQ",
     summary: "Straight answers to common questions about keys, permits, and testnets.",

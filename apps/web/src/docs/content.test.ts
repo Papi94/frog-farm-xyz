@@ -24,7 +24,11 @@ describe("Field Guide content and copy guardrails", () => {
   it("loads every live chapter cleanly with valid visualization embeds", () => {
     const chapters = loadAllLiveChapters();
     expect(chapters.length).toBe(LIVE_CHAPTERS.length);
-    expect(chapters.map((c) => c.slug)).toEqual(["start-here", "hiring-a-farmhand"]);
+    expect(chapters.map((c) => c.slug)).toEqual([
+      "start-here",
+      "hiring-a-farmhand",
+      "build-your-own-farmhand",
+    ]);
 
     for (const chapter of chapters) {
       expect(chapter.blocks.length).toBeGreaterThan(0);
@@ -58,6 +62,7 @@ describe("Field Guide content and copy guardrails", () => {
       const prose = `${chapter.title}\n${chapter.eyebrow}\n${chapter.summary}\n${blocksToPlainText(chapter.blocks)}`;
       expect(prose, `Parentheses or em dash in ${chapter.slug}`).not.toMatch(/[()—]/);
       expect(prose, `Hype wording in ${chapter.slug}`).not.toMatch(/\bAPY\b|guaranteed profit|risk-free|AI-powered/i);
+      expect(prose, `Retired Farmhand name in ${chapter.slug}`).not.toMatch(/Steady Buyer/i);
 
       const aiMatches = prose.match(/\bAI\b/g);
       aiCount += aiMatches ? aiMatches.length : 0;

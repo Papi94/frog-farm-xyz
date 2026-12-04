@@ -19,7 +19,7 @@ Core principles:
 
 The Field Guide lives under `/docs` with static export routes (`/docs/` for the cover and map, `/docs/[slug]/` for each chapter via `generateStaticParams` with `trailingSlash: true`). Docs routes bypass the undeployed-network gate in `AppShell` so owners can read the guide regardless of which network is selected.
 
-### Full 12-Chapter Map
+### Full 13-Chapter Map
 
 | Order | Group | Slug | Title | Status in Step 1 | Embedded Viz |
 | --- | --- | --- | --- | --- | --- |
@@ -32,9 +32,10 @@ The Field Guide lives under `/docs` with static export routes (`/docs/` for the 
 | 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | Planned | `results-vs-holding` |
 | 8 | Coming soon | `range-orders` | Range orders | Planned · Coming soon | `range-orders` |
 | 9 | Coming soon | `bring-your-own-agent` | Bring your own agent | Planned · Coming soon | — |
-| 10 | Reference | `networks-and-test-tokens` | Networks and test tokens | Planned | — |
-| 11 | Reference | `glossary` | Glossary | Planned | — |
-| 12 | Reference | `faq` | FAQ | Planned | — |
+| 10 | Coming soon | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
+| 11 | Reference | `networks-and-test-tokens` | Networks and test tokens | Planned | — |
+| 12 | Reference | `glossary` | Glossary | Planned | — |
+| 13 | Reference | `faq` | FAQ | Planned | — |
 
 ### Navigation & Discoverability
 
