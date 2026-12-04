@@ -1,0 +1,56 @@
+{
+  "items": [
+    {
+      "id": "tx:0x3939393939393939393939393939393939393939393939393939393939393939",
+      "kind": "hire",
+      "time": "1796357293",
+      "block": 43905462,
+      "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+      "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+      "farmhand": "trench-digger",
+      "replacedPlanId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "grants": [
+        "7",
+        "8"
+      ],
+      "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+      "raw": [
+        {
+          "event": "GrantRevoked",
+          "logIndex": 1,
+          "args": {
+            "grantId": "3",
+            "data": "0xabc"
+          }
+        },
+        {
+          "event": "GrantCreated",
+          "logIndex": 5,
+          "args": {
+            "grantId": "7",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "routeHashes": [
+              "0x2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+            ]
+          }
+        },
+        {
+          "event": "GrantCreated",
+          "logIndex": 7,
+          "args": {
+            "grantId": "8",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "routeHashes": [
+              "0x3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "nextCursor": null
+}

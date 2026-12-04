@@ -19,6 +19,10 @@ Value conventions:
 - `chainId`, block numbers, `logIndex`, token `decimals`, `book.fills`, and the small config integers (`window.max`, `window.seconds`, `window.usedNow`, `exit.upPct`, `exit.sellSharePct`, `takeProfit.upPct`, `feeds[].maxStaleness`) are JSON integers, as in PLAN's examples.
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
+`activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these. A hosted `hire` item has both `farmhand` and `settingsHash`; a BYO hire has both null. In `summary`, a `byo` plan has `farmhand` and `settings` null, and a `hosted` plan has both set. The schemas enforce these pairings.
+
+The valid fixtures form one coherent story. Embedded `report-record.v1` objects are really signed with anvil's public development keys, the same ones `schemas/reports/vectors.json` uses. They match their fixture's vault, grant, transaction, tokens, amounts, strategy, state, and times. Money and book numbers follow from balances and prices. `backend/internal/schemas` checks all of this (`TestIndexerFixtureConsistency`).
+
 Plan states follow PLAN 2.2: `starting`, `running` (with `activity`), `parked`, and `finished` (with `endReason`). `activity` is set only while `running`, and `endReason` only when `finished`. `replaced` appears only in `previousPlans[]`. `liveness.status` is one of `first-check-pending`, `live` (now ≤ nextCheckAt + 120), `late` (≤ + 900), or `quiet`.
 
 Fixtures are in [../examples/indexer](../examples/indexer). Run the checks with:
