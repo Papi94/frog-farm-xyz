@@ -1,210 +1,191 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { useConnection, useSwitchChain } from "wagmi";
-import { art, farmhands } from "@/art/manifest";
+import { art } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { Notice, PageHeading, Passport, Status } from "@/components/ui";
-import { chainConfigs } from "@/config/chains";
-import type { SupportedChainId } from "@/config/wagmi";
+import { PageHeading, Status } from "@/components/ui";
+import {
+  deriveChainPerformance,
+  deriveFarmhandStatus,
+  latestJournalEntry,
+  STRATEGY_ROSTER,
+  WEATHERVANE_STEPS,
+} from "@/lib/farmhandRoster";
+import { useActivity, useVaultState } from "@/lib/hooks";
 
-const MAX_PORTRAIT_BYTES = 2 * 1024 * 1024;
-
-/** Reads a PNG, JPEG or WebP under 2 MB into a data URL after checking that it decodes. Cosmetic only. */
-export function usePortrait() {
-  const [src, setSrc] = useState<string>();
-  const [error, setError] = useState<string>();
-  const choose = (file: File | undefined) => {
-    setError(undefined);
-    if (!file) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > MAX_PORTRAIT_BYTES) {
-      setError("Use a PNG, JPEG or WebP image under 2 MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result);
-      const probe = new Image();
-      probe.onload = () => setSrc(url);
-      probe.onerror = () => setError("That image could not be read.");
-      probe.src = url;
-    };
-    reader.readAsDataURL(file);
-  };
-  return { src, error, choose, reset: () => setSrc(undefined) };
-}
-
+/**
+ * Simplified Farmhands hub centered on a compact roster of differentiated Farmhands plus bring-your-own.
+ * Answers the four live questions at a glance for the selected vault: status, journal, result vs holding, and actions.
+ */
 export function FarmhandsScreen() {
-  const { config, pickChain } = useFarm();
+  const { config } = useFarm();
   const { vault } = useSelectedVault();
-  const portrait = usePortrait();
-  const [openedOn] = useState(config.id);
-  const { isConnected } = useConnection();
-  const { mutate: switchChain, isPending, error } = useSwitchChain();
-  const activeVault = openedOn === config.id ? vault : undefined;
-  const hireHref = vaultHref("/permissions", activeVault);
-  const configureHref = vaultHref("/configure", activeVault);
+  const stateQuery = useVaultState(config, vault);
+  const activityQuery = useActivity(config, vault);
+  const state = stateQuery.data;
+  const activity = activityQuery.data?.items ?? [];
 
-  const chooseChain = (chainId: SupportedChainId) => {
-    pickChain(chainId);
-    if (isConnected && chainConfigs.find((chain) => chain.id === chainId)?.factory) switchChain({ chainId });
-  };
+  const liveStatus = deriveFarmhandStatus({ config, state, activity });
+  const perf = deriveChainPerformance({ config, state, activity });
+  const journal = latestJournalEntry({ config, state, activity });
+
+  const hireHref = vaultHref("/permissions", vault);
+  const withdrawHref = vaultHref("/withdraw", vault);
+  const revokeHref = vaultHref("/revoke", vault);
+  const activityHref = vaultHref("/activity", vault);
+  const vaultPermissionsHref = vault ? `${vaultHref("/vault", vault)}&tab=permissions` : "/permissions";
+  const hasPermits = Boolean(state && state.grants.length > 0);
+  const statusArt = liveStatus.pose === "active" ? art.weathervane : art.weathervaneResting;
 
   return (
     <>
       <PageHeading
-        eyebrow="Trading agents · The Crew"
+        eyebrow="Trading agents"
         title="Farmhands"
-        description="Automated trading agents that trade inside your vault’s on-chain limits. Some use AI models, some follow simple rules, or you can bring your own."
+        description="Automated agents that trade inside the limits your vault enforces on-chain. Pick a Farmhand strategy or bring your own agent."
         actions={
-          isPending ? (
-            <span className="muted" role="status">Switching network…</span>
-          ) : config.factory ? (
-            <div className="actions">
-              <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
-                <Icon name="permit" /> Set permissions
-              </Link>
-              <Link className="game-btn game-btn-wood game-btn-sm" href={configureHref}>
-                Trading instructions
-              </Link>
-            </div>
+          config.factory ? (
+            <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
+              <Icon name="permit" /> {hasPermits ? "Set permissions" : "Hire Weathervane"}
+            </Link>
           ) : (
             <Status label={`Not deployed on ${config.name} yet`} kind="warning" />
           )
         }
       />
 
-      <div className="game-resting-banner">
-        <SpotArt asset={art.restingFarmhand} className="game-resting-art" />
-        <div>
-          <Status label="Not working yet" kind="neutral" />
-          <h3>Hosted Farmhands are resting while testnets warm up</h3>
-          <p className="muted">
-            No hosted Farmhand runner is active yet. You can still configure trading instructions, sign real on-chain permissions, or assign your own operator address.
-          </p>
+      {/* Four questions at a glance, backed purely by live on-chain vault state */}
+      <section className="fh-glance-card" aria-label="Farmhand status at a glance">
+        <div className="fh-glance-character">
+          <SpotArt asset={statusArt} className="fh-glance-art" />
+          <Status label={liveStatus.label} kind={liveStatus.kind} />
+          <strong>Weathervane</strong>
+          <small className="muted">{config.name}</small>
         </div>
-      </div>
 
-      <div className="flow-template-layout">
-        <fieldset className="flow-template-picker">
-          <legend>Choose a Farmhand &amp; world</legend>
-          <div className="flow-template-options">
-            {chainConfigs
-              .filter((chain) => chain.testnet || chain.id === 8453)
-              .map((chain) => {
-                const hand = farmhands[chain.farmhand];
-                const selected = config.id === chain.id;
-                return (
-                  <div key={chain.id} className={`flow-template-option ${selected ? "is-selected" : ""}`}>
-                    <label className="flow-template-selector">
-                      <input
-                        className="sr-only"
-                        type="radio"
-                        name="farmhand-template"
-                        checked={selected}
-                        disabled={isPending}
-                        onChange={() => chooseChain(chain.id as SupportedChainId)}
-                      />
-                      <span>
-                        {hand.name} · {chain.name}
-                      </span>
-                      {selected && (
-                        <span className="flow-choice-check" aria-hidden="true">
-                          <Icon name="check" />
-                        </span>
-                      )}
-                    </label>
-                    <Passport
-                      farmhand={chain.farmhand}
-                      chain={chain}
-                      status={{ label: "Not working yet", kind: "neutral" }}
-                      portraitSrc={chain.farmhand === "blue-chip" ? portrait.src : undefined}
-                    />
-                    <p className="flow-template-description">
-                      {chain.routeUnavailable ??
-                        (chain.id === 296
-                          ? "Trades tWBTC and tUSDC test tokens through the Hedera testnet oracle swap adapter."
-                          : chain.testnet
-                            ? "Trades test-token routes on Base Sepolia."
-                            : "Planned for tokenized stocks on Base mainnet once contracts deploy.")}
-                    </p>
-                  </div>
-                );
-              })}
-          </div>
-          {error && <Notice kind="warning">Could not switch networks: {error.message}</Notice>}
-        </fieldset>
+        <div className="fh-glance-grid">
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">1. WHAT IS IT DOING RIGHT NOW?</span>
+            <h3>{liveStatus.label}</h3>
+            <p className="muted small">{liveStatus.sentence}</p>
+          </article>
 
-        <div className="stack">
-          <article className="card game-byo-card">
-            <div className="game-byo-head">
-              <SpotArt asset={art.customAgentFarmhand} className="game-byo-art" />
-              <div>
-                <span className="flow-form-kicker">
-                  <Icon name="tools" /> CUSTOM OPERATOR
-                </span>
-                <h2>Bring your own agent</h2>
-              </div>
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">2. WHAT DID IT DO AND WHY?</span>
+            <h3>{journal.title}</h3>
+            <p className="muted small">{journal.summary}</p>
+            {vault && (
+              <Link className="text-link small" href={activityHref}>
+                Open full activity <Icon name="arrow" />
+              </Link>
+            )}
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">3. HOW IS IT DOING?</span>
+            <h3>{perf.headline}</h3>
+            <p className="muted small">{perf.detail}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">4. WHAT CAN I DO?</span>
+            <h3>Owner controls</h3>
+            <p className="muted small">Change limits, revoke access permanently, or withdraw funds anytime.</p>
+            <div className="fh-qa-actions">
+              {config.factory && (
+                <Link className="game-btn game-btn-wood game-btn-sm" href={hasPermits ? vaultPermissionsHref : hireHref}>
+                  {hasPermits ? "Change limits" : "Hire now"}
+                </Link>
+              )}
+              {vault && hasPermits && (
+                <Link className="btn btn-danger btn-small" href={revokeHref}>
+                  Revoke
+                </Link>
+              )}
+              {vault && (
+                <Link className="text-link small" href={withdrawHref}>
+                  Withdraw
+                </Link>
+              )}
             </div>
+          </article>
+        </div>
+      </section>
+
+      {/* One strategy family roster */}
+      <section className="stack" aria-label="Farmhand roster">
+        <div className="fh-section-head">
+          <div>
+            <h2>Meet the Farmhands</h2>
             <p className="muted">
-              Already running your own rule-based bot or trading agent? Grant it a scoped permit on your vault—the exact same on-chain caps and Price Guard apply.
+              Weathervane rides the 50-day trend, Trench Digger buys dips, Blue Chip brings Base stocks later, and you can also bring your own agent.
             </p>
-            <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", activeVault) + (activeVault ? "&operator=custom" : "?operator=custom")}>
-              <Icon name="permit" /> Grant a custom operator
-            </Link>
-          </article>
-
-          <article className="card flow-custom-card">
-            <span className="flow-form-kicker">
-              <Icon name="upload" /> PORTRAIT STUDIO
-            </span>
-            <div className="flow-custom-art">
-              {portrait.src ? (
-                // eslint-disable-next-line @next/next/no-img-element -- local preview of the owner's own image
-                <img src={portrait.src} alt="Your custom Farmhand portrait" />
-              ) : (
-                <>
-                  <span className="flow-large-icon">
-                    <Icon name="plus" />
-                  </span>
-                  <span className="mono small">YOUR CUSTOM PORTRAIT</span>
-                </>
-              )}
-            </div>
-            <h2>A familiar face.</h2>
-            <p className="muted">Swap in your own artwork for Blue Chip locally. Its strategy template, version, and on-chain permits never change.</p>
-            <div className="actions">
-              <label className="game-btn game-btn-wood game-btn-sm">
-                Choose portrait
-                <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => portrait.choose(e.target.files?.[0])} />
-              </label>
-              {portrait.src && (
-                <button type="button" className="btn btn-small" onClick={portrait.reset}>
-                  Reset
-                </button>
-              )}
-            </div>
-            {portrait.error && <p className="flow-inline-error">{portrait.error}</p>}
-            <p className="small muted">PNG, JPEG or WebP · up to 2 MB · kept in this browser only.</p>
-          </article>
-        </div>
-      </div>
-
-      <section className="card flow-boundary-banner">
-        <div>
-          <h2>How Farmhand safety works</h2>
-          <p>
-            Every decision an agent proposes is treated as untrusted input—checked against policy, simulated, and enforced again on-chain by your vault&apos;s caps, energy window, and Chainlink Price Guard.
-          </p>
-        </div>
-        {config.factory && (
-          <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
-            Open Contract Desk <Icon name="arrow" />
+          </div>
+          <Link className="text-link" href={vaultHref("/configure", vault)}>
+            How Weathervane decides <Icon name="arrow" />
           </Link>
-        )}
+        </div>
+
+        <div className="fh-roster-grid">
+          {STRATEGY_ROSTER.map((strategy) => {
+            return (
+              <article key={strategy.id} className="fh-roster-card">
+                <div className="fh-roster-top">
+                  <SpotArt asset={strategy.activeArt} className="fh-roster-art" />
+                  <div>
+                    <Status
+                      label={strategy.badge}
+                      kind={strategy.id === "weathervane" ? "success" : strategy.comingLater ? "info" : "neutral"}
+                    />
+                    <h3>{strategy.name}</h3>
+                    <p className="small">{strategy.tagline}</p>
+                  </div>
+                </div>
+                <p className="muted small">{strategy.howItDecides}</p>
+                <p className="small">
+                  <strong>Markets:</strong> {strategy.markets}
+                </p>
+                <p className="muted small">{strategy.availability}</p>
+                {config.factory && !strategy.comingLater && (
+                  <div className="fh-roster-footer">
+                    <Link
+                      className="game-btn game-btn-wood game-btn-sm"
+                      href={
+                        strategy.isOutsideAgent
+                          ? `${hireHref}${vault ? "&operator=custom" : "?operator=custom"}`
+                          : `${hireHref}${vault ? `&farmhand=${strategy.id}` : `?farmhand=${strategy.id}`}`
+                      }
+                    >
+                      <Icon name="permit" /> {strategy.isOutsideAgent ? "Grant outside agent" : `Hire ${strategy.name}`}
+                    </Link>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Compact 4-step how Weathervane decides strip */}
+      <section className="card fh-rules-strip" aria-label="How Weathervane decides">
+        <div className="fh-rules-head">
+          <div>
+            <span className="eyebrow">HOW IT DECIDES</span>
+            <h2>Rules first, then signals, then a model double-check</h2>
+          </div>
+          <Status label="Enforced on-chain" kind="info" />
+        </div>
+        <ol className="fh-rules-grid">
+          {WEATHERVANE_STEPS.map((item) => (
+            <li key={item.step}>
+              <span className="strategy-step-num" aria-hidden="true">{item.step}</span>
+              <strong>{item.title}</strong>
+              <p className="muted small">{item.body}</p>
+            </li>
+          ))}
+        </ol>
       </section>
     </>
   );

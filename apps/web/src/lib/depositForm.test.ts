@@ -9,6 +9,7 @@ import {
   buildDepositTokenOptions,
   decodeDepositCall,
   maxDepositInput,
+  presetExceedsWalletBalance,
   sendReviewedDeposit,
   submitDepositReview,
   validateDepositForm,
@@ -98,14 +99,51 @@ describe("validateDepositForm disabled reasons", () => {
     expect(res.reason).toContain("0x53aa…92c9");
   });
 
-  it("reports plain disabled reason when token is not whitelisted", () => {
+  it("reports plain disabled reason when token is neither configured nor whitelisted", () => {
     const res = validateDepositForm({
       ...validInput,
-      token: { ...whitelistedUsdc, address: UNWHITELISTED, symbol: "BAD", allowed: false },
+      token: { ...whitelistedUsdc, address: UNWHITELISTED, symbol: "BAD", allowed: false, configured: false },
     });
     expect(res.canSubmit).toBe(false);
     expect(res.code).toBe("not-whitelisted");
-    expect(res.reason).toContain("not on this vault's whitelist");
+    expect(res.reason).toContain("not configured for Hedera testnet");
+  });
+
+  it("allows depositing a chain-configured token on a brand-new vault before whitelisting", () => {
+    const configuredNotWhitelisted: DepositAssetOption = {
+      ...whitelistedUsdc,
+      allowed: false,
+      configured: true,
+    };
+    const res = validateDepositForm({ ...validInput, token: configuredNotWhitelisted });
+    expect(res.canSubmit).toBe(true);
+    expect(res.rawAmount).toBe(2_500_000n);
+  });
+
+  it("lists chain-configured tokens even when a new vault has zero whitelisted tokens", () => {
+    const opts = buildDepositTokenOptions(
+      [
+        {
+          address: TUSDC,
+          symbol: "tUSDC",
+          decimals: 6,
+          balance: 0n,
+          config: { allowed: false, oracleCheckDisabled: false, maxSpreadBps: 0, maxStaleness: 0, feed: OWNER },
+        },
+      ],
+      { [TUSDC.toLowerCase()]: 35_000_000n },
+      hedera.tokens,
+    );
+    expect(opts.length).toBeGreaterThanOrEqual(2);
+    expect(opts[0]).toMatchObject({ symbol: "tUSDC", allowed: false, configured: true, walletBalance: 35_000_000n });
+  });
+
+  it("identifies quick-amount presets that exceed the wallet balance", () => {
+    const smallWallet = { decimals: 6, walletBalance: 35_000_000n };
+    expect(presetExceedsWalletBalance("10", smallWallet)).toBe(false);
+    expect(presetExceedsWalletBalance("50", smallWallet)).toBe(true);
+    expect(presetExceedsWalletBalance("100", smallWallet)).toBe(true);
+    expect(presetExceedsWalletBalance("100", { decimals: 6, walletBalance: undefined })).toBe(false);
   });
 
   it("reports plain disabled reason for empty or zero amount", () => {
@@ -173,7 +211,7 @@ describe("DepositForm component render and submit path", () => {
 
   it("labels every input and exposes the disabled reason to assistive tech", () => {
     const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ initialAmount: "0" })));
-    const amountFor = html.match(/<label for="([^"]+)">Amount \(tUSDC\)<\/label>/)?.[1];
+    const amountFor = html.match(/<label for="([^"]+)">Amount in tUSDC<\/label>/)?.[1];
     expect(amountFor).toBeTruthy();
     expect(html).toContain(`id="${amountFor}"`);
     const describedBy = html.match(/<button[^>]*type="submit"[^>]*aria-describedby="([^"]+)"/)?.[1];
@@ -187,15 +225,15 @@ describe("DepositForm component render and submit path", () => {
       [{ account: undefined }, "Connect the vault owner&#x27;s wallet to deposit."],
       [{ onChain: false }, "Switch your wallet to Hedera testnet to deposit."],
       [{ initialAmount: "0" }, "Enter an amount greater than zero."],
-      [{ initialAmount: "10" }, "Amount exceeds your wallet balance (5 tUSDC)."],
+      [{ initialAmount: "10" }, "Amount exceeds your wallet balance of 5 tUSDC."],
       [
         {
           initialSelection: "custom",
           customAddress: UNWHITELISTED,
           onCustomAddressChange: () => {},
-          customToken: { address: UNWHITELISTED, symbol: "BAD", decimals: 18, allowed: false, walletBalance: 10n ** 18n },
+          customToken: { address: UNWHITELISTED, symbol: "BAD", decimals: 18, allowed: false, configured: false, walletBalance: 10n ** 18n },
         },
-        "BAD is not on this vault&#x27;s whitelist.",
+        "BAD is not configured for Hedera testnet.",
       ],
     ];
 
@@ -204,6 +242,21 @@ describe("DepositForm component render and submit path", () => {
       expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>.*Deposit<\/button>/);
       expect(html).toContain(expectedReason);
     }
+  });
+
+  it("shows honest trade-after-hire note for configured unwhitelisted tokens and disables presets above wallet balance", () => {
+    const token: DepositAssetOption = {
+      ...whitelistedUsdc,
+      allowed: false,
+      configured: true,
+      walletBalance: 35_000_000n,
+    };
+    const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [token] })));
+    expect(html).toContain("Your Farmhands can trade this once you hire one.");
+    // 10 tUSDC enabled, 50 and 100 disabled because wallet holds 35 tUSDC
+    expect(html).toMatch(/<button[^>]*aria-label="Fill 10 tUSDC"[^>]*>10 tUSDC<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*50 tUSDC exceeds your wallet balance of 35 tUSDC/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*100 tUSDC exceeds your wallet balance of 35 tUSDC/);
   });
 
   it("calls deposit prepare and simulate in sequence and reports pass/revert outcomes", async () => {

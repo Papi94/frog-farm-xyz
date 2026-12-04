@@ -57,7 +57,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   },
   {
     term: "Activity",
-    whereInApp: "Activity",
+    whereInApp: "Vault, Activity tab or Settings menu",
     meaning: "Verified on-chain trades, deposits, withdrawals, and permission changes paired with signed decision notes.",
   },
   {

@@ -52,7 +52,7 @@ export function DepositAction({ scope, state }: { scope: VaultScope; state: Vaul
                 <option key={token.address} value={token.address}>{token.symbol}</option>
               ))}
               <option value="custom">Other whitelisted token</option>
-              <option value="native">{config.nativeSymbol} (native)</option>
+              <option value="native">{config.nativeSymbol} · native</option>
             </select>
           </label>
           {selection === "custom" && (
@@ -81,7 +81,10 @@ export function DepositAction({ scope, state }: { scope: VaultScope; state: Vaul
             ["Vault recipient", <span key="vault" className="mono break">{preview.vault}</span>],
             ["Asset", preview.asset.symbol],
             ["Amount", amountText(preview.amount, preview.asset)],
-            ["Amount (raw)", preview.amount.toString()],
+            [
+              "Raw amount",
+              preview.asset.kind === "native" ? `${preview.amount.toString()} wei` : preview.amount.toString(),
+            ],
             ["Call", preview.asset.kind === "erc20" ? "transfer(vault, amount)" : "Native value transfer"],
           ]}
           config={config}

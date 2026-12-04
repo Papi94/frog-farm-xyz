@@ -41,7 +41,7 @@ export function FlowInFlightCard({
         <p className="muted">
           {status === "signing"
             ? "Check your browser wallet prompt to review and sign this exact transaction."
-            : `Your transaction is on ${config.name}. Waiting for the confirmed block receipt—no need to submit again.`}
+            : `Your transaction is on ${config.name}. Waiting for the confirmed block receipt. No need to submit again.`}
         </p>
         {hash && (
           <p className="flow-stage-tx">
@@ -156,7 +156,7 @@ export function FlowUnconfirmedCard({
   return (
     <section className="flow-stage-card flow-stage-unconfirmed" role="status" aria-live="polite">
       <div className="flow-stage-art-wrap">
-        <SpotArt asset={art.priceScarecrow} className="flow-stage-art" />
+        <SpotArt asset={art.priceGuardScale} className="flow-stage-art" />
       </div>
       <div className="flow-stage-copy">
         <span className="flow-stage-pill flow-stage-pill-warn">

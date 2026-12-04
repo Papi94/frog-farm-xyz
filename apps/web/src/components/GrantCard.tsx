@@ -77,8 +77,8 @@ export function GrantCard({
             ["Total budget", amountText(g.totalBudget, tIn)],
             ["Spent", amountText(g.spent, tIn)],
             ["Rate limit", `${g.maxExecutionsPerWindow} per ${formatDuration(g.windowSeconds)} window`],
-            ["Expiry (UTC)", `${formatUtc(g.expiry)} (${formatRelative(g.expiry, state.nowSeconds)})`],
-            ["Output recipient", "This vault (enforced by the adapter and the vault)"],
+            ["Expiry UTC", `${formatUtc(g.expiry)} · ${formatRelative(g.expiry, state.nowSeconds)}`],
+            ["Output recipient", "This vault, enforced by both the adapter and the vault"],
             ["Default Farmhand", eligibility.eligible ? "Eligible" : `Will refuse: ${eligibility.reasons.join(" ")}`],
           ]}
         />

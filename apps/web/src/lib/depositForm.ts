@@ -1,5 +1,6 @@
 import { decodeFunctionData, type Address, type Hex } from "viem";
 import { erc20Abi } from "@/abi";
+import type { TokenInfo } from "@/config/chains";
 import type { TokenView } from "./chainReads";
 import type { DepositPreview } from "./deposit";
 import { formatTokenAmount, parseAmount, shortAddress } from "./format";
@@ -10,7 +11,10 @@ export type DepositAssetOption = {
   address: Address;
   symbol: string;
   decimals: number;
+  /** True when whitelisted on the vault on-chain so Farmhands can trade it. */
   allowed: boolean;
+  /** True when the token is part of this network's checked-in deployment config. */
+  configured?: boolean;
   vaultBalance?: bigint;
   walletBalance?: bigint;
 };
@@ -67,7 +71,7 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
     return {
       canSubmit: false,
       code: "not-owner",
-      reason: `Connect the vault owner's wallet (${shortAddress(input.vaultOwner)}) to deposit.`,
+      reason: `Connect the vault owner's wallet ${shortAddress(input.vaultOwner)} to deposit.`,
     };
   }
   if (input.customLoading) {
@@ -79,11 +83,11 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
   if (!input.token) {
     return { canSubmit: false, code: "no-token", reason: "Choose a whitelisted token to deposit." };
   }
-  if (!input.token.allowed) {
+  if (!input.token.allowed && !input.token.configured) {
     return {
       canSubmit: false,
       code: "not-whitelisted",
-      reason: `${input.token.symbol} is not on this vault's whitelist.`,
+      reason: `${input.token.symbol} is not configured for ${input.chainName}.`,
     };
   }
   if (input.preparing) {
@@ -109,27 +113,65 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
       canSubmit: false,
       code: "insufficient-balance",
       rawAmount: raw,
-      reason: `Amount exceeds your wallet balance (${amountText(input.token.walletBalance, input.token)}).`,
+      reason: `Amount exceeds your wallet balance of ${amountText(input.token.walletBalance, input.token)}.`,
     };
   }
   return { canSubmit: true, rawAmount: raw, reason: undefined, code: undefined };
 }
 
-/** Builds whitelisted ERC-20 options for the deposit picker, pairing each with live wallet balances. */
+/**
+ * Builds depositable ERC-20 options for the deposit picker.
+ * Always includes the chain's configured tokens (so a brand-new vault can accept deposits before
+ * Farmhand hiring whitelists them) plus any additional tokens already whitelisted on the vault.
+ */
 export function buildDepositTokenOptions(
   tokens: readonly TokenView[],
   walletBalances?: Record<string, bigint | undefined>,
+  configTokens: readonly TokenInfo[] = [],
 ): DepositAssetOption[] {
-  return tokens
-    .filter((token): token is TokenView & { decimals: number } => token.config.allowed && token.decimals !== undefined)
-    .map((token) => ({
+  const byAddr = new Map<string, TokenView>(tokens.map((t) => [t.address.toLowerCase(), t]));
+  const seen = new Set<string>();
+  const result: DepositAssetOption[] = [];
+
+  for (const cfg of configTokens) {
+    const key = cfg.address.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const live = byAddr.get(key);
+    result.push({
+      address: cfg.address,
+      symbol: live?.symbol ?? cfg.symbol,
+      decimals: live?.decimals ?? cfg.decimals,
+      allowed: live?.config.allowed ?? false,
+      configured: true,
+      vaultBalance: live?.balance,
+      walletBalance: walletBalances?.[key],
+    });
+  }
+
+  for (const token of tokens) {
+    const key = token.address.toLowerCase();
+    if (seen.has(key) || !token.config.allowed || token.decimals === undefined) continue;
+    seen.add(key);
+    result.push({
       address: token.address,
       symbol: token.symbol,
       decimals: token.decimals,
       allowed: token.config.allowed,
+      configured: false,
       vaultBalance: token.balance,
-      walletBalance: walletBalances?.[token.address.toLowerCase()],
-    }));
+      walletBalance: walletBalances?.[key],
+    });
+  }
+
+  return result;
+}
+
+/** Returns true when a quick-amount preset exceeds the connected wallet's known balance for this token. */
+export function presetExceedsWalletBalance(preset: string, token?: Pick<DepositAssetOption, "decimals" | "walletBalance">): boolean {
+  if (!token || token.walletBalance === undefined) return false;
+  const raw = parseAmount(preset, token.decimals);
+  return raw !== undefined && raw > token.walletBalance;
 }
 
 /** Formats the exact full wallet balance for the Deposit form's Max button. */

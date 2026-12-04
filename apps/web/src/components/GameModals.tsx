@@ -65,7 +65,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         <div className="game-connector-stack">
           {connectors.length === 0 ? (
             <Notice kind="info">
-              No browser wallet extension was found yet. Install a browser wallet (such as MetaMask, Rabby, or Coinbase Wallet) and reload this page to connect.
+              No browser wallet extension was found yet. Install MetaMask, Rabby, or Coinbase Wallet and reload this page to connect.
             </Notice>
           ) : (
             connectors.map((c) => (
@@ -123,11 +123,11 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Friendly explanation of the on-chain fence & Chainlink Price-Guard Scarecrow. */
+/** Friendly explanation of on-chain vault rules & Chainlink price check. */
 export function FenceRulesModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
-      title="How the farm fence protects you"
+      title="How vault rules protect you"
       onClose={onClose}
       footer={
         <button type="button" className="game-btn game-btn-gold" onClick={onClose}>
@@ -136,10 +136,10 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="game-modal-intro">
-        <SpotArt asset={art.priceScarecrow} className="game-modal-character" />
+        <SpotArt asset={art.priceGuardScale} className="game-modal-character" />
         <div>
           <p className="game-modal-lead">
-            Every rule lives inside your own vault contract on-chain. Your Farmhand can only trade inside the fence you build.
+            Every rule lives inside your own vault contract on-chain. Your Farmhand can only trade inside the permissions you set.
           </p>
         </div>
       </div>
@@ -149,21 +149,21 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
           <span className="game-rule-mark" aria-hidden="true"><Icon name="wallet" /></span>
           <div>
             <strong>Only you hold the keys</strong>
-            <p>Only your wallet can withdraw tokens, add tools, sign permits, or revoke a Farmhand. Agents never hold owner keys.</p>
+            <p>Only your wallet can withdraw tokens, enable adapters, sign permissions, or revoke a Farmhand. Agents never hold owner keys.</p>
           </div>
         </li>
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="shield" /></span>
           <div>
-            <strong>Price-Guard Scarecrow (Chainlink floor)</strong>
-            <p>Before any swap settles, your vault checks Chainlink USD feeds and blocks fills that land below your allowed spread (2.00% combined default).</p>
+            <strong>Price check · Chainlink fair price</strong>
+            <p>Before any swap settles, your vault checks Chainlink USD feeds and blocks fills below your allowed spread, defaulting to 2.00% combined.</p>
           </div>
         </li>
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="clock" /></span>
           <div>
             <strong>Hard caps &amp; energy windows</strong>
-            <p>Every permit caps how much a Farmhand can spend per trade, its total budget, how many trades it can make per 6-hour window (default 4), and when it expires.</p>
+            <p>Every permit caps how much a Farmhand can spend per trade, its total budget, how many trades it can make per 6-hour window, defaulting to 4, and when it expires.</p>
           </div>
         </li>
         <li>
@@ -415,7 +415,7 @@ export function PlantFarmModal({
             <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
             <div>
               <p className="game-modal-lead">
-                Your farm is your own FrogVault smart contract on {config.name}—only you control it. It starts empty, with no Farmhands hired.
+                Your farm is your own FrogVault smart contract on {config.name}. Only you control it. It starts empty, with no Farmhands hired.
               </p>
             </div>
           </div>
@@ -447,17 +447,17 @@ export function PlantFarmModal({
 
             <details className="game-fine-print">
               <summary>
-                <Icon name="eye" /> Read the fine print (exact contract call)
+                <Icon name="eye" /> Read the fine print · exact contract call
               </summary>
               <div className="game-fine-print-body">
                 <Kv
                   rows={[
-                    ["Network", `${config.name} (chain ${config.id})`],
+                    ["Network", `${config.name} · chain ${config.id}`],
                     ["Factory contract", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
                     ["Call", "createVault(owner)"],
                     ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],
                     ...(exactCall ? [["Calldata", <span key="cd" className="mono small break">{exactCall.data}</span>] as [string, React.ReactNode]] : []),
-                    ["Price-guard sequencer feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],
+                    ["Price check sequencer feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],
                     ["Starting state", "Empty balance · 0 adapters · 0 Farmhand permissions"],
                   ]}
                 />

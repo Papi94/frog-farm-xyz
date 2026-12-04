@@ -22,7 +22,7 @@ export function SettingsScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Settings & tools · Tool Shed"
+        eyebrow="Settings"
         title="Settings & networks"
         description="Display preferences for this browser and live contract records across all supported networks."
       />
@@ -42,8 +42,8 @@ export function SettingsScreen() {
             <Status label={account ? "Wallet connected" : "No wallet connected"} kind={account ? "success" : "neutral"} />
             <Kv
               rows={[
-                ["Owner", account ? <AddressText key="a" address={account} /> : "—"],
-                ["Wallet integration", "Injected browser wallets (EIP-6963)"],
+                ["Owner", account ? <AddressText key="a" address={account} /> : "Not connected"],
+                ["Wallet integration", "Injected browser wallets · EIP-6963"],
                 ["Agent proposals", features.agentProposals ? "Flag on, renders nothing until its guardrails exist" : "Off"],
                 ["Default energy cap", `${DEFAULT_MAX_EXECUTIONS_PER_WINDOW} trades per ${formatDuration(DEFAULT_WINDOW_SECONDS)}`],
               ]}
@@ -85,7 +85,7 @@ function ChainCard({ config, active, onSwitch }: { config: ChainConfig; active: 
         <Kv
           rows={[
             ["Chain ID", String(config.id)],
-            ["RPC (public reads)", <span key="r" className="mono break">{config.rpcUrl}</span>],
+            ["Public read RPC", <span key="r" className="mono break">{config.rpcUrl}</span>],
             ["Factory", addr(config.factory)],
             ["Factory deploy block", config.factoryDeployBlock?.toString() ?? "Not set"],
             ["Sequencer uptime feed", addr(config.sequencerUptimeFeed)],

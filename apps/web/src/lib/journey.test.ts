@@ -136,6 +136,43 @@ describe("deriveJourney", () => {
     expect(j.steps.every((s) => s.status === "done")).toBe(true);
   });
 
+  it("reflects ONLY the selected farm when the owner has both a funded farm and a brand-new empty farm", () => {
+    const NEW_VAULT = "0x6Fb200000000000000000000000000000000045C" as Address;
+    const oldReady = sampleVault({
+      address: VAULT,
+      tokens: [{ ...sampleVault().tokens[0], balance: 20_000_000n }],
+      grants: [sampleGrant()],
+    });
+    const brandNew = sampleVault({
+      address: NEW_VAULT,
+      tokens: [{ ...sampleVault().tokens[0], balance: 0n }],
+      grants: [],
+    });
+    const jNew = deriveJourney({
+      deployed: true,
+      connected: true,
+      vaults: [VAULT, NEW_VAULT],
+      selectedVault: NEW_VAULT,
+      states: [oldReady, brandNew],
+    });
+    expect(jNew.complete).toBe(false);
+    expect(jNew.hasBalance).toBe(false);
+    expect(jNew.hasActiveGrant).toBe(false);
+    expect(jNew.currentStep?.id).toBe("deposit");
+    expect(jNew.steps[2].action).toEqual({ kind: "href", href: `/vault?vault=${NEW_VAULT}#deposit-funds` });
+
+    const jOld = deriveJourney({
+      deployed: true,
+      connected: true,
+      vaults: [VAULT, NEW_VAULT],
+      selectedVault: VAULT,
+      states: [oldReady, brandNew],
+    });
+    expect(jOld.complete).toBe(true);
+    expect(jOld.hasBalance).toBe(true);
+    expect(jOld.hasActiveGrant).toBe(true);
+  });
+
   it("treats native balance as funded", () => {
     expect(hasVaultBalance(sampleVault({ nativeBalance: 1_000_000_000_000_000n }))).toBe(true);
     expect(hasVaultBalance(sampleVault({ nativeBalance: 0n }))).toBe(false);
@@ -163,6 +200,10 @@ describe("nextStepAfter", () => {
     expect(nextStepAfter("deposit", VAULT).primary).toEqual({
       label: "Hire a Farmhand",
       href: `/permissions?vault=${VAULT}`,
+    });
+    expect(nextStepAfter("deposit", VAULT, { hasActiveFarmhand: true })).toEqual({
+      primary: { label: "See your farm", href: `/?vault=${VAULT}` },
+      secondary: { label: "Watch activity", href: `/activity?vault=${VAULT}` },
     });
     expect(nextStepAfter("hire", VAULT)).toEqual({
       primary: { label: "See your farm", href: `/?vault=${VAULT}` },

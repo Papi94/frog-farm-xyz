@@ -24,6 +24,13 @@ export const viewport: Viewport = { themeColor: "#162e20" };
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="preload" as="image" href="/art/farm-world-bg-home.webp" fetchPriority="high" />
+        <link rel="preload" as="image" href="/art/farmer-welcome.webp" fetchPriority="high" />
+        <link rel="preload" as="image" href="/art/vault-barn-chest.webp" />
+        <link rel="preload" as="image" href="/art/farmhand-weathervane.webp" />
+        <link rel="preload" as="image" href="/art/contract-scroll-seal.webp" />
+      </head>
       <body>
         <ClientShell>{children}</ClientShell>
       </body>

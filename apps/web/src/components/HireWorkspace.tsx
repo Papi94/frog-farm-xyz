@@ -1,0 +1,1219 @@
+"use client";
+
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { getAddress, isAddress, type Address, type Hex } from "viem";
+import { art } from "@/art/manifest";
+import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
+import type { VaultState } from "@/lib/chainReads";
+import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
+import {
+  buildCanonicalSettings,
+  buildHireContractHeadline,
+  COMFORT_DEFAULTS,
+  createInitialHireDraft,
+  deriveBasketAssetChecks,
+  describeTrigger,
+  splitBasketByTarget,
+  summarizeHireTotals,
+  validateHireSettings,
+  type BasketAssetCheck,
+  type ComfortTier,
+  type HireBasketRow,
+  type HireFarmhandId,
+  type HireSettingsDraft,
+  type TrenchDiggerTrigger,
+} from "@/lib/hireSettings";
+import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
+import type { RouteAvailability } from "@/lib/routeAvailability";
+import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
+import { Icon } from "./icons";
+import { PermitStamp } from "./PermitStamp";
+import { PreviewView } from "./PreviewView";
+import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
+import { SpotArt } from "./SpotArt";
+import { AddressText, FieldError, fieldErrorProps, Kv, Notice, PoliteStatus, Receipt, Status, TokenChip, TxStatus } from "./ui";
+import type { SetupPreview } from "@/lib/preview";
+import type { TxState } from "@/lib/tx";
+
+export interface HireReviewSnapshot {
+  key: string;
+  errors: readonly string[];
+  warnings: readonly string[];
+  preview?: SetupPreview;
+  routeChecks?: readonly RouteAvailability[];
+  simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
+}
+
+export type HireCompletionState =
+  | {
+      kind: "confirmed";
+      hash: Hex;
+      grants: ConfirmedGrantEvent[];
+      operatorName: string;
+      isKnownFarmhand: boolean;
+      settingsSchemaId?: string;
+      settingsHash?: Hex;
+      assetCount: number;
+    }
+  | {
+      kind: "unconfirmed";
+      hash: Hex;
+      expectedFirstId: bigint;
+      operatorName: string;
+      isKnownFarmhand: boolean;
+      error: string;
+    }
+  | { kind: "reverted"; hash?: Hex; error: string }
+  | null;
+
+export interface HireWorkspaceProps {
+  config: ChainConfig;
+  vaultName: string;
+  state: VaultState;
+  account?: Address;
+  ownerActions: boolean;
+  knownOperator?: Address;
+  initialFarmhand?: HireFarmhandId;
+  /** Optional token registry override for test harnesses (defaults strictly to live config.tokens). */
+  registryTokens?: readonly TokenInfo[];
+  /** Optional readiness override for test harnesses (defaults strictly to live chain reads). */
+  overrideChecks?: readonly BasketAssetCheck[];
+  /** Optional label banner rendered only by test-only fixture harnesses. */
+  fixtureBanner?: string;
+  /** Renders existing owner-action note banner. */
+  ownerNote?: ReactNode;
+  /** Renders existing Advanced adapter/token-feed disclosure body wired to live state. */
+  advancedBody?: ReactNode;
+  /** Custom operator address + setter when farmhand === "custom". */
+  customOperatorAddress: string;
+  onCustomOperatorChange: (next: string) => void;
+  /** Controlled draft synchronized with the parent transaction builder. */
+  draft: HireSettingsDraft;
+  onDraftChange: (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => void;
+  /** Review, simulation, and signing callbacks wired to the live vault multicall. */
+  review: HireReviewSnapshot | null;
+  reviewing: boolean;
+  reviewError?: string;
+  acknowledged: boolean;
+  onAcknowledgedChange: (checked: boolean) => void;
+  onBuildReview: () => void;
+  onSign: () => void;
+  txState: TxState;
+  txBusy: boolean;
+  inFlightPhase: boolean;
+  inFlightHash?: Hex;
+  completion: HireCompletionState;
+  checkingAgain: boolean;
+  onCheckAgain: () => void;
+  onReset: () => void;
+  nextLinks: { primary: NextStepLink; secondary: NextStepLink };
+}
+
+function isStableToken(token: TokenInfo): boolean {
+  return /USD/i.test(token.symbol);
+}
+
+const MIX_COLORS = ["#3a7d44", "#c89428", "#4e7fa8", "#a95c38", "#6d5f9c", "#3e8b7d", "#b5697a", "#7f8f3b", "#5c6c84", "#c77d3b", "#4e8a64", "#916b4a"];
+
+const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "neutral"> = {
+  ready: "success",
+  "blocked-price": "warning",
+  "feed-stale": "warning",
+  "not-deployed": "neutral",
+};
+
+/**
+ * Redesigned Hire Workspace:
+ * Simple first (pick Farmhand -> drop assets into basket -> pick comfort -> read one sentence & sign),
+ * with progressive disclosure for Adjust, Read the fine print (canonical JSON + hash + multicall), and Advanced.
+ */
+export function HireWorkspace({
+  config,
+  vaultName,
+  state,
+  account,
+  ownerActions,
+  knownOperator,
+  registryTokens,
+  overrideChecks,
+  fixtureBanner,
+  ownerNote,
+  advancedBody,
+  customOperatorAddress,
+  onCustomOperatorChange,
+  draft,
+  onDraftChange,
+  review,
+  reviewing,
+  reviewError,
+  acknowledged,
+  onAcknowledgedChange,
+  onBuildReview,
+  onSign,
+  txState,
+  txBusy,
+  inFlightPhase,
+  inFlightHash,
+  completion,
+  checkingAgain,
+  onCheckAgain,
+  onReset,
+  nextLinks,
+}: HireWorkspaceProps) {
+  const fieldId = useId();
+  const adjustRef = useRef<HTMLDetailsElement>(null);
+  const finePrintRef = useRef<HTMLDetailsElement>(null);
+  const advancedRef = useRef<HTMLDetailsElement>(null);
+  const reviewPanelRef = useRef<HTMLElement>(null);
+  const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
+  const [copiedHash, setCopiedHash] = useState(false);
+
+  const tokens = registryTokens ?? config.tokens;
+  const stableOptions = useMemo(() => tokens.filter(isStableToken), [tokens]);
+  const marketOptions = useMemo(
+    () => tokens.filter((t) => t.address.toLowerCase() !== draft.stableAddress.toLowerCase()),
+    [tokens, draft.stableAddress],
+  );
+
+  const validationIssues = useMemo(() => validateHireSettings(draft), [draft]);
+  const blockingIssues = validationIssues.filter((i) => i.severity === "error");
+  const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
+  const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
+  const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
+
+  const assetChecks = useMemo(() => {
+    if (overrideChecks) return overrideChecks;
+    return deriveBasketAssetChecks({
+      config,
+      state,
+      basket: draft.basket,
+      routeChecks: review?.routeChecks,
+    });
+  }, [overrideChecks, config, state, draft.basket, review?.routeChecks]);
+
+  const checkByAddr = useMemo(
+    () => new Map(assetChecks.map((c) => [c.address.toLowerCase(), c])),
+    [assetChecks],
+  );
+
+  const customAddrValid =
+    draft.farmhand !== "custom" ||
+    (isAddress(customOperatorAddress.trim(), { strict: false }) &&
+      getAddress(customOperatorAddress.trim()).toLowerCase() !== state.address.toLowerCase() &&
+      getAddress(customOperatorAddress.trim()).toLowerCase() !== account?.toLowerCase());
+
+  const activeStrategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand) ?? STRATEGY_ROSTER[0];
+  const farmhandLabel = draft.farmhand === "custom" ? "Your operator" : activeStrategy.name;
+
+  const openDisclosure = (el: HTMLDetailsElement | null) => {
+    if (!el) return;
+    el.open = true;
+    el.querySelector("summary")?.focus();
+  };
+
+  const selectFarmhand = (nextId: HireFarmhandId) => {
+    if (nextId === draft.farmhand) return;
+    const stable = stableOptions.find((t) => t.address.toLowerCase() === draft.stableAddress.toLowerCase()) ?? stableOptions[0];
+    const currentAssets = draft.basket
+      .map((row) => marketOptions.find((t) => t.address.toLowerCase() === row.address.toLowerCase()))
+      .filter((t): t is TokenInfo => Boolean(t));
+    const seedAssets = currentAssets.length > 0 ? currentAssets : marketOptions.slice(0, 1);
+    onDraftChange(() => createInitialHireDraft({ farmhand: nextId, stable, initialAssets: seedAssets, comfort: draft.comfort }));
+  };
+
+  const toggleAssetInBasket = (token: TokenInfo) => {
+    onDraftChange((prev) => {
+      const exists = prev.basket.some((r) => r.address.toLowerCase() === token.address.toLowerCase());
+      let nextRows: HireBasketRow[];
+      if (exists) {
+        nextRows = prev.basket.filter((r) => r.address.toLowerCase() !== token.address.toLowerCase());
+      } else {
+        if (prev.basket.length >= 12) return prev;
+        const count = prev.basket.length + 1;
+        const defaultTarget = Math.max(5, Math.min(35, Math.floor(80 / count)));
+        nextRows = [
+          ...prev.basket,
+          {
+            address: token.address,
+            symbol: token.symbol,
+            decimals: token.decimals,
+            targetPct: defaultTarget,
+            trimAbovePct: Math.min(80, defaultTarget + 15),
+            buyCap: String(Math.max(1, Math.round(prev.totalPerTradeUsd / count))),
+            buyBudget: String(Math.max(1, Math.round(prev.totalBudgetUsd / count))),
+            sellCap: "1",
+            sellBudget: "5",
+          },
+        ];
+      }
+      const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd);
+      return {
+        ...prev,
+        basket: split,
+      };
+    });
+  };
+
+  const pickComfort = (tier: ComfortTier) => {
+    const preset = COMFORT_DEFAULTS[tier];
+    onDraftChange((prev) => ({
+      ...prev,
+      comfort: tier,
+      totalPerTradeUsd: preset.totalPerTradeUsd,
+      totalBudgetUsd: preset.totalBudgetUsd,
+      maxTradesPerWindow: preset.maxTradesPerWindow,
+      windowHours: preset.windowHours,
+      expiryDays: preset.expiryDays,
+      buySize: preset.buySize,
+      basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd),
+    }));
+  };
+
+  const updateRow = (address: Address, patch: Partial<HireBasketRow>) => {
+    onDraftChange((prev) => {
+      const updated = prev.basket.map((r) =>
+        r.address.toLowerCase() === address.toLowerCase() ? { ...r, ...patch } : r,
+      );
+      const resplit =
+        patch.targetPct !== undefined
+          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd)
+          : updated;
+      return { ...prev, basket: resplit };
+    });
+  };
+
+  const addTrigger = (kind: TrenchDiggerTrigger["kind"]) => {
+    onDraftChange((prev) => {
+      if (prev.triggers.length >= 6) return prev;
+      const nextTrigger: TrenchDiggerTrigger =
+        kind === "drop24hPct"
+          ? { kind: "drop24hPct", pct: 5 }
+          : kind === "belowHighPct"
+            ? { kind: "belowHighPct", days: 14, pct: 10 }
+            : { kind: "belowAvgPct", days: 30, pct: 7 };
+      return { ...prev, triggers: [...prev.triggers, nextTrigger] };
+    });
+  };
+
+  // Phase 1: In-flight signing / confirmation screen
+  if (inFlightPhase) {
+    return (
+      <FlowInFlightCard
+        config={config}
+        status={txState.status === "pending" ? "pending" : "signing"}
+        hash={inFlightHash}
+        artwork={art.contractScrollSeal}
+      />
+    );
+  }
+
+  // Phase 2: Confirmed done scene listing every permit created + settings saved
+  if (completion?.kind === "confirmed") {
+    const readbackLines = completion.grants.map((ev) => {
+      const inMeta = reportTokenMeta(state, ev.tokenIn, config);
+      const outMeta = reportTokenMeta(state, ev.tokenOut, config);
+      const ratePart =
+        ev.maxExecutionsPerWindow && ev.windowSeconds
+          ? `, up to ${ev.maxExecutionsPerWindow} trades every ${formatDuration(ev.windowSeconds)}`
+          : "";
+      return {
+        id: ev.grantId.toString(),
+        text: `${completion.operatorName} may swap ${inMeta.symbol} to ${outMeta.symbol}: up to ${amountText(ev.maxAmountPerTrade, inMeta)} per trade, ${amountText(ev.totalBudget, inMeta)} total${ratePart}, until ${formatUtc(ev.expiry).replace("T", " ").replace(/Z$/, " UTC")}.`,
+      };
+    });
+
+    return (
+      <FlowDoneScene
+        config={config}
+        hash={completion.hash}
+        eyebrow="Permissions sealed on-chain"
+        title={`${completion.operatorName} is hired!`}
+        artwork={art.contractScrollSeal}
+        companionArt={activeStrategy.restingArt}
+        summary={
+          readbackLines.length > 0 ? (
+            <ul className="flow-done-list">
+              {readbackLines.map((line) => (
+                <li key={line.id}>
+                  <strong>Grant #{line.id}:</strong> {line.text}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>
+              Your permissions for <strong>{completion.operatorName}</strong> across {completion.assetCount}{" "}
+              {completion.assetCount === 1 ? "asset" : "assets"} are now enforced on-chain by vault{" "}
+              <strong>{vaultName}</strong>.
+            </p>
+          )
+        }
+        details={
+          <div className="stack">
+            {completion.settingsSchemaId && completion.settingsHash && (
+              <p className="small muted">
+                Settings saved: <strong>{completion.settingsSchemaId}</strong> · hash{" "}
+                <span className="mono">{shortAddress(completion.settingsHash)}</span>
+              </p>
+            )}
+            {config.testnet && completion.isKnownFarmhand && (
+              <p className="small muted">
+                {completion.operatorName} is assigned to your vault. Not working yet until the hosted testnet runner starts. Your vault enforces every limit on-chain.
+              </p>
+            )}
+          </div>
+        }
+        primary={nextLinks.primary}
+        secondary={nextLinks.secondary}
+        onAgain={{ label: "Hire another Farmhand", onClick: onReset }}
+      />
+    );
+  }
+
+  if (completion?.kind === "unconfirmed") {
+    return (
+      <FlowUnconfirmedCard
+        config={config}
+        hash={completion.hash}
+        detail={completion.error}
+        checking={checkingAgain}
+        onCheckAgain={onCheckAgain}
+        fallback={nextLinks.secondary}
+      />
+    );
+  }
+
+  if (completion?.kind === "reverted") {
+    return (
+      <FlowRevertedCard
+        config={config}
+        hash={completion.hash}
+        error={completion.error}
+        onReset={onReset}
+        resetLabel="Build a fresh contract"
+      />
+    );
+  }
+
+  const simulationOk = review?.simulation !== undefined && "ok" in review.simulation && review.simulation.ok;
+  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid;
+  const reviewDisabledReason = hasBlockingValidation
+    ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
+    : !knownOperator && draft.farmhand !== "custom"
+      ? `Operator not configured for ${config.name} yet.`
+      : undefined;
+  const signDisabledReason = !ownerActions
+    ? `Connect the vault owner wallet on ${config.name} to sign.`
+    : hasBlockingValidation
+      ? blockingIssues[0]?.message ?? "Fix the highlighted settings first."
+      : !review?.preview
+        ? "Build the exact review first."
+        : !simulationOk
+          ? "Simulation must pass before signing."
+          : !acknowledged
+            ? "Tick the confirmation box after reviewing the fine print."
+            : undefined;
+  const canSign = !signDisabledReason && !txBusy && !reviewing;
+
+  const totalTargetPct = draft.basket.reduce((s, r) => s + Math.round(r.targetPct), 0);
+  const cashSharePct = Math.max(0, 100 - totalTargetPct);
+
+  return (
+    <div className="hire-workspace">
+      {fixtureBanner && (
+        <div className="hire-fixture-banner" role="note">
+          <Icon name="eye" /> {fixtureBanner}
+        </div>
+      )}
+
+      {ownerNote}
+
+      {config.routeUnavailable && (
+        <aside className="price-guard-caveat" aria-label="Price check heads-up">
+          <SpotArt asset={art.priceGuardScale} className="price-guard-caveat-art" />
+          <div>
+            <strong>Price check heads-up on {config.name}</strong>
+            <p>
+              This test pool&apos;s price sits far from Chainlink&apos;s real price, so buy trades are blocked on-chain to keep your vault safe. You can still build, simulate, and sign permissions normally.
+            </p>
+            <small className="muted">{config.routeUnavailable}</small>
+          </div>
+        </aside>
+      )}
+
+      {/* MAIN SIMPLE CONTRACT DESK */}
+      <section className="permit-slip hire-desk" aria-labelledby="hire-desk-title">
+        <div className="permit-slip-head">
+          <div>
+            <span className="barn-kicker">ONE SIGNATURE · PERMITS + SETTINGS</span>
+            <h2 id="hire-desk-title">Hire {farmhandLabel}</h2>
+            <p>Pick a Farmhand, drop assets into your basket, choose a comfort level, and seal the contract.</p>
+          </div>
+          <PermitStamp draft>{review?.preview ? "Exact preview ready" : "Draft contract"}</PermitStamp>
+        </div>
+
+        {/* STEP 1: PICK A FARMHAND */}
+        <fieldset className="hire-step-block">
+          <legend className="hire-step-legend">
+            <span className="home-beat-num">1</span> Pick a Farmhand
+          </legend>
+          <div className="hire-farmhand-grid" role="radiogroup" aria-label="Choose Farmhand">
+            {STRATEGY_ROSTER.map((item) => {
+              const selected = draft.farmhand === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`hire-fh-option ${selected ? "is-selected" : ""} ${item.comingLater ? "is-coming-later" : ""}`}
+                  onClick={() => selectFarmhand(item.id)}
+                >
+                  <SpotArt asset={item.activeArt} className="hire-fh-art" />
+                  <span className="hire-fh-copy">
+                    <strong>{item.name}</strong>
+                    <small>{item.badge}</small>
+                    <span className="hire-fh-tag">{item.tagline}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {draft.farmhand === "custom" ? (
+            <label className="field hire-custom-op">
+              <span>Outside operator address</span>
+              <input
+                {...fieldErrorProps(`${fieldId}-custom-op`, !customAddrValid ? "Enter a valid separate 0x operator address." : undefined)}
+                value={customOperatorAddress}
+                placeholder="0x… separate operator signer address"
+                onChange={(e) => onCustomOperatorChange(e.target.value)}
+              />
+              {!customAddrValid && (
+                <FieldError id={`${fieldId}-custom-op`} message="Enter a valid operator address different from your wallet and vault." />
+              )}
+              <small className="muted">Not run by Frog Farm. Your vault enforces every cap and price floor on-chain.</small>
+            </label>
+          ) : draft.farmhand === "blue-chip" ? (
+            <p className="small muted hire-op-line">
+              Blue Chip is our Base mainnet stocks specialist, coming later. Choose Weathervane, Trench Digger, or your own agent to hire today.
+            </p>
+          ) : (
+            <p className="small muted hire-op-line">
+              {knownOperator ? (
+                <>
+                  Scoped operator <AddressText address={knownOperator} /> · Schema{" "}
+                  <span className="mono">{activeStrategy.schemaId}</span>
+                  {config.testnet ? " · Hosted testnet runner not active yet" : ""}
+                </>
+              ) : (
+                `Operator not deployed on ${config.name} yet.`
+              )}
+            </p>
+          )}
+        </fieldset>
+
+        {/* STEP 2: PICK MARKET · DROP SEED PACKETS INTO THE BASKET */}
+        <fieldset className="hire-step-block">
+          <legend className="hire-step-legend">
+            <span className="home-beat-num">2</span> Build your basket
+            <span className="hire-step-count">{draft.basket.length} of 12 assets</span>
+          </legend>
+
+          <div className="hire-stable-row">
+            <label className="field hire-stable-select">
+              <span>Cash token for buys &amp; trims</span>
+              <select
+                value={draft.stableAddress}
+                onChange={(e) => {
+                  const chosen = stableOptions.find((t) => t.address.toLowerCase() === e.target.value.toLowerCase());
+                  if (!chosen) return;
+                  onDraftChange((prev) => ({
+                    ...prev,
+                    stableAddress: chosen.address,
+                    stableSymbol: chosen.symbol,
+                    basket: prev.basket.filter((r) => r.address.toLowerCase() !== chosen.address.toLowerCase()),
+                  }));
+                }}
+              >
+                {stableOptions.map((t) => (
+                  <option key={t.address} value={t.address}>
+                    {t.symbol} · {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="hire-seed-tray" role="group" aria-label="Available market assets">
+            {marketOptions.map((token) => {
+              const inBasket = draft.basket.some((r) => r.address.toLowerCase() === token.address.toLowerCase());
+              return (
+                <button
+                  key={token.address}
+                  type="button"
+                  className={`hire-seed-packet ${inBasket ? "is-planted" : ""}`}
+                  aria-pressed={inBasket}
+                  onClick={() => toggleAssetInBasket(token)}
+                >
+                  <TokenChip symbol={token.symbol} size="sm" />
+                  <span className="hire-seed-mark" aria-hidden="true">
+                    {inBasket ? <Icon name="check" /> : <Icon name="plus" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live visual mix bar for Weathervane */}
+          {draft.basket.length > 0 && draft.farmhand === "weathervane" && (
+            <div className="hire-mix-wrap" aria-label="Target basket mix">
+              <div className="hire-mix-bar">
+                {draft.basket.map((row, idx) => (
+                  <span
+                    key={row.address}
+                    className="hire-mix-seg"
+                    style={{
+                      width: `${Math.max(2, Math.min(100, row.targetPct))}%`,
+                      backgroundColor: MIX_COLORS[idx % MIX_COLORS.length],
+                    }}
+                    title={`${row.symbol} ${row.targetPct}%`}
+                  />
+                ))}
+                {cashSharePct > 0 && (
+                  <span
+                    className="hire-mix-seg hire-mix-cash"
+                    style={{ width: `${Math.min(100, cashSharePct)}%` }}
+                    title={`${draft.stableSymbol} cash ${cashSharePct}%`}
+                  />
+                )}
+              </div>
+              <div className="hire-mix-legend">
+                <span>
+                  Assets <strong>{totalTargetPct}%</strong>
+                </span>
+                <span>
+                  {draft.stableSymbol} cash <strong>{cashSharePct}%</strong>
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Compact expandable basket rows — scales smoothly from 1 to 12 assets */}
+          {draft.basket.length > 0 && (
+            <div className="hire-basket-list" role="list" aria-label="Selected basket assets">
+              {draft.basket.map((row, idx) => {
+                const key = row.address.toLowerCase();
+                const check = checkByAddr.get(key);
+                const isOpen = expandedAsset === key;
+                const rowIssues = validationIssues.filter((i) => i.assetAddress?.toLowerCase() === key);
+                return (
+                  <article key={row.address} className={`hire-basket-row ${isOpen ? "is-open" : ""}`} role="listitem">
+                    <div className="hire-basket-row-head">
+                      <button
+                        type="button"
+                        className="hire-basket-expand"
+                        aria-expanded={isOpen}
+                        onClick={() => setExpandedAsset(isOpen ? null : key)}
+                      >
+                        <span className="hire-color-dot" style={{ backgroundColor: MIX_COLORS[idx % MIX_COLORS.length] }} aria-hidden="true" />
+                        <TokenChip symbol={row.symbol} size="sm" />
+                        <span className="hire-row-summary">
+                          {draft.farmhand === "weathervane"
+                            ? `Target ${row.targetPct}% · Trim ${row.trimAbovePct}% · Cap ${row.buyCap} ${draft.stableSymbol}`
+                            : draft.farmhand === "trench-digger"
+                              ? `Buy dips only · Cap ${row.buyCap} ${draft.stableSymbol}`
+                              : `Buy cap ${row.buyCap} ${draft.stableSymbol} · Sell cap ${row.sellCap} ${row.symbol}`}
+                        </span>
+                        <span className="hire-row-trail">
+                          {check && <Status label={check.label} kind={STATUS_KIND[check.status]} />}
+                          <span className="hire-chevron" aria-hidden="true">
+                            {isOpen ? "▴" : "▾"}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="hire-row-remove"
+                        aria-label={`Remove ${row.symbol} from basket`}
+                        onClick={() =>
+                          toggleAssetInBasket({
+                            address: row.address,
+                            symbol: row.symbol,
+                            name: row.symbol,
+                            decimals: row.decimals,
+                            kind: "crypto",
+                          })
+                        }
+                      >
+                        <Icon name="close" />
+                      </button>
+                    </div>
+
+                    {rowIssues.length > 0 && (
+                      <div className="hire-inline-guidance">
+                        {rowIssues.map((iss) => (
+                          <div key={iss.id} className="hire-issue-pill">
+                            <span>{iss.message}</span>
+                            {iss.fix && (
+                              <button type="button" className="hire-fix-btn" onClick={() => onDraftChange(iss.fix!.apply)}>
+                                {iss.fix.label}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {isOpen && (
+                      <div className="hire-basket-row-detail">
+                        {check && <p className="small muted">{check.detail}</p>}
+                        {draft.farmhand === "weathervane" && (
+                          <div className="hire-slider-pair">
+                            <label className="field">
+                              <span>Target share: {row.targetPct}%</span>
+                              <input
+                                type="range"
+                                min={5}
+                                max={60}
+                                value={row.targetPct}
+                                onChange={(e) => updateRow(row.address, { targetPct: Number(e.target.value) })}
+                              />
+                            </label>
+                            <label className="field">
+                              <span>Trim above: {row.trimAbovePct}%</span>
+                              <input
+                                type="range"
+                                min={6}
+                                max={80}
+                                value={row.trimAbovePct}
+                                onChange={(e) => updateRow(row.address, { trimAbovePct: Number(e.target.value) })}
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        <div className="hire-cap-grid">
+                          <label className="field">
+                            <span>Buy cap per trade · {draft.stableSymbol}</span>
+                            <input
+                              inputMode="decimal"
+                              value={row.buyCap}
+                              onChange={(e) => updateRow(row.address, { buyCap: e.target.value, manualOverride: true })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Total buy budget · {draft.stableSymbol}</span>
+                            <input
+                              inputMode="decimal"
+                              value={row.buyBudget}
+                              onChange={(e) => updateRow(row.address, { buyBudget: e.target.value, manualOverride: true })}
+                            />
+                          </label>
+                          {draft.farmhand !== "trench-digger" && (
+                            <>
+                              <label className="field">
+                                <span>Sell cap per trade · {row.symbol}</span>
+                                <input
+                                  inputMode="decimal"
+                                  value={row.sellCap}
+                                  onChange={(e) => updateRow(row.address, { sellCap: e.target.value, manualOverride: true })}
+                                />
+                              </label>
+                              <label className="field">
+                                <span>Total sell budget · {row.symbol}</span>
+                                <input
+                                  inputMode="decimal"
+                                  value={row.sellBudget}
+                                  onChange={(e) => updateRow(row.address, { sellBudget: e.target.value, manualOverride: true })}
+                                />
+                              </label>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+
+        {/* STEP 3: COMFORT LEVEL (SWAP-ONLY HIRING) */}
+        <fieldset className="permit-presets hire-step-block">
+          <legend className="hire-step-legend">
+            <span className="home-beat-num">3</span> Comfort level
+          </legend>
+          <div className="ws-segment">
+            {(["careful", "standard", "busy"] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                className={`ws-segment-btn ${draft.comfort === tier ? "is-active" : ""}`}
+                aria-pressed={draft.comfort === tier}
+                onClick={() => pickComfort(tier)}
+              >
+                {COMFORT_DEFAULTS[tier].label}
+              </button>
+            ))}
+          </div>
+          <small className="muted">{COMFORT_DEFAULTS[draft.comfort].summary}</small>
+        </fieldset>
+
+        {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
+        {validationIssues.filter((i) => !i.assetAddress).length > 0 && (
+          <div className="hire-guidance-box" role="status" aria-live="polite">
+            {validationIssues
+              .filter((i) => !i.assetAddress)
+              .map((iss) => (
+                <div key={iss.id} className="hire-issue-pill">
+                  <span>
+                    <Icon name="alert" /> {iss.message}
+                  </span>
+                  {iss.fix && (
+                    <button type="button" className="hire-fix-btn" onClick={() => onDraftChange(iss.fix!.apply)}>
+                      {iss.fix.label}
+                    </button>
+                  )}
+                </div>
+              ))}
+          </div>
+        )}
+
+        {/* ONE-SENTENCE CONTRACT + COMBINED TOTALS */}
+        <div className="permit-summary hire-contract-box">
+          <span className="barn-kicker">YOUR CONTRACT IN PLAIN ENGLISH</span>
+          <p className="hire-contract-sentence">{headline}</p>
+          <p className="hire-contract-totals">
+            <Icon name="shield" /> <strong>{totals.sentence}</strong>
+          </p>
+          <p className="small muted">
+            Every trade clears your vault&apos;s Chainlink price floor and expires in {draft.expiryDays} days. Only your wallet can withdraw.
+          </p>
+        </div>
+
+        <div className="permit-simple-controls">
+          <div className="hire-cta-group">
+            <button
+              type="button"
+              className="game-btn game-btn-gold"
+              disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
+              onClick={() => {
+                onBuildReview();
+                requestAnimationFrame(() => reviewPanelRef.current?.focus());
+              }}
+            >
+              <Icon name="permit" />{" "}
+              {reviewing ? "Building exact preview…" : review?.preview ? "Rebuild preview" : "Read the fine print & sign"}
+            </button>
+            {reviewDisabledReason && <small className="barn-disabled-reason">{reviewDisabledReason}</small>}
+          </div>
+          <div className="permit-layer-links">
+            <button type="button" onClick={() => openDisclosure(adjustRef.current)}>
+              Adjust
+            </button>
+            <button
+              type="button"
+              disabled={reviewing || txBusy || Boolean(reviewDisabledReason)}
+              onClick={() => (review?.preview ? openDisclosure(finePrintRef.current) : onBuildReview())}
+            >
+              Read the fine print
+            </button>
+            <button type="button" onClick={() => openDisclosure(advancedRef.current)}>
+              Advanced
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* LAYER 1: ADJUST — STRATEGY SETTINGS + TRIGGERS + CAPS + WINDOW + NOTES */}
+      <details className="permit-layer" ref={adjustRef}>
+        <summary>Adjust settings &amp; limits</summary>
+        <div className="permit-layer-body stack">
+          {draft.farmhand === "trench-digger" && (
+            <section className="hire-adjust-group">
+              <h3>Dip triggers · buy only, never sells</h3>
+              <p className="small muted">
+                Any single trigger firing starts a buy. Prices read {draft.priceSource === "coinbase" ? "Coinbase" : "Chainlink"} and hold if Coinbase and Chainlink differ by more than {draft.maxSourceGapPct}%.
+              </p>
+              <div className="hire-trigger-list">
+                {draft.triggers.map((tr, idx) => (
+                  <div key={idx} className="hire-trigger-row">
+                    <span className="hire-trigger-preview">{describeTrigger(tr, draft.basket[0]?.symbol ?? "BTC")}</span>
+                    <div className="hire-trigger-controls">
+                      <label className="field">
+                        <span>Drop %</span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={tr.kind === "drop24hPct" ? 0.5 : 1}
+                          max={tr.kind === "drop24hPct" ? 50 : 80}
+                          value={tr.pct}
+                          onChange={(e) => {
+                            const pct = Number(e.target.value);
+                            onDraftChange((prev) => ({
+                              ...prev,
+                              triggers: prev.triggers.map((x, j) => (j === idx ? { ...x, pct } : x)),
+                            }));
+                          }}
+                        />
+                      </label>
+                      {tr.kind !== "drop24hPct" && (
+                        <label className="field">
+                          <span>Look-back days</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={90}
+                            value={tr.days}
+                            onChange={(e) => {
+                              const days = Number(e.target.value);
+                              onDraftChange((prev) => ({
+                                ...prev,
+                                triggers: prev.triggers.map((x, j) =>
+                                  j === idx && x.kind !== "drop24hPct" ? { ...x, days } : x,
+                                ),
+                              }));
+                            }}
+                          />
+                        </label>
+                      )}
+                      {draft.triggers.length > 1 && (
+                        <button
+                          type="button"
+                          className="text-link small"
+                          onClick={() =>
+                            onDraftChange((prev) => ({
+                              ...prev,
+                              triggers: prev.triggers.filter((_, j) => j !== idx),
+                            }))
+                          }
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="actions">
+                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("drop24hPct")}>
+                  + 24h drop
+                </button>
+                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowHighPct")}>
+                  + Below recent high
+                </button>
+                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => addTrigger("belowAvgPct")}>
+                  + Below recent average
+                </button>
+              </div>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Buy amount per trigger · {draft.stableSymbol}</span>
+                  <input
+                    inputMode="decimal"
+                    value={draft.buySize}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, buySize: e.target.value }))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Cooldown between buys · hours</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={draft.cooldownHours}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, cooldownHours: Number(e.target.value) }))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Max buys per asset per day</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    value={draft.maxBuysPerDay}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maxBuysPerDay: Number(e.target.value) }))}
+                  />
+                </label>
+                <label className="field">
+                  <span>Coinbase vs Chainlink hold gap %</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0.1}
+                    max={10}
+                    value={draft.maxSourceGapPct}
+                    onChange={(e) => onDraftChange((prev) => ({ ...prev, maxSourceGapPct: Number(e.target.value) }))}
+                  />
+                </label>
+              </div>
+            </section>
+          )}
+
+          {draft.farmhand === "weathervane" && (
+            <section className="hire-adjust-group">
+              <h3>Weathervane judgment &amp; public notes</h3>
+              <div className="form-grid">
+                <label className="field">
+                  <span>Decision model</span>
+                  <select
+                    value={draft.decisionModel}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, decisionModel: e.target.value as "on" | "rules-only" }))
+                    }
+                  >
+                    <option value="on">On · confirms or vetoes trades</option>
+                    <option value="rules-only">Rules only · never asks model</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>News caution</span>
+                  <select
+                    value={draft.newsCaution}
+                    onChange={(e) =>
+                      onDraftChange((prev) => ({ ...prev, newsCaution: e.target.value as "standard" | "strict" }))
+                    }
+                  >
+                    <option value="standard">Standard · holds on major shocks</option>
+                    <option value="strict">Strict · holds on any warning</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field">
+                <span>Public on-chain note · {draft.notes.length} of 280 characters</span>
+                <input
+                  maxLength={280}
+                  value={draft.notes}
+                  placeholder="Optional personal note saved publicly with this hire"
+                  onChange={(e) => onDraftChange((prev) => ({ ...prev, notes: e.target.value }))}
+                />
+                <small className="muted">Stored publicly on-chain for your own record. Never sent to the decision model.</small>
+              </label>
+            </section>
+          )}
+
+          {/* Shared basket budget, window, and expiry */}
+          <section className="hire-adjust-group">
+            <h3>Basket limits, window, and expiry</h3>
+            <div className="form-grid">
+              <label className="field">
+                <span>Combined per-trade budget · {draft.stableSymbol}</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.totalPerTradeUsd}
+                  onChange={(e) => {
+                    const total = Math.max(1, Number(e.target.value) || 0);
+                    onDraftChange((prev) => ({
+                      ...prev,
+                      totalPerTradeUsd: total,
+                      basket: splitBasketByTarget(prev.basket, total, prev.totalBudgetUsd),
+                    }));
+                  }}
+                />
+                <small className="muted">Splits automatically across assets by target share.</small>
+              </label>
+              <label className="field">
+                <span>Combined lifetime budget · {draft.stableSymbol}</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={draft.totalBudgetUsd}
+                  onChange={(e) => {
+                    const total = Math.max(1, Number(e.target.value) || 0);
+                    onDraftChange((prev) => ({
+                      ...prev,
+                      totalBudgetUsd: total,
+                      basket: splitBasketByTarget(prev.basket, prev.totalPerTradeUsd, total),
+                    }));
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>Max trades per asset per window</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={draft.maxTradesPerWindow}
+                  onChange={(e) => onDraftChange((prev) => ({ ...prev, maxTradesPerWindow: Number(e.target.value) }))}
+                />
+              </label>
+              <label className="field">
+                <span>Rate window · hours</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={draft.windowHours}
+                  onChange={(e) => onDraftChange((prev) => ({ ...prev, windowHours: Number(e.target.value) }))}
+                />
+              </label>
+              <label className="field">
+                <span>Expiry · days from now</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={draft.expiryDays}
+                  onChange={(e) => onDraftChange((prev) => ({ ...prev, expiryDays: Number(e.target.value) }))}
+                />
+              </label>
+            </div>
+          </section>
+        </div>
+      </details>
+
+      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + MULTICALL */}
+      <details className="permit-layer" ref={finePrintRef}>
+        <summary>Read the fine print · settings JSON, hash, and multicall</summary>
+        <div className="permit-layer-body stack">
+          {settingsBundle && (
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <span className="eyebrow">PUBLIC ON-CHAIN SETTINGS · {settingsBundle.schemaId}</span>
+                  <h3>Canonical settings payload</h3>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(settingsBundle.hash);
+                    setCopiedHash(true);
+                    setTimeout(() => setCopiedHash(false), 1500);
+                  }}
+                >
+                  <Icon name={copiedHash ? "check" : "copy"} /> {copiedHash ? "Hash copied" : "Copy hash"}
+                </button>
+              </div>
+              <Kv
+                rows={[
+                  ["Schema", settingsBundle.schemaId],
+                  ["Settings hash", <span key="h" className="mono break">{settingsBundle.hash}</span>],
+                  ["Combined totals", totals.sentence],
+                ]}
+              />
+              <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
+                {JSON.stringify(settingsBundle.payload, null, 2)}
+              </pre>
+            </section>
+          )}
+        </div>
+      </details>
+
+      {/* LAYER 3: ADVANCED — ADAPTERS, FEEDS, SPREADS, STALENESS, ORACLE OPT-OUT */}
+      {advancedBody && (
+        <details className="permit-layer" ref={advancedRef}>
+          <summary>Advanced · spreads, feeds, adapters, and oracle opt-out</summary>
+          <div className="permit-layer-body">
+            <p className="small muted">
+              Default spread is {DEFAULT_SPREAD_BPS} bps per token, max {MAX_TOKEN_SPREAD_BPS} bps, default feed age {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+            </p>
+            {advancedBody}
+          </div>
+        </details>
+      )}
+
+      {/* REVIEW & SIGN PANEL */}
+      <PoliteStatus>
+        {reviewing
+          ? "Building the exact transaction preview."
+          : reviewError
+            ? `Preview failed: ${reviewError}`
+            : simulationOk
+              ? "Simulation of the exact batch succeeded."
+              : ""}
+      </PoliteStatus>
+
+      <section
+        className="permit-review"
+        ref={reviewPanelRef}
+        tabIndex={-1}
+        aria-label="Transaction review"
+        hidden={!reviewing && !review && !reviewError && txState.status === "idle"}
+      >
+        {reviewing && <Notice>Building the exact transaction preview…</Notice>}
+        {reviewError && (
+          <Notice kind="danger" announce={false}>
+            Preview failed: {reviewError}
+          </Notice>
+        )}
+        {review && review.errors.length > 0 && (
+          <Notice kind="danger">
+            <strong>Fix these before signing:</strong>
+            <ul>
+              {review.errors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+        {review && review.warnings.length > 0 && (
+          <Notice kind="warning">
+            <ul>
+              {review.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+        {review?.simulation && "skipped" in review.simulation && <Notice kind="info">{review.simulation.skipped}</Notice>}
+        {review?.simulation && "ok" in review.simulation && !review.simulation.ok && (
+          <Notice kind="danger" announce={false}>
+            Simulation reverted: {review.simulation.error}
+          </Notice>
+        )}
+        {simulationOk && <Notice kind="success">Simulation of the exact batch succeeded.</Notice>}
+        {review?.preview?.warnings.map((warning) => (
+          <Notice key={warning} kind="danger">
+            {warning}
+          </Notice>
+        ))}
+
+        {review?.preview && (
+          <>
+            <Receipt
+              eyebrow={`Owner transaction · ${config.name}`}
+              title="Hire & permissions batch"
+              rows={[
+                ["Signer", account ? <AddressText key="s" address={account} full /> : "Not connected"],
+                ["Vault", <AddressText key="v" config={config} address={state.address} full />],
+                ["Farmhand", farmhandLabel],
+                ["Basket", `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${totals.permitCount} permits`],
+                ...(settingsBundle
+                  ? ([["Settings hash", <span key="sh" className="mono break">{settingsBundle.hash}</span>]] as [string, ReactNode][])
+                  : []),
+                ["Owner functions granted", "None"],
+              ]}
+              footer="Review builds the exact multicall, simulates it from your wallet, and verifies every Chainlink oracle floor."
+            />
+            <PreviewView preview={review.preview} showWarnings={false} />
+            <div className="permit-sign">
+              <label className="flow-check">
+                <input type="checkbox" checked={acknowledged} onChange={(e) => onAcknowledgedChange(e.target.checked)} />
+                <span>I reviewed every call, basket limit, settings hash, and route hash, and want to sign exactly this batch.</span>
+              </label>
+              <div className="hire-cta-group">
+                <button type="button" className="game-btn game-btn-gold" onClick={onSign} disabled={!canSign}>
+                  <Icon name="permit" /> Seal &amp; sign contract
+                </button>
+                {signDisabledReason && <small className="barn-disabled-reason">{signDisabledReason}</small>}
+              </div>
+            </div>
+          </>
+        )}
+
+        <TxStatus config={config} state={txState} seal="granted" />
+      </section>
+    </div>
+  );
+}
+
+/** Utility helper for external test/preview harnesses to confirm feeds exist cleanly. */
+export function describeTokenFeed(config: ChainConfig, token: TokenInfo): string {
+  const feed = token.feed ?? config.tokens.find((t) => t.address.toLowerCase() === token.address.toLowerCase())?.feed;
+  return feed?.description ?? "Chainlink USD feed";
+}

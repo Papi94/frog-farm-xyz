@@ -37,7 +37,7 @@ export function Landing() {
                 <Link className="btn btn-primary" href="/connect">
                   Enter the farm <Icon name="arrow" />
                 </Link>
-                <a className="text-link home-crew-jump" href="#crew">Meet the crew <Icon name="arrow" /></a>
+                <a className="text-link home-crew-jump" href="#crew">Meet the Farmhands <Icon name="arrow" /></a>
               </div>
             </div>
             <picture className="hero-art">
@@ -126,7 +126,7 @@ export function Landing() {
           <div className="home-preview-copy">
             <h2 id="home-map-title">Farm map</h2>
             <p>See balances, assigned Farmhands and the trades left in each grant’s current window.</p>
-            <Link className="text-link" href="/activity">Read the journal <Icon name="arrow" /></Link>
+            <Link className="text-link" href="/activity">View activity <Icon name="arrow" /></Link>
           </div>
           <div className="home-preview-art">
             {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised farm map artwork */}

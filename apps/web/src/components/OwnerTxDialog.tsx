@@ -186,20 +186,20 @@ export function OwnerTxDialog({
         <div className="stack flow-review">
           {typeof reviewSummary === "function" ? reviewSummary(tx.busy || sent) : reviewSummary}
           <Receipt
-            eyebrow={`Owner transaction · ${config.name} (${config.id})`}
+            eyebrow={`Owner transaction · ${config.name} · chain ${config.id}`}
             title={receiptTitle}
             rows={[
               ...rows,
               ["Signer", <span key="account" className="mono break">{account ?? "Not connected"}</span>],
               ["To", <span key="to" className="mono break">{to}</span>],
-              ["Value", value === 0n ? "0" : formatNativeValue(value, config.chain.nativeCurrency)],
+              ["Value", value === 0n ? `0 ${config.nativeSymbol}` : formatNativeValue(value, config.chain.nativeCurrency)],
             ]}
             footer="Built locally from your input. Nothing is signed until you confirm in your wallet."
           />
           {children}
           {showRawCalldata && (
             <details className="flow-envelope">
-              <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
+              <summary>Raw calldata · {(data.length - 2) / 2} bytes</summary>
               <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw transaction bytes">{data}</pre>
             </details>
           )}

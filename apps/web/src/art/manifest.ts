@@ -36,17 +36,17 @@ export const art = {
     height: 768,
     alt: "Sunny hand-illustrated Frog Farm countryside meadow with a red vault barn, silo, wooden fence, curving footpath, and frog pond.",
   },
+  farmWorldBgHome: {
+    src: "/art/farm-world-bg-home.webp",
+    width: 1376,
+    height: 768,
+    alt: "Sunny hand-illustrated Frog Farm homestead with Weathervane reading the wind beside the solar-roofed red barn, Trench Digger wearing a black and purple Hedera H cap digging at the right field edge, and subtle farm markers along the wooden fence.",
+  },
   farmerWelcome: {
     src: "/art/farmer-welcome.webp",
     width: 474,
     height: 680,
     alt: "Pepe frog farmer in a single straw hat, red plaid shirt, and blue denim overalls holding a garden spade and a potted seedling.",
-  },
-  priceScarecrow: {
-    src: "/art/price-scarecrow.webp",
-    width: 535,
-    height: 640,
-    alt: "Friendly smiling farm scarecrow wearing a straw hat, carrying a brass lantern with a tiny green frog perched on its wooden arm.",
   },
   vaultBarnChest: {
     src: "/art/vault-barn-chest.webp",
@@ -58,14 +58,44 @@ export const art = {
     src: "/art/contract-scroll-seal.webp",
     width: 516,
     height: 560,
-    alt: "Rolled parchment work permit scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
+    alt: "Rolled parchment permission scroll stamped with a terracotta wax leaf seal beside a yellow carpenter pencil.",
+  },
+  weathervane: {
+    src: "/art/farmhand-weathervane.webp",
+    width: 472,
+    height: 620,
+    alt: "Weathervane, a classic Pepe farmer in a single woven straw hat and field vest holding a brass weathervane staff and leather notebook.",
+  },
+  weathervaneResting: {
+    src: "/art/farmhand-weathervane-resting.webp",
+    width: 452,
+    height: 560,
+    alt: "Weathervane Pepe resting calmly on a wooden farm crate with closed eyes and his brass weathervane staff leaning beside him.",
+  },
+  trenchDigger: {
+    src: "/art/farmhand-trench-digger.webp",
+    width: 340,
+    height: 620,
+    alt: "Trench Digger, a classic Pepe dip buyer in a single khaki cap and blue denim overalls holding a digging shovel.",
+  },
+  blueChipPepe: {
+    src: "/art/farmhand-blue-chip.webp",
+    width: 367,
+    height: 620,
+    alt: "Blue Chip, a classic Pepe stocks specialist in a single navy newsboy cap and denim overalls holding a brass-clasped ledger and carpenter pencil.",
+  },
+  priceGuardScale: {
+    src: "/art/price-guard-scale.webp",
+    width: 520,
+    height: 484,
+    alt: "Timber barn bracket holding a level antique brass balance scale with an emerald-green gauge needle pointing straight up.",
   },
 } as const satisfies Record<string, ArtAsset>;
 
 export type FarmhandId = "blue-chip" | "hash";
 
-/** Farmhand identities. Artwork is cosmetic; template, version and chain stay in text. */
+/** Farmhand identities. Artwork is cosmetic; strategy family and on-chain limits stay in text. */
 export const farmhands: Record<FarmhandId, { name: string; template: string; version: string; chain: string; portrait: ArtAsset; avatar: ArtAsset }> = {
-  "blue-chip": { name: "Blue Chip", template: "Stock Trader", version: "1.0.0", chain: "Base", portrait: art.blueChip, avatar: art.blueChipAvatar },
-  hash: { name: "Hopper", template: "Crypto Trader", version: "1.0.0", chain: "Hedera testnet", portrait: art.hash, avatar: art.hashAvatar },
+  "blue-chip": { name: "Weathervane", template: "BTC, ETH & Tokenized Stocks", version: "1.0.0", chain: "Base", portrait: art.weathervane, avatar: art.blueChipAvatar },
+  hash: { name: "Weathervane", template: "BTC & ETH", version: "1.0.0", chain: "Hedera testnet", portrait: art.weathervane, avatar: art.hashAvatar },
 };

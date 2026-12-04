@@ -39,7 +39,7 @@ export function GrantPermit({ grant, config, state, compact = false }: {
         {compact ? (
           <dl className="farm-permit-facts">
             <div><dt>Per-trade cap</dt><dd>{amountText(grant.maxAmountPerTrade, input)}</dd></div>
-            <div><dt>Expiry (UTC)</dt><dd>{formatUtc(grant.expiry).replace("T", " ").replace(/Z$/, "")}</dd></div>
+            <div><dt>Expiry UTC</dt><dd>{formatUtc(grant.expiry).replace("T", " ").replace(/Z$/, "")}</dd></div>
           </dl>
         ) : (
           <p>{retired && <strong>Retired contract: </strong>}{storedPermitSentence("The operator", grant, state, config)}</p>
@@ -49,7 +49,7 @@ export function GrantPermit({ grant, config, state, compact = false }: {
       {retired ? (
         <div className="permit-retired-box" role="note" aria-label={`Retired permit #${grant.id.toString()} summary`}>
           <div className="permit-retired-head">
-            <strong>{status === "revoked" ? "Retired — revoked on-chain" : "Retired — permit expired"}</strong>
+            <strong>{status === "revoked" ? "Retired · revoked on-chain" : "Retired · permit expired"}</strong>
             <span className="permit-retired-zero">0 trades allowed</span>
           </div>
           <p className="small muted">

@@ -7,6 +7,7 @@ import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
+import { FarmExploreMock, type ExploreVariant } from "@/components/FarmExploreMock";
 import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
@@ -62,6 +63,9 @@ export function FarmMapScreen() {
   const listButton = useRef<HTMLButtonElement>(null);
 
   const requestedVault = search.get("vault")?.toLowerCase();
+  const rawExplore = search.get("explore")?.toUpperCase();
+  const exploreMode: ExploreVariant | undefined =
+    rawExplore === "A" || rawExplore === "B" || rawExplore === "C" ? rawExplore : undefined;
   const plotIndices = mapPlotIndices(states.map((result) => result.data));
   const selectedIndex =
     plotIndices.find((index) => list[index]?.vault === selectedVault) ??
@@ -119,11 +123,42 @@ export function FarmMapScreen() {
       )}
 
       {isScanning ? (
-        <section className="meadow-clearing meadow-scanning" aria-label="Scanning for farms">
+        <section className="meadow-clearing meadow-clearing-home" aria-label="Scanning for farms">
+          <figure className="meadow-farmer-figure">
+            {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
+            <img
+              src={art.farmerWelcome.src}
+              alt={art.farmerWelcome.alt}
+              width={art.farmerWelcome.width}
+              height={art.farmerWelcome.height}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
+            />
+          </figure>
           <div className="meadow-signpost">
-            <FieldLoading label={`Walking the fence line on ${config.name}`} />
+            <FieldLoading label={`Checking vaults on ${config.name}`} />
           </div>
+          <div className="meadow-vista-spacer" aria-hidden="true" />
         </section>
+      ) : exploreMode ? (
+        <FarmExploreMock
+          mode={exploreMode}
+          config={config}
+          account={account}
+          liveChains={liveChains}
+          list={list}
+          states={states.map((result) => result.data)}
+          selected={selected}
+          selectedIndex={selectedIndex}
+          onSelectVault={(vault) => setSelectedVault(vault)}
+          onConnect={() => setConnectOpen(true)}
+          onPlant={() => setPlantOpen(true)}
+          onSwitchLive={(chain) => {
+            pickChain(chain.id);
+            if (isConnected) switchChain({ chainId: chain.id as SupportedChainId });
+          }}
+        />
       ) : isEmptyState ? (
         <EmptyMeadowStage
           account={account}
@@ -138,7 +173,7 @@ export function FarmMapScreen() {
           }}
         />
       ) : (
-        <section className="meadow-planted" aria-label="Your farms (vaults)">
+        <section className="meadow-planted" aria-label="Your farms and vaults">
           <header className="meadow-bar">
             <div className="meadow-bar-summary">
               <div>
@@ -177,7 +212,7 @@ export function FarmMapScreen() {
               <button
                 type="button"
                 className="game-btn game-btn-gold game-btn-sm"
-                title="Plant a new farm — deploys your own smart-contract vault"
+                title="Deploy a new smart-contract vault on-chain"
                 onClick={() => setPlantOpen(true)}
               >
                 <Icon name="plus" /> Create vault
@@ -240,10 +275,10 @@ export function FarmMapScreen() {
                 )}
 
                 <div className="meadow-guardian-bar">
-                  <button type="button" className="meadow-scarecrow-mini" onClick={() => setFenceOpen(true)}>
-                    <SpotArt asset={art.priceScarecrow} className="meadow-scarecrow-mini-art" />
+                  <button type="button" className="meadow-guard-mini" onClick={() => setFenceOpen(true)}>
+                    <SpotArt asset={art.priceGuardScale} className="meadow-guard-mini-art" />
                     <span>
-                      <strong>Price-Guard Scarecrow on watch</strong>
+                      <strong>Price check active</strong>
                       <small>Every Farmhand trade clears your on-chain Chainlink floor and spend cap.</small>
                     </span>
                   </button>
@@ -384,15 +419,36 @@ function EmptyMeadowStage({
       ? "Start your frog farm."
       : "Create your first vault";
 
-  const body = !hasFactory
-    ? `Frog Farm isn't live on ${config.name} yet. Switch to a live testnet below to create a real vault and try on-chain permissions.`
+  const lead = !hasFactory
+    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to try real on-chain permissions.`
     : !account
-      ? "Your farm is your own vault (a smart contract only you control). Deposit funds, then hire Farmhands—automated trading agents (some AI-driven, some rule-based, or your own)—within limits your vault enforces."
-      : `Your farm is your own vault (a smart contract only you control). Creating your first vault on ${config.name} starts empty—deposit funds when ready, and only your keys can withdraw or grant permissions.`;
+      ? "Your own vault. Your Farmhands. Your limits."
+      : `Your new vault on ${config.name} starts empty. Only your wallet can withdraw or set permissions.`;
+
+  const beats = [
+    {
+      step: "1",
+      title: "Your vault",
+      text: "Only your wallet can withdraw.",
+      asset: art.vaultBarnChest,
+    },
+    {
+      step: "2",
+      title: "Your Farmhands",
+      text: "Some follow simple rules, some use a decision model, or bring your own.",
+      asset: art.weathervane,
+    },
+    {
+      step: "3",
+      title: "Your rules",
+      text: "Caps, trade rates, and fair prices hold on-chain.",
+      asset: art.contractScrollSeal,
+    },
+  ] as const;
 
   return (
-    <section className="meadow-clearing" aria-labelledby="farm-home-title">
-      {/* Left foreground: Classic Pepe Frog Farmer with single straw hat, spade & potted sprout */}
+    <section className="meadow-clearing meadow-clearing-home" aria-labelledby="farm-home-title">
+      {/* Left foreground: Classic Pepe Frog Farmer in straw hat, red plaid shirt & overalls */}
       <figure className="meadow-farmer-figure">
         {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
         <img
@@ -400,11 +456,13 @@ function EmptyMeadowStage({
           alt={art.farmerWelcome.alt}
           width={art.farmerWelcome.width}
           height={art.farmerWelcome.height}
+          loading="eager"
+          decoding="sync"
           fetchPriority="high"
         />
       </figure>
 
-      {/* Center: Staked clearing parchment signpost with ONE obvious primary action */}
+      {/* Center: Refined parchment signpost floating cleanly between the main farmer and background Farmhands */}
       <div className="meadow-signpost">
         <div className="meadow-signpost-ribbon">
           <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
@@ -417,7 +475,23 @@ function EmptyMeadowStage({
         </div>
 
         <h1 id="farm-home-title">{heading}</h1>
-        <p className="meadow-signpost-copy">{body}</p>
+        <p className="meadow-signpost-lead">{lead}</p>
+
+        <ol className="home-beats-strip" aria-label="How Frog Farm works">
+          {beats.map((beat) => (
+            <li key={beat.step} className="home-beat-card">
+              <div className="home-beat-stage">
+                <SpotArt asset={beat.asset} className="home-beat-art" priority />
+              </div>
+              <div className="home-beat-copy">
+                <strong>
+                  <span className="home-beat-num">{beat.step}</span> {beat.title}
+                </strong>
+                <span>{beat.text}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
 
         <div className="meadow-primary-actions">
           {!hasFactory ? (
@@ -442,40 +516,15 @@ function EmptyMeadowStage({
           )}
         </div>
 
-        <ul className="meadow-trust-strip" aria-label="On-chain guarantees">
-          <li>
-            <Icon name="lock" /> Only you withdraw
-          </li>
-          <li>
-            <Icon name="clock" /> 4 trades / 6 h cap
-          </li>
-          <li>
-            <Icon name="gate" /> Revoke anytime
-          </li>
-        </ul>
+        <div className="meadow-trust-strip">
+          <button type="button" className="meadow-guard-link" onClick={onFence}>
+            <Icon name="shield" /> Price check · Chainlink fair price, enforced on-chain
+          </button>
+        </div>
       </div>
 
-      {/* Right fence watch: Friendly Price-Guard Scarecrow */}
-      <div className="meadow-guardian">
-        <button
-          type="button"
-          className="meadow-scarecrow-btn"
-          onClick={onFence}
-          aria-label="Meet the Price-Guard Scarecrow: learn how the Chainlink price floor protects your farm"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP */}
-          <img
-            src={art.priceScarecrow.src}
-            alt={art.priceScarecrow.alt}
-            width={art.priceScarecrow.width}
-            height={art.priceScarecrow.height}
-          />
-          <span className="meadow-scarecrow-tag">
-            <strong>Price Guard</strong>
-            <small>Chainlink floor</small>
-          </span>
-        </button>
-      </div>
+      {/* Right visual breathing window keeping Weathervane by the barn & Trench Digger unobstructed */}
+      <div className="meadow-vista-spacer" aria-hidden="true" />
     </section>
   );
 }
@@ -557,7 +606,7 @@ function FieldPlot({
           {selected && <Icon name="clover" />} {name}
         </strong>
         <span className="meadow-plot-status">{info.label}</span>
-        {unprotected && <span className="field-plot-unprotected">Price Guard off</span>}
+        {unprotected && <span className="field-plot-unprotected">Price check off</span>}
       </span>
     </button>
   );
@@ -601,8 +650,8 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
       </header>
       <div className="meadow-inspector-body">
         <div className="meadow-inspector-balance">
-          <small>Vault balance (the barn)</small>
-          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}</strong>
+          <small>Vault balance</small>
+          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "-"}</strong>
           {usd?.empty ? (
             <small>Empty vault · Deposit tokens to start trading</small>
           ) : (
@@ -634,7 +683,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                   </small>
                 )}
               </div>
-              {fieldHasUnprotectedPermit(state) && <Status label="Price Guard off" kind="danger" />}
+              {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
             </div>
 
             <div className="meadow-inspector-actions">
@@ -658,7 +707,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                 <InspectorPermit grant={featured} state={state} config={config} />
                 {otherPermits.length > 0 && (
                   <details className="farm-other-permits">
-                    <summary>Other permissions ({otherPermits.length})</summary>
+                    <summary>Other permissions · {otherPermits.length}</summary>
                     {otherPermits.map((grant) => (
                       <InspectorPermit key={grant.id.toString()} grant={grant} state={state} config={config} />
                     ))}
@@ -683,7 +732,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
                 {errorMessage(error)}
               </ReadError>
             ) : (
-              <FieldLoading label="Checking the barn and permits" />
+              <FieldLoading label="Checking vault and permissions" />
             )}
             <Link className="game-btn game-btn-wood" href={vault}>
               Inspect vault <Icon name="arrow" />
@@ -744,14 +793,14 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
         <ChainLabel name={config.name} testnet={config.testnet} />
         <div className="read-permit-badges">
           <Status {...info} />
-          {unprotected && <Status label="Price Guard off" kind="danger" />}
+          {unprotected && <Status label="Price check off" kind="danger" />}
         </div>
       </div>
       <Link className="ws-field-name" href={vaultHref("/vault", entry.vault)}>
         {name}
       </Link>
       <div className="ws-field-balance">
-        {usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}
+        {usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "-"}
         <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</span>
       </div>
       <div className="ws-worker">
@@ -766,7 +815,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
           <strong>{operators.length === 0 ? "No Farmhand hired yet" : farmhands[config.farmhand].name}</strong>
           <span>
             {operators.length === 0
-              ? "Ready for a work permit"
+              ? "Ready for permissions"
               : `${config.testnet ? "Not working yet · " : ""}Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}
           </span>
         </div>
@@ -778,12 +827,12 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
             {errorMessage(error)}
           </ReadError>
         ) : (
-          <FieldLoading label="Reading the barn" />
+          <FieldLoading label="Reading vault" />
         )
       )}
       {verified && state && active.length > 0 && (
-        <details className="field-permits" aria-label="Active work permits">
-          <summary>Active permits ({active.length})</summary>
+        <details className="field-permits" aria-label="Active permissions">
+          <summary>Active permissions · {active.length}</summary>
           <ul className="field-permit-list">
             {active.map((grant) => (
               <li key={grant.id.toString()}>
@@ -822,7 +871,7 @@ function RecentJournal({ vault }: { vault: Address }) {
     <section className="meadow-journal-strip ws-journal" aria-label="Latest vault activity">
       <div className="meadow-journal-head">
         <strong>
-          <Icon name="journal" /> Latest activity <span className="meadow-bar-flavour">· farm ledger</span>
+          <Icon name="journal" /> Latest activity
         </strong>
         <Link className="text-link" href={vaultHref("/activity", vault)}>
           Open full activity <Icon name="arrow" />

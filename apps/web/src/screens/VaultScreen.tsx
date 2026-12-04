@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Address } from "viem";
 import { useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
@@ -21,7 +22,6 @@ import {
   Kv,
   Notice,
   OwnerNote,
-  Passport,
   Status,
   TokenChip,
 } from "@/components/ui";
@@ -31,9 +31,10 @@ import type { SupportedChainId } from "@/config/wagmi";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
-import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
+import { deriveChainPerformance, deriveFarmhandStatus, latestJournalEntry } from "@/lib/farmhandRoster";
+import { FIELD_STATUS, activeGrants, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, shortAddress } from "@/lib/format";
-import { errorMessage, useActivity, useCustomDepositToken, useLocalStorage, useWalletTokenBalances } from "@/lib/hooks";
+import { errorMessage, useActivity, useCustomDepositToken, useWalletTokenBalances } from "@/lib/hooks";
 import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 import { useDeposit } from "@/lib/useDeposit";
@@ -173,7 +174,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
         <div className="barn-hero-rail">
           <div className="barn-hero-id">
             <span className="barn-kicker">
-              <Icon name="barn" /> YOUR VAULT · THE BARN
+              <Icon name="barn" /> YOUR VAULT
             </span>
             <h1>{scope.name}</h1>
             <p className="barn-hero-caption">Your vault holds the tokens your Farmhands may trade. Only you can withdraw.</p>
@@ -181,7 +182,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
           <div className="read-permit-badges">
             <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
             <Status {...FIELD_STATUS[status]} />
-            {fieldHasUnprotectedPermit(state) && <Status label="Price Guard off" kind="danger" />}
+            {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
           </div>
         </div>
 
@@ -190,7 +191,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
             <SpotArt asset={art.vaultBarnChest} className="barn-chest-art" />
             <div>
               <small className="barn-balance-label">Vault balance</small>
-              <strong className="barn-hero-value">{usd.value !== undefined ? formatUsd(usd.value) : "—"}</strong>
+              <strong className="barn-hero-value">{usd.value !== undefined ? formatUsd(usd.value) : "-"}</strong>
               <small className="muted">
                 {usd.empty
                   ? "Empty vault · Chainlink USD estimate"
@@ -214,14 +215,14 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
               <button
                 type="button"
                 className="game-btn game-btn-gold game-btn-sm"
-                title="Deposit tokens into your vault (stock the barn)"
+                title="Deposit tokens into your vault"
                 onClick={onStock}
               >
                 <Icon name="sprout" /> Deposit
               </button>
               <Link
                 className="game-btn game-btn-wood game-btn-sm"
-                title="Withdraw tokens back to your wallet (harvest)"
+                title="Withdraw tokens back to your wallet"
                 href={vaultHref("/withdraw", state.address)}
               >
                 <Icon name="crate" /> Withdraw
@@ -276,16 +277,32 @@ function StockBarnCard({
   const { mutate: switchChain } = useSwitchChain();
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const [customAddress, setCustomAddress] = useState("");
-  const whitelistedAddresses = useMemo(
-    () => state.tokens.filter((t) => t.config.allowed && t.decimals !== undefined).map((t) => t.address),
-    [state.tokens],
-  );
-  const walletBalances = useWalletTokenBalances(config, account, whitelistedAddresses);
+  const depositableAddresses = useMemo(() => {
+    const seen = new Set<string>();
+    const addrs: Address[] = [];
+    for (const t of config.tokens) {
+      const k = t.address.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    for (const t of state.tokens) {
+      const k = t.address.toLowerCase();
+      if (t.config.allowed && t.decimals !== undefined && !seen.has(k)) {
+        seen.add(k);
+        addrs.push(t.address);
+      }
+    }
+    return addrs;
+  }, [config.tokens, state.tokens]);
+  const walletBalances = useWalletTokenBalances(config, account, depositableAddresses);
   const customQuery = useCustomDepositToken(config, state.address, account, customAddress);
   const depositTokens = useMemo(
-    () => buildDepositTokenOptions(state.tokens, walletBalances.data),
-    [state.tokens, walletBalances.data],
+    () => buildDepositTokenOptions(state.tokens, walletBalances.data, config.tokens),
+    [state.tokens, walletBalances.data, config.tokens],
   );
+  const hasActiveFarmhand = activeGrants(state).length > 0;
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
@@ -303,6 +320,7 @@ function StockBarnCard({
       onChain={canSign}
       verified={verified}
       isOwner={isOwner}
+      hasActiveFarmhand={hasActiveFarmhand}
       tokens={depositTokens}
       walletBalancesLoading={walletBalances.isLoading}
       customAddress={customAddress}
@@ -372,14 +390,14 @@ function Balances({
         </table>
         {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available on this network yet.</p>}
         <p className="vault-ledger-note">
-          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain Price Guard floor.
+          USD figures come from each token&apos;s live Chainlink feed when fresh. Real swaps are protected by the vault&apos;s on-chain price check.
         </p>
       </section>
 
       <section className="card">
         <div className="card-head">
           <div>
-            <span className="eyebrow">PRICE GUARD RULES</span>
+            <span className="eyebrow">PRICE CHECK RULES</span>
             <h2>Allowed tokens</h2>
           </div>
           <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", scope.vault)}>
@@ -391,7 +409,7 @@ function Balances({
             <thead>
               <tr>
                 <th>Token</th>
-                <th>Price Guard</th>
+                <th>Price check</th>
                 <th>Chainlink feed</th>
                 <th>Max spread</th>
                 <th>Max age</th>
@@ -409,14 +427,14 @@ function Balances({
                       {!c.allowed ? (
                         <Status label="Not whitelisted" />
                       ) : c.oracleCheckDisabled ? (
-                        <Status label="Price Guard OFF" kind="danger" />
+                        <Status label="Price check off" kind="danger" />
                       ) : (
-                        <Status label="Price Guard on" kind="success" />
+                        <Status label="Price check on" kind="success" />
                       )}
                     </td>
-                    <td>{c.allowed && !c.oracleCheckDisabled ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed) : "—"}</td>
-                    <td>{c.allowed ? formatBps(c.maxSpreadBps) : "—"}</td>
-                    <td>{c.allowed ? formatDuration(c.maxStaleness) : "—"}</td>
+                    <td>{c.allowed && !c.oracleCheckDisabled ? findFeed(scope.config, c.feed)?.description ?? shortAddress(c.feed) : "-"}</td>
+                    <td>{c.allowed ? formatBps(c.maxSpreadBps) : "-"}</td>
+                    <td>{c.allowed ? formatDuration(c.maxStaleness) : "-"}</td>
                   </tr>
                 );
               })}
@@ -450,7 +468,7 @@ function Balances({
             ["Permissions issued", state.nextGrantId <= 1n ? "No permits yet" : formatIssuedGrants(state.nextGrantId)],
           ]}
         />
-        <h3>Swap tools (adapters)</h3>
+        <h3>Swap adapters</h3>
         {state.adapters.length === 0 && <p className="muted small">No swap tools enabled on this vault yet.</p>}
         {state.adapters.map((a) => (
           <div key={a.address} className="ff-adapter-row">
@@ -541,7 +559,7 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
               <button
                 type="button"
                 className="btn btn-danger btn-small"
-                title="Permanently revoke this permission on-chain (send Farmhand home)"
+                title="Permanently revoke this permission on-chain"
                 onClick={(event) => {
                   pauseTrigger.current = event.currentTarget;
                   revoke.open([g]);
@@ -578,7 +596,7 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
 
       {state.omittedGrants > 0n && (
         <Notice kind="warning">
-          Showing the newest permits. {state.omittedGrants.toString()} older permit(s) aren&apos;t listed here.{" "}
+          Showing the newest permits. {state.omittedGrants.toString()} older {state.omittedGrants === 1n ? "permit is" : "permits are"} not listed here.{" "}
           <Link className="text-link" href={vaultHref("/revoke", scope.vault)}>
             Look up and revoke an older permit by ID
           </Link>
@@ -599,7 +617,7 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
       {retiredList.length > 0 && (
         <section className="barn-retired-section" aria-label="Retired permits">
           <div className="barn-retired-head">
-            <h3>{activeList.length > 0 ? `Retired permits (${retiredList.length})` : "Retired permits (archived)"}</h3>
+            <h3>{activeList.length > 0 ? `Retired permits · ${retiredList.length}` : "Retired permits · archived"}</h3>
             <span className="small muted">No remaining budget or trading authority</span>
           </div>
           <div className="ws-grant-cards">{retiredList.map(renderCard)}</div>
@@ -611,22 +629,21 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
 }
 
 function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState }) {
-  const [stored] = useLocalStorage(`frogfarm:params:${scope.config.id}:${state.address.toLowerCase()}:stock-trader:v1`);
-  let params: Record<string, unknown> | undefined;
-  try {
-    params = stored ? (JSON.parse(stored) as Record<string, unknown>) : undefined;
-  } catch {
-    params = undefined;
-  }
+  const activityQuery = useActivity(scope.config, state.address);
+  const activity = activityQuery.data?.items ?? [];
+  const liveStatus = deriveFarmhandStatus({ config: scope.config, state, activity });
+  const perf = deriveChainPerformance({ config: scope.config, state, activity });
+  const journal = latestJournalEntry({ config: scope.config, state, activity });
+
   if (state.grants.length === 0) {
     return (
       <EmptyState
-        eyebrow="Your crew starts here"
-        title="No Farmhand assigned yet."
-        description="Meet the crew and draft a bounded work contract when you're ready."
+        eyebrow="Your Farmhands"
+        title="No Farmhand hired yet."
+        description="Hire Weathervane or grant permissions to your own agent when you are ready."
         actions={
-          <Link className="game-btn game-btn-gold" href={vaultHref("/farmhands", scope.vault)}>
-            Meet the Farmhands
+          <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
+            Hire Weathervane
           </Link>
         }
       />
@@ -634,48 +651,77 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   }
   const operators = [...new Set(state.grants.map((g) => g.operator))];
   const knownFarmhand = operators.some((operator) => operator.toLowerCase() === scope.config.farmhandOperator?.toLowerCase());
+  const characterArt = !knownFarmhand
+    ? art.customAgentFarmhand
+    : liveStatus.pose === "active"
+      ? art.weathervane
+      : art.weathervaneResting;
+
   return (
-    <>
-      <section className="ws-assignment-passport">
-        {knownFarmhand && (
-          <div className="game-resting-banner">
-            <SpotArt asset={art.restingFarmhand} className="game-resting-art" />
-            <div>
-              <Status label="Not working yet" kind="neutral" />
-              <h3>Taking a breather on {scope.config.name}</h3>
-              <p className="muted">
-                The Farmhand automation service isn&apos;t running on this testnet yet. You can still sign, adjust, and revoke real on-chain permits.
-              </p>
-            </div>
-          </div>
-        )}
-        {knownFarmhand && (
-          <Passport
-            farmhand={scope.config.farmhand}
-            chain={scope.config}
-            status={{ label: "Not working yet", kind: "neutral" }}
-            actions={
-              <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/configure", scope.vault)}>
-                Edit working instructions
+    <div className="stack">
+      <section className="fh-glance-card" aria-label="Farmhand status">
+        <div className="fh-glance-character">
+          <SpotArt asset={characterArt} className="fh-glance-art" />
+          <Status label={liveStatus.label} kind={liveStatus.kind} />
+          <strong>{knownFarmhand ? "Weathervane" : "Outside agent"}</strong>
+          <small className="muted mono">{operators.map((o) => shortAddress(o)).join(", ")}</small>
+        </div>
+
+        <div className="fh-glance-grid">
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">1. WHAT IS IT DOING RIGHT NOW?</span>
+            <h3>{liveStatus.label}</h3>
+            <p className="muted small">{liveStatus.sentence}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">2. WHAT DID IT DO AND WHY?</span>
+            <h3>{journal.title}</h3>
+            <p className="muted small">{journal.summary}</p>
+            <Link className="text-link small" href={`${vaultHref("/vault", state.address)}&tab=activity`}>
+              Open full activity <Icon name="arrow" />
+            </Link>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">3. HOW IS IT DOING?</span>
+            <h3>{perf.headline}</h3>
+            <p className="muted small">{perf.detail}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">4. WHAT CAN I DO?</span>
+            <h3>Owner controls</h3>
+            <p className="muted small">Adjust caps, revoke permissions permanently, or withdraw tokens to your wallet.</p>
+            <div className="fh-qa-actions">
+              <Link className="game-btn game-btn-wood game-btn-sm" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
+                Change limits
               </Link>
-            }
-          />
-        )}
-        <p className="ws-passport-note">
-          On-chain permits name {operators.map((o) => shortAddress(o)).join(", ")} as operator.
-          {knownFarmhand && " The Farmhand service is not running yet."}
-        </p>
+              <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", state.address)}>
+                Revoke
+              </Link>
+              <Link className="text-link small" href={vaultHref("/withdraw", state.address)}>
+                Withdraw
+              </Link>
+            </div>
+          </article>
+        </div>
       </section>
+
       <div className="grid-2">
         <section className="card">
-          <span className="eyebrow">WORKING INSTRUCTIONS</span>
-          <h3>Operating parameters</h3>
-          {params ? (
-            <Kv rows={Object.entries(params).map(([k, v]) => [k, String(v)])} />
-          ) : (
-            <p className="muted">No instructions saved in this browser yet.</p>
+          <span className="eyebrow">HOW IT DECIDES</span>
+          <h3>{knownFarmhand ? "Weathervane decision chain" : "Outside operator"}</h3>
+          <p className="muted small">
+            {knownFarmhand
+              ? "Fixed rules decide what is allowed. A signal score proposes direction, news can only make it hold back, and a decision model confirms or vetoes."
+              : "This operator address is not run by Frog Farm. Your vault still enforces every limit and Chainlink price floor on-chain."}
+          </p>
+          {knownFarmhand && (
+            <Link className="text-link small" href={vaultHref("/configure", state.address)}>
+              Read how Weathervane works <Icon name="arrow" />
+            </Link>
           )}
-          <p className="ws-support-copy">These instructions guide the strategy. They never widen on-chain permit limits.</p>
         </section>
         <section className="card ws-permission-note">
           <span className="ws-record-seal">
@@ -683,14 +729,13 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
           </span>
           <span className="eyebrow">VAULT-ENFORCED LIMITS</span>
           <h3>On-chain fence</h3>
-          <p>Signed permits bound the operator independently of working instructions, including spend caps, rate windows, and the Chainlink Price Guard.</p>
+          <p className="small">Signed permits cap per-trade spend, total budget, trades per window, expiry, and the Chainlink price floor on-chain.</p>
           <Link className="game-btn game-btn-wood game-btn-sm" href={`${vaultHref("/vault", state.address)}&tab=permissions`}>
             View signed permits
           </Link>
-          <p className="ws-support-copy">Changing a portrait never changes authority.</p>
         </section>
       </div>
-    </>
+    </div>
   );
 }
 
