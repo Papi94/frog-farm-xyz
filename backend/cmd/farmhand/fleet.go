@@ -61,6 +61,8 @@ func runFleet(args []string) (err error) {
 		dryRun      bool
 		once        bool
 		operatorHex string
+		hireWatch   time.Duration
+		hireRange   uint64
 	)
 	fs.StringVar(&paths.ChainConfig, "chain-config", "", "chain config JSON (or "+config.EnvChainConfig+")")
 	fs.StringVar(&paths.IndexerURL, "indexer-url", "", "indexer read API origin (or "+config.EnvIndexerURL+")")
@@ -72,6 +74,9 @@ func runFleet(args []string) (err error) {
 	fs.BoolVar(&dryRun, "dry-run", false, "simulate only; never sign or submit")
 	fs.BoolVar(&once, "once", false, "run one fleet tick and exit")
 	fs.StringVar(&operatorHex, "operator", "", "expected operator address; required with --dry-run when no operator key is set")
+	fs.DurationVar(&hireWatch, "hire-watch", fleet.DefaultHireWatchInterval,
+		"poll for new hires (GrantCreated to the operator) this often and serve them between ticks; 0 disables it")
+	fs.Uint64Var(&hireRange, "hire-watch-range", fleet.DefaultHireLogRange, "most blocks one hire-watch getLogs covers (the RPC's log range limit)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -92,6 +97,12 @@ func runFleet(args []string) (err error) {
 	}
 	if maxVaults < 1 || maxVaults > 10_000 {
 		return errors.New("--max-vaults must be within [1, 10000]")
+	}
+	if hireWatch != 0 && (hireWatch < time.Second || hireWatch >= interval) {
+		return errors.New("--hire-watch must be 0 (off), or at least 1s and below --interval")
+	}
+	if hireRange < 1 || hireRange > 100_000 {
+		return errors.New("--hire-watch-range must be within [1, 100000]")
 	}
 
 	red := &redact.Redactor{}
@@ -225,11 +236,16 @@ func runFleet(args []string) (err error) {
 	defer fl.Close()
 
 	logger.Info("fleet starting", "chain", cfg.Chain.Name, "chainId", cfg.Chain.ChainID, "operator", operator.Hex(),
-		"dryRun", dryRun, "interval", interval, "tickWindow", window, "maxVaults", maxVaults, "stateDir", cfg.StateDir,
+		"dryRun", dryRun, "interval", interval, "hireWatch", hireWatch, "tickWindow", window, "maxVaults", maxVaults, "stateDir", cfg.StateDir,
 		"decisionModel", cfg.OpenRouterAPIKey.IsSet(), "reporting", reporting != nil, "roster", strings.Join(sdk.Roster(), ","))
 	if once {
 		rep := fl.Tick(ctx)
 		return rep.Err
+	}
+	if hireWatch > 0 {
+		if err := fl.WatchHires(fleet.HireWatch{Logs: client, Interval: hireWatch, MaxRange: hireRange}); err != nil {
+			return err
+		}
 	}
 	return fl.Run(ctx, interval)
 }
