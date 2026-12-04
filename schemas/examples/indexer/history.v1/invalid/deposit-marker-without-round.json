@@ -15,9 +15,9 @@
   "points": [
     {
       "t": "1795783800",
-      "vaultValueUsdE6": "400000000",
-      "netDepositedUsdE6": "400000000",
-      "holdDepositsUsdE6": "400000000",
+      "vaultValueUsdE6": "0",
+      "netDepositedUsdE6": "0",
+      "holdDepositsUsdE6": "0",
       "partial": false,
       "staleTokens": []
     },
@@ -34,22 +34,22 @@
   ],
   "markers": [
     {
-      "t": "1795783800",
+      "t": "1795990000",
       "kind": "deposit",
       "txHash": "0x1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
-      "block": 43800000,
-      "vaultValueUsdE6": "400000000",
+      "block": 43790000,
+      "vaultValueUsdE6": "600000000",
       "token": "0x600d000000000000000000000000000000000001",
-      "amountRaw": "400000000",
+      "amountRaw": "600000000",
       "priceE8": "100000000"
     },
     {
-      "t": "1796328132",
+      "t": "1796365000",
       "kind": "buy",
       "farmhand": "trench-digger",
       "grantId": "7",
       "txHash": "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a",
-      "block": 43891195,
+      "block": 43910000,
       "vaultValueUsdE6": "503200000",
       "tokenIn": "0x600d000000000000000000000000000000000001",
       "tokenOut": "0x9a65000000000000000000000000000000000002",

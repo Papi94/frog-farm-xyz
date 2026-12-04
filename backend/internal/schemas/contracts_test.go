@@ -237,8 +237,10 @@ func TestCatalog(t *testing.T) {
 		}
 	}
 	for s, codes := range map[string][]string{
-		"trench-digger": {"take-profit-waiting", "no-dip", "finished-took-profit", "cooldown", "max-buys-today"},
-		"weathervane":   {"in-cash", "on-target", "buy-pause", "flip-pause", "fill-cost-high", "parked", "parked-holding", "park-exit"},
+		"trench-digger": {"take-profit-waiting", "no-dip", "finished-took-profit", "cooldown", "max-buys-today",
+			"settings-mismatch", "book-unreadable"},
+		"weathervane": {"in-cash", "on-target", "buy-pause", "flip-pause", "fill-cost-high", "parked", "parked-holding", "park-exit",
+			"settings-mismatch", "book-unreadable"},
 	} {
 		for _, code := range codes {
 			if _, ok := c.Strategy[s][code]; !ok {

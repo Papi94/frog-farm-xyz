@@ -1,33 +1,25 @@
 {
   "items": [
     {
-      "id": "tx:0x3939393939393939393939393939393939393939393939393939393939393939",
+      "id": "tx:0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
       "kind": "hire",
-      "time": "1796357293",
-      "block": 43905462,
-      "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
-      "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+      "time": "1796360000",
+      "block": 43907000,
+      "txHash": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
       "farmhand": null,
       "replacedPlanId": null,
       "grants": [
-        "7",
-        "8"
+        "9"
       ],
       "settingsHash": null,
       "raw": [
         {
-          "event": "GrantRevoked",
-          "logIndex": 1,
-          "args": {
-            "grantId": "2"
-          }
-        },
-        {
           "event": "GrantCreated",
-          "logIndex": 5,
+          "logIndex": 2,
           "args": {
-            "grantId": "7",
-            "operator": "0x8959000000000000000000000000000000d05b00",
+            "grantId": "9",
+            "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
             "tokenIn": "0x600d000000000000000000000000000000000001",
             "tokenOut": "0x9a65000000000000000000000000000000000002",
             "routeHashes": [
