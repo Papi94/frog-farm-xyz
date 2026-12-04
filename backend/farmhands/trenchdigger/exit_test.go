@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/costbasis"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sdktest"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -300,7 +301,7 @@ func TestTakeProfitPartialExit(t *testing.T) {
 	// Below the line: partial, not finished, and no buys with stop even on a dip.
 	below := dropped24h(clamped().Ticker(48_000_00000000, time.Minute).Round(48_000_00000000, time.Minute), 53_000_00000000)
 	o = eval(t, set, below)
-	wantHold(t, o, CodeTPPartial, "Took part of the profit on tWBTC: sold 0.0001 tWBTC of 0.00045 tWBTC. 0.00035 tWBTC is left to sell while it is up +10%, now up 7.99%.")
+	wantHold(t, o, CodeTPPartial, "Took part of the profit on tWBTC. 0.00035 tWBTC is left to sell while it is up +10%, now up 7.99%.")
 	// The sell grant has nothing left: hold with the numbers the owner needs to raise it.
 	spent := clamped().SellGrant(big.NewInt(1_000_000), big.NewInt(0))
 	o = eval(t, set, spent)
@@ -395,8 +396,83 @@ func TestSalePendingUnknownNamesTheTransaction(t *testing.T) {
 	})
 	o := eval(t, settingsV2(takeProfit(10, 50, AfterStop)), old)
 	wantHold(t, o, CodeSalePendingUnknown,
-		"Held. A sale of tWBTC sent 3 hours ago is waiting to confirm, so no other sale is made until it does. Transaction "+hash+".")
+		"Held. A sale of tWBTC sent 3 hours ago is waiting to confirm, so no other sale is made until it does.")
 	if tx, _ := o.Hold.Field("tx"); "0x"+tx.Text != hash {
 		t.Fatalf("tx = %q", tx.Text)
+	}
+}
+
+// A take-profit tick below the line waits, with the numbers of costbasis.Evaluate, and watches the position value at
+// which the sale is due, basis x (100 + upPct) / 100, and the closest dip trigger's buy line.
+func TestTakeProfitWaitingWatches(t *testing.T) {
+	snap := bought(calm())
+	o := eval(t, settingsV2(takeProfit(15, 50, AfterStop)), snap)
+	wantHold(t, o, CodeTPWaiting, "")
+	if o.State != sdk.StateWaiting {
+		t.Fatalf("state = %q", o.State)
+	}
+	s := snap.Build()
+	fills := costbasis.BookFills(s.Book.Trades, s.Asset.Token.Symbol)
+	pos, err := costbasis.Compute(fills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	round, _ := sdk.FreshSignal[sdk.Round](s, sdk.SignalKey(sdk.RoleChainlinkRound, s.Asset.Market))
+	prog, err := costbasis.Evaluate(pos, costbasis.Prices{AssetE8: round.Value.AnswerE8, StableE8: s.Stable.Oracle.PriceE8,
+		AssetDecimals: s.Asset.Token.Decimals, StableDecimals: s.Stable.Decimals}, 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]int64{"upNowPct": prog.UpBps, "targetPct": prog.TargetBps, "basis": prog.BasisE8,
+		"value": prog.ValueE8, "avgCost": prog.AvgCostE8} {
+		if f, _ := o.Reasons[0].Field(key); f.Int != want {
+			t.Errorf("%s = %d, want %d from costbasis.Evaluate", key, f.Int, want)
+		}
+	}
+	if len(o.Watch) < 2 || o.Watch[0].Code != sdk.CodeWatchDip || o.Watch[1].Code != sdk.CodeWatchTakeProfit {
+		t.Fatalf("watch = %+v", o.Watch)
+	}
+	if v, _ := o.Watch[1].Field("value"); v.Int != prog.BasisE8*115/100 || v.Int != 23_00000000 {
+		t.Fatalf("take-profit line = %d, want %d", v.Int, prog.BasisE8*115/100)
+	}
+	dip := o.Watch[0]
+	trig, _ := dip.Field("trigger")
+	amount, _ := dip.Field("amount")
+	if nd := o.Reasons[1]; nd.Code != CodeNoDip {
+		t.Fatalf("reasons = %+v", o.Reasons)
+	} else if f, _ := nd.Field("trigger"); f.Text != trig.Text {
+		t.Fatalf("watch-dip trigger %q, the closest trigger is %q", trig.Text, f.Text)
+	}
+	if amount.Raw == nil || amount.Raw.Cmp(big.NewInt(10_000000)) != 0 || amount.Text != s.Stable.Symbol {
+		t.Fatalf("watch-dip amount = %+v", amount)
+	}
+
+	// Reached, sold, or finished: no take-profit line.
+	o = eval(t, settingsV2(takeProfit(10, 50, AfterStop)), bought(calm()))
+	for _, w := range o.Watch {
+		if w.Code == sdk.CodeWatchTakeProfit {
+			t.Fatalf("a due sale still watches the line: %+v", o.Watch)
+		}
+	}
+	// Spec states.
+	spec := Spec()
+	for code, want := range map[sdk.Code]sdk.State{CodeFinished: sdk.StateFinished, CodeCooldown: sdk.StatePaused,
+		CodeMaxBuys: sdk.StatePaused, CodeTPWaiting: sdk.StateWaiting, "news-fomc": sdk.StatePaused} {
+		if got := spec.StateOf(code); got != want {
+			t.Errorf("%s: %q, want %q", code, got, want)
+		}
+	}
+}
+
+// The dip line is the highest price at which a trigger fires, exactly.
+func TestDipLineIsTheFiringBoundary(t *testing.T) {
+	for _, ref := range []int64{50_000_00000000, 53_191_48936170, 1, 99_999, 7_777_777_777} {
+		for _, need := range []int64{1, 300, 500, 1234, 9999} {
+			e := Eval{Trigger: Trigger{Bps: need}, RefE8: ref}
+			line := e.LineE8()
+			if sdk.DropBps(line, ref) < need || sdk.DropBps(line+1, ref) >= need {
+				t.Fatalf("ref %d need %d: line %d is not the boundary", ref, need, line)
+			}
+		}
 	}
 }
