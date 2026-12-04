@@ -20,8 +20,8 @@ function argText(value: unknown): string {
 }
 
 /** Vault events as journal rows; each opens an inspector with the exact event arguments. */
-export function ActivityList({ items, chainItems, state, config, permit }: {
-  items: ActivityItem[]; chainItems: ActivityItem[]; state: VaultState; config: ChainConfig; permit?: bigint;
+export function ActivityList({ items, chainItems, state, config, permit, inboundTransfersPartial }: {
+  items: ActivityItem[]; chainItems: ActivityItem[]; state: VaultState; config: ChainConfig; permit?: bigint; inboundTransfersPartial?: boolean;
 }) {
   const [open, setOpen] = useState<ActivityItem | null>(null);
   const [proof, setProof] = useState<ReportRow | null>(null);
@@ -46,6 +46,12 @@ export function ActivityList({ items, chainItems, state, config, permit }: {
         grant={grant} onGrant={permit === undefined && state.grants.length > 1
           ? (grant) => setSelection({ vault: state.address, grant }) : undefined}
         changePage={onPage} onProof={setProof} />
+      {permit === undefined && (
+        <p className="small muted">
+          Native currency deposits are not listed.
+          {inboundTransfersPartial && " Inbound token transfer history is incomplete."}
+        </p>
+      )}
       {items.length ? <section className="vault-ledger" aria-label="On-chain activity">
         <header className="vault-ledger-rail">
           <h2><Icon name="journal" /> On-chain events</h2>

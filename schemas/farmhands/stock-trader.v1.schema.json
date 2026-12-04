@@ -109,17 +109,22 @@
       ],
       "properties": {
         "name": {
-          "description": "Decision provider. \"mock\" is a deterministic provider for dry runs and tests.",
+          "description": "Decision provider. \"openrouter\" is the pinned Liquid decision model on OpenRouter (model liquid/d1.3-ultra-20261130), \"jev\" is TypeSafe JEV, and \"mock\" is a deterministic provider for dry runs and tests.",
           "enum": [
             "jev",
-            "mock"
+            "mock",
+            "openrouter"
           ]
         },
         "model": {
+          "description": "Provider model identifier, such as jev-1.15.0-rc1 or typesafe/jev-1.14: lowercase letters, digits, '.', '-', '_', and '/', at most 64 bytes. '/' separates segments; each segment starts with a letter or digit and contains at least one letter. A '.' must be followed by a digit. It has no ':', '@', or whitespace, so it cannot hold a URL, host:port, or credentials, and the '.' and letter rules keep out dotted hostnames and IP addresses.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "pattern": "^[a-z0-9][a-z0-9.-]*$"
+          "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*(/[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*)*$",
+          "not": {
+            "pattern": "(^|/)[0-9._-]*(/|$)"
+          }
         }
       }
     },

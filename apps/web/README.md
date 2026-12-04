@@ -70,11 +70,11 @@ Chain settings live in [`src/config/chains.ts`](src/config/chains.ts). The testn
 
 The same public testnet operator is configured on both testnets. The Farmhand service is currently offline. [`.env.example`](.env.example) lists optional overrides. Supply a factory's deployment block when overriding its address. Every `NEXT_PUBLIC_*` value ships in the browser bundle.
 
-Discovery scans the factory's `VaultCreated` events from deployment and checks each vault's current owner on-chain, including transferred vaults. A provider range error splits the request into smaller ranges. Scans have a request limit and show an error when the configured RPC cannot cover the requested history.
+Discovery scans the factory's `VaultCreated` events and checks current ownership on-chain, including transferred vaults. If factory history exceeds the configured window, the app scans the newest blocks and marks discovery as partial. Set `factoryScanLimits` in `src/config/chains.ts` per chain to tune the origin and discovery chunk counts and the separate RPC request cap. A provider range error splits the request into smaller ranges, within that cap.
 
 ### Vault origin
 
-Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning from the factory's deploy block (at most 400 log requests). An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
+Owner actions are offered only for vaults the configured factory created. Vaults found in the owner's `VaultCreated` scan are verified by construction. A vault added by address, remembered in `localStorage`, or opened from a URL is checked first: the app looks up a `VaultCreated` event emitted by the configured factory that names the address, scanning the newest blocks within the configured origin window. An address without contract code, without such an event, or with an event from another emitter is shown as unverified, with no owner actions. Look-alike contracts that copy the vault's ABI are therefore refused.
 
 ## Contract ABIs
 
@@ -90,7 +90,7 @@ The generated files are committed so the app builds without a Solidity toolchain
 ## What the app does
 
 - **Farm map.** Select a plot with a pointer or keyboard. The selected-field pane shows its Chainlink USD estimate (or token balances), Farmhand, spend caps, budgets, remaining executions and UTC resets. A field shows the rate-limit scene when every enabled active grant has exhausted its current window. Larger farms show the four most relevant plots with active fields first. Open **+N more fields** or **List** to see every vault.
-- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity covers `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. Signed reports appear in a separate ledger when an indexer is configured.
+- **Vault detail.** Live balances with USD estimates from fresh Chainlink answers, each token's whitelist settings, adapters with **Disable adapter**, the factory origin, and grants from `getGrant` with a spend meter (spent against budget), an executions meter (remaining and reset time), expiry, revoked state, default-Farmhand eligibility and **Revoke**. Activity includes inbound ERC-20 transfers for configured tokens and tokens whitelisted in the bounded history. Native currency deposits emit no log and are omitted. Vault events include `Executed`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `TokenSet`, `AdapterSet`, `Withdrawn` and `OwnerCallExecuted`. Signed reports appear in a separate ledger when an indexer is configured.
 - **Permissions.** One owner transaction, `vault.multicall([setAdapter, setTokens, grant])`:
   1. Adapter address (pre-filled from config). The route format follows the adapter: a v3 packed path, an exact v4 PoolKey (with the hooks address and a warning for hooked and dynamic-fee pools), or the OracleSwapAdapter token pair.
   2. Token whitelist: per token, Chainlink USD feed (pre-filled), max spread (default 100 bps, cap 2,500), and max feed age (default 25 h). Disabling the oracle check sits under **Advanced** and needs an explicit confirmation.
@@ -105,7 +105,9 @@ Model output, API responses, and operator requests never reach this app's signin
 
 ## Signed reports
 
-Set `NEXT_PUBLIC_INDEXER_URL` to the public read API base and allow the app origin in the indexer's CORS configuration. When the URL is blank, Activity shows **Reports not connected** alongside chain events.
+Set the public read API base per chain with `NEXT_PUBLIC_INDEXER_URL_8453` (Base), `NEXT_PUBLIC_INDEXER_URL_84532` (Base Sepolia), `NEXT_PUBLIC_INDEXER_URL_295` (Hedera), or `NEXT_PUBLIC_INDEXER_URL_296` (Hedera testnet). Allow the app origin in each indexer's CORS configuration. A chain without a URL shows **Reports not connected** alongside chain events. Migrate the former `NEXT_PUBLIC_INDEXER_URL` to the variable for its chain.
+
+The browser checks the chain in `/v1/status` before asking the indexer for a vault's signed reports. Report pages use `offset` and `nextOffset`. The indexer's owner-vault pages use `cursor` and `nextCursor`. The app discovers owned vaults from chain logs.
 
 The browser checks reporter and operator signatures locally and reads the grant operator and revocation from the chain. The ledger pages through up to 20 entries at a time and marks the latest verified report stale after 15 minutes when no reporting interval is available. Execution notes appear beside matching on-chain events, which supply the executed amounts.
 
@@ -149,6 +151,14 @@ Start the app and run the standalone smoke with Python Playwright, Chromium and 
 pnpm build
 pnpm start -H 127.0.0.1 -p 3436
 CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
+```
+
+### Signed report rendering
+
+This test needs no network. It builds a test-only page that mounts the real `ActivityList`. A local stub indexer serves records made from `schemas/reports/vectors.json`. The test covers verified, stale and failed reports, a revoked reporter, paging, the proof dialog and its JSON copy, and a Farmhand with no reporter. Screenshots go to `/tmp/ff-ui-refine/farmhand-reports`.
+
+```sh
+python3 -I accessibility/farmhand-reports.py
 ```
 
 ### Signed acceptance for the testnet owner

@@ -2,7 +2,7 @@ import { getAddress, type Address, type Chain } from "viem";
 import { base, baseSepolia, hedera, hederaTestnet } from "viem/chains";
 import type { RouteEncoding, V4PoolKey } from "@/lib/route";
 import deployments from "./deployments.json";
-import { optionalAddress, optionalBlock, rawEnv, urlOr } from "./env";
+import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } from "./env";
 
 /**
  * Chain-specific settings for the web app. Testnet defaults come from the checked-in deployment records.
@@ -82,6 +82,8 @@ export interface ChainConfig {
   name: string;
   shortName: string;
   rpcUrl: string;
+  /** Base URL for this chain’s signed-report read API. */
+  indexerUrl?: string;
   testnet: boolean;
   /** FrogVaultFactory deployment, from a public deployment record or an environment override. */
   factory?: Address;
@@ -89,8 +91,16 @@ export interface ChainConfig {
   factoryDeployBlock?: bigint;
   /** Largest block range per eth_getLogs request on the configured RPC. */
   logChunkBlocks: bigint;
-  /** Largest total block range scanned for vaults or activity in one refresh. */
+  /** Recent activity window, also used for factory scans without a deployment block. */
   maxScanBlocks: bigint;
+  factoryScanLimits: {
+    /** Maximum chunks in the newest window used to verify one vault's origin. */
+    originChunks: number;
+    /** Maximum chunks in the newest window used to discover owned vaults. */
+    discoveryChunks: number;
+    /** Request cap per factory scan, including rejected requests and range splits. */
+    rpcRequests: number;
+  };
   /** Chainlink L2 sequencer uptime feed the factory passes to vaults, or null where none applies. */
   sequencerUptimeFeed: Address | null;
   adapters: AdapterInfo[];
@@ -111,6 +121,7 @@ export interface ChainConfig {
 }
 
 const HOUR = 60 * 60;
+const DEFAULT_FACTORY_SCAN_LIMITS = { originChunks: 400, discoveryChunks: 2_000, rpcRequests: 2_000 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Base mainnet (8453)
@@ -153,11 +164,13 @@ export const baseConfig: ChainConfig = {
   name: "Base",
   shortName: "base",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_RPC_URL", rawEnv.baseRpcUrl, "https://mainnet.base.org"),
+  indexerUrl: optionalIndexerUrl(base.id),
   testnet: false,
   factory: optionalAddress("NEXT_PUBLIC_BASE_FACTORY_ADDRESS", rawEnv.baseFactory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_FACTORY_DEPLOY_BLOCK", rawEnv.baseFactoryDeployBlock),
   logChunkBlocks: 10_000n,
   maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
   adapters: [
     ...(baseV3Adapter
@@ -290,12 +303,14 @@ export const baseSepoliaConfig: ChainConfig = {
   name: "Base Sepolia",
   shortName: "base-sepolia",
   rpcUrl: urlOr("NEXT_PUBLIC_BASE_SEPOLIA_RPC_URL", rawEnv.baseSepoliaRpcUrl, "https://base-sepolia-rpc.publicnode.com"),
+  indexerUrl: optionalIndexerUrl(baseSepolia.id),
   testnet: true,
   factory: baseSepoliaFactory ?? getAddress(baseSepoliaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_BASE_SEPOLIA_FACTORY_DEPLOY_BLOCK", rawEnv.baseSepoliaFactoryDeployBlock) ??
     (baseSepoliaFactory ? undefined : BigInt(baseSepoliaDeployment.blockNumber)),
   logChunkBlocks: 20_000n,
   maxScanBlocks: 200_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseSepoliaUniswapV3Adapter) ??
@@ -352,12 +367,14 @@ export const hederaTestnetConfig: ChainConfig = {
   name: "Hedera testnet",
   shortName: "hedera-testnet",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL", rawEnv.hederaTestnetRpcUrl, "https://testnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hederaTestnet.id),
   testnet: true,
   factory: hederaFactory ?? getAddress(hederaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK", rawEnv.hederaTestnetFactoryDeployBlock) ??
     (hederaFactory ? undefined : BigInt(hederaDeployment.blockNumber)),
   logChunkBlocks: 1_000n,
   maxScanBlocks: 50_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [{
     address: optionalAddress("NEXT_PUBLIC_HEDERA_TESTNET_SWAP_ADAPTER_ADDRESS", rawEnv.hederaTestnetSwapAdapter) ??
@@ -385,11 +402,13 @@ export const hederaConfig: ChainConfig = {
   name: "Hedera mainnet",
   shortName: "hedera",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_RPC_URL", rawEnv.hederaRpcUrl, "https://mainnet.hashio.io/api"),
+  indexerUrl: optionalIndexerUrl(hedera.id),
   testnet: false,
   factory: optionalAddress("NEXT_PUBLIC_HEDERA_FACTORY_ADDRESS", rawEnv.hederaFactory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_FACTORY_DEPLOY_BLOCK", rawEnv.hederaFactoryDeployBlock),
   logChunkBlocks: 1_000n,
   maxScanBlocks: 50_000n,
+  factoryScanLimits: { ...DEFAULT_FACTORY_SCAN_LIMITS },
   sequencerUptimeFeed: null,
   adapters: [],
   tokens: [],

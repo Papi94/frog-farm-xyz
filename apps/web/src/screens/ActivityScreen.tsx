@@ -6,7 +6,6 @@ import { PageHeading } from "@/components/ui";
 import { ReadError, Skeleton, useVaultScope, VaultGate } from "@/components/VaultGate";
 import { ACTIVITY_FILTERS, describeActivity, type ActivityFilter } from "@/lib/activityText";
 import { errorMessage, useActivity } from "@/lib/hooks";
-import { reportsIndexer } from "@/lib/reports/indexer";
 import { tokenMeta } from "@/lib/tokens";
 
 export function ActivityScreen() {
@@ -69,7 +68,7 @@ export function ActivityScreen() {
                 !activity.error && <Skeleton label="Reading vault events" />
               ) : (
                 <>
-                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} state={state} config={scope.config} />
+                  <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
                     Blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()} on {scope.config.name}.
                   </p>
@@ -79,7 +78,7 @@ export function ActivityScreen() {
           );
         }}
       </VaultGate>
-      {!scope.vault && !reportsIndexer && <p className="muted small">Reports not connected</p>}
+      {!scope.vault && !scope.config.indexerUrl && <p className="muted small">Reports not connected</p>}
     </>
   );
 }

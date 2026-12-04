@@ -77,7 +77,8 @@ export function FarmMapScreen() {
   const values = loaded.map(farmUsd);
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
   const complete = owned.isSuccess && !checkingRemembered && states.every((result) => result.isSuccess);
-  const priced = complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
+  const partial = owned.data?.partial === true;
+  const priced = !partial && complete && values.length > 0 && values.every((value) => value.value !== undefined && !value.partial);
   const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
@@ -106,6 +107,14 @@ export function FarmMapScreen() {
           onConnect={() => setConnectOpen(true)}
           onCreate={() => setPlantOpen(true)}
         />
+      )}
+
+      {partial && owned.data && (
+        <div className="farm-home-error">
+          <Notice>
+            Vault discovery covered blocks {owned.data.fromBlock.toString()} to {owned.data.toBlock.toString()}. Older vaults may be missing.
+          </Notice>
+        </div>
       )}
 
       {owned.error && (
@@ -213,7 +222,6 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
-
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (

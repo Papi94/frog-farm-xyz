@@ -1,0 +1,224 @@
+package sdk_test
+
+import (
+	"context"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sdktest"
+)
+
+func TestFreshAllowsSmallClockSkew(t *testing.T) {
+	r := sdk.Reading[int]{At: now.Add(10 * time.Second), MaxAge: time.Minute}
+	if !r.Fresh(now) {
+		t.Fatal("a reading a few seconds after the tick start must be fresh")
+	}
+	r.At = now.Add(sdk.FutureSkew + time.Second)
+	if r.Fresh(now) {
+		t.Fatal("a reading well in the future must not be fresh")
+	}
+}
+
+type panicSource struct{}
+
+func (panicSource) Name() string { return "panics" }
+func (panicSource) FetchSignal(context.Context) (sdk.Signal, error) {
+	panic("boom")
+}
+
+type deafSource struct{ release chan struct{} }
+
+func (deafSource) Name() string { return "deaf" }
+func (d deafSource) FetchSignal(context.Context) (sdk.Signal, error) {
+	<-d.release // ignores its context
+	return sdk.Signal{}, nil
+}
+
+func TestGatherSurvivesPanicsAndDeafSources(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	start := time.Now()
+	got, status := sdk.Gather(context.Background(), []sdk.AnySource{panicSource{}, deafSource{release}, sdk.Erase[sdk.Price](fixedSource{"ok", "ok"})}, 50*time.Millisecond)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("Gather waited %s on a source that ignores its context", took)
+	}
+	if len(got) != 1 || len(status) != 3 {
+		t.Fatalf("signals %v status %+v", got, status)
+	}
+	want := map[string]string{"deaf": "timeout", "ok": "", "panics": "error"}
+	for _, st := range status {
+		if st.Category != want[st.Source] || st.OK != (st.Source == "ok") {
+			t.Errorf("status %+v", st)
+		}
+	}
+}
+
+type listSettings struct {
+	Items []string `json:"items"`
+}
+
+type mutator struct{ seen *[]int }
+
+func (mutator) Name() string    { return "probe" }
+func (mutator) Version() string { return "1.0.0" }
+func (m mutator) Decide(_ context.Context, s sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	v, _ := sdk.SettingsAs[listSettings](s)
+	*m.seen = append(*m.seen, len(v.Items))
+	v.Items[0] = "changed"
+	v.Items = append(v.Items[:0], "a", "b", "c", "d")
+	return sdk.Buy(s.Asset.Token.Symbol, sdktest.USDC(10)), []sdk.Reason{sdk.R("bought")}
+}
+
+type settingsGuard struct{ seen *[]string }
+
+func (settingsGuard) Name() string { return "reader" }
+func (g settingsGuard) Pre(_ context.Context, s sdk.Snapshot) sdk.Check {
+	v, _ := sdk.SettingsAs[listSettings](s)
+	*g.seen = append(*g.seen, v.Items[0])
+	return sdk.Pass()
+}
+func (g settingsGuard) Post(_ context.Context, s sdk.Snapshot, _ sdk.Order) sdk.Check {
+	v, _ := sdk.SettingsAs[listSettings](s)
+	*g.seen = append(*g.seen, v.Items[0])
+	return sdk.Pass()
+}
+
+type grabbySizer struct{}
+
+func (grabbySizer) Name() string { return "grabby" }
+func (grabbySizer) Size(_ context.Context, _ sdk.Snapshot, in sdk.Intent) (*big.Int, []sdk.Reason) {
+	in.AmountIn.SetInt64(1 << 62) // tries to raise the shared request
+	return sdktest.USDC(10), nil
+}
+
+type sneakyCap struct{ capIn *big.Int }
+
+func (sneakyCap) Name() string { return "sneaky" }
+func (g sneakyCap) Pre(context.Context, sdk.Snapshot) sdk.Check {
+	return sdk.Check{CapIn: g.capIn}
+}
+func (sneakyCap) Post(context.Context, sdk.Snapshot, sdk.Order) sdk.Check { return sdk.Pass() }
+
+func TestCallsCannotShareMutableState(t *testing.T) {
+	var lens []int
+	var items []string
+	capIn := sdktest.USDC(15)
+	spec := sdk.Spec{
+		Name: "probe", Title: "Probe", Version: "1.0.0", Rulebook: "probe-1.0.0",
+		Settings: sdk.CodecFunc("probe.v1", func(raw []byte) (listSettings, error) {
+			var v listSettings
+			return v, sdk.DecodeStrict(raw, &v)
+		}),
+		Codes: []sdk.Code{"bought"}, Journal: map[sdk.Code]string{"bought": "Bought."},
+		Build: func(any) (sdk.Parts, error) {
+			return sdk.Parts{Strategy: mutator{&lens}, Guards: []sdk.Guard{settingsGuard{&items}, sneakyCap{capIn}}, Sizer: grabbySizer{}}, nil
+		},
+	}
+	e, err := sdk.NewEngine(spec, []byte(`{"items":["x"]}`), sdk.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		o := e.Evaluate(context.Background(), healthy().Build())
+		if o.Order == nil || o.Order.AmountIn.Cmp(sdktest.USDC(10)) != 0 {
+			t.Fatalf("order %+v hold %+v", o.Order, o.Hold)
+		}
+		capIn.SetInt64(1 << 62) // a guard changing its cap after returning it changes nothing
+	}
+	if strings.Join(items, ",") != "x,x,x,x" || len(lens) != 2 || lens[0] != 1 || lens[1] != 1 {
+		t.Fatalf("settings leaked between calls: guard saw %v, strategy saw %v", items, lens)
+	}
+}
+
+type hugeAsset struct{}
+
+func (hugeAsset) Name() string    { return "probe" }
+func (hugeAsset) Version() string { return "1.0.0" }
+func (hugeAsset) Decide(context.Context, sdk.Snapshot) (sdk.Intent, []sdk.Reason) {
+	return sdk.Buy(strings.Repeat("A", 2<<20), sdktest.USDC(1)), []sdk.Reason{sdk.R("bought")}
+}
+
+func TestInvalidIntentIsNotRecorded(t *testing.T) {
+	var calls int
+	spec := probeSpec(nil, &calls, func(_ *sdk.Spec, p *sdk.Parts) { p.Strategy = hugeAsset{} })
+	o := run(t, spec, healthy().Build())
+	if o.Hold == nil || o.Hold.Code != sdk.CodeInvalidIntent || o.Intent != nil || len(o.Error) > 200 {
+		t.Fatalf("outcome %+v", o.Hold)
+	}
+	if strings.Contains(o.Error, "AAAA") {
+		t.Fatal("strategy text reached the error")
+	}
+}
+
+type panicName struct{ probe }
+
+func (panicName) Name() string { panic("boom") }
+
+func TestNewEngineSurvivesPanickingNames(t *testing.T) {
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(1)), &calls, func(_ *sdk.Spec, p *sdk.Parts) { p.Strategy = panicName{} })
+	if _, err := sdk.NewEngine(spec, []byte(`{}`), sdk.Options{}); err == nil {
+		t.Fatal("a panicking Name built an engine")
+	}
+}
+
+func TestDecodeStrictRequiresExactNames(t *testing.T) {
+	type inner struct {
+		K int `json:"k"`
+	}
+	type doc struct {
+		Cooldown int     `json:"cooldownHours"`
+		Inner    []inner `json:"inner"`
+	}
+	var v doc
+	if err := sdk.DecodeStrict([]byte(`{"cooldownHours":1,"inner":[{"k":1}]}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		`{"cooldownHours":1,"COOLDOWNHOURS":168}`,
+		`{"CooldownHours":1}`,
+		`{"cooldownHours":1,"inner":[{"K":1}]}`,
+		`{"cooldownHours":1,"inner":[{"K":1}]}`,
+	} {
+		if err := sdk.DecodeStrict([]byte(bad), &v); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+// Default Farmhands trade only oracle-checked tokens at or below the recommended spread.
+func TestSpreadCeilingAndOracleCheck(t *testing.T) {
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls)
+	wide := healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 101 }).Build()
+	o := run(t, spec, wide)
+	wantHold(t, o, sdk.CodeSpreadTooWide, "oracle")
+	if o.Journal != "Held. The vault lets tWBTC fill up to 1.01% below its oracle price, more than the 1% this Farmhand accepts." {
+		t.Fatalf("journal %q", o.Journal)
+	}
+	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Stable.SpreadBps = 2500 }).Build()), sdk.CodeSpreadTooWide, "oracle")
+	wantHold(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true }).Build()), sdk.CodeOracleUnchecked, "oracle")
+	wantBuy(t, run(t, spec, healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 100 }).Build()), sdktest.USDC(10), "request")
+	if calls != 1 {
+		t.Fatalf("strategy ran %d times; it must not run on a wide spread", calls)
+	}
+
+	// A runner may allow a wider spread for an example Farmhand, but never for a default-roster one.
+	snap := healthy().Edit(func(s *sdk.Snapshot) { s.Asset.Token.SpreadBps = 150 }).Build()
+	e, err := sdk.NewEngine(spec, []byte(`{}`), sdk.Options{MaxSpreadBps: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := e.Evaluate(context.Background(), snap); o.Action != sdk.ActionBuy {
+		t.Fatalf("example with a 200 bps ceiling: %+v", o.Hold)
+	}
+	roster := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(s *sdk.Spec, _ *sdk.Parts) { s.Roster = true })
+	e, err = sdk.NewEngine(roster, []byte(`{}`), sdk.Options{MaxSpreadBps: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHold(t, e.Evaluate(context.Background(), snap), sdk.CodeSpreadTooWide, "oracle")
+}

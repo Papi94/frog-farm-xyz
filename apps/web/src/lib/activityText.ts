@@ -3,10 +3,11 @@ import type { ActivityItem } from "./chainReads";
 import { formatBps, formatDuration, formatUtc, shortAddress } from "./format";
 import { amountText, type TokenMeta } from "./tokens";
 
-export type ActivityFilter = "all" | "swaps" | "grants" | "revocations" | "settings" | "owner";
+export type ActivityFilter = "all" | "swaps" | "grants" | "revocations" | "settings" | "owner" | "transfers";
 
 export const ACTIVITY_FILTERS: { id: ActivityFilter; label: string; kinds: ActivityItem["kind"][] }[] = [
   { id: "all", label: "All activity", kinds: [] },
+  { id: "transfers", label: "Inbound token transfers", kinds: ["TokenReceived"] },
   { id: "swaps", label: "Executed swaps", kinds: ["Executed"] },
   { id: "grants", label: "Grants and rate limits", kinds: ["GrantCreated", "GrantRateLimitSet"] },
   { id: "revocations", label: "Revocations", kinds: ["GrantRevoked"] },
@@ -88,6 +89,16 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         kind: arg.enabled ? "neutral" : "warning",
         icon: "tools",
       };
+    case "TokenReceived": {
+      const token = meta(arg.token as Address);
+      return {
+        title: `Received ${amountText(arg.value as bigint, token)}`,
+        summary: `From ${shortAddress(String(arg.from))}`,
+        label: "Token received",
+        kind: "success",
+        icon: "wallet",
+      };
+    }
     case "Withdrawn": {
       const t = meta(arg.token as Address);
       return {

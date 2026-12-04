@@ -1,0 +1,24 @@
+{
+  "chainId": 296,
+  "rpcUrl": "https://testnet.hashio.io/api",
+  "factory": "0x6b78579c70ea83507a79FC7c8ca881c7aC19272F",
+  "startBlock": 43891186,
+  "confirmations": 10,
+  "maxBlockRange": 1000,
+  "addressesPerQuery": 50,
+  "pollIntervalSeconds": 5,
+  "dataDir": "/tmp/ff-indexer-296",
+  "ingest": {
+    "listen": "127.0.0.1:8781"
+  },
+  "readApi": {
+    "listen": "127.0.0.1:8787",
+    "corsOrigins": [
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://localhost:3300",
+      "http://127.0.0.1:3300",
+      "http://127.0.0.1:3301"
+    ]
+  }
+}

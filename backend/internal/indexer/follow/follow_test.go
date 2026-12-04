@@ -3,6 +3,7 @@ package follow_test
 import (
 	"context"
 	"errors"
+	"math/big"
 	"slices"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/follow"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/indexertest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
 
 // fakeRPC is an in-memory chain. Logs carry the hash of their block at the time they were added.
@@ -31,10 +33,12 @@ type fakeRPC struct {
 	ranges  [][2]uint64
 	// duringLogs runs once, inside the next eth_getLogs call, with the lock held.
 	duringLogs func()
+	// txs are transactions with calldata, by hash. Other transactions have empty calldata.
+	txs map[common.Hash]settings.Tx
 }
 
 func newFakeRPC(head uint64) *fakeRPC {
-	f := &fakeRPC{head: head, hashes: map[uint64]common.Hash{}, missing: map[uint64]bool{}}
+	f := &fakeRPC{head: head, hashes: map[uint64]common.Hash{}, missing: map[uint64]bool{}, txs: map[common.Hash]settings.Tx{}}
 	for n := uint64(0); n <= 1000; n++ {
 		f.hashes[n] = indexertest.BlockHash(n)
 	}
@@ -44,6 +48,10 @@ func newFakeRPC(head uint64) *fakeRPC {
 func (f *fakeRPC) add(l store.RawLog) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if l.TxHash == (common.Hash{}) {
+		// A real transaction hash is unique to one block; give each log without one its own.
+		l.TxHash = common.BigToHash(new(big.Int).SetUint64(l.Block<<16 | uint64(l.Index) + 1))
+	}
 	f.logs = append(f.logs, types.Log{
 		Address: l.Address, Topics: l.Topics, Data: l.Data, BlockNumber: l.Block,
 		BlockHash: f.hashes[l.Block], TxHash: l.TxHash, Index: l.Index,
@@ -93,6 +101,28 @@ func (f *fakeRPC) FilterLogs(_ context.Context, q ethereum.FilterQuery) ([]types
 		out = append(out, l)
 	}
 	return out, nil
+}
+
+// Transaction returns a registered transaction, or one with empty calldata in the block of the first log with that
+// hash. Its block hash is the block's current hash, as a node would report it.
+func (f *fakeRPC) Transaction(_ context.Context, h common.Hash) (settings.Tx, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	tx, ok := f.txs[h]
+	if !ok {
+		for _, l := range f.logs {
+			if l.TxHash == h {
+				tx = settings.Tx{Hash: h, Status: 1, Block: l.BlockNumber}
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		return settings.Tx{}, ethereum.NotFound
+	}
+	tx.BlockHash = f.hashes[tx.Block]
+	return tx, nil
 }
 
 func (f *fakeRPC) setHash(n uint64, h common.Hash) {

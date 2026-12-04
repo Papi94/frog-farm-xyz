@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1",
+  "farmhand": "weathervane",
+  "rulebook": "weathervane-btc-1.1.0",
+  "chainId": 296,
+  "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+  "basket": [],
+  "comfort": "careful",
+  "decisionModel": "rules-only",
+  "newsCaution": "standard",
+  "execution": "swap"
+}

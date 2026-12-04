@@ -1,0 +1,51 @@
+{
+  "description": "Weathervane's default routine under its default buy and sell grants.",
+  "settings": {
+    "schemaVersion": "1",
+    "farmhand": "weathervane",
+    "rulebook": "weathervane-btc-1.1.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "basket": [
+      {
+        "asset": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "targetPct": 40,
+        "trimAbovePct": 60
+      }
+    ],
+    "comfort": "careful",
+    "decisionModel": "rules-only",
+    "newsCaution": "standard",
+    "execution": "swap"
+  },
+  "permit": {
+    "chainId": 296,
+    "now": 1798761600,
+    "stableDecimals": 6,
+    "grants": [
+      {
+        "grantId": "1",
+        "in": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "out": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "maxAmountPerTrade": "25000000",
+        "totalBudget": "500000000",
+        "expiry": 1799971200,
+        "revoked": false,
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600
+      },
+      {
+        "grantId": "2",
+        "in": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "out": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "maxAmountPerTrade": "50000",
+        "totalBudget": "1000000",
+        "expiry": 1799971200,
+        "revoked": false,
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600
+      }
+    ]
+  },
+  "expect": []
+}

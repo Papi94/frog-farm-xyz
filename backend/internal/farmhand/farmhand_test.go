@@ -105,8 +105,14 @@ func (h *harness) withSnapshotLimit(rl vault.RateLimit) {
 
 func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, error)) *harness {
 	t.Helper()
-	dir := t.TempDir()
 	k, _ := crypto.GenerateKey()
+	return newHarnessWithKey(t, prov, simulate, k)
+}
+
+// newHarnessWithKey builds a harness whose operator signs with k, so two harnesses can produce identical ticks.
+func newHarnessWithKey(t *testing.T, prov provider.Provider, simulate func() ([]byte, error), k *ecdsa.PrivateKey) *harness {
+	t.Helper()
+	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "operator.key")
 	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(crypto.FromECDSA(k))), 0o600); err != nil {
 		t.Fatal(err)
@@ -150,7 +156,7 @@ func newHarness(t *testing.T, prov provider.Provider, simulate func() ([]byte, e
 		MinConfidence: 0.7, MarketHoursOnly: true, Provider: params.Provider{Name: "jev", Model: "jev-1.14.0"},
 		StrategyNotes: "Accumulate NVDAc."}
 	vc := vault.NewClient(c, vaultAddr)
-	resolver := &route.Resolver{ChainID: 8453, Static: []route.Static{{TokenIn: usdc, TokenOut: nvdac, Path: buyPath}}}
+	resolver := &route.Resolver{ChainID: 8453, Static: []route.Static{{TokenIn: usdc, TokenOut: nvdac, Encoding: route.EncodingV3Path, Path: buyPath}}}
 	open := func(time.Time) bool { return true }
 	pol, err := policy.New(policy.Config{ChainID: 8453, Params: prm, Operator: op, MarketOpen: open,
 		ExpectedFeeds: map[common.Address]common.Address{usdc: usdcFeed, nvdac: nvdaFeed},
