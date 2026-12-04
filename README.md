@@ -23,8 +23,8 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 3. **Checks before and after the rules.** The SDK engine settles each tick in a fixed order, and the first stage that says no wins: the permit (live, unexpired, budget left, a trade left in the rate window), the vault's price feeds, signal freshness, guards, the strategy, checks on its intent, the sizer, the clamp to the permit, a minimum size, and guards after sizing ([`engine.go#L275-L505`](backend/farmhand/sdk/engine.go#L275-L505)).
 4. **Vetoes.** Guards can only hold or shrink a trade. The News Gate holds new buys around FOMC and CPI releases, during a stablecoin depeg, and for 72 hours after a large exchange hack; it never holds a sell ([`backend/farmhands/newsgate`](backend/farmhands/newsgate)). An optional decision model can veto a sized buy, never a sell ([`review.go#L138-L219`](backend/farmhand/sdk/review.go#L138-L219)); see [AI usage](#ai-usage).
 5. **Permit and price gate.** The runner checks the grant, token settings, rate limit and balance from the tick's on-chain snapshot. It takes the smaller of the engine's size and the grant's limits again, reads on-chain which routes the grant allows, and reads the vault's own oracle floor for that exact amount as the minimum output ([`policy.go#L266-L430`](backend/internal/policy/policy.go#L266-L430)). Preflights hold when gas or adapter inventory would make the trade fail.
-6. **Simulation and signing.** The decision is encoded to the strict `decision.v1` schema, simulated with `eth_call` against `FrogVault.execute`, and only then signed with the scoped operator key and submitted. The vault checks everything again at execution.
-7. **Signed report.** After the audit record is written, a separate reporter key signs an EIP-712 report of the decision, with typed reasons and the checks that passed, and sends it to the indexer ([`report.go#L306-L333`](backend/internal/report/report.go#L306-L333), spec in [`schemas/reports`](schemas/reports/README.md)). Reporting runs outside the trade path and never changes a decision.
+6. **Simulation and signing.** The trade the runner will sign is encoded to the strict `decision.v1` action schema ([`schemas/decisions`](schemas/decisions)), simulated with `eth_call` against `FrogVault.execute`, and only then signed with the scoped operator key and submitted. The vault checks everything again at execution.
+7. **Signed report.** After the audit record is written, a separate reporter key signs an EIP-712 report of the decision, with typed reasons and the checks that passed, and sends it to the indexer ([`report.go#L306-L333`](backend/internal/report/report.go#L306-L333), spec in [`schemas/reports`](schemas/reports/README.md)). Reports use their own payload schemas, now `decision.v2`, `hold.v2` and `execution-context.v2` ([`schemas/reports/payloads`](schemas/reports/payloads)), separate from the `decision.v1` action. Reporting runs outside the trade path and never changes a decision.
 8. **Journal.** The web app verifies each report's signatures in the browser and renders its reason codes as plain sentences next to the on-chain trade. On-chain facts always win over reports.
 
 ### Built-in Farmhands
@@ -64,14 +64,14 @@ Hedera tWBTC and the Base Sepolia `UniswapV3Adapter` share the address `0x9a65â€
 
 ## Guardrails
 
-All of these are enforced by the vault contract, so they hold even if the agent, its operator key or our backend is compromised. Operators can act only through `execute`, on an owner-enabled typed adapter. The owner can also make arbitrary calls from the vault (below), which no operator, adapter or agent can reach.
+The first five are enforced by the vault contract, so they hold even if the agent, its operator key or our backend is compromised. Operators can act only through `execute`, on an owner-enabled typed adapter. The owner can also make arbitrary calls from the vault (below), which no operator, adapter or agent can reach.
 
 - **Permits.** Each grant binds one operator to one adapter, token pair, set of allowed route hashes, per-trade cap, total budget, expiry, and rate limit (the default is 4 trades per 6 hours). `execute` checks all of them ([`FrogVault.sol#L234-L263`](contracts/src/FrogVault.sol#L234-L263)); grants are created in [`#L300-L346`](contracts/src/FrogVault.sol#L300-L346) and the rate window is counted in [`#L351-L360`](contracts/src/FrogVault.sol#L351-L360). Only the input the swap actually consumed is charged to the budget.
 - **Route allowlist.** The vault accepts a route only if `keccak256(route)` is in the grant ([`FrogVault.sol#L251-L252`](contracts/src/FrogVault.sol#L251-L252)).
 - **Chainlink price floor, on by default.** For tokens with the price check on, the minimum output is the larger of the operator's minimum and the value from both tokens' Chainlink feeds less both tokens' spreads (100 bps each by default), and never less than one raw unit. Stale or invalid rounds revert, and on L2s the sequencer must be up ([`FrogVault.sol#L388-L418`](contracts/src/FrogVault.sol#L388-L418), [`PriceFloor.sol#L27-L63`](contracts/src/libraries/PriceFloor.sol#L27-L63)). The vault checks its actual balance change against the floor ([`FrogVault.sol#L362-L383`](contracts/src/FrogVault.sol#L362-L383)). Owners can switch the check off per token with an explicit setting; swaps involving that token then have no oracle floor, and the operator must name a non-zero minimum. On `main`, default Farmhands refuse tokens whose check is off or whose spread is above the default. In review: PR #75 lets Farmhands trade with the check off under a slippage limit, and PR #74 adds a guarded Uniswap adapter with a TWAP floor.
 - **Owner-only money.** Only the owner can withdraw ([`FrogVault.sol#L198-L202`](contracts/src/FrogVault.sol#L198-L202)) or make arbitrary calls from the vault ([`#L206-L226`](contracts/src/FrogVault.sol#L206-L226)). Adapters send output only back to the calling vault and keep no approvals.
 - **Revoke.** One owner transaction revokes grants for every later trade, including ones already proposed ([`FrogVault.sol#L186-L196`](contracts/src/FrogVault.sol#L186-L196)).
-- **Human approval.** Every permit, including the ones a bring-your-own agent asks for with a pairing or change link, takes the owner's own signature. Agents never hold owner keys.
+- **Human approval (the owner's signature, not a contract check).** Every permit, including the ones a bring-your-own agent asks for with a pairing or change link, takes the owner's own signature. Agents never hold owner keys.
 
 ## Uniswap integration
 
@@ -121,7 +121,7 @@ The public USDC/WETH v3 pools on Base Sepolia price ETH far from Chainlink, so t
 
 Each swap's receipt carries the vault's `Executed` event and the pool's `Swap` event, and every grant used names `UniswapV3Adapter` `0x9a65â€¦71E1`. The two demo swaps were sent by the deployer as the demo vault's operator; the Trench Digger buy was decided and sent by the hosted Farmhand, and its reports come from the [Base Sepolia indexer](https://indexer-base.frogfarm.xyz/v1/vaults/0xdaef0be67d14959824d99ed4dc8b51fabd58dfac/activity).
 
-On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet (in PR #71).
+On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet (in PR #71).
 
 ## Architecture and setup
 
@@ -155,7 +155,7 @@ git submodule update --init --recursive
 
 ## What's new and what's reused
 
-All first-party code, contracts, schemas, docs and artwork in this repository were written during the event. The third-party code below is not ours and is used as published. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
+All first-party code, contracts, schemas, docs and artwork in this repository were committed during the event; the Git history starts with the first commit below. The third-party code below is not ours and is used as published. The first commit was made on 4 December 2026 at 00:32 Asia/Bangkok, 32 minutes after hacking began.
 
 <!-- TODO(owner): confirm what existed before hacking began. Found so far: local setup notes outside the repository and a starter .gitignore, which went into the first commit. -->
 
@@ -183,7 +183,7 @@ Reused third-party code and services, none of it modified:
 
 ## AI usage
 
-This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md). Not every review was posted to GitHub: on 5 December, 11 of the 57 merged pull requests had a review verdict in their description, comments or reviews.
+This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md). Not every review was posted to GitHub: on 5 December, 8 of the 57 merged pull requests (#2 to #8 and #10) record a review verdict there.
 
 ### Development tools
 
@@ -208,9 +208,7 @@ DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of
 - **Test wallets.** In the end-to-end tests, a scripted MetaMask driver signed as the testnet owner, including the pairing transaction above. A real owner signs in their own wallet.
 - **Artwork.** The illustrations in `apps/web/public/art` were generated with ImageGen from written prompt briefs ([ASSETS.md](apps/web/public/art/ASSETS.md)).
 
-### The owner's contributions
-
-<!-- TODO(owner): write this section yourself, for example the product idea and direction, the design decisions you made and the options you rejected, the art direction, manual testing with your own wallet, reviews and approvals, the demo video and your voiceover. It is left blank on purpose so that nothing in it is written by an AI. -->
+<!-- TODO(owner): add a "### The owner's contributions" heading and write this section yourself, for example the product idea and direction, the design decisions you made and the options you rejected, the art direction, manual testing with your own wallet, reviews and approvals, the demo video and your voiceover. It is left blank on purpose so that nothing in it is written by an AI. -->
 
 ## Development
 

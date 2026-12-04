@@ -42,7 +42,7 @@ Buys get far less than the Chainlink value and sells get more, at every fee tier
 
 What creating our own pool involved (PR #71, not merged yet): two demo tokens; the v3 `NonfungiblePositionManager`'s `createAndInitializePoolIfNecessary` for a tUSDC/tWBTC 0.05% pool, initialized at a `sqrtPriceX96` computed from Chainlink BTC/USD over USDC/USD in a Foundry script; full-range liquidity (ticks ±887,270 for tick spacing 10); and a higher `observationCardinalityNext` for later TWAP reads. Buys and sells through `UniswapV3Adapter` then cleared the vault's floor.
 
-A pool like this is only correct at the moment it is created, because nothing moves it when the oracle moves. Before we added a keeper, ours had drifted 269 bps from Chainlink at block 67,465,929, past the 200 bps the vault allows for the pair. On testnet, a keeper re-centres our pool to Chainlink every 5 minutes, standing in for arbitrageurs that don't exist on testnet (in PR #71). Guidance or a template for keeping a testnet pool near a reference price would save every team from building its own.
+A pool like this is only correct at the moment it is created, because nothing moves it when the oracle moves. Before we added a keeper, ours had drifted 269 bps from Chainlink at block 67,465,929, past the 200 bps the vault allows for the pair. On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet (in PR #71). Guidance or a template for keeping a testnet pool near a reference price would save every team from building its own.
 
 ### 2. Trading API: testnets are listed, but we never ran it live
 
