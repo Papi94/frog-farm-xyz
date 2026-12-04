@@ -35,10 +35,12 @@ export type CurrentFarmhandSettings<T> = {
   source: "indexer" | "chain";
   /** Grant IDs emitted by GrantCreated logs in this settings transaction, when any. */
   grantIds?: readonly bigint[];
+  /** Verified Farmhand slug decoded from the on-chain settings payload. */
+  farmhand?: Farmhand;
 };
 type Candidate<T> =
   | CurrentFarmhandSettings<T>
-  | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex" | "grantIds"> & { source: "retry" });
+  | (Pick<CurrentFarmhandSettings<T>, "blockNumber" | "transactionIndex" | "grantIds" | "farmhand"> & { source: "retry" });
 
 export class SettingsOwnerCheckRetryError extends Error {
   constructor() {
@@ -52,6 +54,8 @@ export type ReadCurrentSettings<T> = {
   /** Supply the confirmed hire or settings-update hash when available. */
   transactionHash?: Hex;
   farmhand?: Farmhand;
+  /** Verified summary plan Farmhand matching live grants, used to reject unrelated settings-only txs. */
+  expectedFarmhand?: Farmhand;
   activity?: readonly ActivityItem[];
   /** Live hosted grant IDs on this vault, used to prefer settings bound to active permits over revoked plans. */
   liveGrantIds?: readonly bigint[];
@@ -115,7 +119,8 @@ async function readCandidate<T>(
     const decoded = decodeSettingsCalldata(tx.input);
     if (hint.settingsHash && hint.settingsHash.toLowerCase() !== decoded.settingsHash.toLowerCase()) return undefined;
     const farmhand = object(decoded.value) ? decoded.value.farmhand : undefined;
-    if (hint.farmhand ? farmhand !== hint.farmhand : !currentFarmhands.some((id) => id === farmhand)) return undefined;
+    const matchedFarmhand = currentFarmhands.find((id) => id === farmhand);
+    if (hint.farmhand ? farmhand !== hint.farmhand : !matchedFarmhand) return undefined;
     const settings = validate(decoded.value);
     const owner = await client.readContract({
       address: vault, abi: frogVaultAbi, functionName: "owner", blockTag: "latest",
@@ -124,7 +129,12 @@ async function readCandidate<T>(
     if (sender === "not-owner") return undefined;
     const receiptSender = tx.from.toLowerCase() === receipt.from.toLowerCase() ? sender : await matchesOwner(receipt.from, owner);
     if (receiptSender === "not-owner") return undefined;
-    const position = { blockNumber: receipt.blockNumber, transactionIndex: receipt.transactionIndex, grantIds };
+    const position = {
+      blockNumber: receipt.blockNumber,
+      transactionIndex: receipt.transactionIndex,
+      grantIds,
+      farmhand: matchedFarmhand,
+    };
     if (sender === "retry" || receiptSender === "retry") return { ...position, source: "retry" };
     return {
       ...position, settings, settingsHash: decoded.settingsHash, transactionHash: hint.hash, source,
@@ -148,7 +158,7 @@ async function recentHireHashes(client: SettingsReader, config: ChainConfig, vau
 
 export async function readCurrentFarmhandSettings<T>(
   client: SettingsReader,
-  { config, vault, transactionHash, farmhand, activity = [], liveGrantIds = [], scanRecent = true, validate, signal }: ReadCurrentSettings<T>,
+  { config, vault, transactionHash, farmhand, expectedFarmhand, activity = [], liveGrantIds = [], scanRecent = true, validate, signal }: ReadCurrentSettings<T>,
 ): Promise<CurrentFarmhandSettings<T> | null> {
   const timeout = config.id === 295 || config.id === 296 ? HIRE_READ_TIMEOUT_MS + MIRROR_TIMEOUT_MS : HIRE_READ_TIMEOUT_MS;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
@@ -160,25 +170,43 @@ export async function readCurrentFarmhandSettings<T>(
   const hashes = [...(transactionHash ? [transactionHash] : []), ...[...hints].slice(0, MAX_ACTIVITY_CANDIDATES)];
   const candidates = [...new Map(hashes.map((hash) => [hash.toLowerCase(), hash])).values()];
   const verify = (hashes: readonly Hex[]) => Promise.all(hashes.map((hash) => readCandidate(client, vault, { hash, farmhand }, match, "chain", validate)));
-  // Prefer candidates consistent with liveGrantIds (created a live grant, or settings-only with no GrantCreated logs)
-  // over hire transactions whose grants were all revoked or expired.
-  const isConsistentWithLive = (candidate: Candidate<T>): boolean => {
-    if (liveSet.size === 0) return true;
-    const ids = candidate.grantIds;
-    if (!ids || ids.length === 0) return true;
-    return ids.some((id) => liveSet.has(id));
+  const isNewerThan = (a: Candidate<T>, b: Candidate<T>): boolean => {
+    if (a.blockNumber !== b.blockNumber) return a.blockNumber > b.blockNumber;
+    if (a.transactionIndex !== b.transactionIndex) return a.transactionIndex > b.transactionIndex;
+    return b.source === "retry" && a.source !== "retry";
   };
-  const newest = (found: readonly (Candidate<T> | undefined)[]) =>
-    found.reduce<Candidate<T> | null>((best, current) => {
-      if (!current) return best;
-      if (!best) return current;
-      const currentOk = isConsistentWithLive(current);
-      const bestOk = isConsistentWithLive(best);
-      if (currentOk !== bestOk) return currentOk ? current : best;
-      if (current.blockNumber !== best.blockNumber) return current.blockNumber > best.blockNumber ? current : best;
-      if (current.transactionIndex !== best.transactionIndex) return current.transactionIndex > best.transactionIndex ? current : best;
-      return best.source === "retry" ? current : best;
-    }, null);
+  const newest = (found: readonly (Candidate<T> | undefined)[]): Candidate<T> | null => {
+    const valid = found.filter((entry): entry is Candidate<T> => entry !== undefined);
+    if (valid.length === 0) return null;
+    if (liveSet.size === 0) {
+      return valid.reduce<Candidate<T> | null>((best, cur) => (!best || isNewerThan(cur, best) ? cur : best), null);
+    }
+
+    // First find the newest hire candidate whose GrantCreated logs actually issued at least one live grant.
+    const liveHire = valid
+      .filter((entry) => Boolean(entry.grantIds && entry.grantIds.length > 0 && entry.grantIds.some((id) => liveSet.has(id))))
+      .reduce<Candidate<T> | null>((best, cur) => (!best || isNewerThan(cur, best) ? cur : best), null);
+
+    // A settings-only transaction (no GrantCreated logs) can only update the currently active Farmhand:
+    // require it to match the live hire's Farmhand (or verified summary's expectedFarmhand) and be newer than liveHire.
+    const targetFarmhand = liveHire?.farmhand ?? expectedFarmhand;
+    const consistent = valid.filter((entry) => {
+      const ids = entry.grantIds;
+      if (ids && ids.length > 0) return ids.some((id) => liveSet.has(id));
+      // Settings-only candidate (empty GrantCreated ids): must match the active Farmhand when known
+      // and never outrank a live hire from a different Farmhand.
+      if (targetFarmhand) {
+        if (entry.farmhand !== targetFarmhand) return false;
+        if (liveHire && !isNewerThan(entry, liveHire)) return false;
+        return true;
+      }
+      // Without a live hire candidate or verified expectedFarmhand, accept settings-only only when no live hire exists.
+      return !liveHire;
+    });
+
+    const pool = consistent.length > 0 ? consistent : valid;
+    return pool.reduce<Candidate<T> | null>((best, cur) => (!best || isNewerThan(cur, best) ? cur : best), null);
+  };
   const indexer = withRouteDeadline(readIndexerHints(config, vault, farmhand, deadline).catch(() => []), () => [], 3_000)
     .then(async (hints) => newest(await Promise.all(hints.map((hint) => readCandidate(client, vault, hint, match, "indexer", validate)))));
   const current = await withRouteDeadline<Candidate<T> | null | "retry">(Promise.all([verify(candidates), indexer]).then(async ([found, indexed]) => {

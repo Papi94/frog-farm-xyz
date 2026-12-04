@@ -346,7 +346,10 @@ export function createInitialHireDraft(input: {
 export function applyHirePreset(draft: HireSettingsDraft, comfort: ComfortTier): HireSettingsDraft {
   const preset = COMFORT_DEFAULTS[comfort];
   const trend = draft.farmhand === "weathervane" ? WEATHERVANE_PRESETS[comfort] : undefined;
-  const budgetUsd = Math.max(1, Math.round(draft.totalBudgetUsd));
+  const budgetUsd =
+    Number.isFinite(draft.totalBudgetUsd) && draft.totalBudgetUsd > 0
+      ? Math.max(1, Math.round(draft.totalBudgetUsd))
+      : preset.totalBudgetUsd;
   const perTradeUsd = Math.min(preset.totalPerTradeUsd, budgetUsd);
   const buySizeNum = Math.max(1, Math.min(Number(preset.buySize), budgetUsd));
   const cleared = draft.basket.map((row) => ({ ...row, manualOverride: false }));

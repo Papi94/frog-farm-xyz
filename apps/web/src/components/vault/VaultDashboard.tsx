@@ -25,6 +25,7 @@ import {
   detectStaleSummary,
   indexVerifiedReports,
   matchingSettingsHashForPlan,
+  resolveTradeSide,
   selectLatestVerifiedReport,
   toPlanSummary,
   toSummaryV1,
@@ -566,10 +567,19 @@ export function VaultOverviewContent({
       tokenOutMeta?.decimals !== undefined
         ? formatTokenAmount(BigInt(exec.amountOut), tokenOutMeta.decimals, outSymbol)
         : `${exec.amountOut} ${outSymbol}`;
-    const isBuy = /USD/i.test(inSymbol);
-    const sentence = isBuy
-      ? `Bought ${outLabel} for ${inLabel}`
-      : `Sold ${inLabel} for ${outLabel}`;
+    const side = resolveTradeSide({
+      grantId: exec.grantId,
+      tokenIn: exec.tokenIn,
+      tokenOut: exec.tokenOut,
+      config,
+      plan: summaryData.plan,
+    });
+    const sentence =
+      side === "buy"
+        ? `Bought ${outLabel} for ${inLabel}`
+        : side === "sell"
+          ? `Sold ${inLabel} for ${outLabel}`
+          : `Swapped ${inLabel} for ${outLabel}`;
     return {
       sentence,
       txHash: exec.txHash,

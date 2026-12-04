@@ -10,10 +10,15 @@ import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
 import type { ReportRecord } from "@/lib/reports/envelopes";
 import { failedProof, verifyReport } from "@/lib/reports/verify";
 import {
+  createExecutionRefreshState,
   detectStaleSummary,
+  EXECUTION_REFRESH_BASE_BACKOFF_MS,
+  EXECUTION_REFRESH_MAX_BACKOFF_MS,
   filterActivityByPermit,
   indexVerifiedReports,
   mergeActivityPages,
+  planExecutionRefresh,
+  resolveTradeSide,
   selectLatestVerifiedReport,
 } from "./vaultAdapters";
 import { VaultActivityFeed } from "./VaultActivityFeed";
@@ -570,6 +575,204 @@ describe("Live hook wiring and security invariants", () => {
     expect(vaultScreenSrc).not.toContain("<VaultGate");
     expect(vaultScreenSrc).toContain("origin={originView}");
     expect(vaultScreenSrc).toContain("useVaultScope({ loadState })");
+
+    // PR #66 #1 & #6: VaultScreen uses planExecutionRefresh with cancelRefetch: false, no query objects in effect deps,
+    // and does not key activity proof verification on heartbeatQuery.verifiedReports.length.
+    expect(vaultScreenSrc).toContain("planExecutionRefresh");
+    expect(vaultScreenSrc).toContain("cancelRefetch: false");
+    expect(vaultScreenSrc).not.toContain("heartbeatQuery.verifiedReports.length");
+  });
+});
+
+describe("PR #66 review fixes (#1 lagging refresh backoff, #4 historical hash, #5 non-USD trade side)", () => {
+  it("#1: refreshes once when a lagging summary trails latestExecution, then backs off without looping on re-renders", () => {
+    const txHash = "0x4120020e17cf4aaa7a49554ed1f55500afb1ecf807b08a741eea7edb4de3c818";
+    let state = createExecutionRefreshState();
+    let refreshCount = 0;
+
+    // Initial detection: execution at block 43930900 is ahead of summary at 43930800 -> refreshes ONCE.
+    const first = planExecutionRefresh(state, {
+      txHash,
+      executionBlock: 43930900,
+      summaryAsOfBlock: 43930800,
+      isFetching: false,
+      nowMs: 100_000,
+    });
+    state = first.nextState;
+    expect(first.shouldRefresh).toBe(true);
+    refreshCount += 1;
+
+    // Simulate 10 consecutive re-renders while summary stays behind (both while fetching and idle inside backoff):
+    for (let i = 0; i < 10; i += 1) {
+      const next = planExecutionRefresh(state, {
+        txHash,
+        executionBlock: 43930900,
+        summaryAsOfBlock: 43930800,
+        isFetching: i < 3,
+        nowMs: 100_000 + i * 500,
+      });
+      state = next.nextState;
+      expect(next.shouldRefresh).toBe(false);
+      if (i >= 3) {
+        expect(next.retryAfterMs).toBeGreaterThan(0);
+      }
+    }
+    expect(refreshCount).toBe(1);
+
+    // After base backoff (10s), allows one retry and doubles the next backoff (20s).
+    const retry1 = planExecutionRefresh(state, {
+      txHash,
+      executionBlock: 43930900,
+      summaryAsOfBlock: 43930800,
+      isFetching: false,
+      nowMs: 100_000 + EXECUTION_REFRESH_BASE_BACKOFF_MS,
+    });
+    state = retry1.nextState;
+    expect(retry1.shouldRefresh).toBe(true);
+
+    const tooSoon = planExecutionRefresh(state, {
+      txHash,
+      executionBlock: 43930900,
+      summaryAsOfBlock: 43930800,
+      isFetching: false,
+      nowMs: 100_000 + EXECUTION_REFRESH_BASE_BACKOFF_MS + EXECUTION_REFRESH_BASE_BACKOFF_MS,
+    });
+    expect(tooSoon.shouldRefresh).toBe(false);
+    expect(tooSoon.retryAfterMs).toBe(EXECUTION_REFRESH_BASE_BACKOFF_MS);
+
+    // Backoff caps at EXECUTION_REFRESH_MAX_BACKOFF_MS (60s) and resets once summary catches up.
+    const caughtUp = planExecutionRefresh(
+      { ...state, consecutiveBackoffs: 10 },
+      {
+        txHash,
+        executionBlock: 43930900,
+        summaryAsOfBlock: 43930900,
+        isFetching: false,
+        nowMs: 100_000 + EXECUTION_REFRESH_MAX_BACKOFF_MS,
+      },
+    );
+    expect(caughtUp.shouldRefresh).toBe(false);
+    expect(caughtUp.retryAfterMs).toBeNull();
+    expect(caughtUp.nextState.consecutiveBackoffs).toBe(0);
+  });
+
+  it("#4: does not compare a verified historical earlier-plan row against the active plan's settingsHash", async () => {
+    const summary = loadSummary("trench-digger-take-profit");
+    const everyKind = loadActivity("every-kind");
+    const baseChecks = everyKind.items.find((item) => item.kind === "checks")!;
+    const baseHire = everyKind.items.find((item) => item.kind === "hire")!;
+    expect(baseChecks.kind).toBe("checks");
+    expect(baseHire.kind).toBe("hire");
+
+    const verifiedPriorCheck = await verifyFixtureRecord(
+      baseChecks.kind === "checks" ? baseChecks.latest : (null as never),
+      summary.plan!.settings!.hash,
+      1796388700n,
+    );
+    expect(verifiedPriorCheck.result.status).toBe("verified");
+
+    const newerHire: Extract<ActivityPage["items"][number], { kind: "hire" }> = {
+      ...(baseHire as Extract<ActivityPage["items"][number], { kind: "hire" }>),
+      id: "newer-td-hire",
+      grants: ["99", "100"],
+      replacedPlanId: summary.plan!.planId,
+      settingsHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      block: 43940000,
+      time: "1796420000",
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(VaultActivityFeed, {
+        items: [newerHire, baseChecks],
+        status: "ready",
+        config: hederaTestnetConfig,
+        verifiedReports: indexVerifiedReports([verifiedPriorCheck]),
+        expectedSettingsHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        activePlanGrantIds: new Set(["99", "100"]),
+        currentPlanKind: "hosted",
+        signerLabel: "Trench Digger",
+      }),
+    );
+    const text = stripTags(html);
+    expect(text).toContain("Previous plan");
+    expect(text).toContain("Signed by Trench Digger");
+    // Must NEVER falsely flag the verified historical row as differing from the newer active plan's settings.
+    expect(text).not.toContain("Settings differ");
+    expect(text).not.toContain("Matches your signed settings");
+  });
+
+  it("#5: resolves buy/sell side from stable token config and plan direction even when the stable symbol lacks USD (e.g. DAI)", () => {
+    const daiAddress = "0x6b175474e89094c44da98b954eedeac495271d0f" as const;
+    const wethAddress = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2" as const;
+    const daiConfig = {
+      ...hederaTestnetConfig,
+      tokens: [
+        { address: daiAddress, symbol: "DAI", name: "Dai Stablecoin", decimals: 18, kind: "stable" as const },
+        { address: wethAddress, symbol: "WETH", name: "Wrapped Ether", decimals: 18, kind: "crypto" as const },
+      ],
+    };
+
+    expect(
+      resolveTradeSide({
+        tokenIn: daiAddress,
+        tokenOut: wethAddress,
+        config: daiConfig,
+      }),
+    ).toBe("buy");
+    expect(
+      resolveTradeSide({
+        tokenIn: wethAddress,
+        tokenOut: daiAddress,
+        config: daiConfig,
+      }),
+    ).toBe("sell");
+
+    // End-to-end freshHeartbeatTrade banner on VaultDashboard with DAI (no "USD" in symbol)
+    const summary = loadSummary("trench-digger-take-profit");
+    const buyText = stripTags(
+      renderToStaticMarkup(
+        createElement(VaultDashboard, {
+          config: daiConfig,
+          vaultName: "DAI Vault",
+          nowSeconds: BigInt(summary.asOf.time),
+          summary: { status: "ready", data: summary, indexedBlock: summary.asOf.block },
+          heartbeat: {
+            status: "ready",
+            data: {
+              chainId: summary.chainId,
+              vault: summary.vault,
+              planId: summary.plan!.planId,
+              planKind: summary.plan!.kind,
+              settingsStatus: summary.plan!.settingsStatus,
+              settingsInvalidCode: summary.plan!.settingsInvalidCode,
+              settingsHash: summary.plan!.settings!.hash,
+              indexedBlock: summary.asOf.block + 5,
+              liveness: summary.plan!.liveness,
+              reports: [],
+              latestExecution: {
+                grantId: "999",
+                txHash: "0x123400000000000000000000000000000000000000000000000000000000abcd",
+                block: summary.asOf.block + 5,
+                blockTime: String(BigInt(summary.asOf.time) + 30n),
+                tokenIn: daiAddress,
+                tokenOut: wethAddress,
+                amountIn: "50000000000000000000",
+                amountOut: "20000000000000000",
+                minAmountOut: "19000000000000000",
+              },
+            },
+            verifiedReports: [],
+            verifiedLiveness: summary.plan!.liveness,
+          },
+          history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+          fills: { status: "idle" },
+          activity: { status: "ready", items: [] },
+          hireHref: `/permissions?vault=${summary.vault}`,
+        }),
+      ),
+    );
+    expect(buyText).toContain("Bought 0.02 WETH for 50 DAI");
+    expect(buyText).not.toContain("Sold 50 DAI");
   });
 });
 

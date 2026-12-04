@@ -8,9 +8,11 @@ import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import vectors from "../../../../schemas/farmhands/vectors.json";
 import { initialWizardForm } from "./wizard";
 import {
+  applyHirePreset,
   buildBasketPermitOptions,
   buildCanonicalSettings,
   buildHireContractHeadline,
+  COMFORT_DEFAULTS,
   createInitialHireDraft,
   deriveBasketAssetChecks,
   describeTrigger,
@@ -302,5 +304,29 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(sellGrant.params.windowSeconds).toBe(12 * 3_600);
     expect(buyGrant.params.maxExecutionsPerWindow).toBe(3);
     expect(sellGrant.params.maxExecutionsPerWindow).toBe(3);
+  });
+
+  it("preserves positive whole budgets in applyHirePreset and falls back to preset defaults for zero or NaN budgets", () => {
+    const hedera = getChainConfig(296)!;
+    const base = createInitialHireDraft({
+      farmhand: "trench-digger",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+
+    // Preserves a user's positive whole budget when switching comfort tier.
+    const preserved = applyHirePreset({ ...base, totalBudgetUsd: 350 }, "careful");
+    expect(preserved.totalBudgetUsd).toBe(350);
+    expect(preserved.totalPerTradeUsd).toBe(COMFORT_DEFAULTS.careful.totalPerTradeUsd);
+
+    // Rounds fractional positive budget to the nearest whole token unit.
+    const fractional = applyHirePreset({ ...base, totalBudgetUsd: 125.6 }, "careful");
+    expect(fractional.totalBudgetUsd).toBe(126);
+
+    // Falls back to the preset default (never $1) if the user temporarily cleared budget to 0 or NaN.
+    const zeroed = applyHirePreset({ ...base, totalBudgetUsd: 0 }, "standard");
+    expect(zeroed.totalBudgetUsd).toBe(COMFORT_DEFAULTS.standard.totalBudgetUsd);
+    const nanBudget = applyHirePreset({ ...base, totalBudgetUsd: Number.NaN }, "busy");
+    expect(nanBudget.totalBudgetUsd).toBe(COMFORT_DEFAULTS.busy.totalBudgetUsd);
   });
 });

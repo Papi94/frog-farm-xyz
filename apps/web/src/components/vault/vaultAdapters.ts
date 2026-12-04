@@ -1,4 +1,5 @@
 import type { Hex } from "viem";
+import type { ChainConfig } from "@/config/chains";
 import type { FillsLedger } from "@/farmhands/costbasis/indexer";
 import type { GrantView } from "@/lib/chainReads";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
@@ -336,5 +337,167 @@ export function matchingSettingsHashForPlan(
   ) {
     return heartbeatSettingsHash;
   }
+  return null;
+}
+
+export const EXECUTION_REFRESH_BASE_BACKOFF_MS = 10_000;
+export const EXECUTION_REFRESH_MAX_BACKOFF_MS = 60_000;
+
+export interface ExecutionRefreshState {
+  lastSeenTxHash: string | null;
+  lastAttemptAtMs: number;
+  consecutiveBackoffs: number;
+}
+
+export interface ExecutionRefreshInput {
+  txHash: string | null;
+  executionBlock: number | undefined;
+  summaryAsOfBlock: number | undefined;
+  isFetching: boolean;
+  nowMs: number;
+}
+
+export interface ExecutionRefreshDecision {
+  shouldRefresh: boolean;
+  /** When the summary still lags after a refresh, milliseconds until the next backed-off retry. */
+  retryAfterMs: number | null;
+  nextState: ExecutionRefreshState;
+}
+
+export function createExecutionRefreshState(): ExecutionRefreshState {
+  return { lastSeenTxHash: null, lastAttemptAtMs: 0, consecutiveBackoffs: 0 };
+}
+
+/**
+ * Bounded, loop-free refresh controller for heartbeat latestExecution vs. /summary asOf.block.
+ * Refreshes at most once when a new execution tx arrives, and while summary lags behind the execution
+ * block waits with exponential backoff (10s -> 20s -> 40s -> 60s) without cancelling in-flight queries.
+ */
+export function planExecutionRefresh(
+  state: ExecutionRefreshState,
+  input: ExecutionRefreshInput,
+): ExecutionRefreshDecision {
+  const tx = input.txHash ? input.txHash.toLowerCase() : null;
+  if (!tx) {
+    return { shouldRefresh: false, retryAfterMs: null, nextState: state };
+  }
+
+  const aheadOfSummary =
+    input.executionBlock !== undefined &&
+    input.summaryAsOfBlock !== undefined &&
+    input.executionBlock > input.summaryAsOfBlock;
+  const caughtUp =
+    input.executionBlock !== undefined &&
+    input.summaryAsOfBlock !== undefined &&
+    input.executionBlock <= input.summaryAsOfBlock;
+
+  // Brand-new execution tx (or first observation on mount).
+  if (state.lastSeenTxHash !== tx) {
+    // First observation where summary already includes this execution: record it without refetching.
+    if (state.lastSeenTxHash === null && caughtUp) {
+      return {
+        shouldRefresh: false,
+        retryAfterMs: null,
+        nextState: { lastSeenTxHash: tx, lastAttemptAtMs: 0, consecutiveBackoffs: 0 },
+      };
+    }
+    // New execution after mount, or first observation already ahead of summary: wait if already fetching.
+    if (input.isFetching) {
+      return { shouldRefresh: false, retryAfterMs: null, nextState: state };
+    }
+    if (state.lastSeenTxHash !== null || aheadOfSummary) {
+      return {
+        shouldRefresh: true,
+        retryAfterMs: null,
+        nextState: { lastSeenTxHash: tx, lastAttemptAtMs: input.nowMs, consecutiveBackoffs: 0 },
+      };
+    }
+    // Initial mount while summary has not loaded yet: remember the tx without triggering an extra fetch.
+    return {
+      shouldRefresh: false,
+      retryAfterMs: null,
+      nextState: { lastSeenTxHash: tx, lastAttemptAtMs: 0, consecutiveBackoffs: 0 },
+    };
+  }
+
+  // Same execution tx and summary has caught up: reset backoff.
+  if (!aheadOfSummary) {
+    return {
+      shouldRefresh: false,
+      retryAfterMs: null,
+      nextState:
+        state.consecutiveBackoffs === 0
+          ? state
+          : { ...state, consecutiveBackoffs: 0 },
+    };
+  }
+
+  // Same execution tx and summary is still lagging: never loop while fetching; wait with backoff.
+  if (input.isFetching) {
+    return { shouldRefresh: false, retryAfterMs: null, nextState: state };
+  }
+
+  const backoffMs = Math.min(
+    EXECUTION_REFRESH_MAX_BACKOFF_MS,
+    EXECUTION_REFRESH_BASE_BACKOFF_MS * 2 ** Math.min(state.consecutiveBackoffs, 4),
+  );
+  const elapsed = input.nowMs - state.lastAttemptAtMs;
+  if (state.lastAttemptAtMs > 0 && elapsed < backoffMs) {
+    return {
+      shouldRefresh: false,
+      retryAfterMs: backoffMs - elapsed,
+      nextState: state,
+    };
+  }
+
+  return {
+    shouldRefresh: true,
+    retryAfterMs: null,
+    nextState: {
+      lastSeenTxHash: tx,
+      lastAttemptAtMs: input.nowMs,
+      consecutiveBackoffs: state.lastAttemptAtMs > 0 ? state.consecutiveBackoffs + 1 : 0,
+    },
+  };
+}
+
+/**
+ * Resolves trade direction ("buy" or "sell") strictly from grant roles, plan stable/asset addresses,
+ * or configured stable tokens (`TokenInfo.kind === "stable"` / explicit `stableAddress`), never by
+ * guessing from token symbol text like `/USD/i`.
+ */
+export function resolveTradeSide(input: {
+  grantId?: string | null;
+  tokenIn: string;
+  tokenOut: string;
+  config?: Pick<ChainConfig, "tokens">;
+  plan?: Pick<VaultSummaryPlan, "grants" | "assets"> | null;
+  stableAddress?: string | null;
+}): "buy" | "sell" | null {
+  const inLower = input.tokenIn.toLowerCase();
+  const outLower = input.tokenOut.toLowerCase();
+
+  if (input.grantId && input.plan) {
+    const grant = input.plan.grants.find((entry) => entry.grantId === input.grantId);
+    if (grant?.role === "buy" || grant?.role === "sell") return grant.role;
+  }
+
+  const stableAddresses = new Set<string>();
+  if (input.stableAddress) stableAddresses.add(input.stableAddress.toLowerCase());
+  if (input.plan) {
+    for (const asset of input.plan.assets) {
+      stableAddresses.add(asset.stable.address.toLowerCase());
+    }
+  }
+  if (input.config) {
+    for (const token of input.config.tokens) {
+      if (token.kind === "stable") stableAddresses.add(token.address.toLowerCase());
+    }
+  }
+
+  const inIsStable = stableAddresses.has(inLower);
+  const outIsStable = stableAddresses.has(outLower);
+  if (inIsStable && !outIsStable) return "buy";
+  if (outIsStable && !inIsStable) return "sell";
   return null;
 }

@@ -16,13 +16,20 @@ export async function readGrantEvidence(
   const evidence = { chainId: config.id, vault, grantId, operator: grant.operator };
   if (!grant.revoked) return evidence;
 
-  const recent = activity.find((event) => event.kind === "GrantRevoked" && event.args.grantId === grantId)?.blockNumber;
+  const candidateBlocks = [
+    ...new Set(
+      activity
+        .filter((event) => event.kind === "GrantRevoked" && event.args.grantId === grantId && event.blockNumber != null)
+        .map((event) => event.blockNumber!),
+    ),
+  ];
   const readRevocation = async (fromBlock: bigint, toBlock: bigint) => {
     const [log] = await client.getLogs({ address: vault, event: grantRevoked, args: { grantId }, fromBlock, toBlock, strict: true });
     if (log) return (await client.getBlock({ blockHash: log.blockHash })).timestamp;
   };
-  if (recent != null) {
-    const revokedAt = await readRevocation(recent, recent);
+  for (const hintBlock of candidateBlocks) {
+    signal.throwIfAborted();
+    const revokedAt = await readRevocation(hintBlock, hintBlock);
     if (revokedAt !== undefined) return { ...evidence, revokedAt };
   }
   const latest = await client.getBlockNumber({ cacheTime: 0 });

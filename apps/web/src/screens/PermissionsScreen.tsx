@@ -14,7 +14,7 @@ import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
 import type { WakeupExecutionSummary } from "@/components/SignedFlowState";
 import { SpotArt } from "@/components/SpotArt";
-import { selectLatestVerifiedReport } from "@/components/vault/vaultAdapters";
+import { resolveTradeSide, selectLatestVerifiedReport } from "@/components/vault/vaultAdapters";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
@@ -185,8 +185,15 @@ function HireController({
       ? summaryPlan.planId
       : undefined;
   }, [summaryPlan, liveHostedGrantIds]);
+  const activeHostedExpectedFarmhand =
+    activeHostedPlanId &&
+    summaryPlan?.settingsStatus === "verified" &&
+    (summaryPlan.farmhand === "weathervane" || summaryPlan.farmhand === "trench-digger")
+      ? summaryPlan.farmhand
+      : undefined;
   const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
     transactionHash: activeHostedPlanId,
+    expectedFarmhand: activeHostedExpectedFarmhand,
     liveGrantIds: liveHostedGrantIds,
     scanRecent: !config.indexerUrl,
     enabled: liveHostedGrantIds.length > 0 || !completeHosted.complete,
@@ -309,6 +316,8 @@ function HireController({
       amountOutRaw: string,
       txHash: `0x${string}`,
       blockTime?: string | null,
+      grantId?: string | null,
+      explicitSide?: "buy" | "sell",
     ): WakeupExecutionSummary => {
       const inMeta =
         state.tokens.find((t) => t.address.toLowerCase() === tokenIn.toLowerCase()) ??
@@ -326,8 +335,19 @@ function HireController({
         outMeta?.decimals !== undefined
           ? formatTokenAmount(BigInt(amountOutRaw), outMeta.decimals, outSymbol)
           : `${amountOutRaw} ${outSymbol}`;
+      const resolvedSide =
+        explicitSide ??
+        resolveTradeSide({
+          grantId,
+          tokenIn,
+          tokenOut,
+          config,
+          plan: summaryPlan,
+          stableAddress: draft.stableAddress,
+        }) ??
+        "buy";
       return {
-        side: /USD/i.test(inSymbol) ? "buy" : "sell",
+        side: resolvedSide,
         amountInLabel,
         amountOutLabel,
         txHash,
@@ -348,6 +368,7 @@ function HireController({
         hbExec.amountOut,
         hbExec.txHash,
         hbExec.blockTime,
+        hbExec.grantId,
       );
     }
 
@@ -367,6 +388,8 @@ function HireController({
         tradeItem.amountOut,
         tradeItem.txHash,
         tradeItem.time,
+        tradeItem.grantId,
+        tradeItem.side,
       );
     }
     return null;
@@ -378,16 +401,22 @@ function HireController({
     confirmedGrantIds,
     wakeupActivity.data?.items,
     state.tokens,
-    config.tokens,
+    config,
+    summaryPlan,
+    draft.stableAddress,
   ]);
   const lastWakeupTradeRef = useRef<string | null>(null);
+  const wakeupRefetchersRef = useRef({ state: scope.state.refetch, summary: summaryQuery.refetch });
   useEffect(() => {
-    const txHash = wakeupLatestExecution?.txHash.toLowerCase() ?? null;
-    if (!txHash || lastWakeupTradeRef.current === txHash) return;
-    lastWakeupTradeRef.current = txHash;
-    void scope.state.refetch();
-    void summaryQuery.refetch();
-  }, [wakeupLatestExecution?.txHash, scope.state, summaryQuery]);
+    wakeupRefetchersRef.current = { state: scope.state.refetch, summary: summaryQuery.refetch };
+  });
+  const wakeupTradeTxHash = wakeupLatestExecution?.txHash.toLowerCase() ?? null;
+  useEffect(() => {
+    if (!wakeupTradeTxHash || lastWakeupTradeRef.current === wakeupTradeTxHash) return;
+    lastWakeupTradeRef.current = wakeupTradeTxHash;
+    void wakeupRefetchersRef.current.state({ cancelRefetch: false });
+    void wakeupRefetchersRef.current.summary({ cancelRefetch: false });
+  }, [wakeupTradeTxHash]);
   const wakeupSelection = useMemo(() => {
     if (!heartbeatMatchesNewPlan) {
       return {

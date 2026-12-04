@@ -240,12 +240,11 @@ function ActivityRow({
           </div>
           <p className="vault-feed-headline">{verifiedReason ?? fallbackHeadline}</p>
           <div className="vault-feed-meta">
-            {isPriorUnverified ? (
-              <span className="badge">Previous plan</span>
-            ) : (
+            {priorPlan?.isPriorPlan && <span className="badge">Previous plan</span>}
+            {!isPriorUnverified && (
               <ProofPill
                 proof={checked?.result ?? null}
-                expectedSettingsHash={expectedSettingsHash ?? null}
+                expectedSettingsHash={priorPlan?.isPriorPlan ? null : expectedSettingsHash ?? null}
                 reportSettingsHash={verifiedPayload?.settingsHash ?? null}
                 config={config}
                 signerLabel={signerLabel}
@@ -300,12 +299,11 @@ function ActivityRow({
           </p>
           {item.reports.length > 0 && (
             <div className="vault-feed-meta">
-              {isPriorUnverifiedTrade ? (
-                <span className="badge">Previous plan</span>
-              ) : (
+              {priorPlan?.isPriorPlan && <span className="badge">Previous plan</span>}
+              {!isPriorUnverifiedTrade && (
                 <ProofPill
                   proof={verifiedDecision?.result ?? fallbackProof}
-                  expectedSettingsHash={expectedSettingsHash ?? null}
+                  expectedSettingsHash={priorPlan?.isPriorPlan ? null : expectedSettingsHash ?? null}
                   reportSettingsHash={verifiedPayload?.settingsHash ?? null}
                   config={config}
                   signerLabel={signerLabel}

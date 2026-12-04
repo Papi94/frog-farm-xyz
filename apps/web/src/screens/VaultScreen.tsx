@@ -36,14 +36,18 @@ import {
   type ActivityTokenMeta,
 } from "@/components/vault/VaultActivityFeed";
 import {
+  createExecutionRefreshState,
   detectStaleSummary,
   indexVerifiedReports,
   matchingSettingsHashForPlan,
   mergeActivityPages,
+  planExecutionRefresh,
   planGrantIdsForFills,
+  reportRecordKey,
   resolveOlderOverlapGrants,
   resolvePlanGrantsFromState,
   toPlanFills,
+  type ExecutionRefreshState,
 } from "@/components/vault/vaultAdapters";
 import {
   VaultMoneyHeader,
@@ -52,7 +56,7 @@ import {
   type OriginStatusView,
   type ViewStatus,
 } from "@/components/vault/VaultDashboard";
-import { verifyActivityReports } from "@/components/vault/verifyActivityReports";
+import { collectActivityReportRecords, verifyActivityReports } from "@/components/vault/verifyActivityReports";
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
@@ -274,8 +278,15 @@ function VaultBody({
   }, [scope.config.farmhandOperator, completeHosted.grants, completeHosted.nowSeconds]);
   const activeHostedPlanId =
     summaryData?.plan?.kind === "hosted" ? summaryData.plan.planId : undefined;
+  const activeHostedExpectedFarmhand =
+    summaryData?.plan?.kind === "hosted" &&
+    summaryData.plan.settingsStatus === "verified" &&
+    (summaryData.plan.farmhand === "weathervane" || summaryData.plan.farmhand === "trench-digger")
+      ? summaryData.plan.farmhand
+      : undefined;
   const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, vault, {
     transactionHash: activeHostedPlanId,
+    expectedFarmhand: activeHostedExpectedFarmhand,
     liveGrantIds: liveHostedGrantIds,
     enabled: liveHostedGrantIds.length > 0 || Boolean(activeHostedPlanId),
   });
@@ -290,35 +301,64 @@ function VaultBody({
   const fillsQuery = useFills(scope.config, vault, fillGrantIds);
   const activityQuery = useGroupedActivity(scope.config, vault, { limit: 30 });
 
-  const lastSeenExecutionRef = useRef<string | null>(null);
+  const executionRefreshRef = useRef<ExecutionRefreshState>(createExecutionRefreshState());
+  const [executionRetryTick, setExecutionRetryTick] = useState(0);
+  const executionRefetchersRef = useRef({
+    summary: summaryQuery.refetch,
+    history: historyQuery.refetch,
+    activity: activityQuery.refetch,
+    fills: fillsQuery.refetch,
+    state: scope.state.refetch,
+  });
+  useEffect(() => {
+    executionRefetchersRef.current = {
+      summary: summaryQuery.refetch,
+      history: historyQuery.refetch,
+      activity: activityQuery.refetch,
+      fills: fillsQuery.refetch,
+      state: scope.state.refetch,
+    };
+  });
+
   const latestExecutionTxHash = heartbeatQuery.data?.latestExecution?.txHash?.toLowerCase() ?? null;
   const latestExecutionBlock = heartbeatQuery.data?.latestExecution?.block;
   const summaryAsOfBlock = summaryData?.asOf.block;
+  const summaryIsFetching = summaryQuery.isFetching;
+  const hasFillGrants = fillGrantIds.length > 0;
+  const hasRpcStateLoaded = Boolean(state);
   useEffect(() => {
-    if (!latestExecutionTxHash) return;
-    const isNewTx =
-      lastSeenExecutionRef.current !== null && lastSeenExecutionRef.current !== latestExecutionTxHash;
-    const aheadOfSummary =
-      latestExecutionBlock !== undefined &&
-      summaryAsOfBlock !== undefined &&
-      latestExecutionBlock > summaryAsOfBlock;
-    lastSeenExecutionRef.current = latestExecutionTxHash;
-    if (!isNewTx && !aheadOfSummary) return;
-    void summaryQuery.refetch();
-    void historyQuery.refetch();
-    void activityQuery.refetch();
-    void scope.state.refetch();
-    if (fillGrantIds.length > 0) void fillsQuery.refetch();
+    const decision = planExecutionRefresh(executionRefreshRef.current, {
+      txHash: latestExecutionTxHash,
+      executionBlock: latestExecutionBlock,
+      summaryAsOfBlock,
+      isFetching: summaryIsFetching,
+      nowMs: Date.now(),
+    });
+    executionRefreshRef.current = decision.nextState;
+    if (decision.shouldRefresh) {
+      const refetchers = executionRefetchersRef.current;
+      void refetchers.summary({ cancelRefetch: false });
+      void refetchers.history({ cancelRefetch: false });
+      void refetchers.activity({ cancelRefetch: false });
+      if (hasRpcStateLoaded) void refetchers.state({ cancelRefetch: false });
+      if (hasFillGrants) void refetchers.fills({ cancelRefetch: false });
+      return;
+    }
+    if (decision.retryAfterMs !== null) {
+      const timer = window.setTimeout(
+        () => setExecutionRetryTick((tick) => tick + 1),
+        decision.retryAfterMs,
+      );
+      return () => window.clearTimeout(timer);
+    }
   }, [
     latestExecutionTxHash,
     latestExecutionBlock,
     summaryAsOfBlock,
-    summaryQuery,
-    historyQuery,
-    activityQuery,
-    scope.state,
-    fillsQuery,
-    fillGrantIds.length,
+    summaryIsFetching,
+    hasFillGrants,
+    hasRpcStateLoaded,
+    executionRetryTick,
   ]);
 
   const mergedActivityItems = useMemo(
@@ -340,20 +380,10 @@ function VaultBody({
     [summaryData?.plan?.grants],
   );
 
-  const activityProofFingerprint = useMemo(
-    () =>
-      mergedActivityItems.length > 0
-        ? keccak256(
-            toBytes(
-              mergedActivityItems
-                .filter((item) => item.kind === "checks" || item.kind === "trade")
-                .map((item) => item.id)
-                .join(","),
-            ),
-          )
-        : undefined,
-    [mergedActivityItems],
-  );
+  const activityProofFingerprint = useMemo(() => {
+    const keys = collectActivityReportRecords(mergedActivityItems).map(reportRecordKey).sort();
+    return keys.length > 0 ? keccak256(toBytes(keys.join(","))) : undefined;
+  }, [mergedActivityItems]);
 
   const activityProofsQuery = useQuery({
     queryKey: [
@@ -364,7 +394,6 @@ function VaultBody({
       verifiedSettingsHash,
       summaryData?.plan?.planId,
       activityProofFingerprint,
-      heartbeatQuery.verifiedReports.length,
     ],
     enabled: Boolean(
       publicClient &&
@@ -372,6 +401,7 @@ function VaultBody({
         mergedActivityItems.length > 0 &&
         activityProofFingerprint,
     ),
+    staleTime: 30_000,
     retry: false,
     queryFn: ({ signal }) =>
       verifyActivityReports(

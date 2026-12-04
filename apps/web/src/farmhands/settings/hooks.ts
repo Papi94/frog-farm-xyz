@@ -185,6 +185,7 @@ export function useCurrentFarmhandSettings(
   config: SettingsChainConfig, vault: Address,
   options: {
     farmhand?: FarmhandSettings["farmhand"];
+    expectedFarmhand?: FarmhandSettings["farmhand"];
     transactionHash?: Hex;
     activity?: readonly ActivityItem[];
     liveGrantIds?: readonly bigint[];
@@ -214,6 +215,7 @@ export function useCurrentFarmhandSettings(
       config.mirrorUrl,
       vault.toLowerCase(),
       options.farmhand,
+      options.expectedFarmhand,
       transactionHash?.toLowerCase(),
       knownHires,
       liveGrantKey,
@@ -226,7 +228,8 @@ export function useCurrentFarmhandSettings(
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     queryFn: ({ signal }) => readCurrentFarmhandSettings(client, {
-      config, vault, transactionHash, farmhand: options.farmhand, activity, liveGrantIds, scanRecent, signal,
+      config, vault, transactionHash, farmhand: options.farmhand, expectedFarmhand: options.expectedFarmhand,
+      activity, liveGrantIds, scanRecent, signal,
       validate(value) {
         const result = readFarmhandSettings(value, { chainId: config.id, stableDecimals: registry.settlement?.decimals });
         if (!result.ok) throw new Error("The on-chain settings do not match the expected rulebook.");
