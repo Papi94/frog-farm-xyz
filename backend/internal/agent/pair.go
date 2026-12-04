@@ -174,11 +174,10 @@ func ProposalPayload(kind string, grantIDs []*big.Int, g *byo.GrantParams, reaso
 }
 
 // BuildPairing signs a pairing with both of the agent's keys and returns its /agents/pair/ link and bundle bytes. The
-// result verifies with byo.VerifyPairingBundle. propose_permission passes no agentName and no planNote: the agent's
-// own words are optional, and the tool sends only typed fields.
+// result verifies with byo.VerifyPairingBundle. A bundle carries typed fields only.
 func BuildPairing(chainID uint64, appBaseURL string, p byo.Pairing, operatorKey, reporterKey *ecdsa.PrivateKey,
-	initialProposal []byte, agentName, planNote string) (link string, bundle []byte, err error) {
-	pb, err := byo.SignPairing(chainID, p, operatorKey, reporterKey, initialProposal, agentName, planNote)
+	initialProposal []byte) (link string, bundle []byte, err error) {
+	pb, err := byo.SignPairing(chainID, p, operatorKey, reporterKey, initialProposal)
 	if err != nil {
 		return "", nil, err
 	}
@@ -329,7 +328,7 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 			return nil, &ToolError{Code: CodeInvalidArguments, Field: "/reason"}
 		}
 		p := byo.Pairing{Vault: a.o.Vault, Operator: *op, Reporter: *rep, IssuedAt: now, ExpiresAt: now + byo.MaxPairingLifetime}
-		link, _, err := BuildPairing(a.o.Chain.ChainID, a.o.Chain.AppBaseURL, p, a.o.Keys.OperatorKey(), a.o.Keys.ReporterKey(), payload, "", "")
+		link, _, err := BuildPairing(a.o.Chain.ChainID, a.o.Chain.AppBaseURL, p, a.o.Keys.OperatorKey(), a.o.Keys.ReporterKey(), payload)
 		if err != nil {
 			return nil, fail(CodeSignerNotConfigured)
 		}

@@ -88,11 +88,6 @@ func TestBuildersMatchBYOVectors(t *testing.T) {
 		switch c.Name {
 		case "pairing-no-initial-proposal", "pairing-with-initial-grant":
 			seen++
-			var bundle struct {
-				AgentName string `json:"agentName"`
-				PlanNote  string `json:"planNote"`
-			}
-			_ = json.Unmarshal(c.Vector.Bundle, &bundle)
 			var payload []byte
 			if c.Vector.Payload != "" {
 				parsed, err := byo.ValidatePayload(byo.KindPermitGrant, []byte(c.Vector.Payload))
@@ -108,7 +103,7 @@ func TestBuildersMatchBYOVectors(t *testing.T) {
 				Vault: common.HexToAddress(m["vault"]), Operator: common.HexToAddress(m["operator"]), Reporter: common.HexToAddress(m["reporter"]),
 				IssuedAt: u64of(t, m["issuedAt"]), ExpiresAt: u64of(t, m["expiresAt"]),
 			}
-			link, b, err := agent.BuildPairing(v.ChainID, v.AppBaseURL, p, op, rep, payload, bundle.AgentName, bundle.PlanNote)
+			link, b, err := agent.BuildPairing(v.ChainID, v.AppBaseURL, p, op, rep, payload)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -212,7 +207,7 @@ func TestProposePairAndGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	op, rep := crypto.PubkeyToAddress(r.opKey.PublicKey), crypto.PubkeyToAddress(r.repKey.PublicKey)
-	if vp.Pairing.Operator != op || vp.Pairing.Reporter != rep || vp.Pairing.Vault != agenttest.Vault || vp.AgentName != "" || vp.PlanNote != "" {
+	if vp.Pairing.Operator != op || vp.Pairing.Reporter != rep || vp.Pairing.Vault != agenttest.Vault {
 		t.Fatalf("%+v", vp.Pairing)
 	}
 	g := vp.Initial.Grant
