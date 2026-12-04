@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { zeroAddress, type Address, type PublicClient } from "viem";
+import { zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { useConfig, usePublicClient, useSwitchChain } from "wagmi";
 import { getConnection, sendTransaction } from "wagmi/actions";
 import { erc20Abi } from "@/abi";
@@ -48,10 +48,39 @@ import {
 } from "@/lib/faucet";
 import { formatDuration, formatTokenAmount, shortAddress } from "@/lib/format";
 import { useTx, useWalletTokenBalances } from "@/lib/hooks";
-import type { TxState } from "@/lib/tx";
+import type { TxOutcome, TxState } from "@/lib/tx";
 
 const BASE_SEPOLIA_CHAIN_ID = 84532;
 const PENDING_POLL_INTERVAL_MS = 5_000;
+const UNCONFIRMED_POLL_INTERVAL_MS = 10_000;
+const MAX_COOLDOWN_POLL_MS = 60_000;
+const MIN_COOLDOWN_POLL_MS = 1_000;
+const TOKEN_SYMBOL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/;
+const DISALLOWED_ERC20_FAUCET_SYMBOLS = new Set(["ETH", "HBAR"]);
+
+/**
+ * Validates an enriched on-chain ERC-20 `symbol()` against a strict copy-safe token pattern
+ * and rejects native gas symbols so untrusted token metadata cannot bypass copy or no-gas rules.
+ */
+export function sanitizeTokenSymbol(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!TOKEN_SYMBOL_RE.test(trimmed)) return undefined;
+  if (DISALLOWED_ERC20_FAUCET_SYMBOLS.has(trimmed.toUpperCase())) return undefined;
+  return trimmed;
+}
+
+/**
+ * Computes the next query refetch interval while on cooldown: wakes promptly right after `nextAtSeconds`,
+ * bounded to at most 60 s so open tabs unlock on cooldown expiry without 32-bit timer overflow.
+ */
+export function cooldownRefetchIntervalMs(nextAtSeconds: bigint | undefined, nowMs = Date.now()): number | false {
+  if (nextAtSeconds === undefined || nextAtSeconds <= 0n) return false;
+  const targetMs = Number(nextAtSeconds) * 1000;
+  if (!Number.isFinite(targetMs)) return false;
+  const remainingMs = targetMs - nowMs;
+  if (remainingMs <= 0) return MIN_COOLDOWN_POLL_MS;
+  return Math.min(Math.max(remainingMs + 1_000, MIN_COOLDOWN_POLL_MS), MAX_COOLDOWN_POLL_MS);
+}
 
 function isWalletRejection(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
@@ -74,8 +103,9 @@ export function explorerLabel(config: ChainConfig): string {
   return raw;
 }
 
-/** Formats one contract payout via `formatPayout` with thousands grouping for readability. */
+/** Formats one contract payout via `formatPayout` with thousands grouping and copy-safe fallback. */
 export function formatPayoutLabel(payout: FaucetPayout): string {
+  if (!payout.info) return `${payout.amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ${shortAddress(payout.token)}`;
   const raw = formatPayout(payout);
   const space = raw.indexOf(" ");
   if (space === -1) return raw;
@@ -128,8 +158,7 @@ export async function readEnrichedFaucetStatus(
           client.readContract({ abi: erc20Abi, address: payout.token, functionName: "symbol" }),
           client.readContract({ abi: erc20Abi, address: payout.token, functionName: "decimals" }),
         ]);
-        const cleanSymbol = symbol.trim().slice(0, 24);
-        if (!cleanSymbol) return payout;
+        const cleanSymbol = sanitizeTokenSymbol(symbol) ?? shortAddress(payout.token);
         return {
           ...payout,
           info: {
@@ -609,12 +638,16 @@ function DripCardSession({
     queryFn: ({ signal }) => fetchDripStatus(config, recipientAddress, { signal }),
     refetchInterval: (query) => {
       if (!recipientAddress) return false;
-      const last = query.state.data?.lastDrip;
+      const data = query.state.data;
+      const last = data?.lastDrip;
       if (last?.status === "pending") return PENDING_POLL_INTERVAL_MS;
       if (sessionHasPending) {
         // Keep polling after HTTP 202 until status.lastDrip reflects the settled drip.
         if (!last) return PENDING_POLL_INTERVAL_MS;
         if (sessionPendingId && last.id && last.id !== sessionPendingId) return PENDING_POLL_INTERVAL_MS;
+      }
+      if (data?.eligible === false && isCooldownReason(data.eligibleReason)) {
+        return cooldownRefetchIntervalMs(data.nextEligibleAt);
       }
       return false;
     },
@@ -849,7 +882,8 @@ export function FaucetCardView({
   if (!faucetAddress(config)) return null;
 
   const state = status?.state;
-  const busy = txState.status === "signing" || txState.status === "pending";
+  const awaitingReceipt =
+    txState.status === "signing" || txState.status === "pending" || txState.status === "unconfirmed";
   const pendingHash = txState.status === "pending" ? txState.hash : undefined;
   const confirmedHash = txState.status === "confirmed" ? txState.hash : undefined;
   const unconfirmedHash = txState.status === "unconfirmed" ? txState.hash : undefined;
@@ -868,21 +902,23 @@ export function FaucetCardView({
       ? { label: "Confirm in wallet", kind: "info" }
       : txState.status === "pending"
         ? { label: "Pending", kind: "info" }
-        : state?.status === "paused"
-          ? { label: "Paused", kind: "neutral" }
-          : state?.status === "empty"
-            ? { label: "Empty", kind: "warning" }
-            : account && state?.status === "cooldown"
-              ? { label: cooldownLabel, kind: "info" }
-              : !account
-                ? { label: "Connect wallet", kind: "neutral" }
-                : wrongChain
-                  ? { label: "Wrong network", kind: "warning" }
-                  : loading && !status
-                    ? { label: "Checking…", kind: "neutral" }
-                    : state?.status === "ready"
-                      ? { label: "Ready", kind: "success" }
-                      : { label: "Testnet", kind: "info" };
+        : txState.status === "unconfirmed"
+          ? { label: "Checking receipt", kind: "warning" }
+          : state?.status === "paused"
+            ? { label: "Paused", kind: "neutral" }
+            : state?.status === "empty"
+              ? { label: "Empty", kind: "warning" }
+              : account && state?.status === "cooldown"
+                ? { label: cooldownLabel, kind: "info" }
+                : !account
+                  ? { label: "Connect wallet", kind: "neutral" }
+                  : wrongChain
+                    ? { label: "Wrong network", kind: "warning" }
+                    : loading && !status
+                      ? { label: "Checking…", kind: "neutral" }
+                      : state?.status === "ready"
+                        ? { label: "Ready", kind: "success" }
+                        : { label: "Testnet", kind: "info" };
 
   const offerLine = status
     ? formatFaucetOffer(status.payouts, status.cooldownSeconds)
@@ -895,27 +931,32 @@ export function FaucetCardView({
   const emptyTokenSymbol =
     state?.status === "empty" ? state.payout.info?.symbol ?? shortAddress(state.payout.token) : undefined;
 
-  const disabledReason = !account
-    ? "Connect your wallet to claim test tokens."
-    : wrongChain && !onSwitchChain
-      ? `Use ${config.name} in your wallet to claim.`
-      : undefined;
+  const disabledReason =
+    txState.status === "unconfirmed"
+      ? "Your last claim is still waiting for confirmation."
+      : !account
+        ? "Connect your wallet to claim test tokens."
+        : wrongChain && !onSwitchChain
+          ? `Use ${config.name} in your wallet to claim.`
+          : undefined;
 
   const claimButtonLabel =
     txState.status === "signing"
       ? "Confirm in wallet…"
       : txState.status === "pending"
         ? "Claiming tokens…"
-        : state?.status === "paused"
-          ? "Faucet paused"
-          : state?.status === "empty"
-            ? "Faucet empty"
-            : account && state?.status === "cooldown"
-              ? cooldownLabel
-              : "Claim test tokens";
+        : txState.status === "unconfirmed"
+          ? "Waiting for receipt…"
+          : state?.status === "paused"
+            ? "Faucet paused"
+            : state?.status === "empty"
+              ? "Faucet empty"
+              : account && state?.status === "cooldown"
+                ? cooldownLabel
+                : "Claim test tokens";
 
-  const canClickClaim = Boolean(account && onChain && state?.status === "ready" && !busy);
-  const showSwitchButton = Boolean(wrongChain && !blockedByContract && !busy && onSwitchChain);
+  const canClickClaim = Boolean(account && onChain && state?.status === "ready" && !awaitingReceipt);
+  const showSwitchButton = Boolean(wrongChain && !blockedByContract && !awaitingReceipt && onSwitchChain);
 
   const explorerName = explorerLabel(config);
   const pendingUrl = pendingHash ? explorerUrl(config, "tx", pendingHash) : undefined;
@@ -924,11 +965,14 @@ export function FaucetCardView({
   const failedUrl = failedHash ? explorerUrl(config, "tx", failedHash) : undefined;
   const showBaseSepoliaGasLink = config.testnet && config.id === BASE_SEPOLIA_CHAIN_ID;
 
-  const dataState = !account
-    ? "disconnected"
-    : wrongChain && !blockedByContract
-      ? "wrong-chain"
-      : state?.status ?? (loading ? "loading" : readError ? "error" : "idle");
+  const dataState =
+    txState.status === "unconfirmed"
+      ? "unconfirmed"
+      : !account
+        ? "disconnected"
+        : wrongChain && !blockedByContract
+          ? "wrong-chain"
+          : state?.status ?? (loading ? "loading" : readError ? "error" : "idle");
 
   const rootClass = variant === "inline" ? "barn-allow-step faucet-card faucet-card--inline" : "barn-hero-card faucet-card";
 
@@ -1011,7 +1055,7 @@ export function FaucetCardView({
               <Icon name="sprout" /> {claimButtonLabel}
             </button>
           )}
-          {!busy && !showSwitchButton && !canClickClaim && disabledReason && (
+          {!(txState.status === "signing" || txState.status === "pending") && !showSwitchButton && !canClickClaim && disabledReason && (
             <small className="barn-disabled-reason">{disabledReason}</small>
           )}
         </div>
@@ -1045,14 +1089,25 @@ export function FaucetCardView({
 
       {unconfirmedHash && txState.status === "unconfirmed" && (
         <Notice kind="warning">
-          <strong>Claim submitted, still waiting for confirmation.</strong>{" "}
-          {unconfirmedUrl ? (
-            <a className="text-link" href={unconfirmedUrl} target="_blank" rel="noopener noreferrer">
-              Check on {explorerName} <Icon name="external" />
-            </a>
-          ) : (
-            <span className="mono">{shortAddress(unconfirmedHash)}</span>
-          )}
+          <div className="faucet-result-body">
+            <span>
+              <strong>Claim submitted, still waiting for confirmation.</strong>{" "}
+              {unconfirmedUrl ? (
+                <a className="text-link" href={unconfirmedUrl} target="_blank" rel="noopener noreferrer">
+                  Check on {explorerName} <Icon name="external" />
+                </a>
+              ) : (
+                <span className="mono">{shortAddress(unconfirmedHash)}</span>
+              )}
+            </span>
+            {onRetry && (
+              <div>
+                <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onRetry}>
+                  Check status
+                </button>
+              </div>
+            )}
+          </div>
         </Notice>
       )}
 
@@ -1079,6 +1134,111 @@ export function FaucetCardView({
   );
 }
 
+export interface SubmitFaucetClaimDeps {
+  config: ChainConfig;
+  account?: Address;
+  onChain: boolean;
+  txState: TxState;
+  statusData?: FaucetStatus;
+  runTx: (chainId: number, send: () => Promise<Hex>) => Promise<TxOutcome>;
+  getWalletConnection: () => { chainId?: number; address?: Address };
+  simulateCall: (req: { account: Address; to: Address; data: Hex; value: bigint }) => Promise<unknown>;
+  sendTx: (req: { chainId: number; account: Address; to: Address; data: Hex; value?: bigint }) => Promise<Hex>;
+  refetchStatus: () => Promise<unknown>;
+  resetTx: () => void;
+  onClaimed?: () => void;
+  onCancelled: () => void;
+  onError: (message: string | undefined) => void;
+}
+
+/**
+ * Pure claim orchestration used by `FaucetCardSession.handleClaim`:
+ * blocks duplicate submits while signing/pending/unconfirmed, verifies chain + wallet match,
+ * simulates via `client.call` and decodes reverts with `faucetErrorMessage`, sends using exact
+ * `call.chainId` and `call.to`, and refetches status after confirmed, reverted, unconfirmed, or failed simulation.
+ */
+export async function submitFaucetClaim(deps: SubmitFaucetClaimDeps): Promise<TxOutcome | "blocked"> {
+  const { config, account, onChain, txState, statusData } = deps;
+  if (
+    !account ||
+    !onChain ||
+    txState.status === "signing" ||
+    txState.status === "pending" ||
+    txState.status === "unconfirmed"
+  ) {
+    return "blocked";
+  }
+
+  deps.onError(undefined);
+
+  const call = buildFaucetClaim(config);
+  const enrichedConfig = statusData
+    ? {
+        ...config,
+        tokens: [
+          ...config.tokens,
+          ...statusData.payouts.flatMap((p) => (p.info ? [p.info] : [])),
+        ],
+      }
+    : config;
+  let userRejected = false;
+
+  const outcome = await deps.runTx(call.chainId, async () => {
+    const connection = deps.getWalletConnection();
+    if (
+      connection.chainId !== call.chainId ||
+      !connection.address ||
+      connection.address.toLowerCase() !== account.toLowerCase()
+    ) {
+      throw new Error(`Use ${config.name} in your wallet to claim test tokens.`);
+    }
+    try {
+      await deps.simulateCall({ account, to: call.to, data: call.data, value: call.value });
+    } catch (simErr) {
+      const friendly = faucetErrorMessage(simErr, enrichedConfig);
+      throw new Error(friendly ?? errorMessage(simErr));
+    }
+    try {
+      return await deps.sendTx({
+        chainId: call.chainId,
+        account,
+        to: call.to,
+        data: call.data,
+        value: call.value || undefined,
+      });
+    } catch (sendErr) {
+      if (isWalletRejection(sendErr)) {
+        userRejected = true;
+        throw sendErr;
+      }
+      const friendly = faucetErrorMessage(sendErr, enrichedConfig);
+      throw friendly ? new Error(friendly) : sendErr;
+    }
+  });
+
+  if (userRejected) {
+    deps.onCancelled();
+    deps.resetTx();
+    return outcome;
+  }
+
+  if (outcome.kind === "confirmed") {
+    await deps.refetchStatus();
+    deps.onClaimed?.();
+    return outcome;
+  }
+
+  if (outcome.kind === "reverted") {
+    deps.onError("The faucet claim reverted on-chain. Check your cooldown and try again.");
+    await deps.refetchStatus();
+    return outcome;
+  }
+
+  // Refresh chain state after unconfirmed sends and failed simulations (e.g. cooldown/paused/empty) too.
+  await deps.refetchStatus();
+  return outcome;
+}
+
 function FaucetCardSession({
   config,
   faucet,
@@ -1101,76 +1261,71 @@ function FaucetCardSession({
   const [claimError, setClaimError] = useState<string>();
   const [cancelled, setCancelled] = useState(false);
 
+  const txIsUnconfirmed = tx.state.status === "unconfirmed";
+
   const statusQuery = useQuery<FaucetStatus>({
     queryKey: ["faucetStatus", config.id, faucet.toLowerCase(), account?.toLowerCase() ?? "guest"],
     enabled: Boolean(client),
     queryFn: () => readEnrichedFaucetStatus(client!, config, account),
+    refetchInterval: (query) => {
+      if (txIsUnconfirmed) return UNCONFIRMED_POLL_INTERVAL_MS;
+      const current = query.state.data?.state;
+      if (current?.status === "cooldown") return cooldownRefetchIntervalMs(current.nextClaimAt);
+      return false;
+    },
   });
 
+  // If an unconfirmed claim subsequently lands on-chain (cooldown observed on poll), clear unconfirmed and refresh balances.
+  const resetTx = tx.reset;
+  useEffect(() => {
+    if (!txIsUnconfirmed || statusQuery.data?.state.status !== "cooldown") return;
+    resetTx();
+    onClaimed?.();
+  }, [txIsUnconfirmed, statusQuery.data?.state.status, resetTx, onClaimed]);
+
   const handleClaim = useCallback(async () => {
-    if (!account || !onChain || !client) return;
-    setClaimError(undefined);
+    if (!client) return;
     setCancelled(false);
-
-    const call = buildFaucetClaim(config);
-    const enrichedConfig = statusQuery.data
-      ? {
-          ...config,
-          tokens: [
-            ...config.tokens,
-            ...statusQuery.data.payouts.flatMap((p) => (p.info ? [p.info] : [])),
-          ],
-        }
-      : config;
-    let userRejected = false;
-
-    const outcome = await tx.run(config.id, async () => {
-      const connection = getConnection(wagmi);
-      if (connection.chainId !== call.chainId || !connection.address || connection.address.toLowerCase() !== account.toLowerCase()) {
-        throw new Error(`Use ${config.name} in your wallet to claim test tokens.`);
-      }
-      try {
-        await client.call({ account, to: call.to, data: call.data, value: call.value });
-      } catch (simErr) {
-        const friendly = faucetErrorMessage(simErr, enrichedConfig);
-        throw new Error(friendly ?? errorMessage(simErr));
-      }
-      try {
-        return await sendTransaction(wagmi, {
-          chainId: call.chainId,
-          account,
-          to: call.to,
-          data: call.data,
-          value: call.value || undefined,
-        });
-      } catch (sendErr) {
-        if (isWalletRejection(sendErr)) {
-          userRejected = true;
-          throw sendErr;
-        }
-        const friendly = faucetErrorMessage(sendErr, enrichedConfig);
-        throw friendly ? new Error(friendly) : sendErr;
-      }
+    await submitFaucetClaim({
+      config,
+      account,
+      onChain,
+      txState: tx.state,
+      statusData: statusQuery.data,
+      runTx: tx.run,
+      getWalletConnection: () => getConnection(wagmi),
+      simulateCall: (req) => client.call(req),
+      sendTx: (req) => sendTransaction(wagmi, req),
+      refetchStatus: () => statusQuery.refetch(),
+      resetTx: tx.reset,
+      onClaimed,
+      onCancelled: () => setCancelled(true),
+      onError: setClaimError,
     });
-
-    if (userRejected) {
-      setCancelled(true);
-      tx.reset();
-      return;
-    }
-
-    if (outcome.kind === "confirmed") {
-      await statusQuery.refetch();
-      onClaimed?.();
-      return;
-    }
-
-    if (outcome.kind === "reverted") {
-      setClaimError("The faucet claim reverted on-chain. Check your cooldown and try again.");
-      await statusQuery.refetch();
-      return;
-    }
   }, [account, onChain, client, config, tx, wagmi, statusQuery, onClaimed]);
+
+  const handleRetry = useCallback(async () => {
+    if (tx.state.status === "unconfirmed" && client) {
+      try {
+        const receipt = await client.getTransactionReceipt({ hash: tx.state.hash });
+        if (receipt.status === "success") {
+          tx.reset();
+          await statusQuery.refetch();
+          onClaimed?.();
+          return;
+        }
+        if (receipt.status === "reverted") {
+          tx.reset();
+          setClaimError("The faucet claim reverted on-chain. Check your cooldown and try again.");
+          await statusQuery.refetch();
+          return;
+        }
+      } catch {
+        // Receipt still unavailable; fall through to refresh status.
+      }
+    }
+    await statusQuery.refetch();
+  }, [tx, client, statusQuery, onClaimed]);
 
   const displayedError =
     claimError ?? (tx.state.status === "failed" && !cancelled ? tx.state.error : undefined);
@@ -1188,7 +1343,7 @@ function FaucetCardSession({
       cancelled={cancelled}
       onClaim={() => void handleClaim()}
       onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-      onRetry={() => void statusQuery.refetch()}
+      onRetry={() => void handleRetry()}
       variant={variant}
     />
   );

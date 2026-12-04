@@ -3,17 +3,21 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Address, Hex, PublicClient } from "viem";
+import { encodeErrorResult, RawContractError, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
+import { testnetFaucetAbi } from "@/abi";
 import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
 import {
   DripCardView,
   FaucetCardView,
+  cooldownRefetchIntervalMs,
   explorerLabel,
   formatCooldownTime,
   formatFaucetOffer,
   formatPayoutLabel,
   readEnrichedFaucetStatus,
+  sanitizeTokenSymbol,
+  submitFaucetClaim,
 } from "@/components/FaucetCard";
 import { TURNSTILE_DRIP_ACTION, TURNSTILE_SCRIPT_URL } from "@/components/TurnstileWidget";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
@@ -138,6 +142,195 @@ describe("FaucetCard formatting and explorer helpers", () => {
     expect(formatFaucetOffer(status.payouts, status.cooldownSeconds)).toBe(
       "Get 1,000 tUSDC and 0.01 tWBTC to try Frog Farm. Once a day.",
     );
+  });
+
+  it("sanitizes enriched on-chain symbols against copy and no-gas rules and falls back cleanly", async () => {
+    expect(sanitizeTokenSymbol(" tUSDC ")).toBe("tUSDC");
+    expect(sanitizeTokenSymbol("USDC.e")).toBe("USDC.e");
+    expect(sanitizeTokenSymbol("ETH (test)")).toBeUndefined();
+    expect(sanitizeTokenSymbol("tUSDC — fake")).toBeUndefined();
+    expect(sanitizeTokenSymbol("ETH")).toBeUndefined();
+    expect(sanitizeTokenSymbol("HBAR")).toBeUndefined();
+    expect(sanitizeTokenSymbol("bad symbol")).toBeUndefined();
+
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const readContract = vi.fn(async (req: { address: Address; functionName: string }) => {
+      switch (req.functionName) {
+        case "paused":
+          return false;
+        case "lastClaim":
+          return 0n;
+        case "COOLDOWN":
+          return DAY;
+        case "tokenA":
+          return BASE_TUSDC;
+        case "tokenB":
+          return BASE_TWBTC;
+        case "amountA":
+          return 1_000_000_000n;
+        case "amountB":
+          return 1_000_000n;
+        case "balanceOf":
+          return 1_000_000_000_000n;
+        case "symbol":
+          return req.address === BASE_TUSDC ? "ETH (test)" : "tWBTC — dash";
+        case "decimals":
+          return req.address === BASE_TUSDC ? 6 : 8;
+        default:
+          throw new Error(`Unexpected readContract: ${req.functionName}`);
+      }
+    });
+
+    const status = await readEnrichedFaucetStatus(
+      { readContract } as unknown as Pick<PublicClient, "readContract">,
+      baseWithFaucet,
+      undefined,
+    );
+    expect(status.payouts[0].info?.symbol).toBe("0x3d69…72C4");
+    expect(status.payouts[1].info?.symbol).toBe("0xa69F…F6B5");
+    const offer = formatFaucetOffer(status.payouts, status.cooldownSeconds);
+    expect(offer).toBe("Get 1,000 0x3d69…72C4 and 0.01 0xa69F…F6B5 to try Frog Farm. Once a day.");
+    expect(offer).not.toMatch(/[()—–]/);
+    expect(offer).not.toMatch(/\bETH\b/);
+  });
+
+  it("computes bounded cooldown-expiry refetch intervals so open pages unlock past nextClaimAt", () => {
+    const nowSec = 1_800_000_000;
+    const nowMs = nowSec * 1000;
+    expect(cooldownRefetchIntervalMs(undefined, nowMs)).toBe(false);
+    expect(cooldownRefetchIntervalMs(0n, nowMs)).toBe(false);
+    // 15 s remaining -> wake 1 s after nextClaimAt (16 s)
+    expect(cooldownRefetchIntervalMs(BigInt(nowSec + 15), nowMs)).toBe(16_000);
+    // 20 h remaining -> capped at 60 s
+    expect(cooldownRefetchIntervalMs(BigInt(nowSec + 72_000), nowMs)).toBe(60_000);
+    // Already past nextClaimAt -> refetch promptly in 1 s
+    expect(cooldownRefetchIntervalMs(BigInt(nowSec - 5), nowMs)).toBe(1_000);
+  });
+});
+
+describe("submitFaucetClaim (FaucetCardSession.handleClaim) and unconfirmed guard", () => {
+  it("passes exact call.chainId and call.to to sendTransaction and refetches on confirmed", async () => {
+    const baseWithFaucet = { ...baseSepoliaConfig, faucet: BASE_FAUCET };
+    const simulateCall = vi.fn(async () => undefined);
+    const sendTx = vi.fn(async () => TX_HASH);
+    const refetchStatus = vi.fn(async () => undefined);
+    const onClaimed = vi.fn();
+    const onCancelled = vi.fn();
+    const onError = vi.fn();
+    const resetTx = vi.fn();
+
+    const outcome = await submitFaucetClaim({
+      config: baseWithFaucet,
+      account: ACCOUNT,
+      onChain: true,
+      txState: { status: "idle" },
+      runTx: async (chainId, send) => {
+        expect(chainId).toBe(baseWithFaucet.id);
+        const hash = await send();
+        return { kind: "confirmed", hash, receipt: {} as TransactionReceipt };
+      },
+      getWalletConnection: () => ({ chainId: baseWithFaucet.id, address: ACCOUNT }),
+      simulateCall,
+      sendTx,
+      refetchStatus,
+      resetTx,
+      onClaimed,
+      onCancelled,
+      onError,
+    });
+
+    expect(outcome).toMatchObject({ kind: "confirmed", hash: TX_HASH });
+    expect(simulateCall).toHaveBeenCalledWith(
+      expect.objectContaining({ account: ACCOUNT, to: BASE_FAUCET, value: 0n }),
+    );
+    expect(sendTx).toHaveBeenCalledWith(
+      expect.objectContaining({ chainId: 84532, account: ACCOUNT, to: BASE_FAUCET }),
+    );
+    expect(refetchStatus).toHaveBeenCalledTimes(1);
+    expect(onClaimed).toHaveBeenCalledTimes(1);
+    expect(onCancelled).not.toHaveBeenCalled();
+  });
+
+  it("blocks duplicate submissions while unconfirmed and renders Checking receipt instead of Ready", async () => {
+    const simulateCall = vi.fn(async () => undefined);
+    const sendTx = vi.fn(async () => TX_HASH);
+    const refetchStatus = vi.fn(async () => undefined);
+
+    const blocked = await submitFaucetClaim({
+      config: hederaTestnetConfig,
+      account: ACCOUNT,
+      onChain: true,
+      txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
+      runTx: vi.fn(),
+      getWalletConnection: () => ({ chainId: hederaTestnetConfig.id, address: ACCOUNT }),
+      simulateCall,
+      sendTx,
+      refetchStatus,
+      resetTx: vi.fn(),
+      onCancelled: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(blocked).toBe("blocked");
+    expect(simulateCall).not.toHaveBeenCalled();
+    expect(sendTx).not.toHaveBeenCalled();
+
+    const unconfirmedHtml = renderToStaticMarkup(
+      createElement(FaucetCardView, {
+        config: hederaTestnetConfig,
+        account: ACCOUNT,
+        onChain: true,
+        status: sampleStatus({ state: { status: "ready" } }),
+        txState: { status: "unconfirmed", hash: TX_HASH, error: "timeout" },
+        onClaim: noop,
+        onRetry: noop,
+      }),
+    );
+    const text = stripTags(unconfirmedHtml);
+    expect(unconfirmedHtml).toContain('data-faucet-state="unconfirmed"');
+    expect(text).toContain("Checking receipt");
+    expect(text).not.toContain("Ready");
+    expect(text).toContain("Waiting for receipt…");
+    expect(text).toContain("Your last claim is still waiting for confirmation.");
+    expect(text).toContain("Check status");
+    expect(unconfirmedHtml).toContain("disabled");
+  });
+
+  it("refetches status after a failed simulation (e.g. ClaimTooSoon) so cooldown updates immediately", async () => {
+    const revertHex = encodeErrorResult({
+      abi: testnetFaucetAbi,
+      errorName: "ClaimTooSoon",
+      args: [1_800_086_400n],
+    });
+    const refetchStatus = vi.fn(async () => undefined);
+    let capturedError: string | undefined;
+
+    const outcome = await submitFaucetClaim({
+      config: hederaTestnetConfig,
+      account: ACCOUNT,
+      onChain: true,
+      txState: { status: "idle" },
+      runTx: async (_chainId, send) => {
+        try {
+          await send();
+        } catch (err) {
+          capturedError = err instanceof Error ? err.message : String(err);
+        }
+        return { kind: "not-sent" };
+      },
+      getWalletConnection: () => ({ chainId: hederaTestnetConfig.id, address: ACCOUNT }),
+      simulateCall: async () => {
+        throw new RawContractError({ data: revertHex });
+      },
+      sendTx: vi.fn(),
+      refetchStatus,
+      resetTx: vi.fn(),
+      onCancelled: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    expect(outcome).toEqual({ kind: "not-sent" });
+    expect(capturedError).toContain("already claimed test tokens");
+    expect(refetchStatus).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -522,6 +715,10 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
     const appShell = readFileSync(path.join(WEB_SRC, "components/AppShell.tsx"), "utf8");
     expect(appShell).toContain('href="/faucet"');
     expect(appShell).toContain('"/faucet"');
+
+    const homeSrc = readFileSync(path.join(WEB_SRC, "screens/FarmMapScreen.tsx"), "utf8");
+    expect(homeSrc).toContain("hideFaucet={plantOpen}");
+    expect(homeSrc).toContain("!plantOpen && account && list.length > 0 && <FaucetCard");
 
     const headers = readFileSync(path.join(WEB_DIR, "public/_headers"), "utf8");
     expect(headers).toContain("https://challenges.cloudflare.com");

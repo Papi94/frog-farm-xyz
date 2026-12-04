@@ -15,6 +15,7 @@ export const HEDERA_MIN_VAULT_CREATE_HBAR = 6n;
 
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const ASSET_SYMBOL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/;
 const DAY_SECONDS = 86_400n;
 const MAX_ITEMS = 12;
 const MAX_TEXT_LEN = 240;
@@ -368,8 +369,9 @@ function parseDecimalAmount(raw: unknown, decimals?: number): string | undefined
 function parseAmountItem(raw: unknown): DripAmount | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
-  const asset = cleanText(rec.asset ?? rec.symbol, 24);
-  if (!asset) return undefined;
+  const assetRaw = cleanText(rec.asset ?? rec.symbol, 24);
+  if (!assetRaw || !ASSET_SYMBOL_RE.test(assetRaw)) return undefined;
+  const asset = assetRaw;
   const decimals =
     typeof rec.decimals === "number" && Number.isInteger(rec.decimals) && rec.decimals >= 0 && rec.decimals <= 36
       ? rec.decimals
@@ -389,7 +391,8 @@ function parseTransferItem(raw: unknown): DripTransfer | undefined {
   const rec = asRecord(raw);
   if (!rec) return undefined;
   const parsedAmount = parseAmountItem(rec);
-  const asset = parsedAmount?.asset ?? cleanText(rec.asset ?? rec.symbol, 24);
+  const rawAsset = cleanText(rec.asset ?? rec.symbol, 24);
+  const asset = parsedAmount?.asset ?? (rawAsset && ASSET_SYMBOL_RE.test(rawAsset) ? rawAsset : undefined);
   if (!asset) return undefined;
   const amount = parsedAmount?.amount ?? "0";
   const statusRaw = cleanText(rec.status, 32)?.toLowerCase();

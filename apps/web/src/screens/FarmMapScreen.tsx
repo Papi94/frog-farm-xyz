@@ -167,6 +167,7 @@ export function FarmMapScreen() {
           account={account}
           config={config}
           liveChains={liveChains}
+          hideFaucet={plantOpen}
           onConnect={() => setConnectOpen(true)}
           onPlant={() => setPlantOpen(true)}
           onFence={() => setFenceOpen(true)}
@@ -222,7 +223,7 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
-          {account && <FaucetCard variant="card" />}
+          {!plantOpen && account && list.length > 0 && <FaucetCard variant="card" />}
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (
@@ -415,6 +416,7 @@ function EmptyMeadowStage({
   account,
   config,
   liveChains,
+  hideFaucet = false,
   onConnect,
   onPlant,
   onFence,
@@ -423,6 +425,7 @@ function EmptyMeadowStage({
   account?: Address;
   config: ChainConfig;
   liveChains: ChainConfig[];
+  hideFaucet?: boolean;
   onConnect: () => void;
   onPlant: () => void;
   onFence: () => void;
@@ -533,7 +536,7 @@ function EmptyMeadowStage({
           )}
         </div>
 
-        {(account || Boolean(dripConfig(config))) && <FaucetCard variant="inline" />}
+        {!hideFaucet && (account || Boolean(dripConfig(config))) && <FaucetCard variant="inline" />}
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>
