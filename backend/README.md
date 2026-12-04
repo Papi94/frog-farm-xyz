@@ -53,6 +53,8 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/report` | Signed report specification from `schemas/reports`: EIP-712 authorization and report digests, signing that refuses keys other than the message's operator or reporter, bounded body reading and strict envelope decoding, a check that `reporter` differs from `operator`, signature verification (`v` 27 or 28, low `s`), payload byte checks, payload schema checks for each kind (`ValidatePayload`), and authorization coverage. Shared with the indexer. |
 | `internal/reporter` | Signed reporting after each tick: payloads from allowlisted audit fields, the durable per-grant sequence file, the ingest client, and the authorization file. |
 | `cmd/farmhand` | CLI, including `farmhand authorize-reporter`. |
+| `internal/rangeorder` | Range orders, feature-flagged and not yet wired into a tick: planning under R30 to R37, the order state machine, the monitor and collect loop, gas budgeting, rebuild from chain, the keeper pass and its signed heartbeat, report payloads, and journal wording. See [Range orders](#range-orders). |
+| `cmd/keeper` | The permissionless range-order keeper. See [Range orders](#range-orders). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
 
 ## Usage
@@ -282,6 +284,111 @@ A final rejection is final for those bytes only. The file is read at startup, so
 Delivery is bounded and nothing is kept for later. A signed report the indexer has not answered after the bounded attempts is dropped and audited with status `dropped`, its kind, grant, sequence, attempt count, and transport category. Its sequence is never reused, so the next report for the grant skips it and verifiers see the gap. Ticks dropped from a full queue, or left in the queue when the shutdown wait ends, are audited as `queue` outcomes with status `dropped`, code `queue-full` or `shutdown`, and their count. They were never signed and use no sequence.
 
 Reporting never blocks or changes a tick. The queue never blocks, and a full queue drops ticks and counts them. Failures go to the console and the audit log as fixed codes, without the indexer's address. The ingest URL is also registered with the redactor.
+
+## Range orders
+
+Range orders let a Farmhand place a buy or a trim as a one-token Uniswap position on a FrogVault v2 position grant instead of swapping (see [design.md](../design.md), "Range orders"). `internal/rangeorder` holds the runner logic and `cmd/keeper` the keeper. Nothing in `cmd/farmhand` calls them yet: the Weathervane runner wires them in when vault v2 ships, and the feature stays off by default.
+
+### Chain access
+
+The package reaches the chain only through three interfaces:
+
+| Interface | Implementation | Purpose |
+| --- | --- | --- |
+| `PositionVault` | `VaultBinding` in `bindings.go` | The vault's position views (`getPositionGrant`, `getPosition`, `positionStatus`, `oracleTick`, `grantKind`), the `PositionOpened`, `FeesCollected`, and `PositionClosed` events, and calldata for `openPosition`, `closePosition`, `collectFees`, `closeCrossed`, and `unwind`. |
+| `PoolReader` | `PoolBinding` | The pool tick: v3 `slot0`, or v4 `StateView.getSlot0(poolId)`. |
+| `TxSender` | `EthSender` | `eth_call` simulation, EIP-1559 sending under a fee ceiling and gas cap, a priority fee that rises on retries, an optional selector allowlist, and receipt cost including the OP-stack L1 fee. |
+
+`bindings.go` is the only file that knows the vault v2 ABI. It is written from the range-order specification. Replacing it with generated bindings that satisfy `PositionVault` changes nothing else.
+
+### Placing an order
+
+`Manager.Place` takes a Weathervane intent (side, size in the deposit token, decision sequence, lean episode) and the tick's prices. For each configured grant on that side it reads the grant, the pool tick, the vault's oracle tick, and the fee, then runs `PlanOrder`. It takes the most preferred plan: the preferred fee tier, then v3, then the lowest grant id. Before sending it re-reads the grant and simulates `openPosition` from the operator. A failed simulation is a hold. The planner can only shrink the size, to the grant's open cap, its remaining budget, and the runner's unwatched-exposure limit.
+
+Bands are planned in asset ticks, which rise with the asset price whatever the pool's token order. The anchor is the lowest of Chainlink, REF, and the pool for a buy, and the highest for a sell. The near edge sits `nearOffsetBps` beyond the anchor, and the width is snapped away from the price to the tick spacing. Both edges are then clamped into the grant's offsets and width with the vault's floor-tick rule: a near edge clears `minOffsetBps` from both ends of `[oracleTick, oracleTick+1]`, and a far edge stays within `maxOffsetBps` of both. A fuzz test checks every plan against those vault rules for both token orders.
+
+Every refusal is a typed `HoldReason` with the rule that decided it:
+
+| Hold | Rule | When |
+| --- | --- | --- |
+| `waiting-for-chain` | S2 | The orders were not rebuilt from chain since start or the last failure, or the last good monitoring pass is older than `monitorStaleAfter`. |
+| `rule-block`, `guard-paused`, `buys-paused`, `guard-parked`, `waiting-for-indexer` | R34, R35, or the guard | The strategy blocks this side now. |
+| `keeper-down` | R36 | The keeper heartbeat is missing, foreign, from a dry-run keeper, or older than `keeperStaleMultiple × keeperInterval`. |
+| `market-closed` | R37 | A stock session is closed or about to close. |
+| `permit-expired`, `config-error`, `price-stale` | S2 | The grant is revoked or expired, does not match the configuration, or the runner's pool limit is not tighter than the grant's. A price is missing or too old. |
+| `order-resting`, `order-repost-limit`, `window` | R33, S2 | One resting order per side. A re-post after a cancel must come on a later tick and within the lean's re-post limit. The grant's open window is used up. |
+| `budget-spent`, `unwatched-exposure-limit` | S2 | A cap leaves less than the minimum order. |
+| `pool-off-oracle` | R31 | The pool is further than `maxPoolGapBps` from Chainlink or REF. |
+| `order-too-small` | R32 | The order is below `minOrderUsdE6`, or the gas for the open and close is above `gasCapBps` of its notional. The runner never switches to a swap. |
+| `operator-gas-low` | R32 | Today's gas plus this open plus a close for every open order would pass `dailyGasBudgetUsdE6`. |
+| `simulation-failed` | S10 | The final `openPosition` simulation reverted. |
+
+### Managing orders
+
+`Manager.Start` rebuilds and then runs a first pass. `Manager.Poll` runs every tick:
+
+- It reads `positionStatus` and the pool tick for each open order and moves it between `resting`, `in-band`, and `crossed`.
+- A crossed order is closed at once with `closePosition`. A failed close is retried on the next pass with a higher priority fee. A close later than `collectWithin` after the cross was seen is a counted SLA breach.
+- An order at its time limit moves to `expired` and is closed (R33). An order whose side is blocked is closed with the rule or guard that blocked it (R34), and so is a stock order at the end of its session (R37). An order on a revoked or expired grant is closed too.
+- An order resting longer than half its TTL with fees above the dust threshold gets a separate `collectFees`.
+- Every receipt's gas cost, with the L1 fee, goes into a per-Farmhand daily ledger.
+
+The states are `planned`, `submitted`, `resting`, `in-band`, `crossed`, `expired`, and `closing`, ending in `filled`, `partial`, `cancelled`, `reversed` (crossed, then the price came back before collection), `unwound` (closed by the keeper or anyone), `owner-closed`, or `failed`.
+
+`Manager.Rebuild` takes the order book from the chain, never only from local state. It scans `PositionOpened` and `PositionClosed` for the configured grants from `startBlock`, adopts open positions it has no record of, finalizes orders that local state calls open but the chain shows closed, and re-reads each open position. Local state, a `0600` JSON file written atomically (`FileStore`), adds only what the chain lacks: the decision sequence, the TTL, when a cross was first seen, the re-post counts, and the gas ledger. If a read fails, placement waits.
+
+Each event goes to a `Sink`. `ReportPayload` turns events into the signed `order-placed`, `order-filled`, `order-cancelled`, and `fees-collected` payloads, checked with `report.ValidatePayload`. `JournalLine` turns them into plain sentences from the table in `journal.go`, which is exported to [schemas/copy/range-orders.v1.json](../schemas/copy/range-orders.v1.json) for the UI. Regenerate it with `go test ./internal/rangeorder -run TestCatalogExport -update-catalog`.
+
+### Parameters
+
+`Params` holds the runner's numbers. Values that depend on the range-order quant study are pending study and are set in configuration. The vault's grant bounds always apply on top, and the runner only tightens them.
+
+| Field | Default | Note |
+| --- | --- | --- |
+| `nearOffsetBps` | 30 | Q1, pending study |
+| `widthBps` | 50 | Q2, pending study |
+| `ttl` | `24h` | Q3, pending study; capped by the grant's `maxPositionAge` |
+| `maxPoolGapBps` | 30 | Q4, pending study; must be below the grant's `maxPoolDeviationBps` |
+| `collectWithin` | `10m` | Q6, pending study |
+| `preferredFeePips` | 500 | Q7, pending study |
+| `gasCapBps`, `minOrderUsdE6` | 100, $10 | Q8, pending study |
+| `maxRepostsPerEpisode` | 2 | derived from Q10, pending study |
+| `keeperInterval`, `keeperStaleMultiple` | `30s`, 2 | R36 holds at 2K |
+| `monitorStaleAfter` | `60s` | H |
+| `maxUnwatchedUsdE6` | $100 | |
+| `dailyGasBudgetUsdE6` | $2 | per Farmhand, UTC days |
+| `openGasUnits`, `closeGasUnits` | 500,000, 350,000 | until gas snapshots exist |
+| `feeCollectDustUsdE6` | $0.25 | |
+| `maxOracleAge`, `maxRefAge` | `3900s`, `900s` | |
+| `deadlineSeconds` | 120 | |
+
+### Keeper
+
+`cmd/keeper` follows the vaults in its configuration. Each pass, it lists their open positions from events, reads `positionStatus`, sends `closeCrossed` for fully crossed orders, and sends `unwind` for orders whose simulated unwind succeeds: past the age limit, or the permit revoked or expired. It has no vault permission and never holds the operator key. Its sender can sign only those two selectors, enforced both by the keeper and by the `EthSender` allowlist checked at startup.
+
+```sh
+cd backend
+go build ./cmd/keeper
+RPC_URL=https://... KEEPER_KEY_FILE=/secure/keeper.key \
+  ./keeper --config keeper.json --heartbeat-file /var/lib/keeper/heartbeat.json --listen 100.101.102.103:8090
+```
+
+```json
+{"chainId": 8453, "vaults": [{"address": "0x...", "startBlock": 12345678}],
+ "maxFeePerGasWei": "2000000000", "maxGas": 800000, "minBalanceWei": "100000000000000", "opStack": true}
+```
+
+| Flag or variable | Meaning |
+| --- | --- |
+| `--config` | The JSON above. Unknown fields are rejected. `maxFeePerGasWei` is a hard fee ceiling. `minBalanceWei` withholds the heartbeat when the key cannot pay for gas. `opStack` adds the L1 data fee to receipt costs. |
+| `--interval` | Pass interval K, default `30s`, at least `5s`. |
+| `--heartbeat-file` | The signed heartbeat, written atomically after every pass in which all reads succeeded. |
+| `--listen` | Optional `GET /healthz` serving the same heartbeat, on a loopback or `100.64.0.0/10` tailnet address only. |
+| `--dry-run`, `--once` | Simulate only, with the heartbeat marked `dryRun` so runners treat the keeper as down. Run one pass and exit. |
+| `RPC_URL` | `https` or `wss`, except on loopback, as for the farmhand. Redacted from errors. |
+| `KEEPER_KEY_FILE`, or `KEEPER_KEYSTORE_FILE` with `KEEPER_PASSWORD_FILE` | The gas-only key: a `0600` hex key file, or an encrypted keystore and its password file. A dry run without a key uses a throwaway key for its heartbeat. |
+
+The heartbeat is `{"payload": "<json>", "signature": "0x..."}`, where the payload names the chain, the keeper address, `issuedAt`, the block, and the counts, and the signature is an EIP-191 personal signature over the exact payload bytes. The runner reads it with `FileHeartbeat` or `HTTPHeartbeat` and accepts it only when it recovers to the configured keeper address on the right chain.
 
 ## Vault ABI
 
