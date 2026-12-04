@@ -2,6 +2,7 @@ package weathervane
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,9 +10,13 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// schemaPath is the shared settings schema. It is the weathervane.v2 schema;
-// this test keeps the Go decoder and the schema in agreement on every fixture.
-const schemaPath = "../../../schemas/farmhands/weathervane.v2.schema.json"
+// schemaPath is the shared weathervane.v2 settings schema and fixtureDir its shared fixtures, which
+// backend/internal/settings and the browser validators also read. This test keeps the Go decoder and the schema in
+// agreement on every fixture.
+const (
+	schemaPath = "../../../schemas/farmhands/weathervane.v2.schema.json"
+	fixtureDir = "../../../schemas/examples/farmhands/weathervane.v2"
+)
 
 func compileSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
@@ -31,15 +36,25 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 
 func readDir(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join("testdata", dir))
+	entries, err := os.ReadDir(filepath.Join(fixtureDir, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[string][]byte{}
 	for _, e := range entries {
-		b, err := os.ReadFile(filepath.Join("testdata", dir, e.Name()))
+		b, err := os.ReadFile(filepath.Join(fixtureDir, dir, e.Name()))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if dir == "rules" {
+			// A rules case wraps the settings document with a permit and the expected rule issues.
+			var c struct {
+				Settings json.RawMessage `json:"settings"`
+			}
+			if err := json.Unmarshal(b, &c); err != nil || len(c.Settings) == 0 {
+				t.Fatalf("rules/%s: no settings: %v", e.Name(), err)
+			}
+			b = c.Settings
 		}
 		out[e.Name()] = b
 	}
@@ -66,9 +81,11 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 				if (serr == nil) != wantSchema {
 					t.Errorf("schema: %v", serr)
 				}
-				// Go accepts exactly the valid fixtures; the rules fixtures pass the schema but break a rule it
-				// states in prose (the asset is not the stable).
-				if (derr == nil) != (dir == "valid") {
+				// Go accepts exactly the valid fixtures and the rules cases whose settings break no context-free
+				// rule; asset-is-stable breaks one the schema states in prose (the asset is not the stable). The
+				// permit rules are backend/internal/settings' and the runner's, not the decoder's.
+				wantGo := dir == "valid" || dir == "rules" && name != "asset-is-stable.json"
+				if (derr == nil) != wantGo {
 					t.Errorf("Go decoder: %v", derr)
 				}
 			})
@@ -77,7 +94,7 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 }
 
 func TestSettingsDecode(t *testing.T) {
-	b, _ := os.ReadFile("testdata/valid/hysteresis-fraction.json")
+	b, _ := os.ReadFile(filepath.Join(fixtureDir, "valid/hysteresis-fraction.json"))
 	s, err := DecodeSettings(b)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +108,7 @@ func TestSettingsDecode(t *testing.T) {
 	if d != s {
 		t.Fatalf("defaults %+v differ from the default document %+v", d, s)
 	}
-	b, _ = os.ReadFile("testdata/valid/base-eth-exit-to-cash.json")
+	b, _ = os.ReadFile(filepath.Join(fixtureDir, "valid/base-eth-exit-to-cash.json"))
 	if s, err = DecodeSettings(b); err != nil || s.FillCostAlertBps != 40 || s.OnPark != OnParkExitToCash || s.NewsGate != GateOff || s.ResumeNonce != 3 {
 		t.Fatalf("settings = %+v %v", s, err)
 	}
@@ -102,7 +119,7 @@ func TestSettingsDecode(t *testing.T) {
 		"model-shadow.json": {ModelShadow, 5500}, "model-on-threshold-60.json": {ModelOn, 6000},
 		"bounds-min.json": {ModelOff, 5000}, "bounds-max.json": {ModelOff, 8000},
 	} {
-		b, _ := os.ReadFile("testdata/valid/" + file)
+		b, _ := os.ReadFile(filepath.Join(fixtureDir, "valid", file))
 		if s, err := DecodeSettings(b); err != nil || s.DecisionModel != want.mode || s.ModelThresholdBps != want.bps {
 			t.Fatalf("%s: %+v %v", file, s, err)
 		}

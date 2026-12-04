@@ -275,6 +275,8 @@ func tokensOf(s Settings) []common.Address {
 		for _, b := range s.Weathervane.Basket {
 			assets = append(assets, b.Asset)
 		}
+	case s.WeathervaneV2 != nil:
+		stable, assets = s.WeathervaneV2.Stable, []string{s.WeathervaneV2.Asset}
 	}
 	out := []common.Address{common.HexToAddress(stable)}
 	for _, a := range assets {

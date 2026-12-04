@@ -6,14 +6,14 @@ import (
 )
 
 // settingsSchemas are the Farmhand settings schemas whose fixtures the browser validators reuse.
-var settingsSchemas = []string{"trench-digger", "balancer", "weathervane"}
+var settingsSchemas = []string{"trench-digger.v1", "balancer.v1", "weathervane.v1", "weathervane.v2"}
 
 // TestSettingsSchemaFixtures checks every settings fixture against its schema: valid/ passes, invalid/ fails, and the
 // settings in every rules/ case pass the schema, because those cases exercise the cross-field rules only.
 func TestSettingsSchemaFixtures(t *testing.T) {
 	for _, fh := range settingsSchemas {
-		s := compile(t, "farmhands/"+fh+".v1.schema.json")
-		dir := "farmhands/" + fh + ".v1/"
+		s := compile(t, "farmhands/"+fh+".schema.json")
+		dir := "farmhands/" + fh + "/"
 		for name, b := range fixtures(t, dir+"valid") {
 			if err := schemaValid(s, b); err != nil {
 				t.Errorf("%s valid/%s: schema rejected it: %v", fh, name, err)

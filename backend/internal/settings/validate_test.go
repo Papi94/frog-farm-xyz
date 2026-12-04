@@ -38,8 +38,8 @@ func readDir(t *testing.T, dir string) map[string][]byte {
 }
 
 func TestEmbeddedSchemasMatchSpec(t *testing.T) {
-	for _, fh := range Farmhands {
-		name := fh + ".v1.schema.json"
+	for _, id := range SchemaIDs {
+		name := id + ".schema.json"
 		spec, err := os.ReadFile(filepath.Join(schemasDir, "farmhands", name))
 		if err != nil {
 			t.Fatal(err)
@@ -119,19 +119,19 @@ func (f *permitFixture) permit(t *testing.T) *Permit {
 // TestFixtures runs the shared fixtures through Check: valid documents pass with no issues, invalid ones fail with
 // schema-invalid, and each rules case yields exactly its expected issues.
 func TestFixtures(t *testing.T) {
-	for _, fh := range Farmhands {
-		dir := filepath.Join(schemasDir, "examples", "farmhands", fh+".v1")
+	for _, fh := range SchemaIDs {
+		dir := filepath.Join(schemasDir, "examples", "farmhands", fh)
 		for name, b := range readDir(t, filepath.Join(dir, "valid")) {
 			s, issues, err := Check(b, nil)
 			if err != nil || len(issues) != 0 {
 				t.Errorf("%s valid/%s: err %v, issues %v", fh, name, err, issues)
 				continue
 			}
-			if s.Farmhand != fh {
-				t.Errorf("%s valid/%s: farmhand %q", fh, name, s.Farmhand)
+			if s.Schema != fh || !strings.HasPrefix(fh, s.Farmhand+".v") {
+				t.Errorf("%s valid/%s: farmhand %q schema %q", fh, name, s.Farmhand, s.Schema)
 			}
-			if (s.TrenchDigger != nil) != (fh == FarmhandTrenchDigger) || (s.Balancer != nil) != (fh == FarmhandBalancer) ||
-				(s.Weathervane != nil) != (fh == FarmhandWeathervane) {
+			if (s.TrenchDigger != nil) != (fh == "trench-digger.v1") || (s.Balancer != nil) != (fh == "balancer.v1") ||
+				(s.Weathervane != nil) != (fh == "weathervane.v1") || (s.WeathervaneV2 != nil) != (fh == "weathervane.v2") {
 				t.Errorf("%s valid/%s: wrong typed member", fh, name)
 			}
 		}
@@ -234,5 +234,35 @@ func TestCheckHashesCanonicalForm(t *testing.T) {
 	again, _, err := Check(s.Canonical, nil)
 	if err != nil || !bytes.Equal(again.Canonical, s.Canonical) || again.Weathervane.Notes != s.Weathervane.Notes {
 		t.Fatal("canonical form is not stable")
+	}
+}
+
+// A document selects its schema by farmhand and schemaVersion: weathervane.v1 and weathervane.v2 both validate, each
+// against its own schema, and an unknown version is schema-invalid at /schemaVersion.
+func TestSchemaVersionSelectsTheSchema(t *testing.T) {
+	v2, err := os.ReadFile(filepath.Join(schemasDir, "examples/farmhands/weathervane.v2/valid/hedera-btc-defaults.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Valid(v2, nil)
+	if err != nil || s.Schema != "weathervane.v2" || s.WeathervaneV2 == nil || s.Weathervane != nil || s.Farmhand != FarmhandWeathervane {
+		t.Fatalf("v2: %+v %v", s, err)
+	}
+	v1, err := os.ReadFile(filepath.Join(schemasDir, "examples/farmhands/weathervane.v1/valid/hedera-btc-eth-notes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Valid(v1, nil); err != nil || s.Schema != "weathervane.v1" || s.Weathervane == nil || s.WeathervaneV2 != nil {
+		t.Fatalf("v1: %+v %v", s, err)
+	}
+	v3 := bytes.Replace(v2, []byte(`"schemaVersion": "2"`), []byte(`"schemaVersion": "3"`), 1)
+	if bytes.Equal(v3, v2) {
+		t.Fatal("fixture spelling changed")
+	}
+	if _, issues, err := Check(v3, nil); err != nil || len(issues) != 1 || issues[0] != (Issue{CodeSchemaInvalid, "/schemaVersion"}) {
+		t.Fatalf("v3: %v %v", issues, err)
+	}
+	if got := tokensOf(s); len(got) != 2 || got[1] != common.HexToAddress(s.WeathervaneV2.Asset) {
+		t.Fatalf("tokens %v", got)
 	}
 }

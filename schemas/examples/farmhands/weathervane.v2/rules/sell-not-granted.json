@@ -1,0 +1,44 @@
+{
+  "description": "Weathervane 2 sells to cash when the trend breaks, so it needs a live asset to stable grant.",
+  "settings": {
+    "schemaVersion": "2",
+    "farmhand": "weathervane",
+    "rulebook": "regime-switch-2.0.0",
+    "chainId": 296,
+    "stable": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    "asset": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+    "maDays": 50,
+    "hysteresisPct": 3,
+    "riskOnSharePct": 60,
+    "rebalanceBandPct": 10,
+    "lossParkPct": 12,
+    "onPark": "hold",
+    "resumeNonce": 0,
+    "decisionModel": "off",
+    "newsGate": "on"
+  },
+  "permit": {
+    "chainId": 296,
+    "now": 1798761600,
+    "stableDecimals": 6,
+    "grants": [
+      {
+        "grantId": "1",
+        "in": "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+        "out": "0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1",
+        "maxAmountPerTrade": "25000000",
+        "totalBudget": "150000000",
+        "expiry": 1799971200,
+        "revoked": false,
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600
+      }
+    ]
+  },
+  "expect": [
+    {
+      "code": "sell-not-granted",
+      "path": "/asset"
+    }
+  ]
+}

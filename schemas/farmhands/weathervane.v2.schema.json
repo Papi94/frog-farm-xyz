@@ -99,7 +99,7 @@
       "maximum": 140
     },
     "decisionModel": {
-      "description": "The pinned decision model, asked about buys only and never about a sell. off: never asked. shadow: asked on every buy proposal; its reading is recorded and changes nothing. on: a buy is skipped when the model's buy probability, averaged over both option orders, is below modelThresholdPct, when the two orders disagree, or when the model fails. It can only skip a buy, never start, enlarge, or hold back a sell. The runner refuses shadow and on without a configured model.",
+      "description": "The pinned decision model, asked about buys only and never about a sell. off: never asked. shadow: asked on every buy proposal; its reading is recorded and changes nothing. on: a buy is skipped when the model's buy probability, averaged over both option orders, is below modelThresholdPct, when an order's top options tie, when the two orders disagree, or when the model fails. It can only skip a buy, never start, enlarge, or hold back a sell. The runner refuses shadow and on without a configured model.",
       "enum": [
         "off",
         "shadow",

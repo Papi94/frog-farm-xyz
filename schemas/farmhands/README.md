@@ -1,26 +1,27 @@
 # Farmhand settings
 
-A Farmhand's **settings** are the owner's routine for it: what to buy, the targets, the pace, and the notes. They are a typed JSON document, validated against `<farmhand>.v1.schema.json`, and they travel inside the owner's hire transaction. They can only make the Farmhand do less than the on-chain permit (the vault's token settings and grants) allows, never more. The design and its rationale are in [design.md](../../design.md), under "Farmhand settings".
+A Farmhand's **settings** are the owner's routine for it: what to buy, the targets, the pace, and the notes. They are a typed JSON document, validated against `<farmhand>.v<schemaVersion>.schema.json`, and they travel inside the owner's hire transaction. They can only make the Farmhand do less than the on-chain permit (the vault's token settings and grants) allows, never more. The design and its rationale are in [design.md](../../design.md), under "Farmhand settings".
 
 | Schema | Farmhand | Rulebook |
 | --- | --- | --- |
 | [trench-digger.v1.schema.json](trench-digger.v1.schema.json) | Trench Digger: buys one or more assets when the price dips by owner-set amounts, never sells. It replaces the earlier Steady Buyer. | `trench-digger-1.0.0` |
 | [balancer.v1.schema.json](balancer.v1.schema.json) | Balancer: target shares per asset plus the stable, a band, a step size | `band-1.1.0` |
-| [weathervane.v1.schema.json](weathervane.v1.schema.json) | Weathervane: a basket with target and trim lines, comfort, decision model, news caution, execution, public notes | `weathervane-btc-1.1.0` |
+| [weathervane.v1.schema.json](weathervane.v1.schema.json) | Weathervane 1.1, the basket accumulator: a basket with target and trim lines, comfort, decision model, news caution, execution, public notes. **Superseded** by weathervane.v2; still validated so earlier settings transactions keep verifying. | `weathervane-btc-1.1.0` |
+| [weathervane.v2.schema.json](weathervane.v2.schema.json) | Weathervane 2, the trend rider: one asset, the moving average length, hysteresis, risk-on share, drift band, park line, `onPark`, `resumeNonce`, the fill cost alert line, the decision model mode and threshold, and the News Gate | `regime-switch-2.0.0` |
 | [stock-trader.v1.schema.json](stock-trader.v1.schema.json) | Stock Trader operating parameters. **Superseded** by the settings schemas above: it predates settings binding and carries the vault and grant IDs, which settings never do. Kept unchanged for the existing orchestrator. | — |
 
-Every settings document carries `schemaVersion` (`"1"`), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the v1 settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
+Every settings document carries `schemaVersion` (`"1"`, or `"2"` for weathervane.v2), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
 
 Value conventions keep one spelling per meaning, so one meaning has one settings hash:
 
 - Addresses are lowercase hex (`^0x[0-9a-f]{40}$`).
 - Amounts are decimal strings in stable units, with no sign, exponent, leading zeros, or trailing fractional zeros (`"10"`, `"12.5"`; not `"10.0"` or `"1e1"`).
-- Counts, days, hours, and the Balancer and Weathervane percentages are JSON integers. The Trench Digger's trigger percentages, `maxSourceGapPct`, and `deeperDipMultiplier` are JSON numbers; their canonical spelling is the JCS one (`7.5`, `2`, not `2.0`).
+- Counts, days, hours, and the Balancer and Weathervane percentages are JSON integers. The Trench Digger's trigger percentages, `maxSourceGapPct`, and `deeperDipMultiplier`, and weathervane.v2's `hysteresisPct`, are JSON numbers; their canonical spelling is the JCS one (`7.5`, `2`, not `2.0`).
 - `notes` (Weathervane only) is 1 to 280 Unicode code points, not UTF-16 units. It excludes C0 and C1 controls, DEL, soft hyphen, zero-width and bidirectional formatting characters, line and paragraph separators, the BOM, and interlinear annotation characters, and it does not start or end with a space. Notes are public on-chain and display-only: they never reach the decision model or a signed report.
 
 ## Fixtures
 
-The fixtures under [../examples/farmhands/](../examples/farmhands/) are the single source for both the Go and the TypeScript validators. For each `<farmhand>.v1`:
+The fixtures under [../examples/farmhands/](../examples/farmhands/) are the single source for both the Go and the TypeScript validators. A document selects its schema by `farmhand` and `schemaVersion`; an unknown version is `schema-invalid` at `/schemaVersion`. For each schema `<farmhand>.v<n>`:
 
 - `valid/*.json`: settings documents that pass the schema and every context-free rule.
 - `invalid/*.json`: settings documents that fail the schema.
@@ -37,7 +38,7 @@ The fixtures under [../examples/farmhands/](../examples/farmhands/) are the sing
 
   `expect` is the complete, ordered list of rule issues; `[]` means the settings are valid. A validator must produce exactly this list.
 
-`backend/internal/schemas` checks every fixture against the schema, and `backend/internal/settings` checks that the Go validator agrees with every fixture.
+`backend/internal/schemas` checks every fixture against the schema, and `backend/internal/settings` checks that the Go validator agrees with every fixture. The weathervane.v2 fixtures are also run through the runner's own decoder (`backend/farmhands/weathervane`).
 
 ### Permit context
 
@@ -76,21 +77,21 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 
 | Order | Code | Applies to | Meaning | Path |
 | --- | --- | --- | --- | --- |
-| 1 | `asset-is-stable` | all | An asset equals `stable`. | `/assets/i` or `/basket/i/asset` |
+| 1 | `asset-is-stable` | all | An asset equals `stable`. | `/assets/i`, `/basket/i/asset`, or `/asset` |
 | 2 | `basket-duplicate-asset` | all | An asset already appeared earlier in the list. | `/assets/i` or `/basket/i/asset` (the later one) |
 | 3 | `trigger-duplicate` | trench-digger | A trigger has the same `kind` and `days` as an earlier one (`drop24hPct` has no `days`). The smaller percentage always fires first, so the other is dead. | `/triggers/i` (the later one) |
 | 4 | `basket-sum` | balancer | The basket targets plus `stableTargetPct` are not 100. | `/basket` |
-| 5 | `basket-target-total` | weathervane | The basket targets sum to more than 90. | `/basket` |
-| 6 | `trim-not-above-target` | weathervane | `trimAbovePct` ≤ `targetPct`. | `/basket/i/trimAbovePct` |
+| 5 | `basket-target-total` | weathervane v1 | The basket targets sum to more than 90. | `/basket` |
+| 6 | `trim-not-above-target` | weathervane v1 | `trimAbovePct` ≤ `targetPct`. | `/basket/i/trimAbovePct` |
 | 7 | `band-outside-range` | balancer | `targetPct − bandPts < 1` or `targetPct + bandPts > 99`. | `/basket/i/targetPct` |
-| 8 | `execution-unavailable` | weathervane | `execution` is `orders`, which needs vault v2. | `/execution` |
+| 8 | `execution-unavailable` | weathervane v1 | `execution` is `orders`, which needs vault v2. | `/execution` |
 | 9 | `chain-mismatch` | all, permit | `chainId` differs from the permit's chain. | `/chainId` |
-| 10 | `buy-not-granted` | all, permit | No live grant `stable → asset`. | `/assets/i` or `/basket/i/asset` |
-| 11 | `sell-not-granted` | balancer, weathervane, permit | No live grant `asset → stable`. | `/basket/i/asset` |
+| 10 | `buy-not-granted` | all, permit | No live grant `stable → asset`. | `/assets/i`, `/basket/i/asset`, or `/asset` |
+| 11 | `sell-not-granted` | balancer, weathervane (v1 and v2), permit | No live grant `asset → stable`. | `/basket/i/asset` or `/asset` |
 | 12 | `amount-precision` | trench-digger, balancer, permit | `buySize` or `stepUsd` has more fractional digits than `stableDecimals`. Reported once. | `/buySize` or `/stepUsd` |
 | 13 | `amount-above-cap` | trench-digger, balancer, permit | For each asset with a live buy grant, in order: the amount in raw units is above the grant's `maxAmountPerTrade` (`/buySize` or `/stepUsd`); then, for the Trench Digger with `deeperDipMultiplier` m, `floor(buySize_raw × m × m)` is above it (`/deeperDipMultiplier`). The multiplication is exact, using the decimal value of m's canonical spelling. Skipped when `amount-precision` failed. | see meaning |
 | 14 | `max-buys-above-rate` | trench-digger, permit | For each asset with a live buy grant: `maxBuysPerDay` is above `maxExecutionsPerWindow × ceil(86400 / windowSeconds)`, the buys the grant's rate limit allows in a day. | `/maxBuysPerDay` |
-| 15 | `token-not-allowed` | all, permit with `tokens` | The token is not whitelisted on the vault, or missing from `tokens`. Its other token rules are skipped. | `/stable`, `/assets/i`, or `/basket/i/asset` |
+| 15 | `token-not-allowed` | all, permit with `tokens` | The token is not whitelisted on the vault, or missing from `tokens`. Its other token rules are skipped. | `/stable`, `/assets/i`, `/basket/i/asset`, or `/asset` |
 | 16 | `oracle-check-disabled` | all, permit with `tokens` | The vault's oracle check is disabled for the token, or it has no feed. A default Farmhand refuses such tokens. Its remaining token rules are skipped. | same |
 | 17 | `spread-above-default` | all, permit with `tokens` | `maxSpreadBps` is above 100, the default. | same |
 | 18 | `staleness-above-default` | all, permit with `tokens` | `maxStaleness` is 0 or above 90000 s, the 24 h heartbeat plus one hour. | same |
