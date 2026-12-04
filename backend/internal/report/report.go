@@ -43,6 +43,13 @@ const (
 	KindDecision         = "decision"
 	KindHold             = "hold"
 	KindExecutionContext = "execution-context"
+
+	// Range-order kinds. Like execution-context they are non-authoritative: each names a txHash, and verifiers
+	// show it only beside the matching on-chain vault event from that transaction.
+	KindOrderPlaced    = "order-placed"
+	KindOrderFilled    = "order-filled"
+	KindOrderCancelled = "order-cancelled"
+	KindFeesCollected  = "fees-collected"
 )
 
 // Limits shared with the envelope schemas.
@@ -68,7 +75,8 @@ var (
 // ValidKind reports whether kind is a defined report kind.
 func ValidKind(kind string) bool {
 	switch kind {
-	case KindDecision, KindHold, KindExecutionContext:
+	case KindDecision, KindHold, KindExecutionContext,
+		KindOrderPlaced, KindOrderFilled, KindOrderCancelled, KindFeesCollected:
 		return true
 	}
 	return false

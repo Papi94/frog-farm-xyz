@@ -251,7 +251,7 @@ func TestReportVectors(t *testing.T) {
 			}
 		})
 	}
-	for _, k := range []string{KindDecision, KindHold, KindExecutionContext} {
+	for _, k := range allKinds {
 		if !kinds[k] {
 			t.Errorf("no report vector for kind %s", k)
 		}
@@ -387,7 +387,7 @@ func TestTypeStringsMatchSpec(t *testing.T) {
 	if d := spec.Domains["FarmhandReport"]; d.Name != ReportDomainName || d.Version != DomainVersion {
 		t.Errorf("report domain %+v", d)
 	}
-	if len(spec.Kinds) != 3 {
+	if len(spec.Kinds) != len(allKinds) {
 		t.Errorf("kinds = %v", spec.Kinds)
 	}
 	for k := range spec.Kinds {
@@ -396,3 +396,7 @@ func TestTypeStringsMatchSpec(t *testing.T) {
 		}
 	}
 }
+
+// allKinds lists every report kind; eip712.json and the vectors must cover each one.
+var allKinds = []string{KindDecision, KindHold, KindExecutionContext, KindOrderPlaced, KindOrderFilled,
+	KindOrderCancelled, KindFeesCollected}

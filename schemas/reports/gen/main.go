@@ -510,6 +510,43 @@ func (g *gen) vectors() (vectorsFile, error) {
 	}
 	f.Reports = []reportVector{r1, r2, r3}
 
+	// Range-order reports, sequences 4 to 7: an order placed, its fees collected at the close, the fill, and a
+	// cancel of a later order. Each names the transaction whose vault event it sits beside. They share the hold's
+	// issuedAt, which the ordering rule allows, so every vector stays inside the indexer's five-minute clock window.
+	openTx := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/open-7")))
+	closeTx := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/close-7")))
+	cancelTx := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/close-8")))
+	paramsHash := hexutil.Encode(crypto.Keccak256([]byte("frog-farm/report-vectors/params")))
+	rangeReports := []struct{ name, desc, kind, payload string }{
+		{"report-order-placed", "A buy range order placed on the v3 WETH/USDC 0.05% pool, sequence 4.", "order-placed",
+			`{"schemaVersion":"1","txHash":"` + openTx + `","positionId":"7","decisionSequence":"1","side":"buy",` +
+				`"venue":"uniswap-v3","poolId":"0x000000000000000000000000d0b53d9277642d899df5c87a3966a349a798f224",` +
+				`"feePips":500,"tickLower":-197310,"tickUpper":-197260,"bandLowE8":"295000000000","bandHighE8":"300000000000",` +
+				`"anchor":{"src":"chainlink","priceE8":"300700000000"},` +
+				`"oracle":{"feed":"0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70","roundId":"18446744073709562001","priceE8":"300700000000"},` +
+				`"ref":{"priceE8":"300650000000","ageS":42},"poolGapBps":4,"nearOffsetBps":30,"widthBps":50,` +
+				`"amountIn":"50000000","notionalE6":"50000000","ttlS":86400,"cancelAt":1798848600,"gasEstE6":"21000",` +
+				`"paramsHash":"` + paramsHash + `","rules":[{"id":"R30","ok":true},{"id":"R31","ok":true},{"id":"R32","ok":true},` +
+				`{"id":"R33","ok":true},{"id":"R34","ok":true},{"id":"R35","ok":true},{"id":"R36","ok":true},{"id":"R37","ok":true}]}`},
+		{"report-fees-collected", "Fees collected as the filled order was closed, sequence 5.", "fees-collected",
+			`{"schemaVersion":"1","txHash":"` + closeTx + `","positionId":"7","assetFees":"1200000000000","quoteFees":"40000",` +
+				`"feesE6":"43600","during":"close"}`},
+		{"report-order-filled", "The order collected by the operator 4 seconds after the cross was seen, sequence 6.", "order-filled",
+			`{"schemaVersion":"1","txHash":"` + closeTx + `","positionId":"7","fillBps":10000,"crossedAtBlock":"23001200",` +
+				`"detectedAtBlock":"23001201","closedAtBlock":"23001202","latencyS":4,"closedBy":"operator",` +
+				`"avgFillE8":"297500000000","recrossed":false,"slaMet":true}`},
+		{"report-order-cancelled", "A later order cancelled at its time limit with 60% filled, sequence 7.", "order-cancelled",
+			`{"schemaVersion":"1","txHash":"` + cancelTx + `","positionId":"8","reason":"ttl","decidedBy":"R33","fillBps":6000,` +
+				`"closedBy":"operator"}`},
+	}
+	for i, rr := range rangeReports {
+		v, err := g.reportVector(rr.name, rr.desc, rr.kind, uint64(4+i), issuedAt0+300, rr.payload, g.reporter)
+		if err != nil {
+			return f, err
+		}
+		f.Reports = append(f.Reports, v)
+	}
+
 	// Negative vectors. Each request must be rejected with expectedError.
 	var neg []negativeVector
 	add := func(n negativeVector, err error) error {

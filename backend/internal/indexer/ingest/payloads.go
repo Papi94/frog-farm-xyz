@@ -23,6 +23,12 @@ var payloadSchemaFiles = map[string]string{
 	report.KindDecision:         "payloads/decision.v1.schema.json",
 	report.KindHold:             "payloads/hold.v1.schema.json",
 	report.KindExecutionContext: "payloads/execution-context.v1.schema.json",
+	// Range-order kinds are stored as Farmhand claims. Like execution-context they name a txHash; readers show them
+	// only beside the matching position event from that transaction.
+	report.KindOrderPlaced:    "payloads/order-placed.v1.schema.json",
+	report.KindOrderFilled:    "payloads/order-filled.v1.schema.json",
+	report.KindOrderCancelled: "payloads/order-cancelled.v1.schema.json",
+	report.KindFeesCollected:  "payloads/fees-collected.v1.schema.json",
 }
 
 // PayloadValidator checks payload bytes against the kind's JSON Schema.

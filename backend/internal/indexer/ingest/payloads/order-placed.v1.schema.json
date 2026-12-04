@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:reports:payloads:order-placed:v1",
+  "title": "Farmhand report payload: range order placed, version 1",
+  "description": "Signed with kind \"order-placed\". The runner opened a one-token range order. Non-authoritative, like execution-context: the indexer and UI show it only next to the matching on-chain PositionOpened event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts come only from that event. Integers that can exceed 2^53 (amounts, prices, USD values, ids, block numbers) are decimal strings; bounded small integers (basis points, ticks, fee pips, seconds, unix times) are JSON integers. No free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "txHash",
+    "positionId",
+    "decisionSequence",
+    "side",
+    "venue",
+    "poolId",
+    "feePips",
+    "tickLower",
+    "tickUpper",
+    "bandLowE8",
+    "bandHighE8",
+    "anchor",
+    "oracle",
+    "ref",
+    "poolGapBps",
+    "nearOffsetBps",
+    "widthBps",
+    "amountIn",
+    "notionalE6",
+    "ttlS",
+    "cancelAt",
+    "gasEstE6",
+    "paramsHash",
+    "rules"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "txHash": {
+      "description": "The openPosition transaction.",
+      "$ref": "#/$defs/bytes32"
+    },
+    "positionId": {
+      "description": "The vault's position id from PositionOpened.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "decisionSequence": {
+      "description": "Advisory: the sequence of the decision report for the same grant that this order carries out, as a decimal uint64 string.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "side": {
+      "description": "buy deposits the quote token in a band below the price; sell deposits the asset in a band above it.",
+      "enum": [
+        "buy",
+        "sell"
+      ]
+    },
+    "venue": {
+      "enum": [
+        "uniswap-v3",
+        "uniswap-v4"
+      ]
+    },
+    "poolId": {
+      "description": "The v4 PoolId, or the v3 pool address as a left-padded bytes32.",
+      "$ref": "#/$defs/bytes32"
+    },
+    "feePips": {
+      "description": "The pool fee in hundredths of a basis point (500 is 0.05%).",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "tickLower": {
+      "type": "integer",
+      "minimum": -887272,
+      "maximum": 887272
+    },
+    "tickUpper": {
+      "type": "integer",
+      "minimum": -887272,
+      "maximum": 887272
+    },
+    "bandLowE8": {
+      "description": "The band's low edge in quote per asset, scaled by 1e8.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "bandHighE8": {
+      "description": "The band's high edge in quote per asset, scaled by 1e8.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "anchor": {
+      "description": "The price the band was measured from: the lowest of Chainlink, REF, and the pool for a buy, the highest for a sell.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "priceE8"
+      ],
+      "properties": {
+        "src": {
+          "enum": [
+            "chainlink",
+            "ref",
+            "pool"
+          ]
+        },
+        "priceE8": {
+          "$ref": "#/$defs/positiveUint"
+        }
+      }
+    },
+    "oracle": {
+      "description": "The Chainlink round used, priced in quote per asset.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "feed",
+        "roundId",
+        "priceE8"
+      ],
+      "properties": {
+        "feed": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
+        },
+        "roundId": {
+          "$ref": "#/$defs/positiveUint"
+        },
+        "priceE8": {
+          "$ref": "#/$defs/positiveUint"
+        }
+      }
+    },
+    "ref": {
+      "description": "The off-chain reference price and its age.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "priceE8",
+        "ageS"
+      ],
+      "properties": {
+        "priceE8": {
+          "$ref": "#/$defs/positiveUint"
+        },
+        "ageS": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      }
+    },
+    "poolGapBps": {
+      "description": "The larger of the pool's gaps to Chainlink and to REF at placement.",
+      "$ref": "#/$defs/bps"
+    },
+    "nearOffsetBps": {
+      "description": "How far the band's near edge is from the Chainlink price.",
+      "$ref": "#/$defs/bps"
+    },
+    "widthBps": {
+      "description": "The band width.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "amountIn": {
+      "description": "The deposit in raw units of the deposit token.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "notionalE6": {
+      "description": "The deposit's USD value at the oracle, scaled by 1e6.",
+      "$ref": "#/$defs/positiveUint"
+    },
+    "ttlS": {
+      "description": "The order's time limit in seconds (R33).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 31536000
+    },
+    "cancelAt": {
+      "description": "Unix time at which the runner cancels the order if it has not filled.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1099511627775
+    },
+    "gasEstE6": {
+      "description": "Estimated gas for the open and the close in USD, scaled by 1e6.",
+      "$ref": "#/$defs/uint"
+    },
+    "paramsHash": {
+      "description": "The strategy parameters' hash.",
+      "$ref": "#/$defs/bytes32"
+    },
+    "rules": {
+      "description": "The R30 to R37 rows by id and outcome only.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ok"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^R3[0-7]$"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "uint": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "bps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    }
+  }
+}

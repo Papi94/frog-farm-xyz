@@ -28,6 +28,14 @@ func ValidatePayload(kind string, b []byte) error {
 		spec = holdPayload
 	case KindExecutionContext:
 		spec = executionContextPayload
+	case KindOrderPlaced:
+		spec = orderPlacedPayload
+	case KindOrderFilled:
+		spec = orderFilledPayload
+	case KindOrderCancelled:
+		spec = orderCancelledPayload
+	case KindFeesCollected:
+		spec = feesCollectedPayload
 	default:
 		return malformed("unknown kind")
 	}
@@ -57,6 +65,8 @@ var (
 	strategyVerRe   = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}$`)
 	safeTextRe      = regexp.MustCompile(`^[ ,;()]*([A-Za-z0-9_'#%+=<>-]{1,24}[ ,;()]+)*[A-Za-z0-9_'#%+=<>-]{0,24}$`)
 	decisionSeqRe   = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	ruleIDRe        = regexp.MustCompile(`^R3[0-7]$`)
+	decidedByRe     = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,15}$`)
 	maxUnixTimeRat  = new(big.Rat).SetInt64(maxUnixTime)
 	oneRat, zeroRat = big.NewRat(1, 1), new(big.Rat)
 )
@@ -230,6 +240,21 @@ func unixTime(raw json.RawMessage) error {
 	return nil
 }
 
+// intRange accepts a JSON number that is an integer within [lo, hi]. As in JSON Schema, 1.0 and 1e0 count as 1.
+func intRange(lo, hi int64) checker {
+	loR, hiR := new(big.Rat).SetInt64(lo), new(big.Rat).SetInt64(hi)
+	return func(raw json.RawMessage) error {
+		r, err := number(raw)
+		if err != nil {
+			return err
+		}
+		if !r.IsInt() || r.Cmp(loR) < 0 || r.Cmp(hiR) > 0 {
+			return fmt.Errorf("must be an integer within [%d, %d]", lo, hi)
+		}
+		return nil
+	}
+}
+
 func array(maxItems int, item checker) checker {
 	return func(raw json.RawMessage) error {
 		var items []json.RawMessage
@@ -321,4 +346,103 @@ var executionContextPayload = object{
 	"simulatedAmountOut": opt(uintField),
 	"quotedAmountOut":    opt(positiveField),
 	"note":               opt(safeTextField),
+}
+
+// Range-order payload limits, shared with schemas/reports/payloads/order-*.v1 and fees-collected.v1.
+const (
+	maxTick        = 887272
+	maxFeePips     = 1_000_000
+	maxBps         = 10_000
+	maxTTLSeconds  = 31_536_000
+	maxRefAgeS     = 86_400
+	maxRules       = 8
+	maxLatencyS    = maxUnixTime
+	orderSideBuy   = "buy"
+	orderSideSell  = "sell"
+	venueUniswapV3 = "uniswap-v3"
+	venueUniswapV4 = "uniswap-v4"
+)
+
+var (
+	seqField      = pattern(decisionSeqRe, 0)
+	tickField     = intRange(-maxTick, maxTick)
+	bpsField      = intRange(0, maxBps)
+	closedByField = enum("operator", "keeper", "anyone", "owner")
+)
+
+var orderPlacedPayload = object{
+	"schemaVersion":    req(constString("1")),
+	"txHash":           req(bytes32Field),
+	"positionId":       req(positiveField),
+	"decisionSequence": req(seqField),
+	"side":             req(enum(orderSideBuy, orderSideSell)),
+	"venue":            req(enum(venueUniswapV3, venueUniswapV4)),
+	"poolId":           req(bytes32Field),
+	"feePips":          req(intRange(0, maxFeePips)),
+	"tickLower":        req(tickField),
+	"tickUpper":        req(tickField),
+	"bandLowE8":        req(positiveField),
+	"bandHighE8":       req(positiveField),
+	"anchor": req(object{
+		"src":     req(enum("chainlink", "ref", "pool")),
+		"priceE8": req(positiveField),
+	}.check),
+	"oracle": req(object{
+		"feed":    req(addressField),
+		"roundId": req(positiveField),
+		"priceE8": req(positiveField),
+	}.check),
+	"ref": req(object{
+		"priceE8": req(positiveField),
+		"ageS":    req(intRange(0, maxRefAgeS)),
+	}.check),
+	"poolGapBps":    req(bpsField),
+	"nearOffsetBps": req(bpsField),
+	"widthBps":      req(intRange(1, maxBps)),
+	"amountIn":      req(positiveField),
+	"notionalE6":    req(positiveField),
+	"ttlS":          req(intRange(1, maxTTLSeconds)),
+	"cancelAt":      req(unixTime),
+	"gasEstE6":      req(uintField),
+	"paramsHash":    req(bytes32Field),
+	"rules": req(array(maxRules, object{
+		"id": req(pattern(ruleIDRe, 0)),
+		"ok": req(boolean),
+	}.check)),
+}
+
+var orderFilledPayload = object{
+	"schemaVersion":   req(constString("1")),
+	"txHash":          req(bytes32Field),
+	"positionId":      req(positiveField),
+	"fillBps":         req(bpsField),
+	"crossedAtBlock":  req(positiveField),
+	"detectedAtBlock": req(positiveField),
+	"closedAtBlock":   req(positiveField),
+	"latencyS":        req(intRange(0, maxLatencyS)),
+	"closedBy":        req(closedByField),
+	"avgFillE8":       opt(positiveField),
+	"recrossed":       req(boolean),
+	"slaMet":          req(boolean),
+}
+
+var orderCancelledPayload = object{
+	"schemaVersion": req(constString("1")),
+	"txHash":        req(bytes32Field),
+	"positionId":    req(positiveField),
+	"reason": req(enum("ttl", "rule-block", "guard", "parked", "revoked", "expired", "keeper-unwind", "owner",
+		"restart")),
+	"decidedBy": opt(pattern(decidedByRe, 0)),
+	"fillBps":   req(bpsField),
+	"closedBy":  req(closedByField),
+}
+
+var feesCollectedPayload = object{
+	"schemaVersion": req(constString("1")),
+	"txHash":        req(bytes32Field),
+	"positionId":    req(positiveField),
+	"assetFees":     req(uintField),
+	"quoteFees":     req(uintField),
+	"feesE6":        opt(uintField),
+	"during":        req(enum("close", "collect")),
 }

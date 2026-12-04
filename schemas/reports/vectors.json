@@ -519,6 +519,426 @@
         "signature": "0x7d90c31de8f4a791f4ef40c42295238740b32036fc4491c90fb8f57dc293cc4366555ba92cea03b16d51b58e28db13ca3e3e8ec0bcfd425ae18c3280ba2e73c81c",
         "payloadBase64": "ewogICJzY2hlbWFWZXJzaW9uIjogIjEiLAogICJzdHJhdGVneSI6IHsibmFtZSI6ICJzdG9jay10cmFkZXIiLCAidmVyc2lvbiI6ICIxLjAuMCJ9LAogICJyZWFzb25Db2RlIjogIm1hcmtldC1ob3VycyIsCiAgInN1bW1hcnkiOiAibWFya2V0IGNsb3NlZCAob3V0c2lkZSB0aGUgY29uZmlndXJlZCBzZXNzaW9uKSIsCiAgImNoZWNrcyI6IFt7Im5hbWUiOiAic25hcHNob3QtYmluZGluZyIsICJvayI6IHRydWV9LCB7Im5hbWUiOiAibWFya2V0LWhvdXJzIiwgIm9rIjogZmFsc2V9XQp9Cg=="
       }
+    },
+    {
+      "name": "report-order-placed",
+      "description": "A buy range order placed on the v3 WETH/USDC 0.05% pool, sequence 4.",
+      "payload": "{\"schemaVersion\":\"1\",\"txHash\":\"0x8470064fb78b326c31bd1f40c1d709a428844c043dd87fe995113ef12d765dd8\",\"positionId\":\"7\",\"decisionSequence\":\"1\",\"side\":\"buy\",\"venue\":\"uniswap-v3\",\"poolId\":\"0x000000000000000000000000d0b53d9277642d899df5c87a3966a349a798f224\",\"feePips\":500,\"tickLower\":-197310,\"tickUpper\":-197260,\"bandLowE8\":\"295000000000\",\"bandHighE8\":\"300000000000\",\"anchor\":{\"src\":\"chainlink\",\"priceE8\":\"300700000000\"},\"oracle\":{\"feed\":\"0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70\",\"roundId\":\"18446744073709562001\",\"priceE8\":\"300700000000\"},\"ref\":{\"priceE8\":\"300650000000\",\"ageS\":42},\"poolGapBps\":4,\"nearOffsetBps\":30,\"widthBps\":50,\"amountIn\":\"50000000\",\"notionalE6\":\"50000000\",\"ttlS\":86400,\"cancelAt\":1798848600,\"gasEstE6\":\"21000\",\"paramsHash\":\"0xcb1beb40f1fb7981379cba3fff053bc4082e42d936acea1d8878347cecc4d11b\",\"rules\":[{\"id\":\"R30\",\"ok\":true},{\"id\":\"R31\",\"ok\":true},{\"id\":\"R32\",\"ok\":true},{\"id\":\"R33\",\"ok\":true},{\"id\":\"R34\",\"ok\":true},{\"id\":\"R35\",\"ok\":true},{\"id\":\"R36\",\"ok\":true},{\"id\":\"R37\",\"ok\":true}]}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4ODQ3MDA2NGZiNzhiMzI2YzMxYmQxZjQwYzFkNzA5YTQyODg0NGMwNDNkZDg3ZmU5OTUxMTNlZjEyZDc2NWRkOCIsInBvc2l0aW9uSWQiOiI3IiwiZGVjaXNpb25TZXF1ZW5jZSI6IjEiLCJzaWRlIjoiYnV5IiwidmVudWUiOiJ1bmlzd2FwLXYzIiwicG9vbElkIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBkMGI1M2Q5Mjc3NjQyZDg5OWRmNWM4N2EzOTY2YTM0OWE3OThmMjI0IiwiZmVlUGlwcyI6NTAwLCJ0aWNrTG93ZXIiOi0xOTczMTAsInRpY2tVcHBlciI6LTE5NzI2MCwiYmFuZExvd0U4IjoiMjk1MDAwMDAwMDAwIiwiYmFuZEhpZ2hFOCI6IjMwMDAwMDAwMDAwMCIsImFuY2hvciI6eyJzcmMiOiJjaGFpbmxpbmsiLCJwcmljZUU4IjoiMzAwNzAwMDAwMDAwIn0sIm9yYWNsZSI6eyJmZWVkIjoiMHg3MTA0MWRkZGFkMzU5NUY5Q0VkM0RjQ0ZCZTNEMUY0YjBhMTZCYjcwIiwicm91bmRJZCI6IjE4NDQ2NzQ0MDczNzA5NTYyMDAxIiwicHJpY2VFOCI6IjMwMDcwMDAwMDAwMCJ9LCJyZWYiOnsicHJpY2VFOCI6IjMwMDY1MDAwMDAwMCIsImFnZVMiOjQyfSwicG9vbEdhcEJwcyI6NCwibmVhck9mZnNldEJwcyI6MzAsIndpZHRoQnBzIjo1MCwiYW1vdW50SW4iOiI1MDAwMDAwMCIsIm5vdGlvbmFsRTYiOiI1MDAwMDAwMCIsInR0bFMiOjg2NDAwLCJjYW5jZWxBdCI6MTc5ODg0ODYwMCwiZ2FzRXN0RTYiOiIyMTAwMCIsInBhcmFtc0hhc2giOiIweGNiMWJlYjQwZjFmYjc5ODEzNzljYmEzZmZmMDUzYmM0MDgyZTQyZDkzNmFjZWExZDg4NzgzNDdjZWNjNGQxMWIiLCJydWxlcyI6W3siaWQiOiJSMzAiLCJvayI6dHJ1ZX0seyJpZCI6IlIzMSIsIm9rIjp0cnVlfSx7ImlkIjoiUjMyIiwib2siOnRydWV9LHsiaWQiOiJSMzMiLCJvayI6dHJ1ZX0seyJpZCI6IlIzNCIsIm9rIjp0cnVlfSx7ImlkIjoiUjM1Iiwib2siOnRydWV9LHsiaWQiOiJSMzYiLCJvayI6dHJ1ZX0seyJpZCI6IlIzNyIsIm9rIjp0cnVlfV19",
+      "payloadHash": "0x2915e823da1f3cfb23250f6fcc373936e50d52af112af2ccc25955d802fc58da",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "4",
+          "issuedAt": "1798761900",
+          "kind": "order-placed",
+          "payloadHash": "0x2915e823da1f3cfb23250f6fcc373936e50d52af112af2ccc25955d802fc58da"
+        }
+      },
+      "structHash": "0x8aa34e87cde18b309468615c2e91fed2fe79584cf4551e70044deddf727fb8f6",
+      "digest": "0xcb3447a99fa635b69a399acc9eb4b2eb3458846c5beba6d8f61b70df1aa39f7f",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0x2be0fbe48f72770f637c99b1d7f6bf4924d6c4ebef30cb049a411127d7e518e3",
+        "s": "0x793ca8c11c76a6002674a8d85a1eac8b146e74fca7a895b24221a70a96b1ad67",
+        "v": 27,
+        "hex": "0x2be0fbe48f72770f637c99b1d7f6bf4924d6c4ebef30cb049a411127d7e518e3793ca8c11c76a6002674a8d85a1eac8b146e74fca7a895b24221a70a96b1ad671b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "4",
+          "issuedAt": "1798761900",
+          "kind": "order-placed",
+          "payloadHash": "0x2915e823da1f3cfb23250f6fcc373936e50d52af112af2ccc25955d802fc58da"
+        },
+        "signature": "0x2be0fbe48f72770f637c99b1d7f6bf4924d6c4ebef30cb049a411127d7e518e3793ca8c11c76a6002674a8d85a1eac8b146e74fca7a895b24221a70a96b1ad671b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4ODQ3MDA2NGZiNzhiMzI2YzMxYmQxZjQwYzFkNzA5YTQyODg0NGMwNDNkZDg3ZmU5OTUxMTNlZjEyZDc2NWRkOCIsInBvc2l0aW9uSWQiOiI3IiwiZGVjaXNpb25TZXF1ZW5jZSI6IjEiLCJzaWRlIjoiYnV5IiwidmVudWUiOiJ1bmlzd2FwLXYzIiwicG9vbElkIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBkMGI1M2Q5Mjc3NjQyZDg5OWRmNWM4N2EzOTY2YTM0OWE3OThmMjI0IiwiZmVlUGlwcyI6NTAwLCJ0aWNrTG93ZXIiOi0xOTczMTAsInRpY2tVcHBlciI6LTE5NzI2MCwiYmFuZExvd0U4IjoiMjk1MDAwMDAwMDAwIiwiYmFuZEhpZ2hFOCI6IjMwMDAwMDAwMDAwMCIsImFuY2hvciI6eyJzcmMiOiJjaGFpbmxpbmsiLCJwcmljZUU4IjoiMzAwNzAwMDAwMDAwIn0sIm9yYWNsZSI6eyJmZWVkIjoiMHg3MTA0MWRkZGFkMzU5NUY5Q0VkM0RjQ0ZCZTNEMUY0YjBhMTZCYjcwIiwicm91bmRJZCI6IjE4NDQ2NzQ0MDczNzA5NTYyMDAxIiwicHJpY2VFOCI6IjMwMDcwMDAwMDAwMCJ9LCJyZWYiOnsicHJpY2VFOCI6IjMwMDY1MDAwMDAwMCIsImFnZVMiOjQyfSwicG9vbEdhcEJwcyI6NCwibmVhck9mZnNldEJwcyI6MzAsIndpZHRoQnBzIjo1MCwiYW1vdW50SW4iOiI1MDAwMDAwMCIsIm5vdGlvbmFsRTYiOiI1MDAwMDAwMCIsInR0bFMiOjg2NDAwLCJjYW5jZWxBdCI6MTc5ODg0ODYwMCwiZ2FzRXN0RTYiOiIyMTAwMCIsInBhcmFtc0hhc2giOiIweGNiMWJlYjQwZjFmYjc5ODEzNzljYmEzZmZmMDUzYmM0MDgyZTQyZDkzNmFjZWExZDg4NzgzNDdjZWNjNGQxMWIiLCJydWxlcyI6W3siaWQiOiJSMzAiLCJvayI6dHJ1ZX0seyJpZCI6IlIzMSIsIm9rIjp0cnVlfSx7ImlkIjoiUjMyIiwib2siOnRydWV9LHsiaWQiOiJSMzMiLCJvayI6dHJ1ZX0seyJpZCI6IlIzNCIsIm9rIjp0cnVlfSx7ImlkIjoiUjM1Iiwib2siOnRydWV9LHsiaWQiOiJSMzYiLCJvayI6dHJ1ZX0seyJpZCI6IlIzNyIsIm9rIjp0cnVlfV19"
+      }
+    },
+    {
+      "name": "report-fees-collected",
+      "description": "Fees collected as the filled order was closed, sequence 5.",
+      "payload": "{\"schemaVersion\":\"1\",\"txHash\":\"0xb917d1b9b760f59ed1bacdddce97c1cbb46ff25485813b6185e21cf09228376c\",\"positionId\":\"7\",\"assetFees\":\"1200000000000\",\"quoteFees\":\"40000\",\"feesE6\":\"43600\",\"during\":\"close\"}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4YjkxN2QxYjliNzYwZjU5ZWQxYmFjZGRkY2U5N2MxY2JiNDZmZjI1NDg1ODEzYjYxODVlMjFjZjA5MjI4Mzc2YyIsInBvc2l0aW9uSWQiOiI3IiwiYXNzZXRGZWVzIjoiMTIwMDAwMDAwMDAwMCIsInF1b3RlRmVlcyI6IjQwMDAwIiwiZmVlc0U2IjoiNDM2MDAiLCJkdXJpbmciOiJjbG9zZSJ9",
+      "payloadHash": "0xbda2bc3041edabd3d8c083537678107c6e913aa65af55dc893c6e4d0d06b1945",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "5",
+          "issuedAt": "1798761900",
+          "kind": "fees-collected",
+          "payloadHash": "0xbda2bc3041edabd3d8c083537678107c6e913aa65af55dc893c6e4d0d06b1945"
+        }
+      },
+      "structHash": "0x41da71891d06eee963f6d7ca6e83054f8addc52a8432f4f7a37610a1468ca920",
+      "digest": "0xc81f1f445f6df902b021f27c05857520b2ddb37379d9e7f176d73aa7e1c0c20b",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xf223f832335828542d7737a835014886cce91d633a3f146a080fb1c6b6efe684",
+        "s": "0x1d000ab559afc14342a4eca00b7680fdd0266658aef5a4483df7afaa911a8f4c",
+        "v": 28,
+        "hex": "0xf223f832335828542d7737a835014886cce91d633a3f146a080fb1c6b6efe6841d000ab559afc14342a4eca00b7680fdd0266658aef5a4483df7afaa911a8f4c1c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "5",
+          "issuedAt": "1798761900",
+          "kind": "fees-collected",
+          "payloadHash": "0xbda2bc3041edabd3d8c083537678107c6e913aa65af55dc893c6e4d0d06b1945"
+        },
+        "signature": "0xf223f832335828542d7737a835014886cce91d633a3f146a080fb1c6b6efe6841d000ab559afc14342a4eca00b7680fdd0266658aef5a4483df7afaa911a8f4c1c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4YjkxN2QxYjliNzYwZjU5ZWQxYmFjZGRkY2U5N2MxY2JiNDZmZjI1NDg1ODEzYjYxODVlMjFjZjA5MjI4Mzc2YyIsInBvc2l0aW9uSWQiOiI3IiwiYXNzZXRGZWVzIjoiMTIwMDAwMDAwMDAwMCIsInF1b3RlRmVlcyI6IjQwMDAwIiwiZmVlc0U2IjoiNDM2MDAiLCJkdXJpbmciOiJjbG9zZSJ9"
+      }
+    },
+    {
+      "name": "report-order-filled",
+      "description": "The order collected by the operator 4 seconds after the cross was seen, sequence 6.",
+      "payload": "{\"schemaVersion\":\"1\",\"txHash\":\"0xb917d1b9b760f59ed1bacdddce97c1cbb46ff25485813b6185e21cf09228376c\",\"positionId\":\"7\",\"fillBps\":10000,\"crossedAtBlock\":\"23001200\",\"detectedAtBlock\":\"23001201\",\"closedAtBlock\":\"23001202\",\"latencyS\":4,\"closedBy\":\"operator\",\"avgFillE8\":\"297500000000\",\"recrossed\":false,\"slaMet\":true}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4YjkxN2QxYjliNzYwZjU5ZWQxYmFjZGRkY2U5N2MxY2JiNDZmZjI1NDg1ODEzYjYxODVlMjFjZjA5MjI4Mzc2YyIsInBvc2l0aW9uSWQiOiI3IiwiZmlsbEJwcyI6MTAwMDAsImNyb3NzZWRBdEJsb2NrIjoiMjMwMDEyMDAiLCJkZXRlY3RlZEF0QmxvY2siOiIyMzAwMTIwMSIsImNsb3NlZEF0QmxvY2siOiIyMzAwMTIwMiIsImxhdGVuY3lTIjo0LCJjbG9zZWRCeSI6Im9wZXJhdG9yIiwiYXZnRmlsbEU4IjoiMjk3NTAwMDAwMDAwIiwicmVjcm9zc2VkIjpmYWxzZSwic2xhTWV0Ijp0cnVlfQ==",
+      "payloadHash": "0x017223df7c51469ba3eb9bb6f98f5036d32b227c19c4bee390c35baafbbf959b",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "6",
+          "issuedAt": "1798761900",
+          "kind": "order-filled",
+          "payloadHash": "0x017223df7c51469ba3eb9bb6f98f5036d32b227c19c4bee390c35baafbbf959b"
+        }
+      },
+      "structHash": "0xf846b1c268ed7885806e663b2ca19311920ae8ed04a70787c390bb9c1d79056a",
+      "digest": "0x513046f7e674d30b5986ce76347ba9b6343511acc7e6077fe5968cd64e55f1f3",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xd7840bcbe6b46fe1588e385f5a8ae7ec5aa0375bac5c2b934123bcb2ea2ac150",
+        "s": "0x3b4fd8ddd9fe35d1c2246d20d28f43af3868ce3f7bb95093043a10fc3ead02b6",
+        "v": 27,
+        "hex": "0xd7840bcbe6b46fe1588e385f5a8ae7ec5aa0375bac5c2b934123bcb2ea2ac1503b4fd8ddd9fe35d1c2246d20d28f43af3868ce3f7bb95093043a10fc3ead02b61b"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "6",
+          "issuedAt": "1798761900",
+          "kind": "order-filled",
+          "payloadHash": "0x017223df7c51469ba3eb9bb6f98f5036d32b227c19c4bee390c35baafbbf959b"
+        },
+        "signature": "0xd7840bcbe6b46fe1588e385f5a8ae7ec5aa0375bac5c2b934123bcb2ea2ac1503b4fd8ddd9fe35d1c2246d20d28f43af3868ce3f7bb95093043a10fc3ead02b61b",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4YjkxN2QxYjliNzYwZjU5ZWQxYmFjZGRkY2U5N2MxY2JiNDZmZjI1NDg1ODEzYjYxODVlMjFjZjA5MjI4Mzc2YyIsInBvc2l0aW9uSWQiOiI3IiwiZmlsbEJwcyI6MTAwMDAsImNyb3NzZWRBdEJsb2NrIjoiMjMwMDEyMDAiLCJkZXRlY3RlZEF0QmxvY2siOiIyMzAwMTIwMSIsImNsb3NlZEF0QmxvY2siOiIyMzAwMTIwMiIsImxhdGVuY3lTIjo0LCJjbG9zZWRCeSI6Im9wZXJhdG9yIiwiYXZnRmlsbEU4IjoiMjk3NTAwMDAwMDAwIiwicmVjcm9zc2VkIjpmYWxzZSwic2xhTWV0Ijp0cnVlfQ=="
+      }
+    },
+    {
+      "name": "report-order-cancelled",
+      "description": "A later order cancelled at its time limit with 60% filled, sequence 7.",
+      "payload": "{\"schemaVersion\":\"1\",\"txHash\":\"0x10844dc29162c6599bc0d863b027ae1145ea9cb58793ba83bde97ec5ef82c50b\",\"positionId\":\"8\",\"reason\":\"ttl\",\"decidedBy\":\"R33\",\"fillBps\":6000,\"closedBy\":\"operator\"}",
+      "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4MTA4NDRkYzI5MTYyYzY1OTliYzBkODYzYjAyN2FlMTE0NWVhOWNiNTg3OTNiYTgzYmRlOTdlYzVlZjgyYzUwYiIsInBvc2l0aW9uSWQiOiI4IiwicmVhc29uIjoidHRsIiwiZGVjaWRlZEJ5IjoiUjMzIiwiZmlsbEJwcyI6NjAwMCwiY2xvc2VkQnkiOiJvcGVyYXRvciJ9",
+      "payloadHash": "0x562618d187fc49545d68f50d0d84b46695f6f3cf3d189764cd8d7d9fd77e743a",
+      "typedData": {
+        "types": {
+          "EIP712Domain": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "version",
+              "type": "string"
+            },
+            {
+              "name": "chainId",
+              "type": "uint256"
+            },
+            {
+              "name": "verifyingContract",
+              "type": "address"
+            }
+          ],
+          "FarmhandReport": [
+            {
+              "name": "vault",
+              "type": "address"
+            },
+            {
+              "name": "grantId",
+              "type": "uint256"
+            },
+            {
+              "name": "operator",
+              "type": "address"
+            },
+            {
+              "name": "reporter",
+              "type": "address"
+            },
+            {
+              "name": "sequence",
+              "type": "uint64"
+            },
+            {
+              "name": "issuedAt",
+              "type": "uint64"
+            },
+            {
+              "name": "kind",
+              "type": "string"
+            },
+            {
+              "name": "payloadHash",
+              "type": "bytes32"
+            }
+          ]
+        },
+        "primaryType": "FarmhandReport",
+        "domain": {
+          "name": "Frog Farm Report",
+          "version": "1",
+          "chainId": 8453,
+          "verifyingContract": "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+        },
+        "message": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "7",
+          "issuedAt": "1798761900",
+          "kind": "order-cancelled",
+          "payloadHash": "0x562618d187fc49545d68f50d0d84b46695f6f3cf3d189764cd8d7d9fd77e743a"
+        }
+      },
+      "structHash": "0x073917d5c1999a0e2b798a057bba7acb1ee423684963541161299c696143b205",
+      "digest": "0x96c48004c5adb4e0605d88b467e3037372010759df3a19cda6050ca2f6fe416e",
+      "signer": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "signature": {
+        "r": "0xd760705a2c890f59999de991cc94cefdfb05623088d8f61df74199f7759d2de8",
+        "s": "0x3a639c996115c980f205f8f23dbc8f28388f62c2a1900aac9cdde23268f7a0e5",
+        "v": 28,
+        "hex": "0xd760705a2c890f59999de991cc94cefdfb05623088d8f61df74199f7759d2de83a639c996115c980f205f8f23dbc8f28388f62c2a1900aac9cdde23268f7a0e51c"
+      },
+      "request": {
+        "schemaVersion": "1",
+        "chainId": 8453,
+        "report": {
+          "vault": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+          "grantId": "1",
+          "operator": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "reporter": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "sequence": "7",
+          "issuedAt": "1798761900",
+          "kind": "order-cancelled",
+          "payloadHash": "0x562618d187fc49545d68f50d0d84b46695f6f3cf3d189764cd8d7d9fd77e743a"
+        },
+        "signature": "0xd760705a2c890f59999de991cc94cefdfb05623088d8f61df74199f7759d2de83a639c996115c980f205f8f23dbc8f28388f62c2a1900aac9cdde23268f7a0e51c",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoiMSIsInR4SGFzaCI6IjB4MTA4NDRkYzI5MTYyYzY1OTliYzBkODYzYjAyN2FlMTE0NWVhOWNiNTg3OTNiYTgzYmRlOTdlYzVlZjgyYzUwYiIsInBvc2l0aW9uSWQiOiI4IiwicmVhc29uIjoidHRsIiwiZGVjaWRlZEJ5IjoiUjMzIiwiZmlsbEJwcyI6NjAwMCwiY2xvc2VkQnkiOiJvcGVyYXRvciJ9"
+      }
     }
   ],
   "negative": [

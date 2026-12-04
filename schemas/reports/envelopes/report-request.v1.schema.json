@@ -109,7 +109,11 @@
           "enum": [
             "decision",
             "hold",
-            "execution-context"
+            "execution-context",
+            "order-placed",
+            "order-filled",
+            "order-cancelled",
+            "fees-collected"
           ]
         },
         "payloadHash": {
