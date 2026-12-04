@@ -2,6 +2,9 @@
   "chainId": 296,
   "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
   "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+  "planKind": "hosted",
+  "settingsStatus": "verified",
+  "settingsInvalidCode": null,
   "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
   "liveness": {
     "status": "live",
