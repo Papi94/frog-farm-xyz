@@ -1,0 +1,265 @@
+{
+  "description": "Golden vectors for the Farmhand cost basis (backend/farmhand/costbasis, design.md 'Trench Digger exit'). Every expected value was computed by hand from the rule below; the Go tests (costbasis/vectors_test.go) and the TypeScript port must reproduce every one exactly. All integer amounts and E8 values are decimal strings so no reader loses precision; use big integers, never floating point.",
+  "rule": [
+    "A fill is one Executed event under the Farmhand's own grants: paid = amountIn, got = amountOut, raw units.",
+    "buy: units += got; cost += paid; bought += got; paid_total += paid; buys += 1; buysSinceSell += 1.",
+    "sell of q = paid: error oversell if q > units. removed = floor(cost * q / units), or the whole cost when q == units. units -= q; cost -= removed; sold += q; proceeds += got; realized += got - removed; sells += 1; buysSinceSell = 0.",
+    "value = units * assetE8 * 10^stableDecimals; basis = cost * stableE8 * 10^assetDecimals (one exact unit).",
+    "hasPosition = units > 0 and cost > 0. Without a position upBps = 0 and reached = false.",
+    "upBps = floor((value - basis) * 10000 / basis), rounding toward minus infinity. targetBps = upPct * 100.",
+    "reached = value * 100 >= basis * (100 + upPct), which equals upBps >= targetBps.",
+    "basisE8 = floor(cost * stableE8 / 10^stableDecimals); valueE8 = floor(units * assetE8 / 10^assetDecimals); avgCostE8 = floor(cost * stableE8 * 10^assetDecimals / (units * 10^stableDecimals)), 0 without units.",
+    "sellAmount = floor(units * sellSharePct / 100), or units at 100.",
+    "error price: assetE8 or stableE8 is not positive (a stale or missing feed reads as no price); the Farmhand holds."
+  ],
+  "cases": [
+    {
+      "name": "two-buys-different-prices-up-8pct-below-10",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"}
+      ],
+      "prices": {"assetE8": "4800000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "90000", "cost": "40000000", "bought": "90000", "sold": "0", "paid": "40000000", "proceeds": "0", "realized": "0",
+        "buys": 2, "sells": 0, "buysSinceSell": 2,
+        "basisE8": "4000000000", "valueE8": "4320000000", "avgCostE8": "4444444444444",
+        "upBps": "800", "targetBps": "1000", "hasPosition": true, "reached": false, "sellAmount": "45000"
+      }
+    },
+    {
+      "name": "two-buys-exactly-at-8pct-target",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"}
+      ],
+      "prices": {"assetE8": "4800000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 8,
+      "sellSharePct": 100,
+      "expect": {
+        "units": "90000", "cost": "40000000", "bought": "90000", "sold": "0", "paid": "40000000", "proceeds": "0", "realized": "0",
+        "buys": 2, "sells": 0, "buysSinceSell": 2,
+        "basisE8": "4000000000", "valueE8": "4320000000", "avgCostE8": "4444444444444",
+        "upBps": "800", "targetBps": "800", "hasPosition": true, "reached": true, "sellAmount": "90000"
+      }
+    },
+    {
+      "name": "threshold-one-e8-below-10pct",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"}
+      ],
+      "prices": {"assetE8": "4888888888888", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "90000", "cost": "40000000", "bought": "90000", "sold": "0", "paid": "40000000", "proceeds": "0", "realized": "0",
+        "buys": 2, "sells": 0, "buysSinceSell": 2,
+        "basisE8": "4000000000", "valueE8": "4399999999", "avgCostE8": "4444444444444",
+        "upBps": "999", "targetBps": "1000", "hasPosition": true, "reached": false, "sellAmount": "45000"
+      }
+    },
+    {
+      "name": "threshold-one-e8-at-or-above-10pct",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"}
+      ],
+      "prices": {"assetE8": "4888888888889", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "90000", "cost": "40000000", "bought": "90000", "sold": "0", "paid": "40000000", "proceeds": "0", "realized": "0",
+        "buys": 2, "sells": 0, "buysSinceSell": 2,
+        "basisE8": "4000000000", "valueE8": "4400000000", "avgCostE8": "4444444444444",
+        "upBps": "1000", "targetBps": "1000", "hasPosition": true, "reached": true, "sellAmount": "45000"
+      }
+    },
+    {
+      "name": "partial-sell-then-buy-repeat",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"},
+        {"side": "sell", "paid": "45000", "got": "22000000"},
+        {"side": "buy", "paid": "10000000", "got": "25000"}
+      ],
+      "prices": {"assetE8": "4500000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 5,
+      "sellSharePct": 25,
+      "expect": {
+        "units": "70000", "cost": "30000000", "bought": "115000", "sold": "45000", "paid": "50000000", "proceeds": "22000000", "realized": "2000000",
+        "buys": 3, "sells": 1, "buysSinceSell": 1,
+        "basisE8": "3000000000", "valueE8": "3150000000", "avgCostE8": "4285714285714",
+        "upBps": "500", "targetBps": "500", "hasPosition": true, "reached": true, "sellAmount": "17500"
+      }
+    },
+    {
+      "name": "partial-sell-no-buy-since",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "buy", "paid": "20000000", "got": "50000"},
+        {"side": "sell", "paid": "45000", "got": "22000000"}
+      ],
+      "prices": {"assetE8": "4888888888889", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "45000", "cost": "20000000", "bought": "90000", "sold": "45000", "paid": "40000000", "proceeds": "22000000", "realized": "2000000",
+        "buys": 2, "sells": 1, "buysSinceSell": 0,
+        "basisE8": "2000000000", "valueE8": "2200000000", "avgCostE8": "4444444444444",
+        "upBps": "1000", "targetBps": "1000", "hasPosition": true, "reached": true, "sellAmount": "22500"
+      }
+    },
+    {
+      "name": "sell-100pct-closes-position",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "sell", "paid": "40000", "got": "22000000"}
+      ],
+      "prices": {"assetE8": "5500000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 100,
+      "expect": {
+        "units": "0", "cost": "0", "bought": "40000", "sold": "40000", "paid": "20000000", "proceeds": "22000000", "realized": "2000000",
+        "buys": 1, "sells": 1, "buysSinceSell": 0,
+        "basisE8": "0", "valueE8": "0", "avgCostE8": "0",
+        "upBps": "0", "targetBps": "1000", "hasPosition": false, "reached": false, "sellAmount": "0"
+      }
+    },
+    {
+      "name": "removal-rounds-down-whole-cost-on-last-sell",
+      "fills": [
+        {"side": "buy", "paid": "10", "got": "3"},
+        {"side": "sell", "paid": "1", "got": "4"},
+        {"side": "sell", "paid": "1", "got": "4"},
+        {"side": "sell", "paid": "1", "got": "4"}
+      ],
+      "prices": {"assetE8": "300000000000", "stableE8": "100000000", "assetDecimals": 18, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "0", "cost": "0", "bought": "3", "sold": "3", "paid": "10", "proceeds": "12", "realized": "2",
+        "buys": 1, "sells": 3, "buysSinceSell": 0,
+        "basisE8": "0", "valueE8": "0", "avgCostE8": "0",
+        "upBps": "0", "targetBps": "1000", "hasPosition": false, "reached": false, "sellAmount": "0"
+      }
+    },
+    {
+      "name": "removal-rounds-down-keeps-remaining-cost",
+      "fills": [
+        {"side": "buy", "paid": "10", "got": "3"},
+        {"side": "sell", "paid": "1", "got": "3"}
+      ],
+      "prices": {"assetE8": "100000000", "stableE8": "100000000", "assetDecimals": 6, "stableDecimals": 6},
+      "upPct": 5,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "2", "cost": "7", "bought": "3", "sold": "1", "paid": "10", "proceeds": "3", "realized": "0",
+        "buys": 1, "sells": 1, "buysSinceSell": 0,
+        "basisE8": "700", "valueE8": "200", "avgCostE8": "350000000",
+        "upBps": "-7143", "targetBps": "500", "hasPosition": true, "reached": false, "sellAmount": "1"
+      }
+    },
+    {
+      "name": "eighteen-decimal-asset-up-10pct",
+      "fills": [
+        {"side": "buy", "paid": "30000000", "got": "10000000000000000"}
+      ],
+      "prices": {"assetE8": "330000000000", "stableE8": "100000000", "assetDecimals": 18, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "10000000000000000", "cost": "30000000", "bought": "10000000000000000", "sold": "0", "paid": "30000000", "proceeds": "0", "realized": "0",
+        "buys": 1, "sells": 0, "buysSinceSell": 1,
+        "basisE8": "3000000000", "valueE8": "3300000000", "avgCostE8": "300000000000",
+        "upBps": "1000", "targetBps": "1000", "hasPosition": true, "reached": true, "sellAmount": "5000000000000000"
+      }
+    },
+    {
+      "name": "eight-decimal-stable-six-decimal-asset",
+      "fills": [
+        {"side": "buy", "paid": "10000000000", "got": "50000000"}
+      ],
+      "prices": {"assetE8": "220000000", "stableE8": "100000000", "assetDecimals": 6, "stableDecimals": 8},
+      "upPct": 10,
+      "sellSharePct": 25,
+      "expect": {
+        "units": "50000000", "cost": "10000000000", "bought": "50000000", "sold": "0", "paid": "10000000000", "proceeds": "0", "realized": "0",
+        "buys": 1, "sells": 0, "buysSinceSell": 1,
+        "basisE8": "10000000000", "valueE8": "11000000000", "avgCostE8": "200000000",
+        "upBps": "1000", "targetBps": "1000", "hasPosition": true, "reached": true, "sellAmount": "12500000"
+      }
+    },
+    {
+      "name": "stable-below-peg-uses-stable-feed",
+      "fills": [
+        {"side": "buy", "paid": "30000000", "got": "10000000000000000"}
+      ],
+      "prices": {"assetE8": "330000000000", "stableE8": "99000000", "assetDecimals": 18, "stableDecimals": 6},
+      "upPct": 12,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "10000000000000000", "cost": "30000000", "bought": "10000000000000000", "sold": "0", "paid": "30000000", "proceeds": "0", "realized": "0",
+        "buys": 1, "sells": 0, "buysSinceSell": 1,
+        "basisE8": "2970000000", "valueE8": "3300000000", "avgCostE8": "297000000000",
+        "upBps": "1111", "targetBps": "1200", "hasPosition": true, "reached": false, "sellAmount": "5000000000000000"
+      }
+    },
+    {
+      "name": "stale-asset-price",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"}
+      ],
+      "prices": {"assetE8": "0", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "error": "price"
+    },
+    {
+      "name": "oversell",
+      "fills": [
+        {"side": "buy", "paid": "20000000", "got": "40000"},
+        {"side": "sell", "paid": "40001", "got": "20000000"}
+      ],
+      "prices": {"assetE8": "5000000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "error": "oversell"
+    },
+    {
+      "name": "no-fills",
+      "fills": [],
+      "prices": {"assetE8": "5000000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "upPct": 10,
+      "sellSharePct": 50,
+      "expect": {
+        "units": "0", "cost": "0", "bought": "0", "sold": "0", "paid": "0", "proceeds": "0", "realized": "0",
+        "buys": 0, "sells": 0, "buysSinceSell": 0,
+        "basisE8": "0", "valueE8": "0", "avgCostE8": "0",
+        "upBps": "0", "targetBps": "1000", "hasPosition": false, "reached": false, "sellAmount": "0"
+      }
+    }
+  ],
+  "sellGrant": [
+    {
+      "name": "btc-8-decimals-exact",
+      "buyBudget": "200000000",
+      "prices": {"assetE8": "5000000000000", "stableE8": "100000000", "assetDecimals": 8, "stableDecimals": 6},
+      "expect": "440000"
+    },
+    {
+      "name": "eth-18-decimals-rounds-up",
+      "buyBudget": "200000000",
+      "prices": {"assetE8": "300000000000", "stableE8": "100000000", "assetDecimals": 18, "stableDecimals": 6},
+      "expect": "73333333333333334"
+    }
+  ],
+  "fingerprint": [
+    {"name": "none", "txHashes": [], "expect": "0x0000000000000000000000000000000000000000000000000000000000000000"},
+    {"name": "one", "txHashes": ["0x1111111111111111111111111111111111111111111111111111111111111111"], "expect": "0x8e4b8e18156a1c7271055ce5b7ef53bb370294ebd631a3b95418a92da46e681f"},
+    {"name": "two", "txHashes": ["0x1111111111111111111111111111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222222222222222222222222222"], "expect": "0xdba67c8710582ad57890b1d07948a8e54e9c116ae88509ae239ed57cec53da48"},
+    {"name": "order-matters", "txHashes": ["0x2222222222222222222222222222222222222222222222222222222222222222", "0x1111111111111111111111111111111111111111111111111111111111111111"], "expect": "0x17982fc1ef60ee882c01867a5585668f40c2b0847bc3894b45e64b756194c423"}
+  ]
+}

@@ -4,19 +4,20 @@ A Farmhand's **settings** are the owner's routine for it: what to buy, the targe
 
 | Schema | Farmhand | Rulebook |
 | --- | --- | --- |
-| [trench-digger.v1.schema.json](trench-digger.v1.schema.json) | Trench Digger: buys one or more assets when the price dips by owner-set amounts, never sells. It replaces the earlier Steady Buyer. | `trench-digger-1.0.0` |
+| [trench-digger.v1.schema.json](trench-digger.v1.schema.json) | Trench Digger: buys one or more assets when the price dips by owner-set amounts, never sells. It replaces the earlier Steady Buyer. Still validated next to trench-digger.v2 so earlier settings transactions keep verifying. | `trench-digger-1.0.0` |
+| [trench-digger.v2.schema.json](trench-digger.v2.schema.json) | Trench Digger 2: every trench-digger.v1 member with the same meaning, plus the optional `exit`. Absent or `{"mode":"hold"}` is v1's behaviour: buy dips until the budget is used, then hold. `{"mode":"takeProfit","upPct":5..500,"sellSharePct":25\|50\|100,"after":"stop"\|"repeat"}` sells part of an asset's position back to the stable once it is at least `upPct` percent above its cost basis; it needs a live sell grant per asset. | `trench-digger-2.0.0` |
 | [balancer.v1.schema.json](balancer.v1.schema.json) | Balancer: target shares per asset plus the stable, a band, a step size | `band-1.1.0` |
 | [weathervane.v1.schema.json](weathervane.v1.schema.json) | Weathervane 1.1, the basket accumulator: a basket with target and trim lines, comfort, decision model, news caution, execution, public notes. **Superseded** by weathervane.v2; still validated so earlier settings transactions keep verifying. | `weathervane-btc-1.1.0` |
 | [weathervane.v2.schema.json](weathervane.v2.schema.json) | Weathervane 2, the trend rider: one asset, the moving average length, hysteresis, risk-on share, drift band, park line, `onPark`, `resumeNonce`, the fill cost alert line, the decision model mode and threshold, and the News Gate | `regime-switch-2.0.0` |
 | [stock-trader.v1.schema.json](stock-trader.v1.schema.json) | Stock Trader operating parameters. **Superseded** by the settings schemas above: it predates settings binding and carries the vault and grant IDs, which settings never do. Kept unchanged for the existing orchestrator. | — |
 
-Every settings document carries `schemaVersion` (`"1"`, or `"2"` for weathervane.v2), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
+Every settings document carries `schemaVersion` (`"1"`, or `"2"` for trench-digger.v2 and weathervane.v2), `farmhand`, `rulebook`, `chainId`, and `stable` (the token the Farmhand pays with). It never carries grant IDs, which come from the transaction's `GrantCreated` events, or the vault, which is the transaction's `to`. None of the settings schemas carries a provider model ID: the decision model is fixed by the rulebook. A later schema that adds one must use the shared model rule (see [../README.md](../README.md)).
 
 Value conventions keep one spelling per meaning, so one meaning has one settings hash:
 
 - Addresses are lowercase hex (`^0x[0-9a-f]{40}$`).
 - Amounts are decimal strings in stable units, with no sign, exponent, leading zeros, or trailing fractional zeros (`"10"`, `"12.5"`; not `"10.0"` or `"1e1"`).
-- Counts, days, hours, and the Balancer and Weathervane percentages are JSON integers. The Trench Digger's trigger percentages, `maxSourceGapPct`, and `deeperDipMultiplier`, and weathervane.v2's `hysteresisPct`, are JSON numbers; their canonical spelling is the JCS one (`7.5`, `2`, not `2.0`).
+- Counts, days, hours, the Balancer and Weathervane percentages, and trench-digger.v2's `exit.upPct` and `exit.sellSharePct` are JSON integers. The Trench Digger's trigger percentages, `maxSourceGapPct`, and `deeperDipMultiplier`, and weathervane.v2's `hysteresisPct`, are JSON numbers; their canonical spelling is the JCS one (`7.5`, `2`, not `2.0`).
 - `notes` (Weathervane only) is 1 to 280 Unicode code points, not UTF-16 units. It excludes C0 and C1 controls, DEL, soft hyphen, zero-width and bidirectional formatting characters, line and paragraph separators, the BOM, and interlinear annotation characters, and it does not start or end with a space. Notes are public on-chain and display-only: they never reach the decision model or a signed report.
 
 ## Fixtures
@@ -87,7 +88,7 @@ Each issue is a `code` and a JSON Pointer `path` to the field that caused it. Is
 | 8 | `execution-unavailable` | weathervane v1 | `execution` is `orders`, which needs vault v2. | `/execution` |
 | 9 | `chain-mismatch` | all, permit | `chainId` differs from the permit's chain. | `/chainId` |
 | 10 | `buy-not-granted` | all, permit | No live grant `stable → asset`. | `/assets/i`, `/basket/i/asset`, or `/asset` |
-| 11 | `sell-not-granted` | balancer, weathervane (v1 and v2), permit | No live grant `asset → stable`. | `/basket/i/asset` or `/asset` |
+| 11 | `sell-not-granted` | balancer, weathervane (v1 and v2), trench-digger v2 with `exit.mode` `takeProfit`, permit | No live grant `asset → stable`. A Trench Digger that holds (v1, or v2 with `exit` absent or `hold`) never sells and needs none. | `/assets/i`, `/basket/i/asset`, or `/asset` |
 | 12 | `amount-precision` | trench-digger, balancer, permit | `buySize` or `stepUsd` has more fractional digits than `stableDecimals`. Reported once. | `/buySize` or `/stepUsd` |
 | 13 | `amount-above-cap` | trench-digger, balancer, permit | For each asset with a live buy grant, in order: the amount in raw units is above the grant's `maxAmountPerTrade` (`/buySize` or `/stepUsd`); then, for the Trench Digger with `deeperDipMultiplier` m, `floor(buySize_raw × m × m)` is above it (`/deeperDipMultiplier`). The multiplication is exact, using the decimal value of m's canonical spelling. Skipped when `amount-precision` failed. | see meaning |
 | 14 | `max-buys-above-rate` | trench-digger, permit | For each asset with a live buy grant: `maxBuysPerDay` is above `maxExecutionsPerWindow × ceil(86400 / windowSeconds)`, the buys the grant's rate limit allows in a day. | `/maxBuysPerDay` |
@@ -135,6 +136,8 @@ After decoding, the document is validated (`schema-invalid` or the rule codes ab
 [sender-vectors.json](sender-vectors.json) holds the binding's sender cases: when a settings transaction's `from` counts as the vault owner, including Hedera long-zero senders resolved through the mirror node (rule in [design.md](../../design.md), "Hedera senders"). Each case gives the chain, `from`, `owner`, the mirror node's answer (or `null` when it must not be asked), and `owner`, `not-owner`, or `retry`. `backend/internal/settings` runs every case.
 
 ### Vectors
+
+[costbasis-vectors.json](costbasis-vectors.json) holds the cost basis vectors for Trench Digger's take-profit exit (rule in [design.md](../../design.md), "Trench Digger exit"): fills with their exact raw amounts, prices, `upPct`, and `sellSharePct`, and the expected position, cost, realized result, USD values, `upBps`, whether the line is reached, and the sale; plus sell grant sizes and fill fingerprints. Every integer is a decimal string. `backend/farmhand/costbasis` runs every case; a TypeScript port must use big integers and reproduce every value, including the errors `oversell` and `price`.
 
 [vectors.json](vectors.json) holds byte-exact vectors, including hostile inputs:
 
