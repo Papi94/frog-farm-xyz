@@ -133,7 +133,7 @@ const FARMHAND_GATES: Record<FarmhandMode, readonly GateDefinition[]> = {
       zoneLabel: "Skipped · Rules-only Farmhand",
       x: 316,
       y: 128,
-      summary: "Trench Digger and Balancer follow pure rules. No decision model runs here.",
+      summary: "Trench Digger follows pure rules. No decision model runs here.",
       passDetail: "Bypassed cleanly. Trench Digger sends the rule-triggered buy straight to your vault.",
       bypassed: true,
     },

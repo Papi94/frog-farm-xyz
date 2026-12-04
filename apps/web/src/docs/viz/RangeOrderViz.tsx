@@ -9,7 +9,7 @@ interface StageData {
   title: string;
   priceLabel: string;
   fillPct: number;
-  feeText: string;
+  bandState: string;
   vaultFlow: string;
   summary: string;
   points: readonly [number, number][];
@@ -24,10 +24,10 @@ const STAGES: readonly StageData[] = [
     title: "Buy band placed just below market price",
     priceLabel: "$2,040",
     fillPct: 0,
-    feeText: "$0.00",
+    bandState: "Resting below price",
     vaultFlow: "100% USDC resting in the band",
     summary:
-      "Instead of swapping right away, Weathervane places USDC into a Uniswap liquidity band from $1,950 to $2,000.",
+      "Instead of swapping right away, the order places USDC into a Uniswap liquidity band from $1,950 to $2,000.",
     points: [
       [48, 56],
       [130, 50],
@@ -40,10 +40,10 @@ const STAGES: readonly StageData[] = [
     title: "Price drops into the buy band and fills start",
     priceLabel: "$1,978",
     fillPct: 45,
-    feeText: "$0.18",
+    bandState: "Filling inside band",
     vaultFlow: "45% target asset · 55% USDC",
     summary:
-      "As market price moves halfway through the band, traders swap into the band, converting part of your USDC and paying small pool fees.",
+      "As market price moves halfway through the band, swaps crossing the pool convert part of the resting USDC into the target asset.",
     points: [
       [48, 56],
       [130, 50],
@@ -58,10 +58,10 @@ const STAGES: readonly StageData[] = [
     title: "Price crosses the bottom of the band",
     priceLabel: "$1,938",
     fillPct: 100,
-    feeText: "$0.42",
-    vaultFlow: "100% target asset + fees to vault",
+    bandState: "Closed after fill",
+    vaultFlow: "100% target asset returned to vault",
     summary:
-      "Once price clears the lower edge of the band, the buy order is 100% filled. Weathervane closes the band and proceeds return straight to your vault.",
+      "Once price clears the lower edge of the band, the buy order is 100% filled even if price keeps falling. The band closes and proceeds return straight to your vault.",
     points: [
       [48, 56],
       [130, 50],
@@ -75,13 +75,13 @@ const STAGES: readonly StageData[] = [
   {
     id: "expired",
     label: "4. Unfilled expires",
-    title: "Price stays above band and order expires safely",
+    title: "Price stays above band and order expires unfilled",
     priceLabel: "$2,065",
     fillPct: 0,
-    feeText: "$0.00",
+    bandState: "Expired unfilled",
     vaultFlow: "100% unfilled USDC returned to your vault",
     summary:
-      "If price never drops through the band before the deadline, the range order expires and every unfilled token returns straight to your vault.",
+      "If price stays above the band until the deadline, the range order expires unfilled and misses the move. Every token returns straight to your vault.",
     points: [
       [48, 56],
       [130, 50],
@@ -108,9 +108,9 @@ export function RangeOrderViz() {
     <figure className="docs-viz-plate" aria-labelledby="viz-range-order-title">
       <div className="docs-viz-head">
         <div>
-          <span className="docs-viz-tag">Interactive illustration · Coming soon · Not live data</span>
+          <span className="docs-viz-tag">Interactive illustration · On hold · Not live data</span>
           <h3 id="viz-range-order-title" className="docs-viz-title">
-            How a liquidity buy band fills or expires
+            How range orders work
           </h3>
         </div>
         <div className="docs-viz-controls" role="group" aria-label="Range order stage">
@@ -209,8 +209,8 @@ export function RangeOrderViz() {
             <strong className="mono">{stage.fillPct}%</strong>
           </div>
           <div>
-            <small>Example fees accrued</small>
-            <strong className="mono">{stage.feeText}</strong>
+            <small>Band state</small>
+            <strong>{stage.bandState}</strong>
           </div>
           <div>
             <small>Vault custody</small>
@@ -226,7 +226,8 @@ export function RangeOrderViz() {
       </div>
 
       <figcaption className="docs-viz-caption">
-        Illustrative Uniswap v3/v4 buy band. Range orders are coming soon and are not live on-chain yet.
+        Illustrative Uniswap v3/v4 buy band. Range orders are on hold because plain swaps cost less for the order sizes
+        Farmhands use today.
       </figcaption>
     </figure>
   );

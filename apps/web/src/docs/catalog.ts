@@ -1,6 +1,8 @@
 import type { DocsArtKey } from "./art";
+import { DOCS_ROSTER, formatRosterNames } from "./roster";
 
-export type DocsSectionId = "first-steps" | "safety" | "crew-and-ledger" | "coming-soon" | "reference";
+export type DocsSectionId = "first-steps" | "safety" | "crew-and-ledger" | "upcoming-and-hold" | "reference";
+export type DocsStatusTag = "soon" | "hold";
 
 export interface DocsSection {
   id: DocsSectionId;
@@ -14,7 +16,7 @@ export interface DocsCatalogItem {
   title: string;
   summary: string;
   status: "live" | "planned";
-  comingSoon?: boolean;
+  statusTag?: DocsStatusTag;
   featured?: boolean;
   art?: DocsArtKey;
   vizLabel?: string;
@@ -24,7 +26,7 @@ export const DOCS_SECTIONS: readonly DocsSection[] = [
   { id: "first-steps", title: "First steps" },
   { id: "safety", title: "Safety and rules" },
   { id: "crew-and-ledger", title: "Crew and ledger" },
-  { id: "coming-soon", title: "Coming soon" },
+  { id: "upcoming-and-hold", title: "Upcoming and on hold" },
   { id: "reference", title: "Reference" },
 ];
 
@@ -85,7 +87,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     order: 6,
     section: "crew-and-ledger",
     title: "Meet the Farmhands",
-    summary: "Weathervane, Trench Digger, and Balancer explained in plain words.",
+    summary: `${formatRosterNames(DOCS_ROSTER)} explained in plain words.`,
     status: "live",
     featured: true,
     art: "chapterCrew",
@@ -103,32 +105,32 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   {
     slug: "range-orders",
     order: 8,
-    section: "coming-soon",
+    section: "upcoming-and-hold",
     title: "Range orders",
-    summary: "Fee-earning Uniswap liquidity bands that expire back to your vault.",
+    summary: "Built and tested, on hold because plain swaps are cheaper for current Farmhand sizes.",
     status: "live",
-    comingSoon: true,
+    statusTag: "hold",
     art: "chapterStart",
-    vizLabel: "Interactive buy band",
+    vizLabel: "How range orders work",
   },
   {
     slug: "bring-your-own-agent",
     order: 9,
-    section: "coming-soon",
+    section: "upcoming-and-hold",
     title: "Bring your own agent",
     summary: "Connect your own coding agent and wallet within your signed permit.",
     status: "live",
-    comingSoon: true,
+    statusTag: "soon",
     art: "chapterBuild",
   },
   {
     slug: "build-your-own-farmhand",
     order: 10,
-    section: "coming-soon",
+    section: "upcoming-and-hold",
     title: "Build your own Farmhand",
     summary: "Write strategies that express intent while the runner enforces limits and signing.",
     status: "live",
-    comingSoon: true,
+    statusTag: "soon",
     art: "chapterBuild",
   },
   {

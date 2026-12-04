@@ -6,6 +6,7 @@ import { PriceCheckViz } from "./PriceCheckViz";
 import { RangeOrderViz } from "./RangeOrderViz";
 import { RateWindowViz } from "./RateWindowViz";
 import { ResultsVsHoldingViz } from "./ResultsVsHoldingViz";
+import { RosterBriefView, RosterFullView } from "./RosterCards";
 import { TradeJourneyViz } from "./TradeJourneyViz";
 
 export const VIZ_IDS = [
@@ -15,6 +16,8 @@ export const VIZ_IDS = [
   "rate-window",
   "range-orders",
   "results-vs-holding",
+  "roster-full",
+  "roster-brief",
 ] as const;
 
 export type VizId = (typeof VIZ_IDS)[number];
@@ -26,6 +29,8 @@ const VIZ_REGISTRY: Record<VizId, ComponentType> = {
   "rate-window": RateWindowViz,
   "range-orders": RangeOrderViz,
   "results-vs-holding": ResultsVsHoldingViz,
+  "roster-full": RosterFullView,
+  "roster-brief": RosterBriefView,
 };
 
 export function isKnownVizId(id: string): id is VizId {

@@ -9,6 +9,7 @@ const CALLOUT_META: Record<CalloutTone, { label: string; icon: string }> = {
   rule: { label: "On-chain rule", icon: "shield" },
   warning: { label: "Honest risk", icon: "alert" },
   soon: { label: "Coming soon", icon: "clock" },
+  hold: { label: "On hold", icon: "gate" },
 };
 
 function renderInline(nodes: readonly InlineNode[], keyPrefix: string): ReactNode {

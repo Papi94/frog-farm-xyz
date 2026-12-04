@@ -45,4 +45,4 @@ Your farm plot and Activity ledger use six plain statuses so you always know wha
 
 ## Next step
 
-Explore upcoming capabilities in [Range orders](/docs/range-orders) and [Bring your own agent](/docs/bring-your-own-agent).
+Read why [Range orders](/docs/range-orders) are on hold, or explore [Bring your own agent](/docs/bring-your-own-agent).

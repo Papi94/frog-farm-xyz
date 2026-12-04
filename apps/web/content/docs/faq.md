@@ -23,7 +23,7 @@ No. Frog Farm connects to your own browser wallet and never holds custody or key
 
 ## Do all Farmhands use a decision model?
 
-No. **Weathervane** pairs fixed rules and a published signal score with a decision model that can only confirm or veto. **Trench Digger** and **Balancer** are rules-only and use no decision model.
+No. **Weathervane** pairs fixed rules and a published signal score with a decision model that can only confirm or veto. **Trench Digger** and other rules-only Farmhands use no decision model.
 
 ## What does keep the same total mean when changing limits?
 

@@ -91,8 +91,12 @@ export function DocsHome() {
                               <strong>{item.title}</strong>
                               <small>{item.summary}</small>
                             </span>
-                            <span className={`docs-map-status ${item.comingSoon ? "is-soon" : "is-live"}`}>
-                              {item.comingSoon ? "Coming soon" : "Read"}
+                            <span
+                              className={`docs-map-status ${
+                                item.statusTag === "hold" ? "is-hold" : item.statusTag === "soon" ? "is-soon" : "is-live"
+                              }`}
+                            >
+                              {item.statusTag === "hold" ? "On hold" : item.statusTag === "soon" ? "Coming soon" : "Read"}
                             </span>
                           </Link>
                         ) : (
@@ -102,8 +106,12 @@ export function DocsHome() {
                               <strong>{item.title}</strong>
                               <small>{item.summary}</small>
                             </span>
-                            <span className={`docs-map-status ${item.comingSoon ? "is-soon" : ""}`}>
-                              {item.comingSoon ? "Coming soon" : "Drafting"}
+                            <span
+                              className={`docs-map-status ${
+                                item.statusTag === "hold" ? "is-hold" : item.statusTag === "soon" ? "is-soon" : ""
+                              }`}
+                            >
+                              {item.statusTag === "hold" ? "On hold" : item.statusTag === "soon" ? "Coming soon" : "Drafting"}
                             </span>
                           </div>
                         )}

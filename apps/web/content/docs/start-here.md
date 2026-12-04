@@ -51,10 +51,8 @@ Your permit and the price check are hard limits enforced by your vault contract.
 
 Different Farmhands make decisions in different ways. None of them can move funds out of your vault, create permits, or hold your keys.
 
-- **Weathervane** is the lead Farmhand. Fixed rules decide what is allowed, a published signal score proposes a direction from trend, volatility, and market data, and a decision model can confirm or veto without ever starting a trade alone. News can only make it hold back, and loss safeguards park it until you check in.
-- **Trench Digger** buys whenever the market drops by an amount you set: a percentage drop in 24 hours, a dip below its recent high, or a dip below its recent average. It never sells. Decisions use free Coinbase market data cross-checked against Chainlink, and it holds if the two disagree by more than about 2%.
-- **Balancer** keeps about a 50/50 mix and rarely trades.
-- **Bring your own agent**, coming soon, lets you point your own coding agent at our hosted skill using a wallet you bring yourself. Developers will also be able to [build their own Farmhand](/docs/build-your-own-farmhand) on the upcoming public SDK.
+:::viz roster-brief
+:::
 
 ## Where Frog Farm runs today
 

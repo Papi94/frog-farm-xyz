@@ -1,47 +1,46 @@
 ---
 slug: range-orders
 title: Range orders
-eyebrow: Chapter 8 · Coming soon
-summary: Fee-earning Uniswap v3 and v4 liquidity bands that fill as price dips through them and return unfilled funds on expiry.
+eyebrow: Chapter 8 · On hold
+summary: We built and tested Uniswap v3 and v4 range orders. For current Farmhand sizes, plain swaps are cheaper, so range orders are on hold.
 readTime: 2 min read
 art: chapterStart
-comingSoon: true
+statusTag: hold
 ctaLabel: Open your farms
 ctaHref: /
 ---
 
-:::callout soon | Coming soon
-Range orders are in development and not enabled on live vaults yet. This chapter explains how they will work once released.
+:::callout hold | On hold
+We built and tested range orders. For the order sizes Farmhands use today, a plain swap is cheaper. Weathervane swaps for now.
 :::
 
-## Earning fees while waiting for a fill
+## Why range orders are on hold
 
-Instead of swapping immediately at the current market price, **Weathervane** will be able to place fee-earning range orders as **Uniswap v3 or v4 liquidity bands**.
+Two independent studies tested range orders on the `0.05%` pools using the order sizes our Farmhands trade.
 
-- A **buy range order** sits just below the current market price.
-- If the market price drops into the band, traders swap into it and fill your order step by step while paying small pool fees.
-- If the price clears the bottom edge of the band, the buy is fully filled.
+In both studies, range orders cost more than plain swaps:
 
-Step through the example band below to see a partial fill, a full fill, and an unfilled expiry.
+- **They fill when price keeps moving against you.** A resting buy band fills when the market drops straight through it and keeps falling.
+- **They miss the moves that matter.** When price turns around just above the band, the order sits unfilled and misses the trade.
+
+Because plain swaps beat range orders on cost for today's order sizes, Weathervane uses plain swaps and range orders stay on hold.
+
+## How range orders work
+
+Instead of swapping immediately, a range order places tokens into a narrow **Uniswap v3 or v4 liquidity band** just outside the current market price.
+
+- A **buy band** sits just below market price and fills step by step if price drops through it.
+- Any unfilled portion expires at its deadline and returns to your vault.
+
+Step through the illustration below to see the mechanics of a buy band filling or expiring.
 
 :::viz range-orders
 :::
 
-## What happens if an order does not fill
-
-Range orders are time-bounded.
-
-If the market never drops through the band before the order expires, the unfilled order closes and the remaining funds come right back to your vault.
-
 :::callout rule | Proceeds only ever go to your vault
-Whether a range order fills completely, fills partially, or expires untouched, every token and fee returns straight to your vault contract. A Farmhand can never route proceeds to another wallet.
+Whether a range order fills completely, fills partially, or expires untouched, every token returns straight to your vault contract. A Farmhand can never route proceeds to another wallet.
 :::
-
-## Honest tradeoffs
-
-- If the market rallies away from your buy band, the order never fills and you stay in your starting token.
-- If the market falls straight through your band and keeps dropping, you buy on the way down. Farmhands can lose money. Your vault limits how much.
 
 ## Next step
 
-See how external coding agents will plug into Frog Farm in [Bring your own agent](/docs/bring-your-own-agent).
+Explore how external coding agents will connect to your vault in [Bring your own agent](/docs/bring-your-own-agent).

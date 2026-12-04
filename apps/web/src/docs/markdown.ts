@@ -8,7 +8,7 @@
  * - Linear-time scanning with bounded nesting depth prevents catastrophic backtracking.
  */
 
-export type CalloutTone = "note" | "rule" | "warning" | "soon";
+export type CalloutTone = "note" | "rule" | "warning" | "soon" | "hold";
 
 export type InlineNode =
   | { type: "text"; value: string }
@@ -47,7 +47,7 @@ export interface SafeHref {
 
 const MAX_INLINE_DEPTH = 6;
 const MAX_BLOCK_DEPTH = 4;
-const CALLOUT_TONES = new Set<CalloutTone>(["note", "rule", "warning", "soon"]);
+const CALLOUT_TONES = new Set<CalloutTone>(["note", "rule", "warning", "soon", "hold"]);
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 
 /**

@@ -30,9 +30,9 @@ The Field Guide lives under `/docs` with static export routes (`/docs/` for the 
 | 5 | Safety and rules | `safety-and-risks` | Safety and what can go wrong | **Live** | — |
 | 6 | Crew and ledger | `meet-the-farmhands` | Meet the Farmhands | **Live** | — |
 | 7 | Crew and ledger | `journal-and-results` | Reading the journal and results | **Live** | `results-vs-holding` |
-| 8 | Coming soon | `range-orders` | Range orders | **Live · Coming soon** | `range-orders` |
-| 9 | Coming soon | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
-| 10 | Coming soon | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
+| 8 | Upcoming and on hold | `range-orders` | Range orders | **Live · On hold** | `range-orders` |
+| 9 | Upcoming and on hold | `bring-your-own-agent` | Bring your own agent | **Live · Coming soon** | — |
+| 10 | Upcoming and on hold | `build-your-own-farmhand` | Build your own Farmhand | **Live · Coming soon** | — |
 | 11 | Reference | `networks-and-test-tokens` | Networks and test tokens | **Live** | — |
 | 12 | Reference | `glossary` | Glossary | **Live** | — |
 | 13 | Reference | `faq` | FAQ | **Live** | — |
@@ -116,7 +116,9 @@ All six visualizations are live, built strictly with SVG, CSS, and React, using 
 3. **`rate-window` — The 6-hour trade clock** (`hiring-a-farmhand`): Hand-inked 6-hour clock dial paired with 4 trade slots filling up, blocking a 5th attempt while waiting for reset, and clearing at hour 6.
 4. **`price-check` — The price check slider** (`the-price-check`): Interactive fill-price slider and spread preset toggle (`1.0%`, `1.5%`, `2.0%`) with a neutral fair-price scale vault-seal emblem and exact dollar distance from the minimum allowed fill.
 5. **`results-vs-holding` — Vault vs just holding** (`journal-and-results`): Illustrative dual-line comparison chart with both an ahead example and a losing/behind example, explicitly labelled as made-up illustration numbers.
-6. **`range-orders` — Liquidity buy band explainer** (`range-orders`): Interactive Uniswap v3/v4 buy band below market price showing partial fill, full fill with example fees, and unfilled expiry returning funds straight to the vault.
+6. **`range-orders` — Liquidity buy band explainer** (`range-orders`, on hold): Neutral Uniswap v3/v4 buy band illustration showing fill mechanics and expiry returning funds straight to the vault, alongside the plain explanation of why range orders are on hold.
+
+Note: The Farmhand roster lives in one single data list (`src/docs/roster.ts`) shared by `Meet the Farmhands`, `Start here`, and `src/docs/catalog.ts`, with Balancer marked removable so final launch roster updates are a single-file edit.
 
 ---
 
