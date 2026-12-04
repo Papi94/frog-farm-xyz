@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/modelid"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
 )
 
@@ -82,7 +83,7 @@ func NewJEV(o JEVOptions) (*JEV, error) {
 	if o.Model == "" {
 		o.Model = DefaultJEVModel
 	}
-	if !modelPattern.MatchString(o.Model) {
+	if !modelid.Valid(o.Model) {
 		return nil, errors.New("invalid JEV model name")
 	}
 	if o.Timeout <= 0 {
@@ -225,7 +226,7 @@ func decodeJEV(raw []byte) (Answer, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return bad("trailing data")
 	}
-	if !modelPattern.MatchString(r.Model) {
+	if !modelid.Valid(r.Model) {
 		return bad("invalid model")
 	}
 	if r.Usage == nil {

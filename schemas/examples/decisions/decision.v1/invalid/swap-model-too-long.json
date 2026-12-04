@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1",
+  "kind": "swap",
+  "chainId": 8453,
+  "vault": "0x1000000000000000000000000000000000000001",
+  "grantId": "1",
+  "amountIn": "25000000",
+  "minAmountOut": "13512345",
+  "route": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913000bb8b20000000000000000000078ee7ce2fe4908108c",
+  "deadline": 1798761720,
+  "expiresAt": 1798761660,
+  "provider": {
+    "name": "jev",
+    "model": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "answer": {
+      "choice": "buy",
+      "confidence": 0.82
+    }
+  },
+  "strategy": {
+    "name": "stock-trader",
+    "version": "1.0.0"
+  }
+}

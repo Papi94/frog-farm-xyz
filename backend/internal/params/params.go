@@ -17,6 +17,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Papi94/frog-farm-xyz/backend/internal/modelid"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/units"
 )
 
@@ -91,7 +92,6 @@ var (
 	grantIDPattern   = regexp.MustCompile(`^[1-9][0-9]{0,76}$`)
 	tradeSizePattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})(\.[0-9]{1,18})?$`)
 	zeroPattern      = regexp.MustCompile(`^0(\.0+)?$`)
-	modelPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 )
 
 // Load reads and validates a parameter file.
@@ -221,7 +221,7 @@ func (p StockTrader) Validate() error {
 	if p.Provider.Name != "jev" && p.Provider.Name != "mock" {
 		return fmt.Errorf("unknown provider %q", p.Provider.Name)
 	}
-	if !modelPattern.MatchString(p.Provider.Model) {
+	if !modelid.Valid(p.Provider.Model) {
 		return errors.New("invalid provider model")
 	}
 	if len([]rune(p.StrategyNotes)) > maxNotes {
