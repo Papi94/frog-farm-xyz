@@ -14,8 +14,8 @@
 // Guards add checks before and after the strategy. A guard can only veto a trade or lower its size; the engine takes
 // the minimum of every limit, so no guard, sizer, or strategy can raise a size above what the permit allows.
 //
-// Signals come from SignalSource implementations. The runner fetches each source the strategy declares, with a
-// timeout, and puts the typed Reading in the Snapshot. A required source that is missing or stale holds the tick
+// Signals come from SignalSource implementations. The runner fetches each source the engine declares (Engine.Signals:
+// the spec's, plus any its settings' parts add), with a timeout, and puts the typed Reading in the Snapshot. A required source that is missing or stale holds the tick
 // before the strategy runs.
 //
 // Strategies register at compile time with Register, usually from an init function, and the farmhand command links

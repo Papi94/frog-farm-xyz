@@ -109,10 +109,19 @@ type CoinbaseCandles struct {
 	// MaxAge defaults to two intervals.
 	MaxAge time.Duration
 	Now    func() time.Time
+	// Role overrides the signal role, for a registered role that reads the same candles over a longer look-back.
+	// Empty uses CandleRole(Interval).
+	Role string
 }
 
 // Name is the signal key, such as "coinbase.candles.1h/BTC-USD".
-func (s CoinbaseCandles) Name() string { return sdk.SignalKey(CandleRole(s.Interval), s.Product) }
+func (s CoinbaseCandles) Name() string {
+	role := s.Role
+	if role == "" {
+		role = CandleRole(s.Interval)
+	}
+	return sdk.SignalKey(role, s.Product)
+}
 
 // CandleRole is the signal role for a candle interval.
 func CandleRole(interval time.Duration) string {
@@ -150,7 +159,13 @@ func (s CoinbaseCandles) Fetch(ctx context.Context) (sdk.Reading[sdk.Candles], e
 		q := url.Values{}
 		q.Set("granularity", strconv.FormatInt(int64(s.Interval/time.Second), 10))
 		q.Set("start", strconv.FormatInt(from.Unix(), 10))
-		q.Set("end", strconv.FormatInt(to.Unix(), 10))
+		// Coinbase includes both ends of the range, so a full page ends one interval before the next page starts;
+		// otherwise a 300-interval page returns 301 candles and fails the size check.
+		end := to
+		if to.Sub(from) == step {
+			end = to.Add(-s.Interval)
+		}
+		q.Set("end", strconv.FormatInt(end.Unix(), 10))
 		body, err := s.HTTP.GetJSON(ctx, CoinbaseHost, "/products/"+s.Product+"/candles?"+q.Encode())
 		if err != nil {
 			return zero, err

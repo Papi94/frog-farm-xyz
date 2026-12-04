@@ -59,7 +59,7 @@ var Variants = []Variant{
 func settings(v Variant) string {
 	s := `{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0","chainId":296,` +
 		`"stable":"` + stableAddr + `","assets":["` + assetAddr + `"],"triggers":` + v.Triggers +
-		`,"buySize":"10","priceSource":"coinbase","maxSourceGapPct":2`
+		`,"buySize":"10","priceSource":"coinbase","maxSourceGapPct":2,"newsGate":"off"`
 	if !strings.Contains(v.Extra, "cooldownHours") {
 		s += `,"cooldownHours":12,"maxBuysPerDay":2`
 	}

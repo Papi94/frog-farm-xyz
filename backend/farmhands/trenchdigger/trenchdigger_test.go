@@ -9,6 +9,8 @@ import (
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk/sdktest"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate"
+	"github.com/Papi94/frog-farm-xyz/backend/farmhands/newsgate/newsgatetest"
 )
 
 var now = time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
@@ -37,8 +39,8 @@ func flat(n int, v int64) []int64 {
 
 // calm is a market sitting at 50,000 with fresh sources and a flat history.
 func calm() *sdktest.Builder {
-	return sdktest.New(now, price).Ticker(price, time.Minute).Round(price, time.Hour).
-		Hourly(flat(48, price)...).Daily(flat(40, price)...)
+	return newsgatetest.Calm(sdktest.New(now, price).Ticker(price, time.Minute).Round(price, time.Hour).
+		Hourly(flat(48, price)...).Daily(flat(40, price)...))
 }
 
 // dropped24h sets the hourly close that ended 24 hours ago to ref, and every other hour to the current price.
@@ -239,6 +241,20 @@ func TestSettingsKeysAreExact(t *testing.T) {
 	if _, err := DecodeSettings([]byte(base)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The News Gate holds Trench Digger's buys: with the news sources down it fails closed, and off it does not run.
+func TestNewsGate(t *testing.T) {
+	down := dropped24h(calm(), 53_000_00000000).Edit(func(s *sdk.Snapshot) {
+		for k := range s.Signals {
+			if strings.HasPrefix(k, "news.") {
+				delete(s.Signals, k)
+			}
+		}
+	})
+	wantHold(t, eval(t, settings(""), down), newsgate.CodeUnavailable,
+		"Held a buy. The defillama-hacks news check is unavailable, so buying pauses until it recovers. Sells are not affected.")
+	wantBuy(t, eval(t, settings(`,"newsGate":"off"`), down), 10, CodeDip24h, "")
 }
 
 func TestDefaultFarmhandRefusesWideSpreads(t *testing.T) {

@@ -73,24 +73,30 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if !sources.ValidMarket(mkt) {
 		return errors.New("--market must look like BTC-USD")
 	}
-	srcs, err := sources.ForNeeds(spec.Signals, []string{mkt}, sources.Env{
+	srcs, err := sources.ForNeeds(eng.Signals(), []string{mkt}, sources.Env{
 		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
 	})
 	if err != nil {
 		return err
 	}
-	book, err := farmhand.LoadSDKBookFor(cfg.AuditLog, farmhand.BookFilter{
+	// The audit log restores the book on this chain, vault, and grants, when the current settings took effect, and any
+	// park under them. New owner settings, such as a raised resumeNonce, have a new hash, so they start a fresh reset
+	// and clear the park.
+	hist, err := farmhand.LoadSDKHistory(cfg.AuditLog, farmhand.BookFilter{
 		Strategy: spec.Name, ChainID: cfg.Chain.ChainID, Vault: cfg.Params.Vault,
 		Grants: []*big.Int{cfg.Params.GrantIDs.Buy, cfg.Params.GrantIDs.Sell},
-	})
+	}, spec, eng.Settings().Hash)
 	if err != nil {
 		return fmt.Errorf("read the strategy's book from the audit log: %w", err)
 	}
-	fh.SDK = &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: book, BookReadable: true}
+	book := hist.Trades
+	fh.SDK = &farmhand.SDKRunner{Engine: eng, Sources: srcs, FetchTimeout: sdkFetchTimeout, Market: mkt, Book: book, BookReadable: true,
+		ResetAt: hist.ResetAt, Parked: hist.Parked, ParkedDry: hist.ParkedDry}
 	fh.Policy = pol.ForStrategy(decision.Strategy{Name: spec.Name, Version: spec.Version})
 	set := eng.Settings()
 	logger.Info("sdk strategy", "strategy", spec.Name, "version", spec.Version, "rulebook", spec.Rulebook,
-		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book))
+		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
+		"parked", hist.Parked != nil)
 	return nil
 }
 

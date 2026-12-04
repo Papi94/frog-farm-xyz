@@ -217,7 +217,9 @@ func TestCoinbaseCandlesPaging(t *testing.T) {
 	if len(s.queries) != 3 {
 		t.Fatalf("%d pages", len(s.queries))
 	}
-	var prevEnd string
+	// Coinbase includes both ends of a range, so a full page ends one hour before the next one starts, and no page
+	// spans more than 300 candles.
+	var prevEnd int64
 	for _, q := range s.queries {
 		u := q[strings.Index(q, "?")+1:]
 		vals := map[string]string{}
@@ -227,10 +229,10 @@ func TestCoinbaseCandlesPaging(t *testing.T) {
 		}
 		start, _ := strconv.ParseInt(vals["start"], 10, 64)
 		end, _ := strconv.ParseInt(vals["end"], 10, 64)
-		if end-start > MaxCandlesPerRequest*3600 || (prevEnd != "" && vals["start"] != prevEnd) {
+		if end-start > (MaxCandlesPerRequest-1)*3600 || (prevEnd != 0 && start != prevEnd+3600) {
 			t.Fatalf("page %s", q)
 		}
-		prevEnd = vals["end"]
+		prevEnd = end
 	}
 	if _, err := (CoinbaseCandles{HTTP: c, Product: "BTC-USD", Interval: 7 * time.Minute, Lookback: time.Hour}).Fetch(context.Background()); err == nil {
 		t.Fatal("unsupported granularity accepted")

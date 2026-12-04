@@ -101,12 +101,25 @@ go build -o bin/farmhand ./cmd/farmhand
 
 The parameter file still supplies the chain, vault, grants, and tokens; the settings document supplies the strategy's routine. When owner settings are read from the hire transaction, the same codec decodes those bytes.
 
-## Porting Weathervane
+## Weathervane
 
-Weathervane's fetchers already use the same shape: `Source[T]` with `Name()` and `Fetch(ctx) (Reading[T], error)`, and a `Reading[T]` with the same fields. To move it onto the SDK:
+[Weathervane 2](../../farmhands/weathervane) (rulebook `regime-switch-2.0.0`) is the SDK's first Farmhand that sells. It holds 60% of the field in the asset while the completed daily close is more than 3% above its 50-day average, and 0% after it falls more than 3% below; in between the trend keeps its state. Settings are `weathervane.v2` (`schemas/farmhands/weathervane.v2.schema.json`).
 
-1. In `internal/signals`, replace the local `Reading` and `Source` definitions with generic aliases, `type Reading[T any] = sdk.Reading[T]` and `type Source[T any] = sdk.SignalSource[T]`. Every existing source then satisfies the SDK interface without changes.
-2. Give each source a role name and register a builder with `sources.RegisterRole`, as the built-ins do, so `sources.ForNeeds` can build Kraken, Hyperliquid funding, and Deribit DVOL sources by role and market.
-3. Wrap the almanac, the weather bucket, and the guide rules as a `Strategy` whose `Decide` reads those signals from the snapshot. Hold reasons map onto SDK codes; the guide rules that only remove actions become guards.
-4. The decision model stays behind the provider interface, outside `Decide`, which must stay pure. Phase A runs the model in shadow, so the runner can ask it after `Evaluate` and record the reading without changing the outcome. A later phase that lets the model confirm a lean needs one more engine hook: an optional confirmer that runs after `Decide` and, like a guard, can only veto or lower the size.
-5. Weathervane sells, so its spec sets `Sells: true`; the engine then checks the sell grant for sell intents.
+- **Signals.** The Coinbase ticker, plus two roles it registers: `coinbase.candles.1h.124d` and `coinbase.candles.1d.400d`, the same candles over longer look-backs. The daily close is the 23:00 UTC hourly bar's close, cross-checked against the daily candle (`close-mismatch` beyond 1%); the forming day is never used.
+- **State without storage.** The trend is replayed from the candles each tick. `Spec.Parks` and `Book.Parked` latch a park; `Book.ResetAt` is when the current settings took effect, and the runner restores both from the audit log. New owner settings, for example a raised `resumeNonce`, are the resume. Re-applying the same document, or any earlier one, is not: the runner keys the reset and the park on `settingsHash`, so the resume UI must raise `resumeNonce` above every value used before.
+- **Fill cost.** `Order.OracleE8` and `Trade.OracleE8` carry the oracle price at decision time, so the book measures each fill against Chainlink.
+- **Sells are protected.** Only parks hold a risk-off exit. `onPark: exit-to-cash` sells to 0% within the permit before stopping.
+- **Backtest.** `go run ./farmhands/weathervane/backtest -data <dir> -asset btc`, where the required `-data` directory holds `btc_usd_1h.csv` and `btc_usd_1d.csv` Coinbase candles, drives the real engine hourly over historical candles with a simulated vault and weekly permits.
+
+Run it:
+
+```sh
+./bin/farmhand --dry-run --chain-config config/hedera-testnet.json --params <params.json> \
+  --strategy weathervane --settings <weathervane.v2.json>
+```
+
+Risk line for the card: "Weathervane follows the 50-day trend. It can lose money, it lags simply holding during strong rallies, choppy markets cause repeated small losses, and its past edge came from a few large trend moves that may not repeat."
+
+## News Gate
+
+[`farmhands/newsgate`](../../farmhands/newsgate) is a shared guard. A Farmhand declares its codes and journal templates with `newsgate.AddTo(&spec)`, and its `Build` calls `newsgate.Enable(&parts)` when the settings turn the gate on. That adds the guard and its signals to the parts, so a Farmhand with `newsGate: off` never fetches news. The runner fetches `Engine.Signals()`: the spec's signals plus any the parts add. `Pre` always passes; `Post` vetoes buy orders only, so it can never hold a sell. Its signals (`news.calendar`, `news.hacks`, `news.usdt`, `news.gdelt`) are optional to the engine, and the guard itself fails closed for buys with `news-unavailable`. `newsgatetest.Calm` gives strategy tests quiet, healthy news.
