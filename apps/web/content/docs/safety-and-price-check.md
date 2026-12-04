@@ -23,7 +23,7 @@ Drag the fill price slider below to test when your vault allows or blocks a swap
 :::
 
 :::callout rule | Default protection stays on
-Default agents only accept permissions whose tokens have the price check enabled with spreads at or below the recommended default. Turning off the oracle check is an owner-only advanced action.
+Default agents only accept permissions whose tokens have the price check enabled with spreads at or below the default. Turning off the oracle check is an owner-only advanced action.
 :::
 
 ## On-chain vault limits versus agent rules

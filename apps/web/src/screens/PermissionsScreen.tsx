@@ -597,7 +597,7 @@ function HireController({
         </div>
         <h2>Token feeds, spreads, and staleness</h2>
         <p className="muted">
-          Recommended spread is {DEFAULT_SPREAD_BPS} bps per token, cap is {MAX_TOKEN_SPREAD_BPS} bps, and default feed age is {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
+          Default spread is {DEFAULT_SPREAD_BPS} bps per token, cap is {MAX_TOKEN_SPREAD_BPS} bps, and default feed age is {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours.
         </p>
         <datalist id={`feeds-${config.id}-${fieldId}`}>
           {config.feeds.map((f) => (

@@ -25,7 +25,7 @@ export function useAdapterToggle(scope: VaultScope) {
   const dialog = pending && scope.vault && (
     <OwnerTxDialog
       title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
-      receiptTitle={`setAdapter(${shortAddress(pending.adapter)}, ${pending.enabled})`}
+      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "setAdapter(address,bool)"],
@@ -110,15 +110,15 @@ export function useRevoke(
             config={scope.config}
             hash={outcome.hash}
             eyebrow="Revocation confirmed"
-            title={ids.length === 1 ? `Grant #${ids[0]} revoked` : `${ids.length} permissions revoked`}
+            title={ids.length === 1 ? "Permission revoked" : `${ids.length} permissions revoked`}
             artwork={art.permissionGate}
             summary={
               <p>
-                Permanently revoked <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                Revoked {ids.length === 1 ? "permission" : "permissions"} <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> in vault{" "}
                 <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
               </p>
             }
-            details={<p className="small muted">Your funds stay safe in your vault, and you can hire again later with fresh permissions.</p>}
+            details={<p className="small muted">Your tokens are in your vault. You can hire again with new permissions.</p>}
             primary={links.primary}
             secondary={links.secondary}
             onNavigate={close}
@@ -128,7 +128,7 @@ export function useRevoke(
     >
       {options?.pause && (
         <Notice kind="warning">
-          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay safe in your vault, and you can hire again later with new permissions.
+          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay in your vault. You can hire again with new permissions.
         </Notice>
       )}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>

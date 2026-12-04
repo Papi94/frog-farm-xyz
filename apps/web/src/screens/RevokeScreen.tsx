@@ -21,7 +21,7 @@ export function RevokeScreen() {
       <PageHeading
         eyebrow="Permissions · Revoke"
         title="Revoke permissions"
-        description="Permanently revoking a permission stops every later trade under it immediately on-chain. Your tokens stay safe in your vault, and you can hire again later."
+        description="Revoking a permission permanently stops trades under it. Your tokens stay in your vault. You can hire again later."
       />
       <VaultGate scope={scope}>{(state) => <Revoke scope={scope} state={state} />}</VaultGate>
     </>

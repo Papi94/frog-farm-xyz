@@ -46,7 +46,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       y: 108,
       summary:
         "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Safe to continue.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. The News Gate allows the trade to proceed.",
       failDetail: "Paused off-chain. A CPI announcement window is open, so the agent skips the buy and sends no transaction.",
     },
     {
@@ -126,7 +126,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       y: 108,
       summary:
         "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Safe to continue.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. The News Gate allows the trade to proceed.",
       failDetail: "Paused off-chain. A major crypto shock occurred inside the last 72 hours, so Trench Digger holds back.",
     },
     {

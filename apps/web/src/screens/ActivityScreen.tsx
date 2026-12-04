@@ -70,7 +70,7 @@ export function ActivityScreen() {
                 <>
                   <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
-                    Blocks {activity.data.fromBlock.toString()}–{activity.data.toBlock.toString()} on {scope.config.name}.
+                    Blocks {activity.data.fromBlock.toString()} to {activity.data.toBlock.toString()} on {scope.config.name}.
                   </p>
                 </>
               )}

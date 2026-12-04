@@ -325,7 +325,7 @@ export function PlantFarmModal({
                     if (isConnected) switchChain({ chainId: liveChains[0].id as SupportedChainId });
                   }}
                 >
-                  Switch to {liveChains[0].name}
+                  Use {liveChains[0].name}
                 </button>
               ) : null
             ) : !account ? (
@@ -437,7 +437,7 @@ export function PlantFarmModal({
                           if (isConnected) switchChain({ chainId: c.id as SupportedChainId });
                         }}
                       >
-                        Switch to {c.name}
+                        Use {c.name}
                       </button>
                     ))}
                   </div>
