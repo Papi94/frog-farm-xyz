@@ -17,7 +17,16 @@ RPC limits shape the configs. `https://sepolia.base.org` rejects an `eth_getLogs
 
 Before you build, set `readApi.corsOrigins` in each file in `backend/config/hosted/` to the web app's exact production origin, such as `https://<app-hostname>`. If the app also serves Cloudflare preview hostnames that should read reports, list each one explicitly, because wildcards are rejected. Remove the `http://localhost:3000` entry if no local app should read the hosted indexer. Plain `http` origins are accepted only for `localhost` and `127.0.0.1`.
 
-## Option A: Docker
+## Choosing an option
+
+| | Option A: Docker | Option B: systemd |
+| --- | --- | --- |
+| Read API and chain data | Yes | Yes |
+| Signed reports (ingest) | **No.** Ingest is unreachable. | Yes, from processes on the same VPS. |
+
+Use the Docker option only for chain data. The hosted config binds ingest to `127.0.0.1:8081` inside the container, which is the container's own loopback. Neither the VPS nor another container can reach it, and publishing it would defeat the loopback-only rule. Activity and grants work, but the Farmhand reports ledger stays empty. When signed reports are needed, use the systemd option: runners on the same VPS post to the indexer's ingest on the host loopback, and nothing else can reach it.
+
+## Option A: Docker (chain data only)
 
 Build on the VPS, or build elsewhere and copy the image:
 
@@ -44,11 +53,11 @@ docker run -d --name frogfarm-indexer-296 --restart unless-stopped \
 For Base Sepolia, use `frogfarm-indexer-84532`, `/etc/frogfarm/indexer.base-sepolia.json`, and `-p 127.0.0.1:8788:8080`.
 
 - **Read API.** Inside the container it listens on `0.0.0.0:8080`. `-p 127.0.0.1:<port>:8080` publishes it on the VPS loopback only, where `cloudflared` reaches it. Never publish it on a public interface.
-- **Ingest.** It listens on `127.0.0.1:8081` inside the container, so nothing outside the container can reach it. Do not publish it.
+- **Ingest.** It listens on `127.0.0.1:8081` inside the container, so nothing outside the container can reach it, including the VPS and runners. Do not publish it. This container cannot accept signed reports; use Option B for that.
 - **Storage.** The named volume at `/data` holds `indexer.log`, the append-only store, and a lock file. A new named volume inherits the image directory's owner, uid 65532. A bind mount must be writable by that uid.
 - **Secrets.** To use a keyed RPC provider, pass `INDEXER_RPC_URL` from a root-only env file with `--env-file`. Never put it in a config file, the image, or shell history. The indexer redacts it from errors and logs.
 
-## Option B: static binary under systemd
+## Option B: static binary under systemd (chain data and reports)
 
 Build a static binary and copy it to the VPS:
 
@@ -71,6 +80,9 @@ Then add `/etc/systemd/system/frogfarm-indexer-296.service`:
 Description=Frog Farm indexer (chain 296)
 After=network-online.target
 Wants=network-online.target
+# Stop restarting after 5 failures in 10 minutes, so a deep reorg leaves the unit failed instead of looping.
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 ExecStart=/usr/local/bin/frogfarm-indexer --config /etc/frogfarm/indexer-296.json
@@ -97,7 +109,7 @@ WantedBy=multi-user.target
 
 Run `systemctl daemon-reload && systemctl enable --now frogfarm-indexer-296`. Repeat for 84532 with ports 8788 and 8782. `StateDirectory` creates `/var/lib/frogfarm-indexer-<chain>`, owned by the service's dynamic user.
 
-The binary option is the one where a backend on the same VPS can reach ingest on `127.0.0.1:878x`. In Docker, ingest is on the container's own loopback.
+Runners on the same VPS post signed reports and authorizations to `http://127.0.0.1:8781` (296) or `http://127.0.0.1:8782` (84532). Never route these ports through the tunnel.
 
 ## Cloudflare Tunnel
 
@@ -131,7 +143,19 @@ curl -fsS https://indexer-hedera.<domain>/v1/status
 
 The first command checks the process. The second also checks the tunnel and DNS. A healthy indexer keeps `indexedBlock` a little more than `confirmations` behind the chain head. Against the public RPCs, the lag measured 11 to 14 blocks on Hedera testnet and 22 to 39 blocks on Base Sepolia. Alert when `indexedBlock` stops advancing. The image has no shell or HTTP client, so run the check from the host, for example as a cron job or systemd timer that compares two readings, or from an external monitor against the public hostname.
 
-The process exits non-zero when a listener fails or when the follower detects a reorg deeper than its confirmations. A restart by Docker or systemd is then safe. After a deep reorg, the indexer refuses to start until it gets a fresh data directory (see the README).
+## Failures and restarts
+
+The process exits non-zero in two different cases:
+
+- **Transient failures.** A listener fails, or the process dies. An automatic restart by Docker or systemd is safe: the indexer resumes from its data directory. While the indexer runs, RPC errors do not stop the process; the follower logs and retries them with backoff. At startup, an unreachable RPC fails the chain ID check, and the restart retries it.
+- **Deep reorg.** The follower found that a block it already processed is no longer canonical, a reorg deeper than `confirmations`. The log line is `indexer: follow: a processed block is no longer canonical; ...`. Every restart with the same data directory fails again in its first follow step, so a restart policy turns this into a crash loop. Docker's `unless-stopped` keeps restarting with backoff, so watch the restart count (`docker inspect --format '{{.RestartCount}}' <name>`). The systemd unit above stops after 5 failures in 10 minutes and stays failed.
+
+To recover from a deep reorg, stop the service, replace the data directory, and start again:
+
+- **Docker:** `docker stop` and `docker rm` the container, then `docker volume rm` its volume, or keep it under another name for inspection. Create a fresh volume and run the same `docker run` command.
+- **systemd:** run `systemctl stop frogfarm-indexer-<chain>`. Move `/var/lib/private/frogfarm-indexer-<chain>` aside, which is where `DynamicUser` keeps the state directory. Then run `systemctl reset-failed frogfarm-indexer-<chain>` and `systemctl start frogfarm-indexer-<chain>`.
+
+Consider raising `confirmations` first. The new directory re-indexes from `startBlock`, and the backend must resubmit its authorizations (see the README).
 
 ## Logs and rotation
 
