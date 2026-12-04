@@ -87,11 +87,13 @@ type Uniswap struct {
 }
 
 // MarketHours is the stock's regular session. Holidays are not modelled; stale feeds still block trades on-chain.
+// AlwaysOpen marks a 24/7 market, such as a crypto pair; it cannot be combined with a session.
 type MarketHours struct {
-	Timezone string   `json:"timezone"`
-	Open     string   `json:"open"`
-	Close    string   `json:"close"`
-	Weekdays []string `json:"weekdays"`
+	AlwaysOpen bool     `json:"alwaysOpen,omitempty"`
+	Timezone   string   `json:"timezone,omitempty"`
+	Open       string   `json:"open,omitempty"`
+	Close      string   `json:"close,omitempty"`
+	Weekdays   []string `json:"weekdays,omitempty"`
 }
 
 // Execution bounds decision lifetimes and transaction costs.
@@ -438,7 +440,7 @@ func (c *Chain) applyDefaults() {
 	if c.Uniswap.TradingAPIURL == "" {
 		c.Uniswap.TradingAPIURL = DefaultUniswapAPIURL
 	}
-	if c.MarketHours.Timezone == "" {
+	if c.MarketHours.Timezone == "" && !c.MarketHours.AlwaysOpen {
 		c.MarketHours = MarketHours{
 			Timezone: "America/New_York", Open: "09:30", Close: "16:00",
 			Weekdays: []string{"Mon", "Tue", "Wed", "Thu", "Fri"},
@@ -499,20 +501,8 @@ func (c Chain) Validate() error {
 	if u, err := url.Parse(c.Uniswap.TradingAPIURL); err != nil || u.Scheme != "https" {
 		return errors.New("uniswap.tradingApiUrl must be an https URL")
 	}
-	if _, err := c.MarketHours.Location(); err != nil {
+	if err := c.MarketHours.validate(); err != nil {
 		return err
-	}
-	if !hhmmPattern.MatchString(c.MarketHours.Open) || !hhmmPattern.MatchString(c.MarketHours.Close) ||
-		c.MarketHours.Open >= c.MarketHours.Close {
-		return errors.New("marketHours open/close must be HH:MM with open before close")
-	}
-	if len(c.MarketHours.Weekdays) == 0 {
-		return errors.New("marketHours.weekdays is empty")
-	}
-	for _, d := range c.MarketHours.Weekdays {
-		if _, ok := weekdays[d]; !ok {
-			return fmt.Errorf("unknown weekday %q", d)
-		}
 	}
 	e := c.Execution
 	if e.DecisionTTLSeconds < 10 || e.DecisionTTLSeconds > 900 {
@@ -587,6 +577,30 @@ func (c Chain) Token(addr common.Address) (Token, bool) {
 	return Token{}, false
 }
 
+func (m MarketHours) validate() error {
+	if m.AlwaysOpen {
+		if m.Timezone != "" || m.Open != "" || m.Close != "" || len(m.Weekdays) > 0 {
+			return errors.New("marketHours.alwaysOpen cannot be combined with timezone, open, close, or weekdays")
+		}
+		return nil
+	}
+	if _, err := m.Location(); err != nil {
+		return err
+	}
+	if !hhmmPattern.MatchString(m.Open) || !hhmmPattern.MatchString(m.Close) || m.Open >= m.Close {
+		return errors.New("marketHours open/close must be HH:MM with open before close")
+	}
+	if len(m.Weekdays) == 0 {
+		return errors.New("marketHours.weekdays is empty")
+	}
+	for _, d := range m.Weekdays {
+		if _, ok := weekdays[d]; !ok {
+			return fmt.Errorf("unknown weekday %q", d)
+		}
+	}
+	return nil
+}
+
 // Location returns the market's time zone.
 func (m MarketHours) Location() (*time.Location, error) {
 	loc, err := time.LoadLocation(m.Timezone)
@@ -596,8 +610,11 @@ func (m MarketHours) Location() (*time.Location, error) {
 	return loc, nil
 }
 
-// IsOpen reports whether t falls inside the configured regular session.
+// IsOpen reports whether t falls inside the configured regular session. An always-open market is always open.
 func (m MarketHours) IsOpen(t time.Time) bool {
+	if m.AlwaysOpen {
+		return true
+	}
 	loc, err := m.Location()
 	if err != nil {
 		return false

@@ -176,6 +176,53 @@ func TestMarketHours(t *testing.T) {
 	}
 }
 
+func TestMarketHoursAlwaysOpen(t *testing.T) {
+	base, _ := os.ReadFile(chainPath)
+	withHours := func(h any) []byte {
+		var m map[string]any
+		_ = json.Unmarshal(base, &m)
+		if h == nil {
+			delete(m, "marketHours")
+		} else {
+			m["marketHours"] = h
+		}
+		b, _ := json.Marshal(m)
+		return b
+	}
+	c, err := ParseChain(withHours(map[string]any{"alwaysOpen": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ny, _ := time.LoadLocation("America/New_York")
+	for _, ts := range []time.Time{
+		time.Date(2026, 12, 5, 3, 0, 0, 0, ny),   // Saturday night
+		time.Date(2026, 12, 6, 23, 59, 0, 0, ny), // Sunday
+		time.Date(2026, 12, 3, 9, 29, 0, 0, ny),  // weekday pre-market
+	} {
+		if !c.MarketHours.IsOpen(ts) {
+			t.Errorf("always-open market closed at %s", ts)
+		}
+	}
+	if c.MarketHours.Timezone != "" {
+		t.Fatal("defaults applied to an always-open market")
+	}
+	// Omitting marketHours keeps the US regular session.
+	if c, err := ParseChain(withHours(nil)); err != nil || c.MarketHours.Timezone != "America/New_York" ||
+		c.MarketHours.IsOpen(time.Date(2026, 12, 5, 11, 0, 0, 0, ny)) {
+		t.Fatalf("default session %+v %v", c.MarketHours, err)
+	}
+	for name, h := range map[string]any{
+		"alwaysOpen with timezone": map[string]any{"alwaysOpen": true, "timezone": "UTC"},
+		"alwaysOpen with weekdays": map[string]any{"alwaysOpen": true, "weekdays": []string{"Mon"}},
+		"alwaysOpen with hours":    map[string]any{"alwaysOpen": true, "open": "00:00", "close": "23:59"},
+		"alwaysOpen as a string":   map[string]any{"alwaysOpen": "true"},
+	} {
+		if _, err := ParseChain(withHours(h)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
 func TestSecretsCoverRPCURLParts(t *testing.T) {
 	query := strings.Repeat("q", 20)
 	pathKey := strings.Repeat("p", 20)
