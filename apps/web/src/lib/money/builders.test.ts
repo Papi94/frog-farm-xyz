@@ -127,12 +127,40 @@ it("does not request a wallet signature when the sign-time simulation fails", as
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("resimulates the exact renewal at the new head (revert: %s)", async (reverts) => {
+  const review = buildSetPlanEndDate(context, expiry + 60n);
+  const { client, call, newBlock } = renewalRPC();
+  call.mockImplementationOnce(async () => { newBlock(buy.spent); });
+  if (reverts) call.mockRejectedValueOnce(new Error("Vault simulation reverted at the new head"));
+  const send = vi.fn().mockResolvedValue("submitted");
+  const signed = signMoneyRenewal(client, review, send);
+  if (reverts) {
+    await expect(signed).rejects.toThrow("Vault simulation reverted at the new head");
+    expect(send).not.toHaveBeenCalled();
+  } else {
+    await expect(signed).resolves.toBe("submitted");
+    expect(send).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, chainId: config.id, data: review.data, value: 0n });
+  }
+  const request = { to: vault, account: owner, data: review.data, value: 0n };
+  expect(call.mock.calls).toEqual([[{ ...request, blockNumber: 100n }], [{ ...request, blockNumber: 101n }]]);
+});
+
+it("refuses the wallet write if the head keeps changing after simulation", async () => {
+  const review = buildSetPlanEndDate(context, expiry + 60n);
+  const { client, call, newBlock } = renewalRPC();
+  call.mockImplementation(async () => { newBlock(buy.spent); });
+  const send = vi.fn();
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("chain kept advancing");
+  expect(call).toHaveBeenCalledTimes(3);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("simulates and sends only the unchanged reviewed bytes, including the settings suffix", async () => {
   const review = buildSetPlanEndDate(context, expiry + 60n);
   const { client, call, getBlock } = renewalRPC();
   const send = vi.fn().mockResolvedValue("submitted");
   await expect(signMoneyRenewal(client, review, send)).resolves.toBe("submitted");
-  expect(call).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, data: review.data, value: 0n });
+  expect(call).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, data: review.data, value: 0n, blockNumber: 100n });
   expect(getBlock).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenCalledExactlyOnceWith({ to: vault, account: owner, chainId: config.id, data: review.data, value: 0n });
 

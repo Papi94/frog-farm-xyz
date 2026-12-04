@@ -183,12 +183,16 @@ export function buildWithdrawEverything(state: Pick<VaultState, "address" | "own
   return { ...action(state, encodeMulticall(calls.map(({ data }) => data)), calls), withdrawals };
 }
 
-export function simulateMoneyAction(client: Pick<PublicClient, "call">, review: MoneyAction) {
-  return client.call({ to: review.vault, account: review.owner, data: review.data, value: review.value });
+export function simulateMoneyAction(client: Pick<PublicClient, "call">, review: MoneyAction, blockNumber?: bigint) {
+  return client.call({
+    to: review.vault, account: review.owner, data: review.data, value: review.value,
+    ...(blockNumber === undefined ? {} : { blockNumber }),
+  });
 }
 
 type Head = Pick<Awaited<ReturnType<PublicClient["getBlock"]>>, "number" | "hash" | "timestamp">;
 const STALE_RENEWAL = "The plan or its grant usage changed. Reopen the review to use the latest figures.";
+const MAX_RENEWAL_SIMULATIONS = 3;
 
 async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapshot, head: Head) {
   const { request, operator, reviewedAt, liveGrantIds, originals } = snapshot;
@@ -211,6 +215,7 @@ async function assertRenewalGrants(client: PublicClient, snapshot: RenewalSnapsh
   }
   const live = await readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber, firstGrantId, nowSeconds: head.timestamp } });
   if (!live || live.length !== liveGrantIds.length || live.some((id, i) => id !== liveGrantIds[i])) throw new Error(STALE_RENEWAL);
+  return blockNumber;
 }
 
 /** Guard the wallet write for Extend and Set a new end date. Never rebuild different calldata at sign time. */
@@ -226,12 +231,19 @@ export async function signMoneyRenewal<T>(client: PublicClient, review: MoneyRen
   };
   checkReview();
   const getHead = () => client.getBlock({ blockTag: "latest", includeTransactions: false });
-  const [head, chainId] = await Promise.all([getHead(), client.getChainId()]);
+  const [initialHead, chainId] = await Promise.all([getHead(), client.getChainId()]);
   if (chainId !== request.chainId) throw new Error("The renewal is for a different network. Reopen the review.");
-  await assertRenewalGrants(client, snapshot, head);
-  await simulateMoneyAction(client, { ...review, vault: request.to, owner: request.account, data: request.data, value: request.value });
-  const latest = await getHead();
-  if (latest.hash !== head.hash) await assertRenewalGrants(client, snapshot, latest);
-  checkReview();
-  return send({ ...request });
+  const reviewedAction = { ...review, vault: request.to, owner: request.account, data: request.data, value: request.value };
+  let head = initialHead;
+  for (let attempt = 0; attempt < MAX_RENEWAL_SIMULATIONS; attempt++) {
+    const blockNumber = await assertRenewalGrants(client, snapshot, head);
+    await simulateMoneyAction(client, reviewedAction, blockNumber);
+    const latest = await getHead();
+    if (latest.hash === head.hash) {
+      checkReview();
+      return send({ ...request });
+    }
+    head = latest;
+  }
+  throw new Error("The chain kept advancing during the renewal check. Try signing again.");
 }
