@@ -1,0 +1,563 @@
+// Command poolkeeper re-centres a Frog Farm testnet Uniswap v3 pool to its Chainlink price. TESTNET ONLY.
+//
+// On testnet there are no arbitrageurs, so a pool that Frog Farm seeded at the Chainlink price drifts away from it
+// whenever Chainlink moves, and the vaults' Chainlink floor then rejects every trade through it. poolkeeper stands in
+// for the missing arbitrageurs, openly: run once (a systemd timer runs it every 5 minutes), it
+//
+//  1. reads the pool's slot0 and liquidity and the two tokens' Chainlink USD feeds (from the chain config);
+//  2. when the pool price is more than -threshold-bps from the Chainlink price, or within it but the last oracle
+//     observation is older than -observe-seconds and a re-centre would move the tick, swaps through SwapRouter02
+//     with exactInputSingle and sqrtPriceLimitX96 set to the Chainlink price, so the swap stops exactly there;
+//  3. caps each run at -run-bps and each UTC day at -day-bps of the pool's reserve of the input token, so a broken
+//     feed cannot drain the keeper or the pool;
+//  4. never trades while the house operator has a pending transaction or within -guard-seconds of a fleet tick
+//     the indexer announces (heartbeat nextCheckAt of any vault the operator serves); it waits, up to -max-wait;
+//  5. logs every run as JSON and keeps the day's totals in -state.
+//
+// Its re-centring swaps move the tick, so they also write pool observations for TWAP readers.
+//
+//	poolkeeper -chain-config base-sepolia.json -pool 0x... -router 0x... -indexer http://127.0.0.1:8788 \
+//	    -operator 0x... -state /var/lib/frogfarm-poolkeeper/state.json [-dry-run]
+//
+// The keeper key comes from KEEPER_KEY_FILE (hex, as REPORTER_KEY_FILE). It holds only minted test tokens and a
+// little gas. It is never the deployer key.
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	ethereum "github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
+)
+
+const abiJSON = `[
+{"name":"slot0","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"sqrtPriceX96","type":"uint160"},{"name":"tick","type":"int24"},{"name":"observationIndex","type":"uint16"},{"name":"observationCardinality","type":"uint16"},{"name":"observationCardinalityNext","type":"uint16"},{"name":"feeProtocol","type":"uint8"},{"name":"unlocked","type":"bool"}]},
+{"name":"liquidity","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint128"}]},
+{"name":"token0","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+{"name":"token1","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+{"name":"fee","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint24"}]},
+{"name":"observations","type":"function","stateMutability":"view","inputs":[{"name":"i","type":"uint256"}],"outputs":[{"name":"blockTimestamp","type":"uint32"},{"name":"tickCumulative","type":"int56"},{"name":"secondsPerLiquidityCumulativeX128","type":"uint160"},{"name":"initialized","type":"bool"}]},
+{"name":"latestRoundData","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"roundId","type":"uint80"},{"name":"answer","type":"int256"},{"name":"startedAt","type":"uint256"},{"name":"updatedAt","type":"uint256"},{"name":"answeredInRound","type":"uint80"}]},
+{"name":"decimals","type":"function","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint8"}]},
+{"name":"balanceOf","type":"function","stateMutability":"view","inputs":[{"name":"a","type":"address"}],"outputs":[{"name":"","type":"uint256"}]},
+{"name":"allowance","type":"function","stateMutability":"view","inputs":[{"name":"o","type":"address"},{"name":"s","type":"address"}],"outputs":[{"name":"","type":"uint256"}]},
+{"name":"approve","type":"function","stateMutability":"nonpayable","inputs":[{"name":"s","type":"address"},{"name":"a","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]},
+{"name":"exactInputSingle","type":"function","stateMutability":"payable","inputs":[{"name":"params","type":"tuple","components":[{"name":"tokenIn","type":"address"},{"name":"tokenOut","type":"address"},{"name":"fee","type":"uint24"},{"name":"recipient","type":"address"},{"name":"amountIn","type":"uint256"},{"name":"amountOutMinimum","type":"uint256"},{"name":"sqrtPriceLimitX96","type":"uint160"}]}],"outputs":[{"name":"amountOut","type":"uint256"}]}
+]`
+
+type options struct {
+	chainConfig, stateFile, indexer string
+	pool, router, operator          common.Address
+	thresholdBps, runBps, dayBps    int64
+	observeSeconds, maxStaleness    int64
+	guard, maxWait, receiptWait     time.Duration
+	maxFeeWei                       *big.Int
+	slippageBps                     int64
+	dryRun                          bool
+}
+
+func main() {
+	var o options
+	var pool, router, operator string
+	var maxFeeGwei float64
+	flag.StringVar(&o.chainConfig, "chain-config", "", "chain config JSON (RPC, chain ID, tokens with their Chainlink feeds)")
+	flag.StringVar(&pool, "pool", "", "Uniswap v3 pool to keep at the Chainlink price")
+	flag.StringVar(&router, "router", "", "SwapRouter02")
+	flag.StringVar(&o.indexer, "indexer", "", "indexer read API, to see fleet ticks (empty: only the pending-nonce check)")
+	flag.StringVar(&operator, "operator", "", "house Farmhand operator whose trades the keeper must not share a block with")
+	flag.StringVar(&o.stateFile, "state", "", "state file with the UTC day's totals")
+	flag.Int64Var(&o.thresholdBps, "threshold-bps", 50, "re-centre when the pool is more than this far from Chainlink")
+	flag.Int64Var(&o.runBps, "run-bps", 200, "per-run cap, basis points of the pool's reserve of the input token")
+	flag.Int64Var(&o.dayBps, "day-bps", 1_000, "per-UTC-day cap, basis points of the pool's reserve of the input token")
+	flag.Int64Var(&o.observeSeconds, "observe-seconds", 1_800, "inside the threshold, still re-centre when the last observation is this old and the tick would move (0: never)")
+	flag.Int64Var(&o.maxStaleness, "max-staleness", 90_000, "refuse a Chainlink answer older than this many seconds")
+	flag.Int64Var(&o.slippageBps, "slippage-bps", 100, "minimum output below the expected output, in basis points")
+	flag.DurationVar(&o.guard, "guard", 45*time.Second, "keep this far from an announced fleet tick")
+	flag.DurationVar(&o.maxWait, "max-wait", 150*time.Second, "longest wait for a fleet tick or pending operator transaction to clear")
+	flag.DurationVar(&o.receiptWait, "receipt-wait", 120*time.Second, "receipt timeout")
+	flag.Float64Var(&maxFeeGwei, "max-fee-gwei", 1, "maxFeePerGas cap")
+	flag.BoolVar(&o.dryRun, "dry-run", false, "decide and log, never send")
+	flag.Parse()
+
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	for name, v := range map[string]string{"pool": pool, "router": router} {
+		if !common.IsHexAddress(v) {
+			fail(logger, fmt.Errorf("-%s must be an address", name))
+		}
+	}
+	o.pool, o.router = common.HexToAddress(pool), common.HexToAddress(router)
+	if operator != "" {
+		if !common.IsHexAddress(operator) {
+			fail(logger, errors.New("-operator must be an address"))
+		}
+		o.operator = common.HexToAddress(operator)
+	}
+	if o.chainConfig == "" || o.stateFile == "" {
+		fail(logger, errors.New("-chain-config and -state are required"))
+	}
+	if o.thresholdBps < 1 || o.runBps < 1 || o.runBps > 1_000 || o.dayBps < o.runBps || o.dayBps > 5_000 {
+		fail(logger, errors.New("need 1 <= threshold-bps, 1 <= run-bps <= 1000, run-bps <= day-bps <= 5000"))
+	}
+	o.maxFeeWei, _ = new(big.Float).Mul(big.NewFloat(maxFeeGwei), big.NewFloat(1e9)).Int(nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	if err := run(ctx, o, logger); err != nil {
+		fail(logger, err)
+	}
+}
+
+func fail(logger *slog.Logger, err error) {
+	logger.Error("poolkeeper run failed", "err", err.Error())
+	os.Exit(1)
+}
+
+type keeper struct {
+	o      options
+	log    *slog.Logger
+	ec     *ethclient.Client
+	abi    abi.ABI
+	key    *ecdsa.PrivateKey
+	from   common.Address
+	chain  *big.Int
+	tokens [2]tokenInfo
+	fee    int64
+}
+
+type tokenInfo struct {
+	Symbol   string
+	Address  common.Address
+	Feed     common.Address
+	Decimals int
+}
+
+type poolState struct {
+	SqrtP, Liquidity *big.Int
+	Tick             int64
+	ObsTime          int64
+	Cardinality      uint16
+}
+
+func run(ctx context.Context, o options, logger *slog.Logger) error {
+	ch, err := config.LoadChain(o.chainConfig)
+	if err != nil {
+		return err
+	}
+	k := &keeper{o: o, log: logger}
+	if k.abi, err = abi.JSON(strings.NewReader(abiJSON)); err != nil {
+		return err
+	}
+	if k.ec, err = ethclient.DialContext(ctx, ch.RPCURL); err != nil {
+		return err
+	}
+	defer k.ec.Close()
+	if k.chain, err = k.ec.ChainID(ctx); err != nil {
+		return err
+	}
+	if k.chain.Uint64() != ch.ChainID {
+		return fmt.Errorf("RPC chain %d, config chain %d", k.chain, ch.ChainID)
+	}
+	if !o.dryRun {
+		path := os.Getenv("KEEPER_KEY_FILE")
+		if path == "" {
+			return errors.New("KEEPER_KEY_FILE is not set (use -dry-run to only decide)")
+		}
+		if k.key, err = config.ReadKeyFile(path); err != nil {
+			return err
+		}
+		k.from = crypto.PubkeyToAddress(k.key.PublicKey)
+	}
+	for i, m := range []string{"token0", "token1"} {
+		var a common.Address
+		if err := k.call(ctx, o.pool, m, &a); err != nil {
+			return err
+		}
+		t, ok := ch.Token(a)
+		if !ok || t.Feed == (common.Address{}) {
+			return fmt.Errorf("pool %s %s is not a chain-config token with a feed", m, a)
+		}
+		var dec uint8
+		if err := k.call(ctx, a, "decimals", &dec); err != nil {
+			return err
+		}
+		k.tokens[i] = tokenInfo{Symbol: t.Symbol, Address: a, Feed: t.Feed, Decimals: int(dec)}
+	}
+	var fee *big.Int
+	if err := k.call(ctx, o.pool, "fee", &fee); err != nil {
+		return err
+	}
+	k.fee = fee.Int64()
+	return k.once(ctx)
+}
+
+func (k *keeper) once(ctx context.Context) error {
+	st, err := loadState(k.o.stateFile)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	st.rollover(now)
+
+	ps, err := k.readPool(ctx)
+	if err != nil {
+		return err
+	}
+	answers, feedDec, err := k.readFeeds(ctx, now)
+	if err != nil {
+		return err
+	}
+	target, err := targetSqrtPriceX96(answers[0], feedDec[0], k.tokens[0].Decimals, answers[1], feedDec[1], k.tokens[1].Decimals)
+	if err != nil {
+		return err
+	}
+	dev := deviationBps(ps.SqrtP, target)
+	poolPrice := humanPrice(ps.SqrtP, k.tokens[0].Decimals, k.tokens[1].Decimals)
+	oraclePrice := humanPrice(target, k.tokens[0].Decimals, k.tokens[1].Decimals)
+	obsAge := now.Unix() - ps.ObsTime
+	base := []any{"pool", k.o.pool.Hex(), "poolPrice", poolPrice, "chainlinkPrice", oraclePrice, "deviationBps", dev,
+		"thresholdBps", k.o.thresholdBps, "tick", ps.Tick, "targetTick", tickAt(target), "observationAgeSeconds", obsAge,
+		"cardinality", ps.Cardinality}
+
+	reason := ""
+	switch {
+	case dev > k.o.thresholdBps:
+		reason = "outside-threshold"
+	case k.o.observeSeconds > 0 && obsAge >= k.o.observeSeconds && tickAt(target) != ps.Tick:
+		reason = "refresh-observation"
+	default:
+		k.log.Info("poolkeeper in band; no swap", base...)
+		st.record(now, "in-band", "", nil, false)
+		return st.save(k.o.stateFile)
+	}
+
+	mv := moveTo(ps.Liquidity, ps.SqrtP, target)
+	in := 1
+	if mv.ZeroForOne {
+		in = 0
+	}
+	gross := withFee(mv.In, k.fee)
+	r0, r1 := reserves(ps.Liquidity, ps.SqrtP)
+	reserve := []*big.Int{r0, r1}[in]
+	runCap := fraction(reserve, k.o.runBps)
+	dayLeft := new(big.Int).Sub(fraction(reserve, k.o.dayBps), st.spent(in))
+	amountIn, capped := minBig(gross, runCap, dayLeft)
+	if amountIn.Sign() <= 0 {
+		k.log.Warn("poolkeeper daily cap reached; no swap", append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol)...)
+		st.record(now, "day-cap", reason, nil, false)
+		return st.save(k.o.stateFile)
+	}
+	// Expected output: exact for a full move, proportional (a lower bound on a convex curve) for a capped one.
+	expectedOut := new(big.Int).Div(new(big.Int).Mul(mv.Out, amountIn), gross)
+	minOut := fraction(expectedOut, 10_000-k.o.slippageBps)
+	plan := append(base, "reason", reason, "tokenIn", k.tokens[in].Symbol, "amountIn", amountIn.String(),
+		"fullMoveIn", gross.String(), "capped", capped, "expectedOut", expectedOut.String(), "minOut", minOut.String(),
+		"sqrtPriceLimitX96", target.String())
+	if k.o.dryRun {
+		k.log.Info("poolkeeper dry run: would re-centre", plan...)
+		return nil
+	}
+	if err := k.waitClear(ctx); err != nil {
+		k.log.Warn("poolkeeper skipped: fleet activity", append(plan, "why", err.Error())...)
+		st.record(now, "skipped-fleet", reason, nil, false)
+		return st.save(k.o.stateFile)
+	}
+
+	tokenIn, tokenOut := k.tokens[in].Address, k.tokens[1-in].Address
+	var bal *big.Int
+	if err := k.call(ctx, tokenIn, "balanceOf", &bal, k.from); err != nil {
+		return err
+	}
+	if bal.Cmp(amountIn) < 0 {
+		return fmt.Errorf("keeper holds %s %s, needs %s; top it up", bal, k.tokens[in].Symbol, amountIn)
+	}
+	var allowance *big.Int
+	if err := k.call(ctx, tokenIn, "allowance", &allowance, k.from, k.o.router); err != nil {
+		return err
+	}
+	if allowance.Cmp(amountIn) < 0 {
+		data, _ := k.abi.Pack("approve", k.o.router, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
+		h, err := k.send(ctx, tokenIn, data)
+		if err != nil {
+			return fmt.Errorf("approve: %w", err)
+		}
+		k.log.Info("poolkeeper approved the router", "token", k.tokens[in].Symbol, "tx", h.Hex())
+	}
+	type params struct {
+		TokenIn, TokenOut common.Address
+		Fee               *big.Int
+		Recipient         common.Address
+		AmountIn          *big.Int
+		AmountOutMinimum  *big.Int
+		SqrtPriceLimitX96 *big.Int
+	}
+	data, err := k.abi.Pack("exactInputSingle", params{tokenIn, tokenOut, big.NewInt(k.fee), k.from, amountIn, minOut, target})
+	if err != nil {
+		return err
+	}
+	h, err := k.send(ctx, k.o.router, data)
+	if err != nil {
+		st.record(now, "failed", reason, nil, false)
+		_ = st.save(k.o.stateFile)
+		return fmt.Errorf("swap: %w", err)
+	}
+	after, err := k.readPool(ctx)
+	if err != nil {
+		return err
+	}
+	st.addSpent(in, amountIn)
+	st.record(now, "swapped", reason, &h, capped)
+	k.log.Info("poolkeeper re-centred", append(plan, "tx", h.Hex(),
+		"poolPriceAfter", humanPrice(after.SqrtP, k.tokens[0].Decimals, k.tokens[1].Decimals),
+		"deviationBpsAfter", deviationBps(after.SqrtP, target), "tickAfter", after.Tick, "cardinalityAfter", after.Cardinality)...)
+	return st.save(k.o.stateFile)
+}
+
+func minBig(first *big.Int, rest ...*big.Int) (*big.Int, bool) {
+	m, capped := first, false
+	for _, x := range rest {
+		if x.Cmp(m) < 0 {
+			m, capped = x, true
+		}
+	}
+	return new(big.Int).Set(m), capped
+}
+
+func (k *keeper) call(ctx context.Context, to common.Address, method string, out any, args ...any) error {
+	data, err := k.abi.Pack(method, args...)
+	if err != nil {
+		return err
+	}
+	res, err := k.ec.CallContract(ctx, ethereum.CallMsg{To: &to, Data: data}, nil)
+	if err != nil {
+		return fmt.Errorf("%s on %s: %w", method, to, err)
+	}
+	vals, err := k.abi.Unpack(method, res)
+	if err != nil {
+		return fmt.Errorf("%s on %s: %w", method, to, err)
+	}
+	if out == nil {
+		return nil
+	}
+	if p, ok := out.(*[]any); ok {
+		*p = vals
+		return nil
+	}
+	return k.abi.UnpackIntoInterface(out, method, res)
+}
+
+func (k *keeper) readPool(ctx context.Context) (poolState, error) {
+	var s0 []any
+	if err := k.call(ctx, k.o.pool, "slot0", &s0); err != nil {
+		return poolState{}, err
+	}
+	var liq *big.Int
+	if err := k.call(ctx, k.o.pool, "liquidity", &liq); err != nil {
+		return poolState{}, err
+	}
+	if liq.Sign() == 0 {
+		return poolState{}, errors.New("pool has no in-range liquidity")
+	}
+	ps := poolState{SqrtP: s0[0].(*big.Int), Tick: s0[1].(*big.Int).Int64(), Liquidity: liq, Cardinality: s0[3].(uint16)}
+	var obs []any
+	if err := k.call(ctx, k.o.pool, "observations", &obs, big.NewInt(int64(s0[2].(uint16)))); err != nil {
+		return poolState{}, err
+	}
+	ps.ObsTime = int64(obs[0].(uint32))
+	return ps, nil
+}
+
+func (k *keeper) readFeeds(ctx context.Context, now time.Time) ([2]*big.Int, [2]int, error) {
+	var answers [2]*big.Int
+	var decs [2]int
+	for i, t := range k.tokens {
+		var r []any
+		if err := k.call(ctx, t.Feed, "latestRoundData", &r); err != nil {
+			return answers, decs, err
+		}
+		answer, updated := r[1].(*big.Int), r[3].(*big.Int)
+		if answer.Sign() <= 0 || now.Unix()-updated.Int64() > k.o.maxStaleness {
+			return answers, decs, fmt.Errorf("%s feed %s answer %s updated %s: invalid or stale", t.Symbol, t.Feed, answer, updated)
+		}
+		var d uint8
+		if err := k.call(ctx, t.Feed, "decimals", &d); err != nil {
+			return answers, decs, err
+		}
+		answers[i], decs[i] = answer, int(d)
+	}
+	return answers, decs, nil
+}
+
+// waitClear returns nil once the house operator has no pending transaction and no announced fleet tick is within
+// the guard, waiting up to maxWait.
+func (k *keeper) waitClear(ctx context.Context) error {
+	deadline := time.Now().Add(k.o.maxWait)
+	for {
+		why, until, err := k.fleetBusy(ctx)
+		if err != nil {
+			return err
+		}
+		if why == "" {
+			return nil
+		}
+		if until.After(deadline) {
+			return errors.New(why)
+		}
+		k.log.Info("poolkeeper waiting for fleet activity to clear", "why", why, "until", until.UTC().Format(time.RFC3339))
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(until)):
+		}
+	}
+}
+
+func (k *keeper) fleetBusy(ctx context.Context) (string, time.Time, error) {
+	if k.o.operator == (common.Address{}) {
+		return "", time.Time{}, nil
+	}
+	pending, err := k.ec.PendingNonceAt(ctx, k.o.operator)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	latest, err := k.ec.NonceAt(ctx, k.o.operator, nil)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if pending > latest {
+		return "operator-tx-pending", time.Now().Add(10 * time.Second), nil
+	}
+	if k.o.indexer == "" {
+		return "", time.Time{}, nil
+	}
+	ticks, err := k.fleetTicks(ctx)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("indexer: %w", err)
+	}
+	now := time.Now()
+	for _, t := range ticks {
+		if now.After(t.Add(-k.o.guard)) && now.Before(t.Add(k.o.guard)) {
+			return "fleet-tick-near", t.Add(k.o.guard + time.Second), nil
+		}
+	}
+	return "", time.Time{}, nil
+}
+
+// fleetTicks are the nextCheckAt times the indexer's heartbeats announce for the operator's active vaults.
+func (k *keeper) fleetTicks(ctx context.Context) ([]time.Time, error) {
+	var vaults struct {
+		Items []struct {
+			Address common.Address `json:"address"`
+		} `json:"items"`
+	}
+	base := strings.TrimRight(k.o.indexer, "/")
+	if err := getJSON(ctx, base+"/v1/operators/"+k.o.operator.Hex()+"/vaults?active=true", &vaults); err != nil {
+		return nil, err
+	}
+	var out []time.Time
+	for _, v := range vaults.Items {
+		var hb struct {
+			Liveness struct {
+				NextCheckAt string `json:"nextCheckAt"`
+			} `json:"liveness"`
+		}
+		if err := getJSON(ctx, base+"/v1/vaults/"+v.Address.Hex()+"/heartbeat", &hb); err != nil {
+			continue // a vault without a hosted plan has no heartbeat
+		}
+		if s, err := strconv.ParseInt(hb.Liveness.NextCheckAt, 10, 64); err == nil && s > 0 {
+			out = append(out, time.Unix(s, 0))
+		}
+	}
+	return out, nil
+}
+
+func getJSON(ctx context.Context, url string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	c := &http.Client{Timeout: 10 * time.Second}
+	res, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", url, res.Status)
+	}
+	return json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1<<20)).Decode(v)
+}
+
+// send signs an EIP-1559 transaction from the keeper, sends it, and waits for a successful receipt.
+func (k *keeper) send(ctx context.Context, to common.Address, data []byte) (common.Hash, error) {
+	nonce, err := k.ec.PendingNonceAt(ctx, k.from)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	head, err := k.ec.HeaderByNumber(ctx, nil)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	tip, err := k.ec.SuggestGasTipCap(ctx)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	maxFee := new(big.Int).Add(new(big.Int).Mul(head.BaseFee, big.NewInt(2)), tip)
+	if maxFee.Cmp(k.o.maxFeeWei) > 0 {
+		return common.Hash{}, fmt.Errorf("gas price %s wei above the %s wei cap", maxFee, k.o.maxFeeWei)
+	}
+	gas, err := k.ec.EstimateGas(ctx, ethereum.CallMsg{From: k.from, To: &to, Data: data})
+	if err != nil {
+		return common.Hash{}, fmt.Errorf("estimate: %w", err)
+	}
+	gas = gas * 13 / 10
+	bal, err := k.ec.BalanceAt(ctx, k.from, nil)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	if need := new(big.Int).Mul(maxFee, new(big.Int).SetUint64(gas)); bal.Cmp(need) < 0 {
+		return common.Hash{}, fmt.Errorf("ALERT keeper gas: holds %s wei, needs %s wei", bal, need)
+	}
+	tx := types.NewTx(&types.DynamicFeeTx{ChainID: k.chain, Nonce: nonce, GasTipCap: tip, GasFeeCap: maxFee, Gas: gas, To: &to, Data: data})
+	signed, err := types.SignTx(tx, types.LatestSignerForChainID(k.chain), k.key)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	if err := k.ec.SendTransaction(ctx, signed); err != nil {
+		return common.Hash{}, err
+	}
+	h := signed.Hash()
+	wait, cancel := context.WithTimeout(ctx, k.o.receiptWait)
+	defer cancel()
+	for {
+		r, err := k.ec.TransactionReceipt(wait, h)
+		if err == nil {
+			if r.Status != types.ReceiptStatusSuccessful {
+				return h, fmt.Errorf("tx %s reverted", h.Hex())
+			}
+			return h, nil
+		}
+		select {
+		case <-wait.Done():
+			return h, fmt.Errorf("no receipt for %s: %w", h.Hex(), wait.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
