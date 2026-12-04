@@ -3,6 +3,8 @@ package reporter
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,55 +86,146 @@ func TestSDKStrategyReports(t *testing.T) {
 	t.Logf("sent %d reports; outcomes %+v", len(got), s.audit.outcomes())
 }
 
-// A decision model veto is a hold whose typed reason carries a probability and a bar, and whose review carries the
-// model's reading. The signed hold report carries only the reason code and the check names: the typed fields, the
-// journal line, and the review detail stay in the audit log, so no report schema needs the prob field kind.
-func TestModelVetoHoldReportsOnlyItsCode(t *testing.T) {
+// holdsV2 decodes the hold.v2 payloads the fake indexer received, by grant.
+func holdsV2(t *testing.T, got []received) map[string][]map[string]json.RawMessage {
+	t.Helper()
+	out := map[string][]map[string]json.RawMessage{}
+	for _, g := range got {
+		if g.Verified.Report.Kind != report.KindHold {
+			continue
+		}
+		var p map[string]json.RawMessage
+		if err := json.Unmarshal(g.Verified.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if string(p["schemaVersion"]) != `"2"` {
+			t.Fatalf("hold is not v2: %s", g.Verified.Payload)
+		}
+		gk := g.Verified.Report.GrantID.String()
+		out[gk] = append(out[gk], p)
+	}
+	return out
+}
+
+func sdkHold(t *testing.T, strategy decision.Strategy, code string, out sdk.Outcome) audit.Record {
+	t.Helper()
+	d := decision.Decision{Kind: decision.KindHold, ChainID: chainID, Vault: vaultAddr, ExpiresAt: now.Unix() + 60, Reason: code, Strategy: strategy}
+	rec := baseRecord(t, d, policy.Result{Kind: decision.KindHold, Reason: code, Checks: []policy.Check{
+		{Name: "snapshot-binding", OK: true}, {Name: code, OK: false},
+	}})
+	rec.Farmhand, rec.Strategy = strategy.Name, audit.Strategy{Name: strategy.Name, Version: strategy.Version}
+	rec.Provider = audit.Provider{Name: "rules", Model: strategy.Name + "-" + strategy.Version}
+	rec.ParamsHash = "0x" + strings.Repeat("5c", 32)
+	rec.SDK = &audit.SDKTick{Outcome: out}
+	return rec
+}
+
+// A decision model veto is a hold.v2 whose typed reason carries the probability and the bar, on the buy grant only.
+// The journal line and the review detail stay in the audit log.
+func TestModelVetoHoldReportsTypedReason(t *testing.T) {
 	idx := newFakeIndexer(t)
 	s := newSetup(t)
 	r := s.mustStart(t, idx.srv.URL)
 	wx := decision.Strategy{Name: "weathervane", Version: "2.0.0"}
 
 	veto := sdk.R("model-veto", sdk.Prob("prob", 0.41), sdk.Field{Key: "bar", Kind: sdk.KindProb, Int: 5500})
-	d := decision.Decision{Kind: decision.KindHold, ChainID: chainID, Vault: vaultAddr, ExpiresAt: now.Unix() + 60,
-		Reason: "model-veto", Strategy: wx}
-	hold := baseRecord(t, d, policy.Result{Kind: decision.KindHold, Reason: "model-veto", Checks: []policy.Check{
-		{Name: "snapshot-binding", OK: true}, {Name: "model-veto", OK: false},
-	}})
-	hold.Farmhand, hold.Strategy = wx.Name, audit.Strategy{Name: wx.Name, Version: wx.Version}
-	hold.SDK = &audit.SDKTick{Outcome: sdk.Outcome{
-		Action: sdk.ActionHold, Hold: &veto, DecidedBy: "review:decision-model",
+	hold := sdkHold(t, wx, "model-veto", sdk.Outcome{
+		Action: sdk.ActionHold, Hold: &veto, DecidedBy: "review:decision-model", State: sdk.StateWaiting,
+		Reasons: []sdk.Reason{sdk.R("trend-buy", sdk.Count("days", 50), sdk.Bps("target", 6000))},
 		Journal: "Skipped a buy. The decision model judged this entry weak, 0.41 against the 0.55 bar.",
 		Review: &sdk.ReviewRecord{Reviewer: "decision-model", Effect: sdk.ReviewVeto, Veto: &veto,
 			Detail: json.RawMessage(`{"pBuyBps":4100,"thresholdBps":5500,"reading":{"requestHash":"0xabc"}}`)},
-	}}
-
+	})
 	r.Enqueue(hold)
 	closeReporter(t, r)
 	got, rejects, _ := idx.snapshot()
-	// A hold is reported once per configured grant.
-	if len(rejects) != 0 || len(got) == 0 {
-		t.Fatalf("reports %d rejects %v outcomes %+v", len(got), rejects, s.audit.outcomes())
+	hs := holdsV2(t, got)
+	if len(rejects) != 0 || len(hs["1"]) != 1 || len(hs["2"]) != 0 {
+		t.Fatalf("holds %v rejects %v outcomes %+v", hs, rejects, s.audit.outcomes())
+	}
+	p := hs["1"][0]
+	var reasons []struct {
+		Code   string `json:"code"`
+		Fields []struct{ Key, Kind, Value string }
+	}
+	if err := json.Unmarshal(p["reasons"], &reasons); err != nil {
+		t.Fatal(err)
+	}
+	// Only the veto: the buy reasons it stopped are not a hold's reasons.
+	if len(reasons) != 1 || reasons[0].Code != "model-veto" || len(reasons[0].Fields) != 2 ||
+		reasons[0].Fields[0].Value != "4100" || reasons[0].Fields[1].Value != "5500" || string(p["state"]) != `"waiting"` {
+		t.Fatalf("reasons %s state %s", p["reasons"], p["state"])
 	}
 	for _, g := range got {
-		var p map[string]json.RawMessage
-		if err := json.Unmarshal(g.Verified.Payload, &p); err != nil {
-			t.Fatal(err)
-		}
-		for k := range p {
-			switch k {
-			case "schemaVersion", "strategy", "reasonCode", "checks":
-			default:
-				t.Fatalf("hold payload carries %q: %s", k, g.Verified.Payload)
-			}
-		}
-		if string(p["reasonCode"]) != `"model-veto"` {
-			t.Fatalf("reason code %s", p["reasonCode"])
-		}
-		for _, leak := range []string{"prob", "bar", "4100", "5500", "0.41", "Skipped", "pBuy", "requestHash", "decision-model"} {
+		for _, leak := range []string{"Skipped", "pBuy", "requestHash", "decision-model", "trend-buy"} {
 			if strings.Contains(string(g.Verified.Payload), leak) {
-				t.Fatalf("hold payload carries %q: %s", leak, g.Verified.Payload)
+				t.Fatalf("payload carries %q: %s", leak, g.Verified.Payload)
 			}
 		}
+	}
+}
+
+// A hold the runner decides before the engine runs, such as its own pacing gate, is still a hold.v2 for an SDK unit:
+// runner-check naming the check, waiting, with no watch lines.
+func TestRunnerHoldIsV2(t *testing.T) {
+	idx := newFakeIndexer(t)
+	s := newSetup(t)
+	r := s.mustStart(t, idx.srv.URL)
+	td := decision.Strategy{Name: "trench-digger", Version: "2.0.0"}
+	rec := sdkHold(t, td, "cooldown", sdk.Outcome{})
+	rec.SDK = nil
+	rec.Policy.Checks[1].Detail = "last trade 12s ago"
+	r.Enqueue(rec)
+	gas := sdkHold(t, td, "operator-gas-low", sdk.Outcome{Action: sdk.ActionBuy})
+	r.Enqueue(gas)
+	closeReporter(t, r)
+	got, rejects, _ := idx.snapshot()
+	hs := holdsV2(t, got)
+	if len(rejects) != 0 || len(hs["1"]) != 2 || len(hs["2"]) != 0 {
+		t.Fatalf("holds %v rejects %v", hs, rejects)
+	}
+	if p := hs["1"][0]; string(p["reasons"]) != `[{"code":"runner-check","fields":[{"key":"check","kind":"name","value":"cooldown"}]}]` ||
+		string(p["state"]) != `"waiting"` || string(p["watch"]) != `[]` {
+		t.Fatalf("runner hold %s %s %s", p["reasons"], p["state"], p["watch"])
+	}
+	if p := hs["1"][1]; string(p["reasonCode"]) != `"operator-gas-low"` {
+		t.Fatalf("gas hold %s", p["reasonCode"])
+	}
+	for _, g := range got {
+		if strings.Contains(string(g.Verified.Payload), "12s") {
+			t.Fatalf("check detail leaked: %s", g.Verified.Payload)
+		}
+	}
+}
+
+// The coalesce run counts identical holds per grant and restarts on a new code or state or after a trade; it
+// survives a restart through its file.
+func TestCoalescer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report-coalesce.json")
+	c := openCoalescer(path)
+	for i, want := range []uint64{1, 2, 3} {
+		if n, since := c.hold("1", "no-dip", "waiting", 100+int64(i)*300); n != want || since != 100 {
+			t.Fatalf("hold %d: count %d since %d", i, n, since)
+		}
+	}
+	c = openCoalescer(path)
+	if n, since := c.hold("1", "no-dip", "waiting", 1000); n != 4 || since != 100 {
+		t.Fatalf("after restart: %d %d", n, since)
+	}
+	if n, since := c.hold("1", "no-dip", "paused", 1300); n != 1 || since != 1300 {
+		t.Fatalf("new state: %d %d", n, since)
+	}
+	if n, _ := c.hold("2", "no-dip", "paused", 1300); n != 1 {
+		t.Fatalf("another grant: %d", n)
+	}
+	c.reset("1")
+	if n, since := c.hold("1", "no-dip", "paused", 1600); n != 1 || since != 1600 {
+		t.Fatalf("after a trade: %d %d", n, since)
+	}
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := openCoalescer(path).hold("1", "no-dip", "paused", 1900); n != 1 {
+		t.Fatalf("unreadable file: %d", n)
 	}
 }

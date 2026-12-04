@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1",
+  "status": "case-list",
+  "filledBy": "B4 (backend/internal/indexer/money); C5 consumes it in wave 3 (lib/money/verify.ts).",
+  "format": "Each case gets input {tokens[], rounds[], transfers[], events[], balances, now} and want, a summary.v1 money object or the cashflow list. input and want are null until B4 fills them.",
+  "cases": [
+    {
+      "name": "deposit-plain",
+      "description": "An ERC-20 transfer from the owner into the vault, no swap in the tx: one deposit cashflow at the Chainlink round at the block time.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "swap-output-not-deposit",
+      "description": "A trade tx whose output transfer lands in the vault: the swap legs are subtracted, no deposit.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "deposit-and-swap-same-tx",
+      "description": "A multicall that deposits and swaps in one tx: only the external part is a deposit.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "withdraw-event",
+      "description": "A Withdrawn event: one withdraw cashflow priced at its round.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "third-party-transfer-in",
+      "description": "A transfer from an address other than the owner: still a deposit, from recorded.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "net-deposited",
+      "description": "Deposits minus withdrawals in USD E6 at each cashflow's own round.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "gain-loss-bps",
+      "description": "gainLossUsdE6 and gainLossBps against netDepositedUsdE6; bps null when net deposited is not positive.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "hold-comparison-single-token",
+      "description": "holdDepositsNowUsdE6 for deposits in one token valued at today's price.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "hold-comparison-cross-token-withdrawal",
+      "description": "A withdrawal in a token other than the deposit token rescales the held deposits pro rata by USD value at the withdrawal round.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "market-move-and-plan-effect",
+      "description": "marketMoveUsdE6 = holdDepositsNow - netDeposited; planTradesEffectUsdE6 = worthToday - holdDepositsNow.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "partial-pricing-missing-round",
+      "description": "A token with no round: priceStatus missing, worth null, pricing.partial true with reason price-missing, totals exclude it and comparisons are null.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "partial-pricing-stale",
+      "description": "A round older than maxStaleness: priceStatus stale, partial reason price-stale.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "oversell-safe-result",
+      "description": "A plan sells tokens it did not buy: oversell true, avgCostE8 null, resultSinceHireUsdE6 still = stable received - stable paid + (bought - sold) x price now.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "balance-replay-mismatch",
+      "description": "Replayed cashflows and fills disagree with balanceOf: partialReasons gains balance-replay-mismatch.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "native-excluded",
+      "description": "Native HBAR balance is reported in nativeExcluded and never priced into worthToday.",
+      "input": null,
+      "want": null
+    },
+    {
+      "name": "rounding",
+      "description": "USD E6 from raw x priceE8 / 10^(decimals + 2) rounds toward zero, per token, before summing.",
+      "input": null,
+      "want": null
+    }
+  ]
+}

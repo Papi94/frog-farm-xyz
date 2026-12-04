@@ -21,6 +21,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/config"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/fills"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/fleet"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
@@ -229,6 +230,7 @@ func runFleet(args []string) (err error) {
 		Chain: cfg.Chain, Operator: operator, Signer: signer, DryRun: dryRun, StateDir: cfg.StateDir,
 		MaxVaults: maxVaults, Window: window, VaultReserve: reserve, Sources: srcFactory, Model: model,
 		MarketFor: referenceMarket, Resolver: resolver, Redactor: red, Logger: logger, Reporting: reporting,
+		Fills: fills.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}, Logs: client,
 	}, client, idx, verifier)
 	if err != nil {
 		return err

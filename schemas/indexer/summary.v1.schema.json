@@ -1,0 +1,1223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:indexer:summary:v1",
+  "title": "Indexer read API: GET /v1/vaults/{vault}/summary, version 1",
+  "description": "Money and plan state for one vault: chain-derived amounts priced at cached Chainlink rounds, the plan state machine of PLAN 2.2, and the costbasis book. Codes and numbers only; integers are decimal strings except chainId, block numbers, decimals, and small config integers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "chainId",
+    "testnet",
+    "vault",
+    "owner",
+    "asOf",
+    "chainNote",
+    "money",
+    "plan",
+    "previousPlans",
+    "overlap"
+  ],
+  "properties": {
+    "chainId": {
+      "$ref": "#/$defs/chainId"
+    },
+    "testnet": {
+      "type": "boolean"
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
+    "owner": {
+      "$ref": "#/$defs/address"
+    },
+    "asOf": {
+      "$ref": "#/$defs/blockTime"
+    },
+    "chainNote": {
+      "description": "A chain-level catalog code from indexer config, such as chain-no-trading, or null. Never prose.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "money": {
+      "$ref": "#/$defs/money"
+    },
+    "plan": {
+      "description": "The vault's one plan, active or most recent. null if the vault never had one.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/plan"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "previousPlans": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/previousPlan"
+      }
+    },
+    "overlap": {
+      "description": "Non-null only on legacy vaults with stacked live plans.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/overlap"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "address": {
+      "description": "Lowercase hex address. The indexer always serves lowercase.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{40}$"
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset",
+        "stable",
+        "book",
+        "takeProfit",
+        "price"
+      ],
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/tokenRef"
+        },
+        "stable": {
+          "$ref": "#/$defs/tokenRef"
+        },
+        "book": {
+          "description": "costbasis.Compute and Evaluate over the plan grants' /fills. null before the first fill.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/book"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "takeProfit": {
+          "description": "Trench Digger takeProfit plans only.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "upPct",
+                "targetBps",
+                "reached",
+                "sellAmountRaw",
+                "finished"
+              ],
+              "properties": {
+                "upPct": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 500
+                },
+                "targetBps": {
+                  "$ref": "#/$defs/uint"
+                },
+                "reached": {
+                  "type": "boolean"
+                },
+                "sellAmountRaw": {
+                  "$ref": "#/$defs/uint"
+                },
+                "finished": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "assetE8",
+                "stableE8",
+                "roundId",
+                "updatedAt"
+              ],
+              "properties": {
+                "assetE8": {
+                  "$ref": "#/$defs/uint"
+                },
+                "stableE8": {
+                  "$ref": "#/$defs/uint"
+                },
+                "roundId": {
+                  "$ref": "#/$defs/uint"
+                },
+                "updatedAt": {
+                  "$ref": "#/$defs/unixTime"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "block": {
+      "description": "Block number as a JSON integer.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "blockTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block",
+        "time"
+      ],
+      "properties": {
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        }
+      }
+    },
+    "book": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fills",
+        "fingerprint",
+        "units",
+        "cost",
+        "bought",
+        "sold",
+        "realized",
+        "avgCostE8",
+        "basisE8",
+        "valueE8",
+        "upBps",
+        "resultSinceHireUsdE6",
+        "vaultHoldsRaw",
+        "oversell"
+      ],
+      "properties": {
+        "fills": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "units": {
+          "$ref": "#/$defs/uint"
+        },
+        "cost": {
+          "$ref": "#/$defs/uint"
+        },
+        "bought": {
+          "$ref": "#/$defs/uint"
+        },
+        "sold": {
+          "$ref": "#/$defs/uint"
+        },
+        "realized": {
+          "$ref": "#/$defs/int"
+        },
+        "avgCostE8": {
+          "description": "null when oversell is true or units is 0.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basisE8": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valueE8": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "upBps": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resultSinceHireUsdE6": {
+          "$ref": "#/$defs/int"
+        },
+        "vaultHoldsRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "oversell": {
+          "type": "boolean"
+        }
+      }
+    },
+    "byToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token",
+        "symbol",
+        "decimals",
+        "depositedRaw",
+        "withdrawnRaw",
+        "balanceNowRaw",
+        "priceE8",
+        "priceRoundId",
+        "priceUpdatedAt",
+        "priceStatus",
+        "worthTodayUsdE6"
+      ],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/address"
+        },
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "decimals": {
+          "$ref": "#/$defs/decimals"
+        },
+        "depositedRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "withdrawnRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "balanceNowRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "priceE8": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priceRoundId": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priceUpdatedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priceStatus": {
+          "enum": [
+            "fresh",
+            "stale",
+            "missing"
+          ]
+        },
+        "worthTodayUsdE6": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "code": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "decimals": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 36
+    },
+    "exit": {
+      "description": "trench-digger.v2 exit, echoed verbatim from the verified settings (PLAN D4).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "hold",
+            "takeProfit"
+          ]
+        },
+        "upPct": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 500
+        },
+        "sellSharePct": {
+          "enum": [
+            25,
+            50,
+            100
+          ]
+        },
+        "after": {
+          "enum": [
+            "stop",
+            "repeat"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "takeProfit"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "upPct",
+          "sellSharePct",
+          "after"
+        ]
+      },
+      "else": {
+        "properties": {
+          "upPct": false,
+          "sellSharePct": false,
+          "after": false
+        }
+      }
+    },
+    "farmhand": {
+      "description": "Hosted Farmhand name, such as trench-digger or weathervane. null for a BYO plan.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grantId",
+        "role",
+        "tokenIn",
+        "tokenOut",
+        "maxAmountPerTradeRaw",
+        "totalBudgetRaw",
+        "spentRaw",
+        "expiry",
+        "revoked",
+        "window"
+      ],
+      "properties": {
+        "grantId": {
+          "$ref": "#/$defs/grantId"
+        },
+        "role": {
+          "enum": [
+            "buy",
+            "sell"
+          ]
+        },
+        "tokenIn": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/address"
+        },
+        "maxAmountPerTradeRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "totalBudgetRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "spentRaw": {
+          "$ref": "#/$defs/uint"
+        },
+        "expiry": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max",
+            "seconds",
+            "usedNow",
+            "resetsAt"
+          ],
+          "properties": {
+            "max": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "usedNow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "resetsAt": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/unixTime"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "grantId": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "int": {
+      "description": "Signed integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|-?[1-9][0-9]{0,77})$"
+    },
+    "liveness": {
+      "description": "PLAN 2.2. first-check-pending while the plan is starting; live while now <= nextCheckAt + 120; late while now <= nextCheckAt + 900; quiet beyond. lastCheckAt and nextCheckAt come from the newest v2 report on any plan grant and are null before the first one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "lastCheckAt",
+        "nextCheckAt"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "first-check-pending",
+            "live",
+            "late",
+            "quiet"
+          ]
+        },
+        "lastCheckAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nextCheckAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "money": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worthTodayUsdE6",
+        "totalDepositedUsdE6",
+        "totalWithdrawnUsdE6",
+        "netDepositedUsdE6",
+        "gainLossUsdE6",
+        "gainLossBps",
+        "holdDepositsNowUsdE6",
+        "marketMoveUsdE6",
+        "planTradesEffectUsdE6",
+        "byToken",
+        "pricing",
+        "nativeExcluded"
+      ],
+      "properties": {
+        "worthTodayUsdE6": {
+          "$ref": "#/$defs/uint"
+        },
+        "totalDepositedUsdE6": {
+          "$ref": "#/$defs/uint"
+        },
+        "totalWithdrawnUsdE6": {
+          "$ref": "#/$defs/uint"
+        },
+        "netDepositedUsdE6": {
+          "$ref": "#/$defs/int"
+        },
+        "gainLossUsdE6": {
+          "$ref": "#/$defs/int"
+        },
+        "gainLossBps": {
+          "description": "null when netDepositedUsdE6 is not positive.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holdDepositsNowUsdE6": {
+          "description": "What the deposits would be worth today if held, pro rata on withdrawals. null when unpriceable.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "marketMoveUsdE6": {
+          "description": "The UI shows the comparison tile only when this is not null.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "planTradesEffectUsdE6": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "byToken": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/byToken"
+          }
+        },
+        "pricing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "partial",
+            "partialReasons",
+            "oldestPriceAt"
+          ],
+          "properties": {
+            "partial": {
+              "type": "boolean"
+            },
+            "partialReasons": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/code"
+              }
+            },
+            "oldestPriceAt": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/unixTime"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "nativeExcluded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "symbol",
+            "balanceRaw"
+          ],
+          "properties": {
+            "symbol": {
+              "$ref": "#/$defs/symbol"
+            },
+            "balanceRaw": {
+              "$ref": "#/$defs/uint"
+            }
+          }
+        }
+      }
+    },
+    "overlap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plans"
+      ],
+      "properties": {
+        "plans": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "kind",
+              "farmhand",
+              "operator",
+              "grants"
+            ],
+            "properties": {
+              "planId": {
+                "$ref": "#/$defs/bytes32"
+              },
+              "kind": {
+                "enum": [
+                  "hosted",
+                  "byo"
+                ]
+              },
+              "farmhand": {
+                "$ref": "#/$defs/farmhand"
+              },
+              "operator": {
+                "$ref": "#/$defs/address"
+              },
+              "grants": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/grantId"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planId",
+        "kind",
+        "farmhand",
+        "operator",
+        "settingsStatus",
+        "settingsInvalidCode",
+        "settings",
+        "hiredAt",
+        "state",
+        "activity",
+        "endReason",
+        "endsAt",
+        "liveness",
+        "latest",
+        "grants",
+        "assets"
+      ],
+      "properties": {
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "kind": {
+          "enum": [
+            "hosted",
+            "byo"
+          ]
+        },
+        "farmhand": {
+          "$ref": "#/$defs/farmhand"
+        },
+        "operator": {
+          "$ref": "#/$defs/address"
+        },
+        "settingsStatus": {
+          "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check, and farmhand and settings are set. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. For missing and invalid, farmhand and settings are null and the Farmhand holds.",
+          "enum": [
+            "verified",
+            "missing",
+            "invalid",
+            null
+          ]
+        },
+        "settingsInvalidCode": {
+          "description": "The settings verifier code (backend/internal/settings), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settings": {
+          "description": "The verified owner-signed settings of a hosted plan. null for BYO.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "schema",
+                "hash"
+              ],
+              "properties": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]{1,64}\\.v[1-9][0-9]{0,2}$"
+                },
+                "hash": {
+                  "$ref": "#/$defs/bytes32"
+                },
+                "exit": {
+                  "$ref": "#/$defs/exit"
+                },
+                "onPark": {
+                  "description": "weathervane.v2 only, echoed verbatim.",
+                  "enum": [
+                    "hold",
+                    "exit-to-cash"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hiredAt": {
+          "$ref": "#/$defs/blockTime"
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "running",
+            "parked",
+            "finished"
+          ]
+        },
+        "activity": {
+          "description": "Set only when state is running.",
+          "enum": [
+            "waiting",
+            "holding",
+            "paused",
+            "buying",
+            "selling",
+            "sell-only",
+            "no-cash",
+            null
+          ]
+        },
+        "endReason": {
+          "description": "Set only when state is finished. replaced appears only in previousPlans.",
+          "enum": [
+            "stopped",
+            "took-profit",
+            "budget-used",
+            "ended-on-date",
+            null
+          ]
+        },
+        "endsAt": {
+          "description": "max(expiry) of the plan grants.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/unixTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "liveness": {
+          "$ref": "#/$defs/liveness"
+        },
+        "latest": {
+          "description": "The newest v2 report on the plan's primary grant. null while starting.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "grantId",
+                "sequence",
+                "reasonCode"
+              ],
+              "properties": {
+                "grantId": {
+                  "$ref": "#/$defs/grantId"
+                },
+                "sequence": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,19}$"
+                },
+                "reasonCode": {
+                  "type": "string",
+                  "maxLength": 48,
+                  "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/grant"
+          }
+        },
+        "assets": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/asset"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsStatus": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              },
+              "settings": {
+                "type": "object"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settingsStatus"
+            ],
+            "properties": {
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "settingsStatus"
+            ],
+            "properties": {
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settings": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "running"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activity": {
+                "type": "string"
+              },
+              "endReason": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "finished"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activity": {
+                "type": "null"
+              },
+              "endReason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "starting",
+                  "parked"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "activity": {
+                "type": "null"
+              },
+              "endReason": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "previousPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planId",
+        "farmhand",
+        "hiredAt",
+        "endedAt",
+        "endReason",
+        "resultSinceHireUsdE6"
+      ],
+      "properties": {
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "farmhand": {
+          "$ref": "#/$defs/farmhand"
+        },
+        "hiredAt": {
+          "$ref": "#/$defs/blockTime"
+        },
+        "endedAt": {
+          "$ref": "#/$defs/blockTime"
+        },
+        "endReason": {
+          "enum": [
+            "stopped",
+            "took-profit",
+            "budget-used",
+            "ended-on-date",
+            "replaced"
+          ]
+        },
+        "resultSinceHireUsdE6": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/int"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "symbol": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9.]{1,16}$"
+    },
+    "tokenRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "symbol",
+        "decimals"
+      ],
+      "properties": {
+        "address": {
+          "$ref": "#/$defs/address"
+        },
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "decimals": {
+          "$ref": "#/$defs/decimals"
+        }
+      }
+    },
+    "uint": {
+      "description": "Unsigned integer as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,77})$"
+    },
+    "unixTime": {
+      "description": "Unix seconds as a decimal string.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$"
+    }
+  }
+}

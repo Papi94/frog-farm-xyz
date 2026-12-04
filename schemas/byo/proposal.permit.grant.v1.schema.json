@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:proposal:permit.grant:v1",
+  "title": "BYO proposal payload: permit.grant, version 1",
+  "description": "Signed as AgentProposal kind permit.grant, or embedded in an AgentPairing through initialProposalHash. The agent proposes the grant, including its adapter, tokens, and route hashes; the browser validates each against the pinned manifest and refuses otherwise. It then builds multicall(setTokens?, setAdapter?, grant(params)) with operator from the signed message; any setTokens and setAdapter values come from the manifest, never from the agent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "grant"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "kind": {
+      "const": "permit.grant"
+    },
+    "grant": {
+      "$ref": "#/$defs/grantParams"
+    },
+    "reason": {
+      "$ref": "#/$defs/reason"
+    }
+  },
+  "$defs": {
+    "address": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$"
+    },
+    "positiveUint": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,77}$"
+    },
+    "grantParams": {
+      "description": "FrogVault.GrantParams minus operator, which the signed AgentProposal or AgentPairing carries. The agent proposes every value here, so none is trusted. Before building the grant call, the browser must check adapter, tokenIn, tokenOut, and routeHashes against the pinned manifest for the chain: both tokens are manifest tokens, the adapter is a Frog Farm reviewed adapter enabled on the vault, and every route hash equals one the browser recomputes from the token pair. It refuses to build the transaction otherwise. See schemas/byo/README.md.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "tokenIn",
+        "tokenOut",
+        "maxAmountPerTrade",
+        "totalBudget",
+        "expiry",
+        "maxExecutionsPerWindow",
+        "windowSeconds",
+        "routeHashes"
+      ],
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenIn": {
+          "$ref": "#/$defs/address"
+        },
+        "tokenOut": {
+          "$ref": "#/$defs/address"
+        },
+        "maxAmountPerTrade": {
+          "description": "tokenIn base units.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "totalBudget": {
+          "description": "tokenIn base units.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "expiry": {
+          "description": "Unix seconds.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,12}$"
+        },
+        "maxExecutionsPerWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "routeHashes": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^0x[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "reason": {
+      "description": "An optional typed reason, the report v2 reason shape. x- codes are allowed: every proposal comes from an external agent. No free text.",
+      "$ref": "urn:frog-farm:schemas:reports:payloads:hold:v2#/$defs/reason"
+    }
+  }
+}

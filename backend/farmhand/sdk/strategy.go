@@ -121,6 +121,14 @@ type Spec struct {
 	Signals []SignalNeed
 	// Sells is false for buy-only strategies; the engine refuses a sell intent from them.
 	Sells bool
+	// SellsWhen, when set, narrows Sells to the settings that ask for sells: with settings for which it returns false
+	// the strategy is buy-only, the engine refuses a sell intent, and the runner looks for no sell grant. Nil means
+	// Sells alone decides.
+	SellsWhen func(settings any) bool
+	// VerifyBasis marks a strategy whose sells depend on the cost basis of its own book. The runner reconciles the
+	// book's fills with on-chain Executed events before every sell and holds with CodeBasisUnverified when they do
+	// not agree exactly or cannot be checked.
+	VerifyBasis bool
 	// Roster marks a strategy on the default roster that owners can hire. Examples and templates leave it false.
 	Roster bool
 	// OverCap chooses clamp (the default) or hold for size requests above the permit.
@@ -132,6 +140,10 @@ type Spec struct {
 	// Parks lists the codes that park the Farmhand: once an outcome's hold code or first reason is one of them, the
 	// runner sets Book.Parked until the owner sends new settings. Each must be in Codes.
 	Parks []Code
+	// States maps hold codes to the state a report shows, such as cooldown to paused or a park code to parked. A
+	// hold whose deciding code is not listed is waiting; a trade is buying or selling. Each code must be declared or
+	// built in, and each state a hold state (see State).
+	States map[Code]State
 	// Build makes the strategy and its guards and sizer from the decoded settings value.
 	Build func(settings any) (Parts, error)
 	// Reviewer optionally makes the buy reviewer (see ReviewBuy) from the decoded settings and the runner's decision
@@ -146,6 +158,14 @@ var (
 	rulebookPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}-(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$`)
 	rolePattern     = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)*$`)
 )
+
+// SellsWith reports whether the strategy may sell under the decoded settings value: Sells, narrowed by SellsWhen.
+func (s Spec) SellsWith(settings any) bool {
+	if !s.Sells {
+		return false
+	}
+	return s.SellsWhen == nil || s.SellsWhen(settings)
+}
 
 // Validate checks the spec: names and versions, a settings codec, signals, and a valid template for every code.
 func (s Spec) Validate() error {
@@ -163,6 +183,11 @@ func (s Spec) Validate() error {
 	}
 	if s.Settings == nil || !schemaIDPattern.MatchString(s.Settings.Schema()) {
 		return fmt.Errorf("%s: needs a settings codec with a schema id such as %s.v1", s.Name, s.Name)
+	}
+	for _, id := range CodecSchemas(s.Settings) {
+		if !schemaIDPattern.MatchString(id) {
+			return fmt.Errorf("%s: invalid settings schema id %q", s.Name, id)
+		}
 	}
 	if s.Build == nil {
 		return fmt.Errorf("%s: Build is required", s.Name)
@@ -200,7 +225,7 @@ func (s Spec) Validate() error {
 			return fmt.Errorf("%s: journal template for undeclared code %s", s.Name, c)
 		}
 	}
-	return nil
+	return s.checkStates()
 }
 
 // checkNeeds checks signal roles: each valid and listed once.

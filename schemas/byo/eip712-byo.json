@@ -1,0 +1,149 @@
+{
+  "specVersion": "1",
+  "description": "EIP-712 domains and types for bring-your-own agent pairing and proposals (PLAN 2.7, D10; BYO scope 3.2 and 3.3). The owner never signs these: the agent's operator and reporter keys sign pairings, and the operator or an authorized reporter signs proposals. The owner's only signature is the on-chain transaction the browser rebuilds from typed fields. Field order is significant. Encoding rules for signatures and JSON values are those of schemas/reports/eip712.json.",
+  "domains": {
+    "AgentPairing": {
+      "name": "Frog Farm Agent Pairing",
+      "version": "1",
+      "chainId": "The chain ID of the vault's chain. Verifiers take it from the chain they index or the connected wallet, never from the signer.",
+      "verifyingContract": "The vault address."
+    },
+    "AgentProposal": {
+      "name": "Frog Farm Proposal",
+      "version": "1",
+      "chainId": "The chain ID of the vault's chain. Verifiers take it from the chain they index or the connected wallet, never from the signer.",
+      "verifyingContract": "The vault address."
+    }
+  },
+  "types": {
+    "EIP712Domain": [
+      {
+        "name": "name",
+        "type": "string"
+      },
+      {
+        "name": "version",
+        "type": "string"
+      },
+      {
+        "name": "chainId",
+        "type": "uint256"
+      },
+      {
+        "name": "verifyingContract",
+        "type": "address"
+      }
+    ],
+    "AgentPairing": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "reporter",
+        "type": "address"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "expiresAt",
+        "type": "uint64"
+      },
+      {
+        "name": "initialProposalHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "playbookHash",
+        "type": "bytes32"
+      }
+    ],
+    "AgentProposal": [
+      {
+        "name": "vault",
+        "type": "address"
+      },
+      {
+        "name": "operator",
+        "type": "address"
+      },
+      {
+        "name": "proposer",
+        "type": "address"
+      },
+      {
+        "name": "nonce",
+        "type": "uint64"
+      },
+      {
+        "name": "issuedAt",
+        "type": "uint64"
+      },
+      {
+        "name": "expiresAt",
+        "type": "uint64"
+      },
+      {
+        "name": "kind",
+        "type": "string"
+      },
+      {
+        "name": "payloadHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "playbookHash",
+        "type": "bytes32"
+      },
+      {
+        "name": "basedOnBlock",
+        "type": "uint64"
+      },
+      {
+        "name": "stateHash",
+        "type": "bytes32"
+      }
+    ]
+  },
+  "typeStrings": {
+    "EIP712Domain": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+    "AgentPairing": "AgentPairing(address vault,address operator,address reporter,uint64 issuedAt,uint64 expiresAt,bytes32 initialProposalHash,bytes32 playbookHash)",
+    "AgentProposal": "AgentProposal(address vault,address operator,address proposer,uint64 nonce,uint64 issuedAt,uint64 expiresAt,string kind,bytes32 payloadHash,bytes32 playbookHash,uint64 basedOnBlock,bytes32 stateHash)"
+  },
+  "signatures": {
+    "AgentPairing": "Two signatures over the same message: operatorSignature recovers to operator and reporterSignature to reporter (proof of possession). operator != reporter.",
+    "AgentProposal": "One signature recovering to proposer, which equals operator or a reporter currently authorized for one of operator's live grants on vault."
+  },
+  "fields": {
+    "vault": "The vault address. It must equal the domain's verifyingContract.",
+    "operator": "The agent's trading address, the grant operator. Never the owner, the vault, a house operator, or an address with code.",
+    "reporter": "The agent's zero-funds report signing address. Never equal to operator.",
+    "proposer": "The signer of a proposal: operator or an authorized reporter.",
+    "issuedAt": "Unix seconds when the agent signed.",
+    "expiresAt": "Unix seconds. Pairing: at most issuedAt + 24 h. Proposal: default issuedAt + 24 h, at most issuedAt + 72 h.",
+    "initialProposalHash": "keccak256 of the exact UTF-8 bytes of the embedded permit.grant payload, or zero when none is embedded.",
+    "playbookHash": "Reserved for playbook v1 (phase 2). Always the zero bytes32 tonight; verifiers reject anything else.",
+    "nonce": "Proposal counter per chain, vault, and operator, at least 1, strictly increasing across kinds. A newer nonce of the same kind supersedes an open older one.",
+    "kind": "One of the strings in 'kinds'. EIP-712 encodes a string as keccak256 of its UTF-8 bytes.",
+    "payloadHash": "keccak256 of the exact proposal payload bytes, at most 8192 bytes, carried as standard padded base64.",
+    "basedOnBlock": "The block whose vault state stateHash commits to.",
+    "stateHash": "keccak256 over the vault state the proposal touches at basedOnBlock; the exact encoding is defined with the vectors in D3. The browser recomputes it and warns when the vault changed."
+  },
+  "kinds": {
+    "permit.grant": "proposal.permit.grant.v1.schema.json",
+    "permit.change": "proposal.permit.change.v1.schema.json",
+    "permit.revoke": "proposal.permit.revoke.v1.schema.json"
+  },
+  "laterKinds": [
+    "gas.topup",
+    "adapter.enable",
+    "settings.update"
+  ],
+  "fingerprint": "keccak256(abi.encodePacked(uint256 chainId, address vault, address operator, address reporter)); its first 4 bytes index wordlist.json (256 words) to give 4 words, shown with the last 6 hex digits of operator."
+}

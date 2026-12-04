@@ -44,6 +44,8 @@ type Engine struct {
 	// reviewer checks sized buys after Evaluate (see ReviewBuy); nil when the spec or its settings ask for none.
 	reviewer     Reviewer
 	reviewerName string
+	// sells is the spec's Sells narrowed by SellsWhen for these settings.
+	sells bool
 }
 
 // Options tunes the engine.
@@ -103,7 +105,7 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if err := checkNeeds(spec.Name, signals); err != nil {
 		return nil, err
 	}
-	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts, signals: signals}
+	e := &Engine{spec: spec, settings: set, parts: parts, opts: opts, signals: signals, sells: spec.SellsWith(set.Value)}
 	for i, g := range parts.Guards {
 		if g == nil {
 			return nil, fmt.Errorf("%s: guard %d is nil", spec.Name, i)
@@ -178,6 +180,9 @@ func signalAge(now, at time.Time, skew time.Duration) int64 {
 // Spec returns the engine's strategy spec.
 func (e *Engine) Spec() Spec { return e.spec }
 
+// Sells reports whether the engine may sell under its settings: Spec.SellsWith for the decoded settings.
+func (e *Engine) Sells() bool { return e.sells }
+
 // Settings returns the decoded settings. The Raw bytes are a copy.
 func (e *Engine) Settings() Settings {
 	s := e.settings
@@ -251,6 +256,13 @@ type Outcome struct {
 	Signals []SignalState `json:"signals,omitempty"`
 	// Journal is the plain-language line for the deciding reason.
 	Journal string `json:"journal"`
+	// Context holds the fields every journal line may use besides its reason's: asset and stable, and on a trade the
+	// sized amount. Reports add the ones a reason's template needs, so the reason renders on its own.
+	Context []Field `json:"context,omitempty"`
+	// State is the Farmhand's state after the tick: Spec.StateOf the hold's code, or buying or selling.
+	State State `json:"state,omitempty"`
+	// Watch says what would make the Farmhand act next (see Watcher), at most MaxWatch lines.
+	Watch []Reason `json:"watch,omitempty"`
 	// Error is set when a strategy, guard, sizer, or reviewer misbehaved: a panic or an invalid answer. It is fixed
 	// text.
 	Error string `json:"error,omitempty"`
@@ -269,10 +281,18 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
 	}
 	ctxFields := e.contextFields(snap)
+	// watchReady is set once the permit, oracle, and signal checks passed and the settings decode: from then on,
+	// every outcome carries the watch lines.
+	watchReady := false
+	var fresh func() Snapshot
 	hold := func(by string, r Reason) Outcome {
 		r = r.clone()
 		o.Action, o.Hold, o.DecidedBy, o.Order = ActionHold, &r, by, nil
 		o.Journal = journalLine(e.spec, r, ctxFields)
+		o.Context, o.State = cloneFields(ctxFields), e.spec.StateOf(r.Code)
+		if watchReady {
+			o.Watch = e.watch(ctx, fresh)
+		}
 		return o
 	}
 	now := snap.Now
@@ -284,7 +304,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 
 	// 2. permit: at least one side the strategy may trade must be usable.
 	if p := snap.Asset.Buy.Problem(now); p != "" {
-		if !e.spec.Sells || snap.Asset.Sell.Problem(now) != "" {
+		if !e.sells || snap.Asset.Sell.Problem(now) != "" {
 			return hold("permit", R(p))
 		}
 	}
@@ -329,7 +349,8 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		o.Error = "settings no longer decode"
 		return hold("input", R(CodeConfigError))
 	}
-	fresh := func() Snapshot { v, _ := e.view(snap); return v }
+	fresh = func() Snapshot { v, _ := e.view(snap); return v }
+	watchReady = true
 
 	// 5. guards, pre
 	var caps []capLimit
@@ -383,7 +404,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	// 7. intent: side and grant
 	g, tokenIn, tokenOut, balance := snap.Asset.Buy, snap.Stable, snap.Asset.Token, snap.Stable.Balance
 	if in.Action == ActionSell {
-		if !e.spec.Sells {
+		if !e.sells {
 			o.Error = "a buy-only strategy asked to sell"
 			return hold("intent", R(CodeInvalidIntent))
 		}
@@ -475,6 +496,11 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	o.Action, o.Order, o.DecidedBy = in.Action, &order, "strategy"
 	ctxFields = append(ctxFields, Amount("amount", order.AmountIn, tokenIn.Decimals, tokenIn.Symbol))
 	o.Journal = journalLine(e.spec, reasons[0], ctxFields)
+	o.Context, o.State = cloneFields(ctxFields), StateBuying
+	if in.Action == ActionSell {
+		o.State = StateSelling
+	}
+	o.Watch = e.watch(ctx, fresh)
 	return o
 }
 
@@ -486,6 +512,18 @@ func (e *Engine) contextFields(snap Snapshot) []Field {
 	}
 	if symbolPattern.MatchString(snap.Stable.Symbol) {
 		out = append(out, Symbol("stable", snap.Stable.Symbol))
+	}
+	return out
+}
+
+func cloneFields(fs []Field) []Field {
+	if fs == nil {
+		return nil
+	}
+	out := make([]Field, len(fs))
+	for i, f := range fs {
+		f.Raw = cloneInt(f.Raw)
+		out[i] = f
 	}
 	return out
 }
