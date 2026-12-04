@@ -1,0 +1,99 @@
+{
+  "blockNumber": 43913533,
+  "chainId": 296,
+  "maxStalenessSeconds": 90000,
+  "oracleSwapAdapter": "0xcfe85927E3A426608A8a69B5e907aF6349E172Ee",
+  "owner": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "schemaVersion": 1,
+  "tHBAR": {
+    "adapterInventory": 2000000000000,
+    "address": "0x4Ff2CDD39CE318daA5e7f9E22DF098210840f441",
+    "chainlinkUsdFeed": "0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a",
+    "decimals": 8,
+    "name": "Frog Farm Demo HBAR",
+    "quoteTUSDCPerToken": 48477
+  },
+  "tLINK": {
+    "adapterInventory": "120000000000000000000",
+    "address": "0xCb5634fd1f46848175541Ee292D23f7dC9731D59",
+    "chainlinkUsdFeed": "0xF111b70231E89D69eBC9f6C9208e9890383Ef432",
+    "decimals": 18,
+    "name": "Frog Farm Demo Chainlink",
+    "quoteTUSDCPerToken": 8378140
+  },
+  "tUSDC": "0x600d1F5c7116E9B9001FD8d633446f902C8bE5fb",
+  "tWETH": {
+    "adapterInventory": 650000000000000000,
+    "address": "0x5F6fCb60b25A0835C7c2e4bfaa1dE8fA440aA8b7",
+    "chainlinkUsdFeed": "0xb9d461e0b962aF219866aDfA7DD19C52bB9871b9",
+    "decimals": 18,
+    "name": "Frog Farm Demo Wrapped ETH",
+    "quoteTUSDCPerToken": 1537822925
+  },
+  "timestamp": 1796373774,
+  "transactions": [
+    {
+      "contractName": "DemoToken",
+      "function": null,
+      "hash": "0x86a37ccaba3a30a3640a401ada1cf23f12a3a34b97e59565ec46cb7ef6745c49",
+      "contractAddress": "0x5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7",
+      "status": "0x1"
+    },
+    {
+      "contractName": null,
+      "function": "setFeed(address,address,uint32)",
+      "hash": "0xaabdfc6735db6477d57fbe08804c8965b4abe849f1e3cf4ea51b40ec12e85f96",
+      "contractAddress": "0xcfe85927e3a426608a8a69b5e907af6349e172ee",
+      "status": "0x1"
+    },
+    {
+      "contractName": "DemoToken",
+      "function": "mint(address,uint256)",
+      "hash": "0xd82a83ceb6ba614633d0e5b40408d4be10d6b54d079de933276f5a73ca0d6fdf",
+      "contractAddress": "0x5f6fcb60b25a0835c7c2e4bfaa1de8fa440aa8b7",
+      "status": "0x1"
+    },
+    {
+      "contractName": "DemoToken",
+      "function": null,
+      "hash": "0xb9a08eb918416738fd67f16a60ffc8590a5d69a9acee6953a87ebd25f48c0876",
+      "contractAddress": "0x4ff2cdd39ce318daa5e7f9e22df098210840f441",
+      "status": "0x1"
+    },
+    {
+      "contractName": null,
+      "function": "setFeed(address,address,uint32)",
+      "hash": "0xdecbf3af75a767653987c38aceaf180a7742664b5da9d2221e316d638d6eaa21",
+      "contractAddress": "0xcfe85927e3a426608a8a69b5e907af6349e172ee",
+      "status": "0x1"
+    },
+    {
+      "contractName": "DemoToken",
+      "function": "mint(address,uint256)",
+      "hash": "0xc22d80ab0debbcd50be180cc680584b7575639b576022fc50352a7a3119b5e1a",
+      "contractAddress": "0x4ff2cdd39ce318daa5e7f9e22df098210840f441",
+      "status": "0x1"
+    },
+    {
+      "contractName": "DemoToken",
+      "function": null,
+      "hash": "0x7904ce8ab575c943b0069d7e1bee5ea36177dce32ba8edbe24dc50f10d9d1be8",
+      "contractAddress": "0xcb5634fd1f46848175541ee292d23f7dc9731d59",
+      "status": "0x1"
+    },
+    {
+      "contractName": null,
+      "function": "setFeed(address,address,uint32)",
+      "hash": "0xc961a6cfe6941cc4a083a67d462a10fbc891c6fc652ee0c7b0435f37ee836036",
+      "contractAddress": "0xcfe85927e3a426608a8a69b5e907af6349e172ee",
+      "status": "0x1"
+    },
+    {
+      "contractName": "DemoToken",
+      "function": "mint(address,uint256)",
+      "hash": "0x5dd8f03f4714719c9f7365bdaad48b1758bb0880ae0854f1ae015b161a8dc81f",
+      "contractAddress": "0xcb5634fd1f46848175541ee292d23f7dc9731d59",
+      "status": "0x1"
+    }
+  ]
+}
