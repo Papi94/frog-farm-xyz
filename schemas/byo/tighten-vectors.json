@@ -1,0 +1,461 @@
+{
+  "schemaVersion": "1",
+  "description": "Shared vectors for the Tighten and sign rule: whether a grant built on-chain (built) is one the browser can build from the proposed grant (proposed). The browser's tighten (apps/web/src/lib/byo/proposal.ts) and the indexer's byo.Tightens (backend/internal/byo/tighten.go), which marks a proposal executed, must both give match for every case. Grants use the proposal payload's grant form. Addresses are lowercase.",
+  "rule": [
+    "adapter, tokenIn, tokenOut and routeHashes (in order) are unchanged",
+    "1 <= built.maxAmountPerTrade <= proposed.maxAmountPerTrade",
+    "built.maxAmountPerTrade <= built.totalBudget <= proposed.totalBudget",
+    "built.expiry <= proposed.expiry",
+    "1 <= built.maxExecutionsPerWindow <= proposed.maxExecutionsPerWindow",
+    "proposed.windowSeconds <= built.windowSeconds <= 4294967295"
+  ],
+  "browserCheck": "tighten(proposed, {maxAmountPerTrade, totalBudget, expiry, maxExecutionsPerWindow, windowSeconds} of built) deep-equals built exactly when match is true.",
+  "proposed": {
+    "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+    "tokenIn": "0x600d000000000000000000000000000000000001",
+    "tokenOut": "0x9a65000000000000000000000000000000000002",
+    "maxAmountPerTrade": "8000000",
+    "totalBudget": "20000000",
+    "expiry": "1796659200",
+    "maxExecutionsPerWindow": 2,
+    "windowSeconds": 21600,
+    "routeHashes": [
+      "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+      "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+    ]
+  },
+  "cases": [
+    {
+      "name": "identical",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "lower-cap",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "5000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "lower-budget",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "10000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "earlier-expiry",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796572800",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "fewer-executions",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 1,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "longer-window",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 43200,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "all-tightened",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "1",
+        "totalBudget": "1",
+        "expiry": "1796400001",
+        "maxExecutionsPerWindow": 1,
+        "windowSeconds": 86400,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "window-max-uint32",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 4294967295,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "budget-equals-cap",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "8000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": true
+    },
+    {
+      "name": "cap-above",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000001",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "budget-above",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000001",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "later-expiry",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659201",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "more-executions",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 3,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "shorter-window",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21599,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "cap-zero",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "0",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "budget-below-cap",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "5000000",
+        "totalBudget": "4999999",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "executions-zero",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 0,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "other-adapter",
+      "built": {
+        "adapter": "0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "other-token-in",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000003",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "swapped-tokens",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x9a65000000000000000000000000000000000002",
+        "tokenOut": "0x600d000000000000000000000000000000000001",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "route-dropped",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "route-added",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1",
+          "0x1111111111111111111111111111111111111111111111111111111111111111"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "routes-reordered",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x9b0e0c55a8bd16a0e7c6f8e0cfd3c0d1f1f0b7c34c3e3b7a5e4b2c66a7b0d4e1",
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"
+        ]
+      },
+      "match": false
+    },
+    {
+      "name": "route-duplicated",
+      "built": {
+        "adapter": "0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "tokenIn": "0x600d000000000000000000000000000000000001",
+        "tokenOut": "0x9a65000000000000000000000000000000000002",
+        "maxAmountPerTrade": "8000000",
+        "totalBudget": "20000000",
+        "expiry": "1796659200",
+        "maxExecutionsPerWindow": 2,
+        "windowSeconds": 21600,
+        "routeHashes": [
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9",
+          "0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"
+        ]
+      },
+      "match": false
+    }
+  ]
+}
