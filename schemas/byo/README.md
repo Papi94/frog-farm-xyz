@@ -5,8 +5,8 @@ These files cover pairing an outside agent with a vault and the agent's permissi
 | File | Contents | Status |
 | --- | --- | --- |
 | [eip712-byo.json](eip712-byo.json) | Domains "Frog Farm Agent Pairing" and "Frog Farm Proposal", the `AgentPairing` and `AgentProposal` types, type strings, field rules, kinds, and the fingerprint rule. | Frozen in S0 |
-| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, checked against the pinned manifest. Also the pairing's embedded initial proposal. | Frozen in S0; D3 added `routeHashes` `minItems: 1`, which `FrogVault` requires |
-| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Same |
+| [proposal.permit.grant.v1.schema.json](proposal.permit.grant.v1.schema.json) | `grant` as `FrogVault.GrantParams` minus `operator`, proposed by the agent and checked against the manifest (below). Also the pairing's embedded initial proposal. | Frozen in S0 |
+| [proposal.permit.change.v1.schema.json](proposal.permit.change.v1.schema.json) | `replaceGrantIds` plus the new `grant`. | Frozen in S0 |
 | [proposal.permit.revoke.v1.schema.json](proposal.permit.revoke.v1.schema.json) | `grantIds` to revoke. | Frozen in S0 |
 | [pairing-bundle.v1.schema.json](pairing-bundle.v1.schema.json) | The JSON a pairing link carries. | D3 |
 | [proposal-request.v1.schema.json](proposal-request.v1.schema.json) | The JSON an inbox link carries, and the wave 3 ingest body. | D3 |
@@ -29,7 +29,7 @@ The agent proposes every value of `grant`, including `adapter`, `tokenIn`, `toke
 
 1. `tokenIn` and `tokenOut` are both manifest tokens for the chain. One is the manifest stable and the other a manifest asset; they differ, each has a manifest price feed, and the vault's oracle check is on for each (`oracleCheckDisabled == false`).
 2. `adapter` is a Frog Farm reviewed adapter listed in the manifest for the chain. Tonight that is Tier 0 only. When the vault does not have it enabled, the browser adds `setAdapter(adapter, true)` from the manifest entry, never from the proposal.
-3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list is non-empty and has no extra hashes.
+3. Every entry of `routeHashes` equals a route hash that the browser recomputes itself from the token pair and the manifest adapter's route encoding. The list is non-empty, which the schema enforces with `minItems: 1`, and has no extra hashes.
 4. Any `setTokens` the browser adds uses the manifest's token configuration (feed, spread, oracle check on), never values from the proposal.
 
 The screen shows the manifest names for the tokens and the adapter next to their addresses. A mismatch is shown as "Frog Farm will not build this." and is never silently corrected.
@@ -38,7 +38,7 @@ The screen shows the manifest names for the tokens and the adapter next to their
 
 - A proposal payload never carries the operator, raw calldata, or text. The operator comes from the signed message, and the browser builds calldata itself.
 - The optional `reason` is a report v2 reason: a typed code with typed fields, each key used once. `x-` codes are allowed because every proposal comes from an external agent.
-- `planNote` belongs only to the pairing bundle and is shown only in "Read the fine print". It is not part of any proposal schema.
+- No bundle or payload carries agent prose (PLAN D2): there is no name, note, or summary field anywhere. The pairing page shows only typed fields.
 - Amounts and times are decimal strings. `maxExecutionsPerWindow` and `windowSeconds` are integers.
 - `playbookHash` is always the zero bytes32 until playbook v1 (phase 2).
 - Beyond the schema, verifiers reject what `FrogVault` would reject at grant time: a zero adapter or token, `tokenIn == tokenOut`, and `maxAmountPerTrade > totalBudget`.
@@ -67,8 +67,7 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 5. `playbookHash` is zero → `nonzero-playbook`.
 6. `issuedAt < expiresAt <= issuedAt + 24 h` → `bad-expiry`.
 7. `initialProposalBase64` is present exactly when `initialProposalHash` is non-zero, and hashes to it → `payload-hash-mismatch`; the payload passes the permit.grant rules → `payload-invalid` or `payload-too-large`.
-8. `agentName` and `planNote` rules → `text-invalid`.
-9. The operator signature, then the reporter signature: low-s with `v` 27 or 28 (`bad-signature`), recovering to the named address (`signer-mismatch`).
+8. The operator signature, then the reporter signature: low-s with `v` 27 or 28 (`bad-signature`), recovering to the named address (`signer-mismatch`).
 
 **Proposal request:**
 
@@ -81,9 +80,9 @@ Verifiers return the first failing check's code. The vectors pin these codes.
 7. `issuedAt < expiresAt <= issuedAt + 72 h` → `bad-expiry`.
 8. Payload size (`payload-too-large`), hash (`payload-hash-mismatch`), then the kind's rules (`payload-invalid`).
 9. The signature recovers to `proposer` → `bad-signature`, `signer-mismatch`.
-10. If `proposer == operator`, `authorization` must be absent (`malformed`). Otherwise it must be present and verify, for the same chain, vault, and operator, naming `proposer` as reporter, with the proposal's `issuedAt` not after its `expiresAt` → `reporter-not-authorized`.
+10. If `proposer == operator`, `authorization` must be absent (`malformed`). Otherwise it must be present and verify, for the same chain, vault, and operator, naming `proposer` as reporter, with the proposal's `issuedAt` not after its `expiresAt`; and every grant the payload names, `replaceGrantIds` or `grantIds`, must be the authorization's `grantId`. A reporter speaks only for its own grant. It may propose a `permit.grant`, which names no existing grant → `reporter-not-authorized`.
 
-**Then, outside the bundle:** time against the verifier's clock (`issuedAt` at most 5 minutes ahead → `clock-skew`, now after `expiresAt` → `expired`); and chain state. The pairing page checks that the operator is not the owner, the vault, a house operator, or an address with code. The inbox checks that the authorization's grant is live and belongs to the operator, and recomputes `stateHash`.
+**Then, outside the bundle:** time against the verifier's clock (`issuedAt` at most 5 minutes ahead → `clock-skew`, now after `expiresAt` → `expired`); and chain state. The pairing page checks that the operator is not the owner, the vault, a house operator, or an address with code. The inbox checks on chain that the authorization's grant is live and belongs to the operator, that no higher-nonce authorization replaced it, and recomputes `stateHash`.
 
 ## Fingerprint
 

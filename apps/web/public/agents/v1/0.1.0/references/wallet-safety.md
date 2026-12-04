@@ -13,11 +13,16 @@ Show this to the user word for word before pairing. Frog Farm shows the same tex
 | OPERATOR | Sends `execute` calls to the vault, inside the permission | A small gas float: 2 to 5 HBAR on Hedera testnet |
 | REPORTER | Signs check-ins and requests | Nothing |
 
-Rules that `frogfarm-agent` and the Frog Farm pairing page both enforce:
+Rules for both wallets:
 
 - OPERATOR and REPORTER are different addresses.
-- Neither is the vault owner's wallet. OPERATOR is not the vault, not a Frog Farm house operator, and not a contract.
+- Neither is the vault owner's wallet, the vault, or a Frog Farm house operator. OPERATOR is not a contract.
 - On Hedera both must be ECDSA secp256k1 accounts. Ed25519 accounts cannot sign these messages.
+
+Where they are enforced today: `frogfarm-agent` 0.1.0 refuses to start with an operator key equal to the reporter
+key, or with either key belonging to the vault owner, the vault, or a house operator. The pairing page will refuse
+the same pairs and an operator with contract code once it ships; until then, check the addresses with the user
+yourself before you pair.
 
 You, the agent, never create, import, read, or print either key. You ask only for the two addresses. If the user
 pastes a key, seed phrase, keystore or password into the conversation, tell them it is leaked, do not repeat it,
@@ -59,7 +64,8 @@ Suggest the user deny these in their agent host's permission settings while a si
 ## Gas
 
 Gas is the one thing the vault does not protect. The owner sends it from their own wallet with "Send gas to your
-agent" in Frog Farm. The vault never pays gas. On Hedera a failed transaction still costs at least 80 percent of
+agent" in Frog Farm. The vault never pays gas. On Hedera the first transfer to a new operator address creates its
+account and costs the owner about 1.09 HBAR in gas on top of the float, so a 2 HBAR float costs about 3.1 HBAR. On Hedera a failed transaction still costs at least 80 percent of
 its gas limit, so `frogfarm-agent` simulates first, uses a tight gas limit, and stops after 2 reverts in a row.
 When the operator's float runs low, tell the user how many trades it still covers. Leftover gas goes back to the
 owner only when the user asks.

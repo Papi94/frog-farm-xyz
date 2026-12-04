@@ -235,7 +235,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="game-btn game-btn-wood game-btn-sm"
                     onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
                   >
-                    Switch to {config.name}
+                    Switch wallet to {config.name}
                   </button>
                 </div>
               </Notice>
@@ -261,7 +261,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className="game-btn game-btn-gold"
                     onClick={() => switchToChain(c.id)}
                   >
-                    Switch to {c.name}
+                    Use {c.name}
                   </button>
                 ))}
               </div>

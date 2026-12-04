@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -26,6 +27,9 @@ func TestFleetFlags(t *testing.T) {
 		{[]string{"--interval", "10s"}, "--interval"},
 		{[]string{"--interval", "1m", "--tick-window", "2m"}, "--tick-window"},
 		{[]string{"--max-vaults", "0"}, "--max-vaults"},
+		{[]string{"--hire-watch", "500ms"}, "--hire-watch"},
+		{[]string{"--hire-watch", "5m"}, "--hire-watch"},
+		{[]string{"--hire-watch-range", "0"}, "--hire-watch-range"},
 		{[]string{"stray"}, "unexpected argument"},
 		{[]string{"--indexer-url", "https://i.example", "--state-dir", state}, "--chain-config"},
 		{[]string{"--chain-config", "../../config/hedera-testnet.json", "--state-dir", state}, "--indexer-url"},
@@ -113,5 +117,14 @@ func TestFleetProductionSources(t *testing.T) {
 				t.Errorf("%s: News Gate on but no %s source", name, role)
 			}
 		}
+	}
+}
+
+// The CLI gives the fleet its --interval as the tick interval, separate from --tick-window, so nextCheckAt is one
+// interval on (internal/fleet TestFleetNextCheckAtUsesInterval).
+func TestFleetScheduleSetsInterval(t *testing.T) {
+	c := fleetSchedule(5*time.Minute, 2*time.Minute, time.Minute)
+	if c.Interval != 5*time.Minute || c.Window != 2*time.Minute || c.VaultReserve != time.Minute {
+		t.Fatalf("schedule %s %s %s", c.Interval, c.Window, c.VaultReserve)
 	}
 }

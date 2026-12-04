@@ -294,6 +294,10 @@
         },
         "oversell": {
           "type": "boolean"
+        },
+        "gasPaidByPlatform": {
+          "description": "B9. The fees house operators (config houseOperators) paid for this book's fills, each transaction counted once, in the native coin's 18-decimal units (wei; weibar on Hedera, the mirror node's charged fee). Optional: indexers before B9 omit it. amountRaw is null with a reason while any fill's fee is pending or unavailable, or a fill's transaction also traded outside this book; it is never 0 for unknown and never an estimate. A BYO plan's agent pays its own gas, so its amountRaw is 0 once every fee is known.",
+          "$ref": "#/$defs/gasTotal"
         }
       }
     },
@@ -456,12 +460,80 @@
       }
     },
     "farmhand": {
-      "description": "Hosted Farmhand name, such as trench-digger or weathervane. null for a BYO plan.",
+      "description": "The hosted Farmhand's name from the plan's verified settings, such as trench-digger or weathervane. null for a BYO plan, and for a hosted plan whose settingsStatus is missing or invalid: the Farmhand is known only from verified settings.",
       "type": [
         "string",
         "null"
       ],
       "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "gasTotal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "decimals",
+        "amountRaw",
+        "reason"
+      ],
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "decimals": {
+          "const": 18
+        },
+        "amountRaw": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "amountRaw": {
+              "$ref": "#/$defs/uint"
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "amountRaw": {
+              "type": "null"
+            },
+            "reason": {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            }
+          }
+        }
+      ]
     },
     "grant": {
       "type": "object",
@@ -742,42 +814,158 @@
           "minItems": 2,
           "maxItems": 16,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
+            "$ref": "#/$defs/overlapPlan"
+          }
+        }
+      }
+    },
+    "overlapPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "planId",
+        "kind",
+        "farmhand",
+        "settingsStatus",
+        "operator",
+        "grants"
+      ],
+      "properties": {
+        "planId": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "kind": {
+          "$ref": "#/$defs/planKind"
+        },
+        "farmhand": {
+          "$ref": "#/$defs/farmhand"
+        },
+        "settingsStatus": {
+          "$ref": "#/$defs/settingsStatus"
+        },
+        "operator": {
+          "$ref": "#/$defs/address"
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/grantId"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
             "required": [
-              "planId",
-              "kind",
-              "farmhand",
-              "operator",
-              "grants"
+              "kind"
             ],
             "properties": {
-              "planId": {
-                "$ref": "#/$defs/bytes32"
-              },
               "kind": {
-                "enum": [
-                  "hosted",
-                  "byo"
-                ]
-              },
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
               "farmhand": {
-                "$ref": "#/$defs/farmhand"
+                "type": "null"
               },
-              "operator": {
-                "$ref": "#/$defs/address"
+              "settingsStatus": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
               },
-              "grants": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "$ref": "#/$defs/grantId"
-                }
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
               }
             }
           }
         }
-      }
+      ]
     },
     "plan": {
       "type": "object",
@@ -805,10 +993,7 @@
           "$ref": "#/$defs/bytes32"
         },
         "kind": {
-          "enum": [
-            "hosted",
-            "byo"
-          ]
+          "$ref": "#/$defs/planKind"
         },
         "farmhand": {
           "$ref": "#/$defs/farmhand"
@@ -817,24 +1002,10 @@
           "$ref": "#/$defs/address"
         },
         "settingsStatus": {
-          "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check, and farmhand and settings are set. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. For missing and invalid, farmhand and settings are null and the Farmhand holds.",
-          "enum": [
-            "verified",
-            "missing",
-            "invalid",
-            null
-          ]
+          "$ref": "#/$defs/settingsStatus"
         },
         "settingsInvalidCode": {
-          "description": "The settings verifier code (backend/internal/settings), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
-          "oneOf": [
-            {
-              "$ref": "#/$defs/code"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/settingsInvalidCode"
         },
         "settings": {
           "description": "The verified owner-signed settings of a hosted plan. null for BYO.",
@@ -969,6 +1140,9 @@
       "allOf": [
         {
           "if": {
+            "required": [
+              "kind"
+            ],
             "properties": {
               "kind": {
                 "const": "byo"
@@ -990,8 +1164,20 @@
                 "type": "null"
               }
             }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              }
+            }
           },
-          "else": {
+          "then": {
             "properties": {
               "settingsStatus": {
                 "type": "string"
@@ -1031,9 +1217,13 @@
         {
           "if": {
             "required": [
+              "kind",
               "settingsStatus"
             ],
             "properties": {
+              "kind": {
+                "const": "hosted"
+              },
               "settingsStatus": {
                 "const": "missing"
               }
@@ -1056,9 +1246,13 @@
         {
           "if": {
             "required": [
+              "kind",
               "settingsStatus"
             ],
             "properties": {
+              "kind": {
+                "const": "hosted"
+              },
               "settingsStatus": {
                 "const": "invalid"
               }
@@ -1140,12 +1334,21 @@
         }
       ]
     },
+    "planKind": {
+      "description": "hosted: the plan's grants are for an operator in the indexer's houseOperators. byo: any other operator.",
+      "enum": [
+        "hosted",
+        "byo"
+      ]
+    },
     "previousPlan": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "planId",
+        "kind",
         "farmhand",
+        "settingsStatus",
         "hiredAt",
         "endedAt",
         "endReason",
@@ -1155,8 +1358,14 @@
         "planId": {
           "$ref": "#/$defs/bytes32"
         },
+        "kind": {
+          "$ref": "#/$defs/planKind"
+        },
         "farmhand": {
           "$ref": "#/$defs/farmhand"
+        },
+        "settingsStatus": {
+          "$ref": "#/$defs/settingsStatus"
         },
         "hiredAt": {
           "$ref": "#/$defs/blockTime"
@@ -1183,7 +1392,139 @@
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsStatus": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "kind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "settingsInvalidCode": {
+      "description": "The settings verifier code (backend/internal/settings/codes.go), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "settingsStatus": {
+      "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. Only verified settings name the Farmhand and give a settingsHash.",
+      "enum": [
+        "verified",
+        "missing",
+        "invalid",
+        null
+      ]
     },
     "symbol": {
       "type": "string",

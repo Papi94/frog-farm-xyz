@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1",
-  "status": "case-list",
+  "status": "filled",
   "filledBy": "B1b (Go, cmd/catalog template tests) and C2 (TS, catalog.ts). Each want is the exact sentence; null until filled.",
   "format": "A case renders reason {code, fields} for strategy with catalog.json and must equal want byte for byte. Field formatting follows sdk.FormatField; the price-e8 and time renderings are fixed by B1b and C2 together when they fill want.",
   "cases": [
@@ -33,7 +33,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Up 3.48% on tWBTC. Selling 50% at +10%."
     },
     {
       "name": "td-no-dip-extra-field",
@@ -64,7 +64,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held. No dip big enough yet. The closest trigger waits for 3% and tWBTC is down 1.1%."
     },
     {
       "name": "td-cooldown-vs-wv-cooldown-td",
@@ -85,7 +85,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held. The last buy was less than 6 hours ago. Next buy can happen after Dec 4 18:50 UTC."
     },
     {
       "name": "wv-cooldown",
@@ -111,7 +111,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held back a tWBTC buy. The last trade the other way was less than 12 hours ago. The next can happen after Dec 4 18:50 UTC."
     },
     {
       "name": "wv-trend-negative-bps",
@@ -152,7 +152,7 @@
           }
         ]
       },
-      "want": null
+      "want": "The 50-day trend for tWBTC is off. The last daily close of $52,976.10 is -2.12% against the average of $54,123."
     },
     {
       "name": "wv-parked-holding-amount",
@@ -180,7 +180,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Parked Weathervane on tWBTC since Dec 3 12:13 UTC while it holds 0.00293 tWBTC. All automated trades including protective sells are stopped until you review and resume."
     },
     {
       "name": "wv-model-veto-prob",
@@ -201,7 +201,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Skipped a buy. The decision model judged this entry weak, 0.41 against the 0.55 bar."
     },
     {
       "name": "shared-watch-dip",
@@ -229,7 +229,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Buys 50 tUSDC if the price falls to $90,290."
     },
     {
       "name": "shared-watch-news-name",
@@ -250,7 +250,28 @@
           }
         ]
       },
-      "want": null
+      "want": "Buying pauses for US inflation data at Dec 8 16:00 UTC."
+    },
+    {
+      "name": "shared-watch-news-unknown-name",
+      "description": "An unknown name falls back for the whole sentence.",
+      "strategy": "trench-digger",
+      "reason": {
+        "code": "watch-news",
+        "fields": [
+          {
+            "key": "event",
+            "kind": "name",
+            "value": "unlisted-event"
+          },
+          {
+            "key": "at",
+            "kind": "time",
+            "value": "1796745600"
+          }
+        ]
+      },
+      "want": "Held for a reason this version does not describe yet."
     },
     {
       "name": "shared-seconds",
@@ -271,7 +292,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held. The last buy was less than 1 hour 30 minutes ago. Next buy can happen after Dec 4 18:50 UTC."
     },
     {
       "name": "byo-buy-signal",
@@ -292,7 +313,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Your agent saw its buy signal on tWBTC at $52,976.10."
     },
     {
       "name": "byo-practice-no-fields",
@@ -302,7 +323,7 @@
         "code": "byo-practice",
         "fields": []
       },
-      "want": null
+      "want": "Practice check. Your agent did not trade."
     },
     {
       "name": "byo-custom-code",
@@ -318,7 +339,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Custom reason from your agent: `x-rsi-high`"
     },
     {
       "name": "unknown-code-fallback",
@@ -328,7 +349,7 @@
         "code": "brand-new-code",
         "fields": []
       },
-      "want": null
+      "want": "Held for a reason this version does not describe yet."
     },
     {
       "name": "missing-field-fallback",
@@ -344,7 +365,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held for a reason this version does not describe yet."
     },
     {
       "name": "wrong-kind-fallback",
@@ -360,7 +381,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Held for a reason this version does not describe yet."
     },
     {
       "name": "plan-sell-only",
@@ -382,7 +403,7 @@
           }
         ]
       },
-      "want": null
+      "want": "Buying is stopped. Weathervane can still move your tWBTC to cash."
     }
   ]
 }

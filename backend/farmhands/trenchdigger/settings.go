@@ -12,8 +12,35 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 )
 
-// SettingsSchema is the settings schema id: schemas/farmhands/trench-digger.v1.schema.json.
-const SettingsSchema = "trench-digger.v1"
+// Settings schema ids. SettingsSchema is the newest, schemas/farmhands/trench-digger.v2.schema.json, which adds the
+// owner's exit. trench-digger.v1 documents still decode, with the exit hold, which is exactly how v1 behaved.
+const (
+	SettingsSchema   = "trench-digger.v2"
+	SettingsSchemaV1 = "trench-digger.v1"
+	// RulebookV1 is the rulebook trench-digger.v1 documents name.
+	RulebookV1 = "trench-digger-1.0.0"
+)
+
+// Exit modes and after-sale choices.
+const (
+	ExitHold       = "hold"
+	ExitTakeProfit = "takeProfit"
+	AfterStop      = "stop"
+	AfterRepeat    = "repeat"
+)
+
+// Exit is the owner's ending. Mode hold, the default, buys dips until the budget is used and holds. Mode takeProfit
+// sells SellSharePct percent of Trench Digger's own position in an asset once it is worth UpPct percent more than its
+// cost basis, then stops buying that asset or, with After repeat, keeps buying dips.
+type Exit struct {
+	Mode         string `json:"mode"`
+	UpPct        int64  `json:"upPct,omitempty"`
+	SellSharePct int64  `json:"sellSharePct,omitempty"`
+	After        string `json:"after,omitempty"`
+}
+
+// TakeProfit reports whether the exit sells.
+func (e Exit) TakeProfit() bool { return e.Mode == ExitTakeProfit }
 
 // Trigger kinds.
 const (
@@ -55,6 +82,10 @@ type Settings struct {
 	MaxSourceGapBps int64  `json:"maxSourceGapBps"`
 	// NewsGate is true unless the document sets newsGate to off.
 	NewsGate bool `json:"newsGate"`
+	// Exit is the owner's ending; hold when the document has none, and always for trench-digger.v1.
+	Exit Exit `json:"exit"`
+	// Schema is the schema id the document was written for.
+	Schema string `json:"schema"`
 }
 
 type wire struct {
@@ -72,6 +103,7 @@ type wire struct {
 	PriceSource         *string           `json:"priceSource"`
 	MaxSourceGapPct     json.RawMessage   `json:"maxSourceGapPct"`
 	NewsGate            *string           `json:"newsGate"`
+	Exit                json.RawMessage   `json:"exit"`
 }
 
 var (
@@ -79,20 +111,38 @@ var (
 	amountPattern  = regexp.MustCompile(`^(0|[1-9][0-9]{0,11})(\.[0-9]{0,17}[1-9])?$`)
 )
 
-// DecodeSettings strictly decodes and validates a trench-digger.v1 document. It mirrors the JSON schema's types and
-// bounds, and adds two rules the schema states in prose: each asset appears once, and no asset is the stable.
+// DecodeSettings strictly decodes and validates a trench-digger.v2 or trench-digger.v1 document. It mirrors the JSON
+// schemas' types and bounds, and adds two rules the schemas state in prose: each asset appears once, and no asset is
+// the stable. A v1 document, and a v2 document without exit, decodes with the exit hold.
 func DecodeSettings(raw []byte) (Settings, error) {
 	var w wire
 	if err := sdk.DecodeStrict(raw, &w); err != nil {
 		return Settings{}, err
 	}
+	var s Settings
 	switch {
-	case w.SchemaVersion == nil || *w.SchemaVersion != "1":
-		return Settings{}, errors.New(`schemaVersion must be "1"`)
+	case w.SchemaVersion == nil || (*w.SchemaVersion != "1" && *w.SchemaVersion != "2"):
+		return Settings{}, errors.New(`schemaVersion must be "2" or "1"`)
 	case w.Farmhand == nil || *w.Farmhand != Name:
 		return Settings{}, errors.New(`farmhand must be "trench-digger"`)
-	case w.Rulebook == nil || *w.Rulebook != Rulebook:
-		return Settings{}, fmt.Errorf("rulebook must be %q", Rulebook)
+	}
+	s.Schema, s.Exit = SettingsSchemaV1, Exit{Mode: ExitHold}
+	wantRulebook := RulebookV1
+	if *w.SchemaVersion == "2" {
+		s.Schema, wantRulebook = SettingsSchema, Rulebook
+		if w.Exit != nil {
+			e, err := decodeExit(w.Exit)
+			if err != nil {
+				return Settings{}, fmt.Errorf("exit: %w", err)
+			}
+			s.Exit = e
+		}
+	} else if w.Exit != nil {
+		return Settings{}, errors.New("exit needs schemaVersion 2")
+	}
+	switch {
+	case w.Rulebook == nil || *w.Rulebook != wantRulebook:
+		return Settings{}, fmt.Errorf("rulebook must be %q", wantRulebook)
 	case w.ChainID == nil || w.Stable == nil || w.Assets == nil || w.Triggers == nil || w.BuySize == nil ||
 		w.CooldownHours == nil || w.MaxBuysPerDay == nil || w.PriceSource == nil || w.MaxSourceGapPct == nil:
 		return Settings{}, errors.New("missing required setting")
@@ -108,7 +158,6 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		}
 		nums[name] = n
 	}
-	var s Settings
 	chain, err := integer(*nums["chainId"], 1, 4294967295)
 	if err != nil {
 		return Settings{}, fmt.Errorf("chainId: %w", err)
@@ -193,6 +242,73 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		}
 	}
 	return s, nil
+}
+
+// decodeExit reads exit: {"mode":"hold"} alone, or takeProfit with upPct 5 to 500, sellSharePct 25, 50, or 100, and
+// after stop or repeat, all three required.
+func decodeExit(raw json.RawMessage) (Exit, error) {
+	var w struct {
+		Mode         *string         `json:"mode"`
+		UpPct        json.RawMessage `json:"upPct"`
+		SellSharePct json.RawMessage `json:"sellSharePct"`
+		After        *string         `json:"after"`
+	}
+	if err := sdk.DecodeStrict(raw, &w); err != nil {
+		return Exit{}, err
+	}
+	if w.Mode == nil {
+		return Exit{}, errors.New("mode is required")
+	}
+	switch *w.Mode {
+	case ExitHold:
+		if w.UpPct != nil || w.SellSharePct != nil || w.After != nil {
+			return Exit{}, errors.New("hold takes no upPct, sellSharePct, or after")
+		}
+		return Exit{Mode: ExitHold}, nil
+	case ExitTakeProfit:
+	default:
+		return Exit{}, errors.New("mode must be hold or takeProfit")
+	}
+	up, err := number(w.UpPct)
+	if err != nil || up == nil {
+		return Exit{}, errors.New("takeProfit needs upPct")
+	}
+	upPct, err := integer(*up, 5, 500)
+	if err != nil {
+		return Exit{}, fmt.Errorf("upPct: %w", err)
+	}
+	share, err := number(w.SellSharePct)
+	if err != nil || share == nil {
+		return Exit{}, errors.New("takeProfit needs sellSharePct")
+	}
+	sharePct, err := integer(*share, 25, 100)
+	if err != nil || (sharePct != 25 && sharePct != 50 && sharePct != 100) {
+		return Exit{}, errors.New("sellSharePct must be 25, 50, or 100")
+	}
+	if w.After == nil || (*w.After != AfterStop && *w.After != AfterRepeat) {
+		return Exit{}, errors.New("after must be stop or repeat")
+	}
+	return Exit{Mode: ExitTakeProfit, UpPct: upPct, SellSharePct: sharePct, After: *w.After}, nil
+}
+
+// codec reads both schema versions and names the one a document was written for.
+type codec struct{}
+
+func (codec) Schema() string    { return SettingsSchema }
+func (codec) Schemas() []string { return []string{SettingsSchemaV1, SettingsSchema} }
+func (codec) Decode(raw []byte) (any, error) {
+	s, err := DecodeSettings(raw)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+func (codec) SchemaOf(raw []byte) (string, error) {
+	s, err := DecodeSettings(raw)
+	if err != nil {
+		return "", err
+	}
+	return s.Schema, nil
 }
 
 func decodeTrigger(raw json.RawMessage) (Trigger, error) {

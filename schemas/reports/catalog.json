@@ -1,16 +1,38 @@
 {
   "schemaVersion": "1",
-  "source": "seed",
+  "source": "cmd/catalog",
   "names": {
-    "trench-digger": "Trench Digger",
-    "weathervane": "Weathervane",
-    "us-cpi": "US inflation data",
-    "fomc": "the Fed rate decision",
-    "drop-24h": "the 24 hour drop",
-    "on": "on",
-    "off": "off",
+    "adapter-enabled": "trading route turned off",
+    "adapter-inventory": "route lacks liquidity",
+    "below-avg": "drop below the average",
+    "below-high": "drop from the high",
     "buy": "buy",
-    "sell": "sell"
+    "cooldown": "too soon after the last trade",
+    "decision-valid": "trade failed its final check",
+    "drop-24h": "24 hour drop",
+    "fomc": "the Fed rate decision",
+    "gas-price": "network fee unknown",
+    "grant-operator": "permit names another operator",
+    "grant-tokens": "permit tokens differ",
+    "market-hours": "outside market hours",
+    "max-trades-per-day": "daily trade limit reached",
+    "min-confidence": "confidence too low",
+    "off": "off",
+    "on": "on",
+    "oracle-floor": "no fair price floor",
+    "policy-refused": "trade refused",
+    "route-allowed": "route not allowed",
+    "sell": "sell",
+    "sequencer": "network not ready",
+    "size": "no room for a trade",
+    "snapshot-binding": "vault data mismatch",
+    "token-allowed": "token not allowed",
+    "token-feed": "price feed differs",
+    "token-oracle-checked": "vault price check turned off",
+    "token-spread": "spread above the default",
+    "trench-digger": "Trench Digger",
+    "us-cpi": "US inflation data",
+    "weathervane": "Weathervane"
   },
   "fallback": {
     "template": "Held for a reason this version does not describe yet."
@@ -19,19 +41,9 @@
     "template": "Custom reason from your agent: {code}"
   },
   "shared": {
-    "no-permit": {
+    "basis-unverified": {
       "group": "reason",
-      "template": "Held. There is no live permit to trade {asset}.",
-      "fields": [
-        {
-          "key": "asset",
-          "kind": "symbol"
-        }
-      ]
-    },
-    "permit-expired": {
-      "group": "reason",
-      "template": "Held. The permit to trade {asset} has ended or was revoked.",
+      "template": "Held the sale. The past trades behind the cost of {asset} could not be matched with the chain yet.",
       "fields": [
         {
           "key": "asset",
@@ -49,25 +61,116 @@
         }
       ]
     },
-    "window": {
+    "byo-budget-used": {
       "group": "reason",
-      "template": "Held. The permit allows no more trades in this window.",
-      "fields": []
+      "template": "Your agent spent {spent} of its {budget} budget.",
+      "fields": [
+        {
+          "key": "spent",
+          "kind": "amount"
+        },
+        {
+          "key": "budget",
+          "kind": "amount"
+        }
+      ]
     },
-    "too-small": {
+    "byo-buy-signal": {
       "group": "reason",
-      "template": "Held. The trade would be too small to be worth making.",
-      "fields": []
+      "template": "Your agent saw its buy signal on {asset} at {price}.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "price",
+          "kind": "price-e8"
+        }
+      ]
     },
-    "price-stale": {
+    "byo-cash-used": {
       "group": "reason",
-      "template": "Held. The vault price feed for {asset} is out of date, so a fair price cannot be checked.",
+      "template": "Your agent used the {stable} it may spend. {left} is left in your vault.",
+      "fields": [
+        {
+          "key": "stable",
+          "kind": "symbol"
+        },
+        {
+          "key": "left",
+          "kind": "amount"
+        }
+      ]
+    },
+    "byo-goal-reached": {
+      "group": "reason",
+      "template": "Your agent reached its goal on {asset} and asked to stop.",
       "fields": [
         {
           "key": "asset",
           "kind": "symbol"
         }
       ]
+    },
+    "byo-practice": {
+      "group": "reason",
+      "template": "Practice check. Your agent did not trade.",
+      "fields": []
+    },
+    "byo-price-floor": {
+      "group": "reason",
+      "template": "Your agent held. The {asset} price is past the floor it was given.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "byo-sell-signal": {
+      "group": "reason",
+      "template": "Your agent saw its sell signal on {asset} at {price}.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "price",
+          "kind": "price-e8"
+        }
+      ]
+    },
+    "byo-waiting-signal": {
+      "group": "reason",
+      "template": "Your agent is waiting for its signal on {asset}.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "byo-window-full": {
+      "group": "reason",
+      "template": "Your agent made every trade this window allows. The next can happen after {resetsAt}.",
+      "fields": [
+        {
+          "key": "resetsAt",
+          "kind": "time"
+        }
+      ]
+    },
+    "config-error": {
+      "group": "reason",
+      "template": "Held. The settings or inputs are not set up correctly.",
+      "fields": []
+    },
+    "invalid-intent": {
+      "group": "reason",
+      "template": "Held. The answer from the rules did not pass the runner checks.",
+      "fields": []
     },
     "news-cpi": {
       "group": "reason",
@@ -97,43 +200,181 @@
         }
       ]
     },
-    "watch-dip": {
-      "group": "watch",
-      "template": "Buys {amount} if the price falls to {price}.",
+    "news-hack": {
+      "group": "reason",
+      "template": "Held a buy. DefiLlama reports an exchange hack of {amount} on {day}, so buying pauses until {until}.",
       "fields": [
         {
-          "key": "price",
+          "key": "amount",
           "kind": "price-e8"
         },
         {
-          "key": "amount",
-          "kind": "amount"
+          "key": "day",
+          "kind": "time"
+        },
+        {
+          "key": "until",
+          "kind": "time"
         }
       ]
     },
-    "watch-take-profit": {
-      "group": "watch",
-      "template": "Sells to take profit when the position is worth {value}.",
+    "news-panic": {
+      "group": "reason",
+      "template": "Held a buy. Crypto news coverage on {day} ran at {ratio} of normal with a sharply negative tone, so buying pauses until {until}.",
       "fields": [
         {
-          "key": "value",
-          "kind": "price-e8"
+          "key": "day",
+          "kind": "time"
+        },
+        {
+          "key": "ratio",
+          "kind": "bps"
+        },
+        {
+          "key": "until",
+          "kind": "time"
         }
       ]
     },
-    "watch-news": {
-      "group": "watch",
-      "template": "Buying pauses for {event} at {at}.",
+    "news-stable-depeg": {
+      "group": "reason",
+      "template": "Held a buy. The {stable} price feed reads {gap} below one dollar, so buying pauses until the peg recovers. Sells are not affected.",
       "fields": [
         {
-          "key": "event",
+          "key": "stable",
+          "kind": "symbol"
+        },
+        {
+          "key": "gap",
+          "kind": "bps"
+        }
+      ]
+    },
+    "news-unavailable": {
+      "group": "reason",
+      "template": "Held a buy. The {source} news check is unavailable, so buying pauses until it recovers. Sells are not affected.",
+      "fields": [
+        {
+          "key": "source",
           "kind": "name"
+        }
+      ]
+    },
+    "news-usdt-depeg": {
+      "group": "reason",
+      "template": "Held a buy. USDT traded {gap} below one dollar at {at}, so buying pauses until {until}.",
+      "fields": [
+        {
+          "key": "gap",
+          "kind": "bps"
         },
         {
           "key": "at",
           "kind": "time"
+        },
+        {
+          "key": "until",
+          "kind": "time"
         }
       ]
+    },
+    "no-permit": {
+      "group": "reason",
+      "template": "Held. There is no live permit to trade {asset}.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "operator-gas-low": {
+      "group": "reason",
+      "template": "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue.",
+      "fields": []
+    },
+    "oracle-unchecked": {
+      "group": "reason",
+      "template": "Held. The vault price check is turned off for {token}, so this Farmhand will not trade it.",
+      "fields": [
+        {
+          "key": "token",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "over-cap": {
+      "group": "reason",
+      "template": "Held. The trade is larger than the permit allows.",
+      "fields": []
+    },
+    "permit-expired": {
+      "group": "reason",
+      "template": "Held. The permit to trade {asset} has ended or was revoked.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "price-stale": {
+      "group": "reason",
+      "template": "Held. The vault price feed for {asset} is out of date, so a fair price cannot be checked.",
+      "fields": [
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "runner-check": {
+      "group": "reason",
+      "template": "Held. A check before trading did not pass: {check}.",
+      "fields": [
+        {
+          "key": "check",
+          "kind": "name"
+        }
+      ]
+    },
+    "source-stale": {
+      "group": "reason",
+      "template": "Held. Price data from {source} is missing or out of date.",
+      "fields": [
+        {
+          "key": "source",
+          "kind": "name"
+        }
+      ]
+    },
+    "spread-too-wide": {
+      "group": "reason",
+      "template": "Held. The vault lets {token} fill up to {spread} below its oracle price, more than the {limit} this Farmhand accepts.",
+      "fields": [
+        {
+          "key": "token",
+          "kind": "symbol"
+        },
+        {
+          "key": "spread",
+          "kind": "bps"
+        },
+        {
+          "key": "limit",
+          "kind": "bps"
+        }
+      ]
+    },
+    "strategy-error": {
+      "group": "reason",
+      "template": "Held. The rules failed to run.",
+      "fields": []
+    },
+    "too-small": {
+      "group": "reason",
+      "template": "Held. The trade would be too small to be worth making.",
+      "fields": []
     },
     "watch-buy-line": {
       "group": "watch",
@@ -165,23 +406,13 @@
         }
       ]
     },
-    "byo-waiting-signal": {
-      "group": "reason",
-      "template": "Your agent is waiting for its signal on {asset}.",
+    "watch-dip": {
+      "group": "watch",
+      "template": "Buys {amount} if the price falls to {price}.",
       "fields": [
         {
-          "key": "asset",
-          "kind": "symbol"
-        }
-      ]
-    },
-    "byo-buy-signal": {
-      "group": "reason",
-      "template": "Your agent saw its buy signal on {asset} at {price}.",
-      "fields": [
-        {
-          "key": "asset",
-          "kind": "symbol"
+          "key": "amount",
+          "kind": "amount"
         },
         {
           "key": "price",
@@ -189,86 +420,137 @@
         }
       ]
     },
-    "byo-sell-signal": {
-      "group": "reason",
-      "template": "Your agent saw its sell signal on {asset} at {price}.",
+    "watch-news": {
+      "group": "watch",
+      "template": "Buying pauses for {event} at {at}.",
       "fields": [
         {
-          "key": "asset",
-          "kind": "symbol"
+          "key": "event",
+          "kind": "name"
         },
         {
-          "key": "price",
-          "kind": "price-e8"
-        }
-      ]
-    },
-    "byo-cash-used": {
-      "group": "reason",
-      "template": "Your agent used the {stable} it may spend. {left} is left in your vault.",
-      "fields": [
-        {
-          "key": "stable",
-          "kind": "symbol"
-        },
-        {
-          "key": "left",
-          "kind": "amount"
-        }
-      ]
-    },
-    "byo-budget-used": {
-      "group": "reason",
-      "template": "Your agent spent {spent} of its {budget} budget.",
-      "fields": [
-        {
-          "key": "spent",
-          "kind": "amount"
-        },
-        {
-          "key": "budget",
-          "kind": "amount"
-        }
-      ]
-    },
-    "byo-window-full": {
-      "group": "reason",
-      "template": "Your agent made every trade this window allows. The next can happen after {resetsAt}.",
-      "fields": [
-        {
-          "key": "resetsAt",
+          "key": "at",
           "kind": "time"
         }
       ]
     },
-    "byo-price-floor": {
-      "group": "reason",
-      "template": "Your agent held. The {asset} price is past the floor it was given.",
+    "watch-take-profit": {
+      "group": "watch",
+      "template": "Sells to take profit when the position is worth {value}.",
       "fields": [
         {
-          "key": "asset",
-          "kind": "symbol"
+          "key": "value",
+          "kind": "price-e8"
         }
       ]
     },
-    "byo-goal-reached": {
+    "window": {
       "group": "reason",
-      "template": "Your agent reached its goal on {asset} and asked to stop.",
-      "fields": [
-        {
-          "key": "asset",
-          "kind": "symbol"
-        }
-      ]
-    },
-    "byo-practice": {
-      "group": "reason",
-      "template": "Practice check. Your agent did not trade.",
+      "template": "Held. The permit allows no more trades in this window.",
       "fields": []
     }
   },
   "strategies": {
     "trench-digger": {
+      "basis-invalid": {
+        "group": "reason",
+        "template": "Held. The past trades of {asset} do not add up to a position, so no sale is made.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "below-avg": {
+        "group": "reason",
+        "template": "Bought {amount} of {asset}. {asset} is {below} below its {days} day average of {avg}.",
+        "fields": [
+          {
+            "key": "amount",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "below",
+            "kind": "bps"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "avg",
+            "kind": "price-e8"
+          }
+        ]
+      },
+      "below-high": {
+        "group": "reason",
+        "template": "Bought {amount} of {asset}. {asset} is {below} below its {days} day high of {high}.",
+        "fields": [
+          {
+            "key": "amount",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "below",
+            "kind": "bps"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "high",
+            "kind": "price-e8"
+          }
+        ]
+      },
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past buys could not be read, so the pace cannot be checked.",
+        "fields": []
+      },
+      "cooldown": {
+        "group": "reason",
+        "template": "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
+        "fields": [
+          {
+            "key": "every",
+            "kind": "seconds"
+          },
+          {
+            "key": "next",
+            "kind": "time"
+          }
+        ]
+      },
+      "deeper-dip": {
+        "group": "reason",
+        "template": "The dip was at least {times} times the trigger, so the buy asked for {size} instead of {base}.",
+        "fields": [
+          {
+            "key": "times",
+            "kind": "count"
+          },
+          {
+            "key": "size",
+            "kind": "amount"
+          },
+          {
+            "key": "base",
+            "kind": "amount"
+          }
+        ]
+      },
       "dip-24h": {
         "group": "reason",
         "template": "Bought {amount} of {asset}. {asset} dropped {drop} in 24 hours.",
@@ -284,6 +566,44 @@
           {
             "key": "drop",
             "kind": "bps"
+          }
+        ]
+      },
+      "finished-took-profit": {
+        "group": "reason",
+        "template": "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "sold",
+            "kind": "amount"
+          },
+          {
+            "key": "proceeds",
+            "kind": "amount"
+          }
+        ]
+      },
+      "history-missing": {
+        "group": "reason",
+        "template": "Held. Not enough price history to check the {trigger} trigger.",
+        "fields": [
+          {
+            "key": "trigger",
+            "kind": "name"
+          }
+        ]
+      },
+      "max-buys-today": {
+        "group": "reason",
+        "template": "Held. Already bought {count} times in the last 24 hours, the most allowed.",
+        "fields": [
+          {
+            "key": "count",
+            "kind": "count"
           }
         ]
       },
@@ -305,33 +625,96 @@
           }
         ]
       },
-      "cooldown": {
+      "sale-pending-unknown": {
         "group": "reason",
-        "template": "Held. The last buy was less than {every} ago. Next buy can happen after {next}.",
+        "template": "Held. A sale of {asset} sent {age} ago is waiting to confirm, so no other sale is made until it does.",
         "fields": [
           {
-            "key": "every",
-            "kind": "seconds"
+            "key": "asset",
+            "kind": "symbol"
           },
           {
-            "key": "next",
-            "kind": "time"
+            "key": "age",
+            "kind": "seconds"
           }
         ]
       },
-      "max-buys-today": {
+      "sell-permission-too-small": {
         "group": "reason",
-        "template": "Held. Already bought {count} times in the last 24 hours, the most allowed.",
+        "template": "Held the take-profit sale. The sell permission for {asset} has {allowed} left, less than the {need} still to sell. Raise the sell limit to finish.",
         "fields": [
           {
-            "key": "count",
-            "kind": "count"
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "allowed",
+            "kind": "amount"
+          },
+          {
+            "key": "need",
+            "kind": "amount"
           }
         ]
       },
-      "take-profit-waiting": {
+      "settings-mismatch": {
         "group": "reason",
-        "template": "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "source-gap": {
+        "group": "reason",
+        "template": "Held. Coinbase and Chainlink disagree on the {asset} price by {gap}, at or above the {limit} limit.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "gap",
+            "kind": "bps"
+          },
+          {
+            "key": "limit",
+            "kind": "bps"
+          }
+        ]
+      },
+      "take-profit-partial": {
+        "group": "reason",
+        "template": "Took part of the profit on {asset}. {remaining} is left to sell while it is up +{targetPct}, now up {upNowPct}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "remaining",
+            "kind": "amount"
+          },
+          {
+            "key": "targetPct",
+            "kind": "bps"
+          },
+          {
+            "key": "upNowPct",
+            "kind": "bps"
+          }
+        ]
+      },
+      "take-profit-pending": {
+        "group": "reason",
+        "template": "Held. A sale of {asset} was sent and its outcome is not known yet, so no other sale is made until it is.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "take-profit-rearm": {
+        "group": "reason",
+        "template": "Up {upNowPct} on {asset}, past +{targetPct}, but profit was already taken. The next sale waits for a new dip buy.",
         "fields": [
           {
             "key": "upNowPct",
@@ -340,10 +723,6 @@
           {
             "key": "asset",
             "kind": "symbol"
-          },
-          {
-            "key": "share",
-            "kind": "bps"
           },
           {
             "key": "targetPct",
@@ -377,99 +756,174 @@
           }
         ]
       },
-      "settings-mismatch": {
+      "take-profit-waiting": {
         "group": "reason",
-        "template": "Held. The settings do not match this vault, chain or asset.",
-        "fields": []
-      },
-      "book-unreadable": {
-        "group": "reason",
-        "template": "Held. Past buys could not be read, so the pace cannot be checked.",
-        "fields": []
-      },
-      "finished-took-profit": {
-        "group": "reason",
-        "template": "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
+        "template": "Up {upNowPct} on {asset}. Selling {share} at +{targetPct}.",
         "fields": [
           {
-            "key": "asset",
-            "kind": "symbol"
-          },
-          {
-            "key": "sold",
-            "kind": "amount"
-          },
-          {
-            "key": "proceeds",
-            "kind": "amount"
-          }
-        ]
-      }
-    },
-    "weathervane": {
-      "trend": {
-        "group": "reason",
-        "template": "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
-        "fields": [
-          {
-            "key": "days",
-            "kind": "count"
-          },
-          {
-            "key": "asset",
-            "kind": "symbol"
-          },
-          {
-            "key": "state",
-            "kind": "name"
-          },
-          {
-            "key": "close",
-            "kind": "price-e8"
-          },
-          {
-            "key": "dist",
+            "key": "upNowPct",
             "kind": "bps"
           },
           {
-            "key": "ma",
-            "kind": "price-e8"
-          }
-        ]
-      },
-      "in-cash": {
-        "group": "reason",
-        "template": "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
-        "fields": [
-          {
-            "key": "stable",
-            "kind": "symbol"
-          },
-          {
-            "key": "days",
-            "kind": "count"
-          },
-          {
             "key": "asset",
             "kind": "symbol"
-          }
-        ]
-      },
-      "on-target": {
-        "group": "reason",
-        "template": "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
-        "fields": [
+          },
           {
             "key": "share",
             "kind": "bps"
           },
           {
+            "key": "targetPct",
+            "kind": "bps"
+          }
+        ]
+      }
+    },
+    "weathervane": {
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past trades could not be read, so the safeguards cannot be checked.",
+        "fields": []
+      },
+      "buy-pause": {
+        "group": "reason",
+        "template": "Paused new {asset} buys until {until} after a {drop} daily drop in the vault. Protective sells remain active.",
+        "fields": [
+          {
             "key": "asset",
             "kind": "symbol"
           },
           {
+            "key": "until",
+            "kind": "time"
+          },
+          {
+            "key": "drop",
+            "kind": "bps"
+          }
+        ]
+      },
+      "cause-fees": {
+        "group": "reason",
+        "template": "Fill costs of {cost} in 30 days reached 3 percent of the weekly budget of {budget} while the book is down.",
+        "fields": [
+          {
+            "key": "cost",
+            "kind": "price-e8"
+          },
+          {
+            "key": "budget",
+            "kind": "price-e8"
+          }
+        ]
+      },
+      "cause-fill-gap": {
+        "group": "reason",
+        "template": "The last {fills} fills landed {gap} below the Chainlink price on average, above the {limit} venue limit.",
+        "fields": [
+          {
+            "key": "fills",
+            "kind": "count"
+          },
+          {
+            "key": "gap",
+            "kind": "bps"
+          },
+          {
+            "key": "limit",
+            "kind": "bps"
+          }
+        ]
+      },
+      "cause-flips": {
+        "group": "reason",
+        "template": "Trades changed direction {flips} times in {days} days.",
+        "fields": [
+          {
+            "key": "flips",
+            "kind": "count"
+          },
+          {
             "key": "days",
             "kind": "count"
+          }
+        ]
+      },
+      "cause-loss": {
+        "group": "reason",
+        "template": "Trading losses reached {loss} of the field since approval, at or beyond the {limit} park line.",
+        "fields": [
+          {
+            "key": "loss",
+            "kind": "bps"
+          },
+          {
+            "key": "limit",
+            "kind": "bps"
+          }
+        ]
+      },
+      "cause-realized": {
+        "group": "reason",
+        "template": "Realized losses on sells reached {loss} in 30 days, at or beyond {limit} of the field.",
+        "fields": [
+          {
+            "key": "loss",
+            "kind": "price-e8"
+          },
+          {
+            "key": "limit",
+            "kind": "bps"
+          }
+        ]
+      },
+      "close-mismatch": {
+        "group": "reason",
+        "template": "Held. The {asset} daily close of {hourly} from hourly data differs from the daily candle of {daily} by {gap}, so the close cannot be trusted.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "hourly",
+            "kind": "price-e8"
+          },
+          {
+            "key": "daily",
+            "kind": "price-e8"
+          },
+          {
+            "key": "gap",
+            "kind": "bps"
+          }
+        ]
+      },
+      "close-pending": {
+        "group": "reason",
+        "template": "Held. The {asset} daily close for {day} is not published yet.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "day",
+            "kind": "time"
+          }
+        ]
+      },
+      "close-unchecked": {
+        "group": "reason",
+        "template": "Held. The daily candle needed to check the {asset} close for {day} is not published yet.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "day",
+            "kind": "time"
           }
         ]
       },
@@ -491,35 +945,25 @@
           }
         ]
       },
-      "buy-pause": {
+      "exit-final": {
         "group": "reason",
-        "template": "Paused new {asset} buys until {until} after a {drop} daily drop in the vault. Protective sells remain active.",
+        "template": "Sold the remaining {value} of {asset} to reach 100 percent {stable}. The {days}-day trend is off.",
         "fields": [
+          {
+            "key": "value",
+            "kind": "amount"
+          },
           {
             "key": "asset",
             "kind": "symbol"
           },
           {
-            "key": "until",
-            "kind": "time"
-          },
-          {
-            "key": "drop",
-            "kind": "bps"
-          }
-        ]
-      },
-      "flip-pause": {
-        "group": "reason",
-        "template": "Paused new {asset} buys until {until} after 3 recent direction changes.",
-        "fields": [
-          {
-            "key": "asset",
+            "key": "stable",
             "kind": "symbol"
           },
           {
-            "key": "until",
-            "kind": "time"
+            "key": "days",
+            "kind": "count"
           }
         ]
       },
@@ -542,6 +986,192 @@
           {
             "key": "limit",
             "kind": "bps"
+          }
+        ]
+      },
+      "flip-pause": {
+        "group": "reason",
+        "template": "Paused new {asset} buys until {until} after 3 recent direction changes.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "until",
+            "kind": "time"
+          }
+        ]
+      },
+      "history-short": {
+        "group": "reason",
+        "template": "Held. Only {have} of the {need} daily closes the {asset} trend needs are available.",
+        "fields": [
+          {
+            "key": "have",
+            "kind": "count"
+          },
+          {
+            "key": "need",
+            "kind": "count"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "in-cash": {
+        "group": "reason",
+        "template": "Stayed in {stable}. The {days}-day trend for {asset} is off, so Weathervane waits in cash.",
+        "fields": [
+          {
+            "key": "stable",
+            "kind": "symbol"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "model-confirm": {
+        "group": "reason",
+        "template": "The decision model backed this buy, {prob} against the {bar} bar.",
+        "fields": [
+          {
+            "key": "prob",
+            "kind": "prob"
+          },
+          {
+            "key": "bar",
+            "kind": "prob"
+          }
+        ]
+      },
+      "model-disagree": {
+        "group": "reason",
+        "template": "Skipped a buy. The decision model gave different answers when its two choices were swapped, so the entry is not clear.",
+        "fields": []
+      },
+      "model-fallback": {
+        "group": "reason",
+        "template": "Skipped a buy. The decision model did not give a usable answer, so the buy waits for a clear check.",
+        "fields": []
+      },
+      "model-shadow-error": {
+        "group": "reason",
+        "template": "Shadow check only. The decision model did not give a usable answer, which would have held this buy back.",
+        "fields": []
+      },
+      "model-shadow-pass": {
+        "group": "reason",
+        "template": "Shadow check only. The decision model would have let this buy through, {prob} against the {bar} bar.",
+        "fields": [
+          {
+            "key": "prob",
+            "kind": "prob"
+          },
+          {
+            "key": "bar",
+            "kind": "prob"
+          }
+        ]
+      },
+      "model-shadow-split": {
+        "group": "reason",
+        "template": "Shadow check only. The decision model would have skipped this buy because its answers changed when its two choices were swapped.",
+        "fields": []
+      },
+      "model-shadow-tie": {
+        "group": "reason",
+        "template": "Shadow check only. The decision model would have skipped this buy because it rated buying and holding exactly even.",
+        "fields": []
+      },
+      "model-shadow-veto": {
+        "group": "reason",
+        "template": "Shadow check only. The decision model would have skipped this buy as weak, {prob} against the {bar} bar.",
+        "fields": [
+          {
+            "key": "prob",
+            "kind": "prob"
+          },
+          {
+            "key": "bar",
+            "kind": "prob"
+          }
+        ]
+      },
+      "model-tie": {
+        "group": "reason",
+        "template": "Skipped a buy. The decision model rated buying and holding exactly even, so the entry is not clear.",
+        "fields": []
+      },
+      "model-veto": {
+        "group": "reason",
+        "template": "Skipped a buy. The decision model judged this entry weak, {prob} against the {bar} bar.",
+        "fields": [
+          {
+            "key": "prob",
+            "kind": "prob"
+          },
+          {
+            "key": "bar",
+            "kind": "prob"
+          }
+        ]
+      },
+      "on-target": {
+        "group": "reason",
+        "template": "Held steady at {share} {asset}. The {days}-day trend is up and holdings are within the target band.",
+        "fields": [
+          {
+            "key": "share",
+            "kind": "bps"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          }
+        ]
+      },
+      "oracle-gap": {
+        "group": "reason",
+        "template": "Held back trading on {asset}. The on-chain price feed differs from spot by {gap}, above the {limit} limit.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "gap",
+            "kind": "bps"
+          },
+          {
+            "key": "limit",
+            "kind": "bps"
+          }
+        ]
+      },
+      "park-exit": {
+        "group": "reason",
+        "template": "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+        "fields": [
+          {
+            "key": "value",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
           }
         ]
       },
@@ -577,9 +1207,116 @@
           }
         ]
       },
-      "park-exit": {
+      "settings-mismatch": {
         "group": "reason",
-        "template": "Sold {value} of {asset} to move to cash. Weathervane is parked and set to exit to cash before it stops.",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "spacing": {
+        "group": "reason",
+        "template": "Held back a {asset} {side}. The last {side} was less than an hour ago. The next can happen after {next}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "side",
+            "kind": "name"
+          },
+          {
+            "key": "next",
+            "kind": "time"
+          }
+        ]
+      },
+      "spike": {
+        "group": "reason",
+        "template": "Held back a {asset} buy. The price jumped {jump} in the last 24 hours.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "jump",
+            "kind": "bps"
+          }
+        ]
+      },
+      "stormy": {
+        "group": "reason",
+        "template": "Held back a {asset} buy. Short-term volatility of {rv} is more than double its 30-day norm of {median}.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "rv",
+            "kind": "bps"
+          },
+          {
+            "key": "median",
+            "kind": "bps"
+          }
+        ]
+      },
+      "trend": {
+        "group": "reason",
+        "template": "The {days}-day trend for {asset} is {state}. The last daily close of {close} is {dist} against the average of {ma}.",
+        "fields": [
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "state",
+            "kind": "name"
+          },
+          {
+            "key": "close",
+            "kind": "price-e8"
+          },
+          {
+            "key": "dist",
+            "kind": "bps"
+          },
+          {
+            "key": "ma",
+            "kind": "price-e8"
+          }
+        ]
+      },
+      "trend-buy": {
+        "group": "reason",
+        "template": "Bought {amount} of {asset}. The {days}-day trend is up, so Weathervane is building toward its {target} target.",
+        "fields": [
+          {
+            "key": "amount",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "target",
+            "kind": "bps"
+          }
+        ]
+      },
+      "trend-off": {
+        "group": "reason",
+        "template": "Sold {value} of {asset}. {asset} closed {dist} below its {days}-day average, so Weathervane is moving to cash.",
         "fields": [
           {
             "key": "value",
@@ -588,98 +1325,266 @@
           {
             "key": "asset",
             "kind": "symbol"
-          }
-        ]
-      },
-      "cause-loss": {
-        "group": "reason",
-        "template": "Trading losses reached {loss} of the field since approval, at or beyond the {limit} park line.",
-        "fields": [
+          },
           {
-            "key": "loss",
+            "key": "dist",
             "kind": "bps"
           },
           {
-            "key": "limit",
+            "key": "days",
+            "kind": "count"
+          }
+        ]
+      },
+      "trend-on": {
+        "group": "reason",
+        "template": "Bought {amount} of {asset}. {asset} closed {dist} above its {days}-day average, so the trend turned on and Weathervane is building toward its {target} target.",
+        "fields": [
+          {
+            "key": "amount",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "dist",
+            "kind": "bps"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          },
+          {
+            "key": "target",
             "kind": "bps"
           }
         ]
       },
-      "settings-mismatch": {
+      "trend-sell": {
         "group": "reason",
-        "template": "Held. The settings do not match this vault, chain or asset.",
-        "fields": []
-      },
-      "book-unreadable": {
-        "group": "reason",
-        "template": "Held. Past trades could not be read, so the safeguards cannot be checked.",
-        "fields": []
-      },
-      "model-veto": {
-        "group": "reason",
-        "template": "Skipped a buy. The decision model judged this entry weak, {prob} against the {bar} bar.",
+        "template": "Sold {value} of {asset}. The {days}-day trend is off, so Weathervane is moving to cash.",
         "fields": [
           {
-            "key": "prob",
-            "kind": "prob"
+            "key": "value",
+            "kind": "amount"
           },
           {
-            "key": "bar",
-            "kind": "prob"
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "days",
+            "kind": "count"
+          }
+        ]
+      },
+      "trim": {
+        "group": "reason",
+        "template": "Trimmed {value} of {asset} to stay near the {target} target. {asset} rose to {share} of the vault during the uptrend.",
+        "fields": [
+          {
+            "key": "value",
+            "kind": "amount"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "target",
+            "kind": "bps"
+          },
+          {
+            "key": "share",
+            "kind": "bps"
+          }
+        ]
+      },
+      "vol-history-short": {
+        "group": "reason",
+        "template": "Held. Only {have} of the {need} volatility samples the {asset} weather check needs are available.",
+        "fields": [
+          {
+            "key": "have",
+            "kind": "count"
+          },
+          {
+            "key": "need",
+            "kind": "count"
+          },
+          {
+            "key": "asset",
+            "kind": "symbol"
+          }
+        ]
+      },
+      "window-full": {
+        "group": "reason",
+        "template": "Held back a {asset} {side}. Weathervane already made {count} of them in the last 6 hours, the most allowed.",
+        "fields": [
+          {
+            "key": "asset",
+            "kind": "symbol"
+          },
+          {
+            "key": "side",
+            "kind": "name"
+          },
+          {
+            "key": "count",
+            "kind": "count"
           }
         ]
       }
     }
   },
   "plan": {
-    "plan-starting": {
+    "amount-above-cap": {
       "group": "plan",
-      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed check.",
+      "template": "A buy size in the settings is above the permit's cap for one trade.",
       "fields": []
     },
-    "plan-sell-only": {
+    "amount-precision": {
       "group": "plan",
-      "template": "Buying is stopped. {farmhand} can still move your {asset} to cash.",
+      "template": "An amount in the settings has more decimals than the stable allows.",
+      "fields": []
+    },
+    "asset-is-stable": {
+      "group": "plan",
+      "template": "An asset in the settings is the same token as the stable.",
+      "fields": []
+    },
+    "bad-json": {
+      "group": "plan",
+      "template": "The settings are not valid JSON.",
+      "fields": []
+    },
+    "bad-magic": {
+      "group": "plan",
+      "template": "The settings in the hire transaction have an unknown format marker.",
+      "fields": []
+    },
+    "band-outside-range": {
+      "group": "plan",
+      "template": "A band in the settings reaches below 1 or above 99 percent.",
+      "fields": []
+    },
+    "basket-duplicate-asset": {
+      "group": "plan",
+      "template": "An asset appears twice in the settings.",
+      "fields": []
+    },
+    "basket-sum": {
+      "group": "plan",
+      "template": "The basket targets and the stable target do not add up to 100 percent.",
+      "fields": []
+    },
+    "basket-target-total": {
+      "group": "plan",
+      "template": "The basket targets add up to more than 90 percent.",
+      "fields": []
+    },
+    "buy-not-granted": {
+      "group": "plan",
+      "template": "The permit has no live grant to buy an asset in the settings.",
+      "fields": []
+    },
+    "calldata-malformed": {
+      "group": "plan",
+      "template": "The hire transaction data could not be read.",
+      "fields": []
+    },
+    "chain-mismatch": {
+      "group": "plan",
+      "template": "The settings name a different chain than the permit.",
+      "fields": []
+    },
+    "chain-no-trading": {
+      "group": "chain",
+      "template": "Farmhands can't trade on this network yet. Your vault still holds your tokens.",
+      "fields": []
+    },
+    "duplicate-key": {
+      "group": "plan",
+      "template": "The settings repeat a field name.",
+      "fields": []
+    },
+    "execution-unavailable": {
+      "group": "plan",
+      "template": "The settings ask for orders, which this vault does not support.",
+      "fields": []
+    },
+    "feed-answer-invalid": {
+      "group": "plan",
+      "template": "A token's price feed reads zero or below.",
+      "fields": []
+    },
+    "feed-stale": {
+      "group": "plan",
+      "template": "A token's price feed is out of date.",
+      "fields": []
+    },
+    "liveness-first-check-pending": {
+      "group": "plan",
+      "template": "Waiting for the first signed check.",
+      "fields": []
+    },
+    "liveness-late": {
+      "group": "plan",
+      "template": "The check due at {nextCheckAt} is late.",
       "fields": [
         {
-          "key": "farmhand",
-          "kind": "name"
-        },
-        {
-          "key": "asset",
-          "kind": "symbol"
+          "key": "nextCheckAt",
+          "kind": "time"
         }
       ]
     },
-    "plan-no-cash": {
+    "liveness-live": {
       "group": "plan",
-      "template": "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.",
+      "template": "Last signed check at {lastCheckAt}.",
       "fields": [
         {
-          "key": "stable",
-          "kind": "symbol"
+          "key": "lastCheckAt",
+          "kind": "time"
         }
       ]
     },
-    "plan-ended-stopped": {
+    "liveness-quiet": {
       "group": "plan",
-      "template": "{farmhand} stopped. No more trades can run. Your tokens are in your vault.",
+      "template": "No signed check since {lastCheckAt}.",
       "fields": [
         {
-          "key": "farmhand",
-          "kind": "name"
+          "key": "lastCheckAt",
+          "kind": "time"
         }
       ]
     },
-    "plan-ended-took-profit": {
+    "max-buys-above-rate": {
       "group": "plan",
-      "template": "{farmhand} took profit and finished. Your tokens are in your vault.",
-      "fields": [
-        {
-          "key": "farmhand",
-          "kind": "name"
-        }
-      ]
+      "template": "The daily buy limit in the settings is above what the permit window allows.",
+      "fields": []
+    },
+    "no-owner-event": {
+      "group": "plan",
+      "template": "The hire transaction has no owner action on this vault.",
+      "fields": []
+    },
+    "not-canonical": {
+      "group": "plan",
+      "template": "The settings are not in their one canonical form.",
+      "fields": []
+    },
+    "not-owner": {
+      "group": "plan",
+      "template": "The hire transaction was not sent by the vault owner.",
+      "fields": []
+    },
+    "oracle-check-disabled": {
+      "group": "plan",
+      "template": "The vault price check is off for a token in the settings.",
+      "fields": []
     },
     "plan-ended-budget-used": {
       "group": "plan",
@@ -711,59 +1616,146 @@
         }
       ]
     },
-    "settings-missing": {
+    "plan-ended-stopped": {
       "group": "plan",
-      "template": "This plan's settings aren't on-chain yet, so its Farmhand holds.",
+      "template": "{farmhand} stopped. No more trades can run. Your tokens are in your vault.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        }
+      ]
+    },
+    "plan-ended-took-profit": {
+      "group": "plan",
+      "template": "{farmhand} took profit and finished. Your tokens are in your vault.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        }
+      ]
+    },
+    "plan-exit-on-date": {
+      "group": "plan",
+      "template": "The plan ends on {endsAt}. Your tokens stay in your vault until you withdraw.",
+      "fields": [
+        {
+          "key": "endsAt",
+          "kind": "time"
+        }
+      ]
+    },
+    "plan-exit-on-park-cash": {
+      "group": "plan",
+      "template": "If {farmhand} parks at your loss stop, it sells your {asset} for {stable}, then stops trading.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "stable",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-exit-on-park-hold": {
+      "group": "plan",
+      "template": "If {farmhand} parks at your loss stop, it stops trading and your {asset} stays in your vault.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
+    },
+    "plan-exit-take-profit": {
+      "group": "plan",
+      "template": "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then stops buying {asset}.",
+      "fields": [
+        {
+          "key": "sellSharePct",
+          "kind": "count"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "upPct",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-exit-take-profit-repeat": {
+      "group": "plan",
+      "template": "Sells {sellSharePct}% of its {asset} once it is up {upPct}% on cost, then keeps buying dips with the budget left.",
+      "fields": [
+        {
+          "key": "sellSharePct",
+          "kind": "count"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        },
+        {
+          "key": "upPct",
+          "kind": "count"
+        }
+      ]
+    },
+    "plan-exit-until-stopped": {
+      "group": "plan",
+      "template": "The plan runs until you stop it. Your tokens stay in your vault until you withdraw.",
       "fields": []
     },
-    "settings-invalid": {
+    "plan-no-cash": {
       "group": "plan",
-      "template": "This plan's settings didn't pass checks, so its Farmhand holds.",
-      "fields": []
+      "template": "Your vault has less {stable} than one trade needs. Deposit {stable} to keep the plan going.",
+      "fields": [
+        {
+          "key": "stable",
+          "kind": "symbol"
+        }
+      ]
     },
-    "calldata-malformed": {
+    "plan-parked": {
       "group": "plan",
-      "template": "The hire transaction data could not be read.",
-      "fields": []
+      "template": "{farmhand} is parked. It makes no trades until you review it and let it trade again.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        }
+      ]
     },
-    "suffix-missing": {
+    "plan-sell-only": {
       "group": "plan",
-      "template": "The hire transaction carries no settings.",
-      "fields": []
+      "template": "Buying is stopped. {farmhand} can still move your {asset} to cash.",
+      "fields": [
+        {
+          "key": "farmhand",
+          "kind": "name"
+        },
+        {
+          "key": "asset",
+          "kind": "symbol"
+        }
+      ]
     },
-    "bad-magic": {
+    "plan-starting": {
       "group": "plan",
-      "template": "The settings in the hire transaction have an unknown format marker.",
-      "fields": []
-    },
-    "truncated": {
-      "group": "plan",
-      "template": "The settings in the hire transaction are cut short.",
-      "fields": []
-    },
-    "too-large": {
-      "group": "plan",
-      "template": "The settings in the hire transaction are too large.",
-      "fields": []
-    },
-    "trailing-bytes": {
-      "group": "plan",
-      "template": "The hire transaction has extra data after the settings.",
-      "fields": []
-    },
-    "bad-json": {
-      "group": "plan",
-      "template": "The settings are not valid JSON.",
-      "fields": []
-    },
-    "duplicate-key": {
-      "group": "plan",
-      "template": "The settings repeat a field name.",
-      "fields": []
-    },
-    "not-canonical": {
-      "group": "plan",
-      "template": "The settings are not in their one canonical form.",
+      "template": "Your permissions are live. Your money is in your vault. Waiting for the first signed check.",
       "fields": []
     },
     "schema-invalid": {
@@ -771,84 +1763,19 @@
       "template": "The settings do not match their schema.",
       "fields": []
     },
-    "asset-is-stable": {
-      "group": "plan",
-      "template": "An asset in the settings is the same token as the stable.",
-      "fields": []
-    },
-    "basket-duplicate-asset": {
-      "group": "plan",
-      "template": "An asset appears twice in the settings.",
-      "fields": []
-    },
-    "trigger-duplicate": {
-      "group": "plan",
-      "template": "Two dip triggers in the settings are the same.",
-      "fields": []
-    },
-    "basket-sum": {
-      "group": "plan",
-      "template": "The basket targets and the stable target do not add up to 100 percent.",
-      "fields": []
-    },
-    "basket-target-total": {
-      "group": "plan",
-      "template": "The basket targets add up to more than 90 percent.",
-      "fields": []
-    },
-    "trim-not-above-target": {
-      "group": "plan",
-      "template": "A trim line in the settings is not above its target.",
-      "fields": []
-    },
-    "band-outside-range": {
-      "group": "plan",
-      "template": "A band in the settings reaches below 1 or above 99 percent.",
-      "fields": []
-    },
-    "execution-unavailable": {
-      "group": "plan",
-      "template": "The settings ask for orders, which this vault does not support.",
-      "fields": []
-    },
-    "chain-mismatch": {
-      "group": "plan",
-      "template": "The settings name a different chain than the permit.",
-      "fields": []
-    },
-    "buy-not-granted": {
-      "group": "plan",
-      "template": "The permit has no live grant to buy an asset in the settings.",
-      "fields": []
-    },
     "sell-not-granted": {
       "group": "plan",
       "template": "The permit has no live grant to sell an asset in the settings.",
       "fields": []
     },
-    "amount-precision": {
+    "settings-invalid": {
       "group": "plan",
-      "template": "An amount in the settings has more decimals than the stable allows.",
+      "template": "This plan's settings didn't pass checks, so its Farmhand holds.",
       "fields": []
     },
-    "amount-above-cap": {
+    "settings-missing": {
       "group": "plan",
-      "template": "A buy size in the settings is above the permit's cap for one trade.",
-      "fields": []
-    },
-    "max-buys-above-rate": {
-      "group": "plan",
-      "template": "The daily buy limit in the settings is above what the permit window allows.",
-      "fields": []
-    },
-    "token-not-allowed": {
-      "group": "plan",
-      "template": "A token in the settings is not allowed on this vault.",
-      "fields": []
-    },
-    "oracle-check-disabled": {
-      "group": "plan",
-      "template": "The vault price check is off for a token in the settings.",
+      "template": "This plan's settings aren't on-chain yet, so its Farmhand holds.",
       "fields": []
     },
     "spread-above-default": {
@@ -861,14 +1788,39 @@
       "template": "A token's price feed may be older than the default allows.",
       "fields": []
     },
-    "feed-stale": {
+    "suffix-missing": {
       "group": "plan",
-      "template": "A token's price feed is out of date.",
+      "template": "The hire transaction carries no settings.",
       "fields": []
     },
-    "feed-answer-invalid": {
+    "token-not-allowed": {
       "group": "plan",
-      "template": "A token's price feed reads zero or below.",
+      "template": "A token in the settings is not allowed on this vault.",
+      "fields": []
+    },
+    "too-large": {
+      "group": "plan",
+      "template": "The settings in the hire transaction are too large.",
+      "fields": []
+    },
+    "trailing-bytes": {
+      "group": "plan",
+      "template": "The hire transaction has extra data after the settings.",
+      "fields": []
+    },
+    "trigger-duplicate": {
+      "group": "plan",
+      "template": "Two dip triggers in the settings are the same.",
+      "fields": []
+    },
+    "trim-not-above-target": {
+      "group": "plan",
+      "template": "A trim line in the settings is not above its target.",
+      "fields": []
+    },
+    "truncated": {
+      "group": "plan",
+      "template": "The settings in the hire transaction are cut short.",
       "fields": []
     },
     "tx-failed": {
@@ -879,56 +1831,6 @@
     "wrong-target": {
       "group": "plan",
       "template": "The hire transaction was not sent to this vault.",
-      "fields": []
-    },
-    "not-owner": {
-      "group": "plan",
-      "template": "The hire transaction was not sent by the vault owner.",
-      "fields": []
-    },
-    "no-owner-event": {
-      "group": "plan",
-      "template": "The hire transaction has no owner action on this vault.",
-      "fields": []
-    },
-    "liveness-first-check-pending": {
-      "group": "plan",
-      "template": "Waiting for the first signed check.",
-      "fields": []
-    },
-    "liveness-live": {
-      "group": "plan",
-      "template": "Last signed check at {lastCheckAt}.",
-      "fields": [
-        {
-          "key": "lastCheckAt",
-          "kind": "time"
-        }
-      ]
-    },
-    "liveness-late": {
-      "group": "plan",
-      "template": "The check due at {nextCheckAt} is late.",
-      "fields": [
-        {
-          "key": "nextCheckAt",
-          "kind": "time"
-        }
-      ]
-    },
-    "liveness-quiet": {
-      "group": "plan",
-      "template": "No signed check since {lastCheckAt}.",
-      "fields": [
-        {
-          "key": "lastCheckAt",
-          "kind": "time"
-        }
-      ]
-    },
-    "chain-no-trading": {
-      "group": "chain",
-      "template": "Farmhands can't trade on this network yet. Your vault still holds your tokens.",
       "fields": []
     }
   }

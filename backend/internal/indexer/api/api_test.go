@@ -159,6 +159,7 @@ func readPaths() []string {
 		vaultPath + "/grants/1/reports",
 		vaultPath + "/executions",
 		vaultPath + "/executions?grantId=1",
+		vaultPath + "/fills?grants=1",
 		vaultPath + "/owner-calls",
 	}
 }

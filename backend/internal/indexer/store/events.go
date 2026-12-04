@@ -30,7 +30,7 @@ var VaultCreatedTopic = factoryABI.Events["VaultCreated"].ID
 // Vault events the indexer follows. OwnershipTransferred keeps "vaults by owner" correct after an Ownable2Step
 // transfer; the vault's constructor also emits it. AdapterSet marks settings-only updates, which re-enable the current
 // adapter; GrantCreated marks hires. Both are owner-only, and the follower reads the settings suffix of their
-// transactions.
+// transactions. Withdrawn is an owner withdrawal, one of the vault's money facts (money.go).
 const (
 	evTokenSet             = "TokenSet"
 	evGrantCreated         = "GrantCreated"
@@ -40,11 +40,12 @@ const (
 	evOwnerCallExecuted    = "OwnerCallExecuted"
 	evOwnershipTransferred = "OwnershipTransferred"
 	evAdapterSet           = "AdapterSet"
+	evWithdrawn            = "Withdrawn"
 )
 
 var vaultEventNames = []string{
 	evTokenSet, evGrantCreated, evGrantRateLimitSet, evGrantRevoked, evExecuted, evOwnerCallExecuted,
-	evOwnershipTransferred, evAdapterSet,
+	evOwnershipTransferred, evAdapterSet, evWithdrawn,
 }
 
 var vaultEventByID = func() map[common.Hash]string {

@@ -9,6 +9,14 @@ bytes on any machine, so you can compare your build with `binary.sha256` in the 
 ```sh
 mkdir frogfarm-release && cd frogfarm-release
 curl -fsSO https://<site>/agents/v1/manifest.json
+jq -r .signatureStatus manifest.json
+```
+
+Read `signatureStatus` before fetching anything else. A manifest whose `signatureStatus` is `UNSIGNED` has no
+signature files on the site, so do not fetch them: tell the user it is an unsigned testnet preview, and go on to
+section 2 only if they agree. Only when it is `signed`, fetch and verify the signature:
+
+```sh
 curl -fsSO https://<site>/agents/v1/manifest.json.sig
 curl -fsSO https://<site>/agents/v1/allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I frogfarm-agent-release-testnet \
@@ -19,8 +27,7 @@ jq -r .releaseKey.fingerprint manifest.json
 `ssh-keygen` prints `Good "frogfarm-agent-manifest" signature for frogfarm-agent-release-testnet`. The owner
 compares the fingerprint with the one Frog Farm shows. The release key is a testnet-only key.
 
-A manifest whose `signatureStatus` is `UNSIGNED` has no `.sig`. It is a testnet preview. Use it only if the user
-agrees, and only on testnet.
+Stop if verification fails or the fingerprint differs.
 
 ## 2. Verify the skill files
 
@@ -34,6 +41,12 @@ Code, copy the verified files into `.claude/skills/frogfarm-agent/` in the proje
 `assets/`. Codex, Cursor and other hosts read `AGENTS.md` instead.
 
 ## 3. Build
+
+If `binary.source.commit` is null, no build is pinned. Follow the choice in `SKILL.md` section 3: stop, or, on
+testnet and only if the user says so, use a frogfarm-agent the user built and gives you the absolute path to, in
+practice mode only. Never search for a binary, and never build from a branch or `@latest`.
+
+From a clone:
 
 ```sh
 commit=$(jq -r .binary.source.commit manifest.json)
@@ -49,8 +62,29 @@ GOTOOLCHAIN=$toolchain CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags
 shasum -a 256 frogfarm-agent
 ```
 
+If the clone fails, for example because the repository is private, tell the user and offer two choices: wait for
+the signed release, or ask the owner for source access. While the repository is private, the owner publishes a
+source archive only with approval. Only if the verified manifest pins `binary.source.archive`, build from it: it
+is `git archive` at the pinned commit of the build inputs of `cmd/frogfarm-agent`, listed in `archive.files`,
+served from the same site:
+
+```sh
+toolchain=$(jq -r .binary.source.goToolchain manifest.json)
+url=$(jq -r .binary.source.archive.url manifest.json)
+want=$(jq -r .binary.source.archive.sha256 manifest.json)
+curl -fsS "https://<site>$url" -o frogfarm-agent-src.tar.gz
+test "$(shasum -a 256 frogfarm-agent-src.tar.gz | cut -d' ' -f1)" = "$want" && echo archive-ok
+mkdir frogfarm-src && tar -xzf frogfarm-agent-src.tar.gz -C frogfarm-src && cd frogfarm-src/backend
+GOTOOLCHAIN=$toolchain go mod verify
+GOTOOLCHAIN=$toolchain CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
+  -o frogfarm-agent ./cmd/frogfarm-agent
+```
+
+Stop if `archive-ok` does not print. With no archive in the manifest and no clone, tell the user and stop.
+
 - `GOTOOLCHAIN` makes Go fetch the pinned toolchain through the Go module proxy and its checksum database.
-- `-buildvcs=false` keeps the git state of your clone out of the binary, so the hash matches a build from an archive.
+- `-buildvcs=false` keeps the git state of your clone out of the binary, so a clone and the archive give the same
+  hash.
 - Compare the hash with `binary.sha256["<os>-<arch>"]`, for example `darwin-arm64` or `linux-amd64`, when the
   manifest has one. A mismatch means a different commit, toolchain or flag. Stop and tell the user.
 - The binary adds no Go module dependencies beyond the repository's `go.sum`.
@@ -63,7 +97,15 @@ Then check what is compiled in:
 ./frogfarm-agent tools
 ```
 
-The factory, adapters, tokens, feeds and RPC URLs that `manifest` prints must equal the signed manifest's `chains`.
+The chains, factories, adapters, tokens, feeds and RPC URLs that `manifest` prints must equal the verified
+manifest's. The two use different shapes, so compare them through `assets/manifest-compare.jq` from the skill, in
+bash or zsh. Any output means stop:
+
+```sh
+diff <(jq -S -f /path/to/skill/assets/manifest-compare.jq manifest.json) \
+  <(./frogfarm-agent manifest | jq -S -f /path/to/skill/assets/manifest-compare.jq)
+```
+
 `tools` lists exactly 11 tools. Move the binary somewhere stable and note its absolute path.
 
 ## 4. Register the local MCP server
@@ -123,8 +165,19 @@ REPORTER_PASSWORD_FILE = "/abs/path/keys/reporter.pass"
 
 **Cursor**, `.cursor/mcp.json`: the same JSON as Claude Code's.
 
-Omit `env` entirely to run key-free. Change `--practice` to `--live` only after the user says to go live, then
-restart the host so it starts the server again.
+Omit `env` entirely to run key-free.
+
+**Going live.** Only after the user says so, and only with a release binary: the manifest is signed and pins a
+commit, and the running binary's SHA-256 equals `binary.sha256` for this platform. Any other binary stays in
+practice mode. The manifest comparison in section 3 checks consistency, not a signature. Then ask the user to
+change `--practice` to `--live` in the MCP config and restart the host session. Then call `vault_status` and confirm `practiceMode: false` before any trade; if it still
+says practice, stop. Call `authorize_reporter` again and see `submission.status: accepted` before sending any
+report.
+
+**Already registered.** If the host already lists the frogfarm tools, use them and do not look for the binary on
+disk. Never search the user's home directory or open, grep or parse host configuration files such as
+`~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`, `~/.config/opencode/*` or `.cursor/mcp.json`. Ask the user to
+paste `frogfarm-agent version` and `shasum -a 256 <path>` if you need them.
 
 ## 5. CLI fallback
 
