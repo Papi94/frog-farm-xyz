@@ -119,27 +119,6 @@ func (f File) PlanConfig() store.PlanConfig {
 	return c
 }
 
-// Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
-// the minimum trade to a few raw units.
-type Stable struct {
-	Address  common.Address `json:"address"`
-	Decimals *uint8         `json:"decimals"`
-}
-
-// PlanConfig returns the plan index configuration. Balances are wired by the caller.
-func (f File) PlanConfig() store.PlanConfig {
-	c := store.PlanConfig{HouseOperators: append([]common.Address(nil), f.HouseOperators...)}
-	for _, s := range f.Stables {
-		if s.Decimals != nil {
-			c.Stables = append(c.Stables, store.Stable{Address: s.Address, Decimals: *s.Decimals})
-		}
-	}
-	if v, ok := new(big.Int).SetString(f.MinTradeUsdE6, 10); ok {
-		c.MinTradeUsdE6 = v
-	}
-	return c
-}
-
 // MoneyToken is a configured chain token and its Chainlink USD feed (deploy/chains.json).
 type MoneyToken struct {
 	Address             common.Address `json:"address"`
