@@ -56,6 +56,7 @@ const venueABI = `[
 {"type":"function","name":"quoteExactInput","stateMutability":"nonpayable","inputs":[{"name":"path","type":"bytes"},{"name":"amountIn","type":"uint256"}],"outputs":[{"name":"amountOut","type":"uint256"},{"name":"sqrtPriceX96AfterList","type":"uint160[]"},{"name":"initializedTicksCrossedList","type":"uint32[]"},{"name":"gasEstimate","type":"uint256"}]},
 {"type":"function","name":"quoteExactInputSingle","stateMutability":"nonpayable","inputs":[{"name":"params","type":"tuple","components":[{"name":"poolKey","type":"tuple","components":[{"name":"currency0","type":"address"},{"name":"currency1","type":"address"},{"name":"fee","type":"uint24"},{"name":"tickSpacing","type":"int24"},{"name":"hooks","type":"address"}]},{"name":"zeroForOne","type":"bool"},{"name":"exactAmount","type":"uint128"},{"name":"hookData","type":"bytes"}]}],"outputs":[{"name":"amountOut","type":"uint256"},{"name":"gasEstimate","type":"uint256"}]},
 {"type":"function","name":"maxSlippageBps","stateMutability":"view","inputs":[{"name":"vault","type":"address"}],"outputs":[{"name":"","type":"uint16"}]},
+{"type":"function","name":"oracleRequired","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bool"}]},
 {"type":"function","name":"twapMinOut","stateMutability":"view","inputs":[{"name":"vault","type":"address"},{"name":"route","type":"bytes"},{"name":"amountIn","type":"uint256"}],"outputs":[{"name":"","type":"uint256"}]}
 ]`
 
@@ -114,6 +115,27 @@ func positive(vals []any) (*big.Int, error) {
 		return nil, errors.New("quote is zero")
 	}
 	return q, nil
+}
+
+// HoldOracleCheckRequired: the guarded adapter runs its production profile, which refuses every swap while the vault
+// has the price check off for either token (OracleCheckRequired), so such a swap holds before simulating.
+const HoldOracleCheckRequired = "oracle-check-required"
+
+// OracleRequirer reports whether a guarded adapter refuses swaps with the vault's price check off. *Venue
+// implements it.
+type OracleRequirer interface {
+	OracleRequired(ctx context.Context, adapter common.Address) (bool, error)
+}
+
+// OracleRequired reads a guarded adapter's immutable oracleRequired() profile. A read that fails counts as required,
+// so an unknown adapter holds rather than simulating a swap it may refuse.
+func (v *Venue) OracleRequired(ctx context.Context, adapter common.Address) (bool, error) {
+	vals, err := v.call(ctx, adapter, "oracleRequired")
+	if err != nil {
+		return true, err
+	}
+	req, ok := vals[0].(bool)
+	return req || !ok, nil
 }
 
 // Quote reads the quote for r. A guarded adapter's TWAP floor counts as a quote: with it, a failed spot quote is no

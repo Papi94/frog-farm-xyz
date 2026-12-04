@@ -2,10 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { decodeFunctionData, encodeFunctionResult, numberToHex, parseAbi, zeroAddress, type Address, type Hex } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi } from "@/abi";
 import { getHireRegistry } from "@/config/hireRegistry";
-import { hederaTestnetConfig } from "@/config/chains";
+import { baseConfig, hederaTestnetConfig } from "@/config/chains";
 import { createInitialHireDraft } from "@/lib/hireSettings";
 import settings from "../../../../../schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json";
-import { prepareHireReview, type HireScope } from "./prepare";
+import { prepareHireReview, unboundedPriceChecks, type HireScope } from "./prepare";
 import trenchDigger from "../../../../../schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json";
 import takeProfit from "../../../../../schemas/examples/farmhands/trench-digger.v2/valid/take-profit-stop.json";
 import disallowedToken from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/token-not-allowed.json";
@@ -15,6 +15,8 @@ import staleFeed from "../../../../../schemas/examples/farmhands/trench-digger.v
 import invalidPrice from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-answer-invalid.json";
 import buyOnly from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/tokens-ok.json";
 import priceCheckOff from "../../../../../schemas/examples/farmhands/weathervane.v2/rules/token-oracle-disabled.json";
+import unboundedMainnet from "../../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json";
+import unboundedSell from "../../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-sell-grant.json";
 import * as basketBuilder from "./basket";
 import type { WeathervaneSettings } from "./generated";
 import { encodeSettingsSuffix } from "./suffix";
@@ -326,14 +328,57 @@ function healthyPermit() {
   return { ...priceCheckOff.permit, tokens: priceCheckOff.permit.tokens.map((token) => ({ ...token, oracleCheckDisabled: false })) };
 }
 
-it("simulates a settings-only update when a token's price check is off, as Go's rules accept it", async () => {
+it("simulates a settings-only update when a token's price check is off on a testnet, with a plain unbounded-price warning", async () => {
   const { settings, permit, expect: expected } = priceCheckOff;
   expect(expected).toEqual([]);
   const { simulated } = mockHireRpc(scope, settings, [], permit);
   const review = await prepareHireReview(scope, { mode: "settings-only", settings });
 
-  expect(review).toMatchObject({ canSign: true, simulation: "passed", checks: [{ code: "simulation-passed" }] });
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", checks: [
+    { code: "unbounded-price", severity: "warning", path: "/asset", text: expect.stringMatching(/^Testnet only: .*nothing on-chain bounds the fill price/) },
+    { code: "simulation-passed" },
+  ] });
   expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
+
+it("drops the testnet warning when the price-check-off grant goes through a guarded adapter", async () => {
+  const { settings, permit } = priceCheckOff;
+  const adapter = getHireRegistry(scope.config).adapter!.address;
+  const guarded: HireScope = { ...scope, config: { ...scope.config, guardedAdapters: [adapter] } };
+  mockHireRpc(guarded, settings, [], permit);
+  const review = await prepareHireReview(guarded, { mode: "settings-only", settings });
+  expect(review).toMatchObject({ canSign: true, checks: [{ code: "simulation-passed" }] });
+});
+
+it("classifies unbounded-price by chain: blocking on mainnet, guarded allowed, adapter unknown blocked, sell grant counted", () => {
+  type Fixture = { settings: unknown; permit: SettingsPermitContext & { guardedAdapters?: string[] } };
+  const parse = (f: Fixture) => {
+    const parsed = readFarmhandSettings(f.settings);
+    if (!parsed.ok) throw new Error("fixture settings must parse");
+    return parsed.settings;
+  };
+  const main = unboundedMainnet as unknown as Fixture;
+  const plain = main.permit.grants[0].adapter as Address;
+  // Mainnet, plain adapter: blocking.
+  expect(unboundedPriceChecks(baseConfig, parse(main), main.permit)).toEqual([
+    expect.objectContaining({ code: "unbounded-price", severity: "blocking", path: "/assets/0", text: expect.stringMatching(/^Blocked on mainnet/) }),
+  ]);
+  // Mainnet, guarded adapter: allowed.
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: [plain] }, parse(main), main.permit)).toEqual([]);
+  // Mainnet, adapter unknown: fails closed.
+  const unknown = { ...main.permit, grants: main.permit.grants.map(({ adapter: _a, ...grant }) => { void _a; return grant; }) };
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: [plain] }, parse(main), unknown)).toHaveLength(1);
+  // Testnet: the same grant is a warning.
+  expect(unboundedPriceChecks(hederaTestnetConfig, parse(main), main.permit)).toEqual([
+    expect.objectContaining({ code: "unbounded-price", severity: "warning", path: "/assets/0" }),
+  ]);
+  // Take-profit: the buy grant is guarded but the sell grant is not, so the asset is unbounded.
+  const sell = unboundedSell as unknown as Fixture;
+  expect(unboundedPriceChecks({ ...baseConfig, guardedAdapters: sell.permit.guardedAdapters as Address[] }, parse(sell), sell.permit))
+    .toEqual([expect.objectContaining({ path: "/assets/0", severity: "blocking" })]);
+  // Checks on everywhere: the vault floor bounds the price, so nothing is reported.
+  const on = { ...main.permit, tokens: main.permit.tokens!.map((token) => ({ ...token, oracleCheckDisabled: false })) };
+  expect(unboundedPriceChecks(baseConfig, parse(main), on)).toEqual([]);
 });
 
 it("simulates the exact settings-only update when Weathervane's tokens and both grants are healthy", async () => {

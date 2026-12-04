@@ -1,6 +1,6 @@
 import { keccak256, toBytes, type Address, type Hex } from "viem";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
-import { sameToken, type HireRegistry } from "@/config/hireRegistry";
+import { getHireRegistry, sameToken, type HireRegistry } from "@/config/hireRegistry";
 import { buildBasketFromIntent, type BasketAdjust, type BasketPermit, type BasketPermitOptions } from "@/farmhands/settings/basket";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { ceilDivide } from "@/farmhands/costbasis/costbasis";
@@ -24,7 +24,9 @@ import type { VaultState } from "./chainReads";
 import { orderedGrantIds, replacementRevokeCall } from "./grantReplacement";
 import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
-import { priceCheckOffLine, type PriceCheckState } from "./priceCheck";
+import {
+  priceBound, priceCheckOffLine, unboundedPriceSeverity, unboundedPriceText, type PriceBound, type PriceCheckState,
+} from "./priceCheck";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
 import { encodeGrant, validateGrant, type GrantParamsInput, type GrantValidationContext } from "./vaultCalls";
@@ -87,7 +89,7 @@ export type FarmhandSettingsPayload =
 
 export type BasketAssetStatusCode = "ready" | "blocked-price" | "feed-stale" | "not-deployed";
 
-export { formatBpsPercent, priceCheckOffLine, type PriceCheckState } from "./priceCheck";
+export { formatBpsPercent, priceBound, priceCheckOffLine, type PriceBound, type PriceCheckState } from "./priceCheck";
 
 export interface BasketAssetCheck {
   address: Address;
@@ -98,8 +100,13 @@ export interface BasketAssetCheck {
   feedDescription?: string;
   /** The vault's price check for the token, when the vault's token setting was read. */
   priceCheck?: PriceCheckState;
-  /** True when the price check is off and the swap route uses a plain adapter with no on-chain price guard. */
-  unboundedPrice?: boolean;
+  /**
+   * What bounds the fill price on-chain with the price check off, through the chain's hire adapter: guard-twap for a
+   * guarded adapter, unbounded for a plain one. Absent when the check is on (the vault floor) or unknown.
+   */
+  priceBound?: PriceBound;
+  /** Set when priceBound is unbounded: error blocks the hire on mainnet, warning is a plain testnet warning. */
+  unboundedPrice?: "error" | "warning";
 }
 
 export interface HireBasketRow {
@@ -448,7 +455,9 @@ export function buildCanonicalSettings(
       ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
-      ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
+      ...(draft.maxSlippageBps !== undefined && Number.isFinite(draft.maxSlippageBps)
+        ? { maxSlippageBps: draft.maxSlippageBps }
+        : {}),
     };
     return encodeBundle("weathervane.v2", payload);
   }
@@ -469,7 +478,9 @@ export function buildCanonicalSettings(
     maxSourceGapPct: draft.maxSourceGapPct,
     newsGate: draft.newsGate,
     exit: draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT,
-    ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
+    ...(draft.maxSlippageBps !== undefined && Number.isFinite(draft.maxSlippageBps)
+      ? { maxSlippageBps: draft.maxSlippageBps }
+      : {}),
   };
   return encodeBundle("trench-digger.v2", payload);
 }
@@ -1303,6 +1314,26 @@ export function deriveBasketAssetChecks(input: {
 
     if (priceCheck === "off") {
       // Trades are bounded by a fresh venue quote less the owner's slippage limit; the feed, if any, only prices it.
+      // That bound is on-chain only through a guarded adapter. Through a plain adapter nothing on-chain bounds the
+      // price: blocked on mainnet, a plain warning on testnets.
+      const adapter = getHireRegistry(config).adapter?.address;
+      const bound = priceBound(false, adapter, config.guardedAdapters);
+      if (bound === "unbounded") {
+        const severity = unboundedPriceSeverity(config.id);
+        return {
+          address: row.address,
+          symbol: row.symbol,
+          status: severity === "error" ? "blocked-price" : "ready",
+          label: severity === "error" ? "No on-chain price bound" : "Ready, testnet only",
+          detail: severity === "error"
+            ? unboundedPriceText(config.id)
+            : `${priceCheckOffLine(row.symbol, maxSlippageBps)} ${unboundedPriceText(config.id)}`,
+          feedDescription: feed?.description,
+          priceCheck,
+          priceBound: bound,
+          unboundedPrice: severity,
+        };
+      }
       return {
         address: row.address,
         symbol: row.symbol,
@@ -1311,6 +1342,7 @@ export function deriveBasketAssetChecks(input: {
         detail: priceCheckOffLine(row.symbol, maxSlippageBps),
         feedDescription: feed?.description,
         priceCheck,
+        priceBound: bound,
       };
     }
 

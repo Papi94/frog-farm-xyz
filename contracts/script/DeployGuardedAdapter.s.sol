@@ -15,12 +15,16 @@ interface IRouterFactory {
 }
 
 /// @notice Deploys GuardedUniswapV3Adapter for the connected chain's Uniswap v3 SwapRouter02 and factory.
-/// @dev Router and factory come from `deploy/chains.json` (`uniswap.v3SwapRouter02`, `uniswap.v3Factory`). The pool
-/// init code hash is the canonical Uniswap v3 one, overridable with UNISWAP_V3_POOL_INIT_CODE_HASH. Before deploying,
-/// the script checks that the router's factory is the configured factory and that the hash reproduces every existing
-/// USDC/WETH pool the factory reports, so a wrong hash cannot be deployed (the adapter would otherwise fail closed
-/// with PoolNotFound on every swap). The adapter has no owner and no admin; each vault owner sets its own guard
-/// settings after enabling it.
+/// @dev Everything is pinned in `deploy/chains.json` under `uniswap`: `v3SwapRouter02` and `v3Factory`, the
+/// keccak256 of their runtime code (`v3SwapRouter02CodeHash`, `v3FactoryCodeHash`), and `v3PoolInitCodeHash`. Before
+/// deploying, the script checks both code hashes, that the router's factory is the configured factory, and that the
+/// init code hash reproduces every existing USDC/WETH pool the factory reports. It reverts on any mismatch or missing
+/// pin, so an impostor router or factory, or a wrong hash, cannot be deployed.
+///
+/// Profile: on a mainnet (`testnet: false`) the adapter is always deployed with `oracleRequired`, so no owner can
+/// trade through it without the Chainlink cross-check. On a testnet it defaults to the oracle-optional profile; set
+/// GUARD_ORACLE_REQUIRED=true to deploy the production profile there. GUARD_ORACLE_REQUIRED=false on a mainnet
+/// reverts. The adapter has no owner and no admin; each vault owner sets its own guard settings after enabling it.
 ///
 /// Dry run (no transactions, no record):
 ///   forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org
@@ -39,6 +43,9 @@ contract DeployGuardedAdapter is ChainConfig {
         address router;
         address factory;
         bytes32 poolInitCodeHash;
+        bytes32 routerCodeHash;
+        bytes32 factoryCodeHash;
+        bool oracleRequired;
         address usdc;
         address weth;
     }
@@ -48,13 +55,16 @@ contract DeployGuardedAdapter is ChainConfig {
     error RouterFactoryMismatch(address routerFactory, address factory);
     error InitCodeHashMismatch(address factoryPool, address computedPool);
     error NoPoolToVerifyHash();
+    error MissingPin(string key);
+    error CodeHashMismatch(address target, bytes32 actual, bytes32 pinned);
+    error OracleRequiredOnMainnet();
 
     function run() external returns (GuardedUniswapV3Adapter adapter) {
         Config memory c = loadConfig(block.chainid);
         uint256 verifiedPools = checkConfig(c);
 
         vm.startBroadcast();
-        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(c.router), c.factory, c.poolInitCodeHash);
+        adapter = new GuardedUniswapV3Adapter(ISwapRouter02(c.router), c.factory, c.poolInitCodeHash, c.oracleRequired);
         vm.stopBroadcast();
 
         console.log("chain", block.chainid, c.chainKey);
@@ -63,7 +73,9 @@ contract DeployGuardedAdapter is ChainConfig {
         console.log("factory", c.factory);
         console.log("poolInitCodeHash");
         console.logBytes32(c.poolInitCodeHash);
+        console.log("router and factory runtime code hashes match the pins");
         console.log("init code hash verified against factory pools:", verifiedPools);
+        console.log("oracleRequired (production profile)", adapter.oracleRequired());
         (GuardedUniswapV3Adapter.GuardConfig memory d,) = adapter.guardSettings(address(0));
         console.log("default maxSpotTwapDeviationBps", d.maxSpotTwapDeviationBps);
         console.log("default maxSpotOracleDeviationBps", d.maxSpotOracleDeviationBps);
@@ -89,7 +101,27 @@ contract DeployGuardedAdapter is ChainConfig {
         // WETH is the same OP Stack predeploy on Base and Base Sepolia, even where the config lists no WETH token.
         if (c.weth == address(0) && (chainId == 8453 || chainId == 84_532)) c.weth = OP_STACK_WETH;
         if (c.router == address(0) || c.factory == address(0)) revert MissingUniswapConfig(chainId);
-        c.poolInitCodeHash = vm.envOr("UNISWAP_V3_POOL_INIT_CODE_HASH", CANONICAL_POOL_INIT_CODE_HASH);
+        c.poolInitCodeHash = _pin(json, chainId, ".uniswap.v3PoolInitCodeHash");
+        c.routerCodeHash = _pin(json, chainId, ".uniswap.v3SwapRouter02CodeHash");
+        c.factoryCodeHash = _pin(json, chainId, ".uniswap.v3FactoryCodeHash");
+        bool testnet = vm.parseJsonBool(json, string.concat(_chainPath(chainId), ".testnet"));
+        c.oracleRequired =
+            applyProfile(testnet, vm.envExists("GUARD_ORACLE_REQUIRED"), vm.envOr("GUARD_ORACLE_REQUIRED", false));
+    }
+
+    /// @notice The deployment profile: mainnets always require the oracle; testnets require it only when asked.
+    function applyProfile(bool testnet, bool overridden, bool requested) public pure returns (bool) {
+        if (!testnet) {
+            if (overridden && !requested) revert OracleRequiredOnMainnet();
+            return true;
+        }
+        return overridden && requested;
+    }
+
+    function _pin(string memory json, uint256 chainId, string memory key) internal view returns (bytes32 v) {
+        string memory path = string.concat(_chainPath(chainId), key);
+        if (vm.keyExistsJson(json, path)) v = vm.parseJsonBytes32(json, path);
+        if (v == bytes32(0)) revert MissingPin(key);
     }
 
     /// @notice Checks code, the router's factory, and the init code hash against the factory's existing USDC/WETH pools.
@@ -97,6 +129,12 @@ contract DeployGuardedAdapter is ChainConfig {
     function checkConfig(Config memory c) public view returns (uint256 verified) {
         if (c.router.code.length == 0) revert NoCode(c.router);
         if (c.factory.code.length == 0) revert NoCode(c.factory);
+        if (c.router.codehash != c.routerCodeHash) {
+            revert CodeHashMismatch(c.router, c.router.codehash, c.routerCodeHash);
+        }
+        if (c.factory.codehash != c.factoryCodeHash) {
+            revert CodeHashMismatch(c.factory, c.factory.codehash, c.factoryCodeHash);
+        }
         address routerFactory = IRouterFactory(c.router).factory();
         if (routerFactory != c.factory) revert RouterFactoryMismatch(routerFactory, c.factory);
         if (c.usdc == address(0) || c.weth == address(0)) revert NoPoolToVerifyHash();
@@ -139,6 +177,9 @@ contract DeployGuardedAdapter is ChainConfig {
         vm.serializeAddress(k, "uniswapV3Router", c.router);
         vm.serializeAddress(k, "uniswapV3Factory", c.factory);
         vm.serializeBytes32(k, "poolInitCodeHash", c.poolInitCodeHash);
+        vm.serializeBytes32(k, "uniswapV3RouterCodeHash", c.routerCodeHash);
+        vm.serializeBytes32(k, "uniswapV3FactoryCodeHash", c.factoryCodeHash);
+        vm.serializeBool(k, "oracleRequired", c.oracleRequired);
         return vm.serializeString(
             k,
             "transactions",

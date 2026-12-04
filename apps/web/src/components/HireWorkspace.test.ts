@@ -6,16 +6,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import type { Address, Hex, TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
-import { hederaTestnetConfig, type ChainConfig } from "@/config/chains";
+import { baseConfig, hederaTestnetConfig, type ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
-import type { HireReview, HireScope } from "@/farmhands/settings/prepare";
+import { unboundedPriceChecks, type HireReview, type HireScope } from "@/farmhands/settings/prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "@/farmhands/settings/signing";
-import { TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
+import { readFarmhandSettings, TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
+import unboundedMainnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json";
 import type { VaultState } from "@/lib/chainReads";
 import { formatTokenAmount } from "@/lib/format";
 import {
   applyHirePreset,
+  buildCanonicalSettings,
   buildHireContractHeadline,
   buildSignedHirePlan,
   createInitialHireDraft,
@@ -46,6 +48,7 @@ import {
   HireReviewChecksList,
   HireWorkspace,
   isMetaMaskCancelError,
+  parseSlippagePercentInput,
   type HireReviewSnapshot,
   type HireWorkspaceProps,
 } from "./HireWorkspace";
@@ -1499,55 +1502,143 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     );
     expect(stripTags(invalidSlippageHtml)).toContain("0.01% to 5%");
     expect(stripTags(invalidSlippageHtml)).toContain("Use the default of 0.5%");
+
+    // Non-numeric text never yields NaN, and Sign is disabled for both 501 and NaN drafts even with a valid review.
+    expect(parseSlippagePercentInput("")).toEqual({ kind: "empty" });
+    expect(parseSlippagePercentInput("0.5")).toEqual({ kind: "valid", bps: 50 });
+    expect(parseSlippagePercentInput("5.01")).toEqual({ kind: "valid", bps: 501 });
+    expect(parseSlippagePercentInput("abc")).toEqual({ kind: "invalid" });
+    expect(parseSlippagePercentInput("-1")).toEqual({ kind: "invalid" });
+    expect(parseSlippagePercentInput("0.123")).toEqual({ kind: "invalid" });
+
+    const nanBundle = buildCanonicalSettings({ ...draft, maxSlippageBps: Number.NaN }, hederaTestnetConfig.id);
+    expect(nanBundle).toBeDefined();
+    expect(nanBundle!.canonicalJson).not.toContain("maxSlippageBps");
+
+    const validPlan = buildSignedHirePlan({
+      mode: "hire",
+      registry,
+      snapshot: makeSnapshot(),
+      liveGrantIds: [],
+      draft,
+    });
+    const validReview = buildReviewFromPlan(validPlan);
+
+    const readySignHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(draft, { review: validReview, acknowledged: true })),
+    );
+    expect(readySignHtml).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*(?:<svg[\s\S]*?<\/svg>)?\s*Approve Trench Digger plan in MetaMask/);
+
+    for (const badSlippage of [501, Number.NaN]) {
+      const blockedSignHtml = renderToStaticMarkup(
+        createElement(
+          HireWorkspace,
+          makeProps({ ...draft, maxSlippageBps: badSlippage }, { review: validReview, acknowledged: true }),
+        ),
+      );
+      expect(blockedSignHtml).toMatch(
+        /<button[^>]*disabled=""[^>]*>[\s\S]*?Approve Trench Digger plan in MetaMask<\/button>/,
+      );
+    }
+
+    // Guarded adapter caveat renders beside the Slippage limit row only when hasGuardedAdapter is true.
+    expect(text).not.toContain("swaps through the guarded adapter use its vault slippage limit");
+    const guardedHtml = renderToStaticMarkup(
+      createElement(
+        HireWorkspace,
+        makeProps(withSlippage, { hasGuardedAdapter: true, guardedAdapterSlippageBps: 25 }),
+      ),
+    );
+    expect(stripTags(guardedHtml)).toContain(
+      "1.25% · custom · swaps through the guarded adapter use its vault slippage limit of 0.25% on-chain instead",
+    );
   });
 
-  it("renders unboundedPrice as a mainnet error badge and testnet warning, and surfaces unbounded-price in the hire review list", () => {
-    const unboundedCheck = {
+  it("renders BasketAssetCheck priceBound/unboundedPrice and real unboundedPriceChecks on mainnet vs testnet vs guarded", () => {
+    const mainnetUnbounded = {
+      address: wbtc.address,
+      symbol: "WETH",
+      status: "blocked-price" as const,
+      label: "No on-chain price bound",
+      detail:
+        "Blocked on mainnet: the price check is off and this route's adapter does not enforce a price, so nothing on-chain would bound the fill price. Turn the price check on or use a guarded adapter.",
+      priceCheck: "off" as const,
+      priceBound: "unbounded" as const,
+      unboundedPrice: "error" as const,
+    };
+
+    const testnetUnbounded = {
+      address: wbtc.address,
+      symbol: "WETH",
+      status: "ready" as const,
+      label: "Ready, testnet only",
+      detail:
+        "Price check off for WETH; using your slippage limit of 0.75%. Testnet only: the price check is off and this route's adapter does not enforce a price, so nothing on-chain bounds the fill price. Only the Farmhand's own quote limit protects it.",
+      priceCheck: "off" as const,
+      priceBound: "unbounded" as const,
+      unboundedPrice: "warning" as const,
+    };
+
+    const guardedOff = {
       address: wbtc.address,
       symbol: "WETH",
       status: "ready" as const,
       label: "Ready",
       detail: "Price check off for WETH; using your slippage limit of 0.75%.",
       priceCheck: "off" as const,
-      unboundedPrice: true,
+      priceBound: "guard-twap" as const,
     };
 
     // Mainnet: error badge "No on-chain price bound" + danger guidance
-    expect(basketAssetBadge(unboundedCheck, false)).toEqual({
+    expect(basketAssetBadge(mainnetUnbounded, false)).toEqual({
       label: "No on-chain price bound",
       kind: "danger",
     });
     const mainnetGuidance = renderToStaticMarkup(
-      createElement(BasketPriceGuidance, { assetChecks: [unboundedCheck], testnet: false }),
+      createElement(BasketPriceGuidance, { assetChecks: [mainnetUnbounded], testnet: false }),
     );
     expect(mainnetGuidance).toContain("notice-danger");
     expect(stripTags(mainnetGuidance)).toContain("No on-chain price bound for WETH.");
+    expect(stripTags(mainnetGuidance)).toContain("Blocked on mainnet");
 
     // Testnet: plain warning badge + warning guidance
-    expect(basketAssetBadge(unboundedCheck, true)).toEqual({
+    expect(basketAssetBadge(testnetUnbounded, true)).toEqual({
       label: "No on-chain price bound",
       kind: "warning",
     });
     const testnetGuidance = renderToStaticMarkup(
-      createElement(BasketPriceGuidance, { assetChecks: [unboundedCheck], testnet: true }),
+      createElement(BasketPriceGuidance, { assetChecks: [testnetUnbounded], testnet: true }),
     );
     expect(testnetGuidance).toContain("notice-warning");
     expect(stripTags(testnetGuidance)).toContain("No on-chain price bound for WETH.");
+    expect(stripTags(testnetGuidance)).toContain("Testnet only");
 
-    // Guarded adapter with price check off stays neutral
-    expect(basketAssetBadge({ ...unboundedCheck, unboundedPrice: false }, false)).toEqual({
+    // Guarded adapter (guard-twap) with price check off stays neutral without unbounded warning
+    expect(basketAssetBadge(guardedOff, false)).toEqual({
       label: "Price check off",
       kind: "neutral",
     });
+    const guardedGuidance = renderToStaticMarkup(
+      createElement(BasketPriceGuidance, { assetChecks: [guardedOff], testnet: false }),
+    );
+    expect(guardedGuidance).not.toContain("notice-danger");
+    expect(guardedGuidance).not.toContain("notice-warning");
+    expect(stripTags(guardedGuidance)).toContain("Price check off for WETH");
 
-    // Hire review list: blocking on mainnet, warning on testnet
-    const blockingChecks = [
-      {
-        code: "unbounded-price" as const,
-        severity: "blocking" as const,
-        text: "A token's price check is off and its swap route has no on-chain price guard, which mainnet plans do not allow.",
-      },
-    ];
+    // Hire review list driven by b05b455's real unboundedPriceChecks helper
+    const parsedSettings = readFarmhandSettings(unboundedMainnetFixture.settings, {
+      chainId: unboundedMainnetFixture.permit.chainId,
+      stableDecimals: unboundedMainnetFixture.permit.stableDecimals,
+    });
+    expect(parsedSettings.ok).toBe(true);
+    if (!parsedSettings.ok) throw new Error("expected valid fixture settings");
+
+    const blockingChecks = unboundedPriceChecks(
+      baseConfig,
+      parsedSettings.settings,
+      unboundedMainnetFixture.permit,
+    );
+    expect(blockingChecks).toHaveLength(1);
     expect(hireReviewChecksBadge(blockingChecks)).toEqual({ label: "Blocked", kind: "danger" });
     expect(hireCheckStatusBadge(blockingChecks[0])).toEqual({
       label: "No on-chain price bound",
@@ -1558,14 +1649,14 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     );
     expect(blockingHtml).toContain('data-check-code="unbounded-price"');
     expect(blockingHtml).toContain('data-check-severity="blocking"');
-    expect(stripTags(blockingHtml)).toContain("No on-chain price bound");
+    expect(stripTags(blockingHtml)).toContain("Blocked on mainnet");
 
     const warningChecks = [
-      {
-        code: "unbounded-price" as const,
-        severity: "warning" as const,
-        text: "This testnet swap route has no on-chain price bound.",
-      },
+      ...unboundedPriceChecks(
+        hederaTestnetConfig,
+        parsedSettings.settings,
+        unboundedMainnetFixture.permit,
+      ),
       {
         code: "simulation-passed" as const,
         severity: "ok" as const,
@@ -1580,5 +1671,6 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(warningHtml).toContain('data-check-code="unbounded-price"');
     expect(warningHtml).toContain('data-check-severity="warning"');
     expect(warningHtml).toContain("badge-warning");
+    expect(stripTags(warningHtml)).toContain("Testnet only");
   });
 });

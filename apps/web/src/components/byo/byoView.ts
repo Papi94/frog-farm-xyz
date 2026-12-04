@@ -12,6 +12,11 @@ import type { GrantFields, ProposalKind, ProposalPayload, ProposalReason } from 
 import type { GrantTightening } from "@/lib/byo/proposal";
 import type { BlockCode, Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
+import {
+  UNBOUNDED_PRICE_MAINNET_TEXT,
+  UNBOUNDED_PRICE_TESTNET_TEXT,
+  type PriceBound,
+} from "@/lib/priceCheck";
 
 /** Mandatory plain-language notice shown wherever owners set up or pair a BYO agent. */
 export const BYO_NO_LIABILITY_NOTICE =
@@ -112,6 +117,13 @@ export function describeBlockCode(code: BlockCode): BlockExplanation {
       return {
         heading: "Frog Farm will not build this.",
         detail: "These token settings do not keep the Chainlink price check enabled within the default spread.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "unbounded-price":
+      return {
+        heading: "No on-chain price bound on mainnet.",
+        detail: UNBOUNDED_PRICE_MAINNET_TEXT,
         isTampered: false,
         needsWalletOrNetwork: false,
       };
@@ -267,6 +279,39 @@ export function riskStatusKind(risk: Risk | "Blocked"): StatusKind {
     case "Dangerous":
     case "Blocked":
       return "danger";
+  }
+}
+
+export interface PriceBoundDisplay {
+  label: string;
+  kind: StatusKind;
+  finePrint: string;
+  warningText?: string;
+}
+
+/** Translates lib/byo's PriceBound ("vault-floor" | "guard-twap" | "unbounded") into honest badge and warning copy. */
+export function describePriceBound(bound?: PriceBound): PriceBoundDisplay {
+  switch (bound) {
+    case "unbounded":
+      return {
+        label: "No on-chain price bound",
+        kind: "warning",
+        finePrint: "Unbounded on-chain · testnet only",
+        warningText: UNBOUNDED_PRICE_TESTNET_TEXT,
+      };
+    case "guard-twap":
+      return {
+        label: "Guarded TWAP",
+        kind: "info",
+        finePrint: "Guarded adapter TWAP slippage floor",
+      };
+    case "vault-floor":
+    default:
+      return {
+        label: "Chainlink checked",
+        kind: "neutral",
+        finePrint: "Vault Chainlink price floor",
+      };
   }
 }
 

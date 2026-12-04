@@ -195,7 +195,7 @@ type summaryDoc struct {
 		PlanID              Hash                 `json:"planId"`
 		Kind                PlanKind             `json:"kind"`
 		Farmhand            *Farmhand            `json:"farmhand"`
-		Settings            *presentObject       `json:"settings"`
+		Settings            *planSettings        `json:"settings"`
 		SettingsStatus      *SettingsStatus      `json:"settingsStatus"`
 		SettingsInvalidCode *SettingsInvalidCode `json:"settingsInvalidCode"`
 		State               PlanState            `json:"state"`

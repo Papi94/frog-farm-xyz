@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
 )
 
 // Farmhand names with a settings schema.
@@ -196,6 +199,8 @@ type Permit struct {
 	StableDecimals *uint8
 	Grants         []PermitGrant
 	Tokens         []PermitToken
+	// GuardedAdapters are the chain's guarded adapters, which enforce a TWAP price bound on-chain (unbounded-price).
+	GuardedAdapters []common.Address
 }
 
 // Default token limits for a default Farmhand (design.md, "Token whitelist and price bound").
@@ -222,7 +227,10 @@ type PermitToken struct {
 
 // PermitGrant is one vault grant as the permit rules see it.
 type PermitGrant struct {
-	GrantID                *big.Int
+	GrantID *big.Int
+	// Adapter is the grant's adapter, or zero when the caller did not read it; unbounded-price then treats it as a
+	// plain adapter.
+	Adapter                common.Address
 	In, Out                common.Address
 	MaxAmountPerTrade      *big.Int
 	TotalBudget            *big.Int
@@ -425,7 +433,7 @@ var ruleRank = map[string]int{
 	CodeTrimNotAboveTarget: 6, CodeBandOutsideRange: 7, CodeExecutionUnavailable: 8, CodeChainMismatch: 9,
 	CodeBuyNotGranted: 10, CodeSellNotGranted: 11, CodeAmountPrecision: 12, CodeAmountAboveCap: 13,
 	CodeMaxBuysAboveRate: 14, CodeTokenNotAllowed: 15, CodeOracleCheckDisabled: 16, CodeSpreadAboveDefault: 17,
-	CodeStalenessAboveDefault: 18, CodeFeedStale: 19, CodeFeedAnswerInvalid: 20,
+	CodeStalenessAboveDefault: 18, CodeFeedStale: 19, CodeFeedAnswerInvalid: 20, CodeUnboundedPrice: 21,
 }
 
 // tokens runs the token rules for the stable and then each asset.
@@ -473,6 +481,44 @@ func (r *rules) tokens(stable string, assets []string, path func(int) string) {
 	check(stable, "/stable")
 	for i, a := range assets {
 		check(a, path(i))
+	}
+}
+
+// unbounded runs unbounded-price, on mainnets only: for each asset in order, the live buy grant and, when the document
+// sells, the live sell grant must have an on-chain price bound. A grant whose stable or asset has the vault's price
+// check off has one only through a guarded adapter (minout.PriceBound); through a plain adapter the vault requires
+// just a non-zero minimum, so an operator could fill at any price. Reported once per asset. On testnets the web app
+// warns instead.
+func (r *rules) unbounded(c Common, assets []string, needSell bool, path func(int) string) {
+	p := r.permit
+	if p == nil || p.Tokens == nil || !minout.Mainnet(p.ChainID) {
+		return
+	}
+	off := func(addr common.Address) bool {
+		for _, t := range p.Tokens {
+			if t.Address == addr {
+				return t.Allowed && t.OracleCheckDisabled
+			}
+		}
+		return false
+	}
+	guarded := func(a common.Address) bool { return a != (common.Address{}) && slices.Contains(p.GuardedAdapters, a) }
+	stable := common.HexToAddress(c.Stable)
+	for i, a := range assets {
+		asset := common.HexToAddress(a)
+		if !off(stable) && !off(asset) {
+			continue
+		}
+		gs := []*PermitGrant{p.live(stable, asset)}
+		if needSell {
+			gs = append(gs, p.live(asset, stable))
+		}
+		for _, g := range gs {
+			if g != nil && minout.PriceBound(false, guarded(g.Adapter)) == minout.BoundNone {
+				r.add(CodeUnboundedPrice, path(i))
+				break
+			}
+		}
 	}
 }
 
@@ -551,6 +597,7 @@ func (r *rules) trenchDigger(d *TrenchDigger, needSell bool) {
 	}
 	buys := r.grants(d.Common, d.Assets, needSell, assetPath)
 	r.tokens(d.Stable, d.Assets, assetPath)
+	r.unbounded(d.Common, d.Assets, needSell, assetPath)
 	if r.permit.StableDecimals != nil {
 		raw, ok := rawAmount(d.BuySize, *r.permit.StableDecimals)
 		if !ok {
@@ -609,6 +656,7 @@ func (r *rules) balancer(d *Balancer) {
 	}
 	buys := r.grants(d.Common, assets, true, basketPath)
 	r.tokens(d.Stable, assets, basketPath)
+	r.unbounded(d.Common, assets, true, basketPath)
 	if r.permit.StableDecimals != nil {
 		raw, ok := rawAmount(d.StepUsd, *r.permit.StableDecimals)
 		if !ok {
@@ -647,6 +695,7 @@ func (r *rules) weathervane(d *Weathervane) {
 	}
 	r.grants(d.Common, assets, true, basketPath)
 	r.tokens(d.Stable, assets, basketPath)
+	r.unbounded(d.Common, assets, true, basketPath)
 }
 
 // weathervaneV2 runs weathervane.v2's rules: its one asset is not the stable and, with a permit, the chain matches,
@@ -661,6 +710,7 @@ func (r *rules) weathervaneV2(d *WeathervaneV2) {
 	}
 	r.grants(d.Common, assets, true, at)
 	r.tokens(d.Stable, assets, at)
+	r.unbounded(d.Common, assets, true, at)
 }
 
 // rawAmount converts a schema-valid decimal amount to raw units. It fails when the amount has more fractional digits

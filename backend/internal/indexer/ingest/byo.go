@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -24,11 +25,14 @@ const (
 	PathBYOReports        = "/v1/byo/reports"
 )
 
+// byoPaths are the POST routes of the BYO listener.
+var byoPaths = []string{PathBYOAuthorizations, PathBYOReports, PathBYOProposals}
+
 // BYOConfig configures the public BYO ingest handler.
 type BYOConfig struct {
 	ChainID uint64
 	// SignerPerMinute and SignerBurst rate-limit each verified signer: the operator for authorizations, the reporter
-	// for reports. MaxSigners bounds how many signers the limiter tracks at once.
+	// for reports, the proposer for proposals. MaxSigners bounds how many signers the limiter tracks at once.
 	SignerPerMinute int
 	SignerBurst     int
 	MaxSigners      int
@@ -40,6 +44,15 @@ type BYOConfig struct {
 	HouseOperators []common.Address
 	// ChainTimeout bounds the on-chain getGrant call.
 	ChainTimeout time.Duration
+	// Proposals are the proposal quotas (byo_proposals.go). Zero fields take the Default* values.
+	Proposals store.ProposalLimits
+	// ProposalGrantGrace is how long after its grant expired an operator can still propose, for example a renewal.
+	// Zero means DefaultProposalGrantGrace.
+	ProposalGrantGrace time.Duration
+	// ProposalPerMinute and ProposalBurst limit all proposal requests together, before the global bucket, so a flood
+	// of proposals leaves the rest of the global limit to reports and authorizations. Zero means the defaults.
+	ProposalPerMinute int
+	ProposalBurst     int
 	// Now is the indexer clock. Nil means time.Now.
 	Now func() time.Time
 }
@@ -62,8 +75,9 @@ func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst in
 	return globalBurst + globalPerMinute*windowMinutes
 }
 
-// BYO serves POST /v1/byo/authorizations and POST /v1/byo/reports on the public BYO listener. It applies the checks
-// of the house ingest plus the BYO gates, ordered so that a request is refused by the cheapest check that can refuse
+// BYO serves POST /v1/byo/authorizations, POST /v1/byo/reports, and POST /v1/byo/proposals on the public BYO
+// listener. Proposals have their own check order (byo_proposals.go). For the others it applies the checks of the
+// house ingest plus the BYO gates, ordered so that a request is refused by the cheapest check that can refuse
 // it and no stranger costs an RPC call:
 //
 //  1. the body is at most report.MaxRequestBytes (payload-too-large) and JSON;
@@ -83,12 +97,16 @@ func MinBYOSigners(signerPerMinute, signerBurst, globalPerMinute, globalBurst in
 //
 // Only accepted requests are logged at Info. Refusals are logged at Debug, so a public client cannot flood the log.
 type BYO struct {
-	core    *Handler
-	house   map[common.Address]bool
-	signers *limiter
-	global  *limiter
-	logger  *slog.Logger
-	mux     *http.ServeMux
+	core          *Handler
+	proposals     store.ProposalLimits
+	proposalGrace time.Duration
+	// proposalBucket limits every proposal request before the global bucket, so proposals cannot starve reports.
+	proposalBucket *limiter
+	house          map[common.Address]bool
+	signers        *limiter
+	global         *limiter
+	logger         *slog.Logger
+	mux            *http.ServeMux
 }
 
 // NewBYO returns the BYO ingest handler.
@@ -101,6 +119,11 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 	}
 	if len(cfg.HouseOperators) == 0 {
 		return nil, errors.New("byo ingest: house operators are required")
+	}
+	cfg.proposalDefaults()
+	if cfg.Proposals.OpenPerAgent < 0 || cfg.Proposals.OpenPerVault < 0 || cfg.Proposals.DailyPerAgent < 0 ||
+		cfg.ProposalGrantGrace < 0 || cfg.ProposalPerMinute < 0 || cfg.ProposalBurst < 0 {
+		return nil, errors.New("byo ingest: proposal limits must be positive")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -117,12 +140,15 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 		return nil, err
 	}
 	b := &BYO{
-		core:    core,
-		house:   make(map[common.Address]bool, len(cfg.HouseOperators)),
-		signers: newLimiter(cfg.SignerPerMinute, cfg.SignerBurst, cfg.MaxSigners, cfg.Now),
-		global:  newLimiter(cfg.GlobalPerMinute, cfg.GlobalBurst, 1, cfg.Now),
-		logger:  logger,
-		mux:     http.NewServeMux(),
+		core:           core,
+		proposals:      cfg.Proposals,
+		proposalGrace:  cfg.ProposalGrantGrace,
+		proposalBucket: newLimiter(cfg.ProposalPerMinute, cfg.ProposalBurst, 1, cfg.Now),
+		house:          make(map[common.Address]bool, len(cfg.HouseOperators)),
+		signers:        newLimiter(cfg.SignerPerMinute, cfg.SignerBurst, cfg.MaxSigners, cfg.Now),
+		global:         newLimiter(cfg.GlobalPerMinute, cfg.GlobalBurst, 1, cfg.Now),
+		logger:         logger,
+		mux:            http.NewServeMux(),
 	}
 	for _, a := range cfg.HouseOperators {
 		if a == (common.Address{}) {
@@ -136,8 +162,11 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 	b.mux.HandleFunc("POST "+PathBYOReports, func(w http.ResponseWriter, r *http.Request) {
 		b.serve(w, r, "report", b.report)
 	})
+	b.mux.HandleFunc("POST "+PathBYOProposals, func(w http.ResponseWriter, r *http.Request) {
+		b.serveLimited(w, r, "proposal", b.proposalBucket, b.proposal)
+	})
 	b.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == PathBYOAuthorizations || r.URL.Path == PathBYOReports {
+		if slices.Contains(byoPaths, r.URL.Path) {
 			w.Header().Set("Allow", http.MethodPost)
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method-not-allowed"})
 			return
@@ -151,7 +180,13 @@ func NewBYO(cfg BYOConfig, st *store.Store, grants GrantReader, logger *slog.Log
 func (b *BYO) ServeHTTP(w http.ResponseWriter, r *http.Request) { b.mux.ServeHTTP(w, r) }
 
 func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string, fn func(context.Context, []byte) outcome) {
-	o := b.preflight(r)
+	b.serveLimited(w, r, kind, nil, fn)
+}
+
+// serveLimited is serve with an extra route bucket, taken after the content checks and before the global bucket.
+func (b *BYO) serveLimited(w http.ResponseWriter, r *http.Request, kind string, route *limiter,
+	fn func(context.Context, []byte) outcome) {
+	o := b.preflight(r, route)
 	if o.code == "" {
 		body, err := report.ReadBody(r.Body)
 		if err != nil {
@@ -168,15 +203,20 @@ func (b *BYO) serve(w http.ResponseWriter, r *http.Request, kind string, fn func
 	writeOutcome(w, o)
 }
 
-// preflight applies steps 1 and 2. A declared oversized body is refused before it takes a global token; a chunked
-// one is refused by report.ReadBody without being buffered.
-func (b *BYO) preflight(r *http.Request) outcome {
+// preflight applies steps 1 and 2, with the route's own bucket, if any, before the global one. A declared oversized
+// body is refused before it takes a token; a chunked one is refused by report.ReadBody without being buffered.
+func (b *BYO) preflight(r *http.Request, route *limiter) outcome {
 	if r.ContentLength > report.MaxRequestBytes {
 		return rejected(report.CodePayloadTooLarge)
 	}
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
 			return rejected(report.CodeMalformed)
+		}
+	}
+	if route != nil {
+		if ok, wait := route.allow("all"); !ok {
+			return retry(CodeRateLimited, retryAfterSeconds(wait))
 		}
 	}
 	if ok, wait := b.global.allow("all"); !ok {

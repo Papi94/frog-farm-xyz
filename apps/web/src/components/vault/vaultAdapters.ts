@@ -1,10 +1,11 @@
 import type { Hex } from "viem";
-import type { ChainConfig } from "@/config/chains";
+import { findToken, type ChainConfig } from "@/config/chains";
 import type { FillsLedger } from "@/farmhands/costbasis/indexer";
-import type { GrantView } from "@/lib/chainReads";
+import type { GrantView, TokenPricing } from "@/lib/chainReads";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type {
   VaultSummary,
+  VaultSummaryByToken,
   VaultSummaryExit,
   VaultSummaryPlan,
 } from "@/lib/indexer/generated";
@@ -14,7 +15,9 @@ import type { ReportRecord } from "@/lib/reports/envelopes";
 import type { DecisionPayloadV2, HoldPayloadV2 } from "@/lib/reports/payload";
 import type { ProofResult as VerifierProofResult, Verified } from "@/lib/reports/verify";
 import type { PlanFill, TrenchDiggerExit, VaultSummaryV1 } from "../money/types";
+import type { TakeProfitValuationState } from "../plan/TakeProfitBar";
 import type {
+  PlanAssetSummary,
   PlanLiveness,
   ProofResult as PlanProofResult,
   ReportPayloadV2 as PlanReportPayloadV2,
@@ -68,6 +71,36 @@ export function toSummaryV1(summary: VaultSummary): VaultSummaryV1 {
     ...summary,
     plan: summary.plan ? toPlanSummary(summary.plan) : null,
   };
+}
+
+/**
+ * Derives TakeProfitBar's typed valuation state from live on-chain token pricing and summary metadata.
+ * Marks a token with no configured feed as `not-priced` (never valued at zero or collapsed into stale).
+ */
+export function deriveTakeProfitValuation(
+  asset: PlanAssetSummary,
+  statePricing?: TokenPricing,
+  summaryByToken?: readonly VaultSummaryByToken[],
+  config?: ChainConfig,
+): TakeProfitValuationState | undefined {
+  if (statePricing?.kind === "not-priced") {
+    return { kind: "not-priced", tokenSymbol: asset.asset.symbol, reason: statePricing.reason };
+  }
+  const byToken = summaryByToken?.find(
+    (entry) => entry.token.toLowerCase() === asset.asset.address.toLowerCase(),
+  );
+  if (
+    byToken?.priceStatus === "missing" &&
+    !asset.price &&
+    config &&
+    !findToken(config, asset.asset.address)?.feed
+  ) {
+    return { kind: "not-priced", tokenSymbol: asset.asset.symbol, reason: "no-feed" };
+  }
+  if (asset.book?.upBps !== null && asset.book?.upBps !== undefined) {
+    return { kind: "priced" };
+  }
+  return undefined;
 }
 
 type VerifiedReasonedV2 = Verified & {

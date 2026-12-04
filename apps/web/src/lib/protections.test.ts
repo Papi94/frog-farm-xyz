@@ -5,17 +5,22 @@ import type { VaultState } from "./chainReads";
 import { DEFAULT_GUARD_CONFIG, GUARD_BOUNDS, validateGuardConfig } from "./guardSettings";
 import {
   ALWAYS_ON_PROTECTIONS,
+  CHAINLINK_OFF_GUARDED_LINE,
   CHAINLINK_OFF_LINE,
+  CHAINLINK_OFF_PLAIN_MAINNET_LINE,
+  CHAINLINK_OFF_PLAIN_TESTNET_LINE,
   PROTECTION_PRESETS,
   applyProtectionPreset,
   bpsToPercentInput,
   buildProtectionsPlan,
+  chainlinkOffLine,
   createProtectionsDraft,
   decodeProtectionsTransaction,
   detectProtectionChoice,
   formatBpsPercent,
   parsePercentToBps,
   probeVaultGuardSettings,
+  tokensExceedingHostedFarmhandLimits,
   type GuardProbeState,
 } from "./protections";
 
@@ -102,9 +107,12 @@ describe("protections formatting and parsing", () => {
       expect(preset.maxSpreadBps).toBeLessThanOrEqual(200);
     }
     expect(ALWAYS_ON_PROTECTIONS).toHaveLength(5);
-    expect(CHAINLINK_OFF_LINE).toBe(
-      "Trades use your slippage limit and the pool safety checks instead of Chainlink.",
-    );
+    expect(CHAINLINK_OFF_LINE).toBe(CHAINLINK_OFF_GUARDED_LINE);
+    expect(chainlinkOffLine({ guardActive: true, testnet: false })).toBe(CHAINLINK_OFF_GUARDED_LINE);
+    expect(chainlinkOffLine({ guardActive: false, testnet: true })).toBe(CHAINLINK_OFF_PLAIN_TESTNET_LINE);
+    expect(chainlinkOffLine({ guardActive: false, testnet: true })).not.toContain("and the pool safety checks");
+    expect(chainlinkOffLine({ guardActive: false, testnet: false })).toBe(CHAINLINK_OFF_PLAIN_MAINNET_LINE);
+    expect(chainlinkOffLine({ guardActive: false, testnet: false })).toContain("mainnet plans block");
   });
 });
 
@@ -145,6 +153,70 @@ describe("protections presets and transaction plans", () => {
 
     const relaxed = applyProtectionPreset(initial, "relaxed");
     expect(detectProtectionChoice(relaxed, true)).toBe("relaxed");
+    expect(tokensExceedingHostedFarmhandLimits(baseConfig, initial)).toEqual([]);
+    expect(tokensExceedingHostedFarmhandLimits(baseConfig, strict)).toEqual([]);
+    expect(tokensExceedingHostedFarmhandLimits(baseConfig, relaxed)).toEqual(["USDC", "NVDAc"]);
+  });
+
+  it("never changes allowed from Protections when a vault has disallowed tokens", () => {
+    const allDisallowedState: VaultState = {
+      ...baseVaultState,
+      tokens: baseVaultState.tokens.map((token) => ({
+        ...token,
+        config: { ...token.config, allowed: false },
+      })),
+    };
+    const initial = createProtectionsDraft(baseConfig, allDisallowedState, comingGuardProbe);
+    expect(initial.tokens.every((t) => !t.allowed && !t.onChainAllowed)).toBe(true);
+    expect(
+      buildProtectionsPlan({
+        config: baseConfig,
+        state: allDisallowedState,
+        guardProbe: comingGuardProbe,
+        draft: initial,
+      }),
+    ).toEqual({ issues: [], hasChanges: false });
+
+    // Even if a draft mutates allowed=true on disallowed tokens or edits their fields, Protections never re-whitelists them.
+    const mutated = {
+      ...initial,
+      tokens: initial.tokens.map((t) => ({ ...t, allowed: true, maxSpreadPct: "0.5" })),
+    };
+    expect(
+      buildProtectionsPlan({
+        config: baseConfig,
+        state: allDisallowedState,
+        guardProbe: comingGuardProbe,
+        draft: mutated,
+      }),
+    ).toEqual({ issues: [], hasChanges: false });
+
+    // On a mixed vault, only allowed tokens can be edited and allowed stays strictly true.
+    const mixedState: VaultState = {
+      ...baseVaultState,
+      tokens: baseVaultState.tokens.map((token, idx) =>
+        idx === 1 ? { ...token, config: { ...token.config, allowed: false } } : token,
+      ),
+    };
+    const mixedDraft = createProtectionsDraft(baseConfig, mixedState, comingGuardProbe);
+    expect(mixedDraft.tokens.map((t) => t.allowed)).toEqual([true, false]);
+    const editedMixed = {
+      ...mixedDraft,
+      tokens: mixedDraft.tokens.map((t, idx) =>
+        idx === 0 ? { ...t, maxSpreadPct: "0.5", allowed: false } : { ...t, allowed: true, maxSpreadPct: "0.5" },
+      ),
+    };
+    const mixedPlan = buildProtectionsPlan({
+      config: baseConfig,
+      state: mixedState,
+      guardProbe: comingGuardProbe,
+      draft: editedMixed,
+    });
+    expect(mixedPlan.issues).toEqual([]);
+    expect(mixedPlan.plan?.changedTokens).toHaveLength(1);
+    expect(mixedPlan.plan?.changedTokens[0].token.toLowerCase()).toBe(baseConfig.tokens[0].address.toLowerCase());
+    expect(mixedPlan.plan?.changedTokens[0].config.allowed).toBe(true);
+    expect(mixedPlan.plan?.changedTokens[0].config.maxSpreadBps).toBe(50);
   });
 
   it("toggles Chainlink off per token with no double-confirmation friction and produces one setTokens tx", () => {
@@ -168,8 +240,19 @@ describe("protections presets and transaction plans", () => {
     expect(built.plan?.to).toBe(VAULT);
     expect(built.plan?.changedTokens).toHaveLength(1);
     expect(built.plan?.changedTokens[0].config.oracleCheckDisabled).toBe(true);
+    // Plain mainnet adapter decoded row must honestly state no pool safety checks and mainnet blocking.
+    expect(built.plan?.decodedRows.some(([, value]) => value.includes(CHAINLINK_OFF_PLAIN_MAINNET_LINE))).toBe(true);
+    expect(built.plan?.decodedRows.some(([, value]) => value.includes(CHAINLINK_OFF_GUARDED_LINE))).toBe(false);
     // Preserves the token's feed so toggling back on later restores it seamlessly.
     expect(built.plan?.changedTokens[0].config.feed).toBe(baseConfig.tokens[1].feed!.address);
+
+    const guardedBuilt = buildProtectionsPlan({
+      config: baseConfig,
+      state: baseVaultState,
+      guardProbe: activeGuardProbe,
+      draft: toggled,
+    });
+    expect(guardedBuilt.plan?.decodedRows.some(([, value]) => value.includes(CHAINLINK_OFF_GUARDED_LINE))).toBe(true);
 
     const decoded = decodeProtectionsTransaction(built.plan!, VAULT);
     expect(decoded?.matchesReview).toBe(true);
@@ -246,18 +329,23 @@ describe("probeVaultGuardSettings", () => {
   });
 
   it("returns active when an enabled adapter responds to guardSettings", async () => {
-    const readContract = vi.fn().mockResolvedValue([DEFAULT_GUARD_CONFIG, true]);
+    const readContract = vi.fn(({ functionName }: { functionName: string }) =>
+      functionName === "oracleRequired"
+        ? Promise.resolve(false)
+        : Promise.resolve([DEFAULT_GUARD_CONFIG, true]),
+    );
     const probe = await probeVaultGuardSettings(
       { readContract } as unknown as Pick<PublicClient, "readContract">,
       baseConfig,
       baseVaultState,
     );
-    expect(readContract).toHaveBeenCalledOnce();
+    expect(readContract).toHaveBeenCalledTimes(2);
     expect(probe).toEqual({
       status: "active",
       adapter: GUARDED_ADAPTER,
       label: "Adapter not in this chain's config",
       settings: { config: DEFAULT_GUARD_CONFIG, isDefault: true },
+      profile: { oracleRequired: false },
     });
   });
 

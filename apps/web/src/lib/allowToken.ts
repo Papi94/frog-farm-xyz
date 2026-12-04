@@ -1,6 +1,6 @@
 import { decodeFunctionData, zeroAddress, type Address, type Hex } from "viem";
 import { frogVaultAbi } from "@/abi";
-import { DEFAULT_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
+import { DEFAULT_SPREAD_BPS, defaultMaxFeedAge, type ChainConfig, type TokenInfo } from "@/config/chains";
 import type { HireToken } from "@/config/hireRegistry";
 import { defaultTokenSetting } from "@/farmhands/settings/basket";
 import { encodeSetTokens, validateTokenSetting, type TokenConfigInput, type TokenSettingInput } from "./vaultCalls";
@@ -58,8 +58,11 @@ export function buildAllowTokenPriceCheckOffCall(config: ChainConfig, tokenAddre
   const setting: TokenSettingInput = {
     token: match.address,
     config: {
-      allowed: true, oracleCheckDisabled: true, feed: match.feed?.address ?? zeroAddress,
-      maxSpreadBps: match.feed ? DEFAULT_SPREAD_BPS : 0, maxStaleness: match.feed ? match.feed.heartbeatSeconds + 3_600 : 0,
+      allowed: true,
+      oracleCheckDisabled: true,
+      feed: match.feed?.address ?? zeroAddress,
+      maxSpreadBps: DEFAULT_SPREAD_BPS,
+      maxStaleness: defaultMaxFeedAge(match.feed),
     },
   };
   const errors = validateTokenSetting(setting);

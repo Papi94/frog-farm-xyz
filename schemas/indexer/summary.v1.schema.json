@@ -294,6 +294,10 @@
         },
         "oversell": {
           "type": "boolean"
+        },
+        "gasPaidByPlatform": {
+          "description": "B9. The fees house operators (config houseOperators) paid for this book's fills, each transaction counted once, in the native coin's 18-decimal units (wei; weibar on Hedera, the mirror node's charged fee). Optional: indexers before B9 omit it. amountRaw is null with a reason while any fill's fee is pending or unavailable, or a fill's transaction also traded outside this book; it is never 0 for unknown and never an estimate. A BYO plan's agent pays its own gas, so its amountRaw is 0 once every fee is known.",
+          "$ref": "#/$defs/gasTotal"
         }
       }
     },
@@ -462,6 +466,74 @@
         "null"
       ],
       "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "gasTotal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "symbol",
+        "decimals",
+        "amountRaw",
+        "reason"
+      ],
+      "properties": {
+        "symbol": {
+          "$ref": "#/$defs/symbol"
+        },
+        "decimals": {
+          "const": 18
+        },
+        "amountRaw": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "amountRaw": {
+              "$ref": "#/$defs/uint"
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "amountRaw": {
+              "type": "null"
+            },
+            "reason": {
+              "enum": [
+                "gas-pending",
+                "gas-unavailable",
+                "gas-shared-tx"
+              ]
+            }
+          }
+        }
+      ]
     },
     "grant": {
       "type": "object",
@@ -962,6 +1034,12 @@
                     "hold",
                     "exit-to-cash"
                   ]
+                },
+                "maxSlippageBps": {
+                  "description": "The document's maxSlippageBps, echoed verbatim when present: the owner's slippage limit below a fresh venue quote, in basis points. Absent means the default, 50.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500
                 }
               }
             },

@@ -698,6 +698,24 @@ func TestPriceCheckOptional(t *testing.T) {
 	if r := bare.Reasons[len(bare.Reasons)-1]; r.Code != sdk.CodeCrossCheckSkipped {
 		t.Fatalf("reasons %+v", bare.Reasons)
 	}
+	// A feed that is configured but unusable, or reads zero, is not a price either: with the check off, Weathervane
+	// values at spot exactly as without a feed, never at the stale or zero oracle number.
+	for name, edit := range map[string]func(s *sdk.Snapshot){
+		"unusable round": func(s *sdk.Snapshot) {
+			s.Asset.Token.Oracle.Usable, s.Asset.Token.Oracle.PriceE8 = false, 1_000_00000000
+		},
+		"zero price": func(s *sdk.Snapshot) { s.Asset.Token.Oracle.PriceE8 = 0 },
+	} {
+		o := eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) {
+			s.Asset.Token.OracleCheckDisabled = true
+			edit(s)
+		}))
+		if o.Action != sdk.ActionBuy || o.Order.AmountIn.Cmp(bare.Order.AmountIn) != 0 || o.Reasons[len(o.Reasons)-1].Code != sdk.CodeCrossCheckSkipped {
+			t.Fatalf("%s: %s %+v %+v %+v", name, o.Action, o.Order, o.Hold, o.Reasons)
+		}
+	}
+	// With the check on, an unusable feed holds in the engine before Weathervane runs.
+	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) { s.Asset.Token.Oracle.Usable = false })), sdk.CodePriceStale, "")
 	// Without a feed and without a fresh spot price there is nothing to value at: the engine holds on the stale source.
 	wantHold(t, eval(t, settings(nil), mkt(now, flipOn).Edit(func(s *sdk.Snapshot) {
 		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil

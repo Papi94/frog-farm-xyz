@@ -137,14 +137,11 @@ export async function verifyProposalRequest(bytes: Uint8Array, chainId: number) 
       !same(authorization.reporter, proposal.proposer) || proposal.issuedAt > BigInt(authorization.expiresAt)) {
     throw new ByoError("reporter-not-authorized");
   }
-  const authorizedGrantId = BigInt(authorization.grantId);
-  const targetGrantIds =
-    parsed.payload.kind === "permit.change"
-      ? parsed.payload.replaceGrantIds
-      : parsed.payload.kind === "permit.revoke"
-        ? parsed.payload.grantIds
-        : undefined;
-  if (targetGrantIds && targetGrantIds.some((id) => id !== authorizedGrantId)) {
+  const { payload } = parsed;
+  const affectedGrants = payload.kind === "permit.change" ? payload.replaceGrantIds
+    : payload.kind === "permit.revoke" ? payload.grantIds : [];
+  const authorizedGrant = BigInt(authorization.grantId);
+  if (affectedGrants.some((id) => id !== authorizedGrant)) {
     throw new ByoError("reporter-not-authorized");
   }
   return { ...verified, authorization: auth, authorizationDigest: proof.proof?.digest };

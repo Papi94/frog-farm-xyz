@@ -13,6 +13,7 @@ import {
   ByoBadge,
   TightenLimitsForm,
   describeBlockCode,
+  describePriceBound,
   extractFragmentInput,
   formatByoGrantDetails,
   isWalletRejectionError,
@@ -46,6 +47,7 @@ import { shortAddress } from "@/lib/format";
 import { useTx, useVaultState } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import type { PriceBound } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import type { TxState } from "@/lib/tx";
 
@@ -65,6 +67,7 @@ export type PairReviewState =
       kind: "ready";
       pairing: VerifiedPairing;
       risk: Risk;
+      priceBound?: PriceBound;
       transaction: { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
       proposedGrant: GrantFields;
       effectiveGrant: GrantFields;
@@ -523,6 +526,7 @@ export function PairAgentView({
           const {
             pairing,
             risk,
+            priceBound,
             transaction,
             proposedGrant,
             effectiveGrant,
@@ -534,6 +538,8 @@ export function PairAgentView({
           } = review;
 
           const details = formatByoGrantDetails(effectiveGrant, assets, nowSeconds);
+          const priceBoundInfo = describePriceBound(priceBound);
+          const isUnboundedPrice = priceBound === "unbounded";
           const isReplacing = replacingGrantIds.length > 0;
           const isDangerous = risk === "Dangerous";
           const dangerConfirmed = !isDangerous || dangerInput.trim().toLowerCase() === "i understand";
@@ -550,6 +556,7 @@ export function PairAgentView({
             ["Agent operator", pairing.pairing.operator],
             ["Agent reporter", pairing.pairing.reporter],
             ["Swap adapter", `${assets.adapter.name} · ${assets.adapter.address}`],
+            ["Price bound", priceBoundInfo.finePrint],
             ["Allowed routes", `${effectiveGrant.routeHashes.length} reviewed route`],
             ...(isReplacing
               ? ([["Permissions replaced", replacingGrantIds.map((id) => id.toString()).join(", ")]] as [string, string][])
@@ -656,9 +663,18 @@ export function PairAgentView({
                     </Notice>
                   )}
 
+                  {isUnboundedPrice && priceBoundInfo.warningText && (
+                    <Notice kind="warning">
+                      <strong>No on-chain price bound.</strong> {priceBoundInfo.warningText}
+                    </Notice>
+                  )}
+
                   {isDangerous && (
                     <Notice kind="danger">
-                      <strong>Higher limits than Careful defaults.</strong> Tighten the numbers below to bring this into Careful bounds, or confirm explicitly before signing.
+                      <strong>
+                        {isUnboundedPrice ? "High-risk testnet permission." : "Higher limits than Careful defaults."}
+                      </strong>{" "}
+                      Tighten the numbers below to bring this into Careful bounds, or confirm explicitly before signing.
                     </Notice>
                   )}
 
@@ -709,7 +725,13 @@ export function PairAgentView({
                       <MetricTile
                         label="TRADE PAIR"
                         value={details.pairLabel}
-                        badge={<span className="badge">Chainlink checked</span>}
+                        badge={
+                          priceBoundInfo.kind === "neutral" ? (
+                            <span className="badge">{priceBoundInfo.label}</span>
+                          ) : (
+                            <Status label={priceBoundInfo.label} kind={priceBoundInfo.kind} />
+                          )
+                        }
                         compact
                       >
                         <p className="small muted">Adapter: {details.adapterName}</p>
@@ -1111,6 +1133,7 @@ export function PairAgentScreen() {
           kind: "ready",
           pairing: verified,
           risk: result.risk,
+          priceBound: result.priceBound,
           transaction: result.transaction,
           proposedGrant: initialGrant,
           effectiveGrant: result.grant,

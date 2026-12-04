@@ -7,7 +7,9 @@ import type { VaultState } from "@/lib/chainReads";
 import { DEFAULT_GUARD_CONFIG } from "@/lib/guardSettings";
 import {
   ALWAYS_ON_PROTECTIONS,
-  CHAINLINK_OFF_LINE,
+  CHAINLINK_OFF_GUARDED_LINE,
+  CHAINLINK_OFF_PLAIN_MAINNET_LINE,
+  CHAINLINK_OFF_PLAIN_TESTNET_LINE,
   POOL_SAFETY_UNAVAILABLE_LINE,
   applyProtectionPreset,
   buildProtectionsPlan,
@@ -173,20 +175,84 @@ describe("VaultProtectionsView", () => {
     }
   });
 
-  it("shows only the single honest line when Chainlink is toggled off, with zero opt-out confirmation friction", () => {
+  it("shows conditional honest Chainlink-off copy for guarded vs plain testnet vs plain mainnet adapters, with zero opt-out confirmation friction", () => {
     const initial = createProtectionsDraft(baseConfig, baseVault, activeGuard);
     const withOff = {
       ...initial,
       tokens: initial.tokens.map((t, i) => (i === 1 ? { ...t, chainlinkEnabled: false } : t)),
     };
-    const html = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps({ draft: withOff })));
+    const guardedHtml = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps({ draft: withOff })));
 
-    expect(html).toContain(CHAINLINK_OFF_LINE);
-    expect(html).toContain("Chainlink price check: Off");
-    expect(html).toContain("Valuation feed · Chainlink Coinbase NVDA token / USD");
-    expect(html).not.toContain("I understand");
-    expect(html).not.toContain("will not trade");
-    expect(html).not.toContain("refuse");
+    expect(guardedHtml).toContain(CHAINLINK_OFF_GUARDED_LINE);
+    expect(guardedHtml).toContain("Chainlink price check: Off");
+    expect(guardedHtml).toContain("Valuation feed · Chainlink Coinbase NVDA token / USD");
+    expect(guardedHtml).not.toContain("I understand");
+    expect(guardedHtml).not.toContain("will not trade");
+    expect(guardedHtml).not.toContain("refuse");
+
+    const hederaInitial = createProtectionsDraft(hederaTestnetConfig, hederaVault, comingGuard);
+    const hederaWithOff = {
+      ...hederaInitial,
+      tokens: hederaInitial.tokens.map((t, i) => (i === 1 ? { ...t, chainlinkEnabled: false } : t)),
+    };
+    const plainTestnetHtml = renderToStaticMarkup(
+      createElement(
+        VaultProtectionsView,
+        baseViewProps({
+          config: hederaTestnetConfig,
+          state: hederaVault,
+          guardProbe: comingGuard,
+          draft: hederaWithOff,
+        }),
+      ),
+    );
+    expect(plainTestnetHtml).toContain(CHAINLINK_OFF_PLAIN_TESTNET_LINE.replace("'", "&#x27;"));
+    expect(plainTestnetHtml).not.toContain(CHAINLINK_OFF_GUARDED_LINE);
+
+    const plainMainnetHtml = renderToStaticMarkup(
+      createElement(
+        VaultProtectionsView,
+        baseViewProps({
+          config: baseConfig,
+          state: baseVault,
+          guardProbe: comingGuard,
+          draft: withOff,
+        }),
+      ),
+    );
+    expect(plainMainnetHtml).toContain(CHAINLINK_OFF_PLAIN_MAINNET_LINE.replace("'", "&#x27;"));
+    expect(plainMainnetHtml).not.toContain(CHAINLINK_OFF_GUARDED_LINE);
+  });
+
+  it("keeps disallowed tokens read-only and never opens with unsaved re-whitelist changes, and warns on Relaxed above Farmhand limits", () => {
+    const disallowedVault: VaultState = {
+      ...hederaVault,
+      tokens: hederaVault.tokens.map((token) => ({
+        ...token,
+        config: { ...token.config, allowed: false },
+      })),
+    };
+    const htmlDisallowed = renderToStaticMarkup(
+      createElement(
+        VaultProtectionsView,
+        baseViewProps({
+          config: hederaTestnetConfig,
+          state: disallowedVault,
+          guardProbe: comingGuard,
+        }),
+      ),
+    );
+    expect(htmlDisallowed).toContain("No tokens are allowed in this vault yet.");
+    expect(htmlDisallowed).toContain('data-testid="protections-disallowed-tokens"');
+    expect(htmlDisallowed).toContain("Not allowed");
+    expect(htmlDisallowed).toContain("Up to date");
+    expect(htmlDisallowed).not.toContain('role="switch"');
+
+    const relaxed = applyProtectionPreset(createProtectionsDraft(baseConfig, baseVault, activeGuard), "relaxed");
+    const relaxedHtml = renderToStaticMarkup(createElement(VaultProtectionsView, baseViewProps({ draft: relaxed })));
+    expect(relaxedHtml).toContain("Above Farmhand limit");
+    expect(relaxedHtml).toContain("Hosted Farmhands hold above 1% spread while Chainlink is on");
+    expect(relaxedHtml).toContain("Hosted Farmhand limit warning");
   });
 
   it("shows an honest unavailable state on plain adapters with zero fake pool safety inputs or toggles", () => {

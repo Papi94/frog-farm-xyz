@@ -2,6 +2,7 @@ import { parseUnits, zeroAddress } from "viem";
 import manifest from "../../../public/agents/v1/manifest.json";
 import { DEFAULT_SPREAD_BPS, type ChainConfig } from "@/config/chains";
 import { PERMIT_PRESETS } from "../permit";
+import { isMainnet, priceBound, type PriceBound } from "../priceCheck";
 import { encodeSingleHop, encodeTokenPair, routeHash, V3_FEE_TIERS } from "../route";
 import { same } from "../reports/envelopes";
 import { exceedsDefaultRate, type TokenSettingInput } from "../vaultCalls";
@@ -14,7 +15,7 @@ export type BlockCode = VerificationCode
   | "operator-is-owner" | "operator-is-vault" | "operator-is-house" | "operator-has-code"
   | "grant-operator-mismatch" | "replace-required" | "state-unavailable"
   | "adapter-not-reviewed" | "adapter-disabled" | "token-not-reviewed" | "oracle-policy"
-  | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed";
+  | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed" | "unbounded-price";
 
 export type Blocked = { risk: "Blocked"; code: BlockCode; activeGrantIds?: bigint[]; transaction?: never };
 export function blocked(code: BlockCode): Blocked {
@@ -48,7 +49,7 @@ const isStable = (symbol: string) => symbol === "USDC" || symbol === "tUSDC";
 
 export function grantSetup(
   grant: GrantFields, state: ProposalState, config: ChainConfig, deployment: Deployment, allowSetup: boolean,
-): Blocked | { tokens: TokenSettingInput[]; enableAdapter: boolean; input: { symbol: string; decimals: number }; output: { symbol: string; decimals: number }; adapter: { name: string; address: string } } {
+): Blocked | { tokens: TokenSettingInput[]; enableAdapter: boolean; input: { symbol: string; decimals: number }; output: { symbol: string; decimals: number }; adapter: { name: string; address: string }; priceBound: PriceBound } {
   const adapter = deployment.adapters.find((item) => item.tier === 0 && same(item.address, grant.adapter));
   if (!adapter) return blocked("adapter-not-reviewed");
   const allowedRoutes = new Set(reviewedRoutes(grant, adapter, config));
@@ -57,6 +58,7 @@ export function grantSetup(
   if (enableAdapter && !allowSetup) return blocked("adapter-disabled");
 
   const tokens: TokenSettingInput[] = [];
+  let checkOff = false;
   const pinnedTokens = Object.entries(deployment.tokens);
   const input = pinnedTokens.find(([, item]) => same(item.address, grant.tokenIn));
   const output = pinnedTokens.find(([, item]) => same(item.address, grant.tokenOut));
@@ -65,8 +67,14 @@ export function grantSetup(
     const [, item] = index === 0 ? input : output;
     if (!item.feed || same(item.feed, zeroAddress)) return blocked("oracle-policy");
     const maxSpreadBps = Math.min(DEFAULT_SPREAD_BPS, item.maxSpreadBps ?? DEFAULT_SPREAD_BPS);
+    if (onChain.allowed && onChain.oracleCheckDisabled) {
+      // The owner turned this token's price check off. That is bounded on-chain only through a guarded adapter;
+      // through a plain one it is unbounded-price: blocked on mainnets, and a Dangerous review on testnets.
+      checkOff = true;
+      continue;
+    }
     if (onChain.allowed) {
-      if (onChain.oracleCheckDisabled || !same(onChain.feed, item.feed) || onChain.maxSpreadBps > maxSpreadBps ||
+      if (!same(onChain.feed, item.feed) || onChain.maxSpreadBps > maxSpreadBps ||
           onChain.maxStaleness === 0 || (item.maxStaleness !== null && onChain.maxStaleness > item.maxStaleness)) {
         return blocked("oracle-policy");
       }
@@ -78,7 +86,9 @@ export function grantSetup(
       } });
     }
   }
-  return { tokens, enableAdapter, adapter,
+  const bound = priceBound(!checkOff, grant.adapter, config.guardedAdapters);
+  if (bound === "unbounded" && isMainnet(config.id)) return blocked("unbounded-price");
+  return { tokens, enableAdapter, adapter, priceBound: bound,
     input: { symbol: input[0], decimals: input[1].decimals },
     output: { symbol: output[0], decimals: output[1].decimals },
   };

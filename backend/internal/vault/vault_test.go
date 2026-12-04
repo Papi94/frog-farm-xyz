@@ -221,6 +221,22 @@ func TestDecodeGuardedAdapterErrors(t *testing.T) {
 	if code, ok := SimulationCode(wrapped); !ok || code != CodePoolHistoryShort {
 		t.Fatalf("code %q %v", code, ok)
 	}
+	for name, want := range map[string]string{"InputNotReceived": CodeInputNotReceived, "QuoteOverflow": CodePoolQuoteOverflow,
+		"UnsupportedTokenDecimals": CodeTokenDecimals, "UnsupportedFeedDecimals": CodeFeedDecimals} {
+		e := GuardedAdapterABI.Errors[name]
+		var packed []byte
+		switch name {
+		case "InputNotReceived":
+			packed, _ = e.Inputs.Pack(big.NewInt(99), big.NewInt(100))
+		case "QuoteOverflow":
+		default:
+			packed, _ = e.Inputs.Pack(pool, uint8(37))
+		}
+		data := append(append([]byte{}, e.ID[:4]...), packed...)
+		if code, ok := SimulationCode(WrapRevert(&dataErr{hexutil.Encode(data)})); !ok || code != want {
+			t.Errorf("%s: code %q %v, want %s", name, code, ok, want)
+		}
+	}
 	reason := "0x08c379a0" +
 		"0000000000000000000000000000000000000000000000000000000000000020" +
 		"0000000000000000000000000000000000000000000000000000000000000013" +
@@ -267,8 +283,9 @@ func TestGuardedAdapterReads(t *testing.T) {
 		TwapWindow                uint32 `abi:"twapWindow"`
 	}{false, true, 200, 300, 50, 300}
 	caller := guardStub{
-		"guardSettings": {cfg, true},
-		"twapQuote":     {big.NewInt(999_500), big.NewInt(994_503)},
+		"guardSettings":  {cfg, true},
+		"twapQuote":      {big.NewInt(999_500), big.NewInt(994_503)},
+		"oracleRequired": {true},
 	}
 	g := NewGuardedAdapter(caller, addr)
 	s, err := g.GuardSettings(ctx, vaultAddr)
@@ -278,6 +295,9 @@ func TestGuardedAdapterReads(t *testing.T) {
 	q, err := g.TwapQuote(ctx, vaultAddr, []byte{1}, big.NewInt(1_000_000_000))
 	if err != nil || q.TwapAmountOut.Int64() != 999_500 || q.MinAmountOut.Int64() != 994_503 {
 		t.Fatalf("quote %+v %v", q, err)
+	}
+	if req, err := g.OracleRequired(ctx); err != nil || !req {
+		t.Fatalf("oracleRequired %v %v", req, err)
 	}
 	for _, m := range []string{"maxSlippageBps", "twapMinOut", "previewSwap", "setGuardConfig", "resetGuardConfig"} {
 		if _, ok := GuardedAdapterABI.Methods[m]; !ok {

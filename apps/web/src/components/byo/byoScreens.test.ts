@@ -21,6 +21,8 @@ import {
   ByoBadge,
   ByoCard,
   ByoPanel,
+  describeBlockCode,
+  describePriceBound,
   draftFromGrant,
   validateTightenDraft,
   type ByoAssetSummary,
@@ -499,6 +501,127 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
     expect(blockedText).toContain("Frog Farm will not build this.");
     expect(blockedText).not.toContain("Review and sign");
     expect(blockedText).not.toContain("Tighten and sign");
+  });
+
+  it("renders BYO proposal priceBound (unbounded testnet warning, guard-twap, vault-floor) and mainnet unbounded-price block honestly", async () => {
+    const owner = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9" as Address;
+    const proposalHash = vectorHash("proposal-permit-change-by-reporter");
+    const pairingHash = vectorHash("pairing-with-initial-grant");
+    const verified = await verifyProposalRequest(decodeFragment(proposalHash), byoVectors.chainId);
+    const verifiedPairing = await verifyPairingBundle(decodeFragment(pairingHash), byoVectors.chainId);
+    const grant = (verified.payload as { grant: GrantFields }).grant;
+
+    expect(describeBlockCode("unbounded-price").heading).toBe("No on-chain price bound on mainnet.");
+    expect(describeBlockCode("unbounded-price").detail).toContain("Blocked on mainnet");
+    expect(describePriceBound("vault-floor").label).toBe("Chainlink checked");
+    expect(describePriceBound("guard-twap").label).toBe("Guarded TWAP");
+    expect(describePriceBound("unbounded")).toMatchObject({
+      label: "No on-chain price bound",
+      kind: "warning",
+    });
+
+    // Blocked on mainnet with code "unbounded-price"
+    const mainnetBlockedHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: "#unbounded",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "blocked", code: "unbounded-price" },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    expect(stripTags(mainnetBlockedHtml)).toContain("No on-chain price bound on mainnet.");
+    expect(stripTags(mainnetBlockedHtml)).toContain("Blocked on mainnet");
+
+    // Ready on testnet with priceBound: "unbounded" -> Dangerous + honest warning (NOT "Chainlink checked")
+    const unboundedInboxHtml = renderToStaticMarkup(
+      createElement(InboxView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: proposalHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          verified,
+          risk: "Dangerous",
+          priceBound: "unbounded",
+          stateChanged: false,
+          blockNumber: 43_922_310n,
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verified.proposal.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        onDismiss: noop,
+        onUndoDismiss: noop,
+      }),
+    );
+    const unboundedInboxText = stripTags(unboundedInboxHtml);
+    expect(unboundedInboxText).toContain("No on-chain price bound");
+    expect(unboundedInboxText).toContain("Testnet only");
+    expect(unboundedInboxText).not.toContain("Chainlink checked");
+
+    // Ready with priceBound: "guard-twap" in PairAgentView -> "Guarded TWAP" (NOT "Chainlink checked")
+    const guardedPairHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: hederaConfig,
+        account: owner,
+        canSign: true,
+        fragmentInput: pairingHash,
+        onFragmentSubmit: noop,
+        loading: false,
+        review: {
+          kind: "ready",
+          pairing: verifiedPairing,
+          risk: "Check carefully",
+          priceBound: "guard-twap",
+          transaction: {
+            chainId: 296,
+            account: owner,
+            to: verifiedPairing.pairing.vault,
+            data: "0x1234",
+            value: 0n,
+          },
+          proposedGrant: grant,
+          effectiveGrant: grant,
+          assets: SAMPLE_ASSETS,
+          replacingGrantIds: [],
+          nowSeconds: 1_767_000_000n,
+        },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "2.5",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    const guardedPairText = stripTags(guardedPairHtml);
+    expect(guardedPairText).toContain("Guarded TWAP");
+    expect(guardedPairText).not.toContain("Chainlink checked");
   });
 });
 

@@ -49,8 +49,16 @@ interface IPeripheryFactory {
 /// the TWAP slippage floor always applies. The vault's own Chainlink floor and its balance check (`_swapAndVerify`)
 /// still run after this adapter as the last line of defence.
 ///
+/// Profiles. A deployment with `oracleRequired` (the production profile) makes the Chainlink cross-check mandatory:
+/// owners cannot opt out of it, and a swap reverts with OracleCheckRequired when the vault has turned off the oracle
+/// check for either swap token. Without Chainlink, every reference the adapter has comes from the pools themselves: a
+/// dislocation held for the whole TWAP window in a thin pool moves both the spot and the TWAP, so the spot/TWAP check
+/// and the TWAP floor agree with the distorted price. Only the oracle-optional profile, meant for testnets and owners
+/// who accept that risk, allows trading without Chainlink.
+///
 /// `route` is a packed v3 path: tokenIn | fee (uint24) | token | ... | tokenOut, the same encoding as
-/// UniswapV3Adapter. Output goes only to the caller, and the adapter keeps no approvals or balances.
+/// UniswapV3Adapter. Output goes only to the caller. The adapter verifies it received `amountIn`, returns any input
+/// the router did not consume to the caller, and keeps no approvals.
 contract GuardedUniswapV3Adapter is ISwapAdapter {
     using SafeERC20 for IERC20;
 
@@ -72,6 +80,14 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
     uint16 public constant MAX_SLIPPAGE_BPS = 500;
     uint32 public constant MIN_TWAP_WINDOW = 120;
     uint32 public constant MAX_TWAP_WINDOW = 3_600;
+
+    /// @notice Largest supported token and Chainlink feed decimals. Outside them the price math could overflow, so
+    /// swaps revert with UnsupportedTokenDecimals or UnsupportedFeedDecimals instead of returning a wrong answer.
+    uint8 public constant MAX_TOKEN_DECIMALS = 36;
+    uint8 public constant MAX_FEED_DECIMALS = 18;
+    /// @dev The spot/Chainlink comparison quotes 10^(tokenIn decimals + REF_EXTRA_DECIMALS) of tokenIn, so rounding
+    /// stays far below one basis point.
+    uint256 private constant REF_EXTRA_DECIMALS = 18;
 
     /// @notice One vault's guard settings.
     /// @param twapCheckDisabled Explicit owner opt-out of the per-pool spot/TWAP check. The TWAP slippage floor still
@@ -101,6 +117,9 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
     address public immutable factory;
     /// @notice The factory's pool init code hash, for CREATE2 pool addresses.
     bytes32 public immutable poolInitCodeHash;
+    /// @notice True for the production profile: the Chainlink cross-check cannot be turned off, by the guard settings
+    /// or by the vault's per-token oracle opt-out.
+    bool public immutable oracleRequired;
 
     mapping(address vault => StoredConfig) internal _configs;
 
@@ -118,8 +137,13 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
     error ObservationTooShort(address pool, uint16 cardinality, uint32 window);
     error PoolSpotTwapDeviation(address pool, int24 spotTick, int24 twapTick, uint256 deviationBps, uint256 maxBps);
     error PoolOracleDeviation(uint256 spotAmountOut, uint256 oracleAmountOut, uint256 deviationBps, uint256 maxBps);
+    error OracleCheckRequired(address token);
+    error OracleOptOutNotAllowed();
+    error UnsupportedTokenDecimals(address token, uint8 decimals);
+    error UnsupportedFeedDecimals(address feed, uint8 decimals);
+    error InputNotReceived(uint256 received, uint256 amountIn);
 
-    constructor(ISwapRouter02 router_, address factory_, bytes32 poolInitCodeHash_) {
+    constructor(ISwapRouter02 router_, address factory_, bytes32 poolInitCodeHash_, bool oracleRequired_) {
         if (address(router_) == address(0) || factory_ == address(0) || poolInitCodeHash_ == bytes32(0)) {
             revert ZeroAddress();
         }
@@ -128,16 +152,19 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         router = router_;
         factory = factory_;
         poolInitCodeHash = poolInitCodeHash_;
+        oracleRequired = oracleRequired_;
     }
 
     // ---------------------------------------------------------------------
     // Owner settings
     // ---------------------------------------------------------------------
 
-    /// @notice Sets `vault`'s guard settings. Only the vault's owner, or the vault itself through `ownerExecute`.
+    /// @notice Sets `vault`'s guard settings. Only the vault's owner, or the vault itself through `ownerExecute`. The
+    /// production profile refuses the Chainlink opt-out.
     function setGuardConfig(address vault, GuardConfig calldata config) external {
         _checkOwner(vault);
         validateConfig(config);
+        if (oracleRequired && config.oracleCheckDisabled) revert OracleOptOutNotAllowed();
         _configs[vault] = StoredConfig({set: true, config: config});
         emit GuardConfigSet(vault, msg.sender, config);
     }
@@ -255,7 +282,12 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         (, uint256 twapFloor) = _guard(msg.sender, tokenIn, tokenOut, amountIn, route);
         if (twapFloor > minAmountOut) minAmountOut = twapFloor;
 
+        // Only balance above what the adapter already held belongs to this swap, so stray dust is never paid out.
+        uint256 balanceBefore = IERC20(tokenIn).balanceOf(address(this));
         IERC20(tokenIn).safeTransferFrom(msg.sender, address(this), amountIn);
+        uint256 received = IERC20(tokenIn).balanceOf(address(this)) - balanceBefore;
+        if (received != amountIn) revert InputNotReceived(received, amountIn);
+
         IERC20(tokenIn).forceApprove(address(router), amountIn);
         amountOut = router.exactInput(
             ISwapRouter02.ExactInputParams({
@@ -263,6 +295,11 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
             })
         );
         IERC20(tokenIn).forceApprove(address(router), 0);
+
+        // A v3 swap that reaches a price limit consumes less than amountIn; return the rest to the caller (the vault),
+        // which charges only what it actually spent.
+        uint256 balanceAfter = IERC20(tokenIn).balanceOf(address(this));
+        if (balanceAfter > balanceBefore) IERC20(tokenIn).safeTransfer(msg.sender, balanceAfter - balanceBefore);
     }
 
     // ---------------------------------------------------------------------
@@ -324,22 +361,25 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         returns (uint256 twapAmountOut, uint256 floor)
     {
         (GuardConfig memory c,) = guardSettings(vault);
-        bool oracleCheck = !c.oracleCheckDisabled && _vaultOracleChecked(vault, tokenIn, tokenOut);
+        bool oracleCheck;
+        if (oracleRequired) {
+            _requireVaultOracle(vault, tokenIn);
+            _requireVaultOracle(vault, tokenOut);
+            oracleCheck = true;
+        } else {
+            oracleCheck = !c.oracleCheckDisabled && _vaultOracleChecked(vault, tokenIn, tokenOut);
+        }
 
         // The spot comparison uses a large reference input so rounding stays far below one basis point.
-        uint256 refIn;
         uint256 spotRefOut;
-        if (oracleCheck) {
-            refIn = 10 ** (uint256(IERC20Metadata(tokenIn).decimals()) + 18);
-            spotRefOut = refIn;
-        }
+        if (oracleCheck) spotRefOut = 10 ** (uint256(_tokenDecimals(tokenIn)) + REF_EXTRA_DECIMALS);
 
         twapAmountOut = amountIn;
         uint256 hops = (route.length - ADDR_SIZE) / HOP_SIZE;
         for (uint256 i; i < hops; ++i) {
             (twapAmountOut, spotRefOut) = _guardHop(c, route, i, twapAmountOut, spotRefOut);
         }
-        if (oracleCheck) _checkOracle(vault, tokenIn, tokenOut, refIn, spotRefOut, c.maxSpotOracleDeviationBps);
+        if (oracleCheck) _checkOracle(vault, tokenIn, tokenOut, spotRefOut, c.maxSpotOracleDeviationBps);
         floor = _slippageFloor(twapAmountOut, c.maxSlippageBps);
     }
 
@@ -376,40 +416,46 @@ contract GuardedUniswapV3Adapter is ISwapAdapter {
         }
     }
 
+    function _requireVaultOracle(address vault, address token) internal view {
+        if (FrogVault(payable(vault)).getToken(token).oracleCheckDisabled) revert OracleCheckRequired(token);
+    }
+
+    function _tokenDecimals(address token) internal view returns (uint8 decimals) {
+        decimals = IERC20Metadata(token).decimals();
+        if (decimals > MAX_TOKEN_DECIMALS) revert UnsupportedTokenDecimals(token, decimals);
+    }
+
     /// @dev True unless the vault has the oracle check disabled for either token, the same opt-out PriceFloor honours.
     function _vaultOracleChecked(address vault, address tokenIn, address tokenOut) internal view returns (bool) {
         return !FrogVault(payable(vault)).getToken(tokenIn).oracleCheckDisabled
             && !FrogVault(payable(vault)).getToken(tokenOut).oracleCheckDisabled;
     }
 
-    /// @dev Compares the route's spot output for `refIn` with the output at the vault's Chainlink prices.
-    function _checkOracle(
-        address vault,
-        address tokenIn,
-        address tokenOut,
-        uint256 refIn,
-        uint256 spotRefOut,
-        uint16 maxBps
-    ) internal view {
-        uint256 oracleRefOut = _oracleAmountOut(FrogVault(payable(vault)), tokenIn, tokenOut, refIn);
+    /// @dev Compares the route's spot output for the reference input, 10^(tokenIn decimals + 18), with the output at
+    /// the vault's Chainlink prices.
+    function _checkOracle(address vault, address tokenIn, address tokenOut, uint256 spotRefOut, uint16 maxBps)
+        internal
+        view
+    {
+        uint256 oracleRefOut = _oracleRefAmountOut(FrogVault(payable(vault)), tokenIn, tokenOut);
         uint256 dev = PoolGuardMath.amountDeviationBps(spotRefOut, oracleRefOut);
         if (dev > maxBps) revert PoolOracleDeviation(spotRefOut, oracleRefOut, dev, maxBps);
     }
 
-    /// @dev Output for `amountIn` at the vault's Chainlink prices, read with the vault's feeds and maximum feed ages
-    /// after the vault's sequencer check, exactly as PriceFloor reads them, without any spread.
-    function _oracleAmountOut(FrogVault v, address tokenIn, address tokenOut, uint256 amountIn)
-        internal
-        view
-        returns (uint256)
-    {
+    /// @dev Output for the reference input at the vault's Chainlink prices, read with the vault's feeds and maximum
+    /// feed ages after the vault's sequencer check, exactly as PriceFloor reads them, without any spread.
+    /// refIn * priceIn * 10^(decOut + fdOut) / (priceOut * 10^(decIn + fdIn)) with refIn = 10^(decIn + 18) is
+    /// priceIn * 10^(18 + decOut + fdOut - fdIn) / priceOut. With token decimals at most 36 and feed decimals at most
+    /// 18, the exponent is within [0, 72], and one full-precision mulDiv computes it without an overflowing product.
+    function _oracleRefAmountOut(FrogVault v, address tokenIn, address tokenOut) internal view returns (uint256) {
         PriceFloor.checkSequencer(v.sequencerUptimeFeed());
         FrogVault.TokenConfig memory cIn = v.getToken(tokenIn);
         FrogVault.TokenConfig memory cOut = v.getToken(tokenOut);
         (uint256 priceIn, uint8 feedDecimalsIn) = PriceFloor.readPrice(cIn.feed, cIn.maxStaleness);
         (uint256 priceOut, uint8 feedDecimalsOut) = PriceFloor.readPrice(cOut.feed, cOut.maxStaleness);
-        uint256 scaleOut = 10 ** (uint256(IERC20Metadata(tokenOut).decimals()) + feedDecimalsOut);
-        uint256 scaleIn = 10 ** (uint256(IERC20Metadata(tokenIn).decimals()) + feedDecimalsIn);
-        return Math.mulDiv(amountIn, priceIn * scaleOut, priceOut * scaleIn);
+        if (feedDecimalsIn > MAX_FEED_DECIMALS) revert UnsupportedFeedDecimals(cIn.feed, feedDecimalsIn);
+        if (feedDecimalsOut > MAX_FEED_DECIMALS) revert UnsupportedFeedDecimals(cOut.feed, feedDecimalsOut);
+        uint256 exponent = REF_EXTRA_DECIMALS + _tokenDecimals(tokenOut) + feedDecimalsOut - feedDecimalsIn;
+        return PoolGuardMath.mulDivChecked(priceIn, 10 ** exponent, priceOut);
     }
 }

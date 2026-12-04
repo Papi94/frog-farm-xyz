@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/ethereum/go-ethereum"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
@@ -99,7 +100,7 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 		RequestedAmountIn: requested.String(),
 		OracleChecked:     st.out.OracleChecked,
 		PriceCheck:        st.out.PriceCheck,
-		MaxSlippageBps:    sdk.DefaultMaxSlippageBps,
+		MaxSlippageBps:    sdk.DefaultMaxSlippageBps, // replaced by the limit minOut applied, when it ran
 		GasLimit:          u64(a.o.Chain.ExecuteGasLimit),
 		NativeSymbol:      a.o.Chain.NativeSymbol,
 		Blockers:          slices.Clone(st.out.Blockers),
@@ -167,8 +168,22 @@ type minOutRead struct {
 	blockers           []string
 }
 
-// minOut reads FrogVault.priceFloor and the pinned adapter's venue quote and applies minout.Compute with the default
-// slippage limit, sdk.DefaultMaxSlippageBps, or a guarded adapter's own per-vault setting. A non-revert RPC failure
+// ownerSlippageBps is the slippage limit for the agent's minimums when the adapter is not guarded: 50 bps, or the
+// owner's own lower maxSlippageBps from the vault's verified hosted settings. The indexer that serves the settings is
+// untrusted, so its value can only tighten the default, never loosen it; an unreadable summary leaves the default.
+// BYO plans carry no settings (summary.v1), so for them the owner's limit is the guarded adapter's on-chain one.
+func (a *Agent) ownerSlippageBps(ctx context.Context) int64 {
+	bps := int64(sdk.DefaultMaxSlippageBps)
+	s, err := a.summary(ctx)
+	if err != nil || s.Plan == nil || s.Plan.SettingsStatus == nil || *s.Plan.SettingsStatus != "verified" ||
+		s.Plan.Settings == nil || s.Plan.Settings.MaxSlippageBps == nil {
+		return bps
+	}
+	return min(bps, *s.Plan.Settings.MaxSlippageBps)
+}
+
+// minOut reads FrogVault.priceFloor and the pinned adapter's venue quote and applies minout.Compute with the owner's
+// slippage limit: a guarded adapter's own per-vault on-chain setting, or else ownerSlippageBps. A non-revert RPC failure
 // is a tool error; a revert becomes a blocker. The adapter and tokenOut are called only when the manifest pins them.
 func (a *Agent) minOut(ctx context.Context, id *big.Int, g vault.Grant, ad *Adapter, outPinned bool, path []byte, amountIn *big.Int) (minOutRead, *ToolError) {
 	var m minOutRead
@@ -209,6 +224,9 @@ func (a *Agent) minOut(ctx context.Context, id *big.Int, g vault.Grant, ad *Adap
 			}
 		case QuoteUniswapV3:
 			venue := &minout.Venue{Caller: a.o.RPC, Vault: a.o.Vault, QuoterV2: a.o.Chain.QuoterV2}
+			if ad.Guarded {
+				venue.Guarded = []common.Address{g.Adapter}
+			}
 			vq, qerr = venue.Quote(ctx, minout.Request{Adapter: g.Adapter, TokenIn: g.TokenIn, TokenOut: g.TokenOut,
 				Encoding: ad.Encoding, Path: path, AmountIn: amountIn})
 			if qerr == nil {
@@ -222,8 +240,21 @@ func (a *Agent) minOut(ctx context.Context, id *big.Int, g vault.Grant, ad *Adap
 	if !m.floorRead {
 		return m, nil
 	}
-	m.res = minout.Compute(minout.Input{OracleChecked: m.checked, Floor: m.floor, Quote: vq, QuoteErr: qerr, SlippageBps: sdk.DefaultMaxSlippageBps})
+	slip := int64(sdk.DefaultMaxSlippageBps)
+	if vq.GuardSlippageBps == 0 {
+		slip = a.ownerSlippageBps(ctx)
+	}
+	m.res = minout.Compute(minout.Input{OracleChecked: m.checked, Floor: m.floor, Quote: vq, QuoteErr: qerr, SlippageBps: slip})
+	// A guarded adapter in its production profile refuses every swap while a token's check is off.
+	if ad != nil && ad.Guarded && !m.checked && m.res.Hold == "" {
+		venue := &minout.Venue{Caller: a.o.RPC, Vault: a.o.Vault}
+		if required, _ := venue.OracleRequired(ctx, g.Adapter); required {
+			m.res.Hold, m.res.MinOut, m.res.Detail = minout.HoldOracleCheckRequired, nil, "the guarded adapter requires the price check on"
+		}
+	}
 	switch m.res.Hold {
+	case minout.HoldOracleCheckRequired:
+		m.blockers = append(m.blockers, minout.HoldOracleCheckRequired)
 	case minout.HoldQuoteUnavailable:
 		if !slices.Contains(m.blockers, BlockQuoteUnavailable) {
 			m.blockers = append(m.blockers, BlockQuoteUnavailable)
@@ -247,8 +278,9 @@ type Simulation struct {
 	RouteHash             string  `json:"routeHash"`
 	Deadline              string  `json:"deadline"`
 	SimulatedAmountOut    *string `json:"simulatedAmountOut"`
-	// Blocker is set, and the call not run, when the vault's price check is off and no venue quote bounds the minimum:
-	// quote-unavailable. The agent never simulates or trades blind.
+	// Blocker is set, and the call not run, when nothing bounds the minimum: price-unavailable when the price check is
+	// on and the vault returns no usable floor, quote-unavailable when it is off and there is no venue quote. The agent
+	// never simulates or trades blind.
 	Blocker *string `json:"blocker"`
 	// RevertCode is the vault's custom error name, such as AmountAboveTradeLimit, or error-string or unknown-revert.
 	RevertCode       *string `json:"revertCode"`
@@ -336,9 +368,19 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 		return nil, terr
 	}
 	s.OracleFloorOut = decPtr(m.floor)
-	if m.res.Hold == minout.HoldQuoteUnavailable && !m.checked {
-		code := BlockQuoteUnavailable
-		s.Blocker, s.EffectiveMinAmountOut = &code, minOut.String()
+	// The same holds as quote_within_grant and execute_trade: no usable vault floor with the price check on
+	// (price-unavailable), or no venue quote with it off (quote-unavailable). The call is not run.
+	blocker := ""
+	switch {
+	case !m.floorRead || m.res.Hold == minout.HoldOracleFloor:
+		blocker = BlockPriceUnavailable
+	case m.res.Hold == minout.HoldQuoteUnavailable:
+		blocker = BlockQuoteUnavailable
+	case m.res.Hold == minout.HoldOracleCheckRequired:
+		blocker = minout.HoldOracleCheckRequired
+	}
+	if blocker != "" {
+		s.Blocker, s.EffectiveMinAmountOut = &blocker, minOut.String()
 		s.Deadline = new(big.Int).SetUint64(head.Time + uint64(deadlineSeconds)).String()
 		return s, nil
 	}

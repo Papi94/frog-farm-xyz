@@ -8,7 +8,9 @@ import { decodePayloadBytes, parsePayload, type Payload, type ReportPayloadV2 } 
 export type VerificationCode =
   | "malformed" | "bad-signature" | "signer-mismatch" | "payload-hash-mismatch" | "payload-invalid" | "payload-too-large"
   | "reporter-not-authorized" | "authorization-expired" | "stale-nonce" | "sequence-not-increasing"
-  | "unsupported-chain" | "unknown-vault" | "operator-mismatch" | "grant-revoked" | "clock-skew" | "unavailable";
+  | "unsupported-chain" | "unknown-vault" | "operator-mismatch" | "grant-revoked" | "clock-skew" | "unavailable"
+  /** The indexer withheld the payload (owner-only details): the signature over the report checks, its content is hidden. */
+  | "withheld";
 
 export type SignatureProof = { digest: Hex; domainSeparator: Hex; structHash: Hex; signer?: Address };
 export type ReportProof = {
@@ -120,6 +122,12 @@ export async function verifyReport(
   const { report } = input;
   meta.sequence = report.sequence;
   meta.grantId = report.grantId;
+  if (input.payloadBase64 === "") {
+    // Withheld for owners only. The report is still signed; check that much so a forged stub is not "withheld".
+    const signed = await signatureProof(input, report.reporter);
+    proof.report = signed.proof;
+    return fail(signed.code ?? "withheld");
+  }
   const bytes = decodePayloadBytes(input.payloadBase64);
   if (typeof bytes === "string") return fail(bytes);
   const signed = await signatureProof(input, report.reporter);

@@ -12,6 +12,7 @@ import {
   ByoBadge,
   TightenLimitsForm,
   describeBlockCode,
+  describePriceBound,
   dismissedStorageKey,
   extractFragmentInput,
   formatByoGrantDetails,
@@ -49,6 +50,7 @@ import { shortAddress } from "@/lib/format";
 import { useLocalStorage, useTx } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
+import type { PriceBound } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import type { TxState } from "@/lib/tx";
 
@@ -68,6 +70,7 @@ export type InboxReviewState =
       kind: "ready";
       verified: VerifiedProposal;
       risk: Risk;
+      priceBound?: PriceBound;
       stateChanged: boolean;
       blockNumber: bigint;
       transaction: { chainId: number; account: Address; to: Address; data: Hex; value: 0n };
@@ -357,6 +360,7 @@ export function InboxView({
           const {
             verified,
             risk,
+            priceBound,
             stateChanged,
             blockNumber,
             transaction,
@@ -367,6 +371,8 @@ export function InboxView({
           } = review;
 
           const { proposal, payload } = verified;
+          const priceBoundInfo = describePriceBound(priceBound);
+          const isUnboundedPrice = priceBound === "unbounded";
           const canTighten = payload.kind !== "permit.revoke" && Boolean(effectiveGrant && assets);
           const effectivePayload: ProposalPayload =
             payload.kind !== "permit.revoke" && effectiveGrant
@@ -408,6 +414,9 @@ export function InboxView({
               : []),
             ...(payload.kind === "permit.revoke"
               ? ([["Permissions stopped", payload.grantIds.map((id) => id.toString()).join(", ")]] as [string, string][])
+              : []),
+            ...(payload.kind !== "permit.revoke"
+              ? ([["Price bound", priceBoundInfo.finePrint]] as [string, string][])
               : []),
             ["Proposal digest", verified.digest],
             ["Calldata size", `${(transaction.data.length - 2) / 2} bytes`],
@@ -546,6 +555,12 @@ export function InboxView({
                   </div>
                 )}
 
+                {isUnboundedPrice && priceBoundInfo.warningText && (
+                  <Notice kind="warning">
+                    <strong>No on-chain price bound.</strong> {priceBoundInfo.warningText}
+                  </Notice>
+                )}
+
                 {payload.kind === "permit.revoke" ? (
                   <MetricTileGrid columns={2} ariaLabel="Stop request summary">
                     <MetricTile
@@ -574,7 +589,13 @@ export function InboxView({
                         <MetricTile
                           label="TRADE PAIR"
                           value={grantDetails.pairLabel}
-                          badge={<span className="badge">Chainlink checked</span>}
+                          badge={
+                            priceBoundInfo.kind === "neutral" ? (
+                              <span className="badge">{priceBoundInfo.label}</span>
+                            ) : (
+                              <Status label={priceBoundInfo.label} kind={priceBoundInfo.kind} />
+                            )
+                          }
                           compact
                         >
                           <p className="small muted">Adapter: {grantDetails.adapterName}</p>
@@ -869,6 +890,7 @@ export function InboxScreen() {
           kind: "ready",
           verified: result.verified,
           risk: result.risk,
+          priceBound: result.priceBound,
           stateChanged: result.stateChanged,
           blockNumber: result.blockNumber,
           transaction: result.transaction,

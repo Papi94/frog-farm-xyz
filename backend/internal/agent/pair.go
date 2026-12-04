@@ -281,7 +281,9 @@ func (a *Agent) proposePermission(ctx context.Context, args json.RawMessage) (an
 			if err != nil {
 				return nil, fail(CodeRPCUnavailable)
 			}
-			if cfg.Allowed && cfg.OracleCheckDisabled {
+			// A token whose price check is off has an on-chain price bound only through a guarded adapter. An agent
+			// never proposes a grant without one, on any chain: the owner may still choose it in the app.
+			if cfg.Allowed && cfg.OracleCheckDisabled && !pinnedAdapter.Guarded {
 				field := "/tokenIn"
 				if t == g.TokenOut {
 					field = "/tokenOut"

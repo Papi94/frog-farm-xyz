@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 )
 
 const houseOperator = "0x8959000000000000000000000000000000d05b00"
@@ -66,6 +69,10 @@ func TestBYOIngestDefaults(t *testing.T) {
 		bc.GlobalBurst != 60 || bc.MaxSigners != 360 {
 		t.Fatalf("defaults: %+v", bc)
 	}
+	if bc.Proposals != (store.ProposalLimits{OpenPerAgent: 5, OpenPerVault: 20, DailyPerAgent: 30}) ||
+		bc.ProposalGrantGrace != 7*24*time.Hour || bc.ProposalPerMinute != 60 || bc.ProposalBurst != 20 {
+		t.Fatalf("proposal defaults: %+v %v", bc.Proposals, bc.ProposalGrantGrace)
+	}
 	if len(bc.HouseOperators) != 1 || bc.HouseOperators[0] != common.HexToAddress(houseOperator) {
 		t.Fatalf("house operators: %v", bc.HouseOperators)
 	}
@@ -106,6 +113,12 @@ func TestBYOIngestRejects(t *testing.T) {
 		"negative signer rate":       {set("signerPerMinute", -1), ""},
 		"huge global burst":          {set("globalBurst", 100_000), ""},
 		"unknown field":              {set("enableProposals", true), ""},
+		"negative proposal quota":    {set("proposalOpenPerAgent", -1), ""},
+		"agent quota over vault":     {set("proposalOpenPerAgent", 30), ""},
+		"huge daily quota":           {set("proposalDailyPerAgent", 100_000), ""},
+		"long grant grace":           {set("proposalGrantGraceDays", 31), ""},
+		"proposal rate at global":    {set("proposalPerMinute", 300), ""},
+		"proposal burst at global":   {set("proposalBurst", 60), ""},
 	}
 	for name, tc := range cases {
 		if _, err := Parse(withBYO(t, tc.byo, tc.ingest)); err == nil {

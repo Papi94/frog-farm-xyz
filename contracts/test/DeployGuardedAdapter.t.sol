@@ -26,6 +26,9 @@ contract DeployGuardedAdapterTest is Test {
             router: address(router),
             factory: address(factory),
             poolInitCodeHash: hash,
+            routerCodeHash: address(router).codehash,
+            factoryCodeHash: address(factory).codehash,
+            oracleRequired: false,
             usdc: usdc,
             weth: weth
         });
@@ -64,11 +67,59 @@ contract DeployGuardedAdapterTest is Test {
         script.checkConfig(c);
     }
 
+    function test_rejectsRouterOrFactoryWithOtherCode() public {
+        factory.createPool(usdc, weth, 500);
+        DeployGuardedAdapter.Config memory c = _config(factory.initCodeHash());
+        c.routerCodeHash = keccak256("pinned router");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DeployGuardedAdapter.CodeHashMismatch.selector,
+                address(router),
+                address(router).codehash,
+                c.routerCodeHash
+            )
+        );
+        script.checkConfig(c);
+        c = _config(factory.initCodeHash());
+        c.factoryCodeHash = keccak256("pinned factory");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DeployGuardedAdapter.CodeHashMismatch.selector,
+                address(factory),
+                address(factory).codehash,
+                c.factoryCodeHash
+            )
+        );
+        script.checkConfig(c);
+    }
+
+    function test_profile() public {
+        // Mainnets always require the oracle; an explicit false there is refused.
+        assertTrue(script.applyProfile(false, false, false));
+        assertTrue(script.applyProfile(false, true, true));
+        vm.expectRevert(DeployGuardedAdapter.OracleRequiredOnMainnet.selector);
+        script.applyProfile(false, true, false);
+        // Testnets default to the oracle-optional profile.
+        assertFalse(script.applyProfile(true, false, false));
+        assertTrue(script.applyProfile(true, true, true));
+        assertFalse(script.applyProfile(true, true, false));
+    }
+
     function test_baseSepoliaConfigFromChainsJson() public view {
         DeployGuardedAdapter.Config memory c = script.loadConfig(84_532);
         assertEq(c.router, 0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4);
         assertEq(c.factory, 0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24);
         assertEq(c.poolInitCodeHash, script.CANONICAL_POOL_INIT_CODE_HASH());
+        assertEq(c.routerCodeHash, 0x60e9352f5af4eee63b41456f85bf80c63044e98123ad599d41d87f2d068de0be);
+        assertEq(c.factoryCodeHash, 0x02ee6e36873eea6fbb674a23d53b735646f12dc84efa08eac17872fe2fad9d06);
         assertEq(c.weth, 0x4200000000000000000000000000000000000006);
+        assertFalse(c.oracleRequired);
+    }
+
+    function test_baseMainnetIsProductionProfile() public view {
+        DeployGuardedAdapter.Config memory c = script.loadConfig(8453);
+        assertTrue(c.oracleRequired);
+        assertEq(c.routerCodeHash, 0x38bd640f47df62b2fd5a6755a63f4976ad847dc9b946ae0d145d21d16bb124e4);
+        assertEq(c.factoryCodeHash, 0x95707a4ac71f20181a63ef7d180e3c625be5d20fc8f6f980befa966bad568132);
     }
 }

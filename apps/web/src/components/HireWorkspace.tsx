@@ -50,6 +50,7 @@ import {
 } from "@/lib/hireSettings";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
+import { parsePercentToBps } from "@/lib/protections";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
 import type { TxState } from "@/lib/tx";
@@ -174,6 +175,10 @@ export interface HireWorkspaceProps {
     onRetry: () => void;
   };
   hasOtherVault?: boolean;
+  /** True when the vault uses a GuardedUniswapV3Adapter that enforces its own per-vault slippage limit on-chain. */
+  hasGuardedAdapter?: boolean;
+  /** The guarded adapter's per-vault slippage limit in basis points, when active and known. */
+  guardedAdapterSlippageBps?: number;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
   reviewing: boolean;
@@ -335,15 +340,15 @@ export type HireBadgeDisplay = {
   kind: "success" | "warning" | "danger" | "neutral" | "info";
 };
 
-/** Resolves the basket token status badge, showing an error badge on mainnet and a plain warning on testnet when unboundedPrice is set. */
+/** Resolves the basket token status badge using BasketAssetCheck.priceBound and unboundedPrice ("error" | "warning"). */
 export function basketAssetBadge(check: BasketAssetCheck, testnet: boolean): HireBadgeDisplay {
-  if (check.unboundedPrice) {
-    return {
-      label: "No on-chain price bound",
-      kind: testnet ? "warning" : "danger",
-    };
+  if (check.unboundedPrice === "error" || (check.priceBound === "unbounded" && !testnet && check.unboundedPrice !== "warning")) {
+    return { label: "No on-chain price bound", kind: "danger" };
   }
-  if (check.priceCheck === "off") {
+  if (check.unboundedPrice === "warning" || check.priceBound === "unbounded") {
+    return { label: "No on-chain price bound", kind: "warning" };
+  }
+  if (check.priceCheck === "off" || check.priceBound === "guard-twap") {
     return { label: "Price check off", kind: "neutral" };
   }
   return { label: check.label, kind: STATUS_KIND[check.status] };
@@ -380,17 +385,25 @@ export function BasketPriceGuidance({
   assetChecks: readonly BasketAssetCheck[];
   testnet: boolean;
 }) {
-  const unbounded = assetChecks.filter((check) => check.unboundedPrice);
-  const boundedOff = assetChecks.filter((check) => check.priceCheck === "off" && !check.unboundedPrice);
+  const unbounded = assetChecks.filter(
+    (check) => check.priceBound === "unbounded" || Boolean(check.unboundedPrice),
+  );
+  const boundedOff = assetChecks.filter(
+    (check) => check.priceCheck === "off" && check.priceBound !== "unbounded" && !check.unboundedPrice,
+  );
   if (unbounded.length === 0 && boundedOff.length === 0) return null;
 
   return (
     <div className="hire-inline-guidance" role="note" aria-label="Price check status">
-      {unbounded.map((check) => (
-        <Notice key={`unbounded-${check.address}`} kind={testnet ? "warning" : "danger"}>
-          <strong>No on-chain price bound for {check.symbol}.</strong> {check.detail}
-        </Notice>
-      ))}
+      {unbounded.map((check) => {
+        const isError =
+          check.unboundedPrice === "error" || (check.unboundedPrice === undefined && !testnet);
+        return (
+          <Notice key={`unbounded-${check.address}`} kind={isError ? "danger" : "warning"}>
+            <strong>No on-chain price bound for {check.symbol}.</strong> {check.detail}
+          </Notice>
+        );
+      })}
       {boundedOff.map((check) => (
         <div key={check.address} className="hire-issue-pill">
           <span>{check.detail}</span>
@@ -762,6 +775,17 @@ export function applyBasketCoinToggle(
   return syncTrenchDiggerBuyCap({ ...prev, basket: split }, stableDecimals);
 }
 
+/** Parses the optional slippage % text without ever producing NaN in the hire draft. */
+export function parseSlippagePercentInput(
+  raw: string,
+): { kind: "empty" } | { kind: "valid"; bps: number } | { kind: "invalid" } {
+  const trimmed = raw.trim().replace(/%$/, "").trim();
+  if (trimmed === "") return { kind: "empty" };
+  const bps = parsePercentToBps(trimmed);
+  if (bps === undefined) return { kind: "invalid" };
+  return { kind: "valid", bps };
+}
+
 /**
  * Goal-first Hire Workspace:
  * Leads with "What happens to my money", plain questions ("How much should X manage?", "How careful?",
@@ -790,6 +814,8 @@ export function HireWorkspace({
   activeHostedFarmhand,
   hostedGrantsHold,
   hasOtherVault = false,
+  hasGuardedAdapter = false,
+  guardedAdapterSlippageBps,
   review,
   reviewing,
   reviewError,
@@ -817,11 +843,20 @@ export function HireWorkspace({
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [copiedCalldata, setCopiedCalldata] = useState(false);
-  const [slippageDraftInput, setSlippageDraftInput] = useState<{ raw: string; bps: number | undefined } | null>(null);
+  const [slippageDraftInput, setSlippageDraftInput] = useState<{
+    raw: string;
+    bps: number | undefined;
+    invalid: boolean;
+  } | null>(null);
+  const slippageInputInvalid = Boolean(
+    slippageDraftInput &&
+      slippageDraftInput.invalid &&
+      Object.is(slippageDraftInput.bps, draft.maxSlippageBps),
+  );
   const slippageInputValue =
     slippageDraftInput && Object.is(slippageDraftInput.bps, draft.maxSlippageBps)
       ? slippageDraftInput.raw
-      : draft.maxSlippageBps === undefined
+      : draft.maxSlippageBps === undefined || !Number.isFinite(draft.maxSlippageBps)
         ? ""
         : String(Number((draft.maxSlippageBps / 100).toFixed(2)));
 
@@ -1172,8 +1207,16 @@ export function HireWorkspace({
   const blockedByExistingHosted = Boolean(
     activeHostedFarmhand && targetsHostedOperator && (!isHostedBasket || replaceUnavailable),
   );
+  const slippageInputError = slippageInputInvalid
+    ? "The slippage limit must be a number from 0.01% to 5% with at most 2 decimal places."
+    : issueByField("maxSlippageBps");
   const hasBlockingValidation =
-    blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByHostedHold || blockedByExistingHosted;
+    blockingIssues.length > 0 ||
+    slippageInputInvalid ||
+    !customAddrValid ||
+    farmhandUnavailable ||
+    blockedByHostedHold ||
+    blockedByExistingHosted;
 
   const reviewDisabledReason = customTargetsHosted
     ? customOpCheck.error
@@ -1188,7 +1231,9 @@ export function HireWorkspace({
             ? `${activeStrategy.name} is coming soon on ${config.name}.`
             : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
           : hasBlockingValidation
-            ? blockingIssues[0]?.message ?? (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
+            ? slippageInputError ??
+              blockingIssues[0]?.message ??
+              (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
             : !knownOperator && draft.farmhand !== "custom"
               ? `Operator not configured for ${config.name} yet.`
               : undefined;
@@ -2708,27 +2753,29 @@ export function HireWorkspace({
                     <label className="field">
                       <span>Slippage limit · % optional</span>
                       <input
-                        {...fieldErrorProps(`${fieldId}-max-slippage`, issueByField("maxSlippageBps"))}
+                        {...fieldErrorProps(`${fieldId}-max-slippage`, slippageInputError)}
                         inputMode="decimal"
                         placeholder="Default 0.5%"
                         value={slippageInputValue}
                         onChange={(e) => {
                           const raw = e.target.value;
-                          const trimmed = raw.trim().replace(/%$/, "").trim();
-                          if (trimmed === "") {
+                          const parsed = parseSlippagePercentInput(raw);
+                          if (parsed.kind === "empty") {
                             setSlippageDraftInput(null);
                             onDraftChange((prev) => ({ ...prev, maxSlippageBps: undefined }));
                             return;
                           }
-                          const parsed = /^\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN;
-                          const bps = Number.isFinite(parsed) ? Number((parsed * 100).toFixed(6)) : Number.NaN;
-                          setSlippageDraftInput({ raw, bps });
-                          onDraftChange((prev) => ({ ...prev, maxSlippageBps: bps }));
+                          if (parsed.kind === "invalid") {
+                            setSlippageDraftInput({ raw, bps: draft.maxSlippageBps, invalid: true });
+                            return;
+                          }
+                          setSlippageDraftInput({ raw, bps: parsed.bps, invalid: false });
+                          onDraftChange((prev) => ({ ...prev, maxSlippageBps: parsed.bps }));
                         }}
                       />
                       <small>Empty means 0.5%. Range 0.01% to 5%. Saved only when you set it.</small>
-                      <FieldError id={`${fieldId}-max-slippage`} message={issueByField("maxSlippageBps")} />
-                      {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix && (
+                      <FieldError id={`${fieldId}-max-slippage`} message={slippageInputError} />
+                      {(slippageInputInvalid || blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix) && (
                         <button
                           type="button"
                           className="hire-fix-btn"
@@ -2736,9 +2783,11 @@ export function HireWorkspace({
                             const fix = blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix;
                             setSlippageDraftInput(null);
                             if (fix) onDraftChange(fix.apply);
+                            else onDraftChange((prev) => ({ ...prev, maxSlippageBps: undefined }));
                           }}
                         >
-                          {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")!.fix!.label}
+                          {blockingIssues.find((issue) => issue.id === "max-slippage-bounds")?.fix?.label ??
+                            "Use the default of 0.5%"}
                         </button>
                       )}
                     </label>
@@ -2939,9 +2988,18 @@ export function HireWorkspace({
                       ["Combined limits", review?.limitsStatement ?? planView?.limitsStatement ?? customTotals.sentence],
                       [
                         "Slippage limit",
-                        draft.maxSlippageBps !== undefined && Number.isInteger(draft.maxSlippageBps)
-                          ? `${formatBpsPercent(draft.maxSlippageBps)} · custom`
-                          : "0.5% · default",
+                        (() => {
+                          const base =
+                            draft.maxSlippageBps !== undefined && Number.isInteger(draft.maxSlippageBps)
+                              ? `${formatBpsPercent(draft.maxSlippageBps)} · custom`
+                              : "0.5% · default";
+                          if (!hasGuardedAdapter) return base;
+                          const adapterLimit =
+                            guardedAdapterSlippageBps !== undefined
+                              ? ` of ${formatBpsPercent(guardedAdapterSlippageBps)}`
+                              : "";
+                          return `${base} · swaps through the guarded adapter use its vault slippage limit${adapterLimit} on-chain instead`;
+                        })(),
                       ],
                     ]}
                   />
