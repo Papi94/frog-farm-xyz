@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Address, Hex, PublicClient } from "viem";
+import { ContractFunctionZeroDataError, type Address, type Hex, type PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import byoVectors from "../../../../schemas/byo/vectors.json";
 import manifest from "../../public/agents/v1/manifest.json";
@@ -77,10 +77,20 @@ function makeSpyClient(opts: {
   nowSeconds: bigint;
   nextGrantId?: bigint;
   grantActive?: boolean;
+  /**
+   * The factory's isVault answer. Undefined (the default) models the deployed Hedera testnet factory, which predates
+   * isVault: the call returns no data and verifyVaultOrigin falls back to the VaultCreated log scan.
+   */
+  factoryIsVault?: boolean;
 }) {
   const factory = hederaConfig.factory!;
   const deployBlock = hederaConfig.factoryDeployBlock ?? 100n;
-  const readContract = vi.fn(async (req: { functionName: string }) => {
+  const readContract = vi.fn(async (req: { address: Address; functionName: string }) => {
+    if (req.functionName === "isVault") {
+      if (req.address !== factory) throw new Error(`isVault read from ${req.address}, not the factory`);
+      if (opts.factoryIsVault === undefined) throw new ContractFunctionZeroDataError({ functionName: "isVault" });
+      return opts.factoryIsVault;
+    }
     if (req.functionName === "nextGrantId") return opts.nextGrantId ?? 2n;
     if (req.functionName === "getGrant") {
       return {
@@ -137,6 +147,18 @@ function makeSpyClient(opts: {
   };
 }
 
+/**
+ * readContract calls made against anything other than the factory's own isVault. The factory read is the origin
+ * check itself; any other read (nextGrantId, getGrant, executionsRemaining on the vault) before the origin is verified
+ * would break the guarantee that an unverified vault link triggers zero vault contract reads.
+ */
+function nonOriginReads(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter(([req]) => {
+    const r = req as { address?: string; functionName?: string };
+    return !(r.functionName === "isVault" && r.address === hederaConfig.factory);
+  });
+}
+
 describe("PairAgentScreen unverified-vault screen-level guard", () => {
   it("blocks an unverified vault link through PairAgentScreen with zero vault contract reads and zero plan data shown", async () => {
     const hash = vectorHash("pairing-with-initial-grant");
@@ -185,7 +207,7 @@ describe("PairAgentScreen unverified-vault screen-level guard", () => {
     expect(initialScreenHtml).not.toContain("Proposed limits from your agent");
     expect(initialScreenHtml).not.toContain("10000000");
     expect(initialScreenHtml).not.toContain("ff-plan-path");
-    expect(disconnectedSpy.spies.readContract).not.toHaveBeenCalled();
+    expect(nonOriginReads(disconnectedSpy.spies.readContract)).toEqual([]);
 
     // Run PairAgentScreen's exact review state machine for the unverified vault link (disconnected)
     const disconnectedOutcome = await resolvePairScreenReview({
@@ -201,7 +223,7 @@ describe("PairAgentScreen unverified-vault screen-level guard", () => {
     expect(disconnectedSpy.spies.getLogs).toHaveBeenCalledWith(
       expect.objectContaining({ address: hederaConfig.factory }),
     );
-    expect(disconnectedSpy.spies.readContract).not.toHaveBeenCalled();
+    expect(nonOriginReads(disconnectedSpy.spies.readContract)).toEqual([]);
     expect(disconnectedSpy.spies.getBlock).not.toHaveBeenCalled();
     expect(disconnectedSpy.spies.getBalance).not.toHaveBeenCalled();
     expect(disconnectedSpy.spies.call).not.toHaveBeenCalled();
@@ -260,7 +282,7 @@ describe("PairAgentScreen unverified-vault screen-level guard", () => {
       nowSeconds: verified.pairing.issuedAt,
     });
     expect(connectedOutcome?.state).toMatchObject({ kind: "blocked", code: "unverified-vault" });
-    expect(connectedSpy.spies.readContract).not.toHaveBeenCalled();
+    expect(nonOriginReads(connectedSpy.spies.readContract)).toEqual([]);
     expect(connectedSpy.spies.getBlock).not.toHaveBeenCalled();
     expect(connectedSpy.spies.getBalance).not.toHaveBeenCalled();
     expect(connectedSpy.spies.call).not.toHaveBeenCalled();
@@ -315,5 +337,46 @@ describe("PairAgentScreen unverified-vault screen-level guard", () => {
     expect(previewText).toContain("30000000 raw");
     expect(previewText).toContain("2 trades per 6 hours");
     expect(previewText).toContain("Connect owner wallet");
+  });
+
+  it("uses a hardened factory's isVault as the origin check: a no blocks with zero vault reads, a yes proceeds", async () => {
+    const hash = vectorHash("pairing-with-initial-grant");
+    const verified = await verifyPairingBundle(decodeFragment(hash), byoVectors.chainId);
+    const owner = "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9" as Address;
+    const base = {
+      vault: verified.pairing.vault,
+      owner,
+      operator: verified.pairing.operator,
+      nowSeconds: verified.pairing.issuedAt,
+      nextGrantId: 2n,
+      grantActive: true,
+    };
+    const review = (client: PublicClient) =>
+      resolvePairScreenReview({
+        extractedFragment: hash,
+        config: hederaConfig,
+        account: undefined,
+        canSign: false,
+        client,
+        nowSeconds: verified.pairing.issuedAt,
+      });
+
+    // isVault false is definitive: blocked, even with a VaultCreated log present, and no vault read or log scan.
+    const refused = makeSpyClient({ ...base, factoryVerified: true, factoryIsVault: false });
+    expect((await review(refused.client))?.state).toMatchObject({ kind: "blocked", code: "unverified-vault" });
+    expect(refused.spies.readContract).toHaveBeenCalledTimes(1);
+    expect(refused.spies.readContract).toHaveBeenCalledWith(
+      expect.objectContaining({ address: hederaConfig.factory, functionName: "isVault", args: [verified.pairing.vault] }),
+    );
+    expect(nonOriginReads(refused.spies.readContract)).toEqual([]);
+    expect(refused.spies.getLogs).not.toHaveBeenCalled();
+    expect(refused.spies.getBlock).not.toHaveBeenCalled();
+    expect(refused.spies.call).not.toHaveBeenCalled();
+
+    // isVault true verifies the origin without logs; only then are vault reads made.
+    const accepted = makeSpyClient({ ...base, factoryVerified: false, factoryIsVault: true });
+    expect((await review(accepted.client))?.state).toMatchObject({ kind: "preview-only", hasRunningPlan: true });
+    expect(accepted.spies.readContract.mock.calls[0][0]).toMatchObject({ address: hederaConfig.factory, functionName: "isVault" });
+    expect(nonOriginReads(accepted.spies.readContract).length).toBeGreaterThan(0);
   });
 });

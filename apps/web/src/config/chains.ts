@@ -11,8 +11,13 @@ import { optionalAddress, optionalBlock, optionalIndexerUrl, rawEnv, urlOr } fro
 
 /** Recommended default spread per token (design.md: 100 bps). Default Farmhands refuse wider spreads. */
 export const DEFAULT_SPREAD_BPS = 100;
-/** Contract cap for one token's spread (FrogVault.MAX_TOKEN_SPREAD_BPS). */
-export const MAX_TOKEN_SPREAD_BPS = 2_500;
+/**
+ * Contract cap for one token's spread (FrogVault.MAX_TOKEN_SPREAD_BPS). The mainnet-hardened vault caps it at 500 bps,
+ * so a pair's spread is at most 10%; the older testnet vaults accept up to 2,500, and the app holds them to 500 too.
+ */
+export const MAX_TOKEN_SPREAD_BPS = 500;
+/** Contract cap for a token's maximum feed age (FrogVault.MAX_STALENESS, mainnet-hardened vaults): two days. */
+export const MAX_FEED_AGE_SECONDS = 2 * 24 * 60 * 60;
 /** Default maximum feed age: the 24h heartbeat of the configured feeds plus one hour. */
 export const DEFAULT_MAX_FEED_AGE_SECONDS = 25 * 60 * 60;
 

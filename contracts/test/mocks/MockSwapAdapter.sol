@@ -5,6 +5,7 @@ import {ISwapAdapter} from "../../src/interfaces/ISwapAdapter.sol";
 import {FrogVault} from "../../src/FrogVault.sol";
 import {MockERC20} from "./MockERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 /// @notice Fills swaps at a fixed rate by minting the output token. Modes simulate misbehaving adapters.
 contract MockSwapAdapter is ISwapAdapter {
@@ -50,7 +51,8 @@ contract MockSwapAdapter is ISwapAdapter {
         uint256 pull = amountIn;
         if (mode == Mode.PullExtra) pull = amountIn + 1;
         if (mode == Mode.PartialFill) pull = amountIn / 2;
-        IERC20(tokenIn).transferFrom(msg.sender, address(this), pull);
+        // Also accepts tokens whose transferFrom returns nothing.
+        SafeERC20.safeTransferFrom(IERC20(tokenIn), msg.sender, address(this), pull);
 
         if (mode == Mode.Reenter) {
             (bool ok, bytes memory err) = msg.sender.call(reenterCall);

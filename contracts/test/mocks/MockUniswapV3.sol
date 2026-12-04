@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {PoolGuardMath} from "../../src/libraries/PoolGuardMath.sol";
 import {ISwapRouter02} from "../../src/adapters/UniswapV3Adapter.sol";
@@ -109,7 +110,8 @@ contract MockSwapRouter02 {
         lastAmountOutMinimum = p.amountOutMinimum;
         address tokenIn = address(bytes20(p.path[:20]));
         amountOut = p.amountIn * consumeBps / 10_000;
-        IERC20(tokenIn).transferFrom(msg.sender, address(this), amountOut);
+        // Like the real router's TransferHelper, accept tokens whose transferFrom returns nothing.
+        SafeERC20.safeTransferFrom(IERC20(tokenIn), msg.sender, address(this), amountOut);
         address tokenOut;
         for (uint256 o; o + 20 < p.path.length; o += 23) {
             address a = address(bytes20(p.path[o:o + 20]));
