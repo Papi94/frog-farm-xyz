@@ -95,7 +95,8 @@ func TestBYOTemplatesSignAndFields(t *testing.T) {
 	}
 
 	holds, decisions := 0, 0
-	for _, name := range []string{"opencode/AGENTS.md", "strategies/news-dip-buyer.md", "strategies/trend-follower.md", "strategies/dca-volatility.md"} {
+	for _, name := range []string{"opencode/AGENTS.md", "claude-code/CLAUDE.md", "strategies/news-dip-buyer.md",
+		"strategies/trend-follower.md", "strategies/dca-volatility.md"} {
 		for i, m := range byoFenceRe.FindAllStringSubmatch(texts[name], -1) {
 			where := name + " example " + string(rune('1'+i))
 			var p map[string]json.RawMessage
@@ -112,8 +113,8 @@ func TestBYOTemplatesSignAndFields(t *testing.T) {
 			decisions++
 		}
 	}
-	if holds != 4 || decisions != 3 {
-		t.Fatalf("found %d holds and %d decisions, want 4 and 3", holds, decisions)
+	if holds != 5 || decisions != 3 {
+		t.Fatalf("found %d holds and %d decisions, want 5 and 3", holds, decisions)
 	}
 
 	// Execute the last decision's trade and link it, as step 10 of the loop does.

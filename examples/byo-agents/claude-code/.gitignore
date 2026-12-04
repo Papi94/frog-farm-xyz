@@ -1,2 +1,6 @@
 skill/
 STRATEGY.md
+SHA256SUMS
+manifest.json
+published.sha256
+pinned.sha256

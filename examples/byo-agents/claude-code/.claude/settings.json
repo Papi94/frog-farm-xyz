@@ -1,12 +1,12 @@
 {
   "permissions": {
+    "defaultMode": "default",
     "allow": [
       "mcp__frogfarm",
       "WebSearch",
       "WebFetch",
       "Bash(shasum -a 256 -c skill.sha256)"
     ],
-    "ask": ["Bash"],
     "deny": [
       "Edit",
       "Write",

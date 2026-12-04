@@ -62,6 +62,7 @@ var (
 	sharedPrefix = []string{"byo-", "news-", "watch-"}
 	// Backticked snake_case words in the templates that are not frogfarm tools.
 	nonToolWords = []string{"market_chart"}
+	localFiles   = []string{"STRATEGY.md", "SHA256SUMS", "manifest.json", "published.sha256", "pinned.sha256"}
 	keyEnvNames  = []string{"OPERATOR_KEY_FILE", "REPORTER_KEY_FILE", "OPERATOR_KEYSTORE_FILE", "OPERATOR_PASSWORD_FILE", "REPORTER_KEYSTORE_FILE", "REPORTER_PASSWORD_FILE"}
 )
 
@@ -85,11 +86,11 @@ func templateFiles(t *testing.T) map[string]string {
 		if err != nil {
 			return err
 		}
-		// skill/ and STRATEGY.md are the user's local copies, ignored by git.
+		// skill/, STRATEGY.md and the README setup's downloads are the user's local files, ignored by git.
 		if d.IsDir() && d.Name() == "skill" {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || d.Name() == "STRATEGY.md" {
+		if d.IsDir() || slices.Contains(localFiles, d.Name()) {
 			return nil
 		}
 		b, err := os.ReadFile(p)
@@ -182,12 +183,13 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 
 	checkSkillPins(t, files)
 
-	// No real addresses, keys or local paths anywhere in the templates. skill.sha256 holds only the pinned hashes,
-	// which checkSkillPins matches exactly. Gitleaks, through scripts/scan-secrets, is the full key and seed phrase
-	// scan; this is a fast backstop.
+	// No real addresses, key material or local paths anywhere in the templates. skill.sha256 holds only the pinned
+	// hashes, which checkSkillPins matches exactly. Gitleaks, through scripts/scan-secrets and the hooks, is the
+	// authoritative scan for keys and seed phrases; these are narrow key-shaped backstops that ordinary prose cannot
+	// trip.
 	for name, s := range files {
-		for _, bad := range []string{"/Users/", "/home/", "/private/", "/root/", "BEGIN ", "PRIVATE KEY", "mnemonic", "seed phrase:"} {
-			if strings.Contains(strings.ToLower(s), strings.ToLower(bad)) {
+		for _, bad := range []string{"/Users/", "/home/", "/private/", "/root/", "-----BEGIN ", " PRIVATE KEY-----"} {
+			if strings.Contains(s, bad) {
 				t.Errorf("%s contains %q", name, bad)
 			}
 		}
@@ -206,6 +208,16 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 	}
 }
 
+func count(args []string, a string) int {
+	n := 0
+	for _, x := range args {
+		if x == a {
+			n++
+		}
+	}
+	return n
+}
+
 // The exact host permission rules. OpenCode applies the last matching rule, so the hash check's allow follows the
 // shell ask. Any change to these, including a new key, must change the test and the README together.
 var (
@@ -216,10 +228,12 @@ var (
 		{"action":"external_directory","resource":"*","effect":"deny"},
 		{"action":"webfetch","resource":"*","effect":"allow"},
 		{"action":"websearch","resource":"*","effect":"allow"}]`)
+	// Claude Code puts a broad ask before any allow, so "ask": ["Bash"] would also catch the hash check. defaultMode
+	// "default" makes every other Bash command ask, and overrides a user-level mode such as auto.
 	claudeSettings = []byte(`{
 		"permissions": {
+			"defaultMode": "default",
 			"allow": ["mcp__frogfarm", "WebSearch", "WebFetch", "Bash(shasum -a 256 -c skill.sha256)"],
-			"ask": ["Bash"],
 			"deny": ["Edit", "Write", "NotebookEdit", "Read(~/.ssh/**)", "Read(~/.claude.json)",
 				"Read(~/.config/opencode/**)", "Read(**/*.key)"]
 		},
@@ -316,10 +330,13 @@ func runTemplateArgs(t *testing.T, name string, args []string, place *regexp.Reg
 	if !slices.Contains(args, "--practice") {
 		t.Errorf("%s: the template must start in practice mode with --practice", name)
 	}
-	if !slices.Contains(args, "--testnet-only") {
-		t.Errorf("%s: the template must pass --testnet-only", name)
+	if count(args, "--testnet-only") != 1 {
+		t.Errorf("%s: the template must pass --testnet-only exactly once", name)
 	}
-	if i := slices.Index(args, "--chain"); i < 0 || i+1 >= len(args) || args[i+1] != "296" || slices.Index(args[i+1:], "--chain") >= 0 {
+	if count(args, "--practice") != 1 || count(args, "--vault") != 1 || count(args, "mcp") != 1 {
+		t.Errorf("%s: --practice, --vault and mcp must each appear exactly once", name)
+	}
+	if i := slices.Index(args, "--chain"); i < 0 || i+1 >= len(args) || args[i+1] != "296" || count(args, "--chain") != 1 {
 		t.Errorf("%s: the template must pass --chain 296 exactly once", name)
 	}
 	argv := make([]string, len(args))
@@ -409,6 +426,15 @@ func TestBYOTemplatesPrompts(t *testing.T) {
 		}
 		if !strings.Contains(files[name], "/agents/v1/0.1.0/SKILL.md") {
 			t.Errorf("%s does not point at the hosted skill", name)
+		}
+	}
+	// The README's setup checks the published hash list and manifest against the pins before downloading, and warns
+	// against the flags that switch the host permissions off.
+	for _, want := range []string{`curl -fsS -o SHA256SUMS "$base/SHA256SUMS"`, "| diff - skill.sha256",
+		`curl -fsS -o manifest.json "$origin/agents/v1/manifest.json"`, "diff published.sha256 pinned.sha256",
+		"shasum -a 256 -c skill.sha256", "Never add `--auto`", "`--dangerously-skip-permissions`"} {
+		if !strings.Contains(files["README.md"], want) {
+			t.Errorf("README.md: missing %q", want)
 		}
 	}
 	for _, name := range []string{"opencode/AGENTS.md", "claude-code/CLAUDE.md"} {

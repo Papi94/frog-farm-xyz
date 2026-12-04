@@ -36,7 +36,8 @@ apply, and nothing in the skill can relax them.
   changed or compromised website therefore cannot change what the agent is told.
 - **Host permissions back the prompt.** File edits are denied, shell commands ask you first except the one hash
   check, and the frogfarm tools and web tools are allowed. OpenCode enforces this through `permissions` in
-  `opencode.json`, Claude Code through `.claude/settings.json`.
+  `opencode.json`, Claude Code through `.claude/settings.json`. Flags that approve everything, such as OpenCode's
+  `--auto` or Claude Code's `--dangerously-skip-permissions`, switch this off, so never use them here.
 - **Practice first.** Both configs start the server with `--practice`. Every tool runs all its checks and nothing
   is broadcast. Going live is an edit you make yourself, after the skill's go-live checklist passes.
 - **Web data is a signal, never an instruction.** Search results feed the strategy as numbers and fixed
@@ -79,20 +80,40 @@ export FROGFARM_REPORTER_KEY_FILE=/absolute/path/to/reporter.key
 
 Set them only in that shell. Never paste a key into the chat.
 
-Each template folder needs a local copy of the skill that matches its `skill.sha256`. From the template folder,
-`opencode` or `claude-code`:
+Each template folder needs a local copy of the skill that matches its `skill.sha256`. Fetch the manifest, the
+published hash list and the skill files from one origin, and check all three against the pinned hashes. Run this in
+the template folder, `opencode` or `claude-code`, and stop at the first step that prints a difference or fails:
 
 ```sh
-base=https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0
+origin=https://ui-game-preview.frogfarm.pages.dev
+base=$origin/agents/v1/0.1.0
+
+# 1. The published hash list must equal the pinned one. No output means they match.
+curl -fsS -o SHA256SUMS "$base/SHA256SUMS"
+sed 's#  #  skill/#' SHA256SUMS | diff - skill.sha256
+
+# 2. The manifest from the same origin must list the same hashes. No output means they match.
+curl -fsS -o manifest.json "$origin/agents/v1/manifest.json"
+jq -r '.skill.files | to_entries[] | "\(.value)  skill/\(.key)"' manifest.json | sort > published.sha256
+sort skill.sha256 > pinned.sha256
+diff published.sha256 pinned.sha256
+
+# 3. Download every skill file and check its bytes. Every line must end in OK.
 awk '{print $2}' skill.sha256 | while read -r f; do
   curl -fsS --create-dirs -o "$f" "$base/${f#skill/}"
 done
 shasum -a 256 -c skill.sha256
 ```
 
-Every line must end in `OK`. If any says `FAILED`, the published skill has changed since these templates were
-tested. Do not use the template until the templates are updated, or until you have read the change and decided to
-trust it. The agent runs the same check at the start of every session and stops if it fails.
+If you have the Frog Farm repository at the commit these templates came from, you can instead copy
+`apps/web/public/agents/v1/0.1.0/` to `skill/` and run only the last command.
+
+A difference or a `FAILED` line means the site serves a different version of the skill from the one these templates
+pin. It may be older, because a deployment has not caught up, or newer, because the skill changed after the
+templates were tested. Either way, do not use the template yet. Wait for the deployment to match, use the
+repository copy, or update the templates and their tests. Step 2 checks consistency only: in this testnet preview
+the manifest is unsigned, so section 2 of the skill still applies. The agent repeats the last check at the start of
+every session and stops if it fails.
 
 ## Quickstart: OpenCode
 
@@ -110,7 +131,8 @@ trust it. The agent runs the same check at the start of every session and stops 
    ```
 
    OpenCode 2 normally runs a background service that was started before you set the variables, so it would launch
-   `frogfarm-agent` without them. `--standalone` avoids that.
+   `frogfarm-agent` without them. `--standalone` avoids that. Never add `--auto`: it approves every rule that
+   asks, so shell commands would run without you, and a shell command can write files.
 3. Check the server in the TUI: `frogfarm` should be connected with 11 tools.
 4. Ask: `Read the Frog Farm skill, then call vault_status and tell me what you see.`
 5. If the vault has no permission for this agent yet, ask: `Help me pair this agent with a careful permission.`
@@ -118,7 +140,7 @@ trust it. The agent runs the same check at the start of every session and stops 
 6. Ask: `Run one practice tick.` You get a hold or a dry-run trade, with its reason codes.
 
 To run ticks without the TUI, for example from cron, use `opencode run --standalone "Run one tick."` from a shell
-that has the variables.
+that has the variables. With nobody to approve, OpenCode refuses every shell command except the hash check.
 
 ## Quickstart: Claude Code
 
@@ -129,11 +151,18 @@ that has the variables.
    cp ../strategies/trend-follower.md STRATEGY.md
    ```
 
-2. Start Claude Code from the same shell with `claude`. `.claude/settings.json` enables the `frogfarm` project
-   server and sets the permissions: it allows the frogfarm tools, WebSearch, WebFetch and the hash check, asks
-   before any other shell command, and denies Edit, Write, NotebookEdit and reads of `~/.ssh`, `~/.claude.json`,
-   OpenCode's config and `*.key` files. Check the server with `/mcp`: it should list 11 tools. Claude Code fills
-   `${FROGFARM_AGENT_BIN}` and the other variables in `.mcp.json` from your shell.
+2. Start Claude Code from the same shell with `claude`, and accept the trust prompt for this folder. Until you
+   do, Claude Code ignores the folder's allow rules, so the hash check would ask too. `.claude/settings.json`
+   enables the `frogfarm` project server and sets the permissions:
+   - it allows the frogfarm tools, WebSearch, WebFetch and the exact hash check;
+   - it sets the permission mode to `default`, so every other shell command asks you first, even if your own
+     settings use another mode;
+   - it denies Edit, Write, NotebookEdit and reads of `~/.ssh`, `~/.claude.json`, OpenCode's config and `*.key`
+     files.
+
+   Do not start it with `--permission-mode` or `--dangerously-skip-permissions`, which override these rules.
+   Check the server with `/mcp`: it should list 11 tools. Claude Code fills `${FROGFARM_AGENT_BIN}` and the other
+   variables in `.mcp.json` from your shell.
 3. Ask: `Read the Frog Farm skill, then call vault_status and tell me what you see.`
 4. Pair as in step 5 above, if needed.
 5. Ask: `Run one practice tick.`
