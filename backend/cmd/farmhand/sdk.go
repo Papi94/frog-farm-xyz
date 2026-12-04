@@ -61,9 +61,11 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 		return fmt.Errorf("--settings: %w", err)
 	}
 	skew := sdkSkew(cfg.Chain.Execution.FeedFutureSkew())
-	model, err := sdkDecisionModel(cfg)
-	if err != nil {
-		return err
+	var model sdk.DecisionModel
+	if sdkNeedsModel(spec, raw) {
+		if model, err = sdkDecisionModel(cfg); err != nil {
+			return err
+		}
 	}
 	eng, err := sdk.NewEngine(spec, raw, sdk.Options{FutureSkew: skew, Model: model})
 	if err != nil {
@@ -105,6 +107,22 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
 		"parked", hist.Parked != nil, "buyReview", eng.HasReviewer())
 	return nil
+}
+
+// sdkNeedsModel reports whether the strategy's settings need the decision model, so the OpenRouter client is built
+// only for a Farmhand that uses it and a bad OpenRouter configuration cannot stop an unrelated one. Spec.Reviewer's
+// contract makes the probe safe: with no model it returns nil for no review and an error when the settings need one.
+// Settings that do not decode report false; NewEngine then refuses them with the decoder's error.
+func sdkNeedsModel(spec sdk.Spec, raw []byte) bool {
+	if spec.Reviewer == nil {
+		return false
+	}
+	set, err := sdk.LoadSettings(spec.Settings, raw)
+	if err != nil {
+		return false
+	}
+	_, err = spec.Reviewer(set.Value, nil)
+	return err != nil
 }
 
 // sdkDecisionModel is the pinned OpenRouter decision model an SDK strategy's buy reviewer may use, or nil when no
