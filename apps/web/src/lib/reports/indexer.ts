@@ -1,7 +1,7 @@
-import type { Address } from "viem";
+import { isAddress, zeroAddress, type Address } from "viem";
 import { isAuthorizationRequest } from "./envelopes";
 import { credentialsFor } from "@/lib/auth/session";
-import { exact, strictJson } from "./json";
+import { exact, object, strictJson } from "./json";
 
 const timeoutMs = 8000;
 export const REPORTS_PAGE_SIZE = 20;
@@ -27,7 +27,7 @@ export class IndexerBadRequestError extends Error {
 
 type ResponseBody = { body: unknown } | { missing: Missing };
 
-async function read(base: URL, path: string, cap: number, signal: AbortSignal): Promise<ResponseBody> {
+async function read(base: URL, path: string, cap: number, signal: AbortSignal, allowMissingEndpoint = false): Promise<ResponseBody> {
   const url = new URL(base);
   const [pathname, search] = path.split("?");
   url.pathname = `${base.pathname.replace(/\/$/, "")}${pathname}`;
@@ -38,6 +38,10 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
     credentials: credentialsFor(base), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json" },
   });
+  if (allowMissingEndpoint && response.status === 404) {
+    void response.body?.cancel().catch(() => undefined);
+    return { missing: "unknown-vault" };
+  }
   const recognizedErrorStatus = response.status === 400 || response.status === 404;
   const maxBytes = recognizedErrorStatus ? Math.min(512, cap) : cap;
   if ((!response.ok && !recognizedErrorStatus) || Number(response.headers.get("content-length")) > maxBytes ||
@@ -75,8 +79,9 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal): 
 }
 
 /** Read a bounded public JSON resource. Missing or disabled features can fall back to chain reads. */
-export async function readIndexerJson(base: URL, path: string, maxBytes: number, signal: AbortSignal): Promise<unknown> {
-  const response = await read(base, path, maxBytes, signal);
+export async function readIndexerJson(base: URL, path: string, maxBytes: number, signal: AbortSignal,
+  options?: { allowMissingEndpoint?: boolean }): Promise<unknown> {
+  const response = await read(base, path, maxBytes, signal, options?.allowMissingEndpoint);
   return "body" in response ? response.body : undefined;
 }
 
@@ -86,14 +91,40 @@ export class IndexerChainMismatchError extends Error {
   }
 }
 
-/** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */
-export async function checkIndexerChain(base: URL, expected: number, signal: AbortSignal): Promise<void> {
-  const response = await read(base, "/v1/status", maxStatusBytes, signal);
-  if (!("body" in response) || !exact(response.body, ["chainId", "factory", "startBlock", "indexedBlock", "vaults"]) ||
-      typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
-    throw new Error("The indexer returned an invalid chain status.");
+export class IndexerStatusUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The indexer returned an invalid chain status.", { cause });
+  }
+}
+
+export async function readIndexerChainStatus(base: URL, expected: number, signal: AbortSignal) {
+  const response = await read(base, "/v1/status", maxStatusBytes, signal, true).catch((error: unknown) => {
+    signal.throwIfAborted();
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) throw error;
+    throw new IndexerStatusUnavailableError(error);
+  });
+  if (!("body" in response) || !object(response.body)) throw new IndexerStatusUnavailableError();
+  const keys = ["chainId", "factory", "startBlock", "indexedBlock", "vaults"];
+  if (Object.hasOwn(response.body, "houseOperators")) keys.push("houseOperators");
+  if (!exact(response.body, keys) || typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
+    throw new IndexerStatusUnavailableError();
   }
   if (response.body.chainId !== expected) throw new IndexerChainMismatchError(expected, response.body.chainId);
+  const { houseOperators: operators, chainId, factory, startBlock, indexedBlock, vaults } = response.body;
+  const status = { chainId, factory, startBlock, indexedBlock, vaults };
+  if (operators === undefined) return { ...status, houseOperators: undefined };
+  if (!Array.isArray(operators) || operators.length > 32 || !operators.every((operator): operator is Address =>
+    typeof operator === "string" && isAddress(operator, { strict: false }) && operator.toLowerCase() !== zeroAddress)) {
+    throw new IndexerStatusUnavailableError();
+  }
+  const houseOperators = operators.map((operator) => operator.toLowerCase() as Address);
+  if (new Set(houseOperators).size !== houseOperators.length) throw new IndexerStatusUnavailableError();
+  return { ...status, houseOperators };
+}
+
+/** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */
+export async function checkIndexerChain(base: URL, expected: number, signal: AbortSignal): Promise<void> {
+  await readIndexerChainStatus(base, expected, signal);
 }
 
 function integer(value: unknown): value is number {

@@ -511,6 +511,7 @@ function HireController({
           isKnownFarmhand,
           settingsSchemaId: bundle?.schemaId,
           settingsHash: currentReview.transaction?.settingsHash ?? bundle?.hash,
+          hireConfirmedAtMs: isHostedBasket && currentReview.transaction ? Date.now() : undefined,
           assetCount: draft.basket.length,
         });
         void scope.state.refetch();

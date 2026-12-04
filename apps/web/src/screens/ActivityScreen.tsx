@@ -75,6 +75,11 @@ export function ActivityScreen() {
                 )
               ) : (
                 <>
+                  {activity.data.settingsReceiptsPartial && !activity.settingsReceiptsLoading && (
+                    <ReadError title="Some activity is missing" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>
+                      Some hire and settings transactions could not be checked on-chain.
+                    </ReadError>
+                  )}
                   <ActivityList key={state.address} items={items} chainItems={activity.data.items} inboundTransfersPartial={activity.data.inboundTransfersPartial} state={state} config={scope.config} />
                   <p className="ws-audit-footnote">
                     Blocks {activity.data.fromBlock.toString()} to {activity.data.toBlock.toString()} on {scope.config.name}.

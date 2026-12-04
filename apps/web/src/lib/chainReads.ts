@@ -193,20 +193,6 @@ export async function verifyVaultOrigin(client: PublicClient, config: ChainConfi
 // Activity
 // ---------------------------------------------------------------------------------------------------------------------
 
-const tokenSetEvent = getAbiItem({ abi: frogVaultAbi, name: "TokenSet" });
-const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
-
-const activityEvents = [
-  getAbiItem({ abi: frogVaultAbi, name: "Executed" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantCreated" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantRateLimitSet" }),
-  getAbiItem({ abi: frogVaultAbi, name: "GrantRevoked" }),
-  tokenSetEvent,
-  getAbiItem({ abi: frogVaultAbi, name: "AdapterSet" }),
-  getAbiItem({ abi: frogVaultAbi, name: "Withdrawn" }),
-  getAbiItem({ abi: frogVaultAbi, name: "OwnerCallExecuted" }),
-] as const;
-
 export type ActivityKind =
   | "Executed"
   | "GrantCreated"
@@ -231,81 +217,6 @@ export interface ActivityItem {
 export function sortActivity(items: ActivityItem[]): ActivityItem[] {
   const key = (a: ActivityItem) => (a.blockNumber ?? (1n << 255n)) * 100_000n + BigInt(a.logIndex ?? 0);
   return [...items].sort((a, b) => (key(a) === key(b) ? 0 : key(a) > key(b) ? -1 : 1));
-}
-
-/** Recent vault events and inbound ERC-20 transfers, newest first. Native value transfers emit no log. */
-export async function fetchActivity(
-  client: PublicClient, config: ChainConfig, vault: Address,
-): Promise<ScanResult<ActivityItem> & { inboundTransfersPartial: boolean }> {
-  const latest = await client.getBlockNumber({ cacheTime: 0 });
-  const { rpcRequests, originChunks } = config.factoryScanLimits;
-  const rangeBudget = config.logChunkBlocks * BigInt(rpcRequests);
-  const ranges = scanRanges(latest, {
-    startBlock: config.factoryDeployBlock,
-    maxScanBlocks: config.maxScanBlocks < rangeBudget ? config.maxScanBlocks : rangeBudget,
-    chunkBlocks: config.logChunkBlocks,
-  });
-  const fromBlock = ranges[0]?.fromBlock ?? latest;
-  if (!ranges.length) return { items: [], fromBlock, toBlock: latest, inboundTransfersPartial: false };
-
-  const scan = createLogScanner(rpcRequests);
-  const logs = (await scan(ranges, (range) =>
-    client.getLogs({ address: vault, events: activityEvents, ...range, strict: true }),
-  )).filter((log) => !log.removed && sameAddress(log.address, vault));
-  const items: ActivityItem[] = logs.map((log) => ({
-    kind: log.eventName,
-    args: log.args,
-    blockNumber: log.blockNumber,
-    logIndex: log.logIndex,
-    transactionHash: log.transactionHash,
-  }));
-
-  const tokens = new Map<string, Address>(config.tokens.map(({ address }) => [address.toLowerCase(), address]));
-  const addToken = (log: { address: Address; removed?: boolean; args: { token: Address; allowed: boolean } }) => {
-    if (!log.removed && sameAddress(log.address, vault) && log.args.allowed) {
-      tokens.set(log.args.token.toLowerCase(), log.args.token);
-    }
-  };
-  for (const log of logs) if (log.eventName === "TokenSet") addToken(log);
-
-  // Older whitelist events can name custom tokens whose transfers fall inside the recent activity window.
-  const history = factoryRanges(config, latest, originChunks);
-  let inboundTransfersPartial = history.partial;
-  if (history.fromBlock < fromBlock) {
-    const older = scanRanges(fromBlock - 1n, {
-      startBlock: history.fromBlock,
-      maxScanBlocks: fromBlock - history.fromBlock,
-      chunkBlocks: config.logChunkBlocks,
-    });
-    try {
-      const settings = await scan(older, (range) =>
-        client.getLogs({ address: vault, event: tokenSetEvent, ...range, strict: true }),
-      );
-      for (const log of settings) addToken(log);
-    } catch {
-      inboundTransfersPartial = true;
-    }
-  }
-
-  if (tokens.size > 0) {
-    const addresses = [...tokens.values()];
-    try {
-      const transfers = await scan(ranges, (range) => client.getLogs({
-        address: addresses, event: transferEvent, args: { to: vault }, ...range, strict: true,
-      }));
-      for (const log of transfers) {
-        const { from, to, value } = log.args;
-        if (log.removed || !tokens.has(log.address.toLowerCase()) || !sameAddress(to, vault) || sameAddress(from, vault) || value === 0n) continue;
-        items.push({
-          kind: "TokenReceived", args: { token: log.address, from, to, value },
-          blockNumber: log.blockNumber, logIndex: log.logIndex, transactionHash: log.transactionHash,
-        });
-      }
-    } catch {
-      inboundTransfersPartial = true;
-    }
-  }
-  return { items: sortActivity(items), fromBlock, toBlock: latest, inboundTransfersPartial };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

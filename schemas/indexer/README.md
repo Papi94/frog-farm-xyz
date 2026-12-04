@@ -14,6 +14,8 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.
 
+`/v1/status` publishes `houseOperators`, the complete configured set of hosted operators for the chain. Heartbeat verification checks each plan grant's on-chain operator against that set and retains the web app's configured house operator if the response omits it. Older indexers without the status list cannot verify hosted reports. Deploy the web and indexer together when introducing this status list and the required activity page scope.
+
 `book.gasPaidByPlatform` (B9) is optional, so payloads from an indexer before B9 still validate. It is an object with `symbol`, `decimals` (always 18: wei, or weibar on Hedera), `amountRaw`, and `reason`: exactly one of `amountRaw` and `reason` is null. Unknown gas is `amountRaw: null` with `gas-pending`, `gas-unavailable`, or `gas-shared-tx`, never `"0"` and never an estimate. On Hedera the amount is the mirror node's charged fee. See "Gas per trade" in [backend/cmd/indexer/README.md](../../backend/cmd/indexer/README.md).
 
 Value conventions:
@@ -24,6 +26,7 @@ Value conventions:
 - The heartbeat and activity embed `report-record.v1` through its `$id`. Validators register every schema under `schemas/` by `$id`. `backend/internal/schemas` does this in `compileID`.
 
 `activity` `raw[].args` values are data, never text: decimal integers, lowercase whole-byte `0x` hex (addresses, hashes, selectors, bytes), lowercase kebab-case codes, booleans, or arrays of these.
+Every activity page includes its `chainId` and `vault`, including empty and cursor-paginated pages.
 
 ## Plan identity: one rule everywhere
 
