@@ -1,0 +1,95 @@
+import type { Address, Hex } from "viem";
+import { afterEach, expect, it, vi } from "vitest";
+import { fillFingerprint } from "./costbasis";
+import { readFillsLedger } from "./indexer";
+import { basisVerification, positionProgress } from "./progress";
+
+const vault = "0x1111111111111111111111111111111111111111";
+const stable = "0x2222222222222222222222222222222222222222";
+const asset = "0x3333333333333333333333333333333333333333";
+const hashes = ["0x" + "11".repeat(32), "0x" + "22".repeat(32), "0x" + "33".repeat(32)] as Hex[];
+const config = { id: 296, indexerUrl: "https://indexer.example" };
+const request = { vault, stable, asset, buyGrantId: 2n, sellGrantId: 10n, upPct: 10 } as const;
+const signal = new AbortController().signal;
+const status = { chainId: config.id, factory: vault, startBlock: 1, indexedBlock: 9, vaults: 1 };
+
+function fill(grantId: string, tokenIn: Address, tokenOut: Address, amountIn: string, amountOut: string, block: number, txHash: Hex) {
+  return { grantId, tokenIn, tokenOut, amountIn, amountOut, block, blockTime: 1000 + block, txHash, logIndex: 0 };
+}
+
+function wireLedger() {
+  return {
+    vault, grants: ["2", "10"], indexedBlock: 9, fromBlock: 2, count: 3, lastBlock: 7,
+    fingerprint: fillFingerprint(hashes),
+    byGrant: [
+      { grantId: "2", count: 2, amountIn: "40000000", amountOut: "90000" },
+      { grantId: "10", count: 1, amountIn: "45000", amountOut: "22000000" },
+    ],
+    fills: [
+      fill("2", stable, asset, "20000000", "40000", 5, hashes[0]),
+      fill("2", stable, asset, "20000000", "50000", 6, hashes[1]),
+      fill("10", asset, stable, "45000", "22000000", 7, hashes[2]),
+    ],
+  };
+}
+
+function endpoint(body: unknown) {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(Response.json(body));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("fetches the chain-scoped Go ledger, exposes its exact position and compares independent journal totals", async () => {
+  const fetch = endpoint(wireLedger());
+  const ledger = await readFillsLedger(config, vault, [10n, 2n], signal);
+  expect(fetch.mock.calls.map(([url]) => `${url.pathname}${url.search}`)).toEqual([
+    "/v1/status", `/v1/vaults/${vault}/fills?grants=2,10`,
+  ]);
+  expect(ledger).toMatchObject({ grants: ["2", "10"], count: 3, indexedBlock: 9n, lastBlock: 7n, fingerprint: fillFingerprint(hashes) });
+  const prices = { assetE8: 4_888_888_888_889n, stableE8: 100_000_000n, assetDecimals: 8, stableDecimals: 6 };
+  const progress = positionProgress(ledger!, request, prices);
+  expect(progress.position).toMatchObject({ units: 45_000n, cost: 20_000_000n, realized: 2_000_000n, buysSinceSell: 0n });
+  expect(progress).toMatchObject({ basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n, targetPct: 1000n, reached: true });
+  expect(progress.fills.map(({ side, txHash }) => [side, txHash])).toEqual([["buy", hashes[0]], ["buy", hashes[1]], ["sell", hashes[2]]]);
+  expect(positionProgress(ledger!, request)).toMatchObject({ basisE8: undefined, valueE8: undefined, reached: undefined });
+
+  const journal = { count: 3, fingerprint: fillFingerprint(hashes), in: { "2": "40000000", "10": "45000" }, out: { "2": "90000", "10": "22000000" } };
+  expect(basisVerification(ledger!, journal)).toEqual({ status: "verified" });
+  expect(basisVerification(ledger!, { ...journal, fingerprint: fillFingerprint(hashes.slice(1)) }))
+    .toEqual({ status: "unverified", reason: "journal-mismatch" });
+  expect(basisVerification(ledger!, { ...journal, out: { ...journal.out, "2": "89999" } }))
+    .toEqual({ status: "unverified", reason: "journal-mismatch" });
+  expect(basisVerification(ledger!)).toEqual({ status: "unverified", reason: "journal-unavailable" });
+});
+
+it("preserves raw amounts above the safe integer range", async () => {
+  const wire = wireLedger();
+  const amount = 1n << 100n;
+  wire.fills[0].amountIn = amount.toString();
+  wire.byGrant[0].amountIn = (amount + 20_000_000n).toString();
+  endpoint(wire);
+  const ledger = await readFillsLedger(config, vault, [2n, 10n], signal);
+  expect(ledger?.fills[0].amountIn).toBe(amount);
+  expect(ledger?.byGrant[0].amountIn).toBe(amount + 20_000_000n);
+});
+
+it.each([
+  { count: 2 }, { fingerprint: fillFingerprint(hashes.slice(1)) }, { fills: wireLedger().fills.reverse() },
+  { byGrant: [{ ...wireLedger().byGrant[0], amountIn: "40000001" }, wireLedger().byGrant[1]] },
+])("rejects a ledger whose facts are inconsistent: %j", async (changes) => {
+  endpoint({ ...wireLedger(), ...changes });
+  await expect(readFillsLedger(config, vault, [2n, 10n], signal)).rejects.toThrow("inconsistent fills ledger");
+});
+
+it("handles a missing indexer or vault and rejects a wrong chain", async () => {
+  await expect(readFillsLedger({ id: config.id }, vault, [2n, 10n], signal)).resolves.toBeUndefined();
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json({ error: "unknown-vault" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ...status, chainId: 84532 }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(readFillsLedger(config, vault, [2n, 10n], signal)).resolves.toBeUndefined();
+  await expect(readFillsLedger(config, vault, [2n, 10n], signal)).rejects.toThrow("indexer serves chain 84532");
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

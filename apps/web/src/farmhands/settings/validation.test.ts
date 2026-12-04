@@ -7,6 +7,7 @@ import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes, settings
 
 const root = new URL("../../../../../", import.meta.url);
 const families = ["trench-digger", "balancer", "weathervane"] as const;
+const fixtureVersions = [...families.map((family) => `${family}.v1`), "trench-digger.v2"];
 
 function jsonFilesIn(dir: URL) {
   if (!existsSync(dir)) return [];
@@ -14,33 +15,43 @@ function jsonFilesIn(dir: URL) {
     .map((file) => ({ file, json: JSON.parse(readFileSync(new URL(file, dir), "utf8")) as unknown }));
 }
 
-function fixtureFiles(name: typeof families[number], group: "valid" | "invalid" | "rules") {
-  return jsonFilesIn(new URL(`schemas/examples/farmhands/${name}.v1/${group}/`, root));
+function fixtureFiles(version: string, group: "valid" | "invalid" | "rules") {
+  return jsonFilesIn(new URL(`schemas/examples/farmhands/${version}/${group}/`, root));
 }
 
 it("keeps every shared settings file byte-identical to the committed upstream blob", () => {
+  // PR #36 supersedes these two entries in the historical settings snapshot.
+  const exitReleaseBlobs: Record<string, string> = {
+    "schemas/farmhands/README.md": "2832747c9034d0f91c42f0a8a7ef196ae02fa366",
+    "schemas/farmhands/vectors.json": "43c4f1cd61186c91a5032cd7dab755fba1e3b8e7",
+  };
   for (const { path, gitBlob } of snapshot.blobs) {
     const bytes = readFileSync(new URL(path, root));
-    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), path).toBe(gitBlob);
+    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), path).toBe(exitReleaseBlobs[path] ?? gitBlob);
   }
+});
+
+it("uses exactly the Trench Digger v2 schema embedded by Go", () => {
+  expect(readFileSync(new URL("schemas/farmhands/trench-digger.v2.schema.json", root)))
+    .toEqual(readFileSync(new URL("backend/internal/settings/schemas/trench-digger.v2.schema.json", root)));
 });
 
 it("keeps the committed TS generated from the shared schemas", () => {
   execFileSync(process.execPath, ["apps/web/scripts/generate-hire-validators.mjs", "--check"], { cwd: root });
 });
 
-for (const family of families) {
-  describe(`shared ${family} fixtures`, () => {
-    for (const fixture of fixtureFiles(family, "valid")) {
+for (const version of fixtureVersions) {
+  describe(`shared ${version} fixtures`, () => {
+    for (const fixture of fixtureFiles(version, "valid")) {
       it(`accepts valid/${fixture.file}`, () => expect(readFarmhandSettings(fixture.json)).toMatchObject({ ok: true }));
     }
-    for (const fixture of fixtureFiles(family, "invalid")) {
+    for (const fixture of fixtureFiles(version, "invalid")) {
       it(`rejects invalid/${fixture.file}`, () => {
         const result = readFarmhandSettings(fixture.json);
         expect(result).toMatchObject({ ok: false, issues: [{ code: "schema-invalid" }] });
       });
     }
-    for (const fixture of fixtureFiles(family, "rules")) {
+    for (const fixture of fixtureFiles(version, "rules")) {
       it(`matches rules/${fixture.file}`, () => {
         const { settings, permit, expect: expected } = fixture.json as {
           settings: unknown; permit?: SettingsPermitContext; expect: { code: string; path: string }[];
@@ -53,7 +64,7 @@ for (const family of families) {
 }
 
 it("keeps the hire cadence aligned while preserving schema parity and sanitises public notes by Unicode character", () => {
-  const input = fixtureFiles("trench-digger", "valid")[0].json as Record<string, unknown>;
+  const input = fixtureFiles("trench-digger.v1", "valid")[0].json as Record<string, unknown>;
   for (const cooldownHours of [5, 7]) {
     const result = readFarmhandSettings({ ...input, cooldownHours });
     expect(result.ok && hireCadenceIssue(result.settings)?.code).toBe("cadence-alignment");
@@ -65,13 +76,13 @@ it("keeps the hire cadence aligned while preserving schema parity and sanitises 
 
 
 it("rejects a trailing newline on a lowercase locator or public note", () => {
-  const fixture = fixtureFiles("weathervane", "valid")[0].json as Record<string, unknown>;
+  const fixture = fixtureFiles("weathervane.v1", "valid")[0].json as Record<string, unknown>;
   expect(readFarmhandSettings({ ...fixture, stable: `${fixture.stable}\n` })).toMatchObject({ ok: false });
   expect(readFarmhandSettings({ ...fixture, notes: "owner note\n" })).toMatchObject({ ok: false });
 });
 
 it("exposes News Gate on by default and preserves existing Trench Digger settings", () => {
-  const settings = fixtureFiles("trench-digger", "valid")[0].json as Record<string, unknown>;
+  const settings = fixtureFiles("trench-digger.v1", "valid")[0].json as Record<string, unknown>;
   expect(TRENCH_DIGGER_DEFAULTS.newsGate).toBe("on");
   expect(readFarmhandSettings(settings)).toEqual({ ok: true, settings });
   for (const newsGate of ["on", "off"]) {

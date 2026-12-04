@@ -1,0 +1,28 @@
+import type { Hex } from "viem";
+import { expect, it } from "vitest";
+import vectors from "../../../../../schemas/farmhands/costbasis-vectors.json";
+import { computePosition, evaluatePosition, fillFingerprint, sellAmount, sellGrantSize, type BasisFill } from "./costbasis";
+
+const pricesFrom = ({ assetE8, stableE8, ...decimals }: typeof vectors.cases[number]["prices"]) =>
+  ({ ...decimals, assetE8: BigInt(assetE8), stableE8: BigInt(stableE8) });
+
+it.each(vectors.cases)("matches cost-basis vector $name", ({ fills, prices, upPct, sellSharePct, expect: expected, error }) => {
+  const run = () => {
+    const position = computePosition(fills.map(({ side, paid, got }) => ({
+      side: side as BasisFill["side"], paid: BigInt(paid), got: BigInt(got),
+    })));
+    return { ...position, ...evaluatePosition(position, pricesFrom(prices), BigInt(upPct)),
+      sellAmount: sellAmount(position.units, BigInt(sellSharePct)) };
+  };
+  if (error) expect(run).toThrow(expect.objectContaining({ code: error }));
+  else expect(run()).toEqual(Object.fromEntries(Object.entries(expected!).map(([key, value]) =>
+    [key, typeof value === "boolean" ? value : BigInt(value)])));
+});
+
+it.each(vectors.sellGrant)("matches sell sizing vector $name", ({ buyBudget, prices, expect: expected }) => {
+  expect(sellGrantSize(BigInt(buyBudget), pricesFrom(prices))).toBe(BigInt(expected));
+});
+
+it.each(vectors.fingerprint)("matches fingerprint vector $name", ({ txHashes, expect: expected }) => {
+  expect(fillFingerprint(txHashes as Hex[])).toBe(expected);
+});

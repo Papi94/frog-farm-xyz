@@ -6,7 +6,7 @@ import { describeRevert } from "@/lib/revert";
 import { withRouteDeadline } from "@/lib/routeAvailability";
 import { buildBasketFromIntent, HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
 import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, type HireCheck } from "./chainFacts";
-import { hireCadenceIssue, readFarmhandSettings, settingsBasket } from "./validation";
+import { hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, type FarmhandSettings } from "./validation";
 import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type SettingsTransaction } from "./transaction";
 
 export type HireScope = { config: ChainConfig; vault: Address; account?: Address; ownerActions: boolean };
@@ -22,6 +22,8 @@ export type HireReview = {
   chainId: number;
   account?: Address;
   mode: "hire" | "settings-only";
+  /** The exact settings encoded in the reviewed transaction. */
+  settings?: FarmhandSettings;
   permit?: BasketPermit;
   transaction?: SettingsTransaction;
   simulation: "not-run" | "passed" | "failed";
@@ -48,12 +50,13 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
     code: code === "schema-invalid" ? code : "settings-invalid", severity: "blocking", path, text: `${path === "$" ? "Settings" : path.slice(1)}. ${message}`,
   })));
 
-  const entry = registry.roster.find(({ id }) => id === parsed.settings.farmhand);
+  const settings = request.mode === "hire" ? settingsForNewHire(parsed.settings) : parsed.settings;
+  const entry = registry.roster.find(({ id }) => id === settings.farmhand);
   if (entry?.mode !== "basket" || entry.availability !== "available") {
     return stop([{ code: "farmhand-unavailable", severity: "blocking", text: "This Farmhand is unavailable for hire on this network." }]);
   }
 
-  const cadence = hireCadenceIssue(parsed.settings);
+  const cadence = hireCadenceIssue(settings);
   if (cadence) return stop([{ code: "settings-invalid", severity: "blocking", text: cadence.message }]);
 
   const client = hireReadClient(config);
@@ -66,10 +69,10 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   try {
     const operator = request.operator ?? config.farmhandOperator;
     const stable = registry.settlement;
-    if (!operator || !stable || !sameToken(stable.address, parsed.settings.stable)) {
+    if (!operator || !stable || !sameToken(stable.address, settings.stable)) {
       throw new Error("Choose the chain’s configured settlement token and Farmhand operator.");
     }
-    const intents = settingsBasket(parsed.settings, stable.decimals);
+    const intents = settingsBasket(settings, stable.decimals);
     const assets = intents.map(({ token }) => {
       const asset = findHireAsset(registry, token);
       if (!asset) throw new Error(`${token} is not available in this chain’s basket registry.`);
@@ -82,7 +85,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
         ? { in: stable.address, out: assets[i].address } : { in: assets[i].address, out: stable.address }));
       const current = await readActiveHirePermit(client, { vault, operator, chainId: config.id, stableDecimals: stable.decimals, pairs, updateAdapter });
       if (!current) return stop([{ code: "rpc-unavailable", severity: "blocking", text: "Could not check the active Farmhand permits." }]);
-      const bound = readFarmhandSettings(parsed.settings, current);
+      const bound = readFarmhandSettings(settings, current);
       if (!bound.ok) return stop(bound.issues.map(({ code, path, message }) => {
         switch (code) {
           case "token-not-allowed": case "oracle-check-disabled": case "spread-above-default": case "staleness-above-default":
@@ -95,15 +98,15 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!current.updateAdapterEnabled) return stop([{
         code: "adapter-disabled", severity: "blocking", text: "A settings-only update requires the configured swap adapter to be enabled.",
       }]);
-      transaction = buildSettingsOnlyTransaction(vault, updateAdapter, parsed.settings);
+      transaction = buildSettingsOnlyTransaction(vault, updateAdapter, settings);
     } else {
-      if (parsed.settings.farmhand === "weathervane" && parsed.settings.schemaVersion === "1" && parsed.settings.comfort !== request.options.comfort.toLowerCase()) {
+      if (settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.comfort !== request.options.comfort.toLowerCase()) {
         throw new Error("Match the comfort level in the settings and permit.");
       }
       const { snapshot, checks: snapshotChecks } = await readHireSnapshot(client, { vault, owner: account, operator, stable, tokens: [stable, ...assets] });
       if (!snapshot || snapshotChecks.some(({ severity }) => severity === "blocking")) return stop(snapshotChecks);
-      permit = buildBasketFromIntent(registry, snapshot, parsed.settings, intents, request.options);
-      const bound = readFarmhandSettings(parsed.settings, {
+      permit = buildBasketFromIntent(registry, snapshot, settings, intents, request.options);
+      const bound = readFarmhandSettings(settings, {
         chainId: config.id, now: Number(snapshot.nowSeconds), stableDecimals: stable.decimals,
         grants: permit.grants.map(({ params }, i) => ({
           grantId: (snapshot.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut,
@@ -131,7 +134,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   const [routes, simulation] = await Promise.all([routeChecks, simulationCheck]);
   checks.push(...(routes ?? []), simulation);
   return {
-    ...identity, checks, permit, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
+    ...identity, checks, permit, settings, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
     canSign: checks.every(({ severity }) => severity !== "blocking"),
   };
 }

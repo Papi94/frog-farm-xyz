@@ -6,6 +6,7 @@ import { PERMIT_PRESETS, type PermitPreset } from "@/lib/permit";
 import { encodeSingleHop, encodeTokenPair, routeHash } from "@/lib/route";
 import { buildSetupCalls, DEFAULT_WINDOW_SECONDS, validateSetup, type TokenSettingInput } from "@/lib/vaultCalls";
 import type { BuiltGrant } from "../stockTrader";
+import { ceilDivide, chainlinkPriceE8, sellGrantSize } from "../costbasis/costbasis";
 import { MAX_HIRE_ASSETS, type HireCheck, type HirePrice, type HireSnapshot } from "./chainFacts";
 import { buildSettingsTransaction } from "./transaction";
 
@@ -20,6 +21,8 @@ export type BasketAssetIntent = {
   capUsd?: string;
   /** A strategy buys at this size. The permit must cover it. */
   requiredBuyStable?: string;
+  /** A take-profit sell is capped at the position the buy budget can acquire, with headroom. */
+  sellBudgetFromBuy?: boolean;
 };
 export type BasketAdjust = {
   buy?: TradeAdjust;
@@ -138,21 +141,41 @@ export function buildBasketFromIntent(
     const defaultBudget = presetBudget * weight / totalWeight;
     const encoding = adapter.routeEncoding;
     const v3Fee = encoding === "uniswap-v3-path" ? chooseV3Fee(registry, stable, asset, override?.v3Fee) : undefined;
+    let buyBudget: bigint | undefined;
     for (const side of intent.sides) {
       const [input, output] = side === "buy" ? [stable, asset] : [asset, stable];
       const adjust = override?.[side];
-      const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);
-      const ceiling = intent.capUsd === undefined ? maxUint128 : usd(intent.capUsd);
-      const preferredCap = adjust?.capUsd === undefined ? usd(preset.buy[0]) : usd(adjust.capUsd);
-      if (adjust?.capUsd !== undefined && preferredCap > ceiling) throw new Error(`The ${asset.symbol} cap exceeds the settings limit.`);
-      if (adjust?.capUsd !== undefined && preferredCap > budget) throw new Error(`The ${asset.symbol} cap exceeds its budget.`);
-      const cap = [preferredCap, ceiling, budget].reduce((a, b) => a < b ? a : b);
       const price = prices.get(input.address.toLowerCase());
       if (!price || price.answer <= 0n) throw new Error(`A fresh ${input.symbol} price is required to size the grant.`);
+      let maxAmountPerTrade: bigint;
+      let totalBudget: bigint;
+      let capUsd: bigint;
+      if (side === "sell" && intent.sellBudgetFromBuy) {
+        if (adjust?.budgetUsd !== undefined || adjust?.capUsd !== undefined) {
+          throw new Error(`The ${asset.symbol} take-profit sell cap and budget are sized from its buy budget.`);
+        }
+        const stablePrice = prices.get(stable.address.toLowerCase());
+        if (buyBudget === undefined || !stablePrice) throw new Error(`A priced ${asset.symbol} buy grant is required to size its exit.`);
+        totalBudget = sellGrantSize(buyBudget, {
+          assetE8: chainlinkPriceE8(price.answer, price.decimals), stableE8: chainlinkPriceE8(stablePrice.answer, stablePrice.decimals),
+          assetDecimals: asset.decimals, stableDecimals: stable.decimals,
+        });
+        maxAmountPerTrade = totalBudget;
+        capUsd = ceilDivide(totalBudget * price.answer * 10n ** BigInt(USD_DECIMALS), 10n ** BigInt(asset.decimals + price.decimals));
+      } else {
+        const budget = adjust?.budgetUsd === undefined ? defaultBudget : usd(adjust.budgetUsd);
+        const ceiling = intent.capUsd === undefined ? maxUint128 : usd(intent.capUsd);
+        const preferredCap = adjust?.capUsd === undefined ? usd(preset.buy[0]) : usd(adjust.capUsd);
+        if (adjust?.capUsd !== undefined && preferredCap > ceiling) throw new Error(`The ${asset.symbol} cap exceeds the settings limit.`);
+        if (adjust?.capUsd !== undefined && preferredCap > budget) throw new Error(`The ${asset.symbol} cap exceeds its budget.`);
+        capUsd = [preferredCap, ceiling, budget].reduce((a, b) => a < b ? a : b);
+        maxAmountPerTrade = rawFromUsd(capUsd, input, price);
+        totalBudget = rawFromUsd(budget, input, price);
+        if (side === "buy") buyBudget = totalBudget;
+      }
       const route = v3Fee !== undefined ? encodeSingleHop(input.address, v3Fee, output.address) : encodeTokenPair(input.address, output.address);
       const params = {
-        operator, adapter: adapter.address, tokenIn: input.address, tokenOut: output.address,
-        maxAmountPerTrade: rawFromUsd(cap, input, price), totalBudget: rawFromUsd(budget, input, price), expiry,
+        operator, adapter: adapter.address, tokenIn: input.address, tokenOut: output.address, maxAmountPerTrade, totalBudget, expiry,
         maxExecutionsPerWindow: adjust?.executionsPerWindow ?? perGrantExecutions, windowSeconds,
         routeHashes: [routeHash(route)],
       };
@@ -164,7 +187,7 @@ export function buildBasketFromIntent(
       }
       if (params.totalBudget > maxUint128 || params.maxAmountPerTrade > maxUint128) throw new Error(`The ${asset.symbol} raw limits exceed the vault’s amount range.`);
       grants.push({ side, encoding, route, params });
-      if (cap > maxUsd) maxUsd = cap;
+      if (capUsd > maxUsd) maxUsd = capUsd;
     }
   }
 

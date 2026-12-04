@@ -6,6 +6,7 @@ import { hederaTestnetConfig } from "@/config/chains";
 import settings from "../../../../../schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json";
 import { prepareHireReview, type HireScope } from "./prepare";
 import trenchDigger from "../../../../../schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json";
+import takeProfit from "../../../../../schemas/examples/farmhands/trench-digger.v2/valid/take-profit-stop.json";
 import disallowedToken from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/token-not-allowed.json";
 import highSpread from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/spread-above-default.json";
 import highStaleness from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/staleness-above-default.json";
@@ -157,9 +158,10 @@ function mockHireRpc(scope: HireScope, settings: unknown, caps: readonly bigint[
 
 it("prepares and simulates a complete Trench Digger hire against mocked JSON-RPC", async () => {
   const settings = { ...trenchDigger, ...TRENCH_DIGGER_DEFAULTS };
-  const { simulated, quotes } = mockHireRpc(scope, settings, [100_000_000n]);
+  const signedSettings = { ...settings, schemaVersion: "2", rulebook: "trench-digger-2.0.0", exit: { mode: "hold" } };
+  const { simulated, quotes } = mockHireRpc(scope, signedSettings, [100_000_000n]);
   const result = await prepareHireReview(scope, { mode: "hire", settings, options: { comfort: "Standard" } });
-  expect(result).toMatchObject({ canSign: true, simulation: "passed" });
+  expect(result).toMatchObject({ canSign: true, simulation: "passed", settings: signedSettings });
   expect(result.checks.map(({ code }) => code)).toEqual([
     "feed-fresh", "feed-fresh", "operator-funded", "route-exists", "quote-passes", "simulation-passed",
   ]);
@@ -179,6 +181,29 @@ const secondaryAsset = {
 const weathervaneScope: HireScope = {
   ...scope, config: { ...scope.config, tokens: [...scope.config.tokens, secondaryAsset] },
 };
+
+it("sizes one exact take-profit sell grant per asset from its signed buy budget", async () => {
+  const settings = { ...takeProfit, assets: [primaryAsset.address.toLowerCase(), secondaryAsset.address] };
+  const { simulated } = mockHireRpc(weathervaneScope, settings, [100_000_000n, 440_000n, 100_000_000n, 11_000_000n]);
+  const review = await prepareHireReview(weathervaneScope, { mode: "hire", settings, options: {
+    comfort: "Standard", overrides: {
+      [primaryAsset.address]: { buy: { budgetUsd: "200" } },
+      [secondaryAsset.address]: { buy: { budgetUsd: "200" } },
+    },
+  } });
+
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", settings });
+  expect(review.permit?.grants.map(({ side, params }) => [side, params.tokenIn.toLowerCase(), params.maxAmountPerTrade, params.totalBudget])).toEqual([
+    ["buy", settings.stable, 100_000_000n, 200_000_000n],
+    ["sell", settings.assets[0], 440_000n, 440_000n],
+    ["buy", settings.stable, 100_000_000n, 200_000_000n],
+    ["sell", settings.assets[1], 11_000_000n, 11_000_000n],
+  ]);
+  const [setAdapter, setTokens, grant] = review.transaction!.inner.map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+  expect([setAdapter.functionName, setTokens.functionName, grant.functionName]).toEqual(["setAdapter", "setTokens", "grant"]);
+  expect(grant.args?.[0]).toEqual(review.permit?.grants.map(({ params }) => params));
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
 
 function weathervaneSettings(secondaryTarget: number): WeathervaneSettings {
   return {
