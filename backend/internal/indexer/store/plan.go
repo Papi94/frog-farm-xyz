@@ -113,6 +113,7 @@ func (s *Store) SetPlanConfig(c PlanConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.planCfg = c
+	s.planCfgGen++
 }
 
 // PlanInput is everything the state machine reads for one vault.
@@ -373,7 +374,9 @@ func EvaluatePlans(in PlanInput) VaultPlans {
 	return out
 }
 
-// newer orders reports by checkedAt, then receivedAt, then sequence, then grant ID.
+// newer reports whether a comes after b in the one report order the plan reads use: checkedAt, then receivedAt,
+// then sequence, then grant ID as a number. A nil b is older than anything. The same order picks the newest report
+// on one grant (the store index and newestOf) and across grants, as plan-state-vectors.json documents.
 func newer(a, b *PlanReportInput) bool {
 	if b == nil {
 		return true
@@ -384,20 +387,20 @@ func newer(a, b *PlanReportInput) bool {
 	if a.ReceivedAt != b.ReceivedAt {
 		return a.ReceivedAt > b.ReceivedAt
 	}
-	if a.GrantID != b.GrantID {
-		if len(a.GrantID) != len(b.GrantID) {
-			return len(a.GrantID) > len(b.GrantID)
-		}
-		return a.GrantID > b.GrantID
+	if a.Sequence != b.Sequence {
+		return a.Sequence > b.Sequence
 	}
-	return a.Sequence > b.Sequence
+	if len(a.GrantID) != len(b.GrantID) {
+		return len(a.GrantID) > len(b.GrantID)
+	}
+	return a.GrantID > b.GrantID
 }
 
-// newestOf returns the report of kind with the highest sequence on a grant.
+// newestOf returns the newest report of kind on one grant.
 func newestOf(rs []*PlanReportInput, kind string) *PlanReportInput {
 	var best *PlanReportInput
 	for _, r := range rs {
-		if r.Kind == kind && (best == nil || r.Sequence > best.Sequence) {
+		if r.Kind == kind && newer(r, best) {
 			best = r
 		}
 	}
@@ -671,6 +674,15 @@ type planIndex struct {
 	info     map[*Report]reportInfo
 	latest   map[StreamKey]*streamLatest
 	txEvents map[common.Address][]txEvent
+	// gen counts changes per vault (a vault event or a report on it), so a cached activity feed knows it is stale.
+	gen map[common.Address]uint64
+}
+
+func (ix *planIndex) bump(v common.Address) {
+	if ix.gen == nil {
+		ix.gen = map[common.Address]uint64{}
+	}
+	ix.gen[v]++
 }
 
 type streamLatest struct {
@@ -682,6 +694,7 @@ func (ix *planIndex) onReport(r *Report) {
 		ix.info = map[*Report]reportInfo{}
 		ix.latest = map[StreamKey]*streamLatest{}
 	}
+	ix.bump(r.Parsed.Vault)
 	info := parseReportInfo(r.Parsed.Kind, r.Record.PayloadBase64)
 	ix.info[r] = info
 	if info.SchemaVersion != "2" {
@@ -693,13 +706,22 @@ func (ix *planIndex) onReport(r *Report) {
 		l = &streamLatest{}
 		ix.latest[k] = l
 	}
+	// Keep the newest by the plan report order, not by sequence alone, so the store and EvaluatePlans agree.
+	in := ix.reportInput(r)
+	isNewer := func(cur *Report) bool {
+		if cur == nil {
+			return true
+		}
+		c := ix.reportInput(cur)
+		return newer(&in, &c)
+	}
 	switch r.Parsed.Kind {
 	case report.KindHold:
-		if l.hold == nil || r.Parsed.Sequence > l.hold.Parsed.Sequence {
+		if isNewer(l.hold) {
 			l.hold = r
 		}
 	case report.KindDecision:
-		if l.decision == nil || r.Parsed.Sequence > l.decision.Parsed.Sequence {
+		if isNewer(l.decision) {
 			l.decision = r
 		}
 	}

@@ -11,7 +11,11 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
+
+func vaultEventByName(name string) common.Hash { return vault.ABI.Events[name].ID }
 
 type vecGrant struct {
 	GrantID           string         `json:"grantId"`
@@ -262,5 +266,53 @@ func TestMinTradeRaw(t *testing.T) {
 		if got := minTradeRaw(nil, c.dec).String(); got != c.want {
 			t.Errorf("decimals %v: %s, want %s", c.dec, got, c.want)
 		}
+	}
+}
+
+func TestNewerOrder(t *testing.T) {
+	r := func(checked, received, seq uint64, grant string) *PlanReportInput {
+		return &PlanReportInput{CheckedAt: checked, ReceivedAt: received, Sequence: seq, GrantID: grant}
+	}
+	for _, c := range []struct {
+		name string
+		a, b *PlanReportInput
+	}{
+		{"checkedAt first", r(2, 1, 1, "1"), r(1, 9, 9, "9")},
+		{"then receivedAt", r(1, 2, 1, "1"), r(1, 1, 9, "9")},
+		{"then sequence", r(1, 1, 2, "1"), r(1, 1, 1, "9")},
+		{"then grant id as a number", r(1, 1, 1, "10"), r(1, 1, 1, "9")},
+	} {
+		if !newer(c.a, c.b) || newer(c.b, c.a) {
+			t.Errorf("%s: order is wrong", c.name)
+		}
+	}
+	if !newer(r(0, 0, 0, "1"), nil) || newer(r(1, 1, 1, "1"), r(1, 1, 1, "1")) {
+		t.Error("nil or equal handling is wrong")
+	}
+	// newestOf uses the same order, not the sequence alone.
+	got := newestOf([]*PlanReportInput{{Kind: "hold", CheckedAt: 5, Sequence: 1}, {Kind: "hold", CheckedAt: 4, Sequence: 2}}, "hold")
+	if got.Sequence != 1 {
+		t.Errorf("newestOf picked sequence %d", got.Sequence)
+	}
+}
+
+func TestVaultEventCap(t *testing.T) {
+	var ix planIndex
+	v := common.Address{1}
+	revoked := vaultEventByName("GrantRevoked")
+	for i := 0; i <= MaxVaultEvents; i++ {
+		// Two events per transaction, so the cut must move to a transaction boundary.
+		ix.onVaultLog(v, "GrantRevoked", RawLog{Address: v, Topics: []common.Hash{revoked, common.BigToHash(big.NewInt(int64(i + 1)))},
+			Block: uint64(i / 2), TxHash: common.BigToHash(big.NewInt(int64(i / 2))), Index: uint(i % 2)})
+	}
+	evs := ix.txEvents[v]
+	if len(evs) > MaxVaultEvents*3/4+1 || len(evs) < MaxVaultEvents/2 {
+		t.Fatalf("%d events kept", len(evs))
+	}
+	if evs[0].LogIndex != 0 {
+		t.Errorf("the cut split a transaction: first kept event has logIndex %d", evs[0].LogIndex)
+	}
+	if ix.gen[v] != MaxVaultEvents+1 {
+		t.Errorf("gen %d", ix.gen[v])
 	}
 }

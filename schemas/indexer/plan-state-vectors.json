@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "status": "filled",
   "filledBy": "B3 (backend/internal/indexer/store/plan.go, TestPlanStateVectors). C2 and C3 consume it (lib/indexer/liveness.ts, planActions).",
-  "format": "Each case has input and want. input: now (unix seconds); minTradeUsdE6; houseOperators; stables [{address, decimals}]; grants[] in creation order {grantId, operator, tokenIn, tokenOut, maxAmountPerTrade, totalBudget, spent, expiry, revoked, revokedBlock, revokedAt, createdTx, createdBlock, createdAt}; settings[] the valid settings records in chain order {txHash, block, blockTime, farmhand, schema, settingsHash, stable}; reports[] {grantId, sequence, kind, schemaVersion, state, reasonCode, checkedAt, nextCheckAt, receivedAt}, where v1 reports have null state and times and never count; balances {token: raw}. want: the current plan {planId, kind, farmhand, settingsHash, state, activity, endReason, liveness, latest {grantId, sequence, reasonCode}, replacedPlanId} and previousPlans [{planId, endReason}] newest first; every member is null and previousPlans empty when there is no plan. Rules: grants group into plans by createdTx; a plan is hosted when a grant names a house operator, else byo, and a hosted plan's farmhand and settingsHash come from the valid settings of its tx (updated by later valid records for the same farmhand before the next hire). The stable is the settings stable, else the first configured stable a grant trades; a grant is a sell grant when its tokenOut is the stable, else a buy grant. Per asset the primary grant is the first live buy grant, else the first live sell grant, else the first buy grant. The asset's latest report is the newest (checkedAt, receivedAt, sequence) of the v2 holds on its primary grant and the v2 decisions on any of its grants; the plan's latest is the newest of those. Liveness uses the newest v2 hold or decision on any plan grant. A hire replaces the previous plan when that plan had a grant not revoked before the hire block and not expired at the hire time. minTrade in raw units is minTradeUsdE6 x 10^decimals / 10^6, or 0 when the stable's decimals are not configured. no-cash needs a live buy grant, a byo or trench-digger plan, and a known stable balance below minTrade.",
+  "format": "Each case has input and want. input: now (unix seconds); minTradeUsdE6; houseOperators; stables [{address, decimals}]; grants[] in creation order {grantId, operator, tokenIn, tokenOut, maxAmountPerTrade, totalBudget, spent, expiry, revoked, revokedBlock, revokedAt, createdTx, createdBlock, createdAt}; settings[] the valid settings records in chain order {txHash, block, blockTime, farmhand, schema, settingsHash, stable}; reports[] {grantId, sequence, kind, schemaVersion, state, reasonCode, checkedAt, nextCheckAt, receivedAt}, where v1 reports have null state and times and never count; balances {token: raw}. want: the current plan {planId, kind, farmhand, settingsHash, state, activity, endReason, liveness, latest {grantId, sequence, reasonCode}, replacedPlanId} and previousPlans [{planId, endReason}] newest first; every member is null and previousPlans empty when there is no plan. Rules: grants group into plans by createdTx; a plan is hosted when a grant names a house operator, else byo, and a hosted plan's farmhand and settingsHash come from the valid settings of its tx (updated by later valid records for the same farmhand before the next hire). The stable is the settings stable, else the first configured stable a grant trades; a grant is a sell grant when its tokenOut is the stable, else a buy grant. Per asset the primary grant is the first live buy grant, else the first live sell grant, else the first buy grant. Reports are ordered by checkedAt, then receivedAt, then sequence, then grantId as a number; newest means greatest in that order, including between two reports on one grant. The asset's latest report is the newest of the v2 holds on its primary grant and the v2 decisions on any of its grants; the plan's latest is the newest of those. Liveness uses the newest v2 hold or decision on any plan grant. A hire replaces the previous plan when that plan had a grant not revoked before the hire block and not expired at the hire time. minTrade in raw units is minTradeUsdE6 x 10^decimals / 10^6, or 0 when the stable's decimals are not configured. no-cash needs a live buy grant, a byo or trench-digger plan, and a known stable balance below minTrade.",
   "cases": [
     {
       "name": "no-plan",
@@ -3436,6 +3436,201 @@
           "grantId": "7",
           "sequence": "5",
           "reasonCode": "no-dip"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "report-order-ties",
+      "description": "Equal checkedAt: the later receivedAt wins (hold 4 over hold 5); equal checkedAt and receivedAt: the higher sequence wins (decision 6 over hold 4).",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "5",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          },
+          {
+            "grantId": "7",
+            "sequence": "4",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "paused",
+            "reasonCode": "cooldown",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388545"
+          },
+          {
+            "grantId": "7",
+            "sequence": "6",
+            "kind": "decision",
+            "schemaVersion": "2",
+            "state": "buying",
+            "reasonCode": "dip-buy",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388545"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "state": "running",
+        "activity": "buying",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "6",
+          "reasonCode": "dip-buy"
+        },
+        "replacedPlanId": null,
+        "previousPlans": []
+      }
+    },
+    {
+      "name": "report-order-out-of-sequence",
+      "description": "A lower sequence with a later checkedAt is newer: order is checkedAt, then receivedAt, then sequence, never sequence alone.",
+      "input": {
+        "now": "1796388600",
+        "minTradeUsdE6": "5000000",
+        "houseOperators": [
+          "0x8959000000000000000000000000000000d05b00"
+        ],
+        "stables": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "decimals": 6
+          }
+        ],
+        "grants": [
+          {
+            "grantId": "7",
+            "operator": "0x8959000000000000000000000000000000d05b00",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "maxAmountPerTrade": "50000000",
+            "totalBudget": "200000000",
+            "spent": "0",
+            "expiry": "1798949268",
+            "revoked": false,
+            "revokedBlock": 0,
+            "revokedAt": "0",
+            "createdTx": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "createdBlock": 43905462,
+            "createdAt": "1796357293"
+          }
+        ],
+        "settings": [
+          {
+            "txHash": "0x3939393939393939393939393939393939393939393939393939393939393939",
+            "block": 43905462,
+            "blockTime": "1796357293",
+            "farmhand": "trench-digger",
+            "schema": "trench-digger.v2",
+            "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+            "stable": "0x600d000000000000000000000000000000000001"
+          }
+        ],
+        "reports": [
+          {
+            "grantId": "7",
+            "sequence": "9",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "waiting",
+            "reasonCode": "no-dip",
+            "checkedAt": "1796388240",
+            "nextCheckAt": "1796388540",
+            "receivedAt": "1796388242"
+          },
+          {
+            "grantId": "7",
+            "sequence": "8",
+            "kind": "hold",
+            "schemaVersion": "2",
+            "state": "paused",
+            "reasonCode": "cooldown",
+            "checkedAt": "1796388540",
+            "nextCheckAt": "1796388840",
+            "receivedAt": "1796388542"
+          }
+        ],
+        "balances": {}
+      },
+      "want": {
+        "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+        "kind": "hosted",
+        "farmhand": "trench-digger",
+        "settingsHash": "0x5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c",
+        "state": "running",
+        "activity": "paused",
+        "endReason": null,
+        "liveness": {
+          "status": "live",
+          "lastCheckAt": "1796388540",
+          "nextCheckAt": "1796388840"
+        },
+        "latest": {
+          "grantId": "7",
+          "sequence": "8",
+          "reasonCode": "cooldown"
         },
         "replacedPlanId": null,
         "previousPlans": []

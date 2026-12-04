@@ -76,17 +76,20 @@ type File struct {
 	MinTradeUsdE6 string `json:"minTradeUsdE6,omitempty"`
 }
 
-// Stable is one configured cash token.
+// Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
+// the minimum trade to a few raw units.
 type Stable struct {
 	Address  common.Address `json:"address"`
-	Decimals uint8          `json:"decimals"`
+	Decimals *uint8         `json:"decimals"`
 }
 
 // PlanConfig returns the plan index configuration. Balances are wired by the caller.
 func (f File) PlanConfig() store.PlanConfig {
 	c := store.PlanConfig{HouseOperators: append([]common.Address(nil), f.HouseOperators...)}
 	for _, s := range f.Stables {
-		c.Stables = append(c.Stables, store.Stable{Address: s.Address, Decimals: s.Decimals})
+		if s.Decimals != nil {
+			c.Stables = append(c.Stables, store.Stable{Address: s.Address, Decimals: *s.Decimals})
+		}
 	}
 	if v, ok := new(big.Int).SetString(f.MinTradeUsdE6, 10); ok {
 		c.MinTradeUsdE6 = v
@@ -263,7 +266,10 @@ func (f File) validatePlan() error {
 	}
 	seen = map[common.Address]bool{}
 	for _, s := range f.Stables {
-		if s.Address == (common.Address{}) || seen[s.Address] || s.Decimals > 36 {
+		if s.Decimals == nil {
+			return errors.New("stables: every entry needs decimals")
+		}
+		if s.Address == (common.Address{}) || seen[s.Address] || *s.Decimals > 36 {
 			return errors.New("stables has a zero or repeated address, or decimals above 36")
 		}
 		seen[s.Address] = true

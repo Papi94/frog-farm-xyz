@@ -120,6 +120,8 @@ func TestPlanConfig(t *testing.T) {
 		"repeated operator": `"houseOperators": ["` + op + `", "` + op + `"]`,
 		"repeated stable":   `"stables": [{"address": "` + usdc + `", "decimals": 6}, {"address": "` + usdc + `", "decimals": 6}]`,
 		"huge decimals":     `"stables": [{"address": "` + usdc + `", "decimals": 77}]`,
+		"missing decimals":  `"stables": [{"address": "` + usdc + `"}]`,
+		"null decimals":     `"stables": [{"address": "` + usdc + `", "decimals": null}]`,
 		"number min trade":  `"minTradeUsdE6": 5000000`,
 		"signed min trade":  `"minTradeUsdE6": "-1"`,
 		"unknown stable":    `"stables": [{"address": "` + usdc + `", "decimals": 6, "symbol": "x"}]`,
@@ -127,5 +129,13 @@ func TestPlanConfig(t *testing.T) {
 		if _, err := Parse(with(extra)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	// An explicit 0 is a real value (a whole-unit token) and is kept.
+	f, err = Parse(with(`"stables": [{"address": "` + usdc + `", "decimals": 0}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pc := f.PlanConfig(); len(pc.Stables) != 1 || pc.Stables[0].Decimals != 0 {
+		t.Fatalf("explicit 0 decimals: %+v", pc.Stables)
 	}
 }

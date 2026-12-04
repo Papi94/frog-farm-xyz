@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -287,6 +288,21 @@ func TestActivityAndHeartbeat(t *testing.T) {
 		len(plans.Previous) != 1 || plans.Previous[0].EndReason != store.EndReplaced {
 		t.Fatalf("plans: %+v", plans)
 	}
+	// The cached feed is rebuilt when the vault changes: a seventh no-dip hold is not possible after the run broke,
+	// but another take-profit-waiting hold extends that run, and a new owner call adds an item.
+	commitReport(t, st, 3, 11, report.KindHold, holdV2("holding", "take-profit-waiting", t0+3100, 3), t0+3101)
+	if err := st.CommitChain(store.ChainBatch{From: 21, To: 21, ToHash: it.BlockHash(21), Logs: []store.RawLog{
+		ownerCall(t, it.At{Block: 21, Time: t0 + 3200, Tx: common.HexToHash("0x" + strings.Repeat("5b", 32))}),
+	}}, true); err != nil {
+		t.Fatal(err)
+	}
+	again, _, _ := st.Activity(planVlt, "", 100)
+	b, _ = json.Marshal(again.Items)
+	var after []map[string]any
+	json.Unmarshal(b, &after)
+	if len(after) != len(items)+1 || after[0]["kind"] != "owner-call" || after[1]["id"] != "checks:3:9-11" || after[1]["count"] != "3" {
+		t.Fatalf("feed after changes: %d items, head %v %v", len(after), after[0], after[1])
+	}
 	if _, found, err := st.Activity(common.Address{9}, "", 10); err != nil || found {
 		t.Fatalf("unknown vault: %v %v", found, err)
 	}
@@ -328,7 +344,9 @@ func TestHeartbeatP95(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st2.Close()
-	st2.SetPlanConfig(store.PlanConfig{HouseOperators: []common.Address{house}, Stables: []store.Stable{{Address: stableT, Decimals: 0}}})
+	// A balance source like B4's cached balanceOf, so no-cash is evaluated on every heartbeat.
+	st2.SetPlanConfig(store.PlanConfig{HouseOperators: []common.Address{house}, Stables: []store.Stable{{Address: stableT, Decimals: 0}},
+		Balances: func(common.Address, common.Address) (*big.Int, bool) { return big.NewInt(1_000_000), true }})
 	if n, _ := st2.Reports(planVlt, "3", store.Page{Limit: 1}); len(n) != 1 {
 		t.Fatal("no reports after replay")
 	}
@@ -414,5 +432,17 @@ func BenchmarkHeartbeat10k(b *testing.B) {
 		if _, err := json.Marshal(hb); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestStoreReportOrder checks that the store's newest report per stream follows the plan report order: a hold
+// with a lower sequence but a later checkedAt stays the latest.
+func TestStoreReportOrder(t *testing.T) {
+	st := planFixture(t)
+	commitReport(t, st, 3, 1, report.KindHold, holdV2("paused", "cooldown", t0+1000, 1), t0+1001)
+	commitReport(t, st, 3, 2, report.KindHold, holdV2("waiting", "no-dip", t0+500, 1), t0+1002)
+	plans, _ := st.Plans(planVlt, t0+1100)
+	if l := plans.Current.Latest; l == nil || l.Sequence != 1 || plans.Current.Activity != store.ActivityPaused {
+		t.Fatalf("latest %+v activity %s", l, plans.Current.Activity)
 	}
 }

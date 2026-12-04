@@ -79,8 +79,11 @@ type Store struct {
 	// persistedTo is the last block covered by a persisted chain batch, or StartBlock-1 before the first one.
 	persistedTo  uint64
 	hasPersisted bool
-	// planCfg configures the plan, heartbeat, and activity reads (SetPlanConfig).
-	planCfg PlanConfig
+	// planCfg configures the plan, heartbeat, and activity reads (SetPlanConfig); planCfgGen counts its changes.
+	planCfg    PlanConfig
+	planCfgGen uint64
+	// feeds caches each vault's built activity feed (activity.go).
+	feeds feedCache
 }
 
 // Open opens or creates the store in dir and replays it.

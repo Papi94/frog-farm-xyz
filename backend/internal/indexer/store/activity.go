@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -31,7 +32,26 @@ const (
 	// ActivityDefaultLimit and ActivityMaxLimit bound ?limit on /activity.
 	ActivityDefaultLimit = 30
 	ActivityMaxLimit     = 100
+	// MaxVaultEvents bounds the decoded vault events kept per vault for hire, stop, settings-update, and owner-call
+	// items. Past it the oldest transactions' events are dropped, so those items leave the feed; plans, grants,
+	// trades, and reports are unaffected because they come from the base state.
+	MaxVaultEvents = 20_000
+	// MaxActivityItems bounds a vault's feed: only the newest items are served and cached.
+	MaxActivityItems = 10_000
 )
+
+// feedCache holds each vault's built and sorted activity feed with the change counters it was built at. A request
+// reuses the feed until the vault changes or the plan configuration does, so /activity costs one page copy, not a
+// rebuild of the vault's history.
+type feedCache struct {
+	mu    sync.Mutex
+	feeds map[common.Address]*cachedFeed
+}
+
+type cachedFeed struct {
+	gen, cfgGen uint64
+	items       []activityItem
+}
 
 // txEvent is one decoded vault event, kept per vault in chain order for the activity feed.
 type txEvent struct {
@@ -128,8 +148,18 @@ func (ix *planIndex) onVaultLog(v common.Address, name string, l RawLog) {
 	if ix.txEvents == nil {
 		ix.txEvents = map[common.Address][]txEvent{}
 	}
-	ix.txEvents[v] = append(ix.txEvents[v], txEvent{Name: name, Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash,
+	ix.bump(v)
+	evs := append(ix.txEvents[v], txEvent{Name: name, Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash,
 		LogIndex: l.Index, Args: args})
+	if len(evs) > MaxVaultEvents {
+		// Drop the oldest quarter, rounded up to a transaction boundary, into a new array so the memory is freed.
+		drop := len(evs) / 4
+		for drop < len(evs)-1 && evs[drop].TxHash == evs[drop-1].TxHash && evs[drop].Block == evs[drop-1].Block {
+			drop++
+		}
+		evs = append([]txEvent(nil), evs[drop:]...)
+	}
+	ix.txEvents[v] = evs
 }
 
 // HeartbeatLiveness is the liveness object of heartbeat.v1.
@@ -402,13 +432,7 @@ func (s *Store) Activity(vaultAddr common.Address, cursor string, limit int) (Ac
 	if v == nil {
 		return ActivityPage{}, false, nil
 	}
-	items := s.activityLocked(v)
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].time != items[j].time {
-			return items[i].time > items[j].time
-		}
-		return items[i].key > items[j].key
-	})
+	items := s.feedLocked(v)
 	page := ActivityPage{Items: []any{}}
 	start := 0
 	if cursor != "" {
@@ -426,6 +450,35 @@ func (s *Store) Activity(vaultAddr common.Address, cursor string, limit int) (Ac
 		page.NextCursor = &c
 	}
 	return page, true, nil
+}
+
+// feedLocked returns the vault's sorted feed from the cache, building it when the vault or the configuration
+// changed since. The caller holds the read lock, so the counters cannot move while the feed is built.
+func (s *Store) feedLocked(v *vaultState) []activityItem {
+	gen := s.st.plan.gen[v.Address]
+	s.feeds.mu.Lock()
+	if f := s.feeds.feeds[v.Address]; f != nil && f.gen == gen && f.cfgGen == s.planCfgGen {
+		s.feeds.mu.Unlock()
+		return f.items
+	}
+	s.feeds.mu.Unlock()
+	items := s.activityLocked(v)
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].time != items[j].time {
+			return items[i].time > items[j].time
+		}
+		return items[i].key > items[j].key
+	})
+	if len(items) > MaxActivityItems {
+		items = append([]activityItem(nil), items[:MaxActivityItems]...)
+	}
+	s.feeds.mu.Lock()
+	if s.feeds.feeds == nil {
+		s.feeds.feeds = map[common.Address]*cachedFeed{}
+	}
+	s.feeds.feeds[v.Address] = &cachedFeed{gen: gen, cfgGen: s.planCfgGen, items: items}
+	s.feeds.mu.Unlock()
+	return items
 }
 
 func (s *Store) activityLocked(v *vaultState) []activityItem {
