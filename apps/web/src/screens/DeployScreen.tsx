@@ -4,12 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { getAddress, isAddress, parseEventLogs, type Address } from "viem";
-import { useConfig, usePublicClient } from "wagmi";
+import { useConfig, useConnection, usePublicClient, useSwitchChain } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultFactoryAbi } from "@/abi";
+import { art } from "@/art/manifest";
 import { useFarm, vaultHref } from "@/components/FarmContext";
+import { ConnectWalletModal } from "@/components/GameModals";
 import { Icon } from "@/components/icons";
-import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, Stepper, TxStatus } from "@/components/ui";
+import { SpotArt } from "@/components/SpotArt";
+import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, TxStatus } from "@/components/ui";
+import { chainConfigs } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { useTx, useWatchedVaults } from "@/lib/hooks";
@@ -17,18 +22,25 @@ import { useTx, useWatchedVaults } from "@/lib/hooks";
 const NAME_KEY = (chainId: number, vault: Address) => `frogfarm:name:${chainId}:${vault.toLowerCase()}`;
 
 export function DeployScreen() {
-  const { config, account, canSign, demo } = useFarm();
+  const { config, account, canSign, pickChain } = useFarm();
+  const { isConnected } = useConnection();
+  const { mutate: switchChain } = useSwitchChain();
   const router = useRouter();
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
   const watched = useWatchedVaults(config.id, account);
-  const [name, setName] = useState("Meadow Field");
+
+  // Never invent a default farm name; blank honestly displays the real vault address.
+  const [name, setName] = useState("");
   const [manual, setManual] = useState("");
   const [checking, setChecking] = useState(false);
   const [addError, setAddError] = useState<string>();
+  const [connectOpen, setConnectOpen] = useState(false);
   const [createdField, setCreatedField] = useState<{ address: Address; chainId: number; owner: Address }>();
   const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField.address : undefined;
+
+  const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
   const open = (vault: Address, fieldName?: string) => {
     if (fieldName?.trim()) window.localStorage.setItem(NAME_KEY(config.id, vault), fieldName.trim().slice(0, 40));
@@ -40,7 +52,13 @@ export function DeployScreen() {
     setCreatedField(undefined);
     const factory = config.factory;
     const outcome = await tx.run(config.id, () =>
-      writeContract(wagmiConfig, { chainId: config.id, address: factory, abi: frogVaultFactoryAbi, functionName: "createVault", args: [account] }),
+      writeContract(wagmiConfig, {
+        chainId: config.id as SupportedChainId,
+        address: factory,
+        abi: frogVaultFactoryAbi,
+        functionName: "createVault",
+        args: [account],
+      }),
     );
     if (outcome.kind !== "confirmed") return;
     const [created] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: outcome.receipt.logs }).filter(
@@ -57,7 +75,7 @@ export function DeployScreen() {
   const add = async () => {
     setAddError(undefined);
     const text = manual.trim();
-    if (!isAddress(text, { strict: false })) return setAddError("Enter a vault address.");
+    if (!isAddress(text, { strict: false })) return setAddError("Enter a valid 0x vault address.");
     const vault = getAddress(text);
     if (!client) return;
     setChecking(true);
@@ -76,76 +94,136 @@ export function DeployScreen() {
 
   return (
     <>
-      <PageHeading eyebrow="Plant a new field" title="Create your field" description="A field on the map. A vault you own on-chain." />
-      <Stepper current={0} labels={["Configure", "Review", "Sign & create"]} />
+      <PageHeading
+        eyebrow="Plant a farm"
+        title="Plant your first farm"
+        description="Creates your own personal smart vault on-chain. Only your wallet can withdraw tokens or sign a Farmhand’s permit."
+      />
       <div className="flow-two-columns">
         <section className="vault-ledger ledger-form">
           <header className="vault-ledger-rail">
-            <h2><Icon name="field" /> Field registration</h2>
+            <h2>
+              <Icon name="sprout" /> New farm deed
+            </h2>
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
           <div className="stack ledger-form-body">
+            <div className="game-modal-intro">
+              <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
+              <p className="game-modal-lead">
+                Your farm starts empty, with no tools enabled and no Farmhands hired. You decide what goes in the barn and who gets a permit.
+              </p>
+            </div>
+
+            {!config.factory && (
+              <Notice kind="warning">
+                <strong>{config.name} isn&apos;t deployed yet.</strong>{" "}
+                {liveChains.length > 0
+                  ? "Switch to a live testnet to plant a real farm on-chain."
+                  : "No FrogVaultFactory address is configured in this environment yet."}
+                {liveChains.length > 0 && (
+                  <div className="game-inline-switches">
+                    {liveChains.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="game-btn game-btn-wood game-btn-sm"
+                        onClick={() => {
+                          pickChain(c.id);
+                          if (isConnected) switchChain({ chainId: c.id as SupportedChainId });
+                        }}
+                      >
+                        Switch to {c.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Notice>
+            )}
+
             <label className="field">
-              <span>Field name</span>
-              <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
-              <small>A display name for your farm map, kept in this browser. Vaults have no on-chain name.</small>
+              <span>Personal label (optional)</span>
+              <input
+                value={name}
+                maxLength={40}
+                placeholder="Leave blank to show the vault address"
+                onChange={(e) => setName(e.target.value)}
+              />
+              <small>Kept only in this browser. Vaults have no on-chain name.</small>
             </label>
-            <label className="field">
-              <span>Vault owner</span>
-              <input className="mono" value={account ?? "Connect a wallet"} readOnly />
-              <small>Only this owner controls withdrawals, adapters, the token whitelist, grants and revocation.</small>
-            </label>
-            <details className="flow-envelope" open>
+
+            <details className="game-fine-print">
               <summary>
-                <Icon name="layers" /> {config.name} deployment record
+                <Icon name="eye" /> Read the fine print ({config.name} deployment record)
               </summary>
-              <div className="ff-advanced">
+              <div className="game-fine-print-body">
                 <Kv
                   rows={[
+                    ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],
                     ["Chain ID", String(config.id)],
-                    ["Factory", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not configured"],
+                    ["Factory", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
                     ["Function", "createVault(owner)"],
-                    ["Sequencer uptime feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this chain"],
-                    ["Adapters at creation", "None enabled"],
-                    ["Grants at creation", "None"],
-                    ["Starting balance", "Empty"],
+                    ["Sequencer uptime feed", config.sequencerUptimeFeed ? <AddressText key="s" config={config} address={config.sequencerUptimeFeed} /> : "None on this network"],
+                    ["Starting state", "Empty · 0 adapters · 0 permits"],
                   ]}
                 />
               </div>
             </details>
-            {demo && <Notice kind="info">Demo data: no vault is deployed. The sample farm already has four fields.</Notice>}
-            {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
+
             <div className="flow-form-submit">
               <p>
                 <Icon name="eye" /> Your wallet shows the exact factory call before signing.
               </p>
-              <button type="button" className="btn btn-primary" onClick={create} disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}>
-                Create vault on {config.name}
-              </button>
+              {!account ? (
+                <button type="button" className="game-btn game-btn-gold" onClick={() => setConnectOpen(true)}>
+                  <Icon name="wallet" /> Connect wallet first
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold"
+                  onClick={create}
+                  disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}
+                >
+                  <Icon name="sprout" /> Plant farm on {config.name}
+                </button>
+              )}
             </div>
+
             {(!createdField || createdHere) && <TxStatus config={config} state={tx.state} />}
             {createdHere && (
               <div className="actions">
-                <Link className="btn btn-primary" href={vaultHref("/permissions", createdHere)}>Hire your first Farmhand</Link>
-                <Link className="text-link" href={vaultHref("/vault", createdHere)}>Inspect vault</Link>
+                <Link className="game-btn game-btn-gold" href={vaultHref("/vault", createdHere)}>
+                  Stock the barn
+                </Link>
+                <Link className="game-btn game-btn-wood" href={vaultHref("/permissions", createdHere)}>
+                  Hire your first Farmhand
+                </Link>
               </div>
             )}
           </div>
         </section>
+
         <aside className="stack">
-          <Authority title="The keys stay with you." description="The factory keeps no control over the vault. An operator cannot withdraw, enable adapters, grant itself more, or revoke you." />
+          <Authority
+            title="The keys stay with you."
+            description="The factory keeps no control over your vault. A Farmhand cannot withdraw, enable swap tools, grant itself more, or revoke you."
+          />
           <section className="vault-ledger ledger-form">
-            <header className="vault-ledger-rail"><h2><Icon name="search" /> Add an existing vault</h2></header>
+            <header className="vault-ledger-rail">
+              <h2>
+                <Icon name="search" /> Add an existing vault
+              </h2>
+            </header>
             <div className="ledger-form-body">
               <p className="small muted">
-                Vaults outside the scan window can be added by address. The app checks the configured factory&apos;s VaultCreated event first, so
-                look-alike contracts are refused.
+                Already deployed a FrogVault on {config.name}? Paste its address here. We verify the factory&apos;s on-chain VaultCreated log first so look-alike contracts are refused.
               </p>
               <label className="field">
                 <span>Vault address</span>
                 <input value={manual} placeholder="0x…" onChange={(e) => setManual(e.target.value)} />
               </label>
-              <button type="button" className="btn btn-secondary" onClick={add} disabled={checking || demo || !account}>
+              <button type="button" className="game-btn game-btn-wood" onClick={add} disabled={checking || !account || !config.factory}>
                 {checking ? "Checking the factory…" : "Verify and add"}
               </button>
               {addError && <Notice kind="danger">{addError}</Notice>}
@@ -153,6 +231,7 @@ export function DeployScreen() {
           </section>
         </aside>
       </div>
+      {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
     </>
   );
 }

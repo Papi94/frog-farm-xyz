@@ -4,177 +4,291 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
+import { art } from "@/art/manifest";
 import { chainConfigs } from "@/config/chains";
 import { configWarnings } from "@/config/env";
-import { findScreens, NAV_GROUPS } from "@/config/routes";
+import { features } from "@/config/features";
+import { findScreens } from "@/config/routes";
+import type { SupportedChainId } from "@/config/wagmi";
 import { shortAddress } from "@/lib/format";
 import { useLocalStorage } from "@/lib/hooks";
-import { Brand } from "./Brand";
-import { useFarm } from "./FarmContext";
+import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
+import { ConnectWalletModal, FenceRulesModal } from "./GameModals";
 import { Icon } from "./icons";
 import { AddressText, Kv, Modal, Notice } from "./ui";
 
+const WORLD_ROUTES = new Set(["/", "/farm"]);
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const [navOpen, setNavOpen] = useState(false);
+  const [shedOpen, setShedOpen] = useState(false);
   const [search, setSearch] = useState(false);
   const [boundary, setBoundary] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
-  const { demo, config, walletChainId, account } = useFarm();
+  const { config, walletChainId, account } = useFarm();
+  const { list } = useFarmVaults();
+  const { mutate: switchChain } = useSwitchChain();
+  const shedRef = useRef<HTMLDivElement>(null);
+
+  const isWorldStage = WORLD_ROUTES.has(pathname);
+  const activeVault = list[0]?.vault;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearch(true);
+      } else if (e.key === "Escape") {
+        setShedOpen(false);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => {
+    if (!shedOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (shedRef.current && !shedRef.current.contains(e.target as Node)) {
+        setShedOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [shedOpen]);
+
   useEffect(() => {
     document.body.classList.toggle("compact", compact === "true");
     document.body.classList.toggle("reduce-motion", reduceMotion === "true");
   }, [compact, reduceMotion]);
 
-  const closeNav = useCallback(() => setNavOpen(false), []);
   const closeSearch = useCallback(() => setSearch(false), []);
-  const isActive = (path: string, also: string[] = []) => pathname === path || also.includes(pathname);
+  const closeShed = useCallback(() => setShedOpen(false), []);
+
+  const dockItems = [
+    { href: "/", label: "Farm", icon: "field", active: pathname === "/" || pathname === "/farm" },
+    { href: vaultHref("/vault", activeVault), label: "Barn", icon: "barn", active: pathname === "/vault" },
+    { href: "/farmhands", label: "Crew", icon: "farmer", active: pathname === "/farmhands" || pathname === "/configure" },
+    { href: vaultHref("/permissions", activeVault), label: "Permits", icon: "permit", active: pathname === "/permissions" },
+    { href: vaultHref("/activity", activeVault), label: "Ledger", icon: "journal", active: pathname === "/activity" },
+  ];
+
+  const shedActive = ["/deploy", "/withdraw", "/revoke", "/adapters", "/settings", "/states", "/connect"].includes(pathname);
 
   return (
-    <div className={navOpen ? "nav-open" : undefined}>
+    <div className="game-shell" data-stage={isWorldStage ? "world" : "folio"}>
       <a href="#main" className="skip-link">
         Skip to content
       </a>
-      <header className="app-topbar">
-        <div className="topbar-left">
+
+      {/* Living illustrated farmstead backdrop behind the entire game world */}
+      <div className="game-world-backdrop" aria-hidden="true">
+        {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised full-bleed world backdrop */}
+        <img src={art.farmWorldBg.src} alt="" width={art.farmWorldBg.width} height={art.farmWorldBg.height} fetchPriority="high" />
+        <div className="game-world-wash" />
+      </div>
+
+      {/* Top carved-wood HUD floating in the sky band */}
+      <header className="game-hud" aria-label="Frog Farm controls">
+        <div className="game-hud-left">
+          <Link href="/" className="game-crest" aria-label="Frog Farm home">
+            <span className="game-crest-medallion">
+              {/* eslint-disable-next-line @next/next/no-img-element -- 128px avatar medallion */}
+              <img src={art.blueChipAvatar.src} alt="" width={44} height={44} />
+            </span>
+            <span className="game-crest-wordmark">Frog Farm</span>
+          </Link>
+
           <button
             type="button"
-            className="icon-button mobile-menu"
-            aria-expanded={navOpen}
-            aria-label={navOpen ? "Close navigation" : "Open navigation"}
-            onClick={() => setNavOpen((v) => !v)}
+            className="game-status-pill"
+            onClick={() => setBoundary(true)}
+            title="View the on-chain safety boundary"
           >
-            <Icon name={navOpen ? "close" : "menu"} />
-          </button>
-          <Brand />
-        </div>
-        <div className="topbar-right">
-          <button type="button" className="pf-quicknav" aria-label="Find a screen. Command or Control K" onClick={() => setSearch(true)}>
-            <Icon name="search" />
-            <span>Find a screen</span>
-            <kbd>⌘ / Ctrl K</kbd>
-          </button>
-          {demo && (
-            <span className="demo-tag ff-demo-tag" title="Every value on these screens is sample data. Nothing is read from or sent to a chain.">
-              DEMO DATA
+            <Icon name="shield" />
+            <span>
+              {!account
+                ? "Your keys · Your vault"
+                : list.length === 0
+                  ? `0 farms on ${config.name}`
+                  : `${list.length} ${list.length === 1 ? "farm" : "farms"} · ${config.name}`}
             </span>
-          )}
-          <ChainPicker />
-          <WalletButton />
+          </button>
+        </div>
+
+        <div className="game-hud-right">
+          <ChainSignpost />
+          <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
+          <button
+            type="button"
+            className="game-compass-btn"
+            aria-label="Find a screen. Command or Control K"
+            title="Jump anywhere (⌘K / Ctrl+K)"
+            onClick={() => setSearch(true)}
+          >
+            <Icon name="search" />
+            <kbd>⌘K</kbd>
+          </button>
         </div>
       </header>
-      <div className="app-layout">
-        <aside className="sidebar" aria-label="App navigation">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.title}>
-              <p className="nav-group-label">{group.title}</p>
-              <nav aria-label={group.title}>
-                {group.items.map((item) => (
-                  <Link
-                    key={item.path}
-                    href={item.path}
-                    onClick={closeNav}
-                    className={`sidebar-link ${isActive(item.path, item.also) ? "active" : ""}`}
-                    aria-current={pathname === item.path ? "page" : undefined}
+
+      {/* Main stage: open meadow on Home, warm stitched-parchment Field Folio on secondary screens */}
+      <main id="main" className={isWorldStage ? "game-stage-world" : "game-stage-folio"} tabIndex={-1}>
+        {(configWarnings.length > 0 || (account && walletChainId !== undefined && walletChainId !== config.id)) && (
+          <div className="game-alerts">
+            {configWarnings.length > 0 && (
+              <Notice kind="warning">
+                <strong>Configuration.</strong> {configWarnings.join(" ")}
+              </Notice>
+            )}
+            {account && walletChainId !== undefined && walletChainId !== config.id && (
+              <Notice kind="warning">
+                <div className="game-alert-row">
+                  <span>Your wallet is on another network. Showing {config.name}; switch before signing.</span>
+                  <button
+                    type="button"
+                    className="game-btn game-btn-wood game-btn-sm"
+                    onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
                   >
-                    <Icon name={item.icon} />
-                    {item.label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-          ))}
-          <div className="sidebar-bottom">
-            <Icon name="shield" />
-            <p>
-              <strong>The farmer keeps the keys.</strong>
-              <br />
-              Your vault enforces the limits on every execution.
-            </p>
-            <button type="button" className="text-link" onClick={() => setBoundary(true)}>
-              View the boundary
-            </button>
+                    Switch to {config.name}
+                  </button>
+                </div>
+              </Notice>
+            )}
           </div>
-        </aside>
-        <main id="main" className="app-main" tabIndex={-1}>
-          {configWarnings.length > 0 && (
-            <Notice kind="warning">
-              <strong>Configuration.</strong> {configWarnings.join(" ")}
-            </Notice>
-          )}
-          {!demo && account && walletChainId !== undefined && walletChainId !== config.id && (
-            <Notice kind="warning">Your wallet is on an unsupported network. Showing {config.name}; switch networks before signing.</Notice>
-          )}
-          {demo && (
-            <Notice kind="info">
-              <strong>Demo data.</strong>{" "}
-              {pathname !== "/farm" && <>These vaults, balances, grants and events are examples on fake <span className="mono">0xde30…</span> addresses. </>}
-              No wallet connects and nothing is signed.
-            </Notice>
-          )}
-          <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
-          <footer className="app-footer">
-            <span>{demo ? "DEMO DATA · ALL VALUES AND EVENTS ARE SAMPLE DATA" : `LIVE CHAIN DATA · ${config.name.toUpperCase()} (${config.id})`}</span>
-            <span>Frog Farm · UI v0.2</span>
-          </footer>
-        </main>
-      </div>
-      {search && <ScreenSearch onClose={closeSearch} />}
-      {boundary && (
-        <Modal
-          title="The fence is on-chain"
-          onClose={() => setBoundary(false)}
-          footer={
-            <button type="button" className="btn btn-primary" onClick={() => setBoundary(false)}>
-              Got it
+        )}
+
+        <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
+          <Suspense fallback={<p className="muted">Walking out to the meadow…</p>}>{children}</Suspense>
+        </div>
+      </main>
+
+      {/* Bottom carved-timber Farm Dock */}
+      <nav className="game-dock-wrap" aria-label="Farm navigation">
+        <div className="game-dock">
+          {dockItems.map((item) => (
+            <Link
+              key={item.label}
+              href={item.href}
+              onClick={closeShed}
+              className={`game-dock-item ${item.active ? "is-active" : ""}`}
+              aria-current={item.active ? "page" : undefined}
+            >
+              <span className="game-dock-icon" aria-hidden="true">
+                <Icon name={item.icon} />
+              </span>
+              <span className="game-dock-label">{item.label}</span>
+            </Link>
+          ))}
+
+          <div className="game-shed-anchor" ref={shedRef}>
+            <button
+              type="button"
+              className={`game-dock-item ${shedOpen || shedActive ? "is-active" : ""}`}
+              aria-expanded={shedOpen}
+              aria-haspopup="menu"
+              onClick={() => setShedOpen((v) => !v)}
+            >
+              <span className="game-dock-icon" aria-hidden="true">
+                <Icon name="tools" />
+              </span>
+              <span className="game-dock-label">Shed</span>
             </button>
-          }
-        >
-          <p>The vault holds your funds. You remain its owner.</p>
-          <Kv
-            rows={[
-              ["Owner only", "Withdraw, enable adapters, whitelist tokens, grant, revoke, and owner execution"],
-              ["Operator", "Calls execute for its own active grants, within per-trade caps, budgets, rate limits and expiry"],
-              ["Model output", "Untrusted until validated, policy-checked and simulated"],
-              ["Enforcement", "The vault checks the grant, the oracle floor and the rate limit at execution"],
-            ]}
-          />
-          <Notice>A confirmed revocation blocks every later execution. It does not undo a transaction that already executed.</Notice>
-        </Modal>
-      )}
+
+            {shedOpen && (
+              <div className="game-shed-menu" role="menu" aria-label="Tool shed">
+                <p className="game-shed-heading">The Tool Shed</p>
+                <Link role="menuitem" href="/deploy" onClick={closeShed} className="game-shed-link">
+                  <Icon name="sprout" />
+                  <span>
+                    <strong>Plant a farm</strong>
+                    <small>Deploy or adopt a vault</small>
+                  </span>
+                </Link>
+                <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
+                  <Icon name="crate" />
+                  <span>
+                    <strong>Harvest &amp; withdraw</strong>
+                    <small>Bring tokens back to your wallet</small>
+                  </span>
+                </Link>
+                <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
+                  <Icon name="gate" />
+                  <span>
+                    <strong>Stop-work gate</strong>
+                    <small>Revoke permits or look up by ID</small>
+                  </span>
+                </Link>
+                <Link role="menuitem" href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
+                  <Icon name="tools" />
+                  <span>
+                    <strong>Swap tools</strong>
+                    <small>Uniswap &amp; testnet adapters</small>
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="game-shed-link"
+                  onClick={() => {
+                    closeShed();
+                    setBoundary(true);
+                  }}
+                >
+                  <Icon name="shield" />
+                  <span>
+                    <strong>Fence &amp; price guard</strong>
+                    <small>How your vault enforces limits</small>
+                  </span>
+                </button>
+                <Link role="menuitem" href="/settings" onClick={closeShed} className="game-shed-link">
+                  <Icon name="settings" />
+                  <span>
+                    <strong>Settings</strong>
+                    <small>Display, motion &amp; network info</small>
+                  </span>
+                </Link>
+                {features.showDesignRoutes && (
+                  <Link role="menuitem" href="/index" onClick={closeShed} className="game-shed-link">
+                    <Icon name="field" />
+                    <span>
+                      <strong>All screens</strong>
+                      <small>Design routes &amp; states</small>
+                    </span>
+                  </Link>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      {search && <ScreenSearch onClose={closeSearch} />}
+      {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
+      {boundary && <FenceRulesModal onClose={() => setBoundary(false)} />}
     </div>
   );
 }
 
-function ChainPicker() {
-  const { config, pickChain, demo } = useFarm();
+function ChainSignpost() {
+  const { config, pickChain } = useFarm();
   const { isConnected } = useConnection();
   const { mutate: switchChain, isPending } = useSwitchChain();
+  const live = Boolean(config.factory);
+
   return (
-    <label className="chain-label ff-chain-picker">
+    <label className="game-chain-pill" title={live ? `${config.name} (live)` : `${config.name} (not deployed yet)`}>
       <span className="sr-only">Network</span>
-      <span className={`pf-chain-symbol ${config.id === 8453 ? "pf-chain-base" : ""}`} aria-hidden="true">
-        {config.id === 8453 ? "−" : "H"}
-      </span>
+      <span className={`game-chain-dot ${live ? "is-live" : "is-pending"}`} aria-hidden="true" />
       <select
         value={config.id}
-        disabled={isPending || demo}
+        disabled={isPending}
         onChange={(e) => {
           const id = Number(e.target.value);
           pickChain(id);
-          if (isConnected && !demo) switchChain({ chainId: id as 8453 | 296 });
+          if (isConnected) switchChain({ chainId: id as SupportedChainId });
         }}
       >
         {chainConfigs.map((c) => (
@@ -187,43 +301,45 @@ function ChainPicker() {
   );
 }
 
-function WalletButton() {
-  const { demo, account, config } = useFarm();
+function WalletKeyring({ onOpenConnect }: { onOpenConnect: () => void }) {
+  const { account, config } = useFarm();
   const { chainId } = useConnection();
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain } = useSwitchChain();
   const [open, setOpen] = useState(false);
+
   if (!account) {
     return (
-      <Link className="btn btn-secondary" href="/connect">
-        <Icon name="wallet" /> Connect wallet
-      </Link>
+      <button type="button" className="game-btn game-btn-gold game-btn-hud" onClick={onOpenConnect}>
+        <Icon name="wallet" />
+        <span>Connect</span>
+      </button>
     );
   }
+
   return (
     <>
-      <button type="button" className="btn btn-secondary" onClick={() => setOpen(true)}>
-        <Icon name="wallet" /> {demo ? `Demo ${shortAddress(account)}` : shortAddress(account)}
+      <button type="button" className="game-btn game-btn-parchment game-btn-hud" onClick={() => setOpen(true)}>
+        <Icon name="wallet" />
+        <span className="mono">{shortAddress(account)}</span>
       </button>
       {open && (
         <Modal
-          title={demo ? "Your demo owner" : "Your owner wallet"}
+          title="Your owner keys"
           onClose={() => setOpen(false)}
           footer={
             <>
-              {!demo && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    disconnect();
-                    setOpen(false);
-                  }}
-                >
-                  Disconnect
-                </button>
-              )}
-              <button type="button" className="btn btn-primary" onClick={() => setOpen(false)}>
+              <button
+                type="button"
+                className="game-btn game-btn-wood"
+                onClick={() => {
+                  disconnect();
+                  setOpen(false);
+                }}
+              >
+                Disconnect
+              </button>
+              <button type="button" className="game-btn game-btn-gold" onClick={() => setOpen(false)}>
                 Done
               </button>
             </>
@@ -231,17 +347,24 @@ function WalletButton() {
         >
           <Kv
             rows={[
-              ["Owner", <AddressText key="a" config={demo ? undefined : config} address={account} />],
-              ["Network", `${config.name} · chain ${config.id}`],
-              ["Connection", demo ? "Demo data only: no wallet, no signing" : "Injected browser wallet"],
+              ["Owner wallet", <AddressText key="a" config={config} address={account} />],
+              ["Active world", `${config.name} · chain ${config.id}`],
+              ["Vault factory", config.factory ? "Live on this network" : "Not deployed yet"],
+              ["Connection", "Injected browser wallet"],
             ]}
           />
-          {!demo && chainId !== config.id && (
-            <button type="button" className="btn btn-secondary" onClick={() => switchChain({ chainId: config.id as 8453 | 296 })}>
+          {chainId !== config.id && (
+            <button
+              type="button"
+              className="game-btn game-btn-wood game-btn-sm"
+              onClick={() => switchChain({ chainId: config.id as SupportedChainId })}
+            >
               Switch wallet to {config.name}
             </button>
           )}
-          <Notice>The owner controls withdrawals, adapters, the token whitelist, grants and revocation. Operators have no access to owner functions.</Notice>
+          <Notice>
+            Only your wallet can withdraw tokens, enable swap tools, whitelist seed tokens, sign permits, or revoke a Farmhand.
+          </Notice>
         </Modal>
       )}
     </>
@@ -254,7 +377,12 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const results = findScreens(query);
   return (
-    <Modal title="Find a screen" onClose={onClose} initialFocus={input} footer={<span className="small muted">Use Tab to move through results. Escape closes this window.</span>}>
+    <Modal
+      title="Farm compass"
+      onClose={onClose}
+      initialFocus={input}
+      footer={<span className="small muted">Use Tab to move through places. Escape closes the compass.</span>}
+    >
       <div className="pf-command-search">
         <Icon name="search" />
         <label className="sr-only" htmlFor="ff-command-input">
@@ -264,7 +392,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
           ref={input}
           type="search"
           id="ff-command-input"
-          placeholder="Find a screen…"
+          placeholder="Jump to barn, Farmhands, permits, ledger…"
           autoComplete="off"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -277,7 +405,7 @@ function ScreenSearch({ onClose }: { onClose: () => void }) {
         />
       </div>
       <nav className="pf-command-results" aria-label="Matching screens">
-        {results.length === 0 && <p className="pf-command-empty">No matching screens. Try “permissions” or “Farmhands”.</p>}
+        {results.length === 0 && <p className="pf-command-empty">No matching places. Try “permissions”, “Farmhands”, or “withdraw”.</p>}
         {results.map((s) => (
           <Link key={s.path} className="pf-command-result" href={s.path} onClick={onClose}>
             <Icon name={s.icon} />

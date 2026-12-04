@@ -1,0 +1,1816 @@
+/* ============================================================================
+   Frog Farm — Storybook Game Shell & Homestead World
+   Original Pepe-farmer hand-inked parchment & carved-timber aesthetic.
+   ============================================================================ */
+
+:root {
+  --ff-ink: #162e20;
+  --ff-pine: #1f4a32;
+  --ff-pine-hi: #2d6243;
+  --ff-moss: #5b8240;
+  --ff-parchment: #fbf5e6;
+  --ff-linen: #f0e3c5;
+  --ff-linen-deep: #e2d1ab;
+  --ff-wood-hi: #e1b160;
+  --ff-wood: #c78b3c;
+  --ff-wood-dark: #8e5921;
+  --ff-timber: #5c3715;
+  --ff-gold-hi: #fae290;
+  --ff-gold: #efc44f;
+  --ff-gold-hover: #f7d368;
+  --ff-wax: #b04334;
+  --ff-pond: #466d86;
+  --ff-sage-ink: #445940;
+  --ff-font-body: "Avenir Next", "Segoe UI", "Trebuchet MS", system-ui, -apple-system, sans-serif;
+}
+
+body {
+  font-family: var(--ff-font-body);
+  color: var(--ff-ink);
+  background: #234730;
+}
+
+/* Boot screen while client shell hydrates */
+.game-boot {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #8ec0d4 url("/art/farm-world-bg.webp") center 42% / cover no-repeat;
+}
+
+.game-boot-card {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 22px 28px;
+  background: var(--ff-parchment);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  box-shadow: 0 6px 0 var(--ff-ink), 0 14px 28px rgba(14, 34, 21, 0.28);
+}
+
+.game-boot-art {
+  width: 92px;
+  height: auto;
+}
+
+.game-boot-card p {
+  margin: 0;
+  font: 700 1rem/1.3 var(--display);
+}
+
+/* ============================================================================
+   Game Shell & Living Countryside Backdrop
+   ============================================================================ */
+
+.game-shell {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.game-world-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: #8cc1d4;
+}
+
+.game-world-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+}
+
+.game-world-wash {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(22, 46, 32, 0.08) 0%,
+    rgba(22, 46, 32, 0) 20%,
+    rgba(22, 46, 32, 0) 74%,
+    rgba(19, 41, 26, 0.34) 100%
+  );
+}
+
+.game-shell[data-stage="folio"] .game-world-wash {
+  background: rgba(24, 48, 32, 0.36);
+  backdrop-filter: blur(2.5px);
+}
+
+/* ============================================================================
+   Tactile Chunky Game Buttons
+   ============================================================================ */
+
+.game-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 10px 20px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 12px;
+  font-family: var(--ff-font-body);
+  font-weight: 700;
+  font-size: 0.96rem;
+  line-height: 1.2;
+  color: var(--ff-ink);
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.55), 0 4px 0 var(--ff-ink);
+  transition: transform 130ms cubic-bezier(0.22, 0.7, 0.22, 1), box-shadow 130ms cubic-bezier(0.22, 0.7, 0.22, 1), background-color 130ms ease;
+}
+
+.game-btn .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.game-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.65), 0 6px 0 var(--ff-ink);
+}
+
+.game-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.35), 0 1px 0 var(--ff-ink);
+}
+
+.game-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: 0 2px 0 rgba(22, 46, 32, 0.35);
+}
+
+.game-btn-gold {
+  background: linear-gradient(180deg, var(--ff-gold-hi) 0%, var(--ff-gold) 100%);
+  color: var(--ff-ink);
+}
+
+.game-btn-gold:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fce8a2 0%, var(--ff-gold-hover) 100%);
+}
+
+.game-btn-wood {
+  background: linear-gradient(180deg, #fbf4e3 0%, #ede0be 100%);
+  color: var(--ff-ink);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.75), 0 4px 0 var(--ff-timber);
+}
+
+.game-btn-wood:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fffaf0 0%, #f3e6c5 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.85), 0 6px 0 var(--ff-timber);
+}
+
+.game-btn-wood:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--ff-timber);
+}
+
+.game-btn-parchment {
+  background: var(--ff-parchment);
+  color: var(--ff-ink);
+}
+
+.game-btn-parchment:hover:not(:disabled) {
+  background: #fffdf5;
+}
+
+.game-btn-hero {
+  min-height: 52px;
+  padding: 12px 24px;
+  font-size: 1.03rem;
+  border-radius: 14px;
+}
+
+.game-btn-hud {
+  min-height: 44px;
+  padding: 8px 15px;
+  font-size: 0.88rem;
+  border-radius: 11px;
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.55), 0 3px 0 var(--ff-ink);
+}
+
+.game-btn-hud:hover:not(:disabled) {
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.65), 0 5px 0 var(--ff-ink);
+}
+
+.game-btn-sm {
+  min-height: 40px;
+  padding: 7px 14px;
+  font-size: 0.86rem;
+  border-radius: 10px;
+  box-shadow: inset 0 2px 0 rgba(255, 250, 232, 0.5), 0 3px 0 var(--ff-ink);
+}
+
+.game-btn-block {
+  width: 100%;
+}
+
+/* ============================================================================
+   Top Carved-Wood HUD
+   ============================================================================ */
+
+.game-hud {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 14px 24px 8px;
+  pointer-events: none;
+}
+
+.game-hud-left,
+.game-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+  min-width: 0;
+}
+
+.game-crest {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px 16px 4px 5px;
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fbf4e2 0%, #efe1be 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.8), 0 4px 0 var(--ff-ink), 0 8px 18px rgba(14, 34, 21, 0.2);
+  color: var(--ff-ink);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 130ms ease;
+}
+
+.game-crest:hover {
+  transform: translateY(-1px);
+}
+
+.game-crest-medallion {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-gold);
+  flex-shrink: 0;
+}
+
+.game-crest-medallion img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 10%;
+}
+
+.game-crest-wordmark {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.32rem;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.game-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 999px;
+  background: rgba(251, 245, 230, 0.92);
+  box-shadow: 0 3px 0 rgba(22, 46, 32, 0.78);
+  color: var(--ff-ink);
+  font-weight: 700;
+  font-size: 0.84rem;
+  white-space: nowrap;
+  transition: transform 130ms ease, background-color 130ms ease;
+}
+
+.game-status-pill:hover {
+  background: #fffdf5;
+  transform: translateY(-1px);
+}
+
+.game-status-pill .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--ff-pine);
+}
+
+.game-chain-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 6px 0 12px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 11px;
+  background: linear-gradient(180deg, #fbf4e2 0%, #efe1be 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.75), 0 3px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.game-chain-pill select {
+  min-height: 40px;
+  width: auto;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  padding: 4px 28px 4px 2px;
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--ff-ink);
+  background-position: right 6px center;
+  cursor: pointer;
+}
+
+.game-chain-pill select:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.game-chain-pill:focus-within {
+  outline: 3px solid #2e67b8;
+  outline-offset: 3px;
+}
+
+.game-chain-dot,
+.game-network-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ff-ink);
+  flex-shrink: 0;
+}
+
+.game-chain-dot.is-live,
+.game-network-dot.is-live {
+  background: #67ad48;
+}
+
+.game-chain-dot.is-pending,
+.game-network-dot.is-pending {
+  background: #e4b54a;
+}
+
+.game-compass-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 11px;
+  background: var(--ff-parchment);
+  box-shadow: inset 0 2px 0 rgba(255, 253, 245, 0.75), 0 3px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  font-weight: 700;
+  transition: transform 130ms ease, background-color 130ms ease;
+}
+
+.game-compass-btn:hover {
+  background: #fffdf5;
+  transform: translateY(-1px);
+}
+
+.game-compass-btn .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.game-compass-btn kbd {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--ff-linen);
+  border: 1px solid #b5a076;
+}
+
+/* ============================================================================
+   Main Stages (World Stage on Home vs. Parchment Folio on Secondary Screens)
+   ============================================================================ */
+
+.game-stage-world,
+.game-stage-folio {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 8px 24px 104px;
+  display: flex;
+  flex-direction: column;
+}
+
+.game-stage-world:focus,
+.game-stage-folio:focus {
+  outline: none;
+}
+
+.game-world-inner {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.game-folio-sheet {
+  width: 100%;
+  max-width: 1180px;
+  margin: 10px auto 0;
+  padding: clamp(20px, 2.8vw, 34px);
+  background: var(--ff-parchment);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 4px rgba(214, 189, 138, 0.35), 0 8px 0 var(--ff-ink), 0 20px 44px rgba(12, 30, 18, 0.32);
+}
+
+.game-alerts {
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.game-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
+   Bottom Carved-Timber Farm Dock
+   ============================================================================ */
+
+.game-dock-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px max(14px, env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+
+.game-dock {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--ff-wood-hi) 0%, var(--ff-wood) 58%, #b3762e 100%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 245, 212, 0.65),
+    inset 0 -3px 0 rgba(92, 55, 21, 0.45),
+    0 5px 0 var(--ff-ink),
+    0 12px 26px rgba(11, 28, 17, 0.34);
+}
+
+.game-dock-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 82px;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: rgba(251, 245, 230, 0.24);
+  color: var(--ff-ink);
+  font-weight: 700;
+  font-size: 0.88rem;
+  text-decoration: none;
+  transition: transform 130ms ease, background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.game-dock-item:hover {
+  background: rgba(251, 245, 230, 0.72);
+  border-color: rgba(22, 46, 32, 0.55);
+  transform: translateY(-2px);
+}
+
+.game-dock-item.is-active {
+  background: var(--ff-parchment);
+  border-color: var(--ff-ink);
+  box-shadow: inset 0 3px 0 var(--ff-gold), 0 3px 0 var(--ff-ink);
+  transform: translateY(-4px);
+}
+
+.game-dock-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.game-dock-icon .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.game-shed-anchor {
+  position: relative;
+}
+
+.game-shed-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 14px);
+  width: 274px;
+  padding: 10px;
+  background: var(--ff-parchment);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 3px rgba(214, 189, 138, 0.32), 0 6px 0 var(--ff-ink), 0 18px 34px rgba(11, 28, 17, 0.32);
+  display: grid;
+  gap: 4px;
+}
+
+.game-shed-heading {
+  margin: 2px 8px 6px;
+  padding-bottom: 6px;
+  border-bottom: 1.5px dashed #c8b68c;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--ff-ink);
+}
+
+.game-shed-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  color: var(--ff-ink);
+  text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.game-shed-link:hover,
+.game-shed-link:focus-visible {
+  background: var(--ff-linen);
+  border-color: #bfa97a;
+}
+
+.game-shed-link .icon {
+  width: 19px;
+  height: 19px;
+  color: var(--ff-pine);
+  flex-shrink: 0;
+}
+
+.game-shed-link strong {
+  display: block;
+  font-size: 0.9rem;
+  line-height: 1.2;
+}
+
+.game-shed-link small {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--ff-sage-ink);
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+/* ============================================================================
+   Farm Home: Guided Quest Trail & Sunlit Empty Clearing
+   ============================================================================ */
+
+.farm-home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+}
+
+.farm-home-error {
+  width: 100%;
+  max-width: 720px;
+  background: var(--ff-parchment);
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+/* Quest Trail (Guided First-Time Loop) */
+.quest-trail {
+  list-style: none;
+  margin: 0;
+  padding: 7px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  background: rgba(251, 245, 230, 0.93);
+  border: 2px solid var(--ff-ink);
+  border-radius: 999px;
+  box-shadow: 0 4px 0 rgba(22, 46, 32, 0.82), 0 8px 18px rgba(15, 36, 22, 0.16);
+}
+
+.quest-step {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.quest-peg {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #96a483;
+  background: var(--ff-linen);
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--ff-sage-ink);
+}
+
+.quest-peg .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.quest-step.is-current {
+  color: var(--ff-ink);
+}
+
+.quest-step.is-current .quest-peg {
+  background: var(--ff-gold);
+  border-color: var(--ff-ink);
+  color: var(--ff-ink);
+  box-shadow: 0 2px 0 var(--ff-ink);
+}
+
+.quest-step.is-done {
+  color: var(--ff-pine);
+}
+
+.quest-step.is-done .quest-peg {
+  background: var(--ff-moss);
+  border-color: var(--ff-ink);
+  color: #fffdf5;
+}
+
+/* Sunlit Empty Meadow Clearing */
+.meadow-clearing {
+  width: 100%;
+  max-width: 1180px;
+  display: grid;
+  grid-template-columns: minmax(190px, 260px) minmax(0, 520px) minmax(175px, 240px);
+  align-items: end;
+  justify-content: center;
+  gap: clamp(16px, 2.4vw, 34px);
+  padding: 16px 8px 8px;
+}
+
+.meadow-scanning {
+  grid-template-columns: minmax(0, 520px);
+  align-items: center;
+}
+
+/* Pepe Frog Farmer standing in the meadow */
+.meadow-farmer-figure {
+  position: relative;
+  margin: 0 0 38px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.meadow-farmer-figure::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  width: 64%;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(22, 46, 32, 0.22);
+  z-index: 0;
+}
+
+.meadow-farmer-figure img {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 248px;
+  height: auto;
+  filter: drop-shadow(0 6px 8px rgba(22, 46, 32, 0.16));
+}
+
+/* Stitched Parchment Homestead Signpost */
+.meadow-signpost {
+  position: relative;
+  background: var(--ff-parchment);
+  border: 3px solid var(--ff-ink);
+  border-radius: 22px;
+  padding: 26px 30px 22px;
+  overflow: hidden;
+  box-shadow:
+    inset 0 0 0 5px rgba(214, 189, 138, 0.28),
+    0 8px 0 var(--ff-ink),
+    0 18px 36px rgba(13, 33, 20, 0.28);
+  text-align: center;
+}
+
+.meadow-signpost::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 9px;
+  background: linear-gradient(180deg, var(--ff-wood-hi) 0%, var(--ff-wood) 100%);
+  border-bottom: 2px solid var(--ff-ink);
+}
+
+.meadow-signpost-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 13px;
+  margin-bottom: 14px;
+  border: 1.5px solid var(--ff-ink);
+  border-radius: 999px;
+  background: var(--ff-linen);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.meadow-soon-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f5dfb0;
+  border: 1px solid #b58833;
+  color: #6b4610;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.meadow-signpost h1 {
+  font-family: var(--display);
+  font-size: clamp(1.85rem, 3vw, 2.55rem);
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+  margin: 0 0 12px;
+  color: var(--ff-ink);
+}
+
+.meadow-signpost-copy {
+  margin: 0 auto 22px;
+  max-width: 44ch;
+  font-size: 1rem;
+  line-height: 1.55;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.meadow-trust-strip {
+  list-style: none;
+  margin: 0;
+  padding: 14px 0 0;
+  border-top: 1.5px dashed #c7b58c;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-trust-strip li {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meadow-trust-strip .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--ff-pine);
+}
+
+/* Friendly Price-Guard Scarecrow perched by the fence */
+.meadow-guardian {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  margin-bottom: 18px;
+}
+
+.meadow-scarecrow-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ff-ink);
+  cursor: pointer;
+  transition: transform 180ms cubic-bezier(0.22, 0.7, 0.22, 1);
+}
+
+.meadow-scarecrow-btn:hover,
+.meadow-scarecrow-btn:focus-visible {
+  transform: translateY(-5px);
+}
+
+.meadow-scarecrow-btn img {
+  width: 100%;
+  max-width: 215px;
+  height: auto;
+  filter: drop-shadow(0 6px 8px rgba(22, 46, 32, 0.18));
+}
+
+.meadow-scarecrow-tag {
+  display: grid;
+  gap: 1px;
+  padding: 7px 14px;
+  background: linear-gradient(180deg, #fbf4e2 0%, #efe1be 100%);
+  border: 2px solid var(--ff-ink);
+  border-radius: 12px;
+  box-shadow: 0 4px 0 var(--ff-ink);
+  text-align: center;
+}
+
+.meadow-scarecrow-tag strong {
+  font-family: var(--display);
+  font-size: 0.94rem;
+  line-height: 1.15;
+}
+
+.meadow-scarecrow-tag small {
+  font-size: 0.73rem;
+  color: var(--ff-sage-ink);
+  font-weight: 700;
+}
+
+/* ============================================================================
+   Live Planted Homestead (When 1+ Real Vaults Exist)
+   ============================================================================ */
+
+.meadow-planted {
+  width: 100%;
+  max-width: 1180px;
+  display: grid;
+  gap: 16px;
+}
+
+.meadow-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 12px 18px;
+  background: rgba(251, 245, 230, 0.95);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  box-shadow: 0 5px 0 var(--ff-ink);
+}
+
+.meadow-bar-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.meadow-bar-title {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  font-family: var(--display);
+}
+
+.meadow-bar-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meadow-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1.5px solid #ad996e;
+  border-radius: 999px;
+  background: var(--ff-linen);
+  font-size: 0.85rem;
+}
+
+.meadow-stat-chip .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ff-pine);
+}
+
+.meadow-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.game-segment {
+  display: inline-flex;
+  padding: 3px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 11px;
+  background: var(--ff-linen);
+}
+
+.game-segment-btn {
+  min-height: 36px;
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--ff-sage-ink);
+}
+
+.game-segment-btn.is-active {
+  background: var(--ff-pine);
+  color: #fffdf5;
+}
+
+.meadow-grid-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.meadow-plots-stage {
+  display: grid;
+  gap: 14px;
+}
+
+.meadow-plot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.meadow-plot {
+  position: relative;
+  min-height: 205px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  background:
+    repeating-linear-gradient(180deg, rgba(114, 152, 74, 0.2) 0 18px, rgba(84, 122, 52, 0.14) 18px 20px),
+    rgba(235, 241, 212, 0.9);
+  box-shadow: inset 0 0 0 4px rgba(199, 139, 60, 0.25), 0 6px 0 var(--ff-ink);
+  color: var(--ff-ink);
+  text-align: center;
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.meadow-plot:hover {
+  transform: translateY(-3px);
+  box-shadow: inset 0 0 0 4px rgba(239, 196, 79, 0.55), 0 9px 0 var(--ff-ink);
+}
+
+.meadow-plot[aria-pressed="true"] {
+  background: rgba(251, 245, 224, 0.96);
+  box-shadow: inset 0 0 0 4px var(--ff-gold), 0 7px 0 var(--ff-ink);
+}
+
+.meadow-plot-empty {
+  border-style: dashed;
+  background: rgba(251, 245, 230, 0.84);
+}
+
+.meadow-plot-sprite {
+  height: 112px;
+  width: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 4px rgba(22, 46, 32, 0.2));
+}
+
+.meadow-plot-sprite-satchel {
+  height: 82px;
+}
+
+.meadow-plot[data-scene="active"] .meadow-plot-sprite {
+  animation: ff-gentle-bob 3.4s ease-in-out infinite;
+}
+
+@keyframes ff-gentle-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.meadow-plot-plaque {
+  display: grid;
+  gap: 2px;
+  max-width: 100%;
+  padding: 7px 14px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fbf4e2 0%, #efe1be 100%);
+  box-shadow: 0 3px 0 rgba(22, 46, 32, 0.45);
+}
+
+.meadow-plot-plaque strong {
+  font-family: var(--display);
+  font-size: 0.98rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.meadow-plot-plaque strong .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--ff-moss);
+}
+
+.meadow-plot-status,
+.meadow-plot-empty .meadow-plot-plaque span {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-guardian-bar {
+  display: flex;
+}
+
+.meadow-scarecrow-mini {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 2px solid var(--ff-ink);
+  border-radius: 14px;
+  background: rgba(251, 245, 230, 0.94);
+  box-shadow: 0 4px 0 var(--ff-ink);
+  text-align: left;
+  color: var(--ff-ink);
+}
+
+.meadow-scarecrow-mini:hover {
+  background: #fffdf5;
+}
+
+.meadow-scarecrow-mini-art {
+  width: 48px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.meadow-scarecrow-mini strong {
+  display: block;
+  font-size: 0.9rem;
+}
+
+.meadow-scarecrow-mini small {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-inspector {
+  background: var(--ff-parchment);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 18px;
+  box-shadow: 0 6px 0 var(--ff-ink);
+  overflow: hidden;
+}
+
+.meadow-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  background: var(--ff-linen);
+  border-bottom: 2px solid var(--ff-ink);
+}
+
+.meadow-inspector-title small {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-inspector-title h2 {
+  margin: 2px 0 0;
+  font-size: 1.32rem;
+  overflow-wrap: anywhere;
+}
+
+.meadow-inspector-body {
+  padding: 16px 18px;
+  display: grid;
+  gap: 10px;
+}
+
+.meadow-inspector-balance strong {
+  display: block;
+  font-family: var(--display);
+  font-size: 1.7rem;
+  line-height: 1.15;
+}
+
+.meadow-inspector-balance small {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ff-sage-ink);
+}
+
+.meadow-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.meadow-list-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+}
+
+.meadow-journal-strip {
+  background: rgba(251, 245, 230, 0.94);
+  border: 2px solid var(--ff-ink);
+  border-radius: 16px;
+  padding: 14px 18px;
+  box-shadow: 0 4px 0 var(--ff-ink);
+}
+
+.meadow-journal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.meadow-journal-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--display);
+  font-size: 1rem;
+}
+
+.meadow-journal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.meadow-journal-list li {
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px dashed #c9b890;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.meadow-journal-list small {
+  color: var(--ff-sage-ink);
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
+
+/* ============================================================================
+   Storybook Parchment Modals & Fine-Print Disclosures
+   ============================================================================ */
+
+.modal {
+  background: var(--ff-parchment);
+  border: 2.5px solid var(--ff-ink);
+  border-radius: 20px;
+  box-shadow: 0 8px 0 var(--ff-ink), 0 24px 60px rgba(10, 26, 16, 0.45);
+}
+
+.modal-header {
+  background: linear-gradient(180deg, #f6ebd1 0%, #ede0be 100%);
+  border-bottom: 2px solid var(--ff-ink);
+  padding: 20px 24px 16px;
+}
+
+.modal-header h2 {
+  font-family: var(--display);
+  font-size: 1.48rem;
+}
+
+.modal-body {
+  padding: 22px 24px;
+}
+
+.modal-footer {
+  background: var(--ff-linen);
+  border-top: 2px solid #cdb98d;
+  padding: 16px 24px;
+}
+
+.game-modal-intro {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.game-modal-character {
+  width: 82px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.game-modal-satchel {
+  width: 78px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.game-modal-lead {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+  line-height: 1.5;
+  color: var(--ff-ink);
+}
+
+.game-key-badge {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border: 2px solid var(--ff-moss);
+  border-radius: 12px;
+  background: #edf4e1;
+}
+
+.game-key-badge > .icon {
+  color: var(--ff-pine);
+}
+
+.game-key-badge > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-key-badge small {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--ff-sage-ink);
+}
+
+.game-connector-stack {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.game-network-picker {
+  border: 0;
+  padding: 14px 0 0;
+  margin: 4px 0 0;
+  border-top: 1.5px dashed #cab88e;
+}
+
+.game-network-picker legend {
+  font-weight: 700;
+  font-size: 0.9rem;
+  margin-bottom: 10px;
+}
+
+.game-network-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.game-network-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 56px;
+  padding: 10px 13px;
+  border: 2px solid #c2b28a;
+  border-radius: 12px;
+  background: #fffdf5;
+  cursor: pointer;
+}
+
+.game-network-option:hover {
+  border-color: var(--ff-ink);
+}
+
+.game-network-option.is-selected {
+  border-color: var(--ff-ink);
+  background: #f3ead0;
+  box-shadow: 0 3px 0 var(--ff-ink);
+}
+
+.game-network-main small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.76rem;
+  color: var(--ff-sage-ink);
+}
+
+.game-rules-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.game-rules-list li {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1.5px solid #d1c19a;
+  border-radius: 12px;
+  background: #fffdf6;
+}
+
+.game-rule-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1.5px solid var(--ff-ink);
+  background: var(--ff-linen);
+  color: var(--ff-pine);
+  flex-shrink: 0;
+}
+
+.game-rules-list strong {
+  display: block;
+  font-size: 0.94rem;
+  margin-bottom: 2px;
+}
+
+.game-rules-list p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.48;
+  color: var(--ff-sage-ink);
+}
+
+.game-fine-print {
+  border: 1.5px solid #c3b38b;
+  border-radius: 12px;
+  background: #fffdf5;
+}
+
+.game-fine-print summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.game-fine-print-body {
+  padding: 4px 14px 14px;
+  border-top: 1px dashed #d3c39d;
+}
+
+.game-inline-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.game-inline-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.game-inline-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ============================================================================
+   Responsive Layouts (Tablet & Mobile 390×844)
+   ============================================================================ */
+
+@media (max-width: 1020px) {
+  .game-status-pill {
+    display: none;
+  }
+
+  .meadow-clearing {
+    grid-template-columns: minmax(150px, 200px) minmax(0, 1fr) minmax(145px, 185px);
+    gap: 14px;
+  }
+
+  .meadow-grid-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .meadow-clearing {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto;
+    align-items: end;
+    gap: 10px 12px;
+    padding-top: 4px;
+  }
+
+  .meadow-farmer-figure {
+    grid-column: 1;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  .meadow-guardian {
+    grid-column: 2;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  .meadow-signpost {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .meadow-farmer-figure img {
+    max-width: 150px;
+  }
+
+  .meadow-scarecrow-btn img {
+    max-width: 126px;
+  }
+
+  .meadow-scarecrow-tag {
+    padding: 5px 10px;
+  }
+}
+
+@media (max-width: 640px) {
+  .game-world-backdrop img {
+    object-position: 62% 38%;
+  }
+
+  .game-hud {
+    padding: 10px 10px 6px;
+    gap: 6px;
+  }
+
+  .game-hud-left,
+  .game-hud-right {
+    gap: 5px;
+  }
+
+  .game-crest {
+    min-height: 44px;
+    padding: 3px 9px 3px 4px;
+    gap: 6px;
+  }
+
+  .game-crest-medallion {
+    width: 32px;
+    height: 32px;
+  }
+
+  .game-crest-wordmark {
+    font-size: 0.96rem;
+  }
+
+  .game-chain-pill {
+    min-height: 44px;
+    padding: 0 2px 0 8px;
+    gap: 5px;
+    max-width: 112px;
+  }
+
+  .game-chain-pill select {
+    max-width: 88px;
+    font-size: 0.8rem;
+    padding: 4px 20px 4px 2px;
+    background-position: right 2px center;
+    background-size: 14px;
+    text-overflow: ellipsis;
+  }
+
+  .game-btn-hud {
+    min-height: 44px;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    gap: 4px;
+  }
+
+  .game-btn-hud .icon {
+    display: none;
+  }
+
+  .game-compass-btn {
+    padding: 0;
+    width: 40px;
+    min-width: 40px;
+  }
+
+  .game-compass-btn kbd {
+    display: none;
+  }
+
+  .game-stage-world,
+  .game-stage-folio {
+    padding: 4px 12px 84px;
+  }
+
+  .game-world-inner {
+    justify-content: flex-start;
+  }
+
+  .farm-home {
+    gap: 8px;
+  }
+
+  .game-folio-sheet {
+    padding: 16px 14px;
+    border-radius: 16px;
+  }
+
+  .quest-trail {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 10px;
+  }
+
+  .quest-step {
+    font-size: 0.74rem;
+    gap: 6px;
+  }
+
+  .quest-peg {
+    width: 20px;
+    height: 20px;
+    font-size: 0.7rem;
+    flex-shrink: 0;
+  }
+
+  .meadow-clearing {
+    padding: 4px 0 0;
+    gap: 6px 10px;
+  }
+
+  .meadow-farmer-figure img {
+    max-width: 118px;
+  }
+
+  .meadow-scarecrow-btn {
+    padding: 2px;
+    gap: 4px;
+  }
+
+  .meadow-scarecrow-btn img {
+    max-width: 100px;
+  }
+
+  .meadow-scarecrow-tag {
+    padding: 5px 10px;
+  }
+
+  .meadow-scarecrow-tag strong {
+    font-size: 0.82rem;
+  }
+
+  .meadow-scarecrow-tag small {
+    font-size: 0.7rem;
+  }
+
+  .meadow-signpost {
+    padding: 18px 15px 14px;
+    border-radius: 18px;
+  }
+
+  .meadow-signpost-ribbon {
+    margin-bottom: 10px;
+    padding: 4px 10px;
+    font-size: 0.76rem;
+  }
+
+  .meadow-signpost h1 {
+    font-size: 1.58rem;
+    margin-bottom: 8px;
+  }
+
+  .meadow-signpost-copy {
+    font-size: 0.88rem;
+    line-height: 1.46;
+    margin-bottom: 14px;
+  }
+
+  .meadow-primary-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .game-btn-hero {
+    min-height: 46px;
+    padding: 10px 18px;
+    font-size: 0.96rem;
+  }
+
+  .meadow-trust-strip {
+    gap: 5px 12px;
+    font-size: 0.75rem;
+    padding-top: 10px;
+  }
+
+  .modal-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .modal-footer .game-btn {
+    width: 100%;
+  }
+
+  .meadow-plot-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Full-width ergonomic mobile bottom game dock */
+  .game-dock-wrap {
+    padding: 0;
+  }
+
+  .game-dock {
+    width: 100%;
+    justify-content: space-around;
+    gap: 2px;
+    padding: 6px 4px max(8px, env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    box-shadow: inset 0 2px 0 rgba(255, 245, 212, 0.65), 0 -4px 16px rgba(11, 28, 17, 0.28);
+  }
+
+  .game-dock-item {
+    min-width: 0;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 48px;
+    padding: 5px 4px;
+    border-radius: 10px;
+    font-size: 0.7rem;
+  }
+
+  .game-dock-item.is-active {
+    transform: translateY(-2px);
+  }
+
+  .game-dock-icon .icon {
+    width: 19px;
+    height: 19px;
+  }
+
+  .game-shed-anchor {
+    flex: 1 1 0;
+    display: flex;
+  }
+
+  .game-shed-anchor > .game-dock-item {
+    width: 100%;
+  }
+
+  .game-shed-menu {
+    right: 8px;
+    bottom: calc(100% + 12px);
+    width: min(290px, calc(100vw - 24px));
+  }
+
+  .game-modal-intro {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+
+/* ============================================================================
+   Reduced Motion & Accessibility Safety
+   ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .game-btn,
+  .game-crest,
+  .game-status-pill,
+  .game-compass-btn,
+  .game-dock-item,
+  .meadow-scarecrow-btn,
+  .meadow-plot,
+  .meadow-plot[data-scene="active"] .meadow-plot-sprite {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+.reduce-motion .game-btn,
+.reduce-motion .game-crest,
+.reduce-motion .game-status-pill,
+.reduce-motion .game-compass-btn,
+.reduce-motion .game-dock-item,
+.reduce-motion .meadow-scarecrow-btn,
+.reduce-motion .meadow-plot,
+.reduce-motion .meadow-plot[data-scene="active"] .meadow-plot-sprite {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}

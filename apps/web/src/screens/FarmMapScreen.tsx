@@ -3,119 +3,167 @@
 import Link from "next/link";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Address } from "viem";
+import { useConnection, useSwitchChain } from "wagmi";
 import { art, farmhands, type ArtAsset } from "@/art/manifest";
-import { SpotArt } from "@/components/SpotArt";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
+import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, GrantPermit, permitHref } from "@/components/GrantPermit";
 import { Icon } from "@/components/icons";
 import { PermitStamp } from "@/components/PermitStamp";
-import { Avatar, ChainLabel, EmptyState, Notice, OwnerNote, Status, TokenPair } from "@/components/ui";
-import { FieldLoading, ReadError, Skeleton } from "@/components/VaultGate";
+import { SpotArt } from "@/components/SpotArt";
+import { Avatar, ChainLabel, Notice, Status, TokenPair } from "@/components/ui";
+import { FieldLoading, ReadError } from "@/components/VaultGate";
+import { chainConfigs, type ChainConfig } from "@/config/chains";
+import type { SupportedChainId } from "@/config/wagmi";
+import { describeActivity } from "@/lib/activityText";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
-import type { ChainConfig } from "@/config/chains";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
-import { describeActivity } from "@/lib/activityText";
+
+const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" }> = {
+  active: { label: "Working", kind: "success" },
+  "rate-limited": { label: "Resting", kind: "warning" },
+  unassigned: { label: "Ready to hire", kind: "neutral" },
+  paused: { label: "Tools off", kind: "warning" },
+  revoked: { label: "Stopped", kind: "danger" },
+  expired: { label: "Permit ended", kind: "warning" },
+  unverified: { label: "Unverified", kind: "danger" },
+  unreadable: { label: "Unreadable", kind: "danger" },
+  loading: { label: "Checking…", kind: "neutral" },
+};
 
 export function FarmMapScreen() {
-  const { config, account, demo } = useFarm();
+  const { config, account, pickChain } = useFarm();
+  const { isConnected } = useConnection();
+  const { mutate: switchChain } = useSwitchChain();
   const { list, owned } = useFarmVaults();
   const states = useVaultStates(config, list.map((entry) => entry.vault));
+
   const [view, setView] = useState<"map" | "list">("map");
   const [selectedVault, setSelectedVault] = useState<Address>();
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [plantOpen, setPlantOpen] = useState(false);
+  const [fenceOpen, setFenceOpen] = useState(false);
   const listButton = useRef<HTMLButtonElement>(null);
+
   const plotIndices = mapPlotIndices(states.map((result) => result.data));
   const selectedIndex = plotIndices.find((index) => list[index]?.vault === selectedVault) ?? plotIndices[0];
   const selected = selectedIndex === undefined ? undefined : list[selectedIndex];
 
-  const loaded = states.flatMap(({ data }) => data ? [data] : []);
+  const loaded = states.flatMap(({ data }) => (data ? [data] : []));
   const values = loaded.map(totalUsd);
   const total = values.reduce((sum, value) => sum + (value.value ?? 0), 0);
   const priced = values.some((value) => value.value !== undefined);
+  const hasBalance = loaded.some((s) => s.tokens.some((t) => (t.balance ?? 0n) > 0n));
   const permitted = loaded.filter((state) => fieldStatus(state) === "active").length;
+  const liveChain = chainConfigs.find((c) => Boolean(c.factory));
 
   const openList = () => {
     setView("list");
     listButton.current?.focus();
   };
 
-  if (!account) {
-    return (
-      <>
-        <h1>Farm map</h1>
-        <EmptyState
-          eyebrow="Your farm"
-          title="Connect to see your fields."
-          description={`Fields come from the factory's VaultCreated events for the connected owner on ${config.name}.`}
-          actions={<Link className="btn btn-primary" href="/connect">Connect wallet</Link>}
-        />
-      </>
-    );
-  }
+  // Real live progress for the guided Farm Journey strip
+  const stepDone = {
+    connect: Boolean(account),
+    plant: list.length > 0,
+    stock: hasBalance,
+    hire: permitted > 0,
+  };
+  const showJourney = !stepDone.hire;
+
+  const isEmptyState = !account || (list.length === 0 && !owned.isFetching && !owned.error);
+  const isScanning = Boolean(account && list.length === 0 && owned.isFetching && !owned.error);
 
   return (
-    <>
-      <div className="farm-overview">
-        <dl className="farm-overview-metrics">
-          <div>
-            <dt>Total vault value</dt>
-            <dd>{priced ? formatUsd(total) : "—"}</dd>
-          </div>
-          <div>
-            <dt>Vaults</dt>
-            <dd>{list.length}</dd>
-          </div>
-          <div>
-            <dt title="Fields with an active grant and enabled adapter">Permitted fields</dt>
-            <dd>{permitted}</dd>
-          </div>
-        </dl>
-        {list.length > 0 && <Link className="btn btn-secondary" href="/deploy">Create a vault</Link>}
-      </div>
-      {owned.error && <ReadError title="Vault scan failed" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>}
-      {!config.factory && !demo && <Notice kind="warning">No factory is configured for {config.name}. Set it in the environment (see .env.example).</Notice>}
+    <div className="farm-home">
+      {showJourney && <FarmJourney steps={stepDone} />}
 
-      <div className="farm-workspace" data-view={view}>
-        <section className="farm-map-pane" aria-labelledby="farm-map-title">
-          <header className="farm-workspace-rail">
-            <h1 id="farm-map-title">Farm map</h1>
-            <div className="ws-segment" role="group" aria-label="Farm view">
-              {(["map", "list"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  ref={mode === "list" ? listButton : undefined}
-                  type="button"
-                  className={`ws-segment-btn ${view === mode ? "is-active" : ""}`}
-                  aria-pressed={view === mode}
-                  onClick={() => setView(mode)}
-                >
-                  {mode === "map" ? "Map" : "List"}
-                </button>
-              ))}
+      {owned.error && (
+        <div className="farm-home-error">
+          <ReadError title="Could not read your farms" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>
+            {errorMessage(owned.error)}
+          </ReadError>
+        </div>
+      )}
+
+      {isScanning ? (
+        <section className="meadow-clearing meadow-scanning" aria-label="Scanning for farms">
+          <div className="meadow-signpost">
+            <FieldLoading label={`Walking the fence line on ${config.name}`} />
+          </div>
+        </section>
+      ) : isEmptyState ? (
+        <EmptyMeadowStage
+          account={account}
+          config={config}
+          liveChain={liveChain}
+          onConnect={() => setConnectOpen(true)}
+          onPlant={() => setPlantOpen(true)}
+          onFence={() => setFenceOpen(true)}
+          onSwitchLive={(chain) => {
+            pickChain(chain.id);
+            if (isConnected) switchChain({ chainId: chain.id as SupportedChainId });
+          }}
+        />
+      ) : (
+        <section className="meadow-planted" aria-label="Your planted farms">
+          <header className="meadow-bar">
+            <div className="meadow-bar-summary">
+              <h1 className="meadow-bar-title">Your Homestead</h1>
+              <div className="meadow-bar-stats" aria-label="Homestead totals">
+                <span className="meadow-stat-chip">
+                  <Icon name="barn" />
+                  <strong>{priced ? formatUsd(total) : `${list.length} ${list.length === 1 ? "farm" : "farms"}`}</strong>
+                </span>
+                <span className="meadow-stat-chip">
+                  <Icon name="sprout" />
+                  <strong>{permitted} active</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="meadow-bar-controls">
+              <div className="game-segment" role="group" aria-label="Farm view">
+                {(["map", "list"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    ref={mode === "list" ? listButton : undefined}
+                    type="button"
+                    className={`game-segment-btn ${view === mode ? "is-active" : ""}`}
+                    aria-pressed={view === mode}
+                    onClick={() => setView(mode)}
+                  >
+                    {mode === "map" ? "Meadow" : "List"}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="game-btn game-btn-gold game-btn-sm" onClick={() => setPlantOpen(true)}>
+                <Icon name="plus" /> Plant a farm
+              </button>
             </div>
           </header>
-          {list.length === 0 ? owned.isFetching ? (
-            !owned.error && <Skeleton label="Scanning the farm for vaults" />
-          ) : !owned.error && (
-            <EmptyState
-              title="Your first field starts here."
-              description="A vault holds your funds. You choose which Farmhand can request which actions."
-              actions={<Link className="btn btn-primary" href="/deploy">Create your field</Link>}
-            />
-          ) : view === "list" ? (
-            <div className="ws-board-list">
+
+          {view === "list" ? (
+            <div className="meadow-list-grid">
               {list.map((entry, index) => (
-                <FieldCard key={entry.vault} entry={entry} state={states[index]?.data} error={states[index]?.error} retrying={states[index]?.isFetching} onRetry={() => void states[index]?.refetch()} compact />
+                <FieldCard
+                  key={entry.vault}
+                  entry={entry}
+                  state={states[index]?.data}
+                  error={states[index]?.error}
+                  retrying={states[index]?.isFetching}
+                  onRetry={() => void states[index]?.refetch()}
+                />
               ))}
             </div>
           ) : (
-            <>
-              <div className="farm-scene" role="group" aria-label="Farm map">
-                <SpotArt asset={art.farmAtlas} className="farm-scene-land" />
-                <div className="farm-plots" onKeyDown={focusAdjacentPlot}>
+            <div className="meadow-grid-layout">
+              <div className="meadow-plots-stage">
+                <div className="meadow-plot-grid" role="group" aria-label="Farm plots" onKeyDown={focusAdjacentPlot}>
                   {plotIndices.map((index) => {
                     const entry = list[index];
                     return (
@@ -129,32 +177,224 @@ export function FarmMapScreen() {
                       />
                     );
                   })}
+
+                  {plotIndices.length < 4 && (
+                    <button type="button" className="meadow-plot meadow-plot-empty" onClick={() => setPlantOpen(true)}>
+                      <SpotArt asset={art.seedSatchel} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
+                      <span className="meadow-plot-plaque">
+                        <strong>+ Plant another farm</strong>
+                        <span>Open soil plot</span>
+                      </span>
+                    </button>
+                  )}
                 </div>
-              </div>
-              {list.length > plotIndices.length && (
-                <div className="farm-map-more">
-                  <button type="button" className="farm-more-fields" onClick={openList}>
-                    +{list.length - plotIndices.length} more fields
+
+                {list.length > plotIndices.length && (
+                  <div className="meadow-more-row">
+                    <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={openList}>
+                      View all {list.length} farms
+                    </button>
+                  </div>
+                )}
+
+                <div className="meadow-guardian-bar">
+                  <button type="button" className="meadow-scarecrow-mini" onClick={() => setFenceOpen(true)}>
+                    <SpotArt asset={art.priceScarecrow} className="meadow-scarecrow-mini-art" />
+                    <span>
+                      <strong>Price-Guard Scarecrow on watch</strong>
+                      <small>Every Farmhand trade clears your on-chain Chainlink floor and spend cap.</small>
+                    </span>
                   </button>
                 </div>
+              </div>
+
+              {selected && selectedIndex !== undefined && (
+                <section id="selected-field" className="meadow-inspector" aria-label="Selected farm">
+                  <FieldInspector
+                    entry={selected}
+                    state={states[selectedIndex]?.data}
+                    error={states[selectedIndex]?.error}
+                    retrying={states[selectedIndex]?.isFetching}
+                    onRetry={() => void states[selectedIndex]?.refetch()}
+                  />
+                </section>
               )}
-            </>
+            </div>
+          )}
+
+          {selected && (
+            <div className="meadow-footer-strip">
+              <RecentJournal vault={selected.vault} />
+            </div>
           )}
         </section>
-        {view === "map" && selected && selectedIndex !== undefined && (
-          <section id="selected-field" className="farm-selected" aria-label="Selected field">
-            <FieldInspector entry={selected} state={states[selectedIndex]?.data} error={states[selectedIndex]?.error} retrying={states[selectedIndex]?.isFetching} onRetry={() => void states[selectedIndex]?.refetch()} />
-          </section>
-        )}
-      </div>
-      {list.length > 0 && (
-        <aside className="farm-overview-notes" aria-label="Notices and activity">
-          <Noticeboard entries={list} states={loaded} />
-          <Journal vault={selected?.vault} />
-          <OwnerNote />
-        </aside>
       )}
-    </>
+
+      {connectOpen && <ConnectWalletModal onClose={() => setConnectOpen(false)} />}
+      {plantOpen && (
+        <PlantFarmModal
+          onClose={() => setPlantOpen(false)}
+          onConnect={() => setConnectOpen(true)}
+        />
+      )}
+      {fenceOpen && <FenceRulesModal onClose={() => setFenceOpen(false)} />}
+    </div>
+  );
+}
+
+function FarmJourney({ steps }: { steps: { connect: boolean; plant: boolean; stock: boolean; hire: boolean } }) {
+  const items = [
+    { key: "connect", num: 1, label: "Connect", done: steps.connect },
+    { key: "plant", num: 2, label: "Plant farm", done: steps.plant },
+    { key: "stock", num: 3, label: "Stock barn", done: steps.stock },
+    { key: "hire", num: 4, label: "Hire Farmhand", done: steps.hire },
+  ];
+  const currentIndex = items.findIndex((i) => !i.done);
+
+  return (
+    <ol className="quest-trail" aria-label="Farm journey">
+      {items.map((item, idx) => {
+        const isCurrent = idx === currentIndex;
+        return (
+          <li
+            key={item.key}
+            className={`quest-step ${item.done ? "is-done" : ""} ${isCurrent ? "is-current" : ""}`}
+            aria-current={isCurrent ? "step" : undefined}
+          >
+            <span className="quest-peg" aria-hidden="true">
+              {item.done ? <Icon name="check" /> : item.num}
+            </span>
+            <span className="quest-label">{item.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function EmptyMeadowStage({
+  account,
+  config,
+  liveChain,
+  onConnect,
+  onPlant,
+  onFence,
+  onSwitchLive,
+}: {
+  account?: Address;
+  config: ChainConfig;
+  liveChain?: ChainConfig;
+  onConnect: () => void;
+  onPlant: () => void;
+  onFence: () => void;
+  onSwitchLive: (chain: ChainConfig) => void;
+}) {
+  const hasFactory = Boolean(config.factory);
+
+  const heading = !account
+    ? "Start your frog farm."
+    : hasFactory
+      ? "Your clearing is ready."
+      : `${config.name} isn’t open yet.`;
+
+  const body = !account
+    ? "Your wallet owns the vault on-chain. Stock the barn, then hire Farmhands—automated trading agents (some AI-driven, some rule-based, or your own)—within limits your vault enforces."
+    : hasFactory
+      ? `Planting creates your personal smart vault on ${config.name}. It starts empty—only your keys can withdraw tokens or sign a Farmhand’s permit.`
+      : liveChain
+        ? `No farm factory is deployed on ${config.name} yet. Switch to ${liveChain.name} to plant a real farm on-chain.`
+        : `No farm factory is configured for ${config.name} in this environment yet. You can still inspect the exact deployment details.`;
+
+  return (
+    <section className="meadow-clearing" aria-labelledby="farm-home-title">
+      {/* Left foreground: Classic Pepe Frog Farmer with single straw hat, spade & potted sprout */}
+      <figure className="meadow-farmer-figure">
+        {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
+        <img
+          src={art.farmerWelcome.src}
+          alt={art.farmerWelcome.alt}
+          width={art.farmerWelcome.width}
+          height={art.farmerWelcome.height}
+          fetchPriority="high"
+        />
+      </figure>
+
+      {/* Center: Staked clearing parchment signpost with ONE clear action */}
+      <div className="meadow-signpost">
+        <div className="meadow-signpost-ribbon">
+          <span className={`game-chain-dot ${hasFactory ? "is-live" : "is-pending"}`} aria-hidden="true" />
+          <span>{config.name}</span>
+          {!hasFactory && <span className="meadow-soon-tag">Not deployed yet</span>}
+        </div>
+
+        <h1 id="farm-home-title">{heading}</h1>
+        <p className="meadow-signpost-copy">{body}</p>
+
+        <div className="meadow-primary-actions">
+          {!account ? (
+            <>
+              <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onConnect}>
+                <Icon name="wallet" /> Connect wallet to start
+              </button>
+              <button type="button" className="game-btn game-btn-wood" onClick={onPlant}>
+                <Icon name="sprout" /> Plant your first farm
+              </button>
+            </>
+          ) : hasFactory ? (
+            <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onPlant}>
+              <Icon name="sprout" /> Plant your first farm
+            </button>
+          ) : liveChain ? (
+            <>
+              <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={() => onSwitchLive(liveChain)}>
+                <Icon name="sprout" /> Switch to {liveChain.name}
+              </button>
+              <button type="button" className="game-btn game-btn-wood" onClick={onPlant}>
+                Inspect planting details
+              </button>
+            </>
+          ) : (
+            <button type="button" className="game-btn game-btn-gold game-btn-hero" onClick={onPlant}>
+              <Icon name="sprout" /> Plant your first farm
+            </button>
+          )}
+        </div>
+
+        <ul className="meadow-trust-strip" aria-label="On-chain guarantees">
+          <li>
+            <Icon name="lock" /> Only you withdraw
+          </li>
+          <li>
+            <Icon name="clock" /> 4 trades / 6 h cap
+          </li>
+          <li>
+            <Icon name="gate" /> Revoke anytime
+          </li>
+        </ul>
+      </div>
+
+      {/* Right fence watch: Friendly Price-Guard Scarecrow */}
+      <div className="meadow-guardian">
+        <button
+          type="button"
+          className="meadow-scarecrow-btn"
+          onClick={onFence}
+          aria-label="Meet the Price-Guard Scarecrow: learn how the Chainlink price floor protects your farm"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP */}
+          <img
+            src={art.priceScarecrow.src}
+            alt={art.priceScarecrow.alt}
+            width={art.priceScarecrow.width}
+            height={art.priceScarecrow.height}
+          />
+          <span className="meadow-scarecrow-tag">
+            <strong>Price Guard</strong>
+            <small>Chainlink floor</small>
+          </span>
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -178,23 +418,27 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
   const unverified = origin.data?.status === "unverified";
   const status = state ? fieldSceneStatus(state) : undefined;
   const scene = unverified ? "unverified" : status ?? (error ? "unreadable" : "loading");
-  const info = {
-    ...FIELD_STATUS,
-    "rate-limited": { label: "Rate-limited", kind: "warning" },
-    unverified: { label: "Unverified", kind: "danger" },
-    unreadable: { label: "Unreadable", kind: "danger" },
-    loading: { label: "Loading", kind: "neutral" },
-  } as const;
-  return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info: info[scene] };
+  const info = FRIENDLY_SCENE_LABEL[scene] ?? { label: "Checking…", kind: "neutral" as const };
+  return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info };
 }
 
-function FieldPlot({ entry, state, error, selected, onSelect }: {
-  entry: FarmVault; state?: VaultState; error: unknown; selected: boolean; onSelect: () => void;
+function FieldPlot({
+  entry,
+  state,
+  error,
+  selected,
+  onSelect,
+}: {
+  entry: FarmVault;
+  state?: VaultState;
+  error: unknown;
+  selected: boolean;
+  onSelect: () => void;
 }) {
   const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
   const worker = config.farmhand === "hash" ? art.hashAtWork : art.blueChipAtWork;
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
-  const plotArt: Record<typeof scene, ArtAsset> = {
+  const plotArt: Record<string, ArtAsset> = {
     active: worker,
     "rate-limited": art.restingFarmhand,
     unassigned: art.seedSatchel,
@@ -208,19 +452,19 @@ function FieldPlot({ entry, state, error, selected, onSelect }: {
   return (
     <button
       type="button"
-      className="farm-plot"
+      className="meadow-plot"
       data-scene={scene}
       aria-pressed={selected}
       aria-controls="selected-field"
       onClick={onSelect}
     >
-      <SpotArt asset={plotArt[scene]} className="farm-plot-art" />
-      {scene === "active" && <Icon name="sprout" className="farm-plot-sprout" />}
-      {scene === "rate-limited" && <Icon name="clock" className="farm-plot-clock" />}
-      <span className="farm-plot-sign">
-        <strong>{selected && <Icon name="clover" />} {name}</strong>
-        <span className="farm-plot-status">{info.label}</span>
-        {unprotected && <span className="field-plot-unprotected">Unprotected</span>}
+      <SpotArt asset={plotArt[scene] ?? art.seedSatchel} className="meadow-plot-sprite" />
+      <span className="meadow-plot-plaque">
+        <strong>
+          {selected && <Icon name="clover" />} {name}
+        </strong>
+        <span className="meadow-plot-status">{info.label}</span>
+        {unprotected && <span className="field-plot-unprotected">Price Guard off</span>}
       </span>
     </button>
   );
@@ -241,58 +485,97 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
   const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
+  const hasFunds = state ? state.tokens.some((t) => (t.balance ?? 0n) > 0n) : false;
   const vault = vaultHref("/vault", entry.vault);
+
+  const primaryAction = !verified
+    ? { href: vault, label: "Inspect vault" }
+    : !hasFunds
+      ? { href: vault, label: "Stock the barn" }
+      : permitCount === 0n
+        ? { href: vaultHref("/permissions", entry.vault), label: "Hire a Farmhand" }
+        : { href: vault, label: "Open the barn" };
 
   return (
     <>
-      <header className="farm-workspace-rail farm-inspector-rail">
-        <Icon name="clover" />
-        <div className="farm-inspector-title" aria-live="polite" aria-atomic="true">
-          <small>Selected</small>
+      <header className="meadow-inspector-head">
+        <div className="meadow-inspector-title" aria-live="polite" aria-atomic="true">
+          <small>Selected farm</small>
           <h2>{name}</h2>
         </div>
         <Status {...info} />
       </header>
-      <div className="farm-inspector-body">
-        <div className="farm-inspector-balance">
+      <div className="meadow-inspector-body">
+        <div className="meadow-inspector-balance">
+          <small>In the barn</small>
           <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
-          <small>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</small>
+          {usd?.value !== undefined && <small>{usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate"}</small>}
         </div>
+
         {verified && state ? (
           <>
             <div className="farm-inspector-identity">
               {operators.length > 0 && <Avatar farmhand={config.farmhand} size="sm" />}
               <div>
-                <strong>{operators.length ? farmhands[config.farmhand].name : "No Farmhand yet"}</strong>
-                {operators.length > 0 && <small>{operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}</small>}
+                <strong>{operators.length ? farmhands[config.farmhand].name : "No Farmhand hired yet"}</strong>
+                {operators.length > 0 && (
+                  <small>{operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}</small>
+                )}
               </div>
-              {fieldHasUnprotectedPermit(state) && <Status label="Unprotected" kind="danger" />}
+              {fieldHasUnprotectedPermit(state) && <Status label="Price Guard off" kind="danger" />}
             </div>
-            <div className="farm-inspector-actions">
-              <Link className="btn btn-primary" href={vault}>Inspect vault <Icon name="arrow" /></Link>
-              {permitCount > 1n && <Link className="text-link" href={`${vault}&tab=permissions`}>See all permits</Link>}
-              {permitCount === 0n && <Link className="text-link" href={vaultHref("/permissions", entry.vault)}>Hire a Farmhand</Link>}
+
+            <div className="meadow-inspector-actions">
+              <Link className="game-btn game-btn-gold" href={primaryAction.href}>
+                {primaryAction.label} <Icon name="arrow" />
+              </Link>
+              {primaryAction.href !== vault && (
+                <Link className="text-link" href={vault}>
+                  Open the barn
+                </Link>
+              )}
+              {permitCount > 1n && (
+                <Link className="text-link" href={`${vault}&tab=permissions`}>
+                  All permits
+                </Link>
+              )}
             </div>
+
             {featured && (
               <section key={entry.vault} className="farm-inspector-permits" aria-label="Work permits">
                 <InspectorPermit grant={featured} state={state} config={config} />
                 {otherPermits.length > 0 && (
                   <details className="farm-other-permits">
                     <summary>Other permits ({otherPermits.length})</summary>
-                    {otherPermits.map((grant) => <InspectorPermit key={grant.id.toString()} grant={grant} state={state} config={config} />)}
+                    {otherPermits.map((grant) => (
+                      <InspectorPermit key={grant.id.toString()} grant={grant} state={state} config={config} />
+                    ))}
                   </details>
                 )}
-                {state.omittedGrants > 0n && <p className="small muted">{state.omittedGrants.toString()} older permits can be looked up by ID from the vault.</p>}
+                {state.omittedGrants > 0n && (
+                  <p className="small muted">{state.omittedGrants.toString()} older permits can be looked up by ID from the barn.</p>
+                )}
               </section>
             )}
           </>
         ) : (
           <>
-            {origin.error ? <ReadError title="Could not check the vault’s origin" retrying={origin.isFetching} onRetry={() => void origin.refetch()}>{errorMessage(origin.error)}</ReadError>
-              : unverified ? <p className="small muted">Factory origin could not be verified. Owner actions are unavailable.</p>
-              : error ? <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>{errorMessage(error)}</ReadError>
-              : <FieldLoading label="Checking the vault and its permits" />}
-            <Link className="btn btn-primary" href={vault}>Inspect vault <Icon name="arrow" /></Link>
+            {origin.error ? (
+              <ReadError title="Could not check the vault’s origin" retrying={origin.isFetching} onRetry={() => void origin.refetch()}>
+                {errorMessage(origin.error)}
+              </ReadError>
+            ) : unverified ? (
+              <Notice kind="danger">Factory origin could not be verified. Owner actions stay off.</Notice>
+            ) : error ? (
+              <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>
+                {errorMessage(error)}
+              </ReadError>
+            ) : (
+              <FieldLoading label="Checking the barn and permits" />
+            )}
+            <Link className="game-btn game-btn-wood" href={vault}>
+              Inspect vault <Icon name="arrow" />
+            </Link>
           </>
         )}
       </div>
@@ -306,7 +589,7 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
     <article className="farm-inspector-permit" aria-label={`Grant #${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
-          <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+          <PermitStamp>Permit #{grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
         {status.label !== "Active" && <Status {...status} />}
@@ -317,41 +600,29 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
         <div className="read-permit-actions">
           {status.label === "Active" && (
             <>
-              <Link className="btn btn-secondary btn-small" href={permitHref(state.address, grant.id, "change")}>Change limits</Link>
-              <Link className="btn btn-danger btn-small" href={permitHref(state.address, grant.id, "pause")}>Pause</Link>
+              <Link className="btn btn-secondary btn-small" href={permitHref(state.address, grant.id, "change")}>
+                Change limits
+              </Link>
+              <Link className="btn btn-danger btn-small" href={permitHref(state.address, grant.id, "pause")}>
+                Pause
+              </Link>
             </>
           )}
-          <Link className="text-link" href={permitHref(state.address, grant.id, "activity")}>See activity</Link>
+          <Link className="text-link" href={permitHref(state.address, grant.id, "activity")}>
+            See ledger
+          </Link>
         </div>
       </details>
     </article>
   );
 }
 
-function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldReadProps & { compact?: boolean }) {
+function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
   const usd = state ? totalUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
-  const pair = active[0] ?? state?.grants[0];
-  const note = unverified
-    ? "Not created by the configured factory. Owner actions are off."
-    : !state
-      ? error
-        ? `Unreadable vault: ${errorMessage(error)}`
-        : "Reading the vault…"
-      : status === "active" && pair
-        ? `Tending the ${symbolOf(state, pair.tokenIn, config)} / ${symbolOf(state, pair.tokenOut, config)} rows`
-        : status === "rate-limited"
-          ? "The rate-limit windows for enabled grants are used up."
-          : status === "unassigned"
-          ? "No Farmhand assigned · no operator grants"
-          : status === "paused"
-            ? "Adapter disabled · owner approval required"
-            : status === "revoked"
-              ? "Operator access has been revoked"
-              : "Grant expired · owner action needed";
 
   return (
     <article className={`ws-field ws-field-${scene}`}>
@@ -359,7 +630,7 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
         <ChainLabel name={config.name} testnet={config.testnet} />
         <div className="read-permit-badges">
           <Status {...info} />
-          {unprotected && <Status label="Unprotected" kind="danger" />}
+          {unprotected && <Status label="Price Guard off" kind="danger" />}
         </div>
       </div>
       <Link className="ws-field-name" href={vaultHref("/vault", entry.vault)}>
@@ -367,7 +638,7 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
       </Link>
       <div className="ws-field-balance">
         {usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}
-        <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</span>
+        <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "In the barn"}</span>
       </div>
       <div className="ws-worker">
         {operators.length === 0 ? (
@@ -375,47 +646,47 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
             <Icon name="plus" />
           </span>
         ) : (
-          <Avatar farmhand={config.farmhand} size="sm" status={info} />
+          <Avatar farmhand={config.farmhand} size="sm" status={FIELD_STATUS[status === "rate-limited" ? "active" : status ?? "unassigned"]} />
         )}
         <div>
-          <strong>{operators.length === 0 ? "No Farmhand yet" : farmhands[config.farmhand].name}</strong>
-          <span>{operators.length === 0 ? "Choose a strategy template" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
+          <strong>{operators.length === 0 ? "No Farmhand hired yet" : farmhands[config.farmhand].name}</strong>
+          <span>{operators.length === 0 ? "Ready for a work permit" : `Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}</span>
         </div>
       </div>
-      {!state && !unverified ? (
-        error ? <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>{errorMessage(error)}</ReadError>
-          : <FieldLoading label="Reading the vault" />
-      ) : <p className="ws-field-note">{note}</p>}
+      {!state && !unverified && (
+        error ? (
+          <ReadError title="Could not read the vault" retrying={retrying} onRetry={onRetry}>
+            {errorMessage(error)}
+          </ReadError>
+        ) : (
+          <FieldLoading label="Reading the barn" />
+        )
+      )}
       {verified && state && active.length > 0 && (
-        <details className="field-permits" aria-label="Active work permits" open={!compact}>
-          <summary>Work permits ({active.length})</summary>
+        <details className="field-permits" aria-label="Active work permits">
+          <summary>Active permits ({active.length})</summary>
           <ul className="field-permit-list">
             {active.map((grant) => (
               <li key={grant.id.toString()}>
                 <div className="field-permit-heading">
                   <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
-                    <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+                    <PermitStamp>Permit #{grant.id.toString()}</PermitStamp>
                   </Link>
                   <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
                 </div>
                 <GrantPermit grant={grant} state={state} config={config} />
-                <div className="read-permit-actions">
-                  <Link className="btn btn-secondary btn-small" href={permitHref(entry.vault, grant.id, "change")}>Change limits</Link>
-                  <Link className="btn btn-danger btn-small" href={permitHref(entry.vault, grant.id, "pause")}>Pause</Link>
-                  <Link className="text-link" href={permitHref(entry.vault, grant.id, "activity")}>See activity</Link>
-                </div>
               </li>
             ))}
           </ul>
         </details>
       )}
       <div className="ws-field-links">
-        <Link className="btn btn-small btn-primary" href={vaultHref("/vault", entry.vault)}>
-          Inspect vault
+        <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/vault", entry.vault)}>
+          Open barn
         </Link>
         {verified && (
-          <Link className="btn btn-small btn-secondary" href={vaultHref("/permissions", entry.vault)}>
-            {status === "unassigned" ? "Hire a Farmhand" : "New work permit"}
+          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", entry.vault)}>
+            {status === "unassigned" ? "Hire a Farmhand" : "New permit"}
           </Link>
         )}
       </div>
@@ -425,98 +696,48 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
 
 function tokenSummary(state: VaultState): string {
   const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
-  if (held.length === 0) return "Empty";
+  if (held.length === 0) return "Empty barn";
   return held
     .slice(0, 2)
     .map((token) => amountText(token.balance ?? 0n, token))
     .join(" · ");
 }
 
-function Noticeboard({ entries, states }: { entries: FarmVault[]; states: VaultState[] }) {
-  const items = states
-    .map((s) => ({ s, status: fieldStatus(s) }))
-    .filter(({ status }) => status !== "active")
-    .slice(0, 3);
-  const local = entries.filter((e) => e.source === "local").length;
-  return (
-    <section className="card ws-bulletin">
-      <div className="eyebrow">THE NOTICEBOARD</div>
-      <h3>{items.length || local ? "A little attention here." : "Fences in good order."}</h3>
-      {items.map(({ s, status }) => (
-        <NoticeItem key={s.address} vault={s.address} status={status} />
-      ))}
-      {local > 0 && (
-        <div className="ws-notice-item">
-          <Status label="Added by address" kind="info" />
-          <strong>{local} field(s) added in this browser.</strong>
-          <p>Each one is checked against the factory&apos;s VaultCreated events before owner actions appear.</p>
-        </div>
-      )}
-      {items.length === 0 && local === 0 && (
-        <div className="ws-notice-item">
-          <Status label="All set" kind="success" />
-          <strong>Your fields are ready.</strong>
-          <p>No revoked or expired grants need attention. Every execution still has to pass the vault&apos;s checks.</p>
-          <Link className="text-link" href="/activity">
-            Read the farm journal
-          </Link>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function NoticeItem({ vault, status }: { vault: Address; status: ReturnType<typeof fieldStatus> }) {
-  const { config } = useFarm();
-  const [name] = useFieldName(config.id, vault);
-  const copy = {
-    unassigned: [`${name} is ready for a Farmhand.`, "No operator grants have been issued for this vault.", "/configure", "Give a Farmhand a job"],
-    revoked: [`${name} is in your hands.`, "Its funds remain in your vault. Every grant is revoked.", "/vault", "Inspect the field"],
-    expired: [`${name} needs a new grant.`, "The Farmhand cannot execute with an expired grant.", "/permissions", "Review permissions"],
-    paused: [`${name} has its tools put away.`, "Enable the adapter before these grants can execute.", "/adapters", "Review adapters"],
-    active: ["", "", "/vault", ""],
-  }[status];
-  return (
-    <div className="ws-notice-item">
-      <Status {...FIELD_STATUS[status]} />
-      <strong>{copy[0]}</strong>
-      <p>{copy[1]}</p>
-      <Link className="text-link" href={vaultHref(copy[2], vault)}>
-        {copy[3]}
-      </Link>
-    </div>
-  );
-}
-
-function Journal({ vault }: { vault?: Address }) {
+function RecentJournal({ vault }: { vault: Address }) {
   const { config } = useFarm();
   const activity = useActivity(config, vault);
   const latest: ActivityItem[] = activity.data?.items.slice(0, 2) ?? [];
+
   return (
-    <section className="card ws-journal">
-      <div className="eyebrow">FRESH FROM THE FIELD</div>
-      <h3>The latest activity</h3>
-      {activity.error && <ReadError title="Could not read recent events" retrying={activity.isFetching} onRetry={() => void activity.refetch()}>{errorMessage(activity.error)}</ReadError>}
-      {!activity.data && !activity.error && vault && <FieldLoading label="Reading recent events" />}
-      {activity.data && latest.length === 0 && <p className="small muted">No events in the scanned range yet.</p>}
-      {latest.map((a, i) => {
-        const text = describeActivity(a, (t) => tokenMeta(undefined, t, config));
-        return (
-          <div key={i} className="ws-journal-item">
-            <span className="ws-journal-icon">
-              <Icon name={a.kind === "Executed" ? "check" : "shield"} />
-            </span>
-            <div>
-              <strong>{text.title}</strong>
-              <small>{text.summary}</small>
-              <span>Block {a.blockNumber?.toString() ?? "pending"}</span>
-            </div>
-          </div>
-        );
-      })}
-      <Link className="text-link" href={vaultHref("/activity", vault)}>
-        Open the farm journal
-      </Link>
+    <section className="meadow-journal-strip" aria-label="Latest ledger entries">
+      <div className="meadow-journal-head">
+        <strong>
+          <Icon name="journal" /> Latest from the Farm Ledger
+        </strong>
+        <Link className="text-link" href={vaultHref("/activity", vault)}>
+          Open full ledger <Icon name="arrow" />
+        </Link>
+      </div>
+      {activity.error ? (
+        <p className="small muted">Could not read recent activity: {errorMessage(activity.error)}</p>
+      ) : !activity.data ? (
+        <p className="small muted">Reading recent on-chain entries…</p>
+      ) : latest.length === 0 ? (
+        <p className="small muted">No trades or permit changes recorded on-chain yet.</p>
+      ) : (
+        <ul className="meadow-journal-list">
+          {latest.map((a, i) => {
+            const text = describeActivity(a, (t) => tokenMeta(undefined, t, config));
+            return (
+              <li key={i}>
+                <strong>{text.title}</strong>
+                <span>{text.summary}</span>
+                <small>Block {a.blockNumber?.toString() ?? "pending"}</small>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
