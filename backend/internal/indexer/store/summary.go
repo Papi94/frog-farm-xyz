@@ -41,6 +41,8 @@ const (
 // the chain reads at the indexed head that are not in the log.
 type SummaryConfig struct {
 	Testnet bool
+	// IncludeVerification opts into bounded raw inputs from the same snapshot as the summary.
+	IncludeVerification bool
 	// ChainNote is a chain-level catalog code (catalog.json plan group chain), or "" for none.
 	ChainNote string
 	// NativeSymbol names the native coin in money.nativeExcluded. "" means HBAR on Hedera and ETH elsewhere.
@@ -60,16 +62,39 @@ type BlockTime struct {
 
 // Summary is summary.v1.
 type Summary struct {
-	ChainID       uint64            `json:"chainId"`
-	Testnet       bool              `json:"testnet"`
-	Vault         string            `json:"vault"`
-	Owner         string            `json:"owner"`
-	AsOf          BlockTime         `json:"asOf"`
-	ChainNote     *string           `json:"chainNote"`
-	Money         money.Money       `json:"money"`
-	Plan          *SummaryPlan      `json:"plan"`
-	PreviousPlans []SummaryPrevious `json:"previousPlans"`
-	Overlap       *SummaryOverlap   `json:"overlap"`
+	ChainID       uint64               `json:"chainId"`
+	Testnet       bool                 `json:"testnet"`
+	Vault         string               `json:"vault"`
+	Owner         string               `json:"owner"`
+	AsOf          BlockTime            `json:"asOf"`
+	ChainNote     *string              `json:"chainNote"`
+	Money         money.Money          `json:"money"`
+	Plan          *SummaryPlan         `json:"plan"`
+	PreviousPlans []SummaryPrevious    `json:"previousPlans"`
+	Overlap       *SummaryOverlap      `json:"overlap"`
+	Verification  *SummaryVerification `json:"verification,omitempty"`
+}
+
+// SummaryVerification contains chain-derived inputs, including the token selection used by the row cap.
+type SummaryVerification struct {
+	Input      money.Input      `json:"input"`
+	KeptTokens []common.Address `json:"keptTokens"`
+}
+
+func summaryVerification(in money.Input, keep []common.Address, prices *money.PriceBook) *SummaryVerification {
+	const maxFacts, maxTokens, maxRounds = 1000, 64, 2000
+	if len(in.Transfers)+len(in.Events) > maxFacts || len(in.Tokens) > maxTokens {
+		return nil
+	}
+	rounds, ok := prices.VerificationRounds(in, maxRounds)
+	if !ok {
+		return nil
+	}
+	in.Rounds = rounds
+	in.Tokens = append([]money.Token{}, in.Tokens...)
+	in.Transfers = append([]money.Transfer{}, in.Transfers...)
+	in.Events = append([]money.Event{}, in.Events...)
+	return &SummaryVerification{Input: in, KeptTokens: append([]common.Address{}, keep...)}
 }
 
 // SummaryPlan is summary.v1 plan.
@@ -525,6 +550,10 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	}
 	out := Summary{ChainID: sn.chainID, Testnet: cfg.Testnet, Vault: lowerAddr(vault), Owner: lowerAddr(sn.vault.Owner),
 		AsOf: BlockTime{Block: hd.block, Time: u64s(hd.time)}, Money: m, PreviousPlans: []SummaryPrevious{}}
+	// The browser uses the served plan grants to scope its fills. An omitted grant could change a book.
+	if cfg.IncludeVerification && (plans.Current == nil || len(plans.Current.Grants) <= maxPlanGrants) {
+		out.Verification = summaryVerification(in, sn.keep, pb)
+	}
 	if cfg.ChainNote != "" {
 		note := cfg.ChainNote
 		out.ChainNote = &note

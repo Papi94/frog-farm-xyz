@@ -630,7 +630,9 @@ func (h *Handler) vaultSummary(w http.ResponseWriter, r *http.Request) {
 	if !good {
 		return
 	}
-	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), h.summary)
+	cfg := h.summary
+	cfg.IncludeVerification = r.URL.Query().Get("verify") == "1"
+	sum, found, err := h.st.Summary(r.Context(), v, uint64(max(h.now().Unix(), 0)), cfg)
 	switch {
 	case !found:
 		fail(w, http.StatusNotFound, "unknown-vault")

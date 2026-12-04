@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,42 @@ const (
 	day = 86400
 	t0  = 1_796_000_000
 )
+
+func TestSummaryVerificationInputs(t *testing.T) {
+	f := newMoneyFixture(t)
+	path := "/v1/vaults/" + vTD.Hex() + "/summary"
+	get := func(path string) (*httptest.ResponseRecorder, store.Summary) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		f.read.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("summary status %d: %s", rec.Code, rec.Body)
+		}
+		validate(t, compileByID(t, "indexer/summary.v1.schema.json"), rec.Body.Bytes())
+		var summary store.Summary
+		if err := json.Unmarshal(rec.Body.Bytes(), &summary); err != nil {
+			t.Fatal(err)
+		}
+		return rec, summary
+	}
+	plainResponse, plain := get(path)
+	rawResponse, extended := get(path + "?verify=1")
+	raw := extended.Verification
+	extended.Verification = nil
+	if plain.Verification != nil || raw == nil || !reflect.DeepEqual(plain, extended) {
+		t.Fatal("the opt-in response should add inputs to the same summary")
+	}
+	if plainResponse.Header().Get("ETag") == rawResponse.Header().Get("ETag") {
+		t.Fatal("different response bodies share an ETag")
+	}
+	if raw.Input.Vault != vTD || len(raw.Input.Events) == 0 || len(raw.KeptTokens) != 2 {
+		t.Fatalf("incomplete verification inputs: %+v", raw)
+	}
+	recomputed, err := money.Summarize(raw.Input)
+	if err != nil || !reflect.DeepEqual(recomputed, plain.Money) {
+		t.Fatalf("raw inputs did not reproduce the summary: %+v, %v", recomputed, err)
+	}
+}
 
 var (
 	tUSDC    = common.HexToAddress("0x600d000000000000000000000000000000000001")
