@@ -60,6 +60,8 @@ type File struct {
 	AddressesPerQuery   int            `json:"addressesPerQuery"`
 	PollIntervalSeconds int            `json:"pollIntervalSeconds"`
 	DataDir             string         `json:"dataDir"`
+	// BYOIngest is the optional public bring-your-own-agent ingest listener (byo.go).
+	BYOIngest *BYOIngest `json:"byoIngest,omitempty"`
 	// MirrorURL is the Hedera mirror node that resolves long-zero senders of settings transactions. Hedera chains
 	// only; it defaults to settings.DefaultMirrorURL.
 	MirrorURL string  `json:"mirrorUrl,omitempty"`
@@ -74,6 +76,8 @@ type File struct {
 	// MinTradeUsdE6 is the Farmhand engine's smallest trade (the SDK CodeTooSmall floor) in USD E6, a decimal
 	// string. It defaults to "5000000" ($5).
 	MinTradeUsdE6 string `json:"minTradeUsdE6,omitempty"`
+	// Money enables the vault money facts (transfers, Withdrawn, token metadata, Chainlink rounds). Optional.
+	Money *Money `json:"money,omitempty"`
 }
 
 // Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
@@ -95,6 +99,30 @@ func (f File) PlanConfig() store.PlanConfig {
 		c.MinTradeUsdE6 = v
 	}
 	return c
+}
+
+// MoneyToken is a configured chain token and its Chainlink USD feed (deploy/chains.json).
+type MoneyToken struct {
+	Address             common.Address `json:"address"`
+	Feed                common.Address `json:"feed"`
+	MaxStalenessSeconds uint64         `json:"maxStalenessSeconds"`
+}
+
+// RoundWalk bounds the Chainlink round walker.
+type RoundWalk struct {
+	// MaxCalls is the history budget of getRoundData calls per process; 0 means 5000.
+	MaxCalls int `json:"maxCalls,omitempty"`
+	// PollSeconds is the time between syncs; 0 means 300.
+	PollSeconds int `json:"pollSeconds,omitempty"`
+}
+
+// Money configures the money facts. Only these tokens are priced; every token a vault names is still followed.
+type Money struct {
+	Tokens []MoneyToken `json:"tokens"`
+	// NativeSymbol names the native coin reported beside the totals, such as HBAR.
+	NativeSymbol     string    `json:"nativeSymbol"`
+	MaxTrackedTokens int       `json:"maxTrackedTokens,omitempty"`
+	RoundWalk        RoundWalk `json:"roundWalk"`
 }
 
 // Config is the loaded configuration.
@@ -164,7 +192,11 @@ func Parse(b []byte) (File, error) {
 		return File{}, errors.New("config: trailing data")
 	}
 	f.applyDefaults()
-	return f, f.Validate()
+	f.BYOIngest.applyDefaults()
+	if err := f.Validate(); err != nil {
+		return f, err
+	}
+	return f, f.validateBYO()
 }
 
 func (f *File) applyDefaults() {
@@ -220,6 +252,11 @@ func (f File) Validate() error {
 	}
 	if f.MirrorURL != "" {
 		if err := settings.CheckMirrorURL(f.ChainID, f.MirrorURL); err != nil {
+			return err
+		}
+	}
+	if f.Money != nil {
+		if err := f.Money.validate(); err != nil {
 			return err
 		}
 	}
@@ -310,4 +347,35 @@ func CheckIngestAddress(listen string, allowPublic bool) error {
 		return nil
 	}
 	return errors.New("ingest.listen is a public address" + hint)
+}
+
+var nativeSymbolRE = regexp.MustCompile(`^[A-Za-z0-9.]{1,16}$`)
+
+func (m Money) validate() error {
+	if len(m.Tokens) == 0 || len(m.Tokens) > 64 {
+		return errors.New("money.tokens must list 1 to 64 tokens")
+	}
+	seen := map[common.Address]bool{}
+	for _, t := range m.Tokens {
+		if t.Address == (common.Address{}) || t.Feed == (common.Address{}) || seen[t.Address] {
+			return errors.New("money.tokens needs distinct token addresses, each with a feed")
+		}
+		seen[t.Address] = true
+		if t.MaxStalenessSeconds < 1 || t.MaxStalenessSeconds > 30*86400 {
+			return errors.New("money.tokens maxStalenessSeconds must be within [1, 2592000]")
+		}
+	}
+	if !nativeSymbolRE.MatchString(m.NativeSymbol) {
+		return errors.New("money.nativeSymbol must match ^[A-Za-z0-9.]{1,16}$")
+	}
+	if m.MaxTrackedTokens != 0 && (m.MaxTrackedTokens < len(m.Tokens) || m.MaxTrackedTokens > 256) {
+		return errors.New("money.maxTrackedTokens must be within [len(tokens), 256]")
+	}
+	if m.RoundWalk.MaxCalls < 0 || m.RoundWalk.MaxCalls > 100_000 {
+		return errors.New("money.roundWalk.maxCalls must be within [0, 100000]")
+	}
+	if m.RoundWalk.PollSeconds != 0 && (m.RoundWalk.PollSeconds < 30 || m.RoundWalk.PollSeconds > 3600) {
+		return errors.New("money.roundWalk.pollSeconds must be within [30, 3600]")
+	}
+	return nil
 }

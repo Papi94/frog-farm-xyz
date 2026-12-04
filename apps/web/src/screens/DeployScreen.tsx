@@ -133,7 +133,7 @@ export function DeployScreen() {
                           if (isConnected) switchChain({ chainId: c.id as SupportedChainId });
                         }}
                       >
-                        Switch to {c.name}
+                        Use {c.name}
                       </button>
                     ))}
                   </div>

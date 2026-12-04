@@ -20,8 +20,10 @@ func TestTestnetConfigs(t *testing.T) {
 	// blockNumber of that transaction's receipt (cast receipt <hash> blockNumber):
 	//   296:   0x9e8b934768757733ef238ace7493aa4cac0cfca53c1d6302a62d7f2877458377 -> 43891186
 	//   84532: 0xcd08fdddffbf8fbbf7cbff916f41e3b82a035d734610652c9493fca7a8aec8c8 -> 67025755
-	// Hedera keeps three confirmations and Base Sepolia keeps ten. House configs also bind the hosted operator
-	// and demo stable to the deployment record.
+	// Hedera has deterministic finality, so its indexer waits 3 blocks (the margin covers Hashio node lag) and a new
+	// hire reaches the indexer within seconds; Base Sepolia keeps 10.
+	// house marks the chains whose configs list the hosted Farmhand operator and the demo stable. Their deployment
+	// record must name both, and deploy/chains.json must agree on the stable's address and decimals.
 	cases := []struct {
 		name, record  string
 		startBlock    uint64

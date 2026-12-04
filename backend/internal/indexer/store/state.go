@@ -43,6 +43,10 @@ type ChainBatch struct {
 	Logs   []RawLog    `json:"logs,omitempty"`
 	// Txs are the settings transactions among the logs' transactions, in chain order.
 	Txs []TxFact `json:"txs,omitempty"`
+	// CoversTokens are the tokens whose Transfer logs into and out of every known vault the batch includes, and
+	// CoversWithdrawn says it includes the vaults' Withdrawn events. They extend the money coverage (money.go).
+	CoversTokens    []common.Address `json:"coversTokens,omitempty"`
+	CoversWithdrawn bool             `json:"coversWithdrawn,omitempty"`
 }
 
 // Vault is an indexed vault created by the configured factory.
@@ -179,6 +183,7 @@ type vaultState struct {
 	executions []Execution
 	ownerCalls []OwnerCall
 	settings   vaultSettings
+	money      vaultMoney
 }
 
 type stream struct {
@@ -205,7 +210,8 @@ type state struct {
 	// grantStreams lists the stream keys of each grant in creation order.
 	grantStreams map[grantRef][]StreamKey
 	// plan is the plan, heartbeat, and activity index (plan.go, activity.go).
-	plan planIndex
+	plan  planIndex
+	money moneyState
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -256,6 +262,7 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 			flush()
 		}
 		txLogs = append(txLogs, l)
+		st.applyMoneyLog(l)
 		if l.Address == st.factory {
 			continue
 		}
@@ -274,6 +281,7 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 		}
 	}
 	flush()
+	st.cover(b.From, b.To, b.CoversTokens, b.CoversWithdrawn)
 	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
 }
 

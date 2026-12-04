@@ -516,7 +516,7 @@ function EmptyMeadowStage({
                 className={`game-btn ${idx === 0 ? "game-btn-gold game-btn-hero" : "game-btn-wood"}`}
                 onClick={() => onSwitchLive(chain)}
               >
-                <Icon name="sprout" /> Switch to {chain.name}
+                <Icon name="sprout" /> Use {chain.name}
               </button>
             ))
           ) : !account ? (
@@ -869,10 +869,10 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
   const status = grantStatusInfo(grant, state.nowSeconds);
   const retired = status.label !== "Active";
   return (
-    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Grant #${grant.id}`}>
+    <article className="farm-inspector-permit" data-retired={retired || undefined} aria-label={`Permission ${grant.id}`}>
       <div className="field-permit-heading">
         <Link className="read-permit-id text-link" href={permitHref(state.address, grant.id)}>
-          <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+          <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
         </Link>
         <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
         {retired && <Status {...status} />}
@@ -976,7 +976,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
               <li key={grant.id.toString()}>
                 <div className="field-permit-heading">
                   <Link className="read-permit-id text-link" href={permitHref(entry.vault, grant.id)}>
-                    <PermitStamp>Grant #{grant.id.toString()}</PermitStamp>
+                    <PermitStamp>Permission {grant.id.toString()}</PermitStamp>
                   </Link>
                   <TokenPair from={symbolOf(state, grant.tokenIn, config)} to={symbolOf(state, grant.tokenOut, config)} size="sm" />
                 </div>

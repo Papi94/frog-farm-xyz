@@ -94,7 +94,7 @@ export function PermitSideEditor({
             )}
             <p className="small muted">
               {seconds
-                ? `At most ${side.maxExecutions || "?"} successful executions per ${durationLabel(seconds)}. A window opens at the first execution after the last one ends; reverted executions do not count. Recommended: 4 per 6 hours.`
+                ? `At most ${side.maxExecutions || "?"} successful executions per ${durationLabel(seconds)}. A window opens at the first execution after the last one ends. Reverted executions do not count. Default: 4 per 6 hours.`
                 : "Enter a valid window."}
             </p>
           </fieldset>

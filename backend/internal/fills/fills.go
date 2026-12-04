@@ -94,6 +94,10 @@ type Reconciler struct {
 	// trade pending.
 	Nonces   Nonces
 	Operator common.Address
+	// ReplaceBlocks is how many blocks apart two observations of a replaced trade must be before it is settled; zero
+	// means 5. The first observation is never enough on its own, so a lagging replica cannot settle a trade that
+	// landed.
+	ReplaceBlocks uint64
 	// MaxRange is the largest eth_getLogs block range; zero means 2000.
 	MaxRange uint64
 	// StatePath is the checkpoint file. Empty keeps the checkpoint in memory only.
@@ -102,6 +106,8 @@ type Reconciler struct {
 
 	cp     *Checkpoint
 	loaded bool
+	// seen is the head at which each pending trade was first seen replaced, by transaction.
+	seen map[string]uint64
 }
 
 // Checkpoint is the last state the book and the indexer agreed on: every fill of Grants through Block.
@@ -259,7 +265,7 @@ func (r *Reconciler) pending(t sdk.Trade) bool {
 // settles the ones that have one: a confirmed receipt with an Executed event of the unit's grants becomes a fill with
 // the event's exact amounts and block, and a reverted one, or one without such an event, is no longer pending. A
 // trade without a receipt stays pending. It returns the book, whether it changed, and the counts.
-func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade, audit.PendingCheck) {
+func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade, head uint64) ([]sdk.Trade, audit.PendingCheck) {
 	out := append([]sdk.Trade(nil), book...)
 	var pc audit.PendingCheck
 	for i, t := range out {
@@ -273,7 +279,7 @@ func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade
 		}
 		rc, err := r.Receipts.TransactionReceipt(ctx, common.HexToHash(t.TxHash))
 		if err != nil || rc == nil {
-			if r.replaced(ctx, t) {
+			if r.replaced(ctx, t, head) {
 				t.Pending = false
 				out[i] = t
 				pc.Replaced++
@@ -306,18 +312,37 @@ func (r *Reconciler) Resolve(ctx context.Context, book []sdk.Trade) ([]sdk.Trade
 }
 
 // replaced reports whether a trade without a receipt can never land: the operator's mined nonce is past its nonce,
-// so another transaction took that nonce. The receipt is read again first, so a trade that landed just now is not
-// taken for a replaced one.
-func (r *Reconciler) replaced(ctx context.Context, t sdk.Trade) bool {
-	if r.Nonces == nil || t.Nonce == nil || r.Operator == (common.Address{}) {
+// so another transaction took that nonce, and the receipt is still not found. One observation is never enough, because
+// the nonce and the receipt may come from different, lagging replicas: the same observation must hold again on a
+// later call at least ReplaceBlocks blocks of head later. head is the runner's latest block; with head unknown (0) a
+// trade is never settled as replaced.
+func (r *Reconciler) replaced(ctx context.Context, t sdk.Trade, head uint64) bool {
+	if r.Nonces == nil || t.Nonce == nil || r.Operator == (common.Address{}) || head == 0 {
 		return false
 	}
 	mined, err := r.Nonces.NonceAt(ctx, r.Operator, nil)
 	if err != nil || mined <= *t.Nonce {
+		delete(r.seen, t.TxHash)
 		return false
 	}
 	rc, err := r.Receipts.TransactionReceipt(ctx, common.HexToHash(t.TxHash))
-	return errors.Is(err, ethereum.NotFound) && rc == nil
+	if !errors.Is(err, ethereum.NotFound) || rc != nil {
+		delete(r.seen, t.TxHash)
+		return false
+	}
+	need := r.ReplaceBlocks
+	if need == 0 {
+		need = 5
+	}
+	first, ok := r.seen[t.TxHash]
+	if !ok {
+		if r.seen == nil {
+			r.seen = map[string]uint64{}
+		}
+		r.seen[t.TxHash] = head
+		return false
+	}
+	return head >= first+need
 }
 
 // Verify reconciles book with the indexer's totals and, on a mismatch, the chain. trigger names why it ran, such as
@@ -397,7 +422,7 @@ func (r *Reconciler) Verify(ctx context.Context, book []sdk.Trade, trigger strin
 	cv := view(ct)
 	res.Record.Chain = &cv
 	res.Record.Outcome = OutcomeRebuilt
-	res.Rebuilt = r.rebuild(book, chain, ledger)
+	res.Rebuilt = r.rebuild(ctx, book, chain, ledger)
 	if ct.Equal(it) {
 		block := ledger.LastBlock
 		if head > 0 && block > head {
@@ -521,7 +546,7 @@ func (r *Reconciler) mine(id *big.Int) bool {
 // rebuild replaces the book's live filled trades with the chain's fills. A trade keeps its time when its
 // transaction is in the book; a fill the book never saw takes its block time from the indexer's list, when read. Live trades
 // that are not fills (pending or reverted) stay for pacing unless the chain filled them; dry-run trades stay.
-func (r *Reconciler) rebuild(book []sdk.Trade, chain []costbasis.GrantFill, l costbasis.Ledger) []sdk.Trade {
+func (r *Reconciler) rebuild(ctx context.Context, book []sdk.Trade, chain []costbasis.GrantFill, l costbasis.Ledger) []sdk.Trade {
 	times := map[common.Hash]time.Time{}
 	for _, f := range l.Fills {
 		if f.BlockTime > 0 {
@@ -546,8 +571,17 @@ func (r *Reconciler) rebuild(book []sdk.Trade, chain []costbasis.GrantFill, l co
 			out = append(out, t)
 		}
 	}
-	// A fill the book never saw takes the time of the fill before it in chain order, so the book keeps chain order
-	// and the fingerprint over it matches the chain's.
+	// A fill the book never saw takes its block's time, from the indexer's list or one header read, so a sale is never
+	// dated before the settings it was made under. It is never earlier than the fill before it in chain order, so the
+	// book keeps chain order and the fingerprint over it matches the chain's.
+	for _, f := range chain {
+		if _, ok := times[f.TxHash]; ok || r.Logs == nil || f.Block == 0 {
+			continue
+		}
+		if h, err := r.Logs.HeaderByNumber(ctx, new(big.Int).SetUint64(f.Block)); err == nil && h != nil && h.Time > 0 {
+			times[f.TxHash] = time.Unix(int64(h.Time), 0).UTC()
+		}
+	}
 	var prev time.Time
 	for _, f := range chain {
 		side := sdk.ActionBuy
