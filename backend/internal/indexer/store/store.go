@@ -2,7 +2,8 @@
 // startup. It uses only the standard library.
 //
 // Each line is "<crc32c as 8 hex digits> <JSON record>\n". A record is a chain batch (raw logs with block times and the
-// new cursor), an accepted authorization, or an accepted report. Every commit writes one line and calls fsync before
+// new cursor), an accepted authorization, an accepted report, or one of the money records in money.go: token
+// metadata, cached Chainlink rounds, or a backfilled range of transfer logs. Every commit writes one line and calls fsync before
 // it returns, so an acknowledged authorization or report survives a crash, and a chain batch is applied all or
 // nothing. At startup a torn final line (no newline or a bad checksum) is cut off; damage anywhere else stops the
 // indexer instead of silently dropping history.
@@ -54,6 +55,9 @@ type record struct {
 	Chain         *ChainBatch          `json:"chain,omitempty"`
 	Authorization *AuthorizationRecord `json:"authorization,omitempty"`
 	Report        *ReportRecord        `json:"report,omitempty"`
+	TokenMeta     *TokenMeta           `json:"tokenMeta,omitempty"`
+	Round         *RoundBatch          `json:"round,omitempty"`
+	Transfers     *TransferBatch       `json:"transfers,omitempty"`
 }
 
 const (
@@ -61,6 +65,9 @@ const (
 	recChain         = "chain"
 	recAuthorization = "authorization"
 	recReport        = "report"
+	recTokenMeta     = "tokenMeta"
+	recRound         = "round"
+	recTransfers     = "transfers"
 )
 
 // ErrDuplicate is returned by CommitAuthorization and CommitReport for an identical resubmission of a stored record.
@@ -106,6 +113,7 @@ func Open(dir string, meta Meta, logger *slog.Logger) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{f: f, lock: lock, meta: meta, st: newState(meta.ChainID, meta.Factory), logger: logger}
+	s.st.money.start = meta.StartBlock
 	if err := s.replay(); err != nil {
 		s.Close()
 		return nil, err
@@ -245,6 +253,8 @@ func (s *Store) applyRecord(rec record, first bool) error {
 			return err
 		}
 		s.st.applyReport(r)
+	case recTokenMeta, recRound, recTransfers:
+		return s.st.applyMoneyRecord(rec)
 	default:
 		return errors.New("unknown record type")
 	}
