@@ -1,10 +1,12 @@
-import { encodeFunctionResult, type Address, type PublicClient } from "viem";
+import { decodeFunctionData, encodeFunctionResult, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { expect, it, vi } from "vitest";
 import { frogVaultAbi } from "@/abi";
-import { hederaTestnetConfig } from "@/config/chains";
+import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { encodeTokenPair, routeHash } from "@/lib/route";
-import { checkHireRoutes, readActiveHirePermit, readHireSnapshot, type HireSnapshot } from "./chainFacts";
+import { buildSignedHirePlan, createInitialHireDraft } from "@/lib/hireSettings";
+import { isLivePermit } from "@/lib/policy";
+import { checkHireRoutes, readActiveHirePermit, readHireSnapshot, readLiveHireGrantIds, type HireSnapshot } from "./chainFacts";
 import type { BuiltGrant } from "../stockTrader";
 
 const registry = getHireRegistry(hederaTestnetConfig);
@@ -77,6 +79,73 @@ it("treats a price check that is off as a quote-bounded pass, and a missing floo
   const failed = await checkHireRoutes({ call: vi.fn().mockRejectedValue(new Error("rpc")), readContract } as unknown as PublicClient,
     hederaTestnetConfig, registry, snapshot, [], [grant]);
   expect(failed.map(({ code }) => code)).toEqual(["route-exists", "quote-unavailable"]);
+});
+
+it("retains dormant authority in the complete pinned Replace grant set", async () => {
+  const nowSeconds = 1000n;
+  const live = { operator, expiry: 1200n, revoked: false, maxExecutionsPerWindow: 2, executionsInWindow: 2,
+    totalBudget: 100n, spent: 0n };
+  const grants = [live, { ...live, spent: 100n }, { ...live, revoked: true }, { ...live, expiry: nowSeconds },
+    { ...live, expiry: nowSeconds - 1n }, { ...live, operator: owner }];
+  expect(grants.slice(0, 5).map((grant) => isLivePermit(grant, nowSeconds))).toEqual([true, true, false, false, false]);
+  const readContract = vi.fn(async ({ args }: { args: readonly [bigint] }) => grants[Number(args[0] - 1n)]);
+  const client = { readContract } as unknown as PublicClient;
+  await expect(readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber: 100n, nowSeconds, firstGrantId: 7n } }))
+    .resolves.toEqual([1n, 2n]);
+  expect(readContract).toHaveBeenCalledTimes(6);
+  expect(readContract.mock.calls.every(([request]) => Reflect.get(request, "blockNumber") === 100n)).toBe(true);
+});
+
+it("quotes the new Base Sepolia v3 grants after a leading revoke without shifting their simulated floors", async () => {
+  const config = baseSepoliaConfig;
+  const market = getHireRegistry(config);
+  const stable = market.settlement!;
+  const asset = market.assets[0];
+  const feedPrices = new Map([stable, asset].map((token) => [token.address.toLowerCase(), {
+    answer: token === stable ? 100_000_000n : 200_000_000_000n, decimals: 8, updatedAt: 1000n,
+  }]));
+  const snapshot: HireSnapshot = { blockNumber: 200n, nowSeconds: 1000n, owner, vault, operator, firstGrantId: 9n, prices: feedPrices, checks: [] };
+  const plan = buildSignedHirePlan({ mode: "hire", draft: createInitialHireDraft({ farmhand: "weathervane", stable, initialAssets: [asset] }),
+    registry: market, snapshot, liveGrantIds: [3n], replaceGrantIds: [3n] });
+  const v3 = config.uniswapV3!;
+  const factory: Address = "0x4444444444444444444444444444444444444444";
+  const quoter = parseAbi(["function quoteExactInput(bytes path, uint256 amountIn) returns (uint256, uint160[], uint32[], uint256)"]);
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
+    if (functionName === "router") return v3.swapRouter02;
+    if (functionName === "factory") return factory;
+    if (functionName === "liquidity") return 100n;
+    if (functionName === "getPool") {
+      const pool = v3.pools.find(({ fee }) => fee === args?.[2]);
+      expect(pool).toBeDefined();
+      return pool!.address;
+    }
+    throw new Error(`Unexpected read: ${functionName}`);
+  });
+  const call = vi.fn(async ({ to, data, blockNumber }: { to: Address; data: Hex; blockNumber: bigint }) => {
+    expect(blockNumber).toBe(snapshot.blockNumber);
+    if (to === v3.quoterV2) {
+      const quote = decodeFunctionData({ abi: quoter, data });
+      const grant = plan.grants.find(({ route }) => route === quote.args[0]);
+      expect(grant?.params.maxAmountPerTrade).toBe(quote.args[1]);
+      return { data: encodeFunctionResult({ abi: quoter, functionName: "quoteExactInput", result: [grant?.side === "buy" ? 90n : 900n, [], [], 1n] }) };
+    }
+    expect(to).toBe(vault);
+    const multicall = decodeFunctionData({ abi: frogVaultAbi, data });
+    expect(multicall.functionName).toBe("multicall");
+    if (multicall.functionName !== "multicall") throw new Error("Expected multicall");
+    const inner = multicall.args[0].map((data) => decodeFunctionData({ abi: frogVaultAbi, data }));
+    expect(inner.map(({ functionName }) => functionName)).toEqual(["revoke", "setAdapter", "setTokens", "grant", "priceFloor", "priceFloor"]);
+    expect(inner[0].args).toEqual([[3n]]);
+    expect(inner.slice(4).map(({ args }) => args)).toEqual(plan.grants.map(({ params }, i) => [9n + BigInt(i), params.maxAmountPerTrade]));
+    const floors = [100n, 800n].map((floor) => encodeFunctionResult({ abi: frogVaultAbi, functionName: "priceFloor", result: [true, floor] }));
+    return { data: encodeFunctionResult({ abi: frogVaultAbi, functionName: "multicall", result: ["0x", "0x", "0x", "0x", ...floors] }) };
+  });
+  const client = { readContract, call } as unknown as PublicClient;
+  const checks = await checkHireRoutes(client, config, market, snapshot, plan.transaction.calls, plan.grants);
+  expect(checks.map(({ side, code }) => [side, code])).toEqual([
+    ["buy", "route-exists"], ["buy", "price-blocked"], ["sell", "route-exists"], ["sell", "quote-passes"],
+  ]);
+  expect(call).toHaveBeenCalledTimes(3);
 });
 
 it("finds the newest active grant for a settings-only update and skips revoked or foreign grants", async () => {

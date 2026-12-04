@@ -154,30 +154,18 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       if (!liveGrantIds) return stop([{ code: "replace-unavailable", severity: "blocking", text: "Could not check every active permission. Try again or stop the active plan first." }]);
       const input = "draft" in request ? { draft: request.draft, advanced: request.advanced } : { settings, options: request.options };
       plan = buildSignedHirePlan({ ...input, mode: "hire", registry, snapshot, liveGrantIds, replaceGrantIds: request.replaceGrantIds });
-      const hirePermit: SettingsPermitContext = {
+      // The hire writes its own token settings, so the price bound is judged on those and on the plan's grants with
+      // their adapters. The default hire turns every check on; a token it leaves off must go through an
+      // oracle-optional guarded adapter on mainnet, and never through a production-profile one.
+      const unbounded = unboundedPriceChecks(config, plan.settings, {
         chainId: config.id, now: Number(snapshot.nowSeconds), stableDecimals: stable.decimals,
         guardedAdapters: oracleOptionalGuards(config),
         grants: plan.grants.map(({ params }, i) => ({
-          grantId: (snapshot.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut,
-          adapter: params.adapter,
+          grantId: (plan!.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut, adapter: params.adapter,
           maxAmountPerTrade: params.maxAmountPerTrade.toString(), totalBudget: params.totalBudget.toString(),
           expiry: Number(params.expiry), revoked: false, maxExecutionsPerWindow: params.maxExecutionsPerWindow,
           windowSeconds: params.windowSeconds,
         })),
-      };
-      const bound = readFarmhandSettings(plan.settings, hirePermit);
-      if (!bound.ok) {
-        return stop([
-          ...plan.checks,
-          ...bound.issues.map(({ message }): HirePreparationCheck => ({
-            code: "settings-invalid", severity: "blocking", text: message,
-          })),
-        ]);
-      }
-      // The hire writes its own token settings, so the price bound is judged on those. The default hire turns every
-      // check on; any token it leaves off must go through a guarded adapter on mainnet.
-      const unbounded = unboundedPriceChecks(config, plan.settings, {
-        ...hirePermit,
         tokens: plan.tokenSettings.map(({ token, config: c }) => ({
           address: token, allowed: c.allowed, oracleCheckDisabled: c.oracleCheckDisabled, feed: c.feed,
           maxSpreadBps: c.maxSpreadBps, maxStaleness: c.maxStaleness,

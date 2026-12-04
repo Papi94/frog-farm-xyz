@@ -5,7 +5,7 @@ import schema from "../../../../../schemas/indexer/summary.v1.schema.json";
 import { assertVaultScope, checkedResponse, readVaultIndexer, useIndexerView, type IndexerConfig, type IndexerParser, type IndexerSnapshot } from "./client";
 import type { VaultSummary } from "./generated";
 
-export type { VaultSummary, VaultSummaryPlan } from "./generated";
+export type { VaultSummary, VaultSummaryGasTotal, VaultSummaryPlan } from "./generated";
 
 export const parseVaultSummary: IndexerParser<VaultSummary> = (value, scope) => {
   const data = checkedResponse<VaultSummary>(schema, value);

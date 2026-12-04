@@ -51,9 +51,20 @@ contract UniswapV4AdapterVaultTest is Test {
         tokens[0] = _setting(address(usdc), address(new MockAggregator(8, 1e8)));
         tokens[1] = _setting(address(stock), address(new MockAggregator(8, 180e8)));
 
+        FrogVault.GrantParams[] memory ps = _grantParams();
+
+        bytes[] memory setup = new bytes[](3);
+        setup[0] = abi.encodeCall(FrogVault.setAdapter, (address(adapter), true));
+        setup[1] = abi.encodeCall(FrogVault.setTokens, (tokens));
+        setup[2] = abi.encodeCall(FrogVault.grant, (ps));
+        vm.prank(owner);
+        grantId = abi.decode(vault.multicall(setup)[2], (uint256[]))[0];
+    }
+
+    function _grantParams() internal view returns (FrogVault.GrantParams[] memory ps) {
         bytes32[] memory routes = new bytes32[](1);
         routes[0] = keccak256(route);
-        FrogVault.GrantParams[] memory ps = new FrogVault.GrantParams[](1);
+        ps = new FrogVault.GrantParams[](1);
         ps[0] = FrogVault.GrantParams({
             operator: operator,
             adapter: address(adapter),
@@ -66,24 +77,18 @@ contract UniswapV4AdapterVaultTest is Test {
             windowSeconds: 6 hours,
             routeHashes: routes
         });
+    }
 
-        bytes[] memory setup = new bytes[](3);
-        setup[0] = abi.encodeCall(FrogVault.setAdapter, (address(adapter), true));
-        setup[1] = abi.encodeCall(FrogVault.setTokens, (tokens));
-        setup[2] = abi.encodeCall(FrogVault.grant, (ps));
+    function _regrant() internal returns (uint256) {
         vm.prank(owner);
-        grantId = abi.decode(vault.multicall(setup)[2], (uint256[]))[0];
+        return vault.grant(_grantParams())[0];
     }
 
     function _setting(address token, address feed) internal pure returns (FrogVault.TokenSetting memory) {
         return FrogVault.TokenSetting({
             token: token,
             config: FrogVault.TokenConfig({
-                allowed: true,
-                oracleCheckDisabled: false,
-                feed: feed,
-                maxSpreadBps: 100,
-                maxStaleness: 25 hours
+                allowed: true, oracleCheckDisabled: false, feed: feed, maxSpreadBps: 100, maxStaleness: 25 hours
             })
         });
     }
@@ -172,6 +177,8 @@ contract UniswapV4AdapterVaultTest is Test {
         s[0].config.oracleCheckDisabled = true;
         vm.prank(owner);
         vault.setTokens(s);
+        // Turning the oracle off invalidated the grant; recreate it under the new settings.
+        grantId = _regrant();
 
         _fill(60e6, 30e6);
         uint256 out = _execute(100e6, 30e6, route);

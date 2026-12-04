@@ -1,4 +1,4 @@
-import { getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { BaseError, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
 import type { PriceCheckState } from "./priceCheck";
@@ -219,8 +219,10 @@ export async function fetchOwnedVaults(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Factory origin: a vault added by address gets owner actions only after the configured factory's VaultCreated log
-// for it is found. A look-alike contract (same ABI, different code or deployer) has no such log.
+// Factory origin: a vault added by address gets owner actions only after the configured factory confirms it created
+// the vault. Factories from the mainnet hardening on answer `isVault(vault)` in one call, which works for a vault of
+// any age; earlier factories (the deployed testnet ones) have no such function, so the browser looks for the
+// factory's VaultCreated log instead. A look-alike contract (same ABI, different code or deployer) has neither.
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type VaultOrigin =
@@ -232,6 +234,20 @@ export interface VerifyVaultOriginOptions {
   hintBlock?: bigint;
   /** Optional upper bound (e.g. earliest known vault activity block) prioritized before newer blocks. */
   upperBoundBlock?: bigint;
+}
+
+/**
+ * The factory's `isVault` answer, or undefined when the factory has no such function (a pre-hardening factory: the call
+ * reverts or returns no data). Any failure of the call itself also falls back to the log scan, which reports its own
+ * errors; only non-viem errors (bugs) are rethrown.
+ */
+async function factoryIsVault(client: PublicClient, factory: Address, vault: Address): Promise<boolean | undefined> {
+  try {
+    return await client.readContract({ address: factory, abi: frogVaultFactoryAbi, functionName: "isVault", args: [vault] });
+  } catch (error) {
+    if (error instanceof BaseError) return undefined;
+    throw error;
+  }
 }
 
 export async function verifyVaultOrigin(
@@ -247,13 +263,19 @@ export async function verifyVaultOrigin(
   const code = await client.getCode({ address: vault });
   if (!code || code === "0x") return { status: "unverified", reason: "There is no contract at this address." };
 
+  const registered = await factoryIsVault(client, factory, vault);
+  if (registered === true) return { status: "verified", factory, blockNumber: null, transactionHash: null };
+  if (registered === false) {
+    return { status: "unverified", reason: `The configured factory ${factory} did not create this address. It may be a look-alike contract.` };
+  }
+
   const isVaultCreatedMatch = (log: {
     removed?: boolean;
     address: Address;
     args: { vault?: Address; owner?: Address };
   }): boolean => Boolean(!log.removed && sameAddress(log.address, factory) && log.args.vault && sameAddress(log.args.vault, vault) && log.args.owner);
 
-  // Fast trustless path: if we have a creation-block hint (explicit or cached from a previous verified check),
+  // Fast trustless fallback for pre-hardening factories: if we have a creation-block hint (explicit or cached),
   // confirm the exact VaultCreated log directly against RPC in one eth_getLogs call.
   const candidateHint = options?.hintBlock ?? readCachedOriginBlock(config.id, factory, vault);
   if (candidateHint !== undefined && (config.factoryDeployBlock === undefined || candidateHint >= config.factoryDeployBlock)) {

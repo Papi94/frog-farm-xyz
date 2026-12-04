@@ -82,7 +82,7 @@ describe.skipIf(!rpcUrl)("web chain code against anvil", () => {
     const receipt = await send(owner, factory, encodeFunctionData({ abi: frogVaultFactoryAbi, functionName: "createVault", args: [owner] }));
     [{ args: { vault } }] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: receipt.logs });
     // Same bytecode and owner, deployed directly: no VaultCreated event from the configured factory.
-    lookalike = await deploy("FrogVault.sol/FrogVault.json", [owner, zeroAddress], owner);
+    lookalike = await deploy("FrogVault.sol/FrogVault.json", [owner, zeroAddress, false], owner);
 
     usdc = await deploy("MockERC20.sol/MockERC20.json", ["USD Coin", "USDC", 6], owner);
     stock = await deploy("MockERC20.sol/MockERC20.json", ["Stock", "STOCK", 18], owner);
@@ -129,7 +129,8 @@ describe.skipIf(!rpcUrl)("web chain code against anvil", () => {
 
   it("verifies factory vaults and refuses look-alikes and accounts without code", async () => {
     const origin = await verifyVaultOrigin(publicClient, config, vault);
-    expect(origin).toMatchObject({ status: "verified", factory: config.factory, createdFor: owner });
+    // The factory answers isVault directly, so no log (and no createdFor) is needed.
+    expect(origin).toMatchObject({ status: "verified", factory: config.factory });
     expect((await verifyVaultOrigin(publicClient, config, lookalike)).status).toBe("unverified");
     expect(await verifyVaultOrigin(publicClient, config, stranger)).toEqual({ status: "unverified", reason: "There is no contract at this address." });
     const owned = await fetchOwnedVaults(publicClient, config, owner);

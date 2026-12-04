@@ -30,24 +30,24 @@ export function formatBps(bps: number): string {
 
 /** Seconds as `25h`, `1h 30m`, `45s`, or `2d 3h`. */
 export function formatDuration(totalSeconds: number | bigint): string {
-  let s = typeof totalSeconds === "bigint" ? Number(totalSeconds) : totalSeconds;
-  if (s <= 0) return "0s";
+  if (totalSeconds <= 0 || (typeof totalSeconds === "number" && !Number.isFinite(totalSeconds))) return "0s";
+  const wholeSeconds = typeof totalSeconds === "bigint" ? totalSeconds : BigInt(Math.trunc(totalSeconds));
+  const fraction = typeof totalSeconds === "number" ? totalSeconds % 1 : 0;
+  const days = wholeSeconds / 86_400n;
+  const hours = (wholeSeconds / 3_600n) % 24n;
+  const minutes = (wholeSeconds / 60n) % 60n;
+  const seconds = Number(wholeSeconds % 60n) + fraction;
   const parts: string[] = [];
-  const days = Math.floor(s / 86_400);
-  s -= days * 86_400;
-  const hours = Math.floor(s / 3_600);
-  s -= hours * 3_600;
-  const minutes = Math.floor(s / 60);
-  s -= minutes * 60;
   // Up to 48h reads better in hours, which is how feed heartbeats are usually quoted.
-  if (days > 0 && days * 24 + hours <= 48) {
-    parts.push(`${days * 24 + hours}h`);
+  const totalHours = days * 24n + hours;
+  if (days > 0n && totalHours <= 48n) {
+    parts.push(`${totalHours}h`);
   } else {
-    if (days > 0) parts.push(`${days}d`);
-    if (hours > 0) parts.push(`${hours}h`);
+    if (days > 0n) parts.push(`${days}d`);
+    if (hours > 0n) parts.push(`${hours}h`);
   }
-  if (minutes > 0) parts.push(`${minutes}m`);
-  if (s > 0) parts.push(`${s}s`);
+  if (minutes > 0n) parts.push(`${minutes}m`);
+  if (seconds > 0) parts.push(`${seconds}s`);
   return parts.join(" ");
 }
 

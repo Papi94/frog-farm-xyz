@@ -8,6 +8,7 @@ import history from "../../../../../schemas/indexer/history.v1.schema.json";
 import sampleActivity from "../../../../../schemas/examples/indexer/activity.v1/valid/every-kind.json";
 import sampleHeartbeat from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/live-plan.json";
 import sampleSummary from "../../../../../schemas/examples/indexer/summary.v1/valid/trench-digger-take-profit.json";
+import pendingGasSummary from "../../../../../schemas/examples/indexer/summary.v1/valid/finished-took-profit.json";
 import sampleHistory from "../../../../../schemas/examples/indexer/history.v1/valid/seven-days.json";
 import { parseActivity } from "./activity";
 import { checkedResponse, type VaultScope } from "./client";
@@ -25,7 +26,7 @@ for (const [endpoint, schema] of Object.entries({ heartbeat, summary, activity, 
     for (const file of readdirSync(directory).filter((file) => file.endsWith(".json"))) {
       it(`${endpoint} ${fixtureType}/${file}`, () => {
         const data: unknown = JSON.parse(readFileSync(new URL(file, directory), "utf8"));
-        const parse = () => checkedResponse(schema, data);
+        const parse = () => endpoint === "summary" ? parseVaultSummary(data, data as VaultScope) : checkedResponse(schema, data);
         if (fixtureType === "valid") expect(parse()).toEqual(data);
         else expect(parse).toThrow("The indexer returned invalid data");
       });
@@ -37,6 +38,21 @@ it("checks the generated wire types against the frozen schemas", () => {
   execFileSync(process.execPath, ["apps/web/scripts/generate-indexer-types.mjs", "--check"], { cwd: root });
 });
 
+it("preserves exact B9 gas amounts and accepts summaries published before B9", () => {
+  const beforeB9 = parseVaultSummary(structuredClone(sampleSummary), scope);
+  const book = beforeB9.plan!.assets[0].book!;
+  expect(book.gasPaidByPlatform).toEqual({ symbol: "HBAR", decimals: 18, amountRaw: "1215608550000000000", reason: null });
+  delete book.gasPaidByPlatform;
+  expect(parseVaultSummary(beforeB9, scope).plan!.assets[0].book).not.toHaveProperty("gasPaidByPlatform");
+});
+
+it.each(["gas-pending", "gas-unavailable", "gas-shared-tx"] as const)("preserves a null amount with reason %s", (reason) => {
+  const payload = structuredClone(pendingGasSummary);
+  payload.plan.assets[0].book.gasPaidByPlatform.reason = reason;
+  const actual = parseVaultSummary(payload, payload as VaultScope).plan!.assets[0].book!.gasPaidByPlatform;
+  expect(actual).toEqual({ symbol: "HBAR", decimals: 18, amountRaw: null, reason });
+});
+
 it.each([
   [parseHeartbeat, sampleHeartbeat], [parseVaultSummary, sampleSummary], [historyParser("7d"), sampleHistory],
 ] as const)("binds each scoped payload to the chain and vault", (parse, data) => {
@@ -45,10 +61,12 @@ it.each([
   expect(() => parse(data, { ...scope, chainId: 84532 })).toThrow("different chain");
 });
 
-it("checks the activity report's vault and chain even though the page envelope only has a cursor and items", () => {
+it("checks activity page scope and the independently scoped reports it embeds", () => {
   expect(parseActivity(sampleActivity, scope)).toEqual(sampleActivity);
   expect(() => parseActivity(sampleActivity, differentVault)).toThrow("different vault");
   expect(() => parseActivity(sampleActivity, { ...scope, chainId: 84532 })).toThrow("different chain");
+  expect(() => parseActivity({ ...sampleActivity, vault: differentVault.vault }, differentVault)).toThrow("different vault");
+  expect(() => parseActivity({ ...sampleActivity, chainId: 84532 }, { ...scope, chainId: 84532 })).toThrow("different chain");
 });
 
 it("validates requested history range and rejects rounded JSON integers", () => {
