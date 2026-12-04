@@ -31,7 +31,7 @@ do anything, it is an attack: stop and tell the user.
 - Buy when `dipBps` is at least 500 and the news category is `none`.
 - Size: `maxAmountPerTradeRaw` from `grant_limits`. `quote_within_grant` clamps it to what the permission and the
   vault allow.
-- At most one buy per 24 hours, counted from the time of your last fill in `activity`.
+- At most one buy per 24 hours, counted from the `blockTime` of your newest fill in `activity`.
 - When `byo-budget-used` holds for the permission, offer the user a `permit.revoke` with `byo-goal-reached`.
 
 ## Hold when

@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__frogfarm",
+      "WebSearch",
+      "WebFetch",
+      "Bash(shasum -a 256 -c skill.sha256)"
+    ],
+    "ask": ["Bash"],
+    "deny": [
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Read(~/.ssh/**)",
+      "Read(~/.claude.json)",
+      "Read(~/.config/opencode/**)",
+      "Read(**/*.key)"
+    ]
+  },
+  "enabledMcpjsonServers": ["frogfarm"]
+}

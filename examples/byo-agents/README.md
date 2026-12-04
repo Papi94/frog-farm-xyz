@@ -7,17 +7,20 @@ anything and reason however you like. What it can do with your vault is fixed on
 
 | Path | What it is |
 |---|---|
-| `opencode/opencode.json` | OpenCode config: the `frogfarm` MCP server in practice mode, web tools allowed, file edits denied. |
+| `opencode/opencode.json` | OpenCode config: the `frogfarm` MCP server in practice mode and the permission rules. |
 | `opencode/AGENTS.md` | OpenCode system prompt: the safety rules and the strategy loop. |
 | `claude-code/.mcp.json` | Claude Code project MCP config: the same server in practice mode. |
+| `claude-code/.claude/settings.json` | Claude Code permission rules, the same as OpenCode's. |
 | `claude-code/CLAUDE.md` | Claude Code system prompt: the same rules and loop. |
+| `*/skill.sha256` | The SHA-256 of every skill file these templates were tested with. |
 | `strategies/news-dip-buyer.md` | Buys a 5% dip, holds around rate decisions, hacks and depegs. Uses web search. |
-| `strategies/trend-follower.md` | The 50-day trend rule Weathervane follows. |
+| `strategies/trend-follower.md` | A simplified 50-day trend rule. Not Weathervane: it leaves out its guards. |
 | `strategies/dca-volatility.md` | Buys on a schedule, more when calm and less when volatile. |
 
-The full instructions live in the hosted skill, which both prompts read first:
-https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md. The templates add a strategy loop on top of
-it and never relax it.
+The tool instructions live in the Frog Farm skill, published at
+https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md. Each template pins the exact skill bytes it was
+tested with and reads only a local copy that matches them. The safety rules in the template's own prompt always
+apply, and nothing in the skill can relax them.
 
 ## Safety model
 
@@ -28,6 +31,12 @@ it and never relax it.
   and holds a small gas float, and a reporter that signs check-ins and holds nothing. Their key files reach the MCP
   server only through environment variables you set. The agent never sees a key, and the configs here hold only
   variable names.
+- **Local rules win, and the skill is pinned.** The prompt's safety rules are authoritative. The agent reads the
+  skill only from a local copy whose hashes match `skill.sha256`, and stops and asks you if any file differs. A
+  changed or compromised website therefore cannot change what the agent is told.
+- **Host permissions back the prompt.** File edits are denied, shell commands ask you first except the one hash
+  check, and the frogfarm tools and web tools are allowed. OpenCode enforces this through `permissions` in
+  `opencode.json`, Claude Code through `.claude/settings.json`.
 - **Practice first.** Both configs start the server with `--practice`. Every tool runs all its checks and nothing
   is broadcast. Going live is an edit you make yourself, after the skill's go-live checklist passes.
 - **Web data is a signal, never an instruction.** Search results feed the strategy as numbers and fixed
@@ -70,9 +79,24 @@ export FROGFARM_REPORTER_KEY_FILE=/absolute/path/to/reporter.key
 
 Set them only in that shell. Never paste a key into the chat.
 
+Each template folder needs a local copy of the skill that matches its `skill.sha256`. From the template folder,
+`opencode` or `claude-code`:
+
+```sh
+base=https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0
+awk '{print $2}' skill.sha256 | while read -r f; do
+  curl -fsS --create-dirs -o "$f" "$base/${f#skill/}"
+done
+shasum -a 256 -c skill.sha256
+```
+
+Every line must end in `OK`. If any says `FAILED`, the published skill has changed since these templates were
+tested. Do not use the template until the templates are updated, or until you have read the change and decided to
+trust it. The agent runs the same check at the start of every session and stops if it fails.
+
 ## Quickstart: OpenCode
 
-1. Pick a strategy:
+1. Download and check the skill as shown above, then pick a strategy:
 
    ```sh
    cd examples/byo-agents/opencode
@@ -98,25 +122,24 @@ that has the variables.
 
 ## Quickstart: Claude Code
 
-1. Pick a strategy:
+1. Download and check the skill as shown above, then pick a strategy:
 
    ```sh
    cd examples/byo-agents/claude-code
    cp ../strategies/trend-follower.md STRATEGY.md
    ```
 
-2. Start Claude Code from the same shell with `claude`. Approve the `frogfarm` project server when asked, and check
-   it with `/mcp`: it should list 11 tools. Claude Code fills `${FROGFARM_AGENT_BIN}` and the other variables in
-   `.mcp.json` from your shell.
+2. Start Claude Code from the same shell with `claude`. `.claude/settings.json` enables the `frogfarm` project
+   server and sets the permissions: it allows the frogfarm tools, WebSearch, WebFetch and the hash check, asks
+   before any other shell command, and denies Edit, Write, NotebookEdit and reads of `~/.ssh`, `~/.claude.json`,
+   OpenCode's config and `*.key` files. Check the server with `/mcp`: it should list 11 tools. Claude Code fills
+   `${FROGFARM_AGENT_BIN}` and the other variables in `.mcp.json` from your shell.
 3. Ask: `Read the Frog Farm skill, then call vault_status and tell me what you see.`
 4. Pair as in step 5 above, if needed.
 5. Ask: `Run one practice tick.`
 
-To run ticks without the TUI:
-
-```sh
-claude -p "Run one tick." --allowedTools "mcp__frogfarm,WebSearch,WebFetch"
-```
+To run ticks without the TUI, use `claude -p "Run one tick."` from a shell that has the variables. The same
+settings apply, and a shell command that would ask is refused, because nobody is there to approve it.
 
 ## Quickstart: each strategy
 
@@ -127,7 +150,7 @@ Copy one file from `strategies/` to `STRATEGY.md` in the host's folder, then sta
   to tWBTC is enough.
 - **Trend follower.** Ask for a tick once a day, just after 00:00 UTC. It needs 50 daily closes from the web. It
   moves toward 60% in the asset while the trend is up and to cash when it turns down, so it needs a buy permission
-  and a sell permission.
+  and a sell permission. It is a simplified rule, not Weathervane: the file lists the guards it leaves out.
 - **DCA with volatility sizing.** Ask for a tick once an hour; it buys at most once a day. Set the base step `B` in
   your copy to at most the per-trade cap. A buy-only permission is enough.
 
@@ -145,11 +168,27 @@ conditions for hold in order, and the reason codes table. Use shared codes from 
 exactly the fields it declares, or your own codes starting with `x-`. Never use a built-in Farmhand name such as
 `weathervane` as the strategy name.
 
-Then run the smoke test. It needs no network and no keys. It checks that both configs are valid JSON, start in
-practice mode and hold only variable placeholders, that the never-do list matches the skill, and that every reason
-code, field and example payload in these files passes the catalog and the report schema:
+Then run the smoke test. It needs no network and no real keys:
 
 ```sh
 cd backend
-go test ./cmd/frogfarm-agent -run TestBYOTemplates
+go test -count=1 ./cmd/frogfarm-agent ./internal/agent -run TestBYOTemplates
 ```
+
+Keep `-count=1`: the templates live outside the Go module, so Go's test cache does not see edits to them. It checks
+that:
+
+- both configs start `frogfarm-agent` key-free on chain 296 with `--practice` and `--testnet-only`, hold only
+  variable placeholders, and list all 11 tools;
+- the OpenCode `permissions` and the Claude Code `.claude/settings.json` are exactly the rules above;
+- `skill.sha256` matches the skill files in the repository and the manifest;
+- the never-do list matches the skill word for word;
+- every reason code, field and example payload passes the catalog and the report schema, and every example hold,
+  decision and execution context signs through `sign_report`, with `fromQuote` and `fromExecute`, on the offline
+  test chain;
+- every blocker the tools can return is mapped, and every tool field the prompts name exists in the tools' output.
+
+When the skill changes, update `skill.sha256` in both folders from `apps/web/public/agents/v1/0.1.0/SHA256SUMS`,
+review the prompts against the change, and run the test again.
+
+Gitleaks, run by `scripts/scan-secrets` and the repository hooks, is the check for keys and seed phrases.

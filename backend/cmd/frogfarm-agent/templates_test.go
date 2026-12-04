@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -50,8 +53,9 @@ var (
 	fenceRe      = regexp.MustCompile("(?s)```json\n(.*?)```")
 	toolishRe    = regexp.MustCompile(`^[a-z]+(_[a-z]+)+$`)
 	strategyRe   = regexp.MustCompile("Name in reports: `([a-z0-9-]+)`")
-	addressRe    = regexp.MustCompile(`0x[0-9a-fA-F]{40}`)
-	hex64Re      = regexp.MustCompile(`[0-9a-fA-F]{64}`)
+	addressRe    = regexp.MustCompile(`(?i)(0x)?\b[0-9a-f]{40}\b`)
+	hex64Re      = regexp.MustCompile(`(?i)[0-9a-f]{64}`)
+	tokenRe      = regexp.MustCompile(`(?i)\b(sk-[a-z0-9_-]{20,}|xprv[a-z0-9]{20,}|gh[pousr]_[a-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9a-z_-]{30,})`)
 	ocPlaceRe    = regexp.MustCompile(`^\{env:[A-Z][A-Z0-9_]*\}$`)
 	ccPlaceRe    = regexp.MustCompile(`^\$\{[A-Z][A-Z0-9_]*(:-)?\}$`)
 	fieldKinds   = []string{"bps", "count", "seconds", "time", "price-e8", "amount", "symbol", "name", "prob"}
@@ -78,8 +82,15 @@ func templateFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
 	err := filepath.WalkDir(templatesDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
 			return err
+		}
+		// skill/ and STRATEGY.md are the user's local copies, ignored by git.
+		if d.IsDir() && d.Name() == "skill" {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || d.Name() == "STRATEGY.md" {
+			return nil
 		}
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -92,8 +103,9 @@ func templateFiles(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"README.md", "opencode/opencode.json", "opencode/AGENTS.md", "claude-code/.mcp.json",
-		"claude-code/CLAUDE.md", "strategies/news-dip-buyer.md", "strategies/trend-follower.md", "strategies/dca-volatility.md"} {
+	for _, want := range []string{"README.md", "opencode/opencode.json", "opencode/AGENTS.md", "opencode/skill.sha256",
+		"claude-code/.mcp.json", "claude-code/.claude/settings.json", "claude-code/CLAUDE.md", "claude-code/skill.sha256",
+		"strategies/news-dip-buyer.md", "strategies/trend-follower.md", "strategies/dca-volatility.md"} {
 		if _, ok := files[want]; !ok {
 			t.Fatalf("missing %s", want)
 		}
@@ -105,9 +117,9 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 	files := templateFiles(t)
 
 	var oc struct {
-		Schema     string            `json:"$schema"`
-		Permission map[string]string `json:"permission"`
-		MCP        map[string]struct {
+		Schema      string          `json:"$schema"`
+		Permissions json.RawMessage `json:"permissions"`
+		MCP         map[string]struct {
 			Type        string            `json:"type"`
 			Command     []string          `json:"command"`
 			Environment map[string]string `json:"environment"`
@@ -123,8 +135,24 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 	if oc.Schema != "https://opencode.ai/config.json" {
 		t.Errorf("opencode.json: $schema %q", oc.Schema)
 	}
-	if oc.Permission["edit"] != "deny" {
-		t.Errorf("opencode.json: the agent must not edit files, permission.edit is %q", oc.Permission["edit"])
+	var top map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(files["opencode/opencode.json"]), &top)
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if want := []string{"$schema", "instructions", "mcp", "permissions"}; !slices.Equal(keys, want) {
+		t.Errorf("opencode.json: top-level keys %v, want exactly %v", keys, want)
+	}
+	if !sameJSON(oc.Permissions, openCodePermissions) {
+		t.Errorf("opencode.json: permissions must be exactly %s, got %s", openCodePermissions, oc.Permissions)
+	}
+	if len(oc.MCP) != 1 {
+		t.Errorf("opencode.json: only the frogfarm MCP server is allowed")
+	}
+	if !sameJSON([]byte(files["claude-code/.claude/settings.json"]), claudeSettings) {
+		t.Errorf(".claude/settings.json must be exactly %s", claudeSettings)
 	}
 	if ff.Command[0] != "{env:FROGFARM_AGENT_BIN}" {
 		t.Errorf("opencode.json: command[0] must be the {env:FROGFARM_AGENT_BIN} placeholder, got %q", ff.Command[0])
@@ -143,8 +171,8 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 		t.Fatalf(".mcp.json: %v", err)
 	}
 	srv, ok := cc.MCPServers["frogfarm"]
-	if !ok {
-		t.Fatal(".mcp.json: mcpServers.frogfarm missing")
+	if !ok || len(cc.MCPServers) != 1 {
+		t.Fatal(".mcp.json: mcpServers must hold only frogfarm")
 	}
 	if srv.Command != "${FROGFARM_AGENT_BIN}" {
 		t.Errorf(".mcp.json: command must be the ${FROGFARM_AGENT_BIN} placeholder, got %q", srv.Command)
@@ -152,18 +180,114 @@ func TestBYOTemplatesConfigs(t *testing.T) {
 	checkEnv(t, ".mcp.json", srv.Env, ccPlaceRe)
 	runTemplateArgs(t, ".mcp.json", srv.Args, ccPlaceRe)
 
-	// No real addresses, keys or local paths anywhere in the templates.
+	checkSkillPins(t, files)
+
+	// No real addresses, keys or local paths anywhere in the templates. skill.sha256 holds only the pinned hashes,
+	// which checkSkillPins matches exactly. Gitleaks, through scripts/scan-secrets, is the full key and seed phrase
+	// scan; this is a fast backstop.
 	for name, s := range files {
-		for _, bad := range []string{"/Users/", "/home/", "/private/", "BEGIN ", "PRIVATE KEY"} {
-			if strings.Contains(s, bad) {
+		for _, bad := range []string{"/Users/", "/home/", "/private/", "/root/", "BEGIN ", "PRIVATE KEY", "mnemonic", "seed phrase:"} {
+			if strings.Contains(strings.ToLower(s), strings.ToLower(bad)) {
 				t.Errorf("%s contains %q", name, bad)
 			}
 		}
+		if m := tokenRe.FindString(s); m != "" {
+			t.Errorf("%s contains an API key or extended key", name)
+		}
+		if strings.HasSuffix(name, "skill.sha256") {
+			continue
+		}
 		if m := addressRe.FindString(s); m != "" {
-			t.Errorf("%s contains an address %s", name, m)
+			t.Errorf("%s contains an address or 40-hex value %s", name, m)
 		}
 		if m := hex64Re.FindString(s); m != "" {
 			t.Errorf("%s contains a 64-hex value", name)
+		}
+	}
+}
+
+// The exact host permission rules. OpenCode applies the last matching rule, so the hash check's allow follows the
+// shell ask. Any change to these, including a new key, must change the test and the README together.
+var (
+	openCodePermissions = []byte(`[
+		{"action":"edit","resource":"*","effect":"deny"},
+		{"action":"shell","resource":"*","effect":"ask"},
+		{"action":"shell","resource":"shasum -a 256 -c skill.sha256","effect":"allow"},
+		{"action":"external_directory","resource":"*","effect":"deny"},
+		{"action":"webfetch","resource":"*","effect":"allow"},
+		{"action":"websearch","resource":"*","effect":"allow"}]`)
+	claudeSettings = []byte(`{
+		"permissions": {
+			"allow": ["mcp__frogfarm", "WebSearch", "WebFetch", "Bash(shasum -a 256 -c skill.sha256)"],
+			"ask": ["Bash"],
+			"deny": ["Edit", "Write", "NotebookEdit", "Read(~/.ssh/**)", "Read(~/.claude.json)",
+				"Read(~/.config/opencode/**)", "Read(**/*.key)"]
+		},
+		"enabledMcpjsonServers": ["frogfarm"]}`)
+)
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// checkSkillPins: each host's skill.sha256 lists every file of the 0.1.0 skill under skill/, with the hash of the
+// repository's file, which is also the hash in SHA256SUMS and in the manifest's skill.files.
+func checkSkillPins(t *testing.T, files map[string]string) {
+	t.Helper()
+	b, err := os.ReadFile(repoRoot + "/apps/web/public/agents/v1/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Skill struct {
+			BasePath string            `json:"basePath"`
+			Files    map[string]string `json:"files"`
+		} `json:"skill"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil || m.Skill.BasePath != "/agents/v1/0.1.0" || len(m.Skill.Files) == 0 {
+		t.Fatalf("manifest skill: %v %q", err, m.Skill.BasePath)
+	}
+	sums, err := os.ReadFile(skillDir + "/SHA256SUMS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, l := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
+		want = append(want, strings.Replace(l, "  ", "  skill/", 1))
+	}
+	for _, host := range []string{"opencode", "claude-code"} {
+		name := host + "/skill.sha256"
+		got := strings.Split(strings.TrimSpace(files[name]), "\n")
+		if !slices.Equal(got, want) {
+			t.Errorf("%s differs from SHA256SUMS; update it from apps/web/public/agents/v1/0.1.0/SHA256SUMS", name)
+		}
+		seen := map[string]bool{}
+		for _, l := range got {
+			hash, path, ok := strings.Cut(l, "  skill/")
+			if !ok {
+				t.Errorf("%s: bad line %q", name, l)
+				continue
+			}
+			seen[path] = true
+			fb, err := os.ReadFile(skillDir + "/" + path)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			sum := sha256.Sum256(fb)
+			if hex.EncodeToString(sum[:]) != hash {
+				t.Errorf("%s: %s does not match the repository's file", name, path)
+			}
+			if m.Skill.Files[path] != hash {
+				t.Errorf("%s: %s does not match the manifest", name, path)
+			}
+		}
+		if len(seen) != len(m.Skill.Files) {
+			t.Errorf("%s pins %d files, the manifest lists %d", name, len(seen), len(m.Skill.Files))
 		}
 	}
 }
@@ -192,9 +316,16 @@ func runTemplateArgs(t *testing.T, name string, args []string, place *regexp.Reg
 	if !slices.Contains(args, "--practice") {
 		t.Errorf("%s: the template must start in practice mode with --practice", name)
 	}
+	if !slices.Contains(args, "--testnet-only") {
+		t.Errorf("%s: the template must pass --testnet-only", name)
+	}
+	if i := slices.Index(args, "--chain"); i < 0 || i+1 >= len(args) || args[i+1] != "296" || slices.Index(args[i+1:], "--chain") >= 0 {
+		t.Errorf("%s: the template must pass --chain 296 exactly once", name)
+	}
 	argv := make([]string, len(args))
 	for i, a := range args {
-		if strings.HasPrefix(a, "--live") || strings.HasPrefix(a, "--practice=") || strings.HasPrefix(a, "--rpc") {
+		if strings.HasPrefix(a, "--live") || strings.HasPrefix(a, "--practice=") || strings.HasPrefix(a, "--testnet-only=") ||
+			strings.HasPrefix(a, "--chain=") || strings.HasPrefix(a, "--rpc") || strings.HasPrefix(a, "--app-url") || strings.HasPrefix(a, "--state-dir") {
 			t.Errorf("%s: flag %s is not allowed in a template", name, a)
 		}
 		argv[i] = a
@@ -281,6 +412,19 @@ func TestBYOTemplatesPrompts(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"opencode/AGENTS.md", "claude-code/CLAUDE.md"} {
+		// The local rules are authoritative and the skill is read only from a copy matching the pinned hashes.
+		for _, want := range []string{"## This file is authoritative", "run exactly `shasum -a 256 -c skill.sha256`",
+			"stop, tell the user which files differ, and ask what to do", "Never fetch the skill or its references from the web"} {
+			if !strings.Contains(files[name], want) {
+				t.Errorf("%s: missing %q", name, want)
+			}
+		}
+		for _, bad := range []string{"follow the skill", "source of truth", "with `webfetch` at the start", "with WebFetch at the start"} {
+			if strings.Contains(files[name], bad) {
+				t.Errorf("%s: must not make the hosted skill authoritative: %q", name, bad)
+			}
+		}
+		checkBlockerTable(t, name, files[name])
 		for _, tool := range []string{"vault_status", "grant_limits", "quote_within_grant", "simulate_trade", "execute_trade", "sign_report", "submit_report"} {
 			if !strings.Contains(files[name], "`"+tool+"`") {
 				t.Errorf("%s: the loop does not name %s", name, tool)
@@ -344,6 +488,41 @@ func checkBackticks(t *testing.T, name, s string, cat tmplCatalog) {
 		tool := strings.TrimPrefix(strings.TrimPrefix(tok, "mcp__frogfarm__"), "frogfarm_")
 		if toolishRe.MatchString(tool) && !slices.Contains(nonToolWords, tool) && !slices.Contains(agent.ToolNames, tool) {
 			t.Errorf("%s: `%s` is not a frogfarm-agent tool", name, tok)
+		}
+	}
+}
+
+var blockerRe = regexp.MustCompile(`^[a-z]+(-[a-z]+)+$`)
+
+// checkBlockerTable: the "Tool says" column names only blockers the tools return, and maps every one of them.
+func checkBlockerTable(t *testing.T, name, s string) {
+	t.Helper()
+	all := []string{agent.BlockGrantRevoked, agent.BlockGrantExpired, agent.BlockAdapterDisabled, agent.BlockAdapterNotPinned,
+		agent.BlockTokenNotPinned, agent.BlockOracleUnchecked, agent.BlockBudgetUsed, agent.BlockWindowFull,
+		agent.BlockNoVaultBalance, agent.BlockAboveCap, agent.BlockAboveBudget, agent.BlockAboveBalance,
+		agent.BlockRouteNotPinned, agent.BlockRouteNotAllowed, agent.BlockPriceUnavailable, agent.BlockQuoteUnavailable,
+		agent.BlockBelowFloor, agent.BlockInventoryShort}
+	seen := map[string]bool{}
+	lines := strings.Split(s, "\n")
+	for i := 0; i+1 < len(lines); i++ {
+		if !strings.HasPrefix(lines[i], "|") || cells(lines[i])[0] != "Tool says" {
+			continue
+		}
+		for j := i + 2; j < len(lines) && strings.HasPrefix(lines[j], "|"); j++ {
+			for _, m := range backtickRe.FindAllStringSubmatch(cells(lines[j])[0], -1) {
+				if !blockerRe.MatchString(m[1]) {
+					continue
+				}
+				if !slices.Contains(all, m[1]) {
+					t.Errorf("%s: %s is not a blocker the tools return", name, m[1])
+				}
+				seen[m[1]] = true
+			}
+		}
+	}
+	for _, b := range all {
+		if !seen[b] {
+			t.Errorf("%s: blocker %s has no hold code in the table", name, b)
 		}
 	}
 }

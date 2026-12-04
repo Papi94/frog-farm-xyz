@@ -11,7 +11,8 @@ Buy a set amount of one asset on a fixed schedule. Buy more when the market is c
 
 ## Signal
 
-1. **Due.** A buy is due when 24 hours have passed since your last fill in `activity`, or when there is no fill yet.
+1. **Due.** A buy is due when 24 hours have passed since the `blockTime` of your newest fill in `activity`, or when
+   there is no fill yet.
 2. **Volatility.** Fetch the last 15 daily closes, UTC, for the real asset the test token tracks, BTC for tWBTC,
    from a public price API, for example CoinGecko's `market_chart` for `bitcoin`, 15 days, daily. Keep only the
    numbers. From the 14 daily returns, `volBps` is their standard deviation in bps, rounded down.

@@ -1,7 +1,19 @@
 # Strategy: trend follower
 
-Hold the asset while its daily close is in an uptrend against the 50-day average, and hold cash when it is not. This
-is the rule Frog Farm's Weathervane follows, written out so your own agent can run it.
+Hold the asset while its daily close is in an uptrend against the 50-day average, and hold cash when it is not.
+
+This is a simplified 50-day trend rule. It borrows the core of Frog Farm's Weathervane, the 50-day average with a
+3% band and a 60% target, but it is not Weathervane and it can trade when Weathervane would hold. It leaves out:
+
+- the News Gate, which pauses buys around Fed and CPI releases, exchange hacks, USDT depegs and news panics;
+- the buy pauses after a large daily drop, a price spike, stormy short-term volatility or repeated direction changes;
+- the park and resume safeguards, which stop trading after large losses, realized losses, fill costs or fill gaps
+  until the owner reviews;
+- the fill-cost alert and the one hour spacing between trades on the same side;
+- the check of the daily close against hourly data;
+- the decision-model check that can veto a buy.
+
+Add any of these to your copy as more hold conditions with your own `x-` codes.
 
 - Name in reports: `trend-follower-50d`, version `0.1.0`. Never use `weathervane`: that name belongs to the hosted
   Farmhand, and `sign_report` refuses it.
@@ -31,7 +43,7 @@ is the rule Frog Farm's Weathervane follows, written out so your own agent can r
   units. `quote_within_grant` clamps it to the cap, the budget and the balance.
 - Sell when the trend is `off` and the vault holds any of the asset. Amount: all of it, in raw units, through the
   sell permission. `quote_within_grant` clamps it.
-- No trade within 12 hours of the last trade the other way, from `activity`.
+- No trade within 12 hours of the last trade the other way, using the `blockTime` of its fill in `activity`.
 - One trade per check. The next check continues the move if the permission still has room.
 
 ## Hold when
