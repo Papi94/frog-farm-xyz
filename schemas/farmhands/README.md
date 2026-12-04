@@ -59,7 +59,7 @@ Rules that compare settings with the permit run only when a permit is given. The
 }
 ```
 
-Amounts are raw token units as decimal strings. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
+Amounts are raw token units as decimal strings. `stableDecimals` may be absent when the caller has not read the stable's decimals (the indexer does not); `amount-precision` and `amount-above-cap` are then skipped. The runner always supplies it. A grant is **live** if it is not revoked and `expiry > now`. Addresses compare case-insensitively. `in` and `out` are the grant's input and output tokens (`tokenIn`, `tokenOut` on-chain). When several live grants cover the same `in → out` pair, the one with the highest `grantId` (compared as an integer) is used. The caller passes only the grants of the Farmhand's operator.
 
 ### Rule issues
 
@@ -116,7 +116,12 @@ After decoding, the document is validated (`schema-invalid` or the rule codes ab
 
 ### Vectors
 
-[vectors.json](vectors.json) holds byte-exact vectors for JCS, the suffix codec, the hash, and full calldata, including hostile inputs. `backend/internal/settings/vectorsgen` writes it; run it from `backend/`:
+[vectors.json](vectors.json) holds byte-exact vectors, including hostile inputs:
+
+- `jcs`: input bytes (`inputHex`) and the canonical output or the error code (`bad-json`, `duplicate-key`).
+- `settings`: every `valid/` fixture with its canonical JSON, `settingsHash`, and suffix.
+- `suffix`: suffix bytes and the result of decoding then validating them without a permit: an `error` code, or `canonical`, `settingsHash`, and any rule `issues`.
+- `calldata`: complete vault calldata (`multicall([setAdapter(...)])`, a direct `revoke`, and malformed calls), the length of the canonical call before the suffix, and the same result shape. `backend/internal/settings/vectorsgen` writes it; run it from `backend/`:
 
 ```sh
 go run ./internal/settings/vectorsgen          # rewrite ../schemas/farmhands/vectors.json
