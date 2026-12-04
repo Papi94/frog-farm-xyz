@@ -19,6 +19,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/adapters", title: "Swap adapters", description: "Tool Shed: DEX swap adapters, routes, and Price Guard details.", icon: "tools" },
   { path: "/settings", title: "Settings & networks", description: "Tool Shed: display preferences, motion, and live network contracts.", icon: "settings" },
   { path: "/connect", title: "Wallet & network", description: "Connect an injected browser wallet and choose a supported network.", icon: "wallet" },
+  { path: "/docs", title: "Field guide · Docs", description: "Plain guides to vaults, Farmhands, signed permits, and Price Guard.", icon: "book" },
   { path: "/farm", title: "All farms (vaults)", description: "Meadow and list view of every vault your wallet owns.", icon: "grid" },
 ];
 
