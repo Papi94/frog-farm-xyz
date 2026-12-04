@@ -85,3 +85,18 @@ func (c Calendar) Within(now time.Time, w time.Duration) (Event, bool) {
 	}
 	return Event{}, false
 }
+
+// Next returns the earliest release after from and no later than from plus within.
+func (c Calendar) Next(from time.Time, within time.Duration) (Event, bool) {
+	var best Event
+	found := false
+	for _, e := range c.Events {
+		if !e.At.After(from) || e.At.After(from.Add(within)) {
+			continue
+		}
+		if !found || e.At.Before(best.At) {
+			best, found = e, true
+		}
+	}
+	return best, found
+}

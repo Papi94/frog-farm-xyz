@@ -176,8 +176,10 @@ func formatSeconds(s int64) string {
 		return plural(s/86400, "day")
 	case s >= 3600 && s%3600 == 0:
 		return plural(s/3600, "hour")
+	case s >= 3600 && (s%3600)/60 == 0:
+		return plural(s/3600, "hour")
 	case s >= 3600:
-		return fmt.Sprintf("%d hours %d minutes", s/3600, (s%3600)/60)
+		return plural(s/3600, "hour") + " " + plural((s%3600)/60, "minute")
 	case s >= 120:
 		return plural(s/60, "minute")
 	default:
