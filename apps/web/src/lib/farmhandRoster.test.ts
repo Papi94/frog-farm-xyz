@@ -286,6 +286,7 @@ describe("farmhandRoster copy and pure status derivation", () => {
   it("distinguishes hosted operators from custom operators in vault summaries", () => {
     const hosted = describeVaultOperators(hedera, [OPERATOR]);
     expect(hosted.isHosted).toBe(true);
+    expect(hosted.label).toBe("Hosted Farmhand");
     expect(hosted.detail).toContain("Not working yet");
 
     const custom = describeVaultOperators(hedera, [CUSTOM_OP]);

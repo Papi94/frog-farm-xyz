@@ -7,7 +7,7 @@ import type { Address } from "viem";
 import { useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
-import { VaultCurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { DepositForm } from "@/components/DepositForm";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
@@ -29,8 +29,10 @@ import {
 import { OwnerActionNote, ReadError, Skeleton, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
+import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
+import { describeCurrentSettingsState, resolveHostedFarmhand } from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
 import { deriveChainPerformance, deriveFarmhandStatus, latestJournalEntry } from "@/lib/farmhandRoster";
 import { FIELD_STATUS, activeGrants, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
@@ -633,6 +635,8 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
 function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const activityQuery = useActivity(scope.config, state.address);
   const activity = activityQuery.data?.items ?? [];
+  const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, state.address, { activity });
+  const currentSettingsState = describeCurrentSettingsState(scope.config, currentSettingsQuery);
   const liveStatus = deriveFarmhandStatus({ config: scope.config, state, activity });
   const perf = deriveChainPerformance({ config: scope.config, state, activity });
   const journal = latestJournalEntry({ config: scope.config, state, activity });
@@ -642,10 +646,10 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
       <EmptyState
         eyebrow="Your Farmhands"
         title="No Farmhand hired yet."
-        description="Hire Weathervane or grant permissions to your own agent when you are ready."
+        description="Hire a Farmhand or grant permissions to your own agent when you are ready."
         actions={
           <Link className="game-btn game-btn-gold" href={vaultHref("/permissions", scope.vault)}>
-            Hire Weathervane
+            Hire a Farmhand
           </Link>
         }
       />
@@ -653,25 +657,23 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   }
   const operators = [...new Set(state.grants.map((g) => g.operator))];
   const knownFarmhand = operators.some((operator) => operator.toLowerCase() === scope.config.farmhandOperator?.toLowerCase());
-  const characterArt = !knownFarmhand
-    ? art.customAgentFarmhand
-    : liveStatus.pose === "active"
-      ? art.weathervane
-      : art.weathervaneResting;
+  const hostedIdentity = resolveHostedFarmhand(currentSettingsState, liveStatus.pose);
+  const characterArt = knownFarmhand ? hostedIdentity.art : art.customAgentFarmhand;
+  const characterName = knownFarmhand ? hostedIdentity.name : "Outside agent";
 
   return (
     <div className="stack">
-      <VaultCurrentSettingsNotice
-        config={scope.config}
-        vault={state.address}
-        activity={activityQuery.data?.items}
+      <CurrentSettingsNotice
+        state={currentSettingsState}
+        retrying={currentSettingsQuery.isFetching}
+        onRetry={() => void currentSettingsQuery.refetch()}
         context="status"
       />
       <section className="fh-glance-card" aria-label="Farmhand status">
         <div className="fh-glance-character">
           <SpotArt asset={characterArt} className="fh-glance-art" />
           <Status label={liveStatus.label} kind={liveStatus.kind} />
-          <strong>{knownFarmhand ? "Weathervane" : "Outside agent"}</strong>
+          <strong>{characterName}</strong>
           <small className="muted mono">{operators.map((o) => shortAddress(o)).join(", ")}</small>
         </div>
 
@@ -719,13 +721,13 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
       <div className="grid-2">
         <section className="card">
           <span className="eyebrow">HOW IT DECIDES</span>
-          <h3>{knownFarmhand ? "Weathervane decision chain" : "Outside operator"}</h3>
+          <h3>{knownFarmhand ? hostedIdentity.howItDecidesTitle : "Outside operator"}</h3>
           <p className="muted small">
             {knownFarmhand
-              ? "Fixed rules decide what is allowed. A signal score proposes direction, news can only make it hold back, and a decision model confirms or vetoes."
+              ? hostedIdentity.howItDecidesBody
               : "This operator address is not run by Frog Farm. Your vault still enforces every limit and Chainlink price floor on-chain."}
           </p>
-          {knownFarmhand && (
+          {knownFarmhand && hostedIdentity.showWeathervaneGuide && (
             <Link className="text-link small" href={vaultHref("/configure", state.address)}>
               Read how Weathervane works <Icon name="arrow" />
             </Link>

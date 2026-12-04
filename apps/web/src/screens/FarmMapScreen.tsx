@@ -5,7 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
-import { art, farmhands, type ArtAsset } from "@/art/manifest";
+import { art, type ArtAsset } from "@/art/manifest";
+import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
@@ -17,8 +18,14 @@ import { Avatar, ChainLabel, Notice, Status, TokenChip, TokenPair } from "@/comp
 import { FieldLoading, ReadError } from "@/components/VaultGate";
 import { chainConfigs, type ChainConfig } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
+import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { describeActivity } from "@/lib/activityText";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
+import {
+  describeCurrentSettingsState,
+  resolveHostedFarmhand,
+  type CurrentSettingsViewState,
+} from "@/lib/currentSettingsState";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
@@ -553,8 +560,11 @@ function FieldPlot({
   onSelect: () => void;
 }) {
   const { config, name, scene, info, verified } = useFieldDisplay(entry, state, error);
-  // Testnet Farmhands are not running live yet; show resting character rather than claiming active work.
-  const worker = config.testnet ? art.restingFarmhand : config.farmhand === "hash" ? art.hashAtWork : art.blueChipAtWork;
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault);
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
+  const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
+  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState, config.testnet ? "resting" : "active");
+  const worker = operatorSummary.art ?? art.customAgentFarmhand;
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
   const plotArt: Record<string, ArtAsset> = {
@@ -609,42 +619,52 @@ interface FieldReadProps {
 export function describeVaultOperators(
   config: ChainConfig,
   operators: readonly Address[],
-): { label: string; detail?: string; isHosted: boolean } {
+  settingsState: CurrentSettingsViewState = { kind: "none" },
+  pose: "active" | "resting" = "resting",
+): { label: string; detail?: string; isHosted: boolean; avatarSrc?: string; art?: ArtAsset } {
   if (operators.length === 0) {
     return { label: "No Farmhand hired yet", isHosted: false };
   }
   const hosted = config.farmhandOperator?.toLowerCase();
   const allHosted = Boolean(hosted && operators.every((op) => op.toLowerCase() === hosted));
   const anyHosted = Boolean(hosted && operators.some((op) => op.toLowerCase() === hosted));
-  if (allHosted) {
+  if (allHosted || anyHosted) {
+    const identity = resolveHostedFarmhand(settingsState, pose);
+    if (allHosted) {
+      return {
+        label: identity.name,
+        detail: `${config.testnet ? "Not working yet · " : ""}Operator ${shortAddress(operators[0])}`,
+        isHosted: true,
+        avatarSrc: identity.avatarSrc,
+        art: identity.art,
+      };
+    }
     return {
-      label: farmhands[config.farmhand].name,
-      detail: `${config.testnet ? "Not working yet · " : ""}Operator ${shortAddress(operators[0])}`,
-      isHosted: true,
-    };
-  }
-  if (anyHosted) {
-    return {
-      label: `${farmhands[config.farmhand].name} & custom operator`,
+      label: `${identity.name} & custom operator`,
       detail: `${operators.length} operators`,
       isHosted: true,
+      avatarSrc: identity.avatarSrc,
+      art: identity.art,
     };
   }
   return {
     label: operators.length > 1 ? "Custom operators" : "Custom operator",
     detail: operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`,
     isHosted: false,
+    art: art.customAgentFarmhand,
   };
 }
 
 function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, verified, unverified, info } = useFieldDisplay(entry, state, error);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault);
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const usd = state ? farmUsd(state) : undefined;
   const permits = verified && state ? inspectorPermits(state) : [];
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
   const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
-  const operatorSummary = describeVaultOperators(config, operators);
+  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
   const hasFunds = vaultHasFunds(state);
   const vault = vaultHref("/vault", entry.vault);
@@ -691,13 +711,29 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
         {verified && state ? (
           <>
             <div className="farm-inspector-identity">
-              {operatorSummary.isHosted && <Avatar farmhand={config.farmhand} size="sm" />}
+              {operatorSummary.isHosted && (
+                <Avatar
+                  farmhand={config.farmhand}
+                  size="sm"
+                  src={operatorSummary.avatarSrc}
+                  alt={`${operatorSummary.label} portrait`}
+                />
+              )}
               <div>
                 <strong>{operatorSummary.label}</strong>
                 {operatorSummary.detail && <small>{operatorSummary.detail}</small>}
               </div>
               {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
             </div>
+
+            {operatorSummary.isHosted && currentSettingsState.kind === "retry" && (
+              <CurrentSettingsNotice
+                state={currentSettingsState}
+                retrying={currentSettingsQuery.isFetching}
+                onRetry={() => void currentSettingsQuery.refetch()}
+                context="status"
+              />
+            )}
 
             <div className="meadow-inspector-actions">
               <Link className="game-btn game-btn-gold" href={primaryAction.href}>
@@ -794,11 +830,13 @@ function InspectorPermit({ grant, state, config }: { grant: GrantView; state: Va
 
 function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, unverified, verified, status, scene, info } = useFieldDisplay(entry, state, error);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, entry.vault);
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
-  const operatorSummary = describeVaultOperators(config, operators);
+  const operatorSummary = describeVaultOperators(config, operators, currentSettingsState);
   const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
 
   return (
@@ -823,7 +861,13 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
             <Icon name="plus" />
           </span>
         ) : operatorSummary.isHosted ? (
-          <Avatar farmhand={config.farmhand} size="sm" status={FIELD_STATUS[status === "rate-limited" ? "active" : status ?? "unassigned"]} />
+          <Avatar
+            farmhand={config.farmhand}
+            size="sm"
+            src={operatorSummary.avatarSrc}
+            alt={`${operatorSummary.label} portrait`}
+            status={FIELD_STATUS[status === "rate-limited" ? "active" : status ?? "unassigned"]}
+          />
         ) : (
           <span className="ws-worker-empty" aria-hidden="true">
             <Icon name="wallet" />

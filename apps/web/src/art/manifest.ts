@@ -94,8 +94,8 @@ export const art = {
 
 export type FarmhandId = "blue-chip" | "hash";
 
-/** Farmhand identities. Artwork is cosmetic; strategy family and on-chain limits stay in text. */
+/** Chain-level Farmhand fallback metadata. Specific hosted strategies come from verified on-chain hire settings. */
 export const farmhands: Record<FarmhandId, { name: string; template: string; version: string; chain: string; portrait: ArtAsset; avatar: ArtAsset }> = {
-  "blue-chip": { name: "Weathervane", template: "BTC, ETH & Tokenized Stocks", version: "1.0.0", chain: "Base", portrait: art.weathervane, avatar: art.blueChipAvatar },
-  hash: { name: "Weathervane", template: "BTC & ETH", version: "1.0.0", chain: "Hedera testnet", portrait: art.weathervane, avatar: art.hashAvatar },
+  "blue-chip": { name: "Hosted Farmhand", template: "BTC, ETH & Tokenized Stocks", version: "1.0.0", chain: "Base", portrait: art.restingFarmhand, avatar: art.blueChipAvatar },
+  hash: { name: "Hosted Farmhand", template: "BTC & ETH", version: "1.0.0", chain: "Hedera testnet", portrait: art.restingFarmhand, avatar: art.hashAvatar },
 };

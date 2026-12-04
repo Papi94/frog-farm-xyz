@@ -119,18 +119,20 @@ export function Avatar({
   size = "md",
   status,
   src,
+  alt,
 }: {
   farmhand?: FarmhandId;
   size?: "sm" | "md" | "lg";
   status?: { label: string; kind: StatusKind };
   src?: string;
+  alt?: string;
 }) {
   const f = farmhands[farmhand];
   const image = src ?? (size === "lg" ? f.portrait.src : f.avatar.src);
   return (
     <span className={`pf-avatar pf-avatar-${size}`}>
       {/* eslint-disable-next-line @next/next/no-img-element -- static art, sized by CSS */}
-      <img src={image} alt={`${f.name} portrait`} loading="lazy" />
+      <img src={image} alt={alt ?? `${f.name} portrait`} loading="lazy" />
       {status && (
         <span className={`pf-avatar-state pf-avatar-state-${status.kind}`} role="img" aria-label={status.label}>
           <Icon name={status.kind === "success" ? "check" : status.kind === "danger" ? "close" : "clock"} />

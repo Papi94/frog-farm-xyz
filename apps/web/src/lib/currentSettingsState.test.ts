@@ -1,14 +1,42 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Hex } from "viem";
+import type { Address, Hex } from "viem";
+import { art } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { getChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
-import { describeCurrentSettingsState } from "./currentSettingsState";
+import { describeVaultOperators } from "@/screens/FarmMapScreen";
+import { describeCurrentSettingsState, resolveHostedFarmhand } from "./currentSettingsState";
 
 const HASH = "0x1111111111111111111111111111111111111111111111111111111111111111" as Hex;
 const TX_HASH = "0x2222222222222222222222222222222222222222222222222222222222222222" as Hex;
+const hedera = getChainConfig(296)!;
+const HOSTED_OP = hedera.farmhandOperator as Address;
+
+const VERIFIED_TRENCH_DIGGER: CurrentFarmhandSettings<FarmhandSettings> = {
+  settings: {
+    schemaVersion: "1",
+    farmhand: "trench-digger",
+    rulebook: "trench-digger-1.0.0",
+    chainId: 296,
+    stable: "0x600d1f5c7116e9b9001fd8d633446f902c8be5fb",
+    assets: ["0x9a65dcb03d3e1fbf2d4608f35fb126d8d98171e1"],
+    triggers: [{ kind: "drop24hPct", pct: 5 }],
+    buySize: "25",
+    cooldownHours: 12,
+    maxBuysPerDay: 2,
+    priceSource: "coinbase",
+    maxSourceGapPct: 2,
+    newsGate: "on",
+  },
+  settingsHash: HASH,
+  transactionHash: TX_HASH,
+  blockNumber: 124n,
+  transactionIndex: 0,
+  source: "chain",
+};
 
 const VERIFIED_WEATHERVANE: CurrentFarmhandSettings<FarmhandSettings> = {
   settings: {
@@ -104,5 +132,68 @@ describe("currentSettingsState and retry rendering", () => {
   it("returns none when no settings exist and no error occurred", () => {
     expect(describeCurrentSettingsState({ id: 296 }, { data: null })).toEqual({ kind: "none" });
     expect(describeCurrentSettingsState({ id: 296 }, {})).toEqual({ kind: "none" });
+  });
+
+  it("resolves hosted Farmhand identity and character art for Weathervane, Trench Digger, no settings, and retry", () => {
+    // 1. Verified Weathervane settings
+    const wvState = describeCurrentSettingsState(hedera, { data: VERIFIED_WEATHERVANE });
+    const wvActive = resolveHostedFarmhand(wvState, "active");
+    const wvResting = resolveHostedFarmhand(wvState, "resting");
+    expect(wvActive.name).toBe("Weathervane");
+    expect(wvActive.art).toBe(art.weathervane);
+    expect(wvResting.art).toBe(art.weathervaneResting);
+    expect(wvActive.showWeathervaneGuide).toBe(true);
+    expect(describeVaultOperators(hedera, [HOSTED_OP], wvState)).toMatchObject({
+      label: "Weathervane",
+      isHosted: true,
+      avatarSrc: art.weathervane.src,
+      art: art.weathervaneResting,
+    });
+
+    // 2. Verified Trench Digger settings — never mislabelled as Weathervane
+    const tdState = describeCurrentSettingsState(hedera, { data: VERIFIED_TRENCH_DIGGER });
+    const tdIdentity = resolveHostedFarmhand(tdState, "resting");
+    expect(tdIdentity.name).toBe("Trench Digger");
+    expect(tdIdentity.art).toBe(art.trenchDigger);
+    expect(tdIdentity.avatarSrc).toBe(art.trenchDigger.src);
+    expect(tdIdentity.showWeathervaneGuide).toBe(false);
+    expect(tdIdentity.howItDecidesTitle).toContain("Trench Digger");
+    expect(describeVaultOperators(hedera, [HOSTED_OP], tdState)).toMatchObject({
+      label: "Trench Digger",
+      isHosted: true,
+      avatarSrc: art.trenchDigger.src,
+      art: art.trenchDigger,
+    });
+
+    // 3. No settings (or still loading) — neutral "Hosted Farmhand"
+    const noneState = describeCurrentSettingsState(hedera, { data: null });
+    const noneIdentity = resolveHostedFarmhand(noneState, "active");
+    expect(noneIdentity.name).toBe("Hosted Farmhand");
+    expect(noneIdentity.art).toBe(art.restingFarmhand);
+    expect(noneIdentity.showWeathervaneGuide).toBe(false);
+    expect(describeVaultOperators(hedera, [HOSTED_OP], noneState)).toMatchObject({
+      label: "Hosted Farmhand",
+      isHosted: true,
+      avatarSrc: art.restingFarmhand.src,
+      art: art.restingFarmhand,
+    });
+
+    // 4. Retry (and generic error) — neutral "Hosted Farmhand", never exposes stale settings
+    const retryState = describeCurrentSettingsState(hedera, {
+      data: VERIFIED_TRENCH_DIGGER,
+      error: new SettingsOwnerCheckRetryError(),
+    });
+    const retryIdentity = resolveHostedFarmhand(retryState, "active");
+    expect(retryIdentity.name).toBe("Hosted Farmhand");
+    expect(retryIdentity.art).toBe(art.restingFarmhand);
+    expect(describeVaultOperators(hedera, [HOSTED_OP], retryState)).toMatchObject({
+      label: "Hosted Farmhand",
+      isHosted: true,
+      avatarSrc: art.restingFarmhand.src,
+      art: art.restingFarmhand,
+    });
+
+    const errState = describeCurrentSettingsState(hedera, { error: new Error("RPC down") });
+    expect(resolveHostedFarmhand(errState, "active").name).toBe("Hosted Farmhand");
   });
 });

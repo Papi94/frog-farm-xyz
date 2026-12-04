@@ -3,19 +3,25 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import type { Address } from "viem";
 import { art } from "@/art/manifest";
-import { VaultCurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { FieldLoading, ReadError } from "@/components/VaultGate";
 import { PageHeading, PoliteStatus, Status } from "@/components/ui";
+import type { ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
+import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
+import type { ActivityItem, VaultState } from "@/lib/chainReads";
+import { describeCurrentSettingsState, resolveHostedFarmhand } from "@/lib/currentSettingsState";
 import {
   describeLiveVaultPanel,
   farmhandAvailabilityStatus,
   STRATEGY_ROSTER,
   WEATHERVANE_STEPS,
+  type LiveVaultPanelState,
   type StrategyId,
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
@@ -281,93 +287,16 @@ export function FarmhandsScreen() {
             {panel.message}
           </ReadError>
         ) : (
-          <>
-            {vault && panel.hasPermits && (
-              <VaultCurrentSettingsNotice
-                config={config}
-                vault={vault}
-                activity={activityQuery.data?.items}
-                context="status"
-              />
-            )}
-            <div className="fh-glance-card fh-vault-glance">
-            <div className="fh-glance-character">
-              <SpotArt
-                asset={panel.liveStatus.pose === "active" ? art.weathervane : art.weathervaneResting}
-                className="fh-glance-art"
-              />
-              <Status label={panel.liveStatus.label} kind={panel.liveStatus.kind} />
-              <strong>
-                {panel.activeGrantCount > 0
-                  ? `${panel.activeGrantCount} active ${panel.activeGrantCount === 1 ? "permission" : "permissions"}`
-                  : "No active permissions"}
-              </strong>
-            </div>
-
-            <div className="fh-glance-grid">
-              <article className="fh-qa-tile">
-                <span className="fh-qa-kicker">1. VAULT PERMISSIONS</span>
-                <h3>{panel.liveStatus.label}</h3>
-                <p className="muted small">{panel.liveStatus.sentence}</p>
-              </article>
-
-              <article className="fh-qa-tile">
-                <span className="fh-qa-kicker">2. LATEST ACTIVITY</span>
-                <h3>{panel.latestActivity.title}</h3>
-                <p className="muted small">{panel.latestActivity.summary}</p>
-                <div className="fh-qa-actions">
-                  {panel.latestActivity.error && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      disabled={activityQuery.isFetching}
-                      onClick={() => void activityQuery.refetch()}
-                    >
-                      {activityQuery.isFetching ? "Retrying…" : "Retry"}
-                    </button>
-                  )}
-                  {vault && (
-                    <Link className="text-link small" href={vaultHref("/activity", vault)}>
-                      Open full activity <Icon name="arrow" />
-                    </Link>
-                  )}
-                </div>
-              </article>
-
-              <article className="fh-qa-tile">
-                <span className="fh-qa-kicker">3. RESULT VS HOLDING</span>
-                <h3>{panel.perf.headline}</h3>
-                <p className="muted small">{panel.perf.detail}</p>
-              </article>
-
-              <article className="fh-qa-tile">
-                <span className="fh-qa-kicker">4. OWNER CONTROLS</span>
-                <h3>Always in your hands</h3>
-                <p className="muted small">Change limits, revoke permissions permanently, or withdraw anytime.</p>
-                <div className="fh-qa-actions">
-                  {config.factory && (
-                    <Link
-                      className="game-btn game-btn-wood game-btn-sm"
-                      href={panel.hasPermits && vault ? `${vaultHref("/vault", vault)}&tab=permissions` : hireBase}
-                    >
-                      {panel.hasPermits ? "Change limits" : "Set permissions"}
-                    </Link>
-                  )}
-                  {vault && panel.hasPermits && (
-                    <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", vault)}>
-                      Revoke
-                    </Link>
-                  )}
-                  {vault && (
-                    <Link className="text-link small" href={vaultHref("/withdraw", vault)}>
-                      Withdraw
-                    </Link>
-                  )}
-                </div>
-              </article>
-            </div>
-          </div>
-          </>
+          <LiveVaultGlance
+            config={config}
+            vault={vault!}
+            state={stateQuery.data!}
+            panel={panel}
+            activity={activityQuery.data?.items}
+            activityFetching={activityQuery.isFetching}
+            onRetryActivity={() => void activityQuery.refetch()}
+            hireBase={hireBase}
+          />
         )}
       </section>
 
@@ -391,5 +320,126 @@ export function FarmhandsScreen() {
         </ol>
       </section>
     </div>
+  );
+}
+
+function LiveVaultGlance({
+  config,
+  vault,
+  state,
+  panel,
+  activity,
+  activityFetching,
+  onRetryActivity,
+  hireBase,
+}: {
+  config: ChainConfig;
+  vault: Address;
+  state: VaultState;
+  panel: Extract<LiveVaultPanelState, { kind: "ready" }>;
+  activity?: readonly ActivityItem[];
+  activityFetching: boolean;
+  onRetryActivity: () => void;
+  hireBase: string;
+}) {
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
+  const operators = [...new Set(state.grants.map((g) => g.operator))];
+  const hasHosted = Boolean(
+    config.farmhandOperator &&
+      operators.some((op) => op.toLowerCase() === config.farmhandOperator!.toLowerCase()),
+  );
+  const hostedIdentity = resolveHostedFarmhand(currentSettingsState, panel.liveStatus.pose);
+  const characterArt =
+    operators.length === 0
+      ? art.restingFarmhand
+      : hasHosted
+        ? hostedIdentity.art
+        : art.customAgentFarmhand;
+  const characterName =
+    operators.length === 0 ? undefined : hasHosted ? hostedIdentity.name : "Outside agent";
+
+  return (
+    <>
+      {panel.hasPermits && (
+        <CurrentSettingsNotice
+          state={currentSettingsState}
+          retrying={currentSettingsQuery.isFetching}
+          onRetry={() => void currentSettingsQuery.refetch()}
+          context="status"
+        />
+      )}
+      <div className="fh-glance-card fh-vault-glance">
+        <div className="fh-glance-character">
+          <SpotArt asset={characterArt} className="fh-glance-art" />
+          <Status label={panel.liveStatus.label} kind={panel.liveStatus.kind} />
+          {characterName && <strong>{characterName}</strong>}
+          <small className="muted">
+            {panel.activeGrantCount > 0
+              ? `${panel.activeGrantCount} active ${panel.activeGrantCount === 1 ? "permission" : "permissions"}`
+              : "No active permissions"}
+          </small>
+        </div>
+
+        <div className="fh-glance-grid">
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">1. VAULT PERMISSIONS</span>
+            <h3>{panel.liveStatus.label}</h3>
+            <p className="muted small">{panel.liveStatus.sentence}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">2. LATEST ACTIVITY</span>
+            <h3>{panel.latestActivity.title}</h3>
+            <p className="muted small">{panel.latestActivity.summary}</p>
+            <div className="fh-qa-actions">
+              {panel.latestActivity.error && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  disabled={activityFetching}
+                  onClick={onRetryActivity}
+                >
+                  {activityFetching ? "Retrying…" : "Retry"}
+                </button>
+              )}
+              <Link className="text-link small" href={vaultHref("/activity", vault)}>
+                Open full activity <Icon name="arrow" />
+              </Link>
+            </div>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">3. RESULT VS HOLDING</span>
+            <h3>{panel.perf.headline}</h3>
+            <p className="muted small">{panel.perf.detail}</p>
+          </article>
+
+          <article className="fh-qa-tile">
+            <span className="fh-qa-kicker">4. OWNER CONTROLS</span>
+            <h3>Always in your hands</h3>
+            <p className="muted small">Change limits, revoke permissions permanently, or withdraw anytime.</p>
+            <div className="fh-qa-actions">
+              {config.factory && (
+                <Link
+                  className="game-btn game-btn-wood game-btn-sm"
+                  href={panel.hasPermits ? `${vaultHref("/vault", vault)}&tab=permissions` : hireBase}
+                >
+                  {panel.hasPermits ? "Change limits" : "Set permissions"}
+                </Link>
+              )}
+              {panel.hasPermits && (
+                <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", vault)}>
+                  Revoke
+                </Link>
+              )}
+              <Link className="text-link small" href={vaultHref("/withdraw", vault)}>
+                Withdraw
+              </Link>
+            </div>
+          </article>
+        </div>
+      </div>
+    </>
   );
 }

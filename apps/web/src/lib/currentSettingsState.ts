@@ -1,4 +1,5 @@
 import type { Hex } from "viem";
+import { art, type ArtAsset } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
@@ -77,4 +78,74 @@ export function describeCurrentSettingsState(
   }
 
   return { kind: "none" };
+}
+
+export interface HostedFarmhandIdentity {
+  farmhand?: FarmhandSettings["farmhand"];
+  name: string;
+  art: ArtAsset;
+  avatarSrc: string;
+  howItDecidesTitle: string;
+  howItDecidesBody: string;
+  showWeathervaneGuide: boolean;
+}
+
+/**
+ * Resolves the hosted Farmhand's displayed name, character art, and strategy copy strictly from
+ * verified on-chain hire settings. Falls back to "Hosted Farmhand" with neutral Farmhand art
+ * while loading, on retry/error, or when no verified settings exist.
+ */
+export function resolveHostedFarmhand(
+  state: CurrentSettingsViewState,
+  pose: "active" | "resting" = "resting",
+): HostedFarmhandIdentity {
+  if (state.kind === "verified") {
+    if (state.settings.farmhand === "weathervane") {
+      return {
+        farmhand: "weathervane",
+        name: "Weathervane",
+        art: pose === "active" ? art.weathervane : art.weathervaneResting,
+        avatarSrc: art.weathervane.src,
+        howItDecidesTitle: "Weathervane decision chain",
+        howItDecidesBody:
+          "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around major news or shocks.",
+        showWeathervaneGuide: true,
+      };
+    }
+    if (state.settings.farmhand === "trench-digger") {
+      return {
+        farmhand: "trench-digger",
+        name: "Trench Digger",
+        art: art.trenchDigger,
+        avatarSrc: art.trenchDigger.src,
+        howItDecidesTitle: "Trench Digger dip rules",
+        howItDecidesBody:
+          "Buys dips on the triggers you configured from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink, and never sells. Pauses new buys at the News Gate around major news or shocks.",
+        showWeathervaneGuide: false,
+      };
+    }
+    if (state.settings.farmhand === "balancer") {
+      return {
+        farmhand: "balancer",
+        name: "Balancer",
+        art: art.restingFarmhand,
+        avatarSrc: art.restingFarmhand.src,
+        howItDecidesTitle: "Historical Balancer settings",
+        howItDecidesBody:
+          "This vault has historical Balancer settings recorded on-chain. Your vault enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
+        showWeathervaneGuide: false,
+      };
+    }
+  }
+
+  return {
+    farmhand: undefined,
+    name: "Hosted Farmhand",
+    art: art.restingFarmhand,
+    avatarSrc: art.restingFarmhand.src,
+    howItDecidesTitle: "Hosted Farmhand",
+    howItDecidesBody:
+      "Strategy details appear once this vault's on-chain hire settings are confirmed. Your vault enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
+    showWeathervaneGuide: false,
+  };
 }
