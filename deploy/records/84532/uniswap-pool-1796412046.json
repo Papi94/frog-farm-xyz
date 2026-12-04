@@ -1,0 +1,209 @@
+{
+  "blockNumber": 67450888,
+  "buyAmountInTUSDC": 50000000,
+  "buyAmountOutTWBTC": 100955,
+  "buyFloorTWBTC": 98988,
+  "buyGrant": 1,
+  "chainId": 84532,
+  "chainlinkBtcUsdE8AtInit": 4948391781158,
+  "chainlinkUsdcUsdE8AtInit": 99965747,
+  "demoVault": "0xe0AfeDbA468492904e9d80EdAFAA710915d87345",
+  "fee": 500,
+  "initSqrtPriceX96": "3561009670760922057897163404",
+  "liquidityTUSDC": 1999999999999,
+  "liquidityTWBTC": 4040332756,
+  "nonfungiblePositionManager": "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2",
+  "owner": "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9",
+  "pool": "0x4561155Fb461E7556006aA4172EC57a90CBb2321",
+  "positionLiquidity": "89892521996",
+  "positionTokenId": 86432,
+  "schemaVersion": 1,
+  "sellAmountOutTUSDC": 49949609,
+  "sellFloorTUSDC": 48974134,
+  "sellGrant": 2,
+  "tUSDC": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4",
+  "tWBTC": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5",
+  "tickLower": -887270,
+  "tickUpper": 887270,
+  "timestamp": 1796412046,
+  "transactions": [
+    {
+      "contractName": null,
+      "function": "mint(address,uint256)",
+      "hash": "0xec80b24eeea8ccc21d825041c36bdffa3d992fd46321b439879ce668fd9ffa00",
+      "contractAddress": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "to": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "mint(address,uint256)",
+      "hash": "0x6f299ba948c760ed796fd5487d9de918ee09c2b90af4872d1ab143fb8b703e7b",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0xe949c85190acc25392df56f7d485aba2e371a65049520f5bef542f76fb78911a",
+      "contractAddress": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "to": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0xb2f0d739712b240da9cd66051d42dc6de34a214a6c0f1eb09cebf3948dd77cae",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "createAndInitializePoolIfNecessary(address,address,uint24,uint160)",
+      "hash": "0x82adbed5a386499c2502170b85129114fc72afe0b69864b4a907b23d7e60e890",
+      "contractAddress": "0x27f971cb582bf9e50f397e4d29a5c7a34f11faa2",
+      "to": "0x27f971cb582bf9e50f397e4d29a5c7a34f11faa2",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+      "hash": "0x0341865e335f1dba639ea87d78daebddc5aab6c3c325b22351f76228e0b727bf",
+      "contractAddress": "0x27f971cb582bf9e50f397e4d29a5c7a34f11faa2",
+      "to": "0x27f971cb582bf9e50f397e4d29a5c7a34f11faa2",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "createVault(address)",
+      "hash": "0xc43aa26f5cd27f00a44b9eeebcb721c9550b6524679373bf433e61fae8ccec31",
+      "contractAddress": "0x725ac6355fa3d7d0a722f2b32021916a16837b16",
+      "to": "0x725ac6355fa3d7d0a722f2b32021916a16837b16",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": null,
+      "function": "mint(address,uint256)",
+      "hash": "0x69b4e6617985c65533aabeeb13dd1e39eb6c0cc41bde39aee2a93852ab6a5634",
+      "contractAddress": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "to": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": "FrogVault",
+      "function": "multicall(bytes[])",
+      "hash": "0x486465f157f05cdd610d9cd5141f3d6bd1bf7fcd3fa51b752eaafb6ad125265e",
+      "contractAddress": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "to": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": "FrogVault",
+      "function": "execute(uint256,uint256,uint256,bytes,uint256)",
+      "hash": "0x7181143ad4bc65507a049cb8e86e3582d4bfd5b43756d52b58f7cf7efb319fc2",
+      "contractAddress": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "to": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    },
+    {
+      "contractName": "FrogVault",
+      "function": "execute(uint256,uint256,uint256,bytes,uint256)",
+      "hash": "0x64f04f4da4d292cd8eec565a08aa20dfdc74093f90e688745e6c0dfb9fb79ba9",
+      "contractAddress": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "to": "0xe0afedba468492904e9d80edafaa710915d87345",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9"
+    }
+  ],
+  "uniswapV3Adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+  "uniswapV3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
+  "observationCardinalityNext": 100,
+  "explorer": "https://sepolia.basescan.org/address/0x4561155Fb461E7556006aA4172EC57a90CBb2321",
+  "initTUSDCPerTWBTCE8": 4950087334572,
+  "chainlinkTUSDCPerTWBTCE8AtInit": 4950087334572,
+  "initPriceVsChainlinkBps": 0,
+  "followUpTransactions": [
+    {
+      "contractName": null,
+      "function": "increaseObservationCardinalityNext(uint16)",
+      "hash": "0x3081d1c2ed5dca270ea8a9b6d3743cb4b14aa99d212929cb32adef58cc907771",
+      "contractAddress": "0x4561155fb461e7556006aa4172ec57a90cbb2321",
+      "to": "0x4561155fb461e7556006aa4172ec57a90cbb2321",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "observationCardinalityNext 1 -> 100. The script now does this itself, before the mint."
+    },
+    {
+      "contractName": null,
+      "function": "mint(address,uint256)",
+      "hash": "0x659d1c3b75fcc9b41addd439b271d44aadde2b1451e7dd588137ccae8d85c6dc",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Manual re-centre: 1 tWBTC minted to the deployer."
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0x754e5d076fdee31905b170f2a23da272c6506165397294168ea1f65126320e1a",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Manual re-centre: approve SwapRouter02."
+    },
+    {
+      "contractName": null,
+      "function": "exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))",
+      "hash": "0x49fd4132555b56b6c846402a5a7a5411c84dbc7559a748c34782d29074be8906",
+      "contractAddress": "0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4",
+      "to": "0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Manual re-centre to Chainlink: pool 49,501.37 -> 48,391.97 tUSDC per tWBTC, sqrtPriceLimitX96 at the Chainlink price. Since then the pool keeper (backend/cmd/poolkeeper) re-centres every minute, in steps of at most 40 bps."
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0x15934517cec1bece90cda512d3f0838236fcba83acb862f1465f14053c88139e",
+      "contractAddress": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "to": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Reset the tUSDC allowance left to the NonfungiblePositionManager by the first run (1 raw) to 0."
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0x8a304ee06eb45c8e81b3a20864469f0ecb5dc071c856d937c2c8c5ce653b65f6",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Reset the tWBTC allowance left to the NonfungiblePositionManager by the first run (40403326 raw) to 0."
+    },
+    {
+      "contractName": null,
+      "function": "approve(address,uint256)",
+      "hash": "0x321d910f83b68ae9e814ddd8ea4ab485afcd92de3cf32388f45266a4392413d3",
+      "contractAddress": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "to": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+      "status": "0x1",
+      "from": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+      "note": "Reset the tWBTC allowance left to SwapRouter02 by the manual re-centre (53926945 raw) to 0."
+    }
+  ]
+}

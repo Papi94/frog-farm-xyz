@@ -52,7 +52,7 @@ app_urls='https://ui-game-preview.frogfarm.pages.dev https://frogfarm.xyz'
 read_api=https://indexer-hedera.frogfarm.xyz
 ingest=https://ingest-hedera.frogfarm.xyz
 mirror=https://testnet.mirrornode.hedera.com
-base_sepolia_read_api=https://indexer-base-sepolia.frogfarm.xyz
+base_sepolia_read_api=https://indexer-base.frogfarm.xyz
 house=
 key_service=frogfarm-agent-release-testnet
 namespace=frogfarm-agent-manifest
@@ -414,16 +414,26 @@ $chains[0].chains as $c
               + {decimals: $t.decimals, feed: ($t.chainlinkUsdFeed | lc), maxSpreadBps: $t.maxSpreadBps, maxStaleness: $t.maxStalenessSeconds})})
         | from_entries)
     },
-    "84532": ($c["84532"] as $b | ([ $rb[].data.frogVaultFactory // empty ] | first) as $bf | {
-      chainId: 84532, name: $b.name, key: $b.key, status: "live-limited", testnet: true,
-      note: "pool-price-below-floor",
+    "84532": ($c["84532"] as $b | ([ $rb[].data.frogVaultFactory // empty ] | first) as $bf
+      | ([ $rb[] | select(.data.pool? != null) ] | first) as $pr
+      | if $pr == null then fail("no Uniswap pool record for 84532") else . end
+      | if ($pr.data.pool | lc) != ($b.demo.uniswapV3Pool.address | lc) then fail("84532 pool record and chains.json disagree on the pool") else . end
+      | if ($pr.data.uniswapV3Adapter | lc) != ($b.demo.uniswapV3Adapter | lc) then fail("84532 pool record and chains.json disagree on the adapter") else . end
+      | {
+      chainId: 84532, name: $b.name, key: $b.key, status: "live", testnet: true,
       rpcUrls: $b.rpcUrls, readApiUrl: $bsReadApi, appBaseUrl: $app, appBaseUrls: $apps, explorer: $b.explorer,
-      feeMode: "eip1559", executeGasLimit: 600000, houseOperators: [],
+      feeMode: "eip1559", executeGasLimit: 600000, houseOperators: $houseOps,
       factory: confirmed($rb; "FrogVaultFactory"; $bf),
-      adapters: [ confirmed($rb; "UniswapV3Adapter"; ([ $rb[].data.uniswapV3Adapter // empty ] | first))
-        + {name: "UniswapV3Adapter", tier: 0, demoOnly: false, routeEncoding: "uniswap-v3-path"} ],
-      tokens: ($b.tokens | with_entries(.value |= {address: (.address | lc), decimals, feed: (.chainlinkUsdFeed // null | if . == null then null else lc end),
-        maxSpreadBps: (.maxSpreadBps // null), maxStaleness: (.maxStalenessSeconds // null), source: "deploy/chains.json"}))
+      adapters: [ confirmed($rb; "UniswapV3Adapter"; $b.demo.uniswapV3Adapter)
+        + {name: "UniswapV3Adapter", tier: 0, demoOnly: false, routeEncoding: "uniswap-v3-path",
+           pool: {address: ($pr.data.pool | lc), fee: $pr.data.fee, record: $pr.path}} ],
+      tokens: ($b.demo | to_entries | map(select(.value | type == "object" and has("address") and has("decimals")))
+        | map(.key as $sym | .value as $t
+          | recordFeed($rb; $t.address) as $rf
+          | if $rf != null and ($rf | lc) != ($t.chainlinkUsdFeed | lc) then fail("feed for \($sym) differs between chains.json and records") else . end
+          | {key: $sym, value: (confirmed($rb; "DemoToken"; $t.address)
+              + {decimals: $t.decimals, feed: ($t.chainlinkUsdFeed | lc), maxSpreadBps: $t.maxSpreadBps, maxStaleness: $t.maxStalenessSeconds})})
+        | from_entries)
     }),
     "8453": {chainId: 8453, name: $c["8453"].name, key: $c["8453"].key, status: "not-deployed", testnet: false, factory: null},
     "295": {chainId: 295, name: $c["295"].name, key: $c["295"].key, status: "not-deployed", testnet: false, factory: null}
