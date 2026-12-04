@@ -20,6 +20,8 @@ type Env struct {
 	Caller Caller
 	Feeds  map[string]common.Address
 	Now    func() time.Time
+	// ClockSkew is how far after now a ticker or round time may be: zero means DefaultClockSkew, negative none.
+	ClockSkew time.Duration
 }
 
 // Lookbacks for the candle roles. The hourly window covers a 24-hour change with room for missing bars; the daily
@@ -68,7 +70,7 @@ var rolePattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)*$`)
 
 func init() {
 	RegisterRole(sdk.RoleCoinbaseTicker, func(market string, env Env) (sdk.AnySource, error) {
-		return sdk.Erase[sdk.Price](CoinbaseTicker{HTTP: env.HTTP, Product: market, Now: env.Now}), nil
+		return sdk.Erase[sdk.Price](CoinbaseTicker{HTTP: env.HTTP, Product: market, Now: env.Now, ClockSkew: env.ClockSkew}), nil
 	})
 	RegisterRole(sdk.RoleCoinbaseHourly, func(market string, env Env) (sdk.AnySource, error) {
 		return sdk.Erase[sdk.Candles](CoinbaseCandles{HTTP: env.HTTP, Product: market, Interval: time.Hour, Lookback: HourlyLookback, Now: env.Now}), nil
@@ -82,7 +84,7 @@ func init() {
 			return nil, fmt.Errorf("no Chainlink feed configured for %s", market)
 		}
 		src := NewChainlinkRound(env.Caller, feed, market, 0)
-		src.Now = env.Now
+		src.Now, src.ClockSkew = env.Now, env.ClockSkew
 		return sdk.Erase[sdk.Round](src), nil
 	})
 }

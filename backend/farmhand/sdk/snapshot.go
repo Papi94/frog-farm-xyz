@@ -32,6 +32,23 @@ type Snapshot struct {
 	Settings Settings `json:"settings"`
 	// Book is the Farmhand's own trade history.
 	Book Book `json:"book"`
+	// FutureSkew is how far after Now a signal's time may be and still count as fresh: zero means the default
+	// FutureSkew and a negative value none. The engine sets it from Options.FutureSkew.
+	FutureSkew time.Duration `json:"futureSkew,omitempty"`
+}
+
+// Skew is the snapshot's effective future skew for freshness checks.
+func (s Snapshot) Skew() time.Duration { return effectiveSkew(s.FutureSkew) }
+
+func effectiveSkew(d time.Duration) time.Duration {
+	switch {
+	case d == 0:
+		return FutureSkew
+	case d < 0:
+		return 0
+	default:
+		return min(d, MaxFutureSkew)
+	}
 }
 
 // Token is one token's vault state and oracle price.

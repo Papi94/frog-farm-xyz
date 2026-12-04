@@ -244,6 +244,9 @@ func TestSettingsKeysAreExact(t *testing.T) {
 }
 
 // The News Gate holds Trench Digger's buys: with the news sources down it fails closed, and off it does not run.
+// A document without newsGate, such as one written before the News Gate, runs with the gate on: with the news sources
+// down, a buy that would fire holds with news-unavailable and a journal line that names the source and says sells are
+// not affected. newsGate off restores the earlier behaviour.
 func TestNewsGate(t *testing.T) {
 	down := dropped24h(calm(), 53_000_00000000).Edit(func(s *sdk.Snapshot) {
 		for k := range s.Signals {

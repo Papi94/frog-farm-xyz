@@ -447,3 +447,53 @@ func (f fixedPrice) Name() string { return f.name }
 func (f fixedPrice) Fetch(context.Context) (sdk.Reading[sdk.Price], error) {
 	return sdk.Reading[sdk.Price]{Source: f.name, At: recorded, MaxAge: time.Minute, Value: sdk.Price{PriceE8: 1}}, nil
 }
+
+// A ticker trade or Chainlink round a few seconds ahead of our clock is clock skew and is accepted; one further ahead
+// than the skew is rejected as from the future. The skew is configurable, and negative is strict.
+func TestSourcesTolerateSmallClockSkew(t *testing.T) {
+	ticker := func(ahead time.Duration) []byte {
+		return []byte(`{"price":"1","time":"` + recorded.Add(ahead).Format(time.RFC3339) + `"}`)
+	}
+	good := chainlinkFixture(t, "chainlink_ethereum_btc_usd.json").round
+	round := func(ahead time.Duration) []byte {
+		b := append([]byte(nil), good...)
+		w := make([]byte, 32)
+		big.NewInt(recorded.Add(ahead).Unix()).FillBytes(w)
+		copy(b[3*32:], w)
+		return b
+	}
+	cases := []struct {
+		name  string
+		ahead time.Duration
+		skew  time.Duration
+		ok    bool
+	}{
+		{"2s ahead, default", 2 * time.Second, 0, true},
+		{"30s ahead, default", 30 * time.Second, 0, true},
+		{"31s ahead, default", 31 * time.Second, 0, false},
+		{"2s ahead, strict", 2 * time.Second, -1, false},
+		{"50s ahead, 60s skew", 50 * time.Second, time.Minute, true},
+		{"skew is capped", sdk.MaxFutureSkew + time.Second, time.Hour, false},
+	}
+	for _, tc := range cases {
+		_, at, err := ParseCoinbaseTickerSkew(ticker(tc.ahead), recorded, skewOr(tc.skew))
+		if (err == nil) != tc.ok {
+			t.Errorf("ticker %s: %v", tc.name, err)
+		}
+		if err == nil && !at.Equal(recorded) {
+			t.Errorf("ticker %s: a time within the skew reads as now, got %s", tc.name, at)
+		}
+		if _, err := ParseLatestRoundDataSkew(round(tc.ahead), 8, recorded, skewOr(tc.skew)); (err == nil) != tc.ok {
+			t.Errorf("round %s: %v", tc.name, err)
+		}
+	}
+	// The source fields reach the parsers.
+	c, _ := newServer(t, jsonBody(ticker(10*time.Second)))
+	if _, err := (CoinbaseTicker{HTTP: c, Product: "BTC-USD", Now: at, ClockSkew: -1}).Fetch(context.Background()); !errors.Is(err, ErrFetch) {
+		t.Fatalf("strict ticker accepted a future time: %v", err)
+	}
+	c, _ = newServer(t, jsonBody(ticker(10*time.Second)))
+	if _, err := (CoinbaseTicker{HTTP: c, Product: "BTC-USD", Now: at}).Fetch(context.Background()); err != nil {
+		t.Fatalf("default ticker rejected 10s of skew: %v", err)
+	}
+}

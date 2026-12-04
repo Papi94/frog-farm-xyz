@@ -19,6 +19,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 )
 
 // sdkFetchTimeout bounds each signal source on a tick.
@@ -59,7 +60,14 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if err != nil {
 		return fmt.Errorf("--settings: %w", err)
 	}
-	eng, err := sdk.NewEngine(spec, raw, sdk.Options{})
+	skew := sdkSkew(cfg.Chain.Execution.FeedFutureSkew())
+	var model sdk.DecisionModel
+	if sdkNeedsModel(spec, raw) {
+		if model, err = sdkDecisionModel(cfg); err != nil {
+			return err
+		}
+	}
+	eng, err := sdk.NewEngine(spec, raw, sdk.Options{FutureSkew: skew, Model: model})
 	if err != nil {
 		return err
 	}
@@ -75,6 +83,7 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	}
 	srcs, err := sources.ForNeeds(eng.Signals(), []string{mkt}, sources.Env{
 		HTTP: sources.NewHTTP(sources.CoinbaseHost), Caller: caller, Feeds: map[string]common.Address{mkt: stock.Feed},
+		ClockSkew: skew,
 	})
 	if err != nil {
 		return err
@@ -96,8 +105,48 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	set := eng.Settings()
 	logger.Info("sdk strategy", "strategy", spec.Name, "version", spec.Version, "rulebook", spec.Rulebook,
 		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
-		"parked", hist.Parked != nil)
+		"parked", hist.Parked != nil, "buyReview", eng.HasReviewer())
 	return nil
+}
+
+// sdkNeedsModel reports whether the strategy's settings need the decision model, so the OpenRouter client is built
+// only for a Farmhand that uses it and a bad OpenRouter configuration cannot stop an unrelated one. Spec.Reviewer's
+// contract makes the probe safe: with no model it returns nil for no review and an error when the settings need one.
+// Settings that do not decode report false; NewEngine then refuses them with the decoder's error.
+func sdkNeedsModel(spec sdk.Spec, raw []byte) bool {
+	if spec.Reviewer == nil {
+		return false
+	}
+	set, err := sdk.LoadSettings(spec.Settings, raw)
+	if err != nil {
+		return false
+	}
+	_, err = spec.Reviewer(set.Value, nil)
+	return err != nil
+}
+
+// sdkDecisionModel is the pinned OpenRouter decision model an SDK strategy's buy reviewer may use, or nil when no
+// OpenRouter key is configured. A strategy whose settings ask for the model then refuses to start.
+func sdkDecisionModel(cfg config.Config) (sdk.DecisionModel, error) {
+	if !cfg.OpenRouterAPIKey.IsSet() {
+		return nil, nil
+	}
+	or, err := provider.NewOpenRouter(provider.OpenRouterOptions{
+		APIKey: cfg.OpenRouterAPIKey, Timeout: time.Duration(cfg.Chain.Execution.ProviderTimeoutSecs) * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("decision model: %w", err)
+	}
+	return farmhand.SDKModel{Checker: or}, nil
+}
+
+// sdkSkew maps the chain config's feed future skew, where zero is strict, to the SDK's, where zero is the default and
+// a negative value is strict.
+func sdkSkew(d time.Duration) time.Duration {
+	if d <= 0 {
+		return -1
+	}
+	return d
 }
 
 func readSettings(path string) ([]byte, error) {

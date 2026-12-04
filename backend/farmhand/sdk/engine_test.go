@@ -454,3 +454,22 @@ func TestPartsSignals(t *testing.T) {
 		t.Fatalf("duplicate role: %v", err)
 	}
 }
+
+// A reading stamped within the future skew is fresh and reports age 0, as the market reader reports a Chainlink
+// round; one further ahead is stale and keeps its negative age.
+func TestSignalAgeWithinTheSkew(t *testing.T) {
+	var calls int
+	spec := probeSpec(buyRequest(sdktest.USDC(10)), &calls, func(s *sdk.Spec, _ *sdk.Parts) {
+		s.Signals = []sdk.SignalNeed{{Role: sdk.RoleCoinbaseTicker, PerAsset: true, Required: true}}
+	})
+	for _, c := range []struct {
+		ahead time.Duration
+		fresh bool
+		age   int64
+	}{{10 * time.Second, true, 0}, {30 * time.Second, true, 0}, {time.Minute, false, -60}, {-90 * time.Second, true, 90}} {
+		o := run(t, spec, healthy().Ticker(50_000_00000000, -c.ahead).Build())
+		if len(o.Signals) != 1 || !o.Signals[0].Present || o.Signals[0].Fresh != c.fresh || o.Signals[0].AgeSeconds != c.age {
+			t.Fatalf("%s ahead: %+v", c.ahead, o.Signals)
+		}
+	}
+}

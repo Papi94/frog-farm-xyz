@@ -127,6 +127,8 @@ func FormatField(f Field) string {
 		return time.Unix(f.Int, 0).UTC().Format("Jan 2 15:04 UTC")
 	case KindPriceE8:
 		return FormatE8(f.Int)
+	case KindProb:
+		return formatProb(f.Int)
 	case KindAmount:
 		return FormatUnits(f.Raw, f.Decimals) + " " + f.Text
 	default:
@@ -147,6 +149,17 @@ func formatBps(v int64) string {
 		s = "-" + s
 	}
 	return s + "%"
+}
+
+// formatProb renders a probability in basis points as a decimal with two to four places: 4100 is "0.41", 5499 is
+// "0.5499", and 10000 is "1.00". It never rounds, so a value just under a bar never reads as the bar.
+func formatProb(v int64) string {
+	v = min(max(v, 0), 10_000)
+	s := fmt.Sprintf("%d.%04d", v/10_000, v%10_000)
+	for len(s) > len("0.00") && s[len(s)-1] == '0' {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 func formatSeconds(s int64) string {

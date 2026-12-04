@@ -3,6 +3,7 @@ package sdk
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"time"
@@ -64,6 +65,8 @@ const (
 	KindSymbol FieldKind = "symbol"
 	// KindName is a code-defined identifier, such as a trigger kind or a source name.
 	KindName FieldKind = "name"
+	// KindProb is a probability in basis points of 1, from 0 to 10000, rendered as a decimal: 4100 is "0.41".
+	KindProb FieldKind = "prob"
 )
 
 // Field is one typed value in a reason.
@@ -106,6 +109,19 @@ func Amount(key string, raw *big.Int, decimals uint8, symbol string) Field {
 	return Field{Key: key, Kind: KindAmount, Raw: cloneInt(raw), Decimals: decimals, Text: symbol}
 }
 
+// Prob is a probability field from p in [0, 1], held in basis points (see ProbBps).
+func Prob(key string, p float64) Field { return Field{Key: key, Kind: KindProb, Int: ProbBps(p)} }
+
+// ProbBps converts a probability to whole basis points of 1, rounding down so a value just under a bar never reads
+// as the bar. Values outside [0, 1] are clamped and NaN is 0.
+func ProbBps(p float64) int64 {
+	if math.IsNaN(p) {
+		return 0
+	}
+	// The epsilon absorbs binary representation error, such as 0.29 * 10000 = 2899.9999999999995.
+	return int64(math.Floor(min(max(p, 0), 1)*10_000 + 1e-7))
+}
+
 // Symbol is a token or market symbol field.
 func Symbol(key, s string) Field { return Field{Key: key, Kind: KindSymbol, Text: s} }
 
@@ -118,12 +134,15 @@ func (f Field) Validate() error {
 		return errors.New("invalid field key")
 	}
 	switch f.Kind {
-	case KindBps, KindCount, KindSeconds, KindTime, KindPriceE8:
+	case KindBps, KindCount, KindSeconds, KindTime, KindPriceE8, KindProb:
 		if f.Raw != nil || f.Text != "" || f.Decimals != 0 {
 			return errors.New("an integer field carries another value")
 		}
 		if f.Kind != KindBps && f.Int < 0 {
-			return errors.New("a count, duration, time, or price is negative")
+			return errors.New("a count, duration, time, price, or probability is negative")
+		}
+		if f.Kind == KindProb && f.Int > 10_000 {
+			return errors.New("a probability is above 1")
 		}
 	case KindAmount:
 		if f.Raw == nil || f.Raw.Sign() < 0 || f.Raw.BitLen() > 256 || f.Decimals > 36 || f.Int != 0 {

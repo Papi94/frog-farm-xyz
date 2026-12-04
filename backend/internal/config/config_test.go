@@ -38,6 +38,23 @@ func TestBaseChainConfig(t *testing.T) {
 	if c.Preflight.OperatorGasTrades != DefaultOperatorGasTrades || len(c.Preflight.InventoryAdapters) != 0 {
 		t.Fatalf("default preflight %+v", c.Preflight)
 	}
+	if c.Execution.FeedFutureSkew() != 30*time.Second {
+		t.Fatalf("default feed future skew %s", c.Execution.FeedFutureSkew())
+	}
+}
+
+func TestFeedFutureSkew(t *testing.T) {
+	base, _ := os.ReadFile(chainPath)
+	for _, v := range []int64{0, 5, 120} {
+		var m map[string]any
+		_ = json.Unmarshal(base, &m)
+		m["execution"].(map[string]any)["feedFutureSkewSeconds"] = v
+		b, _ := json.Marshal(m)
+		c, err := ParseChain(b)
+		if err != nil || c.Execution.FeedFutureSkew() != time.Duration(v)*time.Second {
+			t.Fatalf("feedFutureSkewSeconds %d: %v %v", v, err, c.Execution.FeedFutureSkew())
+		}
+	}
 }
 
 func TestParseChainRejects(t *testing.T) {
@@ -88,6 +105,8 @@ func TestParseChainRejects(t *testing.T) {
 			m["preflight"] = map[string]any{"inventoryAdapters": []string{a, a}}
 		},
 		"unknown preflight field": func(m map[string]any) { m["preflight"] = map[string]any{"minGasWei": "1"} },
+		"negative feed skew":      func(m map[string]any) { m["execution"].(map[string]any)["feedFutureSkewSeconds"] = -1 },
+		"feed skew above 120":     func(m map[string]any) { m["execution"].(map[string]any)["feedFutureSkewSeconds"] = 121 },
 	}
 	for name, f := range mutations {
 		var c map[string]any

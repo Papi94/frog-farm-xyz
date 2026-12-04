@@ -317,9 +317,13 @@ func TestCachedServesTheLastGoodReading(t *testing.T) {
 func TestSignalsOnlyWhenTheGateIsOn(t *testing.T) {
 	const stable, asset = "0x00000000000000000000000000000000000000c1", "0x00000000000000000000000000000000000000b7"
 	td := func(gate string) string {
+		field := `,"newsGate":"` + gate + `"`
+		if gate == "absent" {
+			field = ""
+		}
 		return `{"schemaVersion":"1","farmhand":"trench-digger","rulebook":"trench-digger-1.0.0","chainId":8453,"stable":"` + stable +
 			`","assets":["` + asset + `"],"triggers":[{"kind":"drop24hPct","pct":5}],"buySize":"10","cooldownHours":12,` +
-			`"maxBuysPerDay":2,"priceSource":"coinbase","maxSourceGapPct":2,"newsGate":"` + gate + `"}`
+			`"maxBuysPerDay":2,"priceSource":"coinbase","maxSourceGapPct":2` + field + `}`
 	}
 	wx := func(gate string) string {
 		return `{"schemaVersion":"2","farmhand":"weathervane","rulebook":"regime-switch-2.0.0","chainId":296,"stable":"` + stable +
@@ -336,7 +340,11 @@ func TestSignalsOnlyWhenTheGateIsOn(t *testing.T) {
 		settings func(string) string
 	}{{"trench-digger", trenchdigger.Spec(), td}, {"weathervane", weathervane.Spec(), wx}} {
 		spec := c.spec
-		for _, gate := range []string{"on", "off"} {
+		gates := []string{"on", "off"}
+		if c.name == "trench-digger" {
+			gates = append(gates, "absent") // trench-digger.v1 documents may predate the field; it defaults to on
+		}
+		for _, gate := range gates {
 			eng, err := sdk.NewEngine(spec, []byte(c.settings(gate)), sdk.Options{})
 			if err != nil {
 				t.Fatalf("%s newsGate %s: %v", c.name, gate, err)
@@ -350,7 +358,7 @@ func TestSignalsOnlyWhenTheGateIsOn(t *testing.T) {
 					}
 				}
 			}
-			if want := map[string]int{"on": len(news), "off": 0}[gate]; n != want {
+			if want := map[string]int{"on": len(news), "absent": len(news), "off": 0}[gate]; n != want {
 				t.Fatalf("%s newsGate %s: %d news signals, want %d", c.name, gate, n, want)
 			}
 		}

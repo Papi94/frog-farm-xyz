@@ -1,7 +1,6 @@
 package weathervane
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -42,7 +41,8 @@ func settings(extra map[string]string) string {
 	b.WriteString("{")
 	first := true
 	for _, k := range []string{"schemaVersion", "farmhand", "rulebook", "chainId", "stable", "asset", "maDays", "hysteresisPct",
-		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel", "newsGate"} {
+		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel",
+		"modelThresholdPct", "newsGate"} {
 		v, ok := fields[k]
 		if !ok {
 			continue
@@ -499,6 +499,42 @@ func TestFillCostAlertSurvivesANormalFill(t *testing.T) {
 	}
 }
 
+// The book may arrive out of time order and with a trade that has no time: the ledger sorts it, so the newest costly
+// fill still sets the alert, the zero-time trade counts as the oldest, and flips follow time, not file order.
+func TestLedgerOrdersOutOfOrderTrades(t *testing.T) {
+	tok := sdk.Token{Symbol: sdktest.AssetSymbol, Decimals: 8}
+	st := sdk.Token{Symbol: sdktest.StableSymbol, Decimals: 6}
+	costly := sdk.Trade{Time: now.Add(-14 * time.Hour), Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_600), OracleE8: px}
+	exit := sdk.Trade{Time: now.Add(-13 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol, Amount: big.NewInt(39_600), Out: big.NewInt(19_800_000), OracleE8: px}
+	old := sdk.Trade{Time: now.Add(-30 * time.Hour), Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_000), OracleE8: px}
+	zero := sdk.Trade{Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_000), OracleE8: px}
+	s := Defaults(296, stable, asset)
+	for _, order := range [][]sdk.Trade{{exit, costly, zero, old}, {costly, exit, old, zero}, {zero, old, costly, exit}} {
+		l := NewLedger(sdk.Book{Trades: order}, tok, st, px)
+		if len(l.Fills) != 4 || !l.Fills[0].Time.IsZero() || !l.Fills[3].Time.Equal(exit.Time) || l.LastSide() != sdk.ActionSell {
+			t.Fatalf("fills not in time order: %+v", l.Fills)
+		}
+		if len(l.Flips) != 1 || !l.Flips[0].At.Equal(exit.Time) || !l.Flips[0].Prev.Equal(costly.Time) {
+			t.Fatalf("flips %+v", l.Flips)
+		}
+		sf := l.Check(now, s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0)
+		if sf.Alert == nil || !sf.Alert.Time.Equal(costly.Time) {
+			t.Fatalf("alert %+v", sf.Alert)
+		}
+	}
+	// The alert scan alone is order-independent too: a hand-built ledger in reverse order finds the newest costly fill
+	// in the window, skipping an older one, one outside the window, and one with no time. Four fills keep G8 out.
+	l := Ledger{Fills: []Fill{
+		{Time: now.Add(-2 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 120},
+		{Time: now.Add(-5 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 200},
+		{Time: now.Add(-30 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 500},
+		{Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 900},
+	}}
+	if sf := l.Check(now, s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0); sf.Alert == nil || sf.Alert.GapBps != 120 {
+		t.Fatalf("alert %+v", sf.Alert)
+	}
+}
+
 // G8: the mean gap over the last five fills above the venue limit parks.
 func TestFillGapParks(t *testing.T) {
 	b := mkt(now, stayOn)
@@ -618,34 +654,6 @@ func isPark(o sdk.Outcome) bool {
 		}
 	}
 	return false
-}
-
-// The decision model may only veto buys; sells are never asked, and a broken reading fails safe on buys only.
-func TestModelVerdictVetoesBuysOnly(t *testing.T) {
-	good := Reading{Q1Yes: 0.1, Q2: [4]float64{0.6, 0.25, 0.1, 0.05}, Q3Yes: 0.9}
-	if ok, _ := Verdict(sdk.ActionBuy, good, nil); !ok {
-		t.Fatal("a confirming reading vetoed")
-	}
-	for _, c := range []struct {
-		r    Reading
-		err  error
-		code sdk.Code
-	}{
-		{Reading{Q1Yes: 0.7, Q2: good.Q2}, nil, CodeModelNewsVeto},
-		{Reading{Q2: [4]float64{0.3, 0.3, 0.3, 0.1}}, nil, CodeModelVeto},
-		{Reading{Q2: [4]float64{0.5, 0.5, 0.5, 0}}, nil, CodeModelFallback},
-		{good, context.DeadlineExceeded, CodeModelFallback},
-	} {
-		if ok, code := Verdict(sdk.ActionBuy, c.r, c.err); ok || code != c.code {
-			t.Fatalf("%+v: %v %s", c, ok, code)
-		}
-		if ok, _ := Verdict(sdk.ActionSell, c.r, c.err); !ok {
-			t.Fatal("a sell was vetoed")
-		}
-	}
-	if _, err := sdk.NewEngine(Spec(), []byte(settings(map[string]string{"decisionModel": `"on"`})), sdk.Options{}); err == nil {
-		t.Fatal("decisionModel on started without a wired model")
-	}
 }
 
 func TestCardCopy(t *testing.T) {

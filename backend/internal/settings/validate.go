@@ -16,7 +16,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Farmhand names with a v1 settings schema.
+// Farmhand names with a settings schema.
 const (
 	FarmhandTrenchDigger = "trench-digger"
 	FarmhandBalancer     = "balancer"
@@ -26,12 +26,17 @@ const (
 // Farmhands lists the Farmhands with settings, in a fixed order.
 var Farmhands = []string{FarmhandTrenchDigger, FarmhandBalancer, FarmhandWeathervane}
 
-// schemaFS holds copies of schemas/farmhands/<farmhand>.v1.schema.json. go:embed cannot reach outside the module, so
+// SchemaIDs lists every settings schema, <farmhand>.v<schemaVersion>, in a fixed order. A document selects its
+// schema by its farmhand and schemaVersion members. weathervane.v1, the basket accumulator, stays readable so its
+// settings history still verifies; weathervane.v2 is the trend rider the runner runs.
+var SchemaIDs = []string{"trench-digger.v1", "balancer.v1", "weathervane.v1", "weathervane.v2"}
+
+// schemaFS holds copies of schemas/farmhands/<schema id>.schema.json. go:embed cannot reach outside the module, so
 // TestEmbeddedSchemasMatchSpec fails when a copy differs. Refresh them from backend/ with
 //
-//	cp ../schemas/farmhands/{trench-digger,balancer,weathervane}.v1.schema.json internal/settings/schemas/
+//	cp ../schemas/farmhands/{trench-digger.v1,balancer.v1,weathervane.v1,weathervane.v2}.schema.json internal/settings/schemas/
 //
-//go:embed schemas/*.v1.schema.json
+//go:embed schemas/*.schema.json
 var schemaFS embed.FS
 
 // Common holds the members every settings document has.
@@ -85,6 +90,24 @@ type WeathervaneAsset struct {
 	TrimAbovePct int    `json:"trimAbovePct"`
 }
 
+// WeathervaneV2 is weathervane.v2, the trend rider. hysteresisPct is a JSON number; the optional members are nil
+// when absent.
+type WeathervaneV2 struct {
+	Common
+	Asset             string      `json:"asset"`
+	MADays            int         `json:"maDays"`
+	HysteresisPct     json.Number `json:"hysteresisPct"`
+	RiskOnSharePct    int         `json:"riskOnSharePct"`
+	RebalanceBandPct  int         `json:"rebalanceBandPct"`
+	LossParkPct       int         `json:"lossParkPct"`
+	OnPark            string      `json:"onPark"`
+	ResumeNonce       uint64      `json:"resumeNonce"`
+	FillCostAlertBps  *int        `json:"fillCostAlertBps,omitempty"`
+	DecisionModel     string      `json:"decisionModel"`
+	ModelThresholdPct *int        `json:"modelThresholdPct,omitempty"`
+	NewsGate          string      `json:"newsGate"`
+}
+
 // Weathervane is weathervane.v1.
 type Weathervane struct {
 	Common
@@ -98,15 +121,18 @@ type Weathervane struct {
 
 // Settings is a decoded settings document. Exactly one of the typed members is set when the schema passed.
 type Settings struct {
-	Farmhand  string
+	Farmhand string
+	// Schema is the schema id, such as weathervane.v2, once the document named a known Farmhand and schema version.
+	Schema    string
 	Rulebook  string
 	ChainID   uint64
 	Canonical []byte
 	Hash      common.Hash
 
-	TrenchDigger *TrenchDigger
-	Balancer     *Balancer
-	Weathervane  *Weathervane
+	TrenchDigger  *TrenchDigger
+	Balancer      *Balancer
+	Weathervane   *Weathervane
+	WeathervaneV2 *WeathervaneV2
 }
 
 // Issue is one schema or rule failure, with a JSON Pointer to the field that caused it.
@@ -183,8 +209,8 @@ var compiled = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
 	out := map[string]*jsonschema.Schema{}
-	for _, fh := range Farmhands {
-		file := "schemas/" + fh + ".v1.schema.json"
+	for _, id := range SchemaIDs {
+		file := "schemas/" + id + ".schema.json"
 		b, err := schemaFS.ReadFile(file)
 		if err != nil {
 			return nil, err
@@ -201,7 +227,7 @@ var compiled = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
 		if err != nil {
 			return nil, fmt.Errorf("settings schema %s: %w", file, err)
 		}
-		out[fh] = s
+		out[id] = s
 	}
 	return out, nil
 })
@@ -224,11 +250,16 @@ func Check(doc []byte, permit *Permit) (Settings, []Issue, error) {
 	if err != nil {
 		return s, nil, err
 	}
-	sch, ok := schemas[head.Farmhand]
-	if !ok {
+	if !knownFarmhand(head.Farmhand) {
 		s.Farmhand = ""
 		return s, []Issue{{Code: CodeSchemaInvalid, Path: "/farmhand"}}, nil
 	}
+	id := head.Farmhand + ".v" + head.SchemaVersion
+	sch, ok := schemas[id]
+	if !ok {
+		return s, []Issue{{Code: CodeSchemaInvalid, Path: "/schemaVersion"}}, nil
+	}
+	s.Schema = id
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(canonical))
 	if err != nil {
 		return s, nil, fail(CodeBadJSON, "")
@@ -237,30 +268,46 @@ func Check(doc []byte, permit *Permit) (Settings, []Issue, error) {
 		return s, []Issue{{Code: CodeSchemaInvalid, Path: schemaPath(err)}}, nil
 	}
 	r := &rules{permit: permit}
-	switch head.Farmhand {
-	case FarmhandTrenchDigger:
+	switch id {
+	case "trench-digger.v1":
 		var d TrenchDigger
 		if err := decodeStrict(canonical, &d); err != nil {
 			return s, nil, err
 		}
 		s.TrenchDigger = &d
 		r.trenchDigger(&d)
-	case FarmhandBalancer:
+	case "balancer.v1":
 		var d Balancer
 		if err := decodeStrict(canonical, &d); err != nil {
 			return s, nil, err
 		}
 		s.Balancer = &d
 		r.balancer(&d)
-	case FarmhandWeathervane:
+	case "weathervane.v1":
 		var d Weathervane
 		if err := decodeStrict(canonical, &d); err != nil {
 			return s, nil, err
 		}
 		s.Weathervane = &d
 		r.weathervane(&d)
+	case "weathervane.v2":
+		var d WeathervaneV2
+		if err := decodeStrict(canonical, &d); err != nil {
+			return s, nil, err
+		}
+		s.WeathervaneV2 = &d
+		r.weathervaneV2(&d)
 	}
 	return s, r.sorted(), nil
+}
+
+func knownFarmhand(fh string) bool {
+	for _, f := range Farmhands {
+		if f == fh {
+			return true
+		}
+	}
+	return false
 }
 
 // Valid is Check that also fails on any issue, with the first issue's code.
@@ -535,6 +582,20 @@ func (r *rules) weathervane(d *Weathervane) {
 	}
 	r.grants(d.Common, assets, true, basketPath)
 	r.tokens(d.Stable, assets, basketPath)
+}
+
+// weathervaneV2 runs weathervane.v2's rules: its one asset is not the stable and, with a permit, the chain matches,
+// the asset has a live buy and sell grant, and the tokens pass the token rules. It has no amount rules: the permit's
+// per-trade cap and budget size every trade.
+func (r *rules) weathervaneV2(d *WeathervaneV2) {
+	at := func(int) string { return "/asset" }
+	assets := []string{d.Asset}
+	r.assets(d.Stable, assets, at)
+	if r.permit == nil {
+		return
+	}
+	r.grants(d.Common, assets, true, at)
+	r.tokens(d.Stable, assets, at)
 }
 
 // rawAmount converts a schema-valid decimal amount to raw units. It fails when the amount has more fractional digits

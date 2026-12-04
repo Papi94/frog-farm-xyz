@@ -116,7 +116,8 @@ func newWxRig(t *testing.T, simOut func(minOut *big.Int) *big.Int) *wxRig {
 	// The floor depends on the grant's direction and the exact amount, as the vault computes it.
 	c.Handle(vaultAddr, vault.ABI, "priceFloor", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
 		in := args[1].(*big.Int).Int64()
-		floor := in * 100 / 180 * 1e2 * (10_000 - wxSpreadBps) / 10_000 // a buy: USDC to NVDAc
+		// A buy: USDC (6 decimals) to NVDAc (8 decimals) at $180, so in × 10^2 / 180, less the spreads.
+		floor := in * 100 / 180 * (10_000 - wxSpreadBps) / 10_000
 		if args[0].(*big.Int).Int64() == wxSellGrant {
 			floor = wxFloor(in)
 		}
