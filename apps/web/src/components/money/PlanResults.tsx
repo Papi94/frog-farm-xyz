@@ -79,7 +79,39 @@ function describeExitRule(plan: SummaryPlan, assetSymbol: string): string {
   return plan.endsAt ? `Ends ${formatUtcShortDate(plan.endsAt)}` : "Active until you stop it";
 }
 
-function computeStance(summary: VaultSummaryV1, planAsset: PlanAsset | undefined) {
+export type WeathervaneStance =
+  | {
+      status: "ready";
+      inMarket: boolean;
+      assetPct: number;
+      stablePct: number;
+      assetSymbol: string;
+      stableSymbol: string;
+      assetBalance: string;
+      stableBalance: string;
+    }
+  | {
+      status: "empty";
+      inMarket: false;
+      assetSymbol: string;
+      stableSymbol: string;
+      assetBalance: string;
+      stableBalance: string;
+    }
+  | {
+      status: "unavailable";
+      reason: "stale" | "missing";
+      inMarket: boolean | null;
+      assetSymbol: string;
+      stableSymbol: string;
+      assetBalance: string;
+      stableBalance: string;
+    };
+
+export function computeStance(
+  summary: VaultSummaryV1,
+  planAsset: PlanAsset | undefined,
+): WeathervaneStance | null {
   if (!planAsset) return null;
   const assetToken = summary.money.byToken.find(
     (t) => t.token.toLowerCase() === planAsset.asset.address.toLowerCase(),
@@ -87,21 +119,76 @@ function computeStance(summary: VaultSummaryV1, planAsset: PlanAsset | undefined
   const stableToken = summary.money.byToken.find(
     (t) => t.token.toLowerCase() === planAsset.stable.address.toLowerCase(),
   );
-  const assetUnits = assetToken ? BigInt(assetToken.balanceNowRaw) : 0n;
+  const assetBalance = assetToken
+    ? formatTokenRaw(assetToken.balanceNowRaw, assetToken.decimals, assetToken.symbol)
+    : `${planAsset.asset.symbol} balance unavailable`;
+  const stableBalance = stableToken
+    ? formatTokenRaw(stableToken.balanceNowRaw, stableToken.decimals, stableToken.symbol)
+    : `${planAsset.stable.symbol} balance unavailable`;
+
+  const assetStale = assetToken?.priceStatus === "stale";
+  const stableStale = stableToken?.priceStatus === "stale";
+
+  if (
+    !assetToken ||
+    !stableToken ||
+    !planAsset.price ||
+    assetToken.priceStatus !== "fresh" ||
+    stableToken.priceStatus !== "fresh" ||
+    assetToken.worthTodayUsdE6 === null ||
+    stableToken.worthTodayUsdE6 === null
+  ) {
+    return {
+      status: "unavailable",
+      reason: assetStale || stableStale ? "stale" : "missing",
+      inMarket: assetToken ? BigInt(assetToken.balanceNowRaw) > 0n : null,
+      assetSymbol: planAsset.asset.symbol,
+      stableSymbol: planAsset.stable.symbol,
+      assetBalance,
+      stableBalance,
+    };
+  }
+
+  const assetUnits = BigInt(assetToken.balanceNowRaw);
+  const stableUnits = BigInt(stableToken.balanceNowRaw);
   const inMarket = assetUnits > 0n;
-  const assetUsd = assetToken?.worthTodayUsdE6 ? BigInt(assetToken.worthTodayUsdE6) : 0n;
-  const stableUsd = stableToken?.worthTodayUsdE6 ? BigInt(stableToken.worthTodayUsdE6) : 0n;
+  const assetUsd = BigInt(assetToken.worthTodayUsdE6);
+  const stableUsd = BigInt(stableToken.worthTodayUsdE6);
   const totalUsd = assetUsd + stableUsd;
-  const assetPct = totalUsd > 0n ? Number((assetUsd * 100n) / totalUsd) : inMarket ? 100 : 0;
+
+  if (totalUsd <= 0n) {
+    if (assetUnits === 0n && stableUnits === 0n) {
+      return {
+        status: "empty",
+        inMarket: false,
+        assetSymbol: planAsset.asset.symbol,
+        stableSymbol: planAsset.stable.symbol,
+        assetBalance,
+        stableBalance,
+      };
+    }
+    return {
+      status: "unavailable",
+      reason: "missing",
+      inMarket,
+      assetSymbol: planAsset.asset.symbol,
+      stableSymbol: planAsset.stable.symbol,
+      assetBalance,
+      stableBalance,
+    };
+  }
+
+  const assetPct = Number((assetUsd * 100n) / totalUsd);
   const stablePct = 100 - assetPct;
   return {
+    status: "ready",
     inMarket,
     assetPct,
     stablePct,
     assetSymbol: planAsset.asset.symbol,
     stableSymbol: planAsset.stable.symbol,
-    assetBalance: assetToken ? formatTokenRaw(assetToken.balanceNowRaw, assetToken.decimals, assetToken.symbol) : `0 ${planAsset.asset.symbol}`,
-    stableBalance: stableToken ? formatTokenRaw(stableToken.balanceNowRaw, stableToken.decimals, stableToken.symbol) : `0.00 ${planAsset.stable.symbol}`,
+    assetBalance,
+    stableBalance,
   };
 }
 
@@ -160,34 +247,32 @@ function GrantBudgetBlock({
   const remainingExecs = Math.max(0, grant.window.max - grant.window.usedNow);
 
   return (
-    <div className="money-grant-meter">
-      <Meter
-        percent={pct}
-        role="meter"
-        tone={over ? "over" : "budget"}
-        label={label}
-        rightHeader={
-          <>
-            {usedStr}{" "}
-            <span className="ff-meter-value-muted">
-              / {limitStr} {symbol}
-            </span>
-          </>
-        }
-        ariaLabel={label}
-        ariaValueText={`${usedStr} of ${limitStr} ${symbol} spent${over ? ", over limit" : ""}`}
-        leftCaption={
-          over
-            ? "Over the configured cap"
-            : `${remainingStr} ${symbol} remaining · ${
-                grant.revoked
-                  ? "Permission stopped on-chain"
-                  : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`
-              }`
-        }
-        rightCaption={endsAt ? `Ends ${formatUtcDateTime(endsAt)}` : "Input-token spend"}
-      />
-    </div>
+    <Meter
+      percent={pct}
+      role="meter"
+      tone={over ? "over" : "budget"}
+      label={label}
+      rightHeader={
+        <>
+          {usedStr}{" "}
+          <span className="ff-meter-value-muted">
+            / {limitStr} {symbol}
+          </span>
+        </>
+      }
+      ariaLabel={label}
+      ariaValueText={`${usedStr} of ${limitStr} ${symbol} spent${over ? ", over limit" : ""}`}
+      leftCaption={
+        over
+          ? "Over the configured cap"
+          : `${remainingStr} ${symbol} remaining · ${
+              grant.revoked
+                ? "Permission stopped on-chain"
+                : `${remainingExecs} of ${grant.window.max} trades left per ${durationLabel(grant.window.seconds)}`
+            }`
+      }
+      rightCaption={endsAt ? `Ends ${formatUtcDateTime(endsAt)}` : "Input-token spend"}
+    />
   );
 }
 
@@ -337,6 +422,17 @@ export function PlanResults({
   const priceAgeText = price ? formatAgeRelative(price.updatedAt, referenceTime) : "";
 
   const stance = isWeathervane ? computeStance(summary, planAsset) : null;
+  const stancePriceBadgeText =
+    stance?.status === "unavailable"
+      ? stance.reason === "stale"
+        ? "Chainlink · stale"
+        : "Chainlink · unavailable"
+      : priceBadgeText;
+
+  const hasHoldingComparison =
+    summary.money.planTradesEffectUsdE6 !== null &&
+    summary.money.marketMoveUsdE6 !== null &&
+    summary.money.holdDepositsNowUsdE6 !== null;
 
   const buyBudgetSummary =
     buyGrant && planAsset
@@ -352,9 +448,13 @@ export function PlanResults({
         ? `${formatTokenRaw(buyGrant.spentRaw, planAsset.stable.decimals, stableSymbol)} of ${formatTokenRaw(buyGrant.totalBudgetRaw, planAsset.stable.decimals, stableSymbol)} spent`
         : statusBadge.label
     : isWeathervane && stance
-      ? stance.inMarket
-        ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
-        : `In cash · 100% ${stance.stableSymbol}`
+      ? stance.status === "unavailable"
+        ? "Price unavailable right now"
+        : stance.status === "empty"
+          ? "No vault balance yet"
+          : stance.inMarket
+            ? `In ${stance.assetSymbol} at ${stance.assetPct}%`
+            : `In cash · 100% ${stance.stableSymbol}`
       : statusBadge.label;
 
   const rightNowDetail = plan.activity === "sell-only"
@@ -455,18 +555,17 @@ export function PlanResults({
         </p>
       </MetricTile>,
     );
-    if (summary.money.planTradesEffectUsdE6 !== null) {
+    if (hasHoldingComparison) {
       wvPrimaryTiles.push(
         <MetricTile
           key="wv-holding"
           label="COMPARED WITH HOLDING"
           badge={<span className="badge">On-chain · Chainlink</span>}
-          value={formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6)}
+          value={formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6!)}
         >
           <p className="small muted">
-            {summary.money.marketMoveUsdE6 !== null && summary.money.holdDepositsNowUsdE6 !== null
-              ? `Market move ${formatSignedUsdE6(summary.money.marketMoveUsdE6)} · If held ${formatUsdE6(summary.money.holdDepositsNowUsdE6)}`
-              : "Comparison requires complete Chainlink prices"}
+            Market move {formatSignedUsdE6(summary.money.marketMoveUsdE6!)} · If held{" "}
+            {formatUsdE6(summary.money.holdDepositsNowUsdE6!)}
           </p>
         </MetricTile>,
       );
@@ -688,22 +787,32 @@ export function PlanResults({
                 <div className="barn-stock-preview" aria-label="Weathervane current stance">
                   <div className="money-tile-head">
                     <strong>
-                      {stance.inMarket
-                        ? `In the market · ${stance.assetPct}% ${stance.assetSymbol} · ${stance.stablePct}% ${stance.stableSymbol}`
-                        : `In cash · 100% ${stance.stableSymbol}`}
+                      {stance.status === "unavailable"
+                        ? "Price unavailable right now"
+                        : stance.status === "empty"
+                          ? "No vault balance yet"
+                          : stance.inMarket
+                            ? `In the market · ${stance.assetPct}% ${stance.assetSymbol} · ${stance.stablePct}% ${stance.stableSymbol}`
+                            : `In cash · 100% ${stance.stableSymbol}`}
                     </strong>
-                    <span className="badge badge-info">{priceBadgeText}</span>
+                    <span className="badge badge-info">{stancePriceBadgeText}</span>
                   </div>
 
-                  <Meter
-                    percent={stance.assetPct}
-                    role="meter"
-                    tone="share"
-                    ariaLabel={`${stance.assetSymbol} share of vault`}
-                    ariaValueText={`${stance.assetPct}% ${stance.assetSymbol}, ${stance.stablePct}% ${stance.stableSymbol}`}
-                    leftCaption={stance.assetBalance}
-                    rightCaption={stance.stableBalance}
-                  />
+                  {stance.status === "ready" ? (
+                    <Meter
+                      percent={stance.assetPct}
+                      role="meter"
+                      tone="share"
+                      ariaLabel={`${stance.assetSymbol} share of vault`}
+                      ariaValueText={`${stance.assetPct}% ${stance.assetSymbol}, ${stance.stablePct}% ${stance.stableSymbol}`}
+                      leftCaption={stance.assetBalance}
+                      rightCaption={stance.stableBalance}
+                    />
+                  ) : (
+                    <p className="small muted">
+                      {stance.assetBalance} · {stance.stableBalance}
+                    </p>
+                  )}
 
                   {plan.activity === "sell-only" && (
                     <p className="small muted">
@@ -726,8 +835,8 @@ export function PlanResults({
                   {book
                     ? `${formatDirectionUsdE6(book.resultSinceHireUsdE6)} since hire`
                     : "Waiting for Weathervane's first trade on this plan"}
-                  {summary.money.planTradesEffectUsdE6 !== null
-                    ? ` · ${formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6)} compared with holding deposits`
+                  {hasHoldingComparison
+                    ? ` · ${formatAheadTrailingUsdE6(summary.money.planTradesEffectUsdE6!)} compared with holding deposits`
                     : ""}
                 </p>
               </div>

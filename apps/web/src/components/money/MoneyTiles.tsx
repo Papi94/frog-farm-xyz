@@ -96,11 +96,7 @@ export function MoneyTiles({
   const hasNativeBalance = BigInt(money.nativeExcluded.balanceRaw) > 0n;
 
   const tiles = (
-    <MetricTileGrid
-      columns={hasComparison ? 4 : 3}
-      ariaLabel="Vault money summary"
-      className={hasComparison ? "money-tiles-grid-4" : "money-tiles-grid-3"}
-    >
+    <MetricTileGrid columns={hasComparison ? 4 : 3} ariaLabel="Vault money summary">
       <MetricTile
         label="NET DEPOSITED"
         badge={<span className="badge">On-chain</span>}

@@ -13,6 +13,7 @@ import {
   ValueChart,
   WalletPreview,
   buildEndStateView,
+  computeStance,
   deriveEndStateKind,
   deriveMoneyActions,
   formatBpsPct,
@@ -135,7 +136,7 @@ describe("MoneyTiles", () => {
     expect(text).toContain("Partial USD total");
     expect(text).toContain("A held or deposited token has no Chainlink price feed yet.");
     expect(text).toContain("Farmhands can't trade on this network yet. Your vault still holds your tokens.");
-    expect(html).toContain("money-tiles-grid-3");
+    expect(html).toContain("ff-metric-grid--3");
   });
 });
 
@@ -176,6 +177,44 @@ describe("ValueChart", () => {
     expect(text).toContain("No chart history in this range yet.");
     expect(text).toContain("tWBTC");
     expect(html).not.toContain("money-chart-line-value");
+  });
+
+  it("drives the stale-window note strictly from rendered shaded bands", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const base = loadHistoryFixture("seven-days");
+    const wbtcAddr = "0x9a65000000000000000000000000000000000002";
+    const usdcAddr = "0x600d000000000000000000000000000000000001";
+
+    // Non-null vaultValueUsdE6 with staleTokens draws no band and must not render the shaded-window note.
+    const noBandHistory: VaultHistoryV1 = {
+      ...base,
+      points: base.points.map((pt, idx) =>
+        idx === 1 ? { ...pt, vaultValueUsdE6: "505000000", staleTokens: [wbtcAddr] } : pt,
+      ),
+    };
+    const noBandHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: noBandHistory, tokens: summary.money.byToken, testnet: true }),
+    );
+    expect(noBandHtml).not.toContain("money-chart-stale-band");
+    expect(stripTags(noBandHtml)).not.toContain("Price feed stale during shaded window");
+
+    // When a band IS drawn for tWBTC while another non-null point mentions tUSDC, only tWBTC is named.
+    const mixedHistory: VaultHistoryV1 = {
+      ...base,
+      points: [
+        { ...base.points[0], vaultValueUsdE6: "100000000", staleTokens: [usdcAddr] },
+        { ...base.points[1], vaultValueUsdE6: null, staleTokens: [wbtcAddr] },
+      ],
+    };
+    const mixedHtml = renderToStaticMarkup(
+      createElement(ValueChart, { history: mixedHistory, tokens: summary.money.byToken, testnet: true }),
+    );
+    const mixedText = stripTags(mixedHtml);
+    expect(mixedHtml).toContain("money-chart-stale-band");
+    expect(mixedText).toContain("Price feed stale during shaded window: tWBTC.");
+    expect(mixedText).not.toContain("Price feed stale during shaded window: tUSDC");
+    expect(mixedText).not.toContain("tWBTC, tUSDC");
+    expect(mixedText).not.toContain("tUSDC, tWBTC");
   });
 });
 
@@ -251,6 +290,108 @@ describe("PlanResults", () => {
     const text = stripTags(html);
 
     expect(text).toContain("In cash · 100% tUSDC");
+  });
+
+  it("shows 'Price unavailable right now' without fabricating 0% or 100% when Weathervane prices are null/stale or a token is missing", () => {
+    const base = loadSummaryFixture("weathervane-sell-only");
+
+    // Case 1: null worthTodayUsdE6 + stale feed on held tWBTC
+    const staleNullPrice: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((t) =>
+          t.symbol === "tWBTC" ? { ...t, priceStatus: "stale", worthTodayUsdE6: null } : t,
+        ),
+      },
+    };
+    expect(computeStance(staleNullPrice, staleNullPrice.plan?.assets[0])?.status).toBe("unavailable");
+    const staleNullHtml = renderToStaticMarkup(createElement(PlanResults, { summary: staleNullPrice }));
+    const staleNullText = stripTags(staleNullHtml);
+    expect(staleNullText).toContain("Price unavailable right now");
+    expect(staleNullText).toContain("Chainlink · stale");
+    expect(staleNullText).toContain("0.0039 tWBTC");
+    expect(staleNullText).toContain("200.00 tUSDC");
+    expect(staleNullText).not.toContain("100%");
+    expect(staleNullText).not.toContain("0%");
+    expect(staleNullHtml).not.toContain('aria-label="tWBTC share of vault"');
+
+    // Case 2: stale priceStatus even when worthTodayUsdE6 is still populated
+    const staleWithValue: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((t) =>
+          t.symbol === "tWBTC" ? { ...t, priceStatus: "stale" } : t,
+        ),
+      },
+    };
+    expect(computeStance(staleWithValue, staleWithValue.plan?.assets[0])?.status).toBe("unavailable");
+    const staleWithValueText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: staleWithValue })));
+    expect(staleWithValueText).toContain("Price unavailable right now");
+    expect(staleWithValueText).not.toContain("100%");
+    expect(staleWithValueText).not.toContain("0%");
+
+    // Case 3: token missing from byToken (must never fabricate 0 tWBTC or 0%/100%)
+    const missingToken: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.filter((t) => t.symbol !== "tWBTC"),
+      },
+    };
+    const missingStance = computeStance(missingToken, missingToken.plan?.assets[0]);
+    expect(missingStance?.status).toBe("unavailable");
+    expect(missingStance?.assetBalance).toBe("tWBTC balance unavailable");
+    const missingTokenHtml = renderToStaticMarkup(createElement(PlanResults, { summary: missingToken }));
+    const missingTokenText = stripTags(missingTokenHtml);
+    const stanceStart = missingTokenHtml.indexOf('aria-label="Weathervane current stance"');
+    const stanceEnd = missingTokenHtml.indexOf('class="hire-contract-box"', stanceStart);
+    expect(stanceStart).toBeGreaterThan(-1);
+    expect(stanceEnd).toBeGreaterThan(stanceStart);
+    const stanceText = stripTags(missingTokenHtml.slice(stanceStart, stanceEnd));
+    expect(missingTokenText).toContain("Price unavailable right now");
+    expect(stanceText).toContain("Price unavailable right now");
+    expect(stanceText).toContain("tWBTC balance unavailable");
+    expect(stanceText).not.toContain("0 tWBTC");
+    expect(missingTokenText).not.toContain("100%");
+    expect(missingTokenText).not.toContain("0%");
+  });
+
+  it("gates the Weathervane 'Compared with holding' tile on all three comparison fields", () => {
+    const base = loadSummaryFixture("weathervane-sell-only");
+
+    const missingMarketMove: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        planTradesEffectUsdE6: "6606790",
+        marketMoveUsdE6: null,
+        holdDepositsNowUsdE6: "400000000",
+      },
+    };
+    const missingMarketText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: missingMarketMove })),
+    );
+    expect(missingMarketText).not.toContain("COMPARED WITH HOLDING");
+    expect(missingMarketText).not.toContain("Comparison requires complete Chainlink prices");
+    expect(missingMarketText).not.toContain("compared with holding deposits");
+
+    const missingHoldDeposits: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        planTradesEffectUsdE6: "6606790",
+        marketMoveUsdE6: "0",
+        holdDepositsNowUsdE6: null,
+      },
+    };
+    const missingHoldText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: missingHoldDeposits })),
+    );
+    expect(missingHoldText).not.toContain("COMPARED WITH HOLDING");
+    expect(missingHoldText).not.toContain("Comparison requires complete Chainlink prices");
+    expect(missingHoldText).not.toContain("compared with holding deposits");
   });
 
   it("renders BYO starting state and legacy overlap notice cleanly", () => {
@@ -369,6 +510,40 @@ describe("MoneyActions & WalletPreview", () => {
     expect(text).toContain("Owner wallet only");
   });
 
+  it("emits only one 'deposit' action with unique keys for a running no-cash plan with zero balances", () => {
+    const base = loadSummaryFixture("trench-digger-take-profit");
+    const noCashZero: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        worthTodayUsdE6: "0",
+        byToken: base.money.byToken.map((token) => ({
+          ...token,
+          balanceNowRaw: "0",
+          worthTodayUsdE6: "0",
+        })),
+      },
+      plan: base.plan
+        ? {
+            ...base.plan,
+            state: "running",
+            activity: "no-cash",
+          }
+        : null,
+    };
+
+    const actions = deriveMoneyActions(noCashZero);
+    const depositActions = actions.filter((action) => action.id === "deposit");
+    expect(depositActions).toHaveLength(1);
+    expect(depositActions[0].buttonLabel).toBe("Deposit tUSDC");
+    expect(new Set(actions.map((action) => action.id)).size).toBe(actions.length);
+
+    const html = renderToStaticMarkup(createElement(MoneyActions, { summary: noCashZero }));
+    const text = stripTags(html);
+    expect(text).toContain("Deposit tUSDC");
+    expect(text).not.toContain("Deposit funds");
+  });
+
   it("renders full WalletPreview card with balance changes, unknown-token hint, and single cancel message", () => {
     const summary = loadSummaryFixture("trench-digger-take-profit");
     const html = renderToStaticMarkup(
@@ -466,7 +641,7 @@ describe("Copy rules & design-system guardrails", () => {
     expect(failures, failures.join("\n")).toEqual([]);
   });
 
-  it("keeps the added .money-* CSS section in game.css built strictly from existing CSS variables", () => {
+  it("keeps the added .money-* CSS section in game.css token-only and free of unused or duplicate primitive selectors", () => {
     const css = readFileSync(GAME_CSS_PATH, "utf8");
     const marker = "Money-First Vault Components (.money-*)";
     const start = css.indexOf(marker);
@@ -476,5 +651,36 @@ describe("Copy rules & design-system guardrails", () => {
     expect(added).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     expect(added).not.toMatch(/\brgba?\s*\(/i);
     expect(added).not.toMatch(/\bbox-shadow\s*:/i);
+
+    const retiredSelectors = [
+      "money-tile",
+      "money-tile-value",
+      "money-tiles-grid",
+      "money-tiles-grid-3",
+      "money-tiles-grid-4",
+      "money-plan-path",
+      "money-mix-asset",
+      "money-meter-meta",
+      "money-grant-meter",
+      "money-wallet-head",
+      "money-wallet-strip",
+      "money-wallet-strip-copy",
+      "money-wallet-card",
+      "money-wallet-moves",
+    ];
+    for (const retired of retiredSelectors) {
+      expect(added).not.toMatch(new RegExp(`\\.${retired}(?![a-z0-9-])`));
+    }
+
+    const definedClasses = [...new Set([...added.matchAll(/\.(money-[a-z0-9-]+)/g)].map((m) => m[1]))];
+    const tsxSources = readdirSync(MONEY_DIR)
+      .filter((name) => name.endsWith(".tsx"))
+      .map((name) => readFileSync(path.join(MONEY_DIR, name), "utf8"))
+      .join("\n");
+
+    const unused = definedClasses.filter(
+      (cls) => !new RegExp(`(?<![a-z0-9-])${cls}(?![a-z0-9-])`).test(tsxSources),
+    );
+    expect(unused).toEqual([]);
   });
 });

@@ -4476,9 +4476,7 @@ body {
 .money-tile-head,
 .money-end-state-head,
 .money-overlap-row,
-.money-meter-meta,
-.money-park-rule,
-.money-wallet-head {
+.money-park-rule {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4489,42 +4487,6 @@ body {
 .money-hero-label-row,
 .money-hero-value-row {
   justify-content: flex-start;
-}
-
-.money-tiles-grid {
-  display: grid;
-  gap: var(--pf-space-3);
-}
-
-.barn-hero-card > .money-tiles-grid {
-  padding: 0 var(--pf-space-4) var(--pf-space-4);
-}
-
-.money-tiles-grid-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.money-tiles-grid-4 .money-tile-head {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--pf-space-1);
-}
-
-.money-tiles-grid-3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.money-tile {
-  justify-content: flex-start;
-}
-
-.money-tile-value {
-  display: block;
-  font-family: var(--display);
-  font-size: 1.32rem;
-  line-height: 1.15;
-  color: var(--ff-ink);
-  font-variant-numeric: tabular-nums;
 }
 
 .money-tile-lines {
@@ -4777,35 +4739,12 @@ body {
   margin: var(--pf-space-1) 0 0;
 }
 
-.money-plan-path {
-  margin: 0;
-  padding: var(--pf-space-3) var(--pf-space-4);
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--pf-space-3);
-  background: var(--ff-parchment);
-  border-bottom: 1px dashed var(--ff-linen-deep);
-}
-
-.money-plan-path dd {
-  margin: var(--pf-space-1) 0 0;
-  color: var(--ff-ink);
-}
-
-.money-mix-asset {
-  background: var(--ff-pine);
-}
-
-.money-grant-meter .pf-budget {
-  margin: 0;
-}
-
 .money-fills-section {
   display: grid;
   gap: var(--pf-space-3);
 }
 
-/* Money Actions & Wallet Preview */
+/* Money Actions */
 .money-actions-rail {
   align-items: center;
   gap: var(--pf-space-3);
@@ -4860,54 +4799,9 @@ body {
   color: var(--ff-pine);
 }
 
-.money-wallet-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--pf-space-3);
-}
-
-.money-wallet-strip-copy {
-  flex: 1 1 260px;
-  display: grid;
-  gap: var(--pf-space-1);
-}
-
-.money-wallet-strip-copy p,
-.money-wallet-card p {
-  margin: 0;
-}
-
-.money-wallet-moves {
-  display: grid;
-  gap: var(--pf-space-1);
-}
-
-@media (max-width: 980px) {
-  .money-tiles-grid-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .money-plan-path {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 640px) {
-  .money-tiles-grid-4,
-  .money-tiles-grid-3,
   .money-actions-grid {
     grid-template-columns: 1fr;
-  }
-
-  .barn-hero-card > .money-tiles-grid {
-    padding: 0 var(--pf-space-3) var(--pf-space-3);
-  }
-
-  .money-tiles-grid-4 .money-tile-head {
-    flex-direction: row;
-    align-items: center;
   }
 
   .money-chart-body,

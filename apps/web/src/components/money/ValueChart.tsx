@@ -164,17 +164,6 @@ export function ValueChart({
   const activeMarker = effectiveMarkerIdx !== null ? history.markers[effectiveMarkerIdx] : null;
 
   const hasHeldSeries = history.points.some((point) => point.holdDepositsUsdE6 !== null);
-  const hasStalePoints = history.points.some((point) => point.vaultValueUsdE6 === null || point.staleTokens.length > 0);
-  const staleTokenNames = useMemo(() => {
-    const names = new Set<string>();
-    for (const point of history.points) {
-      for (const addr of point.staleTokens) {
-        const meta = tokenLookup.get(addr.toLowerCase());
-        names.add(meta?.symbol ?? shortAddress(addr));
-      }
-    }
-    return [...names];
-  }, [history.points, tokenLookup]);
 
   const geometry = useMemo(() => {
     if (history.points.length === 0) return null;
@@ -237,7 +226,7 @@ export function ValueChart({
     // Vault value contiguous non-null segments + single points + stale gap bands
     const valueSegments: Array<Array<{ x: number; y: number }>> = [];
     let currentSeg: Array<{ x: number; y: number }> = [];
-    const staleBands: Array<{ x1: number; x2: number }> = [];
+    const staleBands: Array<{ x1: number; x2: number; staleTokens: readonly string[] }> = [];
 
     history.points.forEach((p, idx) => {
       const x = xOf(Number(p.t));
@@ -251,7 +240,11 @@ export function ValueChart({
         const prevX = idx > 0 ? xOf(Number(history.points[idx - 1].t)) : Math.max(PAD_L, x - 36);
         const nextX =
           idx < history.points.length - 1 ? xOf(Number(history.points[idx + 1].t)) : Math.min(PAD_L + PLOT_W, x);
-        staleBands.push({ x1: Math.min(prevX, nextX), x2: Math.max(prevX + 24, nextX) });
+        staleBands.push({
+          x1: Math.min(prevX, nextX),
+          x2: Math.max(prevX + 24, nextX),
+          staleTokens: p.staleTokens,
+        });
       }
     });
     if (currentSeg.length > 0) valueSegments.push(currentSeg);
@@ -293,6 +286,18 @@ export function ValueChart({
       plottedMarkers,
     };
   }, [history, showHeldLine]);
+
+  const staleBandTokenNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const band of geometry?.staleBands ?? []) {
+      for (const addr of band.staleTokens) {
+        const meta = tokenLookup.get(addr.toLowerCase());
+        names.add(meta?.symbol ?? shortAddress(addr));
+      }
+    }
+    return [...names];
+  }, [geometry, tokenLookup]);
+  const hasRenderedStaleBands = (geometry?.staleBands.length ?? 0) > 0;
 
   const activeMarkerInfo = activeMarker ? describeHistoryMarker(activeMarker, tokenLookup) : null;
   const activeMarkerTxUrl = activeMarker ? formatExplorerTxUrl(explorerBaseUrl, activeMarker.txHash) : undefined;
@@ -558,10 +563,10 @@ export function ValueChart({
           </div>
         )}
 
-        {hasStalePoints && (
+        {hasRenderedStaleBands && (
           <p className="small muted">
             Price feed stale during shaded window
-            {staleTokenNames.length > 0 ? `: ${staleTokenNames.join(", ")}.` : "."} Missing prices are left blank instead of estimated.
+            {staleBandTokenNames.length > 0 ? `: ${staleBandTokenNames.join(", ")}.` : "."} Missing prices are left blank instead of estimated.
           </p>
         )}
 

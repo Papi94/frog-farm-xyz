@@ -160,7 +160,7 @@ export function deriveMoneyActions(summary: VaultSummaryV1): MoneyActionOption[]
       buttonLabel: "Take my money out",
       tone: options.length === 0 ? "primary" : "secondary",
     });
-  } else {
+  } else if (!options.some((opt) => opt.id === "deposit")) {
     options.push({
       id: "deposit",
       kicker: "FUND VAULT",
