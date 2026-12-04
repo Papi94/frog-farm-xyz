@@ -83,11 +83,11 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
   if (!input.token) {
     return { canSubmit: false, code: "no-token", reason: "Choose a whitelisted token to deposit." };
   }
-  if (!input.token.allowed && !input.token.configured) {
+  if (!input.token.allowed) {
     return {
       canSubmit: false,
       code: "not-whitelisted",
-      reason: `${input.token.symbol} is not configured for ${input.chainName}.`,
+      reason: `${input.token.symbol} is not on this vault's whitelist. Set permissions to whitelist it before depositing.`,
     };
   }
   if (input.preparing) {
@@ -120,9 +120,9 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
 }
 
 /**
- * Builds depositable ERC-20 options for the deposit picker.
- * Always includes the chain's configured tokens (so a brand-new vault can accept deposits before
- * Farmhand hiring whitelists them) plus any additional tokens already whitelisted on the vault.
+ * Builds ERC-20 options for the deposit picker, showing chain-configured tokens alongside their live
+ * vault whitelist status (`allowed`) plus any additional tokens already whitelisted on the vault.
+ * Only options with `allowed === true` pass `validateDepositForm`.
  */
 export function buildDepositTokenOptions(
   tokens: readonly TokenView[],

@@ -318,6 +318,8 @@ export interface TokenView {
   config: TokenConfigInput;
   /** Chainlink USD estimate of the vault balance, when a feed is known and fresh. Display only. */
   usdValue?: number;
+  /** Chainlink USD price for 1 whole token unit, derived directly from the fresh feed answer. */
+  unitUsd?: number;
   priceUpdatedAt?: bigint;
 }
 
@@ -360,9 +362,9 @@ async function readUsd(
   feed: Address,
   maxAgeSeconds: number,
   nowSeconds: bigint,
-  raw: bigint,
+  raw: bigint | undefined,
   tokenDecimals: number,
-): Promise<{ usdValue?: number; priceUpdatedAt?: bigint }> {
+): Promise<{ usdValue?: number; unitUsd?: number; priceUpdatedAt?: bigint }> {
   try {
     const [round, feedDecimals] = await Promise.all([
       client.readContract({ address: feed, abi: aggregatorV3Abi, functionName: "latestRoundData" }),
@@ -370,7 +372,9 @@ async function readUsd(
     ]);
     const updatedAt = round[3];
     if (updatedAt <= 0n || updatedAt > nowSeconds || nowSeconds - updatedAt > BigInt(maxAgeSeconds)) return { priceUpdatedAt: updatedAt };
-    return { usdValue: usdEstimate(raw, tokenDecimals, round[1], feedDecimals), priceUpdatedAt: updatedAt };
+    const unitUsd = usdEstimate(10n ** BigInt(tokenDecimals), tokenDecimals, round[1], feedDecimals);
+    const usdValue = raw !== undefined ? usdEstimate(raw, tokenDecimals, round[1], feedDecimals) : undefined;
+    return { usdValue, unitUsd, priceUpdatedAt: updatedAt };
   } catch {
     return {};
   }
@@ -425,7 +429,7 @@ export async function fetchVaultState(
       const feed = vaultFeed ?? known?.feed?.address;
       const maxAge = vaultFeed ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
       const price =
-        feed && balance !== undefined && decimals !== undefined
+        feed && decimals !== undefined
           ? await readUsd(client, feed, maxAge, block.timestamp, balance, decimals)
           : {};
       return { address, symbol, decimals, balance, config: cfg, ...price };

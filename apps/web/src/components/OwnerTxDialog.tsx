@@ -13,6 +13,36 @@ import { wasSubmitted, type TxOutcome } from "@/lib/tx";
 import { FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
 import { Modal, Notice, PoliteStatus, Receipt, TxStatus } from "./ui";
 
+export interface OwnerDialogLockState {
+  closeDisabled: boolean;
+  requiresExplicitReset: boolean;
+  canStartOver: boolean;
+}
+
+/**
+ * Keeps an in-flight or unconfirmed owner transaction dialog locked so closing cannot
+ * accidentally re-submit (for example deploying a second vault). An unconfirmed broadcast
+ * requires an explicit owner acknowledgement before resetting.
+ */
+export function ownerDialogLockState(input: {
+  phase: ReturnType<typeof txFlowPhase>;
+  busy: boolean;
+  keepOpenWhileBusy: boolean;
+  unconfirmedAck: boolean;
+}): OwnerDialogLockState {
+  if (input.phase === "in-flight" || (input.keepOpenWhileBusy && input.busy)) {
+    return { closeDisabled: true, requiresExplicitReset: false, canStartOver: false };
+  }
+  if (input.phase === "unconfirmed") {
+    return {
+      closeDisabled: !input.unconfirmedAck,
+      requiresExplicitReset: true,
+      canStartOver: input.unconfirmedAck,
+    };
+  }
+  return { closeDisabled: false, requiresExplicitReset: false, canStartOver: false };
+}
+
 /**
  * Reviews one owner transaction: a receipt of every field, the raw calldata, an eth_call simulation from the owner, and
  * then the wallet signature. While in flight it swaps to a calm confirmation view, and after confirmation it displays a
@@ -32,6 +62,7 @@ export function OwnerTxDialog({
   canSign,
   send,
   onClose,
+  onUnconfirmedReset,
   onSubmitted,
   seal,
   signReady = true,
@@ -57,6 +88,7 @@ export function OwnerTxDialog({
   canSign: boolean;
   send: () => Promise<Hex>;
   onClose: () => void;
+  onUnconfirmedReset?: () => void;
   onSubmitted?: (outcome: TxOutcome) => void;
   seal?: "granted" | "revoked";
   signReady?: boolean;
@@ -77,6 +109,7 @@ export function OwnerTxDialog({
   );
   const simulation = checked?.key === requestKey ? checked.outcome : undefined;
   const [sent, setSent] = useState(false);
+  const [unconfirmedAck, setUnconfirmedAck] = useState(false);
   const [confirmedOutcome, setConfirmedOutcome] = useState<Extract<TxOutcome, { kind: "confirmed" }>>();
   const [checkingAgain, setCheckingAgain] = useState(false);
   const transactionStatus = useRef<HTMLDivElement>(null);
@@ -111,7 +144,7 @@ export function OwnerTxDialog({
     // Each phase swaps the status panel for a new element; keep keyboard and screen-reader focus on the current one.
     if (phase !== "editing") transactionStatus.current?.focus();
   }, [phase]);
-  const locked = keepOpenWhileBusy && tx.busy;
+  const lock = ownerDialogLockState({ phase, busy: tx.busy, keepOpenWhileBusy, unconfirmedAck });
   const showCustomDone = phase === "confirmed" && confirmedOutcome && renderConfirmed;
 
   const handleCheckAgain = async () => {
@@ -127,8 +160,8 @@ export function OwnerTxDialog({
   return (
     <Modal
       title={phase === "confirmed" ? "Confirmed on-chain" : phase === "in-flight" ? "Sending to the chain" : title}
-      onClose={onClose}
-      closeDisabled={locked}
+      onClose={lock.requiresExplicitReset ? () => { if (lock.canStartOver) { onUnconfirmedReset?.(); onClose(); } } : onClose}
+      closeDisabled={lock.closeDisabled}
       footer={
         showCustomDone ? (
           <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onClose}>
@@ -136,13 +169,35 @@ export function OwnerTxDialog({
           </button>
         ) : phase === "in-flight" ? (
           <span className="small muted">Waiting for confirmation…</span>
-        ) : phase === "unconfirmed" || phase === "reverted" ? (
+        ) : phase === "unconfirmed" ? (
+          <div className="stack" style={{ width: "100%" }}>
+            <label className="flow-check">
+              <input
+                type="checkbox"
+                checked={unconfirmedAck}
+                onChange={(e) => setUnconfirmedAck(e.target.checked)}
+              />
+              <span className="small">I checked the explorer and confirmed this transaction did not go through.</span>
+            </label>
+            <button
+              type="button"
+              className="game-btn game-btn-wood game-btn-sm"
+              disabled={!lock.canStartOver}
+              onClick={() => {
+                onUnconfirmedReset?.();
+                onClose();
+              }}
+            >
+              I checked, start over
+            </button>
+          </div>
+        ) : phase === "reverted" ? (
           <button type="button" className="game-btn game-btn-wood" onClick={onClose}>
             Close
           </button>
         ) : (
           <>
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={locked}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={lock.closeDisabled}>
               {sent ? "Close" : "Back"}
             </button>
             <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign || !signReady || simulation?.ok !== true || tx.busy || sent}>

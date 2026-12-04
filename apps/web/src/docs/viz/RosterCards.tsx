@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BYO_AVAILABILITY } from "@/lib/farmhandRoster";
 import { DOCS_ROSTER } from "../roster";
 import { DOCS_TERMS } from "../terms";
 
@@ -33,7 +34,7 @@ export function RosterFullView() {
               </td>
               <td>Your own coding agent connected to our hosted skill</td>
               <td>Per permissions</td>
-              <td>Coming soon</td>
+              <td>{BYO_AVAILABILITY}</td>
             </tr>
           </tbody>
         </table>

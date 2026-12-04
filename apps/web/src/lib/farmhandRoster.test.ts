@@ -3,12 +3,19 @@ import type { Address } from "viem";
 import { getChainConfig } from "@/config/chains";
 import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import {
+  BLUE_CHIP_AVAILABILITY,
+  BYO_AVAILABILITY,
+  describeLiveVaultPanel,
   deriveChainPerformance,
   deriveFarmhandStatus,
+  farmhandAvailabilityStatus,
+  HOSTED_FARMHAND_AVAILABILITY,
   latestJournalEntry,
   STRATEGY_ROSTER,
   WEATHERVANE_STEPS,
 } from "./farmhandRoster";
+import { describeVaultOperators, farmUsd, vaultHasFunds } from "@/screens/FarmMapScreen";
+import { vaultUsdSummary } from "@/screens/VaultScreen";
 
 const OWNER = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9" as Address;
 const VAULT = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25" as Address;
@@ -153,9 +160,183 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(perf.tradeCount).toBe(1);
     expect(perf.headline).toBe("+$0.75 vs holding");
     expect(perf.deltaUsd).toBeGreaterThan(0.74);
+
+    // Still computes vs holding when the spent token's balance is 0n using Chainlink unitUsd directly
+    const fullySpent = makeState({
+      tokens: [
+        {
+          address: TUSDC,
+          symbol: "tUSDC",
+          decimals: 6,
+          balance: 0n,
+          usdValue: 0,
+          unitUsd: 1,
+          config: { allowed: true, oracleCheckDisabled: false, maxSpreadBps: 100, maxStaleness: 90_000, feed: OWNER },
+        },
+        {
+          address: TWBTC,
+          symbol: "tWBTC",
+          decimals: 8,
+          balance: 9_587n,
+          usdValue: 5.7522,
+          unitUsd: 60_000,
+          config: { allowed: true, oracleCheckDisabled: false, maxSpreadBps: 100, maxStaleness: 90_000, feed: OWNER },
+        },
+      ],
+    });
+    const perfZeroBal = deriveChainPerformance({ config: hedera, state: fullySpent, activity: [swap] });
+    expect(perfZeroBal.headline).toBe("+$0.75 vs holding");
   });
 
   it("returns an honest empty activity summary when no events exist", () => {
     expect(latestJournalEntry({ config: hedera, state: makeState(), activity: [] }).title).toBe("No activity entries yet");
+  });
+
+  it("uses single-source availability copy and per-Farmhand status labels", () => {
+    const byId = new Map(STRATEGY_ROSTER.map((p) => [p.id, p]));
+    expect(byId.get("weathervane")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(byId.get("trench-digger")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
+    expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
+
+    const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet");
+    expect(byoStatus.stageLabel).toBe("Coming soon");
+    expect(byoStatus.shortLabel).toBe("Coming soon");
+    expect(byoStatus.ctaLabel).toBe("Coming soon");
+    expect(byoStatus.badgeLabel).toBe("Coming soon");
+    expect(byoStatus.hireable).toBe(false);
+
+    const blueChipStatus = farmhandAvailabilityStatus(byId.get("blue-chip")!, "unavailable", "Hedera testnet");
+    expect(blueChipStatus.stageLabel).toBe(BLUE_CHIP_AVAILABILITY);
+    expect(blueChipStatus.shortLabel).toBe("Base mainnet later");
+    expect(blueChipStatus.hireable).toBe(false);
+
+    const wvReady = farmhandAvailabilityStatus(byId.get("weathervane")!, "available", "Hedera testnet");
+    expect(wvReady.stageLabel).toBe("Permissions ready on Hedera testnet");
+    expect(wvReady.hireable).toBe(true);
+
+    const wvUndeployed = farmhandAvailabilityStatus(byId.get("weathervane")!, "not-deployed", "Base");
+    expect(wvUndeployed.stageLabel).toBe("Not deployed on Base");
+    expect(wvUndeployed.hireable).toBe(false);
+  });
+
+  it("shows honest loading, error, and no-vault states in the Farmhands live vault panel", () => {
+    expect(
+      describeLiveVaultPanel({
+        config: hedera,
+        vault: undefined,
+        statePending: false,
+        activityPending: false,
+      }),
+    ).toEqual({ kind: "no-vault" });
+
+    expect(
+      describeLiveVaultPanel({
+        config: hedera,
+        vault: VAULT,
+        statePending: true,
+        activityPending: true,
+      }),
+    ).toEqual({ kind: "loading" });
+
+    expect(
+      describeLiveVaultPanel({
+        config: hedera,
+        vault: VAULT,
+        statePending: false,
+        stateError: "RPC timeout",
+        activityPending: false,
+      }),
+    ).toEqual({ kind: "error", message: "RPC timeout" });
+
+    // Vault state loaded, activity still loading: never claims "No trades yet" or "No activity entries yet"
+    const activityLoading = describeLiveVaultPanel({
+      config: baseMainnet,
+      vault: VAULT,
+      state: makeState({ grants: [makeGrant({ operator: CUSTOM_OP })] }),
+      statePending: false,
+      activity: undefined,
+      activityPending: true,
+    });
+    expect(activityLoading.kind).toBe("ready");
+    if (activityLoading.kind === "ready") {
+      expect(activityLoading.latestActivity.title).toBe("Loading activity…");
+      expect(activityLoading.perf.headline).toBe("Loading trade history…");
+      expect(activityLoading.liveStatus.label).toBe("Active permissions");
+    }
+
+    // Vault state loaded, activity failed: reports activity error honestly
+    const activityErr = describeLiveVaultPanel({
+      config: baseMainnet,
+      vault: VAULT,
+      state: makeState({ grants: [makeGrant({ operator: CUSTOM_OP })] }),
+      statePending: false,
+      activity: undefined,
+      activityPending: false,
+      activityError: "Log scan failed",
+    });
+    expect(activityErr.kind).toBe("ready");
+    if (activityErr.kind === "ready") {
+      expect(activityErr.latestActivity.title).toBe("Could not read activity");
+      expect(activityErr.latestActivity.error).toBe(true);
+      expect(activityErr.perf.headline).toBe("Activity unavailable");
+    }
+  });
+
+  it("distinguishes hosted operators from custom operators in vault summaries", () => {
+    const hosted = describeVaultOperators(hedera, [OPERATOR]);
+    expect(hosted.isHosted).toBe(true);
+    expect(hosted.detail).toContain("Not working yet");
+
+    const custom = describeVaultOperators(hedera, [CUSTOM_OP]);
+    expect(custom.isHosted).toBe(false);
+    expect(custom.label).toBe("Custom operator");
+    expect(custom.detail).not.toContain("Not working yet");
+
+    const multiCustom = describeVaultOperators(hedera, [CUSTOM_OP, OWNER]);
+    expect(multiCustom.isHosted).toBe(false);
+    expect(multiCustom.label).toBe("Custom operators");
+
+    const mixed = describeVaultOperators(hedera, [OPERATOR, CUSTOM_OP]);
+    expect(mixed.isHosted).toBe(true);
+    expect(mixed.label).toContain("custom operator");
+  });
+
+  it("treats native-only vaults as funded and non-empty in FarmMapScreen and VaultScreen summaries", () => {
+    const nativeOnly = makeState({
+      nativeBalance: 5_000_000_000_000_000_000n,
+      tokens: [
+        {
+          address: TUSDC,
+          symbol: "tUSDC",
+          decimals: 6,
+          balance: 0n,
+          usdValue: 0,
+          unitUsd: 1,
+          config: { allowed: true, oracleCheckDisabled: false, maxSpreadBps: 100, maxStaleness: 90_000, feed: OWNER },
+        },
+      ],
+    });
+    expect(vaultHasFunds(nativeOnly)).toBe(true);
+    expect(farmUsd(nativeOnly)).toMatchObject({ empty: false, partial: true });
+    expect(vaultUsdSummary(nativeOnly)).toMatchObject({ empty: false, partial: true });
+
+    const trulyEmpty = makeState({
+      nativeBalance: 0n,
+      tokens: [
+        {
+          address: TUSDC,
+          symbol: "tUSDC",
+          decimals: 6,
+          balance: 0n,
+          usdValue: 0,
+          unitUsd: 1,
+          config: { allowed: true, oracleCheckDisabled: false, maxSpreadBps: 100, maxStaleness: 90_000, feed: OWNER },
+        },
+      ],
+    });
+    expect(vaultHasFunds(trulyEmpty)).toBe(false);
+    expect(farmUsd(trulyEmpty)).toMatchObject({ empty: true, partial: false });
+    expect(vaultUsdSummary(trulyEmpty)).toMatchObject({ empty: true, partial: false });
   });
 });

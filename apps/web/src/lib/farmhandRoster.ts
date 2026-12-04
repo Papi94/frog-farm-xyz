@@ -50,6 +50,78 @@ export const WEATHERVANE_STEPS = [
   },
 ] as const;
 
+export const HOSTED_FARMHAND_AVAILABILITY =
+  "Permissions are live on Hedera testnet. Hosted Farmhands start trading once the runner is live.";
+export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
+export const BYO_AVAILABILITY = "Coming soon";
+
+export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
+
+export interface FarmhandAvailabilityDisplay {
+  stageLabel: string;
+  shortLabel: string;
+  ctaLabel: string;
+  badgeLabel: string;
+  kind: "success" | "info";
+  hireable: boolean;
+}
+
+/** Per-Farmhand availability copy so Blue Chip, Bring your own agent, and hosted Farmhands never share generic fallback labels. */
+export function farmhandAvailabilityStatus(
+  profile: StrategyProfile,
+  registryAvailability: RegistryAvailability,
+  chainName: string,
+): FarmhandAvailabilityDisplay {
+  if (profile.id === "blue-chip") {
+    return {
+      stageLabel: BLUE_CHIP_AVAILABILITY,
+      shortLabel: "Base mainnet later",
+      ctaLabel: BLUE_CHIP_AVAILABILITY,
+      badgeLabel: "Base mainnet later",
+      kind: "info",
+      hireable: false,
+    };
+  }
+  if (profile.id === "custom") {
+    return {
+      stageLabel: BYO_AVAILABILITY,
+      shortLabel: BYO_AVAILABILITY,
+      ctaLabel: BYO_AVAILABILITY,
+      badgeLabel: BYO_AVAILABILITY,
+      kind: "info",
+      hireable: false,
+    };
+  }
+  if (registryAvailability === "available") {
+    return {
+      stageLabel: `Permissions ready on ${chainName}`,
+      shortLabel: `Ready on ${chainName}`,
+      ctaLabel: `Permissions ready on ${chainName}`,
+      badgeLabel: profile.badge,
+      kind: "success",
+      hireable: true,
+    };
+  }
+  if (registryAvailability === "not-deployed") {
+    return {
+      stageLabel: `Not deployed on ${chainName}`,
+      shortLabel: `Not deployed on ${chainName}`,
+      ctaLabel: `Not deployed on ${chainName}`,
+      badgeLabel: "Not deployed",
+      kind: "info",
+      hireable: false,
+    };
+  }
+  return {
+    stageLabel: `Unavailable on ${chainName}`,
+    shortLabel: `Unavailable on ${chainName}`,
+    ctaLabel: `Unavailable on ${chainName}`,
+    badgeLabel: "Unavailable",
+    kind: "info",
+    hireable: false,
+  };
+}
+
 export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
   {
     id: "weathervane",
@@ -60,7 +132,7 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     howItDecides: "Holds 60% in the asset more than 3% above its 50-day average, moves to cash more than 3% below, and holds steady in between. Pauses new buys at the News Gate around Fed and CPI announcements, USDC depegs, and for 72 hours after major crypto shocks.",
     riskLine: "Can get whipsawed in choppy sideways markets, and sitting in cash during a sudden bounce can trail simply holding.",
     markets: "Hedera testnet and Base: BTC and ETH.",
-    availability: "Permissions ready on live testnets. Hosted runner offline until launch.",
+    availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.weathervane,
     restingArt: art.weathervaneResting,
   },
@@ -73,7 +145,7 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     howItDecides: "Watches dip triggers you set from the last 24 hours, a recent high, or a recent average, cross-checked against Chainlink. Pauses new buys at the News Gate around Fed, CPI, USDC depegs, or major shocks.",
     riskLine: "Never sells and keeps buying into deeper drops until your budget runs out. Losses can compound in a prolonged bear market.",
     markets: "Works on any whitelisted pair your vault permits.",
-    availability: "Permissions ready on live testnets. Hosted runner offline until launch.",
+    availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
     restingArt: art.trenchDigger,
   },
@@ -85,7 +157,7 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     howItDecides: "Planned for tokenized stocks on Base mainnet with market-hours awareness and an on-chain Chainlink price check on every swap.",
     riskLine: "Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.",
     markets: "Tokenized stocks on Base mainnet, coming later.",
-    availability: "Coming later on Base mainnet.",
+    availability: BLUE_CHIP_AVAILABILITY,
     activeArt: art.blueChipPepe,
     restingArt: art.blueChipPepe,
     comingLater: true,
@@ -98,10 +170,11 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     howItDecides: "Enter the operator wallet address your bot uses to submit swaps. Your vault enforces every cap, rate limit, expiry, and Chainlink price check on-chain.",
     riskLine: "Not operated or audited by Frog Farm. Bugs in your own bot can spend up to the full permission budget you sign.",
     markets: "Any whitelisted pair and enabled swap adapter on your vault.",
-    availability: "Paste your operator wallet address when setting permissions.",
+    availability: BYO_AVAILABILITY,
     activeArt: art.customAgentFarmhand,
     restingArt: art.customAgentFarmhand,
     isOutsideAgent: true,
+    comingLater: true,
   },
 ];
 
@@ -205,7 +278,7 @@ export function deriveFarmhandStatus(input: {
       code: "not-running",
       label: "Not working yet",
       kind: "neutral",
-      sentence: "Permissions are active on-chain. No hosted Farmhand runner is running on this testnet yet.",
+      sentence: "Permissions are active on-chain. Hosted Farmhands start trading once the runner is live.",
       pose: "resting",
     };
   }
@@ -238,7 +311,9 @@ export interface ChainPerformanceSummary {
 }
 
 function liveUnitUsd(token?: TokenView): number | undefined {
-  if (!token || token.usdValue === undefined || token.balance === undefined || token.balance <= 0n || token.decimals === undefined) {
+  if (!token) return undefined;
+  if (token.unitUsd !== undefined && token.unitUsd > 0) return token.unitUsd;
+  if (token.usdValue === undefined || token.balance === undefined || token.balance <= 0n || token.decimals === undefined) {
     return undefined;
   }
   const units = Number(token.balance) / 10 ** token.decimals;
@@ -339,5 +414,97 @@ export function latestJournalEntry(input: {
     title: text.title,
     summary: text.summary,
     block: first.blockNumber?.toString(),
+  };
+}
+
+export type LiveVaultPanelState =
+  | { kind: "no-vault" }
+  | { kind: "loading" }
+  | { kind: "error"; message: string }
+  | {
+      kind: "ready";
+      activeGrantCount: number;
+      hasPermits: boolean;
+      liveStatus: FarmhandLiveStatus;
+      latestActivity: { title: string; summary: string; error?: boolean };
+      perf: { headline: string; detail: string };
+      activityStatus: "loading" | "error" | "ready";
+    };
+
+/**
+ * Pure state machine for the Farmhands live vault panel. Never derives "Available to hire",
+ * "No trades yet", or "No activity entries yet" from missing, loading, or failed RPC reads.
+ */
+export function describeLiveVaultPanel(input: {
+  config: ChainConfig;
+  vault?: Address;
+  state?: VaultState;
+  statePending: boolean;
+  stateError?: string;
+  activity?: readonly ActivityItem[];
+  activityPending: boolean;
+  activityError?: string;
+}): LiveVaultPanelState {
+  const { config, vault, state, statePending, stateError, activity, activityPending, activityError } = input;
+  if (!vault) return { kind: "no-vault" };
+  if (!state) {
+    if (stateError) return { kind: "error", message: stateError };
+    if (statePending) return { kind: "loading" };
+    return { kind: "loading" };
+  }
+
+  const activeGrantCount = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active").length;
+  const hasPermits = state.grants.length > 0;
+  const activityStatus: "loading" | "error" | "ready" =
+    activity !== undefined ? "ready" : activityError ? "error" : activityPending ? "loading" : "loading";
+
+  let liveStatus = deriveFarmhandStatus({ config, state, activity: activity ?? [] });
+  if (activityStatus !== "ready" && liveStatus.code === "resting") {
+    liveStatus =
+      activityStatus === "loading"
+        ? {
+            code: "resting",
+            label: "Active permissions",
+            kind: "info",
+            sentence: "Permissions are active on-chain. Reading recent swap activity…",
+            pose: "resting",
+          }
+        : {
+            code: "resting",
+            label: "Active permissions",
+            kind: "warning",
+            sentence: "Permissions are active on-chain, but recent swap activity could not be read.",
+            pose: "resting",
+          };
+  }
+
+  const latestActivity =
+    activityStatus === "ready"
+      ? latestJournalEntry({ config, state, activity })
+      : activityStatus === "error"
+        ? { title: "Could not read activity", summary: activityError ?? "Network read failed.", error: true }
+        : { title: "Loading activity…", summary: "Reading recent on-chain vault events." };
+
+  const perf =
+    activityStatus === "ready"
+      ? deriveChainPerformance({ config, state, activity })
+      : activityStatus === "error"
+        ? {
+            headline: "Activity unavailable",
+            detail: "Could not read on-chain swap history to compare against holding.",
+          }
+        : {
+            headline: "Loading trade history…",
+            detail: "Reading on-chain swaps before comparing against holding.",
+          };
+
+  return {
+    kind: "ready",
+    activeGrantCount,
+    hasPermits,
+    liveStatus,
+    latestActivity,
+    perf,
+    activityStatus,
   };
 }

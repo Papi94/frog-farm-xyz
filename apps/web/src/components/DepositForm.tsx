@@ -124,7 +124,7 @@ export function DepositForm({
   const quickPresets = symbolLabel.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
   const nextLinks = nextStepAfter("deposit", vault, { hasActiveFarmhand });
   const ownerActions = Boolean(account && onChain && verified && isOwner);
-  const tokenDepositable = Boolean(selectedToken && (selectedToken.allowed || selectedToken.configured));
+  const tokenDepositable = Boolean(selectedToken?.allowed);
 
   const validation = validateDepositForm({
     account,
@@ -255,15 +255,14 @@ export function DepositForm({
       )}
 
       <form className="barn-stock-form" onSubmit={handleSubmit}>
-        <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose token to deposit">
+        <div className="barn-stock-tokens" role="group" aria-label="Choose token to deposit">
           {tokens.map((t) => {
             const active = !isCustom && selectedToken?.address.toLowerCase() === t.address.toLowerCase();
             return (
               <button
                 key={t.address}
                 type="button"
-                role="radio"
-                aria-checked={active}
+                aria-pressed={active}
                 className={`barn-stock-packet ${active ? "is-selected" : ""}`}
                 onClick={() => {
                   setSelection(t.address);
@@ -289,8 +288,7 @@ export function DepositForm({
           {onCustomAddressChange && (
             <button
               type="button"
-              role="radio"
-              aria-checked={isCustom}
+              aria-pressed={isCustom}
               className={`barn-stock-packet ${isCustom ? "is-selected" : ""}`}
               onClick={() => {
                 setSelection("custom");
@@ -299,21 +297,25 @@ export function DepositForm({
               }}
             >
               <strong>Other token</strong>
-              <small>Configured ERC-20</small>
+              <small>Whitelisted ERC-20</small>
             </button>
           )}
         </div>
 
-        {selectedToken && selectedToken.configured && !selectedToken.allowed && (
+        {selectedToken && !selectedToken.allowed && (
           <p className="small muted barn-whitelist-note">
-            Your Farmhands can trade this once you hire one.
+            {selectedToken.symbol} is not on this vault&apos;s whitelist yet.{" "}
+            <Link className="text-link" href={vaultHref("/permissions", vault)}>
+              Set permissions to whitelist it
+            </Link>{" "}
+            before depositing.
           </p>
         )}
 
         {isCustom && onCustomAddressChange && (
           <div className="stack">
             <label className="field" htmlFor={customId}>
-              <span>Configured token contract address</span>
+              <span>Whitelisted token contract address</span>
               <input
                 id={customId}
                 value={customAddress}
@@ -326,9 +328,9 @@ export function DepositForm({
               />
             </label>
             {customError && <Notice kind="danger">{customError}</Notice>}
-            {customToken && !customToken.allowed && !customToken.configured && (
+            {customToken && !customToken.allowed && (
               <Notice kind="warning">
-                <strong>{customToken.symbol} is not configured for {config.name}.</strong> Arbitrary token addresses cannot be deposited here.
+                <strong>{customToken.symbol} is not on this vault&apos;s whitelist.</strong> Whitelist it under Permissions before depositing.
               </Notice>
             )}
           </div>

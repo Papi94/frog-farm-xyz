@@ -46,7 +46,7 @@ The **News Gate** is an off-chain pause used by **Weathervane** and **Trench Dig
 
 ## Why are buys blocked on Base Sepolia?
 
-The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain. For full test swaps today, use **Hedera testnet** with `tUSDC` and `tWBTC`.
+The public Uniswap v3 test pool on Base Sepolia is mispriced relative to Chainlink feeds. Your vault's price check catches that gap and blocks buys on-chain. Permissions, deposits, hires, and the price check are live on **Hedera testnet** with `tUSDC` and `tWBTC`, and hosted Farmhands start trading once the runner is live.
 
 ## When will Base and Hedera mainnet launch?
 

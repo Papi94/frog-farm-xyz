@@ -48,12 +48,13 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 type PermitAction = "pause" | "fire" | "change";
 
-function vaultUsdSummary(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
+export function vaultUsdSummary(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
   const usd = totalUsd(state);
-  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n);
-  if (usd.value !== undefined) return { value: usd.value, partial: usd.partial, empty };
+  const hasNative = state.nativeBalance !== undefined && state.nativeBalance > 0n;
+  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n) && !hasNative;
+  if (usd.value !== undefined) return { value: usd.value, partial: usd.partial || hasNative, empty };
   if (!usd.partial && empty) return { value: 0, partial: false, empty: true };
-  return { value: undefined, partial: usd.partial, empty };
+  return { value: undefined, partial: usd.partial || hasNative, empty };
 }
 
 export function VaultScreen() {

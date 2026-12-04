@@ -71,29 +71,21 @@ describe("deposit builder and simulation", () => {
     expect(call).toHaveBeenCalledExactlyOnceWith({ account, to: vault, data: "0x", value: 10_000_000_000_000_000n });
   });
 
-  it("allows depositing a chain-configured token before vault whitelisting while still refusing unconfigured addresses", async () => {
-    const configuredAsset = { ...asset, allowed: false, configured: true };
-    const preview = buildDeposit({ ...input, asset: configuredAsset });
-    expect(preview.to).toBe(token);
-    expect(preview.amount).toBe(5_000_001n);
+  it("enforces the vault whitelist gate in readDepositToken, buildDeposit, and simulateDeposit for every ERC-20", async () => {
+    const readContract = vi.fn().mockResolvedValueOnce({ allowed: false });
+    await expect(readDepositToken({ readContract }, vault, token)).rejects.toThrow(/whitelist/);
+    expect(readContract).toHaveBeenCalledTimes(1);
 
-    const readContract = vi.fn()
-      .mockResolvedValueOnce({ allowed: false })
-      .mockResolvedValueOnce(6)
-      .mockResolvedValueOnce("USDC")
-      .mockResolvedValueOnce(account)
-      .mockResolvedValueOnce(6);
-    const call = vi.fn().mockResolvedValue({ data: undefined });
+    expect(() => buildDeposit({ ...input, asset: { ...asset, allowed: false } })).toThrow(/whitelist/);
 
-    await expect(readDepositToken({ readContract }, vault, token, [token])).resolves.toEqual(configuredAsset);
-    await expect(simulateDeposit({ readContract, call }, preview, [token])).resolves.toBeUndefined();
-
-    const unconfiguredClient = {
+    const preview = buildDeposit(input);
+    const blockedClient = {
       readContract: vi.fn().mockResolvedValueOnce(account).mockResolvedValueOnce({ allowed: false }),
       call: vi.fn(),
     };
-    await expect(simulateDeposit(unconfiguredClient, preview, [])).rejects.toThrow(/whitelist/);
-    expect(unconfiguredClient.call).not.toHaveBeenCalled();
+    await expect(simulateDeposit(blockedClient, preview)).rejects.toThrow(/whitelist/);
+    expect(blockedClient.readContract).toHaveBeenCalledWith(expect.objectContaining({ functionName: "getToken", args: [token] }));
+    expect(blockedClient.call).not.toHaveBeenCalled();
   });
 });
 

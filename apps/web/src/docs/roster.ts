@@ -3,6 +3,8 @@
  * Edit, add, or remove entries here to update The agents, What Frog Farm is, and catalog summaries together.
  */
 
+import { BLUE_CHIP_AVAILABILITY, HOSTED_FARMHAND_AVAILABILITY } from "@/lib/farmhandRoster";
+
 export interface DocsRosterEntry {
   id: string;
   name: string;
@@ -21,7 +23,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
     name: "Weathervane",
     howItWorks: "50-day trend rule with a 3% band, plus News Gate",
     sells: "Yes",
-    availability: "Live on testnets",
+    availability: HOSTED_FARMHAND_AVAILABILITY,
     shortLine:
       "rides the 50-day trend. It holds 60% in the asset when price is more than 3% above its 50-day average, moves to cash when price is more than 3% below, and holds steady in between.",
     lead: "Weathervane follows the 50-day price trend with a 3% buffer band so small wiggles do not trigger constant trades.",
@@ -51,7 +53,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
     name: "Trench Digger",
     howItWorks: "Dip triggers you choose, Coinbase checked against Chainlink, plus News Gate",
     sells: "Never",
-    availability: "Live on testnets",
+    availability: HOSTED_FARMHAND_AVAILABILITY,
     shortLine:
       "buys dips when price drops by amounts you choose, and never sells. Default triggers are a 5% drop in 24 hours, 15% below the 30-day high, or 7% below the 20-day average.",
     lead: "Trench Digger buys dips on fixed rules that you configure and never sells.",
@@ -83,7 +85,7 @@ export const DOCS_ROSTER: readonly DocsRosterEntry[] = [
     name: "Blue Chip",
     howItWorks: "10 tokenized stocks on Base, top 4 each month with volatility limit",
     sells: "Yes",
-    availability: "Base mainnet only, coming later",
+    availability: BLUE_CHIP_AVAILABILITY,
     shortLine:
       "is a stocks agent for 10 tokenized stocks on Base. It holds the 4 strongest each month with a volatility limit. Base mainnet only, coming later.",
     lead: "Blue Chip is a monthly momentum agent built for 10 tokenized stocks on Base.",

@@ -1,9 +1,14 @@
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { getChainConfig, type TokenInfo } from "@/config/chains";
+import { getHireRegistry } from "@/config/hireRegistry";
+import { buildBasketFromIntent } from "@/farmhands/settings/basket";
+import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import vectors from "../../../../schemas/farmhands/vectors.json";
+import { initialWizardForm } from "./wizard";
 import {
+  buildBasketPermitOptions,
   buildCanonicalSettings,
   buildHireContractHeadline,
   createInitialHireDraft,
@@ -205,5 +210,97 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(shadowBundle.canonicalJson).toBe(goShadow.canonical);
     expect(shadowBundle.hash).toBe(goShadow.settingsHash);
     expect(shadowBundle.dataSuffix).toBe(goShadow.suffixHex);
+  });
+
+  it("rejects empty, zero, or non-canonical buy and sell limits before review instead of falling back to preset defaults", () => {
+    const hedera = getChainConfig(296)!;
+    const base = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+    const adv = initialWizardForm(hedera);
+    for (const bad of ["", "0", "-5", "abc", "1.1234567"]) {
+      const brokenBuy = { ...base, basket: [{ ...base.basket[0], buyCap: bad }] };
+      expect(validateHireSettings(brokenBuy, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buyCap")).toBe(true);
+      expect(() => buildBasketPermitOptions(brokenBuy, adv)).toThrow(/buy cap/i);
+
+      const brokenSell = { ...base, basket: [{ ...base.basket[0], sellCap: bad }] };
+      expect(validateHireSettings(brokenSell, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "sellCap")).toBe(true);
+      expect(() => buildBasketPermitOptions(brokenSell, adv)).toThrow(/sell cap/i);
+    }
+    const capAboveBudget = { ...base, basket: [{ ...base.basket[0], buyCap: "600", buyBudget: "500" }] };
+    expect(validateHireSettings(capAboveBudget, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buyCap")).toBe(true);
+    expect(() => buildBasketPermitOptions(capAboveBudget, adv)).toThrow(/exceed/);
+  });
+
+  it("threads draft expiryDays, windowHours, and distinct Weathervane sell limits into the exact signed grants", () => {
+    const hedera = getChainConfig(296)!;
+    const registry = getHireRegistry(hedera);
+    const stable = registry.settlement!;
+    const [asset] = registry.assets;
+    const draft = createInitialHireDraft({
+      farmhand: "weathervane",
+      stable,
+      initialAssets: [asset],
+    });
+    const edited = {
+      ...draft,
+      expiryDays: 21,
+      windowHours: 12,
+      maxTradesPerWindow: 3,
+      basket: [
+        {
+          ...draft.basket[0],
+          buyCap: "100",
+          buyBudget: "400",
+          sellCap: "40",
+          sellBudget: "160",
+          manualOverride: true,
+        },
+      ],
+    };
+    expect(validateHireSettings(edited, { chainId: 296, stableDecimals: stable.decimals })).toEqual([]);
+    const options = buildBasketPermitOptions(edited, initialWizardForm(hedera));
+    expect(options.expiryDays).toBe(21);
+    expect(options.windowSeconds).toBe(12 * 3_600);
+
+    const snapshot: HireSnapshot = {
+      blockNumber: 100n,
+      nowSeconds: 1_000n,
+      owner: "0x1111111111111111111111111111111111111111",
+      vault: "0x2222222222222222222222222222222222222222",
+      operator: "0x3333333333333333333333333333333333333333",
+      firstGrantId: 1n,
+      stableBalance: 1_000_000_000n,
+      checks: [],
+      prices: new Map([
+        [stable.address.toLowerCase(), { answer: 100_000_000n, decimals: 8, updatedAt: 1_000n }],
+        [asset.address.toLowerCase(), { answer: 5_000_000_000_000n, decimals: 8, updatedAt: 1_000n }], // $50,000 BTC
+      ]),
+    };
+    const bundle = buildCanonicalSettings(edited, 296)!;
+    const permit = buildBasketFromIntent(
+      registry,
+      snapshot,
+      bundle.payload,
+      [{ token: asset.address, weight: 60, sides: ["buy", "sell"] }],
+      options,
+    );
+    const buyGrant = permit.grants.find((g) => g.side === "buy")!;
+    const sellGrant = permit.grants.find((g) => g.side === "sell")!;
+    // Buy grant: $100 cap / $400 budget in 6-decimal tUSDC
+    expect(buyGrant.params.maxAmountPerTrade).toBe(100_000_000n);
+    expect(buyGrant.params.totalBudget).toBe(400_000_000n);
+    // Sell grant: $40 cap / $160 budget at $50,000/BTC -> 80,000 / 320,000 sats (NOT copied from buy!)
+    expect(sellGrant.params.maxAmountPerTrade).toBe(80_000n);
+    expect(sellGrant.params.totalBudget).toBe(320_000n);
+    // Expiry & window match rendered draft values exactly
+    expect(buyGrant.params.expiry).toBe(1_000n + 21n * 86_400n);
+    expect(sellGrant.params.expiry).toBe(1_000n + 21n * 86_400n);
+    expect(buyGrant.params.windowSeconds).toBe(12 * 3_600);
+    expect(sellGrant.params.windowSeconds).toBe(12 * 3_600);
+    expect(buyGrant.params.maxExecutionsPerWindow).toBe(3);
+    expect(sellGrant.params.maxExecutionsPerWindow).toBe(3);
   });
 });

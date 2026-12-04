@@ -15,10 +15,9 @@ export function useDeposit(config: ChainConfig, vault: Address, account: Address
 
   const prepare = useCallback(async (selection: DepositSelection, amount: string) => {
     if (!client || !account || !ownerActions) throw new Error("Connect the vault owner on the selected network.");
-    const configuredTokens = config.tokens.map((t) => t.address);
     const asset = selection.kind === "native"
       ? { kind: "native" as const, symbol: config.chain.nativeCurrency.symbol, decimals: config.chain.nativeCurrency.decimals }
-      : await readDepositToken(client, vault, selection.address, configuredTokens);
+      : await readDepositToken(client, vault, selection.address);
     return buildDeposit({ chainId: config.id, vault, account, asset, amount });
   }, [account, client, config, ownerActions, vault]);
 
@@ -27,7 +26,7 @@ export function useDeposit(config: ChainConfig, vault: Address, account: Address
         preview.vault.toLowerCase() !== vault.toLowerCase() || preview.account.toLowerCase() !== account?.toLowerCase()) {
       throw new Error("The deposit review no longer matches this wallet and vault.");
     }
-    return simulateDeposit(client, preview, config.tokens.map((t) => t.address));
+    return simulateDeposit(client, preview);
   }, [account, client, config, ownerActions, vault]);
 
   const send = useCallback(async (preview: DepositPreview) => {

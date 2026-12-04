@@ -40,17 +40,25 @@ export function DeployScreen() {
   const [addError, setAddError] = useState<string>();
   const [connectOpen, setConnectOpen] = useState(false);
   const [createdField, setCreatedField] = useState<{ address: Address; hash: Hex; chainId: number; owner: Address }>();
+  const [unconfirmedDeploy, setUnconfirmedDeploy] = useState<{ hash: Hex; chainId: number; owner: Address }>();
   const createdHere = createdField && createdField.chainId === config.id && createdField.owner === account ? createdField : undefined;
+  const unconfirmedHere =
+    unconfirmedDeploy && unconfirmedDeploy.chainId === config.id && unconfirmedDeploy.owner === account ? unconfirmedDeploy : undefined;
 
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
   const create = () => {
-    if (!config.factory || !account || !canSign || createdHere) return;
+    if (!config.factory || !account || !canSign || createdHere || unconfirmedHere) return;
     setCreatedField(undefined);
     setReview({ chain: config.id, request: createVaultRequest(config.factory, account) });
   };
   const recordCreation = (outcome: TxOutcome, factory: Address, owner: Address, chainId: number) => {
+    if (outcome.kind === "unconfirmed") {
+      setUnconfirmedDeploy({ hash: outcome.hash, chainId, owner });
+      return;
+    }
     if (outcome.kind !== "confirmed") return;
+    setUnconfirmedDeploy(undefined);
     const vault = extractConfirmedVault(outcome.receipt, factory, owner);
     if (vault) {
       watched.add(vault);
@@ -170,12 +178,31 @@ export function DeployScreen() {
                   type="button"
                   className="game-btn game-btn-gold"
                   onClick={create}
-                  disabled={!canSign || !config.factory || Boolean(createdHere)}
+                  disabled={!canSign || !config.factory || Boolean(createdHere) || Boolean(unconfirmedHere)}
                 >
-                  <Icon name="sprout" /> {createdHere ? "Vault created" : `Create vault on ${config.name}`}
+                  <Icon name="sprout" />{" "}
+                  {createdHere ? "Vault created" : unconfirmedHere ? "Vault creation pending check" : `Create vault on ${config.name}`}
                 </button>
               )}
             </div>
+            {unconfirmedHere && !review && (
+              <Notice kind="warning">
+                <strong>Vault creation broadcast is still unconfirmed.</strong> Check transaction{" "}
+                <span className="mono">{shortAddress(unconfirmedHere.hash)}</span> on the explorer before creating another vault.
+                <div className="actions" style={{ marginTop: 8 }}>
+                  <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={() => void owned.refetch()}>
+                    Check again
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    onClick={() => setUnconfirmedDeploy(undefined)}
+                  >
+                    I checked, start over
+                  </button>
+                </div>
+              </Notice>
+            )}
             {review && review.chain === config.id && review.request.to === config.factory && review.request.account === account && (
               <OwnerTxDialog
                 title="Review vault creation"
@@ -196,6 +223,7 @@ export function DeployScreen() {
                   abi: frogVaultFactoryAbi, functionName: "createVault", args: [review.request.account],
                 })}
                 onClose={() => setReview(undefined)}
+                onUnconfirmedReset={() => setUnconfirmedDeploy(undefined)}
                 onCheckAgain={() => void owned.refetch()}
                 unconfirmedFallback={{ label: "See your vaults", href: "/" }}
                 onSubmitted={(outcome) => recordCreation(outcome, review.request.to, review.request.account, review.chain)}

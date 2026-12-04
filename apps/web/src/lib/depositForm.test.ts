@@ -99,25 +99,24 @@ describe("validateDepositForm disabled reasons", () => {
     expect(res.reason).toContain("0x53aa…92c9");
   });
 
-  it("reports plain disabled reason when token is neither configured nor whitelisted", () => {
+  it("blocks deposits when token is not on the vault whitelist, even if configured on the chain", () => {
     const res = validateDepositForm({
       ...validInput,
       token: { ...whitelistedUsdc, address: UNWHITELISTED, symbol: "BAD", allowed: false, configured: false },
     });
     expect(res.canSubmit).toBe(false);
     expect(res.code).toBe("not-whitelisted");
-    expect(res.reason).toContain("not configured for Hedera testnet");
-  });
+    expect(res.reason).toContain("not on this vault's whitelist");
 
-  it("allows depositing a chain-configured token on a brand-new vault before whitelisting", () => {
     const configuredNotWhitelisted: DepositAssetOption = {
       ...whitelistedUsdc,
       allowed: false,
       configured: true,
     };
-    const res = validateDepositForm({ ...validInput, token: configuredNotWhitelisted });
-    expect(res.canSubmit).toBe(true);
-    expect(res.rawAmount).toBe(2_500_000n);
+    const resConfigured = validateDepositForm({ ...validInput, token: configuredNotWhitelisted });
+    expect(resConfigured.canSubmit).toBe(false);
+    expect(resConfigured.code).toBe("not-whitelisted");
+    expect(resConfigured.reason).toContain("not on this vault's whitelist");
   });
 
   it("lists chain-configured tokens even when a new vault has zero whitelisted tokens", () => {
@@ -233,7 +232,7 @@ describe("DepositForm component render and submit path", () => {
           onCustomAddressChange: () => {},
           customToken: { address: UNWHITELISTED, symbol: "BAD", decimals: 18, allowed: false, configured: false, walletBalance: 10n ** 18n },
         },
-        "BAD is not configured for Hedera testnet.",
+        "BAD is not on this vault&#x27;s whitelist.",
       ],
     ];
 
@@ -244,15 +243,23 @@ describe("DepositForm component render and submit path", () => {
     }
   });
 
-  it("shows honest trade-after-hire note for configured unwhitelisted tokens and disables presets above wallet balance", () => {
-    const token: DepositAssetOption = {
+  it("shows whitelist guidance for unwhitelisted tokens and disables presets above wallet balance", () => {
+    const unwhitelisted: DepositAssetOption = {
       ...whitelistedUsdc,
       allowed: false,
       configured: true,
       walletBalance: 35_000_000n,
     };
-    const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [token] })));
-    expect(html).toContain("Your Farmhands can trade this once you hire one.");
+    const htmlUnwhitelisted = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [unwhitelisted] })));
+    expect(htmlUnwhitelisted).toContain("Set permissions to whitelist it");
+    expect(htmlUnwhitelisted).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*>.*Deposit<\/button>/);
+
+    const whitelistedSmall: DepositAssetOption = {
+      ...whitelistedUsdc,
+      allowed: true,
+      walletBalance: 35_000_000n,
+    };
+    const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ tokens: [whitelistedSmall] })));
     // 10 tUSDC enabled, 50 and 100 disabled because wallet holds 35 tUSDC
     expect(html).toMatch(/<button[^>]*aria-label="Fill 10 tUSDC"[^>]*>10 tUSDC<\/button>/);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*50 tUSDC exceeds your wallet balance of 35 tUSDC/);

@@ -4,6 +4,7 @@ import type { BasketAdjust, BasketPermitOptions } from "@/farmhands/settings/bas
 import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import { hireCadenceIssue, readFarmhandSettings } from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
+import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
@@ -238,6 +239,7 @@ export function splitBasketByTarget(
   basket: readonly HireBasketRow[],
   totalPerTradeUsd: number,
   totalBudgetUsd: number,
+  syncSellToUsd = false,
 ): HireBasketRow[] {
   if (basket.length === 0) return [];
   const totalTarget = basket.reduce((sum, row) => sum + Math.max(1, row.targetPct), 0);
@@ -250,8 +252,8 @@ export function splitBasketByTarget(
       ...row,
       buyCap: String(cap),
       buyBudget: String(budget),
-      sellCap: row.sellCap || "1",
-      sellBudget: row.sellBudget || "5",
+      sellCap: syncSellToUsd ? String(cap) : row.sellCap || "1",
+      sellBudget: syncSellToUsd ? String(budget) : row.sellBudget || "5",
     };
   });
 }
@@ -267,6 +269,9 @@ export function createInitialHireDraft(input: {
   const chosenAssets = input.farmhand === "weathervane" ? input.initialAssets.slice(0, 1) : input.initialAssets;
   const count = Math.max(1, chosenAssets.length);
   const perTarget = input.farmhand === "weathervane" ? 60 : Math.max(5, Math.min(40, Math.floor(80 / count)));
+  const syncSellToUsd = input.farmhand === "weathervane";
+  const defaultCap = String(Math.max(1, Math.round(tier.totalPerTradeUsd / count)));
+  const defaultBudget = String(Math.max(1, Math.round(tier.totalBudgetUsd / count)));
 
   const rawBasket: HireBasketRow[] = chosenAssets.map((t) => ({
     address: t.address,
@@ -274,13 +279,13 @@ export function createInitialHireDraft(input: {
     decimals: t.decimals,
     targetPct: perTarget,
     trimAbovePct: Math.min(80, perTarget + 15),
-    buyCap: String(Math.max(1, Math.round(tier.totalPerTradeUsd / count))),
-    buyBudget: String(Math.max(1, Math.round(tier.totalBudgetUsd / count))),
-    sellCap: "1",
-    sellBudget: "5",
+    buyCap: defaultCap,
+    buyBudget: defaultBudget,
+    sellCap: syncSellToUsd ? defaultCap : "1",
+    sellBudget: syncSellToUsd ? defaultBudget : "5",
   }));
 
-  const basket = splitBasketByTarget(rawBasket, tier.totalPerTradeUsd, tier.totalBudgetUsd);
+  const basket = splitBasketByTarget(rawBasket, tier.totalPerTradeUsd, tier.totalBudgetUsd, syncSellToUsd);
 
   return {
     farmhand: input.farmhand,
@@ -406,28 +411,52 @@ export function buildBasketPermitOptions(
   const stableSpreadBps = stableToken ? Number(stableToken.spreadBps || 100) : undefined;
   const v3Fee = advancedForm.grant.routeEncoding === "uniswap-v3-path" ? advancedForm.grant.fee : undefined;
 
+  const expiryDays = Math.round(draft.expiryDays);
+  if (!Number.isInteger(draft.expiryDays) || expiryDays < 1 || expiryDays > 365) {
+    throw new Error("Expiry must be a whole number of days between 1 and 365.");
+  }
+  const windowHours = Math.round(draft.windowHours);
+  if (!Number.isInteger(draft.windowHours) || windowHours < 1 || windowHours > 168) {
+    throw new Error("Rate window must be a whole number of hours between 1 and 168.");
+  }
+  const executionsPerWindow = Math.round(draft.maxTradesPerWindow);
+  if (!Number.isInteger(draft.maxTradesPerWindow) || executionsPerWindow < 1 || executionsPerWindow > 24) {
+    throw new Error("Max trades per window must be a whole number between 1 and 24.");
+  }
+
   for (const row of draft.basket) {
     const key = row.address.toLowerCase();
     const advToken = tokenByAddr.get(key);
     const maxSpreadBps = advToken ? Number(advToken.spreadBps || 100) : undefined;
     const buyCap = normalizeDecimalAmount(row.buyCap);
     const buyBudget = normalizeDecimalAmount(row.buyBudget);
-    const executionsPerWindow = Math.max(1, Math.round(draft.maxTradesPerWindow));
+    const rawBuyCap = parseAmount(buyCap, 6);
+    const rawBuyBudget = parseAmount(buyBudget, 6);
+    if (!isValidCanonicalAmount(buyCap) || !rawBuyCap || !isValidCanonicalAmount(buyBudget) || !rawBuyBudget) {
+      throw new Error(`${row.symbol}: enter positive buy cap and total buy budget amounts with up to 6 decimals.`);
+    }
+    if (rawBuyCap > rawBuyBudget) {
+      throw new Error(`${row.symbol}: buy cap cannot exceed total buy budget.`);
+    }
+
+    let sell: BasketAdjust["sell"];
+    if (draft.farmhand !== "trench-digger") {
+      const sellCap = normalizeDecimalAmount(row.sellCap);
+      const sellBudget = normalizeDecimalAmount(row.sellBudget);
+      const rawSellCap = parseAmount(sellCap, 6);
+      const rawSellBudget = parseAmount(sellBudget, 6);
+      if (!isValidCanonicalAmount(sellCap) || !rawSellCap || !isValidCanonicalAmount(sellBudget) || !rawSellBudget) {
+        throw new Error(`${row.symbol}: enter positive sell cap and total sell budget amounts with up to 6 decimals.`);
+      }
+      if (rawSellCap > rawSellBudget) {
+        throw new Error(`${row.symbol}: sell cap cannot exceed total sell budget.`);
+      }
+      sell = { capUsd: sellCap, budgetUsd: sellBudget, executionsPerWindow };
+    }
+
     overrides[key] = {
-      buy: {
-        capUsd: isValidCanonicalAmount(buyCap) ? buyCap : undefined,
-        budgetUsd: isValidCanonicalAmount(buyBudget) ? buyBudget : undefined,
-        executionsPerWindow,
-      },
-      ...(draft.farmhand !== "trench-digger"
-        ? {
-            sell: {
-              capUsd: isValidCanonicalAmount(buyCap) ? buyCap : undefined,
-              budgetUsd: isValidCanonicalAmount(buyBudget) ? buyBudget : undefined,
-              executionsPerWindow,
-            },
-          }
-        : {}),
+      buy: { capUsd: buyCap, budgetUsd: buyBudget, executionsPerWindow },
+      ...(sell ? { sell } : {}),
       maxSpreadBps,
       v3Fee,
     };
@@ -438,6 +467,8 @@ export function buildBasketPermitOptions(
     overrides,
     stableSpreadBps,
     advancedConfirmed,
+    expiryDays,
+    windowSeconds: windowHours * 3_600,
   };
 }
 
@@ -509,6 +540,155 @@ export function validateHireSettings(
       });
     }
     seen.add(key);
+
+    const buyCapNorm = normalizeDecimalAmount(row.buyCap);
+    const buyBudgetNorm = normalizeDecimalAmount(row.buyBudget);
+    const buyCapValid = isValidCanonicalAmount(buyCapNorm) && (!buyCapNorm.includes(".") || buyCapNorm.split(".")[1].length <= 6);
+    const buyBudgetValid = isValidCanonicalAmount(buyBudgetNorm) && (!buyBudgetNorm.includes(".") || buyBudgetNorm.split(".")[1].length <= 6);
+
+    if (!buyCapValid) {
+      issues.push({
+        id: `row-buy-cap-${key}`,
+        field: "buyCap",
+        assetAddress: row.address,
+        severity: "error",
+        message: `${row.symbol}: enter a positive per-trade buy cap in ${draft.stableSymbol} with up to 6 decimals.`,
+        fix: {
+          label: `Set to ${COMFORT_DEFAULTS[draft.comfort].totalPerTradeUsd} ${draft.stableSymbol}`,
+          apply: (d) => ({
+            ...d,
+            basket: d.basket.map((r) =>
+              r.address.toLowerCase() === key ? { ...r, buyCap: String(COMFORT_DEFAULTS[d.comfort].totalPerTradeUsd) } : r,
+            ),
+          }),
+        },
+      });
+    }
+    if (!buyBudgetValid) {
+      issues.push({
+        id: `row-buy-budget-${key}`,
+        field: "buyBudget",
+        assetAddress: row.address,
+        severity: "error",
+        message: `${row.symbol}: enter a positive total buy budget in ${draft.stableSymbol} with up to 6 decimals.`,
+        fix: {
+          label: `Set to ${COMFORT_DEFAULTS[draft.comfort].totalBudgetUsd} ${draft.stableSymbol}`,
+          apply: (d) => ({
+            ...d,
+            basket: d.basket.map((r) =>
+              r.address.toLowerCase() === key ? { ...r, buyBudget: String(COMFORT_DEFAULTS[d.comfort].totalBudgetUsd) } : r,
+            ),
+          }),
+        },
+      });
+    } else if (buyCapValid && Number(buyCapNorm) > Number(buyBudgetNorm)) {
+      issues.push({
+        id: `row-buy-cap-gt-budget-${key}`,
+        field: "buyCap",
+        assetAddress: row.address,
+        severity: "error",
+        message: `${row.symbol}: buy cap cannot exceed its total buy budget.`,
+        fix: {
+          label: `Match budget at ${buyBudgetNorm} ${draft.stableSymbol}`,
+          apply: (d) => ({
+            ...d,
+            basket: d.basket.map((r) => (r.address.toLowerCase() === key ? { ...r, buyCap: buyBudgetNorm } : r)),
+          }),
+        },
+      });
+    }
+
+    if (draft.farmhand !== "trench-digger") {
+      const sellUnit = draft.farmhand === "weathervane" ? "USD" : row.symbol;
+      const maxSellDecimals = draft.farmhand === "weathervane" ? 6 : row.decimals;
+      const sellCapNorm = normalizeDecimalAmount(row.sellCap);
+      const sellBudgetNorm = normalizeDecimalAmount(row.sellBudget);
+      const sellCapValid =
+        isValidCanonicalAmount(sellCapNorm) && (!sellCapNorm.includes(".") || sellCapNorm.split(".")[1].length <= maxSellDecimals);
+      const sellBudgetValid =
+        isValidCanonicalAmount(sellBudgetNorm) && (!sellBudgetNorm.includes(".") || sellBudgetNorm.split(".")[1].length <= maxSellDecimals);
+      const defaultSellCap = draft.farmhand === "weathervane" ? String(COMFORT_DEFAULTS[draft.comfort].totalPerTradeUsd) : "1";
+      const defaultSellBudget = draft.farmhand === "weathervane" ? String(COMFORT_DEFAULTS[draft.comfort].totalBudgetUsd) : "5";
+
+      if (!sellCapValid) {
+        issues.push({
+          id: `row-sell-cap-${key}`,
+          field: "sellCap",
+          assetAddress: row.address,
+          severity: "error",
+          message: `${row.symbol}: enter a positive per-trade sell cap in ${sellUnit}.`,
+          fix: {
+            label: `Set to ${defaultSellCap} ${sellUnit}`,
+            apply: (d) => ({
+              ...d,
+              basket: d.basket.map((r) => (r.address.toLowerCase() === key ? { ...r, sellCap: defaultSellCap } : r)),
+            }),
+          },
+        });
+      }
+      if (!sellBudgetValid) {
+        issues.push({
+          id: `row-sell-budget-${key}`,
+          field: "sellBudget",
+          assetAddress: row.address,
+          severity: "error",
+          message: `${row.symbol}: enter a positive total sell budget in ${sellUnit}.`,
+          fix: {
+            label: `Set to ${defaultSellBudget} ${sellUnit}`,
+            apply: (d) => ({
+              ...d,
+              basket: d.basket.map((r) => (r.address.toLowerCase() === key ? { ...r, sellBudget: defaultSellBudget } : r)),
+            }),
+          },
+        });
+      } else if (sellCapValid && Number(sellCapNorm) > Number(sellBudgetNorm)) {
+        issues.push({
+          id: `row-sell-cap-gt-budget-${key}`,
+          field: "sellCap",
+          assetAddress: row.address,
+          severity: "error",
+          message: `${row.symbol}: sell cap cannot exceed its total sell budget.`,
+          fix: {
+            label: `Match sell budget at ${sellBudgetNorm} ${sellUnit}`,
+            apply: (d) => ({
+              ...d,
+              basket: d.basket.map((r) => (r.address.toLowerCase() === key ? { ...r, sellCap: sellBudgetNorm } : r)),
+            }),
+          },
+        });
+      }
+    }
+  }
+
+  if (!Number.isInteger(draft.expiryDays) || draft.expiryDays < 1 || draft.expiryDays > 365) {
+    const safeDays = Math.min(365, Math.max(1, Number.isFinite(draft.expiryDays) ? Math.round(draft.expiryDays) : 30));
+    issues.push({
+      id: "permit-expiry-bounds",
+      field: "expiryDays",
+      severity: "error",
+      message: "Expiry must be a whole number between 1 and 365 days.",
+      fix: { label: `Set expiry to ${safeDays} days`, apply: (d) => ({ ...d, expiryDays: safeDays }) },
+    });
+  }
+  if (!Number.isInteger(draft.windowHours) || draft.windowHours < 1 || draft.windowHours > 168) {
+    const safeHours = Math.min(168, Math.max(1, Number.isFinite(draft.windowHours) ? Math.round(draft.windowHours) : 6));
+    issues.push({
+      id: "permit-window-bounds",
+      field: "windowHours",
+      severity: "error",
+      message: "Rate window must be a whole number between 1 and 168 hours.",
+      fix: { label: `Set window to ${safeHours} hours`, apply: (d) => ({ ...d, windowHours: safeHours }) },
+    });
+  }
+  if (!Number.isInteger(draft.maxTradesPerWindow) || draft.maxTradesPerWindow < 1 || draft.maxTradesPerWindow > 24) {
+    const safeTrades = Math.min(24, Math.max(1, Number.isFinite(draft.maxTradesPerWindow) ? Math.round(draft.maxTradesPerWindow) : 4));
+    issues.push({
+      id: "permit-max-trades-bounds",
+      field: "maxTradesPerWindow",
+      severity: "error",
+      message: "Max trades per window must be a whole number between 1 and 24.",
+      fix: { label: `Set to ${safeTrades} trades`, apply: (d) => ({ ...d, maxTradesPerWindow: safeTrades }) },
+    });
   }
 
   if (draft.farmhand === "weathervane") {

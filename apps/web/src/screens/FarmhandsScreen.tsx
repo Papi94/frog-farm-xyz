@@ -7,19 +7,18 @@ import { art } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
+import { FieldLoading, ReadError } from "@/components/VaultGate";
 import { PageHeading, PoliteStatus, Status } from "@/components/ui";
 import { getHireRegistry } from "@/config/hireRegistry";
 import {
-  deriveChainPerformance,
-  deriveFarmhandStatus,
-  latestJournalEntry,
+  describeLiveVaultPanel,
+  farmhandAvailabilityStatus,
   STRATEGY_ROSTER,
   WEATHERVANE_STEPS,
   type StrategyId,
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
-import { useActivity, useFieldName, useVaultState } from "@/lib/hooks";
-import { grantStatus } from "@/lib/policy";
+import { errorMessage, useActivity, useFieldName, useVaultState } from "@/lib/hooks";
 
 /**
  * Polished Farmhands directory:
@@ -38,14 +37,17 @@ export function FarmhandsScreen() {
   const [vaultName] = useFieldName(config.id, vault);
   const stateQuery = useVaultState(config, vault);
   const activityQuery = useActivity(config, vault);
-  const state = stateQuery.data;
-  const activity = activityQuery.data?.items ?? [];
 
-  const liveStatus = deriveFarmhandStatus({ config, state, activity });
-  const perf = deriveChainPerformance({ config, state, activity });
-  const latestActivity = latestJournalEntry({ config, state, activity });
-  const activeGrantCount = state ? state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active").length : 0;
-  const hasPermits = Boolean(state && state.grants.length > 0);
+  const panel = describeLiveVaultPanel({
+    config,
+    vault,
+    state: stateQuery.data,
+    statePending: stateQuery.isPending,
+    stateError: stateQuery.isError ? errorMessage(stateQuery.error) : undefined,
+    activity: activityQuery.data?.items,
+    activityPending: activityQuery.isPending,
+    activityError: activityQuery.isError ? errorMessage(activityQuery.error) : undefined,
+  });
 
   const registry = getHireRegistry(config);
   const availabilityOf = (profile: StrategyProfile) => {
@@ -58,9 +60,7 @@ export function FarmhandsScreen() {
   const hireHrefFor = (profile: StrategyProfile) =>
     profile.isOutsideAgent ? `${hireBase}${join}operator=custom` : `${hireBase}${join}farmhand=${profile.id}`;
 
-  const selectedAvailability = availabilityOf(selected);
-  const canHireSelected = selectedAvailability === "available" && !selected.comingLater;
-  const statusArt = liveStatus.pose === "active" ? art.weathervane : art.weathervaneResting;
+  const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
 
   return (
     <div className="fh-page-stack">
@@ -79,17 +79,16 @@ export function FarmhandsScreen() {
           </div>
         </div>
 
-        <div className="fh-selector-rail" role="radiogroup" aria-label="Farmhand roster">
+        <div className="fh-selector-rail" role="group" aria-label="Farmhand roster">
           {STRATEGY_ROSTER.map((entry) => {
             const active = entry.id === selected.id;
-            const avail = availabilityOf(entry);
+            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name);
             return (
               <button
                 key={entry.id}
                 type="button"
-                role="radio"
-                aria-checked={active}
-                className={`fh-selector-tab ${active ? "is-active" : ""} ${avail !== "available" ? "is-planned" : ""}`}
+                aria-pressed={active}
+                className={`fh-selector-tab ${active ? "is-active" : ""} ${!entryStatus.hireable ? "is-planned" : ""}`}
                 onClick={() => setChoice({ requested, id: entry.id })}
               >
                 <span className="fh-selector-thumb">
@@ -97,7 +96,7 @@ export function FarmhandsScreen() {
                 </span>
                 <span className="fh-selector-meta">
                   <strong>{entry.name}</strong>
-                  <small>{entry.badge}</small>
+                  <small>{entryStatus.badgeLabel}</small>
                 </span>
               </button>
             );
@@ -109,18 +108,7 @@ export function FarmhandsScreen() {
         <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
           <div className="fh-showcase-stage">
             <SpotArt asset={selected.activeArt} className="fh-showcase-art" priority />
-            <Status
-              label={
-                selectedAvailability === "available"
-                  ? `Ready on ${config.name}`
-                  : selectedAvailability === "coming-soon"
-                    ? "Coming soon on Base"
-                    : selectedAvailability === "not-deployed"
-                      ? `Not deployed on ${config.name}`
-                      : "Base mainnet later"
-              }
-              kind={selectedAvailability === "available" ? "success" : "info"}
-            />
+            <Status label={selectedStatus.stageLabel} kind={selectedStatus.kind} />
           </div>
 
           <div className="fh-showcase-body">
@@ -156,15 +144,12 @@ export function FarmhandsScreen() {
             </div>
 
             <div className="fh-showcase-actions">
-              {canHireSelected ? (
+              {selectedStatus.hireable ? (
                 <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
-                  <Icon name="permit" /> {selected.isOutsideAgent ? "Set operator permissions" : `Hire ${selected.name}`}
+                  <Icon name="permit" /> {`Hire ${selected.name}`}
                 </Link>
               ) : (
-                <Status
-                  label={selected.comingLater ? "Coming later on Base mainnet" : `Unavailable on ${config.name}`}
-                  kind="info"
-                />
+                <Status label={selectedStatus.ctaLabel} kind="info" />
               )}
               {selected.id === "weathervane" && (
                 <Link className="text-link" href={vaultHref("/configure", vault)}>
@@ -187,8 +172,7 @@ export function FarmhandsScreen() {
 
         <div className="fh-compare-grid">
           {STRATEGY_ROSTER.map((entry) => {
-            const avail = availabilityOf(entry);
-            const hireable = avail === "available" && !entry.comingLater;
+            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name);
             return (
               <article
                 key={entry.id}
@@ -200,8 +184,8 @@ export function FarmhandsScreen() {
                   </span>
                   <div className="fh-compare-id">
                     <Status
-                      label={entry.badge}
-                      kind={entry.id === "weathervane" ? "success" : entry.comingLater ? "info" : "neutral"}
+                      label={entryStatus.badgeLabel}
+                      kind={entry.id === "weathervane" && entryStatus.hireable ? "success" : entry.comingLater ? "info" : "neutral"}
                     />
                     <h3>{entry.name}</h3>
                     <p>{entry.tagline}</p>
@@ -220,12 +204,12 @@ export function FarmhandsScreen() {
                   >
                     Inspect details
                   </button>
-                  {hireable ? (
+                  {entryStatus.hireable ? (
                     <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
-                      <Icon name="permit" /> {entry.isOutsideAgent ? "Set permissions" : `Hire ${entry.name}`}
+                      <Icon name="permit" /> {`Hire ${entry.name}`}
                     </Link>
                   ) : (
-                    <span className="small muted">{entry.comingLater ? "Base mainnet later" : `Not on ${config.name}`}</span>
+                    <span className="small muted">{entryStatus.shortLabel}</span>
                   )}
                 </div>
               </article>
@@ -256,64 +240,124 @@ export function FarmhandsScreen() {
           )}
         </div>
 
-        <div className="fh-glance-card fh-vault-glance">
-          <div className="fh-glance-character">
-            <SpotArt asset={statusArt} className="fh-glance-art" />
-            <Status label={liveStatus.label} kind={liveStatus.kind} />
-            <strong>{activeGrantCount > 0 ? `${activeGrantCount} active ${activeGrantCount === 1 ? "permission" : "permissions"}` : "No active permissions"}</strong>
+        {panel.kind === "no-vault" ? (
+          <div className="fh-glance-card fh-vault-glance">
+            <div className="fh-glance-character">
+              <SpotArt asset={art.weathervaneResting} className="fh-glance-art" />
+              <Status label="No vault selected" kind="neutral" />
+            </div>
+            <div className="fh-glance-grid">
+              <article className="fh-qa-tile">
+                <span className="fh-qa-kicker">LIVE VAULT STATUS</span>
+                <h3>Select or create a vault first</h3>
+                <p className="muted small">
+                  Live permissions, on-chain activity, and results vs holding appear here once you select a vault on {config.name}.
+                </p>
+                <div className="fh-qa-actions">
+                  <Link className="game-btn game-btn-wood game-btn-sm" href="/">
+                    Go to your vaults
+                  </Link>
+                  {config.factory && (
+                    <Link className="text-link small" href="/deploy">
+                      Create vault <Icon name="arrow" />
+                    </Link>
+                  )}
+                </div>
+              </article>
+            </div>
           </div>
+        ) : panel.kind === "loading" ? (
+          <FieldLoading label={`Reading ${vaultName} on ${config.name}`} />
+        ) : panel.kind === "error" ? (
+          <ReadError
+            title="Could not read your vault"
+            retrying={stateQuery.isFetching || activityQuery.isFetching}
+            onRetry={() => {
+              void stateQuery.refetch();
+              void activityQuery.refetch();
+            }}
+          >
+            {panel.message}
+          </ReadError>
+        ) : (
+          <div className="fh-glance-card fh-vault-glance">
+            <div className="fh-glance-character">
+              <SpotArt
+                asset={panel.liveStatus.pose === "active" ? art.weathervane : art.weathervaneResting}
+                className="fh-glance-art"
+              />
+              <Status label={panel.liveStatus.label} kind={panel.liveStatus.kind} />
+              <strong>
+                {panel.activeGrantCount > 0
+                  ? `${panel.activeGrantCount} active ${panel.activeGrantCount === 1 ? "permission" : "permissions"}`
+                  : "No active permissions"}
+              </strong>
+            </div>
 
-          <div className="fh-glance-grid">
-            <article className="fh-qa-tile">
-              <span className="fh-qa-kicker">1. VAULT PERMISSIONS</span>
-              <h3>{liveStatus.label}</h3>
-              <p className="muted small">{liveStatus.sentence}</p>
-            </article>
+            <div className="fh-glance-grid">
+              <article className="fh-qa-tile">
+                <span className="fh-qa-kicker">1. VAULT PERMISSIONS</span>
+                <h3>{panel.liveStatus.label}</h3>
+                <p className="muted small">{panel.liveStatus.sentence}</p>
+              </article>
 
-            <article className="fh-qa-tile">
-              <span className="fh-qa-kicker">2. LATEST ACTIVITY</span>
-              <h3>{latestActivity.title}</h3>
-              <p className="muted small">{latestActivity.summary}</p>
-              {vault && (
-                <Link className="text-link small" href={vaultHref("/activity", vault)}>
-                  Open full activity <Icon name="arrow" />
-                </Link>
-              )}
-            </article>
+              <article className="fh-qa-tile">
+                <span className="fh-qa-kicker">2. LATEST ACTIVITY</span>
+                <h3>{panel.latestActivity.title}</h3>
+                <p className="muted small">{panel.latestActivity.summary}</p>
+                <div className="fh-qa-actions">
+                  {panel.latestActivity.error && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      disabled={activityQuery.isFetching}
+                      onClick={() => void activityQuery.refetch()}
+                    >
+                      {activityQuery.isFetching ? "Retrying…" : "Retry"}
+                    </button>
+                  )}
+                  {vault && (
+                    <Link className="text-link small" href={vaultHref("/activity", vault)}>
+                      Open full activity <Icon name="arrow" />
+                    </Link>
+                  )}
+                </div>
+              </article>
 
-            <article className="fh-qa-tile">
-              <span className="fh-qa-kicker">3. RESULT VS HOLDING</span>
-              <h3>{perf.headline}</h3>
-              <p className="muted small">{perf.detail}</p>
-            </article>
+              <article className="fh-qa-tile">
+                <span className="fh-qa-kicker">3. RESULT VS HOLDING</span>
+                <h3>{panel.perf.headline}</h3>
+                <p className="muted small">{panel.perf.detail}</p>
+              </article>
 
-            <article className="fh-qa-tile">
-              <span className="fh-qa-kicker">4. OWNER CONTROLS</span>
-              <h3>Always in your hands</h3>
-              <p className="muted small">Change limits, revoke permissions permanently, or withdraw anytime.</p>
-              <div className="fh-qa-actions">
-                {config.factory && (
-                  <Link
-                    className="game-btn game-btn-wood game-btn-sm"
-                    href={hasPermits && vault ? `${vaultHref("/vault", vault)}&tab=permissions` : hireBase}
-                  >
-                    {hasPermits ? "Change limits" : "Set permissions"}
-                  </Link>
-                )}
-                {vault && hasPermits && (
-                  <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", vault)}>
-                    Revoke
-                  </Link>
-                )}
-                {vault && (
-                  <Link className="text-link small" href={vaultHref("/withdraw", vault)}>
-                    Withdraw
-                  </Link>
-                )}
-              </div>
-            </article>
+              <article className="fh-qa-tile">
+                <span className="fh-qa-kicker">4. OWNER CONTROLS</span>
+                <h3>Always in your hands</h3>
+                <p className="muted small">Change limits, revoke permissions permanently, or withdraw anytime.</p>
+                <div className="fh-qa-actions">
+                  {config.factory && (
+                    <Link
+                      className="game-btn game-btn-wood game-btn-sm"
+                      href={panel.hasPermits && vault ? `${vaultHref("/vault", vault)}&tab=permissions` : hireBase}
+                    >
+                      {panel.hasPermits ? "Change limits" : "Set permissions"}
+                    </Link>
+                  )}
+                  {vault && panel.hasPermits && (
+                    <Link className="btn btn-danger btn-small" href={vaultHref("/revoke", vault)}>
+                      Revoke
+                    </Link>
+                  )}
+                  {vault && (
+                    <Link className="text-link small" href={vaultHref("/withdraw", vault)}>
+                      Withdraw
+                    </Link>
+                  )}
+                </div>
+              </article>
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* 4. HOW WEATHERVANE DECIDES */}

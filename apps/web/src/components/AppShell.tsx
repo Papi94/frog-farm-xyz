@@ -261,7 +261,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               type="button"
               className={`game-dock-item ${shedOpen || shedActive ? "is-active" : ""}`}
               aria-expanded={shedOpen}
-              aria-haspopup="menu"
               aria-label="Settings and tools"
               title="Settings and tools: create vault, withdraw, activity, revoke, swap adapters, and networks"
               onClick={() => setShedOpen((v) => !v)}
@@ -273,41 +272,41 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
 
             {shedOpen && (
-              <div className="game-shed-menu" role="menu" aria-label="Settings">
+              <nav className="game-shed-menu" aria-label="Settings menu">
                 <p className="game-shed-heading">
                   Settings
                 </p>
                 {config.factory && (
                   <>
-                    <Link role="menuitem" href="/deploy" onClick={closeShed} className="game-shed-link">
+                    <Link href="/deploy" onClick={closeShed} className="game-shed-link">
                       <Icon name="sprout" />
                       <span>
                         <strong>Create vault</strong>
                         <small>Deploy a new vault or add an existing vault</small>
                       </span>
                     </Link>
-                    <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
+                    <Link href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="crate" />
                       <span>
                         <strong>Withdraw funds</strong>
                         <small>Move tokens from your vault to your wallet</small>
                       </span>
                     </Link>
-                    <Link role="menuitem" href={vaultHref("/activity", activeVault)} onClick={closeShed} className="game-shed-link">
+                    <Link href={vaultHref("/activity", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="journal" />
                       <span>
                         <strong>Activity</strong>
                         <small>Verified on-chain trades, deposits, and permission changes</small>
                       </span>
                     </Link>
-                    <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
+                    <Link href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="gate" />
                       <span>
                         <strong>Revoke permissions</strong>
                         <small>Stop a Farmhand permanently on-chain</small>
                       </span>
                     </Link>
-                    <Link role="menuitem" href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
+                    <Link href={vaultHref("/adapters", activeVault)} onClick={closeShed} className="game-shed-link">
                       <Icon name="tools" />
                       <span>
                         <strong>Swap adapters</strong>
@@ -318,7 +317,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 )}
                 <button
                   type="button"
-                  role="menuitem"
                   className="game-shed-link"
                   onClick={() => {
                     closeShed();
@@ -331,21 +329,21 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <small>How your vault enforces on-chain limits</small>
                   </span>
                 </button>
-                <Link role="menuitem" href="/docs" onClick={closeShed} className="game-shed-link">
+                <Link href="/docs" onClick={closeShed} className="game-shed-link">
                   <Icon name="journal" />
                   <span>
                     <strong>Docs</strong>
                     <small>How vaults, agents, and permissions work</small>
                   </span>
                 </Link>
-                <Link role="menuitem" href="/settings" onClick={closeShed} className="game-shed-link">
+                <Link href="/settings" onClick={closeShed} className="game-shed-link">
                   <Icon name="settings" />
                   <span>
                     <strong>Settings &amp; networks</strong>
                     <small>Display preferences &amp; chain deployments</small>
                   </span>
                 </Link>
-              </div>
+              </nav>
             )}
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { BLUE_CHIP_AVAILABILITY, BYO_AVAILABILITY, HOSTED_FARMHAND_AVAILABILITY } from "@/lib/farmhandRoster";
 import { DOCS_CATALOG, DOCS_SECTIONS, LIVE_CHAPTERS, getCatalogItem } from "./catalog";
 import { loadAllLiveChapters, loadDocChapter } from "./content";
 import { DocsChapterView } from "./DocsChapterView";
@@ -10,6 +11,7 @@ import { blocksToPlainText, type DocBlock } from "./markdown";
 import { DOCS_ROSTER, formatRosterNames } from "./roster";
 import { DOCS_TERMS } from "./terms";
 import { isKnownVizId, VIZ_IDS } from "./viz";
+import { RosterFullView } from "./viz/RosterCards";
 
 function collectVizIds(blocks: readonly DocBlock[]): string[] {
   const ids: string[] = [];
@@ -128,5 +130,54 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
     expect(loadDocChapter("non-existent-chapter")).toBeNull();
     expect(loadDocChapter("range-orders")).toBeNull();
     expect(loadDocChapter("glossary")).toBeNull();
+  });
+
+  it("shares single-source availability copy across docs roster and roster table", () => {
+    const byId = new Map(DOCS_ROSTER.map((entry) => [entry.id, entry]));
+    expect(byId.get("weathervane")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(byId.get("trench-digger")?.availability).toBe(HOSTED_FARMHAND_AVAILABILITY);
+    expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
+
+    const tableHtml = renderToStaticMarkup(createElement(RosterFullView));
+    expect(tableHtml).toContain(HOSTED_FARMHAND_AVAILABILITY);
+    expect(tableHtml).toContain(BLUE_CHIP_AVAILABILITY);
+    expect(tableHtml).toContain(BYO_AVAILABILITY);
+  });
+
+  it("sanitizes frontmatter ctaHref in DocsChapterView and drops unsafe schemes", () => {
+    const base = loadDocChapter("networks");
+    expect(base).not.toBeNull();
+
+    const unsafeJs = renderToStaticMarkup(
+      createElement(DocsChapterView, {
+        chapter: { ...base!, ctaHref: "javascript:alert(1)", ctaLabel: "Evil link" },
+      }),
+    );
+    expect(unsafeJs).not.toContain("javascript:");
+    expect(unsafeJs).not.toContain("Evil link");
+
+    const unsafeProtoRel = renderToStaticMarkup(
+      createElement(DocsChapterView, {
+        chapter: { ...base!, ctaHref: "//evil.example/phish", ctaLabel: "Proto rel" },
+      }),
+    );
+    expect(unsafeProtoRel).not.toContain("evil.example");
+    expect(unsafeProtoRel).not.toContain("Proto rel");
+
+    const safeInternal = renderToStaticMarkup(
+      createElement(DocsChapterView, {
+        chapter: { ...base!, ctaHref: "/settings", ctaLabel: "Open Settings" },
+      }),
+    );
+    expect(safeInternal).toContain('href="/settings"');
+    expect(safeInternal).toContain("Open Settings");
+
+    const safeExternal = renderToStaticMarkup(
+      createElement(DocsChapterView, {
+        chapter: { ...base!, ctaHref: "https://example.com/guide", ctaLabel: "External guide" },
+      }),
+    );
+    expect(safeExternal).toContain('href="https://example.com/guide"');
+    expect(safeExternal).toContain('rel="noopener noreferrer"');
   });
 });

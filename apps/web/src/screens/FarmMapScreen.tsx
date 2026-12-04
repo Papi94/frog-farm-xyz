@@ -37,13 +37,19 @@ const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "w
   loading: { label: "Checking…", kind: "neutral" },
 };
 
-function farmUsd(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
+export function farmUsd(state: VaultState): { value?: number; partial: boolean; empty: boolean } {
   const usd = totalUsd(state);
-  const empty =
-    state.tokens.length > 0 &&
-    state.tokens.every((t) => t.balance === 0n) &&
-    (state.nativeBalance === undefined || state.nativeBalance === 0n);
-  return { value: usd.value, partial: usd.partial, empty };
+  const hasNative = state.nativeBalance !== undefined && state.nativeBalance > 0n;
+  const empty = state.tokens.length > 0 && state.tokens.every((t) => t.balance === 0n) && !hasNative;
+  return { value: usd.value, partial: usd.partial || hasNative, empty };
+}
+
+export function vaultHasFunds(state?: VaultState): boolean {
+  if (!state) return false;
+  return (
+    state.tokens.some((t) => t.balance !== undefined && t.balance > 0n) ||
+    (state.nativeBalance !== undefined && state.nativeBalance > 0n)
+  );
 }
 
 export function FarmMapScreen() {
@@ -600,6 +606,37 @@ interface FieldReadProps {
   onRetry: () => void;
 }
 
+export function describeVaultOperators(
+  config: ChainConfig,
+  operators: readonly Address[],
+): { label: string; detail?: string; isHosted: boolean } {
+  if (operators.length === 0) {
+    return { label: "No Farmhand hired yet", isHosted: false };
+  }
+  const hosted = config.farmhandOperator?.toLowerCase();
+  const allHosted = Boolean(hosted && operators.every((op) => op.toLowerCase() === hosted));
+  const anyHosted = Boolean(hosted && operators.some((op) => op.toLowerCase() === hosted));
+  if (allHosted) {
+    return {
+      label: farmhands[config.farmhand].name,
+      detail: `${config.testnet ? "Not working yet · " : ""}Operator ${shortAddress(operators[0])}`,
+      isHosted: true,
+    };
+  }
+  if (anyHosted) {
+    return {
+      label: `${farmhands[config.farmhand].name} & custom operator`,
+      detail: `${operators.length} operators`,
+      isHosted: true,
+    };
+  }
+  return {
+    label: operators.length > 1 ? "Custom operators" : "Custom operator",
+    detail: operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`,
+    isHosted: false,
+  };
+}
+
 function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const { config, name, origin, verified, unverified, info } = useFieldDisplay(entry, state, error);
   const usd = state ? farmUsd(state) : undefined;
@@ -607,8 +644,9 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
   const operators = state ? [...new Set(state.grants.map((grant) => grant.operator))] : [];
+  const operatorSummary = describeVaultOperators(config, operators);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
-  const hasFunds = heldTokens.length > 0;
+  const hasFunds = vaultHasFunds(state);
   const vault = vaultHref("/vault", entry.vault);
 
   const primaryAction = !verified
@@ -653,15 +691,10 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
         {verified && state ? (
           <>
             <div className="farm-inspector-identity">
-              {operators.length > 0 && <Avatar farmhand={config.farmhand} size="sm" />}
+              {operatorSummary.isHosted && <Avatar farmhand={config.farmhand} size="sm" />}
               <div>
-                <strong>{operators.length ? farmhands[config.farmhand].name : "No Farmhand hired yet"}</strong>
-                {operators.length > 0 && (
-                  <small>
-                    {config.testnet ? "Not working yet · " : ""}
-                    {operators.length > 1 ? `${operators.length} operators` : `Operator ${shortAddress(operators[0])}`}
-                  </small>
-                )}
+                <strong>{operatorSummary.label}</strong>
+                {operatorSummary.detail && <small>{operatorSummary.detail}</small>}
               </div>
               {fieldHasUnprotectedPermit(state) && <Status label="Price check off" kind="danger" />}
             </div>
@@ -765,6 +798,7 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
   const operators = state ? [...new Set(state.grants.map((g) => g.operator))] : [];
+  const operatorSummary = describeVaultOperators(config, operators);
   const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
 
   return (
@@ -788,16 +822,16 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
           <span className="ws-worker-empty">
             <Icon name="plus" />
           </span>
-        ) : (
+        ) : operatorSummary.isHosted ? (
           <Avatar farmhand={config.farmhand} size="sm" status={FIELD_STATUS[status === "rate-limited" ? "active" : status ?? "unassigned"]} />
+        ) : (
+          <span className="ws-worker-empty" aria-hidden="true">
+            <Icon name="wallet" />
+          </span>
         )}
         <div>
-          <strong>{operators.length === 0 ? "No Farmhand hired yet" : farmhands[config.farmhand].name}</strong>
-          <span>
-            {operators.length === 0
-              ? "Ready for permissions"
-              : `${config.testnet ? "Not working yet · " : ""}Operator ${operators.map((o) => shortAddress(o)).join(", ")}`}
-          </span>
+          <strong>{operatorSummary.label}</strong>
+          <span>{operatorSummary.detail ?? "Ready for permissions"}</span>
         </div>
       </div>
       {partialOrigin && <Notice kind="warning">Origin not confirmed yet. {partialOrigin} Owner actions are off.</Notice>}

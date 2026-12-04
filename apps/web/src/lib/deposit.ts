@@ -7,7 +7,7 @@ import { parseAmount, shortAddress } from "./format";
 
 export type DepositAsset = { symbol: string; decimals: number } & (
   | { kind: "native" }
-  | { kind: "erc20"; address: Address; allowed: boolean; configured?: boolean }
+  | { kind: "erc20"; address: Address; allowed: boolean }
 );
 export type DepositPreview = Readonly<{
   vault: Address;
@@ -31,7 +31,7 @@ function transferCall(vault: Address, asset: DepositAsset, amount: bigint) {
   if (asset.kind === "native") return { to: vault, data: "0x" as Hex, value: amount };
   const to = nonzero(asset.address);
   if (to === vault) throw new Error("The token contract cannot be the vault.");
-  if (!asset.allowed && !asset.configured) throw new Error("This token is not configured for this network or on the vault’s whitelist.");
+  if (!asset.allowed) throw new Error("This token is not on the vault’s whitelist.");
   return {
     to, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [vault, amount] }), value: 0n,
   };
@@ -54,10 +54,6 @@ export function buildDeposit(input: {
   return { chainId: input.chainId, vault, account, asset: { ...asset }, amount, ...transferCall(vault, asset, amount) };
 }
 
-function isConfiguredToken(token: Address, configuredTokens?: readonly Address[]): boolean {
-  return Boolean(configuredTokens?.some((entry) => entry.toLowerCase() === token.toLowerCase()));
-}
-
 async function readTokenAllowed(client: Pick<PublicClient, "readContract">, vault: Address, token: Address): Promise<boolean> {
   const { allowed } = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "getToken", args: [token] });
   return allowed;
@@ -67,12 +63,10 @@ export async function readDepositToken(
   client: Pick<PublicClient, "readContract">,
   vault: Address,
   address: string,
-  configuredTokens?: readonly Address[],
 ): Promise<DepositAsset> {
   const token = nonzero(address.trim());
-  const configured = isConfiguredToken(token, configuredTokens);
   const allowed = await readTokenAllowed(client, vault, token);
-  if (!allowed && !configured) throw new Error("This token is not configured for this network or on the vault’s whitelist.");
+  if (!allowed) throw new Error("This token is not on the vault’s whitelist.");
   const [decimals, symbol] = await Promise.all([
     client.readContract({ abi: erc20Abi, address: token, functionName: "decimals" }),
     client.readContract({ abi: erc20Abi, address: token, functionName: "symbol" }).catch(() => shortAddress(token)),
@@ -82,16 +76,14 @@ export async function readDepositToken(
     address: token,
     decimals,
     symbol: symbol.trim().slice(0, 24) || shortAddress(token),
-    allowed,
-    ...(configured ? { configured: true } : {}),
+    allowed: true,
   };
 }
 
-/** Recheck authority and simulate the exact wallet request. Legacy ERC-20s can return no bytes. */
+/** Recheck authority, whitelist gate, and simulate the exact wallet request. Legacy ERC-20s can return no bytes. */
 export async function simulateDeposit(
   client: Pick<PublicClient, "readContract" | "call">,
   preview: DepositPreview,
-  configuredTokens?: readonly Address[],
 ): Promise<void> {
   const { account, vault, asset, amount, to, data, value } = preview;
   const expected = transferCall(vault, asset, amount);
@@ -101,9 +93,8 @@ export async function simulateDeposit(
   const owner = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "owner" });
   if (owner.toLowerCase() !== account.toLowerCase()) throw new Error("The connected wallet no longer owns this vault.");
   if (asset.kind === "erc20") {
-    const configured = isConfiguredToken(asset.address, configuredTokens);
-    const allowed = configured ? true : await readTokenAllowed(client, vault, asset.address);
-    if (!allowed) throw new Error("This token is not configured for this network or on the vault’s whitelist.");
+    const allowed = await readTokenAllowed(client, vault, asset.address);
+    if (!allowed) throw new Error("This token is not on the vault’s whitelist.");
     const decimals = await client.readContract({ abi: erc20Abi, address: asset.address, functionName: "decimals" });
     if (decimals !== asset.decimals) throw new Error("The token’s decimals changed. Build a fresh review.");
   }

@@ -4,12 +4,14 @@ import { SpotArt } from "@/components/SpotArt";
 import { docsArt } from "./art";
 import { getAdjacentLiveChapters } from "./catalog";
 import type { DocChapter } from "./content";
+import { sanitizeHref } from "./markdown";
 import { MarkdownBody } from "./MarkdownBody";
 
 export function DocsChapterView({ chapter }: { chapter: DocChapter }) {
   const artAsset = chapter.art ? docsArt[chapter.art] : undefined;
   const { prev, next } = getAdjacentLiveChapters(chapter.slug);
   const topHeadings = chapter.headings.filter((h) => h.level === 2);
+  const safeCta = chapter.ctaHref ? sanitizeHref(chapter.ctaHref) : null;
 
   return (
     <article className="docs-article">
@@ -79,12 +81,23 @@ export function DocsChapterView({ chapter }: { chapter: DocChapter }) {
           )}
         </div>
 
-        {chapter.ctaHref && chapter.ctaLabel && (
+        {safeCta && chapter.ctaLabel && (
           <div className="docs-try-strip">
             <p>Want to try it on a testnet?</p>
-            <Link href={chapter.ctaHref} className="game-btn game-btn-gold game-btn-sm">
-              {chapter.ctaLabel} <Icon name="arrow" />
-            </Link>
+            {safeCta.external ? (
+              <a
+                href={safeCta.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="game-btn game-btn-gold game-btn-sm"
+              >
+                {chapter.ctaLabel} <Icon name="arrow" />
+              </a>
+            ) : (
+              <Link href={safeCta.href} className="game-btn game-btn-gold game-btn-sm">
+                {chapter.ctaLabel} <Icon name="arrow" />
+              </Link>
+            )}
           </div>
         )}
       </footer>

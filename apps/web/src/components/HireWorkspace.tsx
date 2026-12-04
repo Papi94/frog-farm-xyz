@@ -9,7 +9,11 @@ import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
-import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import {
+  farmhandAvailabilityStatus,
+  HOSTED_FARMHAND_AVAILABILITY,
+  STRATEGY_ROSTER,
+} from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
 import {
   buildCanonicalSettings,
@@ -253,6 +257,8 @@ export function HireWorkspace({
       if (exists) {
         nextRows = prev.basket.filter((r) => r.address.toLowerCase() !== token.address.toLowerCase());
       } else if (prev.farmhand === "weathervane") {
+        const cap = String(Math.max(1, Math.round(prev.totalPerTradeUsd)));
+        const budget = String(Math.max(1, Math.round(prev.totalBudgetUsd)));
         nextRows = [
           {
             address: token.address,
@@ -260,10 +266,10 @@ export function HireWorkspace({
             decimals: token.decimals,
             targetPct: prev.riskOnSharePct,
             trimAbovePct: Math.min(80, prev.riskOnSharePct + 15),
-            buyCap: String(Math.max(1, Math.round(prev.totalPerTradeUsd))),
-            buyBudget: String(Math.max(1, Math.round(prev.totalBudgetUsd))),
-            sellCap: "1",
-            sellBudget: "5",
+            buyCap: cap,
+            buyBudget: budget,
+            sellCap: cap,
+            sellBudget: budget,
           },
         ];
       } else {
@@ -285,7 +291,7 @@ export function HireWorkspace({
           },
         ];
       }
-      const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd);
+      const split = splitBasketByTarget(nextRows, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane");
       return {
         ...prev,
         basket: split,
@@ -304,7 +310,7 @@ export function HireWorkspace({
       windowHours: preset.windowHours,
       expiryDays: preset.expiryDays,
       buySize: preset.buySize,
-      basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd),
+      basket: splitBasketByTarget(prev.basket, preset.totalPerTradeUsd, preset.totalBudgetUsd, prev.farmhand === "weathervane"),
     }));
   };
 
@@ -315,7 +321,7 @@ export function HireWorkspace({
       );
       const resplit =
         patch.targetPct !== undefined
-          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd)
+          ? splitBasketByTarget(updated, prev.totalPerTradeUsd, prev.totalBudgetUsd, prev.farmhand === "weathervane")
           : updated;
       return { ...prev, basket: resplit };
     });
@@ -508,25 +514,17 @@ export function HireWorkspace({
           <legend className="hire-step-legend">
             <span className="home-beat-num">1</span> Pick a Farmhand
           </legend>
-          <div className="hire-farmhand-grid" role="radiogroup" aria-label="Choose Farmhand">
+          <div className="hire-farmhand-grid" role="group" aria-label="Choose Farmhand">
             {STRATEGY_ROSTER.map((item) => {
               const selected = draft.farmhand === item.id;
               const regEntry = rosterById.get(item.id);
               const unavailable = regEntry !== undefined && regEntry.availability !== "available";
-              const availabilityBadge =
-                regEntry?.availability === "coming-soon"
-                  ? "Coming soon"
-                  : regEntry?.availability === "unavailable"
-                    ? "Base mainnet later"
-                    : regEntry?.availability === "not-deployed"
-                      ? "Not deployed"
-                      : item.badge;
+              const availabilityBadge = farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  role="radio"
-                  aria-checked={selected}
+                  aria-pressed={selected}
                   className={`hire-fh-option ${selected ? "is-selected" : ""} ${unavailable || item.comingLater ? "is-coming-later" : ""}`}
                   onClick={() => selectFarmhand(item.id)}
                 >
@@ -553,11 +551,13 @@ export function HireWorkspace({
               {!customAddrValid && (
                 <FieldError id={`${fieldId}-custom-op`} message="Enter a valid operator address different from your wallet and vault." />
               )}
-              <small className="muted">Not run by Frog Farm. Your vault enforces every cap and price floor on-chain.</small>
+              <small className="muted">
+                Bring your own agent tooling is coming soon. You can still set permissions for a separate operator address manually; your vault enforces every cap and price floor on-chain.
+              </small>
             </label>
           ) : draft.farmhand === "blue-chip" ? (
             <p className="small muted hire-op-line">
-              Blue Chip is our Base mainnet stocks specialist, coming later. Choose Weathervane, Trench Digger, or your own agent to hire today.
+              Blue Chip is our Base mainnet stocks specialist, coming later. Choose Weathervane or Trench Digger to set permissions today.
             </p>
           ) : (
             <p className="small muted hire-op-line">
@@ -565,7 +565,7 @@ export function HireWorkspace({
                 <>
                   Scoped operator <AddressText address={knownOperator} /> · Schema{" "}
                   <span className="mono">{activeStrategy.schemaId}</span>
-                  {config.testnet ? " · Hosted testnet runner not active yet" : ""}
+                  {config.testnet ? ` · ${HOSTED_FARMHAND_AVAILABILITY}` : ""}
                 </>
               ) : (
                 `Operator not deployed on ${config.name} yet.`
@@ -768,40 +768,61 @@ export function HireWorkspace({
                           <label className="field">
                             <span>Buy cap per trade · {draft.stableSymbol}</span>
                             <input
+                              {...fieldErrorProps(`${fieldId}-buy-cap-${key}`, rowIssues.find((i) => i.field === "buyCap")?.message)}
                               inputMode="decimal"
                               value={row.buyCap}
                               onChange={(e) => updateRow(row.address, { buyCap: e.target.value, manualOverride: true })}
                             />
+                            <FieldError id={`${fieldId}-buy-cap-${key}`} message={rowIssues.find((i) => i.field === "buyCap")?.message} />
                           </label>
                           <label className="field">
                             <span>Total buy budget · {draft.stableSymbol}</span>
                             <input
+                              {...fieldErrorProps(`${fieldId}-buy-budget-${key}`, rowIssues.find((i) => i.field === "buyBudget")?.message)}
                               inputMode="decimal"
                               value={row.buyBudget}
                               onChange={(e) => updateRow(row.address, { buyBudget: e.target.value, manualOverride: true })}
                             />
+                            <FieldError id={`${fieldId}-buy-budget-${key}`} message={rowIssues.find((i) => i.field === "buyBudget")?.message} />
                           </label>
                           {draft.farmhand !== "trench-digger" && (
                             <>
                               <label className="field">
-                                <span>Sell cap per trade · {row.symbol}</span>
+                                <span>
+                                  {draft.farmhand === "weathervane"
+                                    ? `Sell cap per trade · USD value in ${row.symbol}`
+                                    : `Sell cap per trade · ${row.symbol}`}
+                                </span>
                                 <input
+                                  {...fieldErrorProps(`${fieldId}-sell-cap-${key}`, rowIssues.find((i) => i.field === "sellCap")?.message)}
                                   inputMode="decimal"
                                   value={row.sellCap}
                                   onChange={(e) => updateRow(row.address, { sellCap: e.target.value, manualOverride: true })}
                                 />
+                                <FieldError id={`${fieldId}-sell-cap-${key}`} message={rowIssues.find((i) => i.field === "sellCap")?.message} />
                               </label>
                               <label className="field">
-                                <span>Total sell budget · {row.symbol}</span>
+                                <span>
+                                  {draft.farmhand === "weathervane"
+                                    ? `Total sell budget · USD value in ${row.symbol}`
+                                    : `Total sell budget · ${row.symbol}`}
+                                </span>
                                 <input
+                                  {...fieldErrorProps(`${fieldId}-sell-budget-${key}`, rowIssues.find((i) => i.field === "sellBudget")?.message)}
                                   inputMode="decimal"
                                   value={row.sellBudget}
                                   onChange={(e) => updateRow(row.address, { sellBudget: e.target.value, manualOverride: true })}
                                 />
+                                <FieldError id={`${fieldId}-sell-budget-${key}`} message={rowIssues.find((i) => i.field === "sellBudget")?.message} />
                               </label>
                             </>
                           )}
                         </div>
+                        {draft.farmhand === "weathervane" && (
+                          <small className="muted">
+                            Sell amounts in USD convert to exact raw {row.symbol} limits at the live Chainlink price when you review.
+                          </small>
+                        )}
                       </div>
                     )}
                   </article>
@@ -1232,7 +1253,7 @@ export function HireWorkspace({
                     onDraftChange((prev) => ({
                       ...prev,
                       totalPerTradeUsd: total,
-                      basket: splitBasketByTarget(prev.basket, total, prev.totalBudgetUsd),
+                      basket: splitBasketByTarget(prev.basket, total, prev.totalBudgetUsd, prev.farmhand === "weathervane"),
                     }));
                   }}
                 />
@@ -1249,7 +1270,7 @@ export function HireWorkspace({
                     onDraftChange((prev) => ({
                       ...prev,
                       totalBudgetUsd: total,
-                      basket: splitBasketByTarget(prev.basket, prev.totalPerTradeUsd, total),
+                      basket: splitBasketByTarget(prev.basket, prev.totalPerTradeUsd, total, prev.farmhand === "weathervane"),
                     }));
                   }}
                 />
@@ -1257,32 +1278,38 @@ export function HireWorkspace({
               <label className="field">
                 <span>Max trades per asset per window</span>
                 <input
+                  {...fieldErrorProps(`${fieldId}-max-trades`, issueByField("maxTradesPerWindow"))}
                   type="number"
                   min={1}
                   max={24}
                   value={draft.maxTradesPerWindow}
                   onChange={(e) => onDraftChange((prev) => ({ ...prev, maxTradesPerWindow: Number(e.target.value) }))}
                 />
+                <FieldError id={`${fieldId}-max-trades`} message={issueByField("maxTradesPerWindow")} />
               </label>
               <label className="field">
                 <span>Rate window · hours</span>
                 <input
+                  {...fieldErrorProps(`${fieldId}-window-hours`, issueByField("windowHours"))}
                   type="number"
                   min={1}
                   max={168}
                   value={draft.windowHours}
                   onChange={(e) => onDraftChange((prev) => ({ ...prev, windowHours: Number(e.target.value) }))}
                 />
+                <FieldError id={`${fieldId}-window-hours`} message={issueByField("windowHours")} />
               </label>
               <label className="field">
                 <span>Expiry · days from now</span>
                 <input
+                  {...fieldErrorProps(`${fieldId}-expiry-days`, issueByField("expiryDays"))}
                   type="number"
                   min={1}
                   max={365}
                   value={draft.expiryDays}
                   onChange={(e) => onDraftChange((prev) => ({ ...prev, expiryDays: Number(e.target.value) }))}
                 />
+                <FieldError id={`${fieldId}-expiry-days`} message={issueByField("expiryDays")} />
               </label>
             </div>
           </section>
