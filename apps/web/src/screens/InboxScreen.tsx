@@ -980,7 +980,7 @@ export function InboxScreen() {
 
   return (
     <div className="ff-agents-page">
-      <AgentsSubnav active="inbox" vault={navVault} />
+      <AgentsSubnav active="inbox" vault={navVault} chainId={config.id} chainName={config.name} />
       <InboxView
       config={config}
       account={account}

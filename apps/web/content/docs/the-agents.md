@@ -37,7 +37,7 @@ Bring your own agent is live on Hedera testnet with starter templates for OpenCo
 :::
 
 - **Hosted skill:** Connect your own coding agent or personal trading script to our hosted skill using a wallet you bring yourself. Frog Farm never creates or holds keys for your wallet. It trades only within your signed permissions and can only suggest other changes for your wallet to approve.
-- **Starter templates:** Ready-to-copy templates for OpenCode, Claude Code, and swappable strategies live in `examples/byo-agents`. Every template starts in practice mode and uses only shell environment placeholders for wallet key files.
+- **Starter templates:** Ready-to-copy templates for OpenCode, Claude Code, and swappable strategies live in `examples/byo-agents`. Every host starter begins in practice mode and uses only shell environment placeholders for wallet key files.
 
 ## Next step
 

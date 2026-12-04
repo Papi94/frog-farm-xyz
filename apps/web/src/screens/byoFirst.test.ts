@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import type { Address } from "viem";
 import { describe, expect, it, vi } from "vitest";
+import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { buildPrimaryNavItems } from "@/components/AppShell";
 import { ByoPanel } from "@/components/byo/ByoPanel";
 import { TrustStrip } from "@/components/TrustStrip";
@@ -14,18 +15,22 @@ import { SCREENS } from "@/config/routes";
 import {
   BYO_REPO_NOTE,
   BYO_TEMPLATES_README_PATH,
+  BYO_TRUST_PILLARS,
   HOSTED_AGENTS_PROMPT_PATH,
   HOSTED_MANIFEST_PATH,
   HOSTED_SKILL_PATH,
   STRATEGY_TEMPLATES,
+  buildHostTemplates,
   protectionsHref,
 } from "@/lib/byoTemplates";
-import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
+import { blocksToPlainText, parseMarkdown } from "@/docs/markdown";
+import { STRATEGY_ROSTER, farmhandAvailabilityStatus } from "@/lib/farmhandRoster";
 import { AgentsHubView } from "./AgentsHubScreen";
 import { AgentTemplatesView, copyToClipboard } from "./AgentTemplatesScreen";
 import { FarmhandsBody, resolveSelectedFarmhand } from "./FarmhandsScreen";
 import { HomeHeroStage } from "./FarmMapScreen";
 import { Landing } from "./Landing";
+import { PairAgentView } from "./PairAgentScreen";
 import { resolveVaultTab } from "./VaultScreen";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -153,12 +158,65 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       expect(text).toContain(strategy.repoPath);
     }
 
+    // All referenced examples/byo-agents files exist on disk (from #77 merged on main) and match UI claims
+    const hosts = buildHostTemplates(VAULT);
+    const repoPaths = [
+      BYO_TEMPLATES_README_PATH,
+      ...hosts.flatMap((host) => [host.repoDir, ...host.files.map((file) => file.path)]),
+      ...STRATEGY_TEMPLATES.map((strategy) => strategy.repoPath),
+    ];
+    for (const rel of repoPaths) {
+      expect(existsSync(path.join(REPO_ROOT, rel)), `Expected template path on disk: ${rel}`).toBe(true);
+    }
+
+    // Verify OpenCode & Claude Code template configs match the UI claims (--practice, env placeholders, deny edit, 11 tools, --standalone)
+    const opencodeCfg = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "examples/byo-agents/opencode/opencode.json"), "utf8"),
+    ) as {
+      permissions: Array<{ action: string; effect: string }>;
+      mcp: { frogfarm: { command: string[]; environment: Record<string, string> } };
+    };
+    expect(opencodeCfg.mcp.frogfarm.command).toContain("{env:FROGFARM_AGENT_BIN}");
+    expect(opencodeCfg.mcp.frogfarm.command).toContain("{env:FROGFARM_VAULT}");
+    expect(opencodeCfg.mcp.frogfarm.command).toContain("--practice");
+    expect(opencodeCfg.mcp.frogfarm.command).toContain("--testnet-only");
+    expect(opencodeCfg.mcp.frogfarm.environment.OPERATOR_KEY_FILE).toBe("{env:FROGFARM_OPERATOR_KEY_FILE}");
+    expect(opencodeCfg.permissions.some((p) => p.action === "edit" && p.effect === "deny")).toBe(true);
+    expect(opencodeCfg.permissions.some((p) => p.action === "websearch" && p.effect === "allow")).toBe(true);
+
+    const claudeMcp = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "examples/byo-agents/claude-code/.mcp.json"), "utf8"),
+    ) as { mcpServers: { frogfarm: { command: string; args: string[]; env: Record<string, string> } } };
+    expect(claudeMcp.mcpServers.frogfarm.command).toBe("${FROGFARM_AGENT_BIN}");
+    expect(claudeMcp.mcpServers.frogfarm.args).toContain("--practice");
+    expect(claudeMcp.mcpServers.frogfarm.args).toContain("${FROGFARM_VAULT}");
+    expect(claudeMcp.mcpServers.frogfarm.env.OPERATOR_KEY_FILE).toContain("FROGFARM_OPERATOR_KEY_FILE");
+
+    const claudeSettings = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "examples/byo-agents/claude-code/.claude/settings.json"), "utf8"),
+    ) as { permissions: { allow: string[]; deny: string[] } };
+    expect(claudeSettings.permissions.allow).toContain("mcp__frogfarm");
+    expect(claudeSettings.permissions.allow).toContain("WebSearch");
+    expect(claudeSettings.permissions.deny).toContain("Edit");
+
+    const templatesReadme = readFileSync(path.join(REPO_ROOT, BYO_TEMPLATES_README_PATH), "utf8");
+    expect(templatesReadme).toContain("opencode --standalone");
+    expect(templatesReadme).toContain("opencode run --standalone");
+    expect(templatesReadme).toContain("11 tools");
+
+    // Polite live status region for copy feedback
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+
     // Zero secrets or host home paths
     expect(text).not.toMatch(/0x[a-fA-F0-9]{64}/);
     expect(text).not.toMatch(/\/Users\/|\/home\//);
 
-    // Trust strip links to Protections
+    // Trust strip links to Protections and describes optional price check honestly
     expect(html).toContain(`/vault?vault=${VAULT}&amp;tab=protections`);
+    const limitsPillar = BYO_TRUST_PILLARS.find((p) => p.id === "limits")!;
+    expect(limitsPillar.detail).toBe("Limits enforced on-chain; Chainlink price check on by default.");
+    expect(limitsPillar.detail).not.toContain("hold in the contract");
   });
 
   it("frames built-in Farmhands as Ready-made agents, labels starter templates honestly, and keeps custom out of ready-made compare", () => {
@@ -238,7 +296,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(hubHedera).toContain("Example news-dip starter");
     expect(hubHedera).not.toContain("Copy as template");
 
-    // Base Sepolia (84532): pairing and simulation
+    // Base Sepolia (84532): live in manifest
     const hubSepolia = stripTags(
       renderToStaticMarkup(
         createElement(AgentsHubView, {
@@ -248,8 +306,8 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
         }),
       ),
     );
-    expect(hubSepolia).toContain("Pair for simulation");
-    expect(hubSepolia).toContain("Pairing and simulation");
+    expect(hubSepolia).toContain("Connect your agent");
+    expect(hubSepolia).toContain("Live on Base Sepolia");
 
     // Base mainnet (8453): Not deployed yet across Hub, Templates, HomeHeroStage, Farmhands, and ByoPanel
     const hubMainnet = stripTags(
@@ -283,6 +341,69 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     );
     expect(byoPanelMainnet).toContain("Not deployed yet");
     expect(byoPanelMainnet).not.toContain("Pair your agent");
+
+    // Unavailable Pair tile on Hub uses a real disabled button with aria-describedby (never <div aria-disabled>)
+    const hubMainnetHtml = renderToStaticMarkup(createElement(AgentsHubView, { config: baseMainnet }));
+    expect(hubMainnetHtml).toContain("<button");
+    expect(hubMainnetHtml).toContain('aria-describedby="pair-unavailable-note"');
+    expect(hubMainnetHtml).not.toContain('<div class="ff-agents-quick-tile" aria-disabled="true"');
+
+    // AgentsSubnav gates Pair on Base mainnet and enables it on Hedera testnet / Base Sepolia
+    const subnavMainnet = renderToStaticMarkup(
+      createElement(AgentsSubnav, { active: "hub", chainId: baseMainnet.id, chainName: baseMainnet.name }),
+    );
+    expect(subnavMainnet).toContain('class="ff-agents-subnav-link is-disabled"');
+    expect(subnavMainnet).not.toContain('href="/agents/pair');
+
+    const subnavHedera = renderToStaticMarkup(
+      createElement(AgentsSubnav, { active: "hub", vault: VAULT, chainId: hedera.id, chainName: hedera.name }),
+    );
+    expect(subnavHedera).toContain(`href="/agents/pair?vault=${VAULT}"`);
+
+    // PairAgentView renders not-deployed gate on Base mainnet
+    const pairMainnetHtml = renderToStaticMarkup(
+      createElement(PairAgentView, {
+        config: baseMainnet,
+        canSign: false,
+        fragmentInput: "",
+        onFragmentSubmit: noop,
+        loading: false,
+        review: { kind: "empty" },
+        txState: { status: "idle" },
+        txCancelled: false,
+        onApplyTightening: noop,
+        onSign: noop,
+        gasAmount: "0.01",
+        onGasAmountChange: noop,
+        gasTxState: { status: "idle" },
+        gasTxCancelled: false,
+        onSendGas: noop,
+      }),
+    );
+    expect(pairMainnetHtml).toContain('data-byo-state="not-deployed"');
+    expect(stripTags(pairMainnetHtml)).toContain("Not deployed yet on Base.");
+
+    // HireWorkspace custom farmhand badge uses farmhandAvailabilityStatus (never hardcoded "Your own agent")
+    const customProfile = STRATEGY_ROSTER.find((item) => item.id === "custom")!;
+    expect(farmhandAvailabilityStatus(customProfile, undefined, baseMainnet.name, baseMainnet.id).badgeLabel).toBe(
+      "Not deployed yet",
+    );
+    expect(farmhandAvailabilityStatus(customProfile, undefined, baseSepolia.name, baseSepolia.id).badgeLabel).toBe(
+      "Your own agent",
+    );
+    expect(farmhandAvailabilityStatus(customProfile, undefined, hedera.name, hedera.id).badgeLabel).toBe(
+      "Your own agent",
+    );
+    const hireWorkspaceSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/HireWorkspace.tsx"), "utf8");
+    expect(hireWorkspaceSrc).not.toMatch(/item\.id === "custom"\s*\?\s*"Your own agent"/);
+
+    // No leftover "hire or copy" phrasing in metadata, routes, or docs
+    const layoutSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/app/layout.tsx"), "utf8");
+    expect(layoutSrc.toLowerCase()).not.toContain("hire or copy");
+    const routesSrc = readFileSync(path.join(REPO_ROOT, "apps/web/src/config/routes.ts"), "utf8");
+    expect(routesSrc.toLowerCase()).not.toContain("copy as templates");
+    const agentsDoc = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/the-agents.md"), "utf8");
+    expect(agentsDoc).toContain("Every host starter begins in practice mode");
   });
 
   it("only reports clipboard copy success when writeText exists and resolves", async () => {
@@ -318,7 +439,7 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
     expect(landingHtml).toContain("/farmhands?farmhand=trench-digger");
   });
 
-  it("enforces copy rules across TypeScript copy modules (byoTemplates.ts and farmhandRoster.ts)", () => {
+  it("enforces copy rules and the one-AI cap across all BYO-first TS/TSX modules and docs", () => {
     const proseRules: Array<[string, RegExp]> = [
       ["parentheses", /[()]/],
       ["em or en dash", /[—–]/],
@@ -327,31 +448,66 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
       ["APY", /\bAPY\b/i],
       ["hype", /\b(?:guaranteed|risk[-\s]+free|AI-powered)\b/i],
     ];
+    const codeAttribute =
+      /^(?:className|style|id|key|ref|href|src|srcSet|media|d|transform|patternTransform|viewBox|clipPath|fill|stroke|htmlFor|role|data-.+|aria-(?:controls|describedby|labelledby))$/;
     const failures: string[] = [];
-    for (const rel of ["apps/web/src/lib/byoTemplates.ts", "apps/web/src/lib/farmhandRoster.ts"]) {
+    let aiCount = 0;
+    const files = [
+      "apps/web/src/lib/byoTemplates.ts",
+      "apps/web/src/lib/farmhandRoster.ts",
+      "apps/web/src/components/AgentsSubnav.tsx",
+      "apps/web/src/components/TrustStrip.tsx",
+      "apps/web/src/screens/AgentsHubScreen.tsx",
+      "apps/web/src/screens/AgentTemplatesScreen.tsx",
+      "apps/web/src/screens/FarmhandsScreen.tsx",
+      "apps/web/src/screens/FarmMapScreen.tsx",
+      "apps/web/src/screens/Landing.tsx",
+      "apps/web/src/screens/PairAgentScreen.tsx",
+    ];
+    for (const rel of files) {
       const source = readFileSync(path.join(REPO_ROOT, rel), "utf8");
-      const parsed = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const kind = rel.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+      const parsed = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, kind);
+      const checkText = (text: string) => {
+        const norm = text.replace(/\s+/g, " ").trim();
+        if (!norm) return;
+        for (const [rule, pattern] of proseRules) {
+          if (pattern.test(norm)) failures.push(`${rel} [${rule}] ${norm}`);
+        }
+        aiCount += norm.match(/\bAI\b/g)?.length ?? 0;
+      };
       const visit = (node: ts.Node) => {
         if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
-        if (ts.isStringLiteralLike(node)) {
+        if (ts.isJsxAttribute(node) && codeAttribute.test(node.name.getText(parsed))) return;
+        if (ts.isTemplateExpression(node)) {
+          checkText([node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("…"));
+        } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
           const parent = node.parent;
           const isCodeId =
             ("name" in parent && parent.name === node) ||
             (ts.isCaseClause(parent) && parent.expression === node) ||
             (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
             (ts.isBinaryExpression(parent) && /^(?:===?|!==?)$/.test(parent.operatorToken.getText(parsed)));
-          if (!isCodeId) {
-            const text = node.text.replace(/\s+/g, " ").trim();
-            for (const [rule, pattern] of proseRules) {
-              if (pattern.test(text)) failures.push(`${rel} [${rule}] ${text}`);
-            }
-          }
+          if (!isCodeId) checkText(node.text);
         }
         ts.forEachChild(node, visit);
       };
       visit(parsed);
     }
+    const agentsDocRaw = readFileSync(path.join(REPO_ROOT, "apps/web/content/docs/the-agents.md"), "utf8");
+    const { frontmatter, blocks } = parseMarkdown(agentsDocRaw);
+    const agentsDocPlain = [
+      frontmatter.title ?? "",
+      frontmatter.eyebrow ?? "",
+      frontmatter.summary ?? "",
+      blocksToPlainText(blocks),
+    ].join("\n");
+    for (const [rule, pattern] of proseRules) {
+      if (pattern.test(agentsDocPlain)) failures.push(`the-agents.md [${rule}]`);
+    }
+    aiCount += agentsDocPlain.match(/\bAI\b/g)?.length ?? 0;
     expect(failures, failures.join("\n")).toEqual([]);
+    expect(aiCount).toBeLessThanOrEqual(1);
   });
 
   it("keeps apps/web/src/styles/byo-home.css strictly token-only with zero hardcoded colors", () => {

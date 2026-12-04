@@ -11,7 +11,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/agents/pair", title: "Pair your agent", description: "Review a signed pairing link, match the 4-word code, and set on-chain limits.", icon: "permit" },
   { path: "/agents/templates", title: "Agent templates", description: "OpenCode and Claude Code starters plus swappable trading strategies.", icon: "book" },
   { path: "/inbox", title: "Agent requests", description: "Approve or decline signed permission requests from your own agent.", icon: "journal" },
-  { path: "/farmhands", title: "Ready-made agents · Weathervane & Trench Digger", description: "Built-in Farmhands you can hire directly or copy as templates.", icon: "seed" },
+  { path: "/farmhands", title: "Ready-made agents · Weathervane & Trench Digger", description: "Built-in Farmhands you can hire on testnet or compare with simplified starter templates.", icon: "seed" },
   { path: "/", title: "Home · bring your own agent", description: "Connect your trading agent or view your vaults and balances.", icon: "leaf" },
   { path: "/vault", title: "Vault · your funds & protections", description: "Deposit, balances, protections, permissions, agent status, and activity.", icon: "layers" },
   { path: "/deploy", title: "Create vault", description: "Deploy a new personal FrogVault, or add an existing factory-verified vault.", icon: "plus" },

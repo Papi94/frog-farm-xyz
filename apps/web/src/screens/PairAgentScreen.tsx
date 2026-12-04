@@ -43,6 +43,7 @@ import { reviewPairingFragment, type GrantTightening, type ReviewContext } from 
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { checkLinkTime, verifyPairingBundle, type VerifiedPairing } from "@/lib/byo/verify";
 import { deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
 import { useTx, useVaultState } from "@/lib/hooks";
 import { txFlowPhase, txHashOf } from "@/lib/journey";
@@ -333,6 +334,7 @@ export function PairAgentView({
 
   const phase = txFlowPhase(txState);
   const txHash = txHashOf(txState);
+  const byo = byoChainAvailability(config.id, config.name);
 
   const handlePasteSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -384,6 +386,32 @@ export function PairAgentView({
         <section className="barn-hero-card">
           <div className="byo-section-body">
             <FieldLoading label="Verifying pairing link and reading vault state" />
+          </div>
+        </section>
+      ) : review.kind === "empty" && !byo.canPair ? (
+        <section className="barn-hero-card" data-byo-state="not-deployed">
+          <header className="barn-hero-rail">
+            <ByoBadge showArt compact />
+            <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+          </header>
+          <div className="byo-section-body">
+            <Notice kind="info">
+              <strong>{byo.badgeLabel} on {config.name}.</strong> {byo.detail}
+            </Notice>
+            <div className="actions">
+              {onSwitchNetwork && (
+                <button
+                  type="button"
+                  className="game-btn game-btn-gold game-btn-sm"
+                  onClick={() => onSwitchNetwork(296)}
+                >
+                  Use Hedera testnet
+                </button>
+              )}
+              <Link className="game-btn game-btn-wood game-btn-sm" href="/agents/templates">
+                <Icon name="book" /> Starter templates
+              </Link>
+            </div>
           </div>
         </section>
       ) : review.kind === "empty" ? (
@@ -1276,7 +1304,7 @@ export function PairAgentScreen() {
 
   return (
     <div className="ff-agents-page">
-      <AgentsSubnav active="pair" vault={navVault} />
+      <AgentsSubnav active="pair" vault={navVault} chainId={config.id} chainName={config.name} />
       <PairAgentView
       config={config}
       account={account}

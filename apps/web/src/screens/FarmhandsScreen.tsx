@@ -301,7 +301,7 @@ export function FarmhandsBody({
 
   return (
     <div className="fh-page-stack">
-      <AgentsSubnav active="ready-made" vault={vault} />
+      <AgentsSubnav active="ready-made" vault={vault} chainId={config.id} chainName={config.name} />
 
       <PageHeading
         eyebrow="Ready-made agents"

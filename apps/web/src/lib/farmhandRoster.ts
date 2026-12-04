@@ -57,7 +57,7 @@ export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet and Base Sepolia. The hosted runner checks each hired vault every 5 minutes.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY =
-  "Live on Hedera testnet; pairing and simulation on Base Sepolia. Not deployed on mainnets yet.";
+  "Live on Hedera testnet and Base Sepolia. Not deployed on mainnets yet.";
 
 export interface ByoChainAvailability {
   status: "live" | "live-limited" | "not-deployed";
@@ -133,7 +133,7 @@ export function hostedAvailabilityForChain(
   if (blocked) return blocked;
   if (config.hostedRunnerLive) return hostedRunnerLiveSentence(config.name);
   if (config.testnet) {
-    return `Live on ${config.name}. Permissions and hosted Farmhands run on-chain.`;
+    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
   }
   return "";
 }

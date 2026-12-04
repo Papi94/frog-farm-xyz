@@ -274,10 +274,11 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byoStatus.badgeLabel).toBe("Your own agent");
     expect(byoStatus.hireable).toBe(false);
 
-    // Base Sepolia is pairing + simulation per manifest; mainnets are Not deployed yet.
+    // Base Sepolia is live in manifest; mainnets are Not deployed yet.
     const byoBaseSepolia = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base Sepolia", 84532);
-    expect(byoBaseSepolia.stageLabel).toBe("Pairing and simulation on Base Sepolia");
-    expect(byoBaseSepolia.ctaLabel).toBe("Pair for simulation");
+    expect(byoBaseSepolia.stageLabel).toBe("Pair on Base Sepolia");
+    expect(byoBaseSepolia.ctaLabel).toBe("Pair your agent");
+    expect(byoBaseSepolia.badgeLabel).toBe("Your own agent");
 
     const byoMainnet = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base", 8453);
     expect(byoMainnet.stageLabel).toBe("Not deployed yet");
@@ -286,9 +287,9 @@ describe("farmhandRoster copy and pure status derivation", () => {
 
     expect(byoChainAvailability(296, "Hedera testnet").canPair).toBe(true);
     expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
-      status: "live-limited",
+      status: "live",
       canPair: true,
-      badgeLabel: "Pairing and simulation",
+      badgeLabel: "Live on Base Sepolia",
     });
     expect(byoChainAvailability(8453, "Base")).toMatchObject({
       status: "not-deployed",

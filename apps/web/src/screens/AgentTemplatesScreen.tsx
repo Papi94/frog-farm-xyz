@@ -52,21 +52,29 @@ export async function copyToClipboard(
  */
 export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: AgentTemplatesViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyAnnouncement, setCopyAnnouncement] = useState("");
   const hosts = buildHostTemplates(vault);
   const pairHref = vaultHref("/agents/pair", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
   const byo = byoChainAvailability(config.id, config.name);
 
-  const copyText = async (id: string, text: string) => {
+  const copyText = async (id: string, text: string, label: string) => {
     const ok = await copyToClipboard(text);
-    if (!ok) return;
+    if (!ok) {
+      setCopyAnnouncement(`Could not copy ${label}. Select the text to copy it.`);
+      return;
+    }
     setCopiedId(id);
+    setCopyAnnouncement(`Copied ${label} to clipboard.`);
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };
 
   return (
     <div className="ff-agents-page">
-      <AgentsSubnav active="templates" vault={vault} />
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {copyAnnouncement}
+      </div>
+      <AgentsSubnav active="templates" vault={vault} chainId={config.id} chainName={config.name} />
 
       <PageHeading
         eyebrow="Starter templates"
@@ -123,7 +131,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
             <button
               type="button"
               className="ff-tpl-pill"
-              onClick={() => void copyText("readme-path", BYO_TEMPLATES_README_PATH)}
+              onClick={() => void copyText("readme-path", BYO_TEMPLATES_README_PATH, "templates README path")}
               title={`Copy repo path · ${BYO_REPO_NOTE}`}
             >
               <Icon name={copiedId === "readme-path" ? "check" : "copy"} />
@@ -162,7 +170,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
                   <button
                     type="button"
                     className="ff-tpl-file-chip"
-                    onClick={() => void copyText(dirCopyKey, `${host.repoDir}/`)}
+                    onClick={() => void copyText(dirCopyKey, `${host.repoDir}/`, `${host.name} folder path`)}
                     title={`Copy folder path · ${BYO_REPO_NOTE}`}
                   >
                     <span className="mono">{host.repoDir}/</span>
@@ -178,7 +186,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
                         key={file.path}
                         type="button"
                         className="ff-tpl-file-chip"
-                        onClick={() => void copyText(fileCopyKey, file.path)}
+                        onClick={() => void copyText(fileCopyKey, file.path, `${file.label} path`)}
                         title={`${file.role} · ${BYO_REPO_NOTE}`}
                       >
                         <span className="mono">{file.path}</span>
@@ -213,7 +221,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
                           <button
                             type="button"
                             className="game-btn game-btn-parchment game-btn-sm ff-tpl-copy-btn"
-                            onClick={() => void copyText(copyKey, step.command!)}
+                            onClick={() => void copyText(copyKey, step.command!, `${host.name} step ${step.number} commands`)}
                           >
                             <Icon name={copiedId === copyKey ? "check" : "copy"} />{" "}
                             {copiedId === copyKey ? "Copied" : "Copy"}
@@ -276,7 +284,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
                   <button
                     type="button"
                     className="game-btn game-btn-parchment game-btn-sm ff-tpl-copy-btn"
-                    onClick={() => void copyText(copyKey, strategy.copyCommand)}
+                    onClick={() => void copyText(copyKey, strategy.copyCommand, `${strategy.name} copy command`)}
                   >
                     <Icon name={copiedId === copyKey ? "check" : "copy"} />{" "}
                     {copiedId === copyKey ? "Copied" : "Copy"}
@@ -287,7 +295,7 @@ export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: Age
                   <button
                     type="button"
                     className="ff-tpl-file-chip"
-                    onClick={() => void copyText(`path-${strategy.id}`, strategy.repoPath)}
+                    onClick={() => void copyText(`path-${strategy.id}`, strategy.repoPath, `${strategy.name} file path`)}
                     title={`Copy repo path · ${BYO_REPO_NOTE}`}
                   >
                     <span className="mono">{strategy.repoPath}</span>

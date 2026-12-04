@@ -73,6 +73,7 @@ func TestPinnedMatchesDeployRecords(t *testing.T) {
 		ChainID uint64 `json:"chainId"`
 		RPCURL  string `json:"rpcUrl"`
 		Uniswap struct {
+			QuoterV2     string `json:"quoterV2"`
 			StaticRoutes []struct {
 				From, To, Encoding, Path string
 			} `json:"staticRoutes"`
@@ -160,6 +161,10 @@ func TestPinnedMatchesDeployRecords(t *testing.T) {
 	}
 	eqAddr(t, "84532 factory", b.Factory, baseSepolia.FrogVaultFactory)
 	eqAddr(t, "84532 adapter", b.Adapters[0].Address, baseSepolia.UniswapV3Adapter)
+	eqAddr(t, "84532 QuoterV2", b.QuoterV2, baseCfg.Uniswap.QuoterV2)
+	if b.Adapters[0].Quote != QuoteUniswapV3 || h.QuoterV2 != (common.Address{}) {
+		t.Error("84532 must quote through QuoterV2, and 296 has none")
+	}
 	eqAddr(t, "84532 adapter (pool record)", b.Adapters[0].Address, baseSepoliaPool.UniswapV3Adapter)
 	var baseDemoAdapter string
 	_ = json.Unmarshal(chains.Chains["84532"].Demo["uniswapV3Adapter"], &baseDemoAdapter)

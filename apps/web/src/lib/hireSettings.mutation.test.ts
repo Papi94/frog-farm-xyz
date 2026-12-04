@@ -13,7 +13,18 @@ const hedera = getHireRegistry(hederaTestnetConfig);
 const [btc] = hedera.assets;
 const eth = { ...btc, symbol: "tETH", address: "0x4444444444444444444444444444444444444444" } as const;
 const registry = { ...hedera, assets: [btc, eth] };
-const base = getHireRegistry(baseSepoliaConfig);
+const base = getHireRegistry({
+  ...baseSepoliaConfig,
+  uniswapV3: baseSepoliaConfig.uniswapV3
+    ? {
+        ...baseSepoliaConfig.uniswapV3,
+        pools: [
+          ...baseSepoliaConfig.uniswapV3.pools,
+          { ...baseSepoliaConfig.uniswapV3.pools[0], fee: 3000 },
+        ],
+      }
+    : undefined,
+});
 
 function snapshot(registry: HireRegistry): HireSnapshot {
   return {
@@ -103,7 +114,7 @@ it("signs only hosted Advanced controls and rejects a fee that cannot affect the
   for (const token of [draft.stableAddress, draft.basket[0].address]) {
     expect(build(draft, { spreadBps: { [token]: 90 } }, base).transaction.data).not.toBe(start.transaction.data);
   }
-  expect(build(draft, { v3Fee: 500 }, base).transaction.data).not.toBe(start.transaction.data);
+  expect(build(draft, { v3Fee: 3000 }, base).transaction.data).not.toBe(start.transaction.data);
   expect(() => build(draft, { spreadBps: { [draft.stableAddress]: 120 } }, base)).toThrow("Confirm Advanced");
   expect(build(draft, { spreadBps: { [draft.stableAddress]: 120 }, confirmed: true }, base).transaction.data).not.toBe(start.transaction.data);
   expect(() => build(makeDraft("weathervane"), { v3Fee: 500 })).toThrow("cannot be signed");

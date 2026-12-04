@@ -23,12 +23,14 @@ import type { VaultState } from "./chainReads";
 import {
   DEFAULT_GUARD_CONFIG,
   GUARD_BOUNDS,
+  readGuardProfile,
   readGuardSettings,
   resetGuardConfigTx,
   setGuardConfigTx,
   setGuardConfigVaultCall,
   validateGuardConfig,
   type GuardConfig,
+  type GuardProfile,
   type GuardSettings,
 } from "./guardSettings";
 import {
@@ -147,6 +149,7 @@ export type GuardProbeState =
       adapter: Address;
       label: string;
       settings: GuardSettings;
+      profile?: GuardProfile;
     }
   | {
       status: "coming";
@@ -623,6 +626,10 @@ export function buildProtectionsPlan(input: {
   }
 
   let guardUpdate: ProtectionsTransactionPlan["guardUpdate"];
+  const guardProfile: GuardProfile =
+    guardProbe.status === "active" && guardProbe.profile
+      ? guardProbe.profile
+      : { oracleRequired: false };
   if (guardProbe.status === "active") {
     if (draft.resetGuardToDefaults) {
       if (!guardProbe.settings.isDefault) {
@@ -635,12 +642,21 @@ export function buildProtectionsPlan(input: {
     } else {
       const parsedGuard = parseGuardDraft(draft.guard);
       issues.push(...parsedGuard.issues);
-      if (parsedGuard.config && !sameGuardConfig(parsedGuard.config, guardProbe.settings.config)) {
-        guardUpdate = {
-          adapter: getAddress(guardProbe.adapter),
-          mode: "set",
-          config: parsedGuard.config,
-        };
+      if (parsedGuard.config) {
+        const profileErrors = validateGuardConfig(parsedGuard.config, guardProfile);
+        if (profileErrors.oracleCheckDisabled) {
+          issues.push({
+            scope: "guard",
+            field: "oracleCheckDisabled",
+            message: `Pool vs Chainlink check: ${profileErrors.oracleCheckDisabled}.`,
+          });
+        } else if (!sameGuardConfig(parsedGuard.config, guardProbe.settings.config)) {
+          guardUpdate = {
+            adapter: getAddress(guardProbe.adapter),
+            mode: "set",
+            config: parsedGuard.config,
+          };
+        }
       }
     }
   }
@@ -708,7 +724,7 @@ export function buildProtectionsPlan(input: {
     const guardCallData =
       guardUpdate.mode === "reset"
         ? encodeResetGuardVaultCall(guardUpdate.adapter, vault)
-        : setGuardConfigVaultCall(guardUpdate.adapter, vault, guardUpdate.config);
+        : setGuardConfigVaultCall(guardUpdate.adapter, vault, guardUpdate.config, guardProfile);
     const data = encodeMulticall([setTokensData, guardCallData]);
     const tokenNames = changedTokens.map((t) => symbolFor(t.token)).join(" and ");
     return {
@@ -751,7 +767,7 @@ export function buildProtectionsPlan(input: {
   const tx =
     gu.mode === "reset"
       ? resetGuardConfigTx(gu.adapter, vault)
-      : setGuardConfigTx(gu.adapter, vault, gu.config);
+      : setGuardConfigTx(gu.adapter, vault, gu.config, guardProfile);
   return {
     issues: [],
     hasChanges: true,
@@ -946,11 +962,13 @@ export async function probeVaultGuardSettings(
   for (const adapter of candidates) {
     try {
       const settings = await readGuardSettings(client, adapter.address, state.address);
+      const profile = await readGuardProfile(client, adapter.address).catch(() => ({ oracleRequired: false }));
       return {
         status: "active",
         adapter: adapter.address,
         label: adapterLabel(config, adapter.address),
         settings,
+        profile,
       };
     } catch (error) {
       // Plain UniswapV3Adapter has no guardSettings(address) function and reverts on static call.
