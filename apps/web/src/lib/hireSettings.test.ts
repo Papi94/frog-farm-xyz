@@ -1,6 +1,7 @@
 import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { getChainConfig, type TokenInfo } from "@/config/chains";
+import { decodeSettingsSuffix } from "@/farmhands/settings/suffix";
 import {
   buildCanonicalSettings,
   buildHireContractHeadline,
@@ -46,7 +47,11 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(bundle?.payload.farmhand).toBe("weathervane");
     expect(bundle?.payload.stable).toBe(USDC.toLowerCase());
     expect(bundle?.hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(bundle?.dataSuffix).toMatch(/^0x[0-9a-f]+$/);
     expect(bundle?.canonicalJson).not.toContain(USDC); // lowercase address required by schema
+    const decoded = decodeSettingsSuffix(bundle!.dataSuffix!);
+    expect(decoded.settingsHash).toBe(bundle!.hash);
+    expect(decoded.canonicalJson).toBe(bundle!.canonicalJson);
   });
 
   it("provides gentle inline validation and one-click fixes for Weathervane target total and trim line", () => {
@@ -86,9 +91,19 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
 
     // Buy size above per-trade cap gets a one-click fix
     const tooLarge = { ...draft, buySize: "999" };
-    const capIssue = validateHireSettings(tooLarge).find((i) => i.id === "td-buy-size-cap");
+    const capIssue = validateHireSettings(tooLarge, { chainId: 296, stableDecimals: 6 }).find((i) => i.id === "td-buy-size-cap");
     expect(capIssue?.fix).toBeDefined();
-    expect(validateHireSettings(capIssue!.fix!.apply(tooLarge))).toEqual([]);
+    expect(validateHireSettings(capIssue!.fix!.apply(tooLarge), { chainId: 296, stableDecimals: 6 })).toEqual([]);
+
+    // Cooldown must align with whole 6-hour permit windows (hireCadenceIssue)
+    const badCooldown = { ...draft, cooldownHours: 5 };
+    const cadenceIssue = validateHireSettings(badCooldown, { chainId: 296, stableDecimals: 6 }).find((i) => i.field === "cooldownHours");
+    expect(cadenceIssue?.fix).toBeDefined();
+    expect(validateHireSettings(cadenceIssue!.fix!.apply(badCooldown), { chainId: 296, stableDecimals: 6 })).toEqual([]);
+
+    // Precision beyond settlement decimals caught by readFarmhandSettings
+    const badPrecision = { ...draft, buySize: "25.1234567" };
+    expect(validateHireSettings(badPrecision, { chainId: 296, stableDecimals: 6 }).some((i) => i.field === "buySize")).toBe(true);
   });
 
   it("marks Blue Chip as Base mainnet coming later with a one-click switch to Weathervane", () => {

@@ -15,18 +15,21 @@ import { SpotArt } from "@/components/SpotArt";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, findFeed, findToken, type ChainConfig } from "@/config/chains";
+import { useCurrentFarmhandSettings, useHireFarmhand } from "@/farmhands/settings/hooks";
+import type { HireReview } from "@/farmhands/settings/prepare";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import { parseAmount } from "@/lib/format";
 import {
+  buildBasketPermitOptions,
   buildCanonicalSettings,
   createInitialHireDraft,
   type HireFarmhandId,
   type HireSettingsDraft,
 } from "@/lib/hireSettings";
-import { useTx } from "@/lib/hooks";
+import { useActivity, useTx } from "@/lib/hooks";
 import { extractConfirmedGrants, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
 import { buildSetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
@@ -61,6 +64,7 @@ const ENCODING_LABEL: Record<RouteEncoding, string> = {
 
 interface BuiltReview extends HireReviewSnapshot {
   calls?: VaultCall[];
+  hireReview?: HireReview;
 }
 
 function parseInitialFarmhand(rawFarmhand: string | null, customOperator: boolean, hasKnownOperator: boolean): HireFarmhandId {
@@ -129,6 +133,16 @@ function HireController({
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
+  const hire = useHireFarmhand({
+    config,
+    vault: state.address,
+    account: scope.account,
+    ownerActions: scope.ownerActions,
+  });
+  const activity = useActivity(config, state.address);
+  const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
+    activity: activity.data?.items,
+  });
   const fieldId = useId();
 
   const operatorAddress = config.farmhandOperator;
@@ -139,14 +153,18 @@ function HireController({
       : operatorAddress;
 
   const initialFarmhand = parseInitialFarmhand(rawFarmhand, customOperator, Boolean(knownOperator));
-  const stableDefault = config.tokens.find((t) => /USD/i.test(t.symbol)) ?? config.tokens[0];
-  const initialAssets = config.tokens.filter((t) => t.address.toLowerCase() !== stableDefault?.address.toLowerCase()).slice(0, 1);
+  const stableDefault = hire.registry.settlement ?? config.tokens.find((t) => /USD/i.test(t.symbol)) ?? config.tokens[0];
+  const initialAssets =
+    hire.registry.assets.length > 0
+      ? hire.registry.assets.slice(0, 1)
+      : config.tokens.filter((t) => t.address.toLowerCase() !== stableDefault?.address.toLowerCase()).slice(0, 1);
 
   const [draft, setDraft] = useState<HireSettingsDraft>(() =>
     createInitialHireDraft({ farmhand: initialFarmhand, stable: stableDefault, initialAssets }),
   );
   const [customOperatorAddress, setCustomOperatorAddress] = useState("");
   const [advancedForm, setAdvancedForm] = useState<WizardForm>(() => initialWizardForm(config));
+  const [advancedConfirmed, setAdvancedConfirmed] = useState(false);
   const [review, setReview] = useState<BuiltReview | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
@@ -154,11 +172,12 @@ function HireController({
   const [completion, setCompletion] = useState<HireCompletionState>(null);
   const [checkingAgain, setCheckingAgain] = useState(false);
 
-  const draftKey = JSON.stringify({ draft, customOperatorAddress, advancedForm });
+  const draftKey = JSON.stringify({ draft, customOperatorAddress, advancedForm, advancedConfirmed });
   const currentReview = review?.key === draftKey ? review : null;
 
   const updateDraft = (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => {
     setDraft((prev) => updater(prev));
+    hire.clearReview();
     setAcknowledged(false);
   };
 
@@ -168,6 +187,7 @@ function HireController({
       patch(next);
       return next;
     });
+    hire.clearReview();
     setAcknowledged(false);
   };
 
@@ -367,6 +387,77 @@ function HireController({
     setReviewError(undefined);
     setAcknowledged(false);
     try {
+      const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+      if (isHostedBasket) {
+        const bundle = buildCanonicalSettings(draft, config.id);
+        if (!bundle) {
+          setReview({ key: draftKey, errors: ["Choose a settlement token and at least one basket asset."], warnings: [] });
+          return;
+        }
+        const options = buildBasketPermitOptions(draft, advancedForm, advancedConfirmed);
+        const hireReview = await hire.prepareHire(bundle.payload, options, knownOperator);
+        const blockingErrors = hireReview.checks
+          .filter((c) => c.severity === "blocking" && c.code !== "simulation-failed")
+          .map((c) => c.text);
+        const warnings = hireReview.checks.filter((c) => c.severity === "warning").map((c) => c.text);
+        const simFailedCheck = hireReview.checks.find((c) => c.code === "simulation-failed");
+        const simulation: BuiltReview["simulation"] =
+          hireReview.simulation === "passed"
+            ? { ok: true }
+            : hireReview.simulation === "failed"
+              ? { ok: false, error: simFailedCheck?.text ?? "Transaction simulation failed." }
+              : !scope.ownerActions
+                ? { skipped: "Connect the vault owner wallet on this network to simulate." }
+                : undefined;
+
+        let preview: BuiltReview["preview"];
+        if (hireReview.permit && hireReview.transaction && hire.registry.adapter) {
+          const setupInput: SetupInput = {
+            adapter: hire.registry.adapter.address,
+            adapterEnabled: true,
+            tokens: hireReview.permit.tokenSettings,
+            grants: hireReview.permit.grants.map((g) => g.params),
+          };
+          const tokenMeta = (t: Address) => {
+            const regTok =
+              hire.registry.settlement?.address.toLowerCase() === t.toLowerCase()
+                ? hire.registry.settlement
+                : hire.registry.assets.find((a) => a.address.toLowerCase() === t.toLowerCase());
+            const onChain = state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase());
+            const symbol = regTok?.symbol ?? onChain?.symbol;
+            return symbol ? { symbol, decimals: regTok?.decimals ?? onChain?.decimals } : undefined;
+          };
+          preview = buildSetupPreview(setupInput, {
+            chainId: config.id,
+            chainName: config.name,
+            vault: state.address,
+            nowSeconds: state.nowSeconds,
+            tokenMeta,
+            feedLabel: (f) => findFeed(config, f)?.description,
+            adapterLabel: (a) => adapterInfo(config, a)?.label,
+            routesByHash: routesByHash(hireReview.permit.grants),
+            existingTokenConfig: (t) => state.tokens.find((v) => v.address.toLowerCase() === t.toLowerCase())?.config,
+            firstGrantId: state.nextGrantId,
+            existingGrants: state.grants,
+          });
+        }
+
+        setReview({
+          key: draftKey,
+          errors: blockingErrors,
+          warnings,
+          calls: hireReview.transaction?.calls,
+          preview,
+          simulation,
+          checks: hireReview.checks,
+          limitsStatement: hireReview.permit?.limits.statement,
+          transaction: hireReview.transaction,
+          canSign: hireReview.canSign,
+          hireReview,
+        });
+        return;
+      }
+
       if (!client) throw new Error("Could not connect to the chain RPC.");
       const [nowSeconds, nextGrantId] = await Promise.all([
         client.getBlock().then((b) => b.timestamp),
@@ -476,21 +567,24 @@ function HireController({
 
   const sign = async () => {
     if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
+    if (currentReview.hireReview && !currentReview.hireReview.canSign) return;
     const expectedFirstId = state.nextGrantId;
     const strategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand);
     const operatorName = draft.farmhand === "custom" ? "Your operator" : strategy?.name ?? "Weathervane";
     const isKnownFarmhand = draft.farmhand !== "custom";
     const bundle = buildCanonicalSettings(draft, config.id);
-    const data = currentReview.calls.map((c) => c.data);
-    const outcome = await tx.run(config.id, () =>
-      writeContract(wagmiConfig, {
-        chainId: config.id,
-        address: state.address,
-        abi: frogVaultAbi,
-        functionName: "multicall",
-        args: [data],
-      }),
-    );
+
+    const outcome = currentReview.hireReview
+      ? await hire.sign(currentReview.hireReview)
+      : await tx.run(config.id, () =>
+          writeContract(wagmiConfig, {
+            chainId: config.id,
+            address: state.address,
+            abi: frogVaultAbi,
+            functionName: "multicall",
+            args: [currentReview.calls!.map((c) => c.data)],
+          }),
+        );
     if (wasSubmitted(outcome)) {
       setReview(null);
       setAcknowledged(false);
@@ -503,10 +597,11 @@ function HireController({
           operatorName,
           isKnownFarmhand,
           settingsSchemaId: bundle?.schemaId,
-          settingsHash: bundle?.hash,
+          settingsHash: currentReview.transaction?.settingsHash ?? bundle?.hash,
           assetCount: draft.basket.length,
         });
         void scope.state.refetch();
+        void currentSettingsQuery.refetch();
       } else if (outcome.kind === "unconfirmed") {
         setCompletion({
           kind: "unconfirmed",
@@ -560,12 +655,16 @@ function HireController({
     setCompletion(null);
     setReview(null);
     setAcknowledged(false);
+    hire.clearReview();
+    hire.tx.reset();
     tx.reset();
   };
 
   const adapter = adapterInfo(config, advancedForm.adapter);
   const v4Pool = config.uniswapV4?.pools[advancedForm.grant.v4Pool];
-  const phase = txFlowPhase(tx.state);
+  const activeTx = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger" ? hire.tx : tx;
+  const phase = txFlowPhase(activeTx.state);
+  const hasHighSpread = advancedForm.tokens.some((row) => Number(row.spreadBps || DEFAULT_SPREAD_BPS) > DEFAULT_SPREAD_BPS);
 
   const advancedBody = (
     <div className="stack">
@@ -674,6 +773,22 @@ function HireController({
             onChange={(patch) => updateAdvanced((f) => patch(f.tokens[i]))}
           />
         ))}
+        {hasHighSpread && (
+          <Notice kind="warning">
+            <label className="flow-check">
+              <input
+                type="checkbox"
+                checked={advancedConfirmed}
+                onChange={(e) => {
+                  setAdvancedConfirmed(e.target.checked);
+                  hire.clearReview();
+                  setAcknowledged(false);
+                }}
+              />
+              <span>Confirm spreads above {DEFAULT_SPREAD_BPS} bps for this permission batch.</span>
+            </label>
+          </Notice>
+        )}
         <CustomTokenAdder
           config={config}
           existing={advancedForm.tokens.map((t) => t.address.toLowerCase())}
@@ -696,10 +811,12 @@ function HireController({
       customOperatorAddress={customOperatorAddress}
       onCustomOperatorChange={(next) => {
         setCustomOperatorAddress(next);
+        hire.clearReview();
         setAcknowledged(false);
       }}
       draft={draft}
       onDraftChange={updateDraft}
+      currentSettings={currentSettingsQuery.data?.settings}
       review={currentReview}
       reviewing={reviewing}
       reviewError={reviewError}
@@ -707,10 +824,10 @@ function HireController({
       onAcknowledgedChange={setAcknowledged}
       onBuildReview={() => void runReview()}
       onSign={() => void sign()}
-      txState={tx.state}
-      txBusy={tx.busy}
+      txState={activeTx.state}
+      txBusy={activeTx.busy}
       inFlightPhase={phase === "in-flight"}
-      inFlightHash={txHashOf(tx.state)}
+      inFlightHash={txHashOf(activeTx.state)}
       completion={completion}
       checkingAgain={checkingAgain}
       onCheckAgain={() => void checkUnconfirmed()}

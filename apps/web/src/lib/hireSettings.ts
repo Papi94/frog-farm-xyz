@@ -1,8 +1,12 @@
 import { keccak256, toBytes, type Address, type Hex } from "viem";
 import type { ChainConfig, TokenInfo } from "@/config/chains";
+import type { BasketAdjust, BasketPermitOptions } from "@/farmhands/settings/basket";
+import { encodeSettingsSuffix } from "@/farmhands/settings/suffix";
+import { hireCadenceIssue, readFarmhandSettings, sanitizeFarmhandNotes } from "@/farmhands/settings/validation";
 import type { VaultState } from "./chainReads";
 import type { PermitPreset } from "./permit";
 import type { RouteAvailability } from "./routeAvailability";
+import type { WizardForm } from "./wizard";
 
 export type HireFarmhandId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
 export type ComfortTier = "careful" | "standard" | "busy";
@@ -136,6 +140,7 @@ export interface CanonicalSettingsBundle {
   payload: FarmhandSettingsPayload;
   canonicalJson: string;
   hash: Hex;
+  dataSuffix?: Hex;
 }
 
 /**
@@ -309,6 +314,25 @@ export function canonicalJsonString(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonString(v)}`).join(",")}}`;
 }
 
+function encodeBundle(
+  schemaId: "weathervane.v1" | "trench-digger.v1",
+  payload: FarmhandSettingsPayload,
+): CanonicalSettingsBundle {
+  try {
+    const encoded = encodeSettingsSuffix(payload);
+    return {
+      schemaId,
+      payload,
+      canonicalJson: encoded.canonicalJson,
+      hash: encoded.settingsHash,
+      dataSuffix: encoded.dataSuffix,
+    };
+  } catch {
+    const canonicalJson = canonicalJsonString(payload);
+    return { schemaId, payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
+  }
+}
+
 export function buildCanonicalSettings(
   draft: HireSettingsDraft,
   chainId: number,
@@ -317,7 +341,6 @@ export function buildCanonicalSettings(
   const stable = draft.stableAddress.toLowerCase();
 
   if (draft.farmhand === "weathervane") {
-    const trimmedNotes = draft.notes.trim();
     const payload: WeathervaneSettingsV1 = {
       schemaVersion: "1",
       farmhand: "weathervane",
@@ -333,10 +356,9 @@ export function buildCanonicalSettings(
       decisionModel: draft.decisionModel,
       newsCaution: draft.newsCaution,
       execution: draft.execution,
-      ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+      ...(draft.notes.length > 0 ? { notes: draft.notes } : {}),
     };
-    const canonicalJson = canonicalJsonString(payload);
-    return { schemaId: "weathervane.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
+    return encodeBundle("weathervane.v1", payload);
   }
 
   const payload: TrenchDiggerSettingsV1 = {
@@ -354,15 +376,64 @@ export function buildCanonicalSettings(
     priceSource: draft.priceSource,
     maxSourceGapPct: draft.maxSourceGapPct,
   };
-  const canonicalJson = canonicalJsonString(payload);
-  return { schemaId: "trench-digger.v1", payload, canonicalJson, hash: keccak256(toBytes(canonicalJson)) };
+  return encodeBundle("trench-digger.v1", payload);
+}
+
+/** Builds BasketPermitOptions for prepareHireReview from the user's Hire draft + Advanced overrides. */
+export function buildBasketPermitOptions(
+  draft: HireSettingsDraft,
+  advancedForm: WizardForm,
+  advancedConfirmed = false,
+): BasketPermitOptions {
+  const overrides: Record<string, BasketAdjust> = {};
+  const tokenByAddr = new Map(advancedForm.tokens.map((t) => [t.address.toLowerCase(), t]));
+  const stableToken = tokenByAddr.get(draft.stableAddress.toLowerCase());
+  const stableSpreadBps = stableToken ? Number(stableToken.spreadBps || 100) : undefined;
+  const v3Fee = advancedForm.grant.routeEncoding === "uniswap-v3-path" ? advancedForm.grant.fee : undefined;
+
+  for (const row of draft.basket) {
+    const key = row.address.toLowerCase();
+    const advToken = tokenByAddr.get(key);
+    const maxSpreadBps = advToken ? Number(advToken.spreadBps || 100) : undefined;
+    const buyCap = normalizeDecimalAmount(row.buyCap);
+    const buyBudget = normalizeDecimalAmount(row.buyBudget);
+    const executionsPerWindow = Math.max(1, Math.round(draft.maxTradesPerWindow));
+    overrides[key] = {
+      buy: {
+        capUsd: isValidCanonicalAmount(buyCap) ? buyCap : undefined,
+        budgetUsd: isValidCanonicalAmount(buyBudget) ? buyBudget : undefined,
+        executionsPerWindow,
+      },
+      ...(draft.farmhand !== "trench-digger"
+        ? {
+            sell: {
+              capUsd: isValidCanonicalAmount(buyCap) ? buyCap : undefined,
+              budgetUsd: isValidCanonicalAmount(buyBudget) ? buyBudget : undefined,
+              executionsPerWindow,
+            },
+          }
+        : {}),
+      maxSpreadBps,
+      v3Fee,
+    };
+  }
+
+  return {
+    comfort: comfortToPreset(draft.comfort),
+    overrides,
+    stableSpreadBps,
+    advancedConfirmed,
+  };
 }
 
 /**
  * Validates every schema and cross-field rule for the selected Farmhand, returning gentle
  * plain-language messages and one-click fixes wherever possible.
  */
-export function validateHireSettings(draft: HireSettingsDraft): HireValidationIssue[] {
+export function validateHireSettings(
+  draft: HireSettingsDraft,
+  context: { chainId?: number; stableDecimals?: number } = {},
+): HireValidationIssue[] {
   const issues: HireValidationIssue[] = [];
 
   if (!draft.stableAddress) {
@@ -528,13 +599,13 @@ export function validateHireSettings(draft: HireSettingsDraft): HireValidationIs
         field: "notes",
         severity: "error",
         message: "Notes must be plain single-line text without leading or trailing spaces.",
-        fix: {
-          label: "Clean up notes",
-          apply: (d) => ({
-            ...d,
-            notes: d.notes.replace(new RegExp(FORBIDDEN_NOTES_RE.source, "g"), " ").replace(/\s+/g, " ").trim().slice(0, 280),
-          }),
-        },
+          fix: {
+            label: "Clean up notes",
+            apply: (d) => ({
+              ...d,
+              notes: sanitizeFarmhandNotes(d.notes),
+            }),
+          },
       });
     }
   }
@@ -667,6 +738,21 @@ export function validateHireSettings(draft: HireSettingsDraft): HireValidationIs
       }
     }
 
+    const roundedCooldown = Math.round(draft.cooldownHours);
+    if (!Number.isFinite(roundedCooldown) || roundedCooldown < 6 || roundedCooldown > 168 || roundedCooldown % 6 !== 0) {
+      const snapped = Math.min(168, Math.max(6, Math.round((Number.isFinite(roundedCooldown) ? roundedCooldown : 6) / 6) * 6));
+      issues.push({
+        id: "td-cooldown-cadence",
+        field: "cooldownHours",
+        severity: "error",
+        message: "Choose a cooldown of at least 6 hours in whole 6-hour windows.",
+        fix: {
+          label: `Set cooldown to ${snapped}h`,
+          apply: (d) => ({ ...d, cooldownHours: snapped }),
+        },
+      });
+    }
+
     if (draft.maxSourceGapPct < 0.1 || draft.maxSourceGapPct > 10) {
       issues.push({
         id: "td-gap-bounds",
@@ -703,6 +789,47 @@ export function validateHireSettings(draft: HireSettingsDraft): HireValidationIs
         apply: (d) => ({ ...d, farmhand: "weathervane" }),
       },
     });
+  }
+
+  // Run the generated schema & cross-field validator from schemas/farmhands so wire-format parity always holds.
+  if (draft.farmhand === "weathervane" || draft.farmhand === "trench-digger") {
+    const chainId = context.chainId ?? 296;
+    const bundle = buildCanonicalSettings(draft, chainId);
+    if (bundle) {
+      const schemaResult = readFarmhandSettings(bundle.payload, {
+        chainId,
+        stableDecimals: context.stableDecimals,
+      });
+      const mapField = (path: string): string => {
+        const clean = path.replace(/^\//, "").split("/")[0];
+        return clean || "settings";
+      };
+      const existingFields = new Set(issues.map((i) => i.field));
+      if (!schemaResult.ok) {
+        schemaResult.issues.forEach((si, idx) => {
+          const field = mapField(si.path);
+          if (!existingFields.has(field)) {
+            issues.push({
+              id: `schema-${si.code ?? "invalid"}-${idx}`,
+              field,
+              severity: "error",
+              message: si.message,
+            });
+            existingFields.add(field);
+          }
+        });
+      } else {
+        const cadence = hireCadenceIssue(schemaResult.settings);
+        if (cadence && !existingFields.has("cooldownHours")) {
+          issues.push({
+            id: "schema-cadence",
+            field: "cooldownHours",
+            severity: "error",
+            message: cadence.message,
+          });
+        }
+      }
+    }
   }
 
   return issues;

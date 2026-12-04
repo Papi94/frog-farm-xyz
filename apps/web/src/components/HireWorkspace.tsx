@@ -4,6 +4,10 @@ import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
+import { getHireRegistry } from "@/config/hireRegistry";
+import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
+import type { SettingsTransaction } from "@/farmhands/settings/transaction";
+import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
@@ -42,6 +46,10 @@ export interface HireReviewSnapshot {
   warnings: readonly string[];
   preview?: SetupPreview;
   routeChecks?: readonly RouteAvailability[];
+  checks?: readonly HirePreparationCheck[];
+  limitsStatement?: string;
+  transaction?: SettingsTransaction;
+  canSign?: boolean;
   simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
 }
 
@@ -91,6 +99,8 @@ export interface HireWorkspaceProps {
   /** Controlled draft synchronized with the parent transaction builder. */
   draft: HireSettingsDraft;
   onDraftChange: (updater: (prev: HireSettingsDraft) => HireSettingsDraft) => void;
+  /** Currently stored on-chain Farmhand settings read from vault activity / receipt. */
+  currentSettings?: FarmhandSettings;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
   reviewing: boolean;
@@ -144,6 +154,7 @@ export function HireWorkspace({
   onCustomOperatorChange,
   draft,
   onDraftChange,
+  currentSettings,
   review,
   reviewing,
   reviewError,
@@ -168,16 +179,38 @@ export function HireWorkspace({
   const reviewPanelRef = useRef<HTMLElement>(null);
   const [expandedAsset, setExpandedAsset] = useState<string | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
+  const [copiedCalldata, setCopiedCalldata] = useState(false);
 
-  const tokens = registryTokens ?? config.tokens;
-  const stableOptions = useMemo(() => tokens.filter(isStableToken), [tokens]);
+  const registry = useMemo(() => getHireRegistry(config), [config]);
+  const rosterById = useMemo(
+    () => new Map(registry.roster.map((entry) => [entry.id === "bring-your-own" ? "custom" : entry.id, entry])),
+    [registry],
+  );
+  const tokens = useMemo(() => {
+    if (registryTokens) return registryTokens;
+    if (draft.farmhand !== "custom" && registry.settlement) {
+      return [registry.settlement, ...registry.assets];
+    }
+    return config.tokens;
+  }, [registryTokens, draft.farmhand, registry, config.tokens]);
+  const stableOptions = useMemo(() => {
+    if (!registryTokens && draft.farmhand !== "custom" && registry.settlement) {
+      return [registry.settlement];
+    }
+    return tokens.filter(isStableToken);
+  }, [registryTokens, draft.farmhand, registry, tokens]);
   const marketOptions = useMemo(
     () => tokens.filter((t) => t.address.toLowerCase() !== draft.stableAddress.toLowerCase()),
     [tokens, draft.stableAddress],
   );
 
-  const validationIssues = useMemo(() => validateHireSettings(draft), [draft]);
+  const selectedStable = stableOptions.find((t) => t.address.toLowerCase() === draft.stableAddress.toLowerCase());
+  const validationIssues = useMemo(
+    () => validateHireSettings(draft, { chainId: config.id, stableDecimals: selectedStable?.decimals }),
+    [draft, config.id, selectedStable?.decimals],
+  );
   const blockingIssues = validationIssues.filter((i) => i.severity === "error");
+  const issueByField = (field: string) => blockingIssues.find((i) => i.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
   const totals = useMemo(() => summarizeHireTotals(draft), [draft]);
   const headline = useMemo(() => buildHireContractHeadline(draft), [draft]);
@@ -396,20 +429,27 @@ export function HireWorkspace({
   }
 
   const simulationOk = review?.simulation !== undefined && "ok" in review.simulation && review.simulation.ok;
-  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid;
-  const reviewDisabledReason = hasBlockingValidation
-    ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
-    : !knownOperator && draft.farmhand !== "custom"
-      ? `Operator not configured for ${config.name} yet.`
-      : undefined;
+  const reviewAllowsSign = review?.canSign ?? simulationOk;
+  const activeRegistryEntry = rosterById.get(draft.farmhand);
+  const farmhandUnavailable = activeRegistryEntry !== undefined && activeRegistryEntry.availability !== "available";
+  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable;
+  const reviewDisabledReason = farmhandUnavailable
+    ? activeRegistryEntry?.availability === "coming-soon"
+      ? `${activeStrategy.name} is coming soon on ${config.name}.`
+      : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
+    : hasBlockingValidation
+      ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
+      : !knownOperator && draft.farmhand !== "custom"
+        ? `Operator not configured for ${config.name} yet.`
+        : undefined;
   const signDisabledReason = !ownerActions
     ? `Connect the vault owner wallet on ${config.name} to sign.`
     : hasBlockingValidation
-      ? blockingIssues[0]?.message ?? "Fix the highlighted settings first."
+      ? reviewDisabledReason ?? "Fix the highlighted settings first."
       : !review?.preview
-        ? "Build the exact review first."
-        : !simulationOk
-          ? "Simulation must pass before signing."
+        ? "Review permissions and simulate first."
+        : !simulationOk || !reviewAllowsSign
+          ? "Simulation and all blocking chain checks must pass before signing."
           : !acknowledged
             ? "Tick the confirmation box after reviewing the fine print."
             : undefined;
@@ -427,6 +467,14 @@ export function HireWorkspace({
       )}
 
       {ownerNote}
+
+      {currentSettings && (
+        <Notice kind="info">
+          <strong>Current on-chain strategy settings:</strong>{" "}
+          {currentSettings.farmhand === "trench-digger" ? "Trench Digger" : currentSettings.farmhand === "weathervane" ? "Weathervane" : currentSettings.farmhand}{" "}
+          · <span className="mono">{currentSettings.rulebook}</span>. Signing a new hire records updated settings on-chain.
+        </Notice>
+      )}
 
       {config.routeUnavailable && (
         <aside className="price-guard-caveat" aria-label="Price check heads-up">
@@ -460,19 +508,29 @@ export function HireWorkspace({
           <div className="hire-farmhand-grid" role="radiogroup" aria-label="Choose Farmhand">
             {STRATEGY_ROSTER.map((item) => {
               const selected = draft.farmhand === item.id;
+              const regEntry = rosterById.get(item.id);
+              const unavailable = regEntry !== undefined && regEntry.availability !== "available";
+              const availabilityBadge =
+                regEntry?.availability === "coming-soon"
+                  ? "Coming soon"
+                  : regEntry?.availability === "unavailable"
+                    ? "Base mainnet later"
+                    : regEntry?.availability === "not-deployed"
+                      ? "Not deployed"
+                      : item.badge;
               return (
                 <button
                   key={item.id}
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  className={`hire-fh-option ${selected ? "is-selected" : ""} ${item.comingLater ? "is-coming-later" : ""}`}
+                  className={`hire-fh-option ${selected ? "is-selected" : ""} ${unavailable || item.comingLater ? "is-coming-later" : ""}`}
                   onClick={() => selectFarmhand(item.id)}
                 >
                   <SpotArt asset={item.activeArt} className="hire-fh-art" />
                   <span className="hire-fh-copy">
                     <strong>{item.name}</strong>
-                    <small>{item.badge}</small>
+                    <small>{availabilityBadge}</small>
                     <span className="hire-fh-tag">{item.tagline}</span>
                   </span>
                 </button>
@@ -783,13 +841,13 @@ export function HireWorkspace({
 
         {/* ONE-SENTENCE CONTRACT + COMBINED TOTALS */}
         <div className="permit-summary hire-contract-box">
-          <span className="barn-kicker">YOUR CONTRACT IN PLAIN ENGLISH</span>
+          <span className="barn-kicker">STRATEGY SETTINGS &amp; TRADING PERMISSIONS</span>
           <p className="hire-contract-sentence">{headline}</p>
           <p className="hire-contract-totals">
-            <Icon name="shield" /> <strong>{totals.sentence}</strong>
+            <Icon name="shield" /> <strong>{review?.limitsStatement ?? totals.sentence}</strong>
           </p>
           <p className="small muted">
-            Every trade clears your vault&apos;s Chainlink price floor and expires in {draft.expiryDays} days. Only your wallet can withdraw.
+            Every trade clears your vault&apos;s Chainlink price check and expires in {draft.expiryDays} days. Only your wallet can withdraw.
           </p>
         </div>
 
@@ -805,7 +863,7 @@ export function HireWorkspace({
               }}
             >
               <Icon name="permit" />{" "}
-              {reviewing ? "Building exact preview…" : review?.preview ? "Rebuild preview" : "Read the fine print & sign"}
+              {reviewing ? "Simulating exact batch…" : review?.preview ? "Refresh review" : "Review permissions"}
             </button>
             {reviewDisabledReason && <small className="barn-disabled-reason">{reviewDisabledReason}</small>}
           </div>
@@ -912,34 +970,42 @@ export function HireWorkspace({
                 <label className="field">
                   <span>Buy amount per trigger · {draft.stableSymbol}</span>
                   <input
+                    {...fieldErrorProps(`${fieldId}-buy-size`, issueByField("buySize"))}
                     inputMode="decimal"
                     value={draft.buySize}
                     onChange={(e) => onDraftChange((prev) => ({ ...prev, buySize: e.target.value }))}
                   />
+                  <FieldError id={`${fieldId}-buy-size`} message={issueByField("buySize")} />
                 </label>
                 <label className="field">
-                  <span>Cooldown between buys · hours</span>
+                  <span>Cooldown between buys · hours in 6-hour windows</span>
                   <input
+                    {...fieldErrorProps(`${fieldId}-cooldown`, issueByField("cooldownHours"))}
                     type="number"
-                    min={1}
+                    min={6}
+                    step={6}
                     max={168}
                     value={draft.cooldownHours}
                     onChange={(e) => onDraftChange((prev) => ({ ...prev, cooldownHours: Number(e.target.value) }))}
                   />
+                  <FieldError id={`${fieldId}-cooldown`} message={issueByField("cooldownHours")} />
                 </label>
                 <label className="field">
                   <span>Max buys per asset per day</span>
                   <input
+                    {...fieldErrorProps(`${fieldId}-max-buys`, issueByField("maxBuysPerDay"))}
                     type="number"
                     min={1}
                     max={24}
                     value={draft.maxBuysPerDay}
                     onChange={(e) => onDraftChange((prev) => ({ ...prev, maxBuysPerDay: Number(e.target.value) }))}
                   />
+                  <FieldError id={`${fieldId}-max-buys`} message={issueByField("maxBuysPerDay")} />
                 </label>
                 <label className="field">
                   <span>Coinbase vs Chainlink hold gap %</span>
                   <input
+                    {...fieldErrorProps(`${fieldId}-source-gap`, issueByField("maxSourceGapPct"))}
                     type="number"
                     step="0.5"
                     min={0.1}
@@ -947,8 +1013,10 @@ export function HireWorkspace({
                     value={draft.maxSourceGapPct}
                     onChange={(e) => onDraftChange((prev) => ({ ...prev, maxSourceGapPct: Number(e.target.value) }))}
                   />
+                  <FieldError id={`${fieldId}-source-gap`} message={issueByField("maxSourceGapPct")} />
                 </label>
               </div>
+              {issueByField("triggers") && <FieldError id={`${fieldId}-triggers`} message={issueByField("triggers")} />}
             </section>
           )}
 
@@ -984,11 +1052,13 @@ export function HireWorkspace({
               <label className="field">
                 <span>Public on-chain note · {draft.notes.length} of 280 characters</span>
                 <input
+                  {...fieldErrorProps(`${fieldId}-notes`, issueByField("notes"))}
                   maxLength={280}
                   value={draft.notes}
                   placeholder="Optional personal note saved publicly with this hire"
                   onChange={(e) => onDraftChange((prev) => ({ ...prev, notes: e.target.value }))}
                 />
+                <FieldError id={`${fieldId}-notes`} message={issueByField("notes")} />
                 <small className="muted">Stored publicly on-chain for your own record. Never sent to the decision model.</small>
               </label>
             </section>
@@ -1066,39 +1136,79 @@ export function HireWorkspace({
         </div>
       </details>
 
-      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + MULTICALL */}
+      {/* LAYER 2: FINE PRINT — SETTINGS JSON + HASH + FFS1 SUFFIX + MULTICALL CALLDATA */}
       <details className="permit-layer" ref={finePrintRef}>
-        <summary>Read the fine print · settings JSON, hash, and multicall</summary>
+        <summary>Read the fine print · settings JSON, hash, and calldata</summary>
         <div className="permit-layer-body stack">
-          {settingsBundle && (
+          {(review?.transaction || settingsBundle) && (
             <section className="card">
               <div className="card-head">
                 <div>
-                  <span className="eyebrow">PUBLIC ON-CHAIN SETTINGS · {settingsBundle.schemaId}</span>
-                  <h3>Canonical settings payload</h3>
+                  <span className="eyebrow">
+                    PUBLIC ON-CHAIN SETTINGS · {settingsBundle?.schemaId ?? "FFS1"}
+                  </span>
+                  <h3>Canonical settings payload &amp; FFS1 suffix</h3>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(settingsBundle.hash);
-                    setCopiedHash(true);
-                    setTimeout(() => setCopiedHash(false), 1500);
-                  }}
-                >
-                  <Icon name={copiedHash ? "check" : "copy"} /> {copiedHash ? "Hash copied" : "Copy hash"}
-                </button>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-small"
+                    onClick={() => {
+                      const hashVal = review?.transaction?.settingsHash ?? settingsBundle?.hash ?? "";
+                      void navigator.clipboard?.writeText(hashVal);
+                      setCopiedHash(true);
+                      setTimeout(() => setCopiedHash(false), 1500);
+                    }}
+                  >
+                    <Icon name={copiedHash ? "check" : "copy"} /> {copiedHash ? "Hash copied" : "Copy hash"}
+                  </button>
+                  {review?.transaction && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(review.transaction!.data);
+                        setCopiedCalldata(true);
+                        setTimeout(() => setCopiedCalldata(false), 1500);
+                      }}
+                    >
+                      <Icon name={copiedCalldata ? "check" : "copy"} /> {copiedCalldata ? "Calldata copied" : "Copy calldata"}
+                    </button>
+                  )}
+                </div>
               </div>
               <Kv
                 rows={[
-                  ["Schema", settingsBundle.schemaId],
-                  ["Settings hash", <span key="h" className="mono break">{settingsBundle.hash}</span>],
-                  ["Combined totals", totals.sentence],
+                  ["Rulebook", settingsBundle ? settingsBundle.payload.rulebook : "-"],
+                  ["Settings hash", <span key="h" className="mono break">{review?.transaction?.settingsHash ?? settingsBundle?.hash}</span>],
+                  ...(review?.transaction?.dataSuffix ?? settingsBundle?.dataSuffix
+                    ? ([
+                        [
+                          "FFS1 suffix",
+                          <span key="sfx" className="mono break">
+                            {((review?.transaction?.dataSuffix ?? settingsBundle!.dataSuffix!).length - 2) / 2} bytes
+                          </span>,
+                        ],
+                      ] as [string, ReactNode][])
+                    : []),
+                  ["Combined totals", review?.limitsStatement ?? totals.sentence],
                 ]}
               />
               <pre className="ff-raw" tabIndex={0} role="region" aria-label="Canonical settings JSON">
-                {JSON.stringify(settingsBundle.payload, null, 2)}
+                {review?.transaction
+                  ? review.transaction.canonicalJson
+                  : settingsBundle
+                    ? JSON.stringify(settingsBundle.payload, null, 2)
+                    : ""}
               </pre>
+              {review?.transaction && (
+                <details className="flow-envelope">
+                  <summary>Exact multicall + FFS1 suffix calldata · {(review.transaction.data.length - 2) / 2} bytes</summary>
+                  <pre className="ff-raw" tabIndex={0} role="region" aria-label="Exact multicall calldata with FFS1 suffix">
+                    {review.transaction.data}
+                  </pre>
+                </details>
+              )}
             </section>
           )}
         </div>
@@ -1173,22 +1283,45 @@ export function HireWorkspace({
           </Notice>
         ))}
 
+        {review?.checks && review.checks.length > 0 && (
+          <section className="card" aria-label="Live chain checks">
+            <div className="card-head">
+              <h3>Live chain checks</h3>
+              <Status
+                label={review.checks.some((c) => c.severity === "blocking") ? "Blocked" : "Checks ready"}
+                kind={review.checks.some((c) => c.severity === "blocking") ? "danger" : "success"}
+              />
+            </div>
+            <ul className="flow-done-list">
+              {review.checks.map((chk, idx) => (
+                <li key={`${chk.code}-${"token" in chk && chk.token ? chk.token : idx}`}>
+                  <Status
+                    label={chk.severity === "ok" ? "Pass" : chk.severity === "warning" ? "Warning" : "Blocked"}
+                    kind={chk.severity === "ok" ? "success" : chk.severity === "warning" ? "warning" : "danger"}
+                  />{" "}
+                  <span>{chk.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {review?.preview && (
           <>
             <Receipt
               eyebrow={`Owner transaction · ${config.name}`}
-              title="Hire & permissions batch"
+              title="Trading permissions & strategy settings"
               rows={[
                 ["Signer", account ? <AddressText key="s" address={account} full /> : "Not connected"],
                 ["Vault", <AddressText key="v" config={config} address={state.address} full />],
                 ["Farmhand", farmhandLabel],
-                ["Basket", `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${totals.permitCount} permits`],
-                ...(settingsBundle
-                  ? ([["Settings hash", <span key="sh" className="mono break">{settingsBundle.hash}</span>]] as [string, ReactNode][])
+                ["Basket", `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${totals.permitCount} permissions`],
+                ...(review.transaction ?? settingsBundle
+                  ? ([["Settings hash", <span key="sh" className="mono break">{review.transaction?.settingsHash ?? settingsBundle!.hash}</span>]] as [string, ReactNode][])
                   : []),
                 ["Owner functions granted", "None"],
               ]}
-              footer="Review builds the exact multicall, simulates it from your wallet, and verifies every Chainlink oracle floor."
+              footer="Review builds the exact multicall with the FFS1 settings suffix, simulates it from your wallet, and verifies every Chainlink price check."
             />
             <PreviewView preview={review.preview} showWarnings={false} />
             <div className="permit-sign">
@@ -1198,7 +1331,7 @@ export function HireWorkspace({
               </label>
               <div className="hire-cta-group">
                 <button type="button" className="game-btn game-btn-gold" onClick={onSign} disabled={!canSign}>
-                  <Icon name="permit" /> Seal &amp; sign contract
+                  <Icon name="permit" /> Sign with owner wallet
                 </button>
                 {signDisabledReason && <small className="barn-disabled-reason">{signDisabledReason}</small>}
               </div>
