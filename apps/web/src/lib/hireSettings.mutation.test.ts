@@ -6,8 +6,10 @@ import { getHireRegistry, type HireRegistry } from "@/config/hireRegistry";
 import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
 import vectors from "../../../../schemas/farmhands/hire-plan-vectors.json";
-import { applyHirePreset, buildSignedHirePlan, createInitialHireDraft, splitBasketByTarget, TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
+import { applyHirePreset, buildBasketPermitOptions, buildCanonicalSettings, buildSignedHirePlan, createInitialHireDraft,
+  splitHireBasketByTarget, summarizeHireTotals, trenchDiggerBuyCap, TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS, validateHireSettings,
   type HireBasketRow, type HireSettingsDraft, type HostedHireAdvanced } from "./hireSettings";
+import { initialWizardForm } from "./wizard";
 
 const hedera = getHireRegistry(hederaTestnetConfig);
 const [btc] = hedera.assets;
@@ -38,7 +40,7 @@ type Mutation = readonly [string, (draft: HireSettingsDraft) => HireSettingsDraf
 const field = (change: Partial<HireSettingsDraft>) => (draft: HireSettingsDraft) => ({ ...draft, ...change });
 const row = (change: Partial<HireBasketRow>) => (draft: HireSettingsDraft) => ({ ...draft, basket: [{ ...draft.basket[0], ...change }] });
 const budget = (cap: number, total: number) => (draft: HireSettingsDraft) => ({ ...draft,
-  totalPerTradeUsd: cap, totalBudgetUsd: total, basket: splitBasketByTarget(draft.basket, cap, total, draft.farmhand === "weathervane"),
+  totalPerTradeUsd: cap, totalBudgetUsd: total, basket: splitHireBasketByTarget({ ...draft, totalPerTradeUsd: cap, totalBudgetUsd: total }),
 });
 
 const common: Mutation[] = [
@@ -95,6 +97,38 @@ it("encodes a changed deeper-dip multiplier and sets an exact whole-token cap wi
   expect(after.transaction.data).not.toBe(before.transaction.data);
   expect(before.grants.map(({ side }) => side)).toEqual(["buy"]);
   expect(build({ ...draft, exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS }).grants.map(({ side }) => side)).toEqual(["buy", "sell"]);
+});
+
+it("ignores stale Trench Digger row caps in the editor summary, validation and both signing paths", () => {
+  const draft = { ...makeDraft("trench-digger"), buySize: "25.25", useDeeperDip: true, deeperDipMultiplier: 1.5 };
+  const edited = row({ buyCap: "stale", buyBudget: "57" })(draft);
+  const cap = trenchDiggerBuyCap(edited, 6);
+  expect(cap).toBe(57n);
+  expect(summarizeHireTotals(edited, 6).sentence).toContain("57 tUSDC cap per buy");
+  expect(validateHireSettings(edited, { chainId: 296, stableDecimals: 6 })).toEqual([]);
+  const review = build(edited);
+  const fromEditor = buildSignedHirePlan({ mode: "hire", settings: buildCanonicalSettings(edited, 296)?.payload,
+    options: buildBasketPermitOptions(edited, initialWizardForm(hederaTestnetConfig)), snapshot: snapshot(registry), registry, liveGrantIds: [] });
+  expect(review.grants[0].params.maxAmountPerTrade).toBe(57_000_000n);
+  expect(fromEditor.transaction.data).toBe(review.transaction.data);
+  const underfunded = row({ buyBudget: "56" })(edited);
+  expect(validateHireSettings(underfunded, { chainId: 296, stableDecimals: 6 })).toMatchObject([{ field: "buyBudget" }]);
+  expect(() => build(underfunded)).toThrow("57 tUSDC signed buy cap");
+});
+
+it("encodes changes from basket target splits and manual budget overrides", () => {
+  const draft = createInitialHireDraft({ farmhand: "trench-digger", stable: registry.settlement, initialAssets: [btc, eth] });
+  const baseline = build(draft);
+  const split = splitHireBasketByTarget({ ...draft, basket: draft.basket.map((row, i) => ({ ...row, targetPct: i === 0 ? 75 : 25 })) });
+  const weighted = build({ ...draft, basket: split });
+  const manual = build({ ...draft, basket: splitHireBasketByTarget({ ...draft, basket: [
+    { ...split[0], buyBudget: "180", manualOverride: true }, split[1],
+  ] }) });
+  const budgets = (plan: typeof baseline) => plan.grants.map(({ params }) => params.totalBudget);
+  expect(budgets(baseline)).toEqual([250_000_000n, 250_000_000n]);
+  expect(budgets(weighted)).toEqual([375_000_000n, 125_000_000n]);
+  expect(budgets(manual)).toEqual([180_000_000n, 125_000_000n]);
+  expect(new Set([baseline, weighted, manual].map(({ transaction }) => transaction.data)).size).toBe(3);
 });
 
 it("signs only hosted Advanced controls and rejects a fee that cannot affect the route", () => {

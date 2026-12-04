@@ -259,7 +259,7 @@ function HireController({
           setReview({ key: draftKey, errors: ["Choose a settlement token and at least one basket asset."], warnings: [] });
           return;
         }
-        const options = buildBasketPermitOptions(draft, advancedForm, advancedConfirmed);
+        const options = buildBasketPermitOptions(draft, advancedForm, advancedConfirmed, hire.registry.settlement?.decimals);
         const hireReview = await hire.prepareHire(bundle.payload, options, knownOperator);
         const blockingErrors = hireReview.checks
           .filter((c) => c.severity === "blocking" && c.code !== "simulation-failed")

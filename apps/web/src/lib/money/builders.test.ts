@@ -37,8 +37,9 @@ const context: MoneyPlanContext = { config, state, settings, liveGrantIds: [buy.
 
 const decode = (data: `0x${string}`) => decodeFunctionData({ abi: frogVaultAbi, data });
 
-it("stops only live buys or the entire live plan without moving balances", () => {
-  const grants = [buy, sell, { ...buy, id: 4n, expiry: nowSeconds }, { ...buy, id: 5n, revoked: true }];
+it("stops live buys and sells even when their budget or executions for this window are exhausted", () => {
+  const grants = [{ ...buy, remaining: 0n, executionsInWindow: buy.maxExecutionsPerWindow }, { ...sell, spent: sell.totalBudget },
+    { ...buy, id: 4n, expiry: nowSeconds }, { ...buy, id: 5n, revoked: true }];
   const buys = buildStopBuying(state, grants, stable.address);
   const plan = buildStopPlan(state, grants);
   expect(decode(buys.data)).toEqual({ functionName: "revoke", args: [[7n]] });
