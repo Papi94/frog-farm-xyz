@@ -66,6 +66,7 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `farmhands/newsgate` | The News Gate: a shared guard that holds buys, never sells, around FOMC and CPI releases, stablecoin depegs, and large CEX hacks. |
 | `examples/farmhand-template` | A minimal Farmhand to copy, with a walkthrough. See [examples/farmhand-template/README.md](examples/farmhand-template/README.md). |
 | `cmd/indexer`, `internal/indexer/...` | The indexer: chain follower, durable store, private ingest listener, and public read API. See [cmd/indexer/README.md](cmd/indexer/README.md). |
+| `cmd/drip`, `internal/drip` | Testnet tester funding drip: HBAR plus demo tokens to any address, behind Turnstile and server-side rate limits and caps. See [cmd/drip/README.md](cmd/drip/README.md). |
 
 ## Usage
 
