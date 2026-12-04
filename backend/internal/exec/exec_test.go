@@ -170,6 +170,15 @@ func TestDryRunNeverSubmits(t *testing.T) {
 	if res.Status != StatusDryRun || !res.Simulation.OK || res.Submitted || len(chain.Sent) != 0 {
 		t.Fatalf("dry run: %+v", res)
 	}
+	// A failed dry-run simulation still records the calldata it tried; live runs never record calldata.
+	chain.Return(vaultAddr, vault.ABI, "execute", big.NewInt(12e6))
+	if res := e.Run(context.Background(), swap()); res.Status != StatusSimulationFailed || res.Calldata == "" || res.Fee != nil {
+		t.Fatalf("failed dry run: %+v", res)
+	}
+	live, _ := executor(t, chain, false)
+	if res := live.Run(context.Background(), swap()); res.Calldata != "" {
+		t.Fatal("live run recorded calldata")
+	}
 }
 
 func TestSubmitsAfterSimulationAndParsesExecuted(t *testing.T) {

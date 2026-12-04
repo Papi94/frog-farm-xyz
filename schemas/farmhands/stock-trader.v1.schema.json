@@ -109,10 +109,11 @@
       ],
       "properties": {
         "name": {
-          "description": "Decision provider. \"mock\" is a deterministic provider for dry runs and tests.",
+          "description": "Decision provider. \"openrouter\" is the pinned Liquid decision model on OpenRouter (model liquid/d1.3-ultra-20261130), \"jev\" is TypeSafe JEV, and \"mock\" is a deterministic provider for dry runs and tests.",
           "enum": [
             "jev",
-            "mock"
+            "mock",
+            "openrouter"
           ]
         },
         "model": {

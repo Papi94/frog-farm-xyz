@@ -165,6 +165,14 @@ pnpm start -H 127.0.0.1 -p 3436
 CAST=/path/to/foundry/cast python3 -I accessibility/live-testnet.py
 ```
 
+### Signed report rendering
+
+This test needs no network. It builds a test-only page that mounts the real `ActivityList`. A local stub indexer serves records made from `schemas/reports/vectors.json`. The test covers verified, stale and failed reports, a revoked reporter, paging, the proof dialog and its JSON copy, and a Farmhand with no reporter. Screenshots go to `/tmp/ff-ui-refine/farmhand-reports`.
+
+```sh
+python3 -I accessibility/farmhand-reports.py
+```
+
 ### Signed acceptance for the testnet owner
 
 Run this with your own testnet wallet on **Hedera testnet**. Existing grant #1 in the published farm has already been revoked.

@@ -44,6 +44,27 @@ type Routes interface {
 	Candidates(ctx context.Context, tokenIn, tokenOut common.Address, amountIn *big.Int, swapper common.Address) ([]route.Candidate, []string)
 }
 
+// PreflightRequest is a swap that passed every policy check, offered to the operational preflights.
+type PreflightRequest struct {
+	Side     string
+	Adapter  common.Address
+	TokenIn  common.Address
+	TokenOut common.Address
+	AmountIn *big.Int
+	// MinAmountOut is the vault's oracle floor.
+	MinAmountOut *big.Int
+	// ExpectedOut is the output at the snapshot's Chainlink prices without any spread, or the floor when a price is
+	// unusable. It is never below MinAmountOut.
+	ExpectedOut *big.Int
+}
+
+// Preflight runs operational checks on a swap before it is simulated, such as operator gas and adapter inventory.
+// Every returned check is recorded; the first failing one turns the swap into a hold named after it. An error is a
+// chain read failure.
+type Preflight interface {
+	Check(ctx context.Context, r PreflightRequest) ([]Check, error)
+}
+
 // Config is the policy's fixed configuration.
 type Config struct {
 	ChainID  uint64
@@ -54,6 +75,8 @@ type Config struct {
 	MarketOpen    func(time.Time) bool
 	DecisionTTL   time.Duration
 	Deadline      time.Duration
+	// Preflight, when set, runs after the oracle floor is read and before the decision is built.
+	Preflight Preflight
 }
 
 // Check is one named policy check, recorded in the audit log.
@@ -359,6 +382,23 @@ func (p *Policy) Decide(ctx context.Context, now time.Time, snap market.Snapshot
 		return p.hold(now, res, failedReason(res), a), nil
 	}
 
+	if p.cfg.Preflight != nil {
+		checks, err := p.cfg.Preflight.Check(ctx, PreflightRequest{
+			Side: side, Adapter: g.Adapter, TokenIn: tokenIn, TokenOut: tokenOut,
+			AmountIn: new(big.Int).Set(amountIn), MinAmountOut: new(big.Int).Set(floor),
+			ExpectedOut: expectedOut(side, snap, amountIn, floor),
+		})
+		if err != nil {
+			return Result{}, fmt.Errorf("preflight: %w", err)
+		}
+		for _, c := range checks {
+			res.Checks = append(res.Checks, c)
+			if !c.OK {
+				return p.hold(now, res, failedReason(res), a), nil
+			}
+		}
+	}
+
 	d := decision.Decision{
 		Kind:         decision.KindSwap,
 		ChainID:      p.cfg.ChainID,
@@ -403,6 +443,28 @@ func (p *Policy) targetSize(side string, snap market.Snapshot) (*big.Int, error)
 	num.Mul(num, pow10(int64(snap.Stock.Decimals)+int64(sp.Decimals)))
 	den := new(big.Int).Mul(sp.Answer, pow10(int64(snap.Quote.Decimals)+int64(qp.Decimals)))
 	return num.Quo(num, den), nil
+}
+
+// expectedOut values amountIn at the snapshot's Chainlink prices, without the adapter's or the vault's spread. It
+// falls back to the floor when a price is unusable and never returns less than the floor.
+func expectedOut(side string, snap market.Snapshot, amountIn, floor *big.Int) *big.Int {
+	in, out := snap.Quote, snap.Stock
+	if side == "sell" {
+		in, out = snap.Stock, snap.Quote
+	}
+	pi, po := in.Price, out.Price
+	if pi == nil || po == nil || !pi.Usable || !po.Usable || po.Answer.Sign() <= 0 {
+		return new(big.Int).Set(floor)
+	}
+	// out = in * pIn * 10^(outDec + outFeedDec) / (pOut * 10^(inDec + inFeedDec))
+	num := new(big.Int).Mul(amountIn, pi.Answer)
+	num.Mul(num, pow10(int64(out.Decimals)+int64(po.Decimals)))
+	den := new(big.Int).Mul(po.Answer, pow10(int64(in.Decimals)+int64(pi.Decimals)))
+	v := num.Quo(num, den)
+	if v.Cmp(floor) < 0 {
+		return new(big.Int).Set(floor)
+	}
+	return v
 }
 
 func pow10(n int64) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(n), nil) }

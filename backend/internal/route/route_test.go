@@ -107,7 +107,7 @@ type fakeQuoter struct {
 func (f fakeQuoter) Quote(context.Context, QuoteRequest) (Quote, error) { return f.q, f.err }
 
 func TestResolverFallsBackToStatic(t *testing.T) {
-	static := []Static{{TokenIn: usdc, TokenOut: nvdac, Path: buyPath}, {TokenIn: nvdac, TokenOut: usdc, Path: sellPath}}
+	static := []Static{{TokenIn: usdc, TokenOut: nvdac, Encoding: EncodingV3Path, Path: buyPath}, {TokenIn: nvdac, TokenOut: usdc, Encoding: EncodingV3Path, Path: sellPath}}
 	r := &Resolver{ChainID: 8453, Static: static}
 	c, notes := r.Candidates(context.Background(), usdc, nvdac, big.NewInt(1), vaultA)
 	if len(c) != 1 || c[0].Source != SourceStatic || !bytes.Equal(c[0].Path, buyPath) || len(notes) == 0 {

@@ -31,22 +31,24 @@ export function reportsQueryOptions(
       const indexer = reportClient(base, state.address, grantId);
       const found = requested ? await indexer.page(signal, requested.offset, requested.limit) : await indexer.latest(signal);
       if ("missing" in found) return { missing: found.missing };
+      // Check the authorization before verifying, so a Farmhand without a reporter gets one notice instead of a
+      // failure on every report.
+      const current = await indexer.authorization(signal);
+      if ("missing" in current) return { missing: current.missing };
       const pageOffset = found.offset;
       if (!found.page.items.length) return { rows: [], offset: pageOffset, nextOffset: found.page.nextOffset };
 
-      const [evidence, current, prior] = await Promise.all([
+      const [evidence, prior] = await Promise.all([
         readGrantEvidence(client, config, state.address, grantId, activity, signal),
-        indexer.authorization(signal),
         pageOffset > 0 ? indexer.page(signal, pageOffset - 1, 1) : undefined,
       ]);
-      if ("missing" in current && current.missing !== "no-authorization") return { missing: current.missing };
       if (prior && "missing" in prior) return { missing: prior.missing };
       if (!evidence) throw new Error("The grant could not be confirmed on-chain.");
       const previous = prior && "page" in prior ? prior.page.items : [];
       const items = [...previous, ...found.page.items];
       const now = BigInt(Math.floor(Date.now() / 1000));
-      const rows = await verifyStream(items, "authorization" in current ? current.authorization : null,
-        evidence, now, pageOffset <= previous.length, undefined, found.page.nextOffset === null);
+      const rows = await verifyStream(items, current.authorization, evidence, now, pageOffset <= previous.length,
+        undefined, found.page.nextOffset === null);
       return { rows: rows.slice(previous.length), offset: pageOffset, nextOffset: found.page.nextOffset };
     },
   };

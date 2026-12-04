@@ -156,7 +156,7 @@ func newHarnessWithKey(t *testing.T, prov provider.Provider, simulate func() ([]
 		MinConfidence: 0.7, MarketHoursOnly: true, Provider: params.Provider{Name: "jev", Model: "jev-1.14.0"},
 		StrategyNotes: "Accumulate NVDAc."}
 	vc := vault.NewClient(c, vaultAddr)
-	resolver := &route.Resolver{ChainID: 8453, Static: []route.Static{{TokenIn: usdc, TokenOut: nvdac, Path: buyPath}}}
+	resolver := &route.Resolver{ChainID: 8453, Static: []route.Static{{TokenIn: usdc, TokenOut: nvdac, Encoding: route.EncodingV3Path, Path: buyPath}}}
 	open := func(time.Time) bool { return true }
 	pol, err := policy.New(policy.Config{ChainID: 8453, Params: prm, Operator: op, MarketOpen: open,
 		ExpectedFeeds: map[common.Address]common.Address{usdc: usdcFeed, nvdac: nvdaFeed},
