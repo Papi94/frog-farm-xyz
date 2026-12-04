@@ -38,6 +38,11 @@ func answer(p float64, consistent bool) *fakeModel {
 	return &fakeModel{ans: sdk.BuyAnswer{PBuy: p, Consistent: consistent, Detail: map[string]any{"requestHash": "0xabc"}}}
 }
 
+// tied is an answer in which one ask's top options tied.
+func tied(p float64) *fakeModel {
+	return &fakeModel{ans: sdk.BuyAnswer{PBuy: p, Consistent: false, Tie: true}}
+}
+
 // reviewed evaluates the snapshot and then runs the buy review, as the runner does, returning both outcomes.
 func reviewed(t *testing.T, set string, b *sdktest.Builder, m sdk.DecisionModel) (before, after sdk.Outcome) {
 	t.Helper()
@@ -148,6 +153,8 @@ func TestModelShadowNeverChangesTheAction(t *testing.T) {
 			"Shadow check only. The decision model would have skipped this buy as weak, 0.41 against the 0.55 bar."},
 		{"split", answer(0.9, false), CodeModelShadowSplit,
 			"Shadow check only. The decision model would have skipped this buy because its answers changed when its two choices were swapped."},
+		{"tie", tied(0.5), CodeModelShadowTie,
+			"Shadow check only. The decision model would have skipped this buy because it rated buying and holding exactly even."},
 		{"error", &fakeModel{err: errors.New("unexpected provider status: 503")}, CodeModelShadowError,
 			"Shadow check only. The decision model did not give a usable answer, which would have held this buy back."},
 		{"timeout", &fakeModel{wait: true}, CodeModelShadowError, ""},
@@ -216,6 +223,19 @@ func TestModelOrderDisagreementVetoes(t *testing.T) {
 	_, after := reviewed(t, modelSettings(ModelOn), buyMarket(), answer(0.95, false))
 	wantHold(t, after, CodeModelDisagree,
 		"Skipped a buy. The decision model gave different answers when its two choices were swapped, so the entry is not clear.")
+}
+
+// A tie is its own veto, not an order disagreement, whatever the averaged probability, and the audit detail says so.
+func TestModelTieVetoes(t *testing.T) {
+	for _, p := range []float64{0.5, 0.9} {
+		_, after := reviewed(t, modelSettings(ModelOn), buyMarket(), tied(p))
+		wantHold(t, after, CodeModelTie,
+			"Skipped a buy. The decision model rated buying and holding exactly even, so the entry is not clear.")
+		var d modelDetail
+		if err := json.Unmarshal(after.Review.Detail, &d); err != nil || !d.Tie || d.Consistent || d.Verdict != string(CodeModelTie) {
+			t.Fatalf("detail %s %v", after.Review.Detail, err)
+		}
+	}
 }
 
 // The threshold: below it vetoes with the reading in the journal, at it passes with a confirming note.
@@ -303,6 +323,8 @@ func TestJudge(t *testing.T) {
 		{sdk.BuyAnswer{PBuy: 0.55, Consistent: true}, nil, ""},
 		{sdk.BuyAnswer{PBuy: 0.5499, Consistent: true}, nil, CodeModelVeto},
 		{sdk.BuyAnswer{PBuy: 0.9, Consistent: false}, nil, CodeModelDisagree},
+		{sdk.BuyAnswer{PBuy: 0.9, Consistent: false, Tie: true}, nil, CodeModelTie},
+		{sdk.BuyAnswer{PBuy: 0.5, Consistent: false, Tie: true}, errors.New("x"), CodeModelFallback},
 		{sdk.BuyAnswer{PBuy: 0.9, Consistent: true}, errors.New("x"), CodeModelFallback},
 		{sdk.BuyAnswer{PBuy: math.Inf(1), Consistent: true}, nil, CodeModelFallback},
 	} {

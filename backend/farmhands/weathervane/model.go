@@ -113,13 +113,16 @@ func BuyFacts(snap sdk.Snapshot, out sdk.Outcome) ([]sdk.Field, bool) {
 	}, true
 }
 
-// Judge applies the veto rule to a model answer: a failure or invalid answer is model-fallback, disagreeing orders
-// are model-disagree, and an averaged buy probability below the threshold is model-veto. An empty code passes.
+// Judge applies the veto rule to a model answer: a failure or invalid answer is model-fallback, an ask whose top
+// options tied is model-tie, disagreeing orders are model-disagree, and an averaged buy probability below the
+// threshold is model-veto. An empty code passes.
 // Probabilities are compared in whole basis points, rounded down, as the journal shows them.
 func Judge(a sdk.BuyAnswer, err error, thresholdBps int64) sdk.Code {
 	switch {
 	case err != nil || a.Validate() != nil:
 		return CodeModelFallback
+	case a.Tie:
+		return CodeModelTie
 	case !a.Consistent:
 		return CodeModelDisagree
 	case sdk.ProbBps(a.PBuy) < thresholdBps:
@@ -150,6 +153,7 @@ type modelDetail struct {
 	ThresholdBps int64       `json:"thresholdBps"`
 	PBuyBps      int64       `json:"pBuyBps"`
 	Consistent   bool        `json:"consistent"`
+	Tie          bool        `json:"tie,omitempty"`
 	Facts        []sdk.Field `json:"facts,omitempty"`
 	Failure      string      `json:"failure,omitempty"`
 	Model        string      `json:"model,omitempty"`
@@ -182,7 +186,7 @@ func (r *ModelReviewer) ReviewBuy(ctx context.Context, snap sdk.Snapshot, out sd
 		d.Failure = "invalid"
 	}
 	if code != CodeModelFallback {
-		d.PBuyBps, d.Consistent, d.Reading = sdk.ProbBps(ans.PBuy), ans.Consistent, ans.Detail
+		d.PBuyBps, d.Consistent, d.Tie, d.Reading = sdk.ProbBps(ans.PBuy), ans.Consistent, ans.Tie, ans.Detail
 	}
 	d.Verdict = "pass"
 	if code != "" {
@@ -195,6 +199,7 @@ func (r *ModelReviewer) ReviewBuy(ctx context.Context, snap sdk.Snapshot, out sd
 			"":                sdk.R(CodeModelShadowPass, prob, bar),
 			CodeModelVeto:     sdk.R(CodeModelShadowVeto, prob, bar),
 			CodeModelDisagree: sdk.R(CodeModelShadowSplit),
+			CodeModelTie:      sdk.R(CodeModelShadowTie),
 			CodeModelFallback: sdk.R(CodeModelShadowError),
 		}[code]
 		return sdk.Review{Note: &note, Detail: d}

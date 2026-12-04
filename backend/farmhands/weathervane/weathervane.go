@@ -128,11 +128,13 @@ const (
 	// Decision model: vetoes with decisionModel on, a confirmation note, and shadow notes.
 	CodeModelVeto        sdk.Code = "model-veto"
 	CodeModelDisagree    sdk.Code = "model-disagree"
+	CodeModelTie         sdk.Code = "model-tie"
 	CodeModelFallback    sdk.Code = "model-fallback"
 	CodeModelConfirm     sdk.Code = "model-confirm"
 	CodeModelShadowPass  sdk.Code = "model-shadow-pass"
 	CodeModelShadowVeto  sdk.Code = "model-shadow-veto"
 	CodeModelShadowSplit sdk.Code = "model-shadow-split"
+	CodeModelShadowTie   sdk.Code = "model-shadow-tie"
 	CodeModelShadowError sdk.Code = "model-shadow-error"
 )
 
@@ -179,11 +181,13 @@ var journal = map[sdk.Code]string{
 
 	CodeModelVeto:        "Skipped a buy. The decision model judged this entry weak, {prob} against the {bar} bar.",
 	CodeModelDisagree:    "Skipped a buy. The decision model gave different answers when its two choices were swapped, so the entry is not clear.",
+	CodeModelTie:         "Skipped a buy. The decision model rated buying and holding exactly even, so the entry is not clear.",
 	CodeModelFallback:    "Skipped a buy. The decision model did not give a usable answer, so the buy waits for a clear check.",
 	CodeModelConfirm:     "The decision model backed this buy, {prob} against the {bar} bar.",
 	CodeModelShadowPass:  "Shadow check only. The decision model would have let this buy through, {prob} against the {bar} bar.",
 	CodeModelShadowVeto:  "Shadow check only. The decision model would have skipped this buy as weak, {prob} against the {bar} bar.",
 	CodeModelShadowSplit: "Shadow check only. The decision model would have skipped this buy because its answers changed when its two choices were swapped.",
+	CodeModelShadowTie:   "Shadow check only. The decision model would have skipped this buy because it rated buying and holding exactly even.",
 	CodeModelShadowError: "Shadow check only. The decision model did not give a usable answer, which would have held this buy back.",
 }
 

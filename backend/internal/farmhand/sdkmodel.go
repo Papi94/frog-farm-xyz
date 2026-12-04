@@ -47,7 +47,7 @@ func (m SDKModel) AskBuy(ctx context.Context, q sdk.BuyQuestion) (sdk.BuyAnswer,
 	if err != nil {
 		return sdk.BuyAnswer{}, err
 	}
-	return sdk.BuyAnswer{PBuy: a.PBuy, Consistent: a.Agree, Detail: a}, nil
+	return sdk.BuyAnswer{PBuy: a.PBuy, Consistent: a.Agree, Tie: a.HoldReason == provider.HoldModelTie, Detail: a}, nil
 }
 
 // snake turns a camelCase field key into snake_case: regimeAgeDays is regime_age_days.

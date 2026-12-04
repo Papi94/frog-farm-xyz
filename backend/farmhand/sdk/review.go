@@ -113,8 +113,12 @@ func (q BuyQuestion) Validate() error {
 type BuyAnswer struct {
 	// PBuy is the probability that the buy should go ahead, averaged over every way the question was asked.
 	PBuy float64 `json:"pBuy"`
-	// Consistent is false when the asks disagreed, such as the two option orders picking different answers.
+	// Consistent is false when the asks disagreed, such as the two option orders picking different answers, or when
+	// one ask tied.
 	Consistent bool `json:"consistent"`
+	// Tie is true when an ask's top options had exactly the same probability, so it picked no answer. Consistent is
+	// false too; Tie tells a tie apart from a real disagreement.
+	Tie bool `json:"tie,omitempty"`
 	// Detail is the model client's audit detail, such as request hashes and per-order probabilities.
 	Detail any `json:"detail,omitempty"`
 }
