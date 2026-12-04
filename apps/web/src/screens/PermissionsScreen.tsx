@@ -64,13 +64,23 @@ export function PermissionsScreen() {
   const customOperator = useSearchParams().get("operator") === "custom";
   return (
     <>
-      <header className="permit-page-heading">
-        <div>
-          <h1>Set Farmhand permissions</h1>
-          {scope.vault && <p>{scope.name} <span aria-hidden="true">·</span> {scope.config.name}</p>}
+      <header className="permit-page-heading permit-hero-banner">
+        <div className="permit-hero-lead">
+          <SpotArt asset={art.contractScrollSeal} className="permit-hero-scroll" />
+          <div>
+            <p className="eyebrow">CONTRACT DESK</p>
+            <h1>Hire a Farmhand</h1>
+            {scope.vault && (
+              <p>
+                Seal a bounded work permit for <strong>{scope.name}</strong> <span aria-hidden="true">·</span> {scope.config.name}
+              </p>
+            )}
+          </div>
         </div>
         {scope.vault && (
-          <Link className="btn btn-secondary btn-small" href={vaultHref("/revoke", scope.vault)}>Revoke existing grants</Link>
+          <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/revoke", scope.vault)}>
+            <Icon name="gate" /> Stop-work gate
+          </Link>
         )}
       </header>
       <VaultGate scope={scope}>
@@ -289,14 +299,25 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
   return (
     <>
       <OwnerActionNote scope={scope} />
-      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
+      {config.routeUnavailable && (
+        <aside className="scarecrow-caveat" aria-label="Price Guard heads-up">
+          <SpotArt asset={art.priceScarecrow} className="scarecrow-caveat-art" />
+          <div>
+            <strong>Price Guard heads-up on {config.name}</strong>
+            <p>
+              &ldquo;This test pool&apos;s price is far from the real Chainlink price, so I&apos;d block buy trades here to keep your barn safe. You can still build, simulate, and sign permits normally.&rdquo;
+            </p>
+            <small className="muted">{config.routeUnavailable}</small>
+          </div>
+        </aside>
+      )}
       <section className="permit-slip" aria-labelledby="permit-title">
         <div className="permit-slip-head">
           <div>
-            <h2 id="permit-title">Work permit for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
-            <p>Choose a Farmhand and a token pair. The buy and sell limits are separate.</p>
+            <h2 id="permit-title">Work contract for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
+            <p>Pick a Farmhand, a token pair, and how careful or busy they may be. Buy and sell caps stay separate.</p>
           </div>
-          <PermitStamp draft>{current?.preview ? "Exact preview built" : "Draft permit"}</PermitStamp>
+          <PermitStamp draft>{current?.preview ? "Exact preview ready" : "Draft contract"}</PermitStamp>
         </div>
         <div className="permit-setup-fields">
           <fieldset className="permit-farmhand-picker">
@@ -304,8 +325,11 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             <div className="permit-farmhand-choice">
               <label>
                 <input type="radio" name="permit-farmhand" checked={operatorMode === "known"} disabled={!knownOperator} onChange={() => pickOperator("known")} />
-                <SpotArt asset={config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
-                <span><strong>{farmhand.name}</strong><small>{farmhand.template}</small></span>
+                <SpotArt asset={config.testnet ? art.restingFarmhand : config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
+                <span>
+                  <strong>{farmhand.name}</strong>
+                  <small>{farmhand.template}{config.testnet ? " · Not working yet" : ""}</small>
+                </span>
               </label>
               <div className="permit-farmhand-operator">
                 {knownOperator
@@ -315,7 +339,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             </div>
             <label className="permit-custom-choice">
               <input type="radio" name="permit-farmhand" checked={operatorMode === "custom"} onChange={() => pickOperator("custom")} />
-              Bring your own operator
+              Bring your own agent (custom operator)
             </label>
           </fieldset>
           <div className="form-grid permit-pair-fields">
@@ -372,8 +396,8 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           {preset === "Custom" && <small className="muted">Custom settings</small>}
         </fieldset>
         <div className="permit-simple-controls">
-          <button type="button" className="btn btn-primary" onClick={runReview} disabled={reviewing || tx.busy}>
-            <Icon name="permit" /> {reviewing ? "Building preview…" : current ? "Rebuild preview" : "Review & sign"}
+          <button type="button" className="game-btn game-btn-gold" onClick={runReview} disabled={reviewing || tx.busy}>
+            <Icon name="permit" /> {reviewing ? "Building exact preview…" : current ? "Rebuild preview" : "Read the fine print & sign"}
           </button>
           <div className="permit-layer-links">
             <button type="button" onClick={() => openLayer(adjust.current)}>Adjust</button>
@@ -593,7 +617,9 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                 <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} />
                 <span>I reviewed every call, token setting, grant limit, rate limit and route hash, and want to sign exactly this batch.</span>
               </label>
-              <button type="button" className="btn btn-primary" onClick={sign} disabled={!canSign}>Sign setup transaction</button>
+              <button type="button" className="game-btn game-btn-gold" onClick={sign} disabled={!canSign}>
+                <Icon name="permit" /> Seal &amp; sign permit
+              </button>
             </div>
           </>
         )}

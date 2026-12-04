@@ -19,9 +19,9 @@ export function RevokeScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Owner controls"
+        eyebrow="Stop-Work Gate"
         title="Call the Farmhand in."
-        description="Revocation removes permission for every later execution. Your funds stay in your vault."
+        description="Firing or revoking a permit blocks every later trade immediately on-chain. Your tokens stay safe in your barn."
       />
       <VaultGate scope={scope}>{(state) => <Revoke scope={scope} state={state} />}</VaultGate>
     </>

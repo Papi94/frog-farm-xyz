@@ -5,7 +5,8 @@ import { useState } from "react";
 import { useSelectedVault, useFarm, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { FieldPlaque, Notice, PageHeading, Passport, Status, Stepper, TokenPair } from "@/components/ui";
-import { farmhands } from "@/art/manifest";
+import { art, farmhands } from "@/art/manifest";
+import { SpotArt } from "@/components/SpotArt";
 import { findToken } from "@/config/chains";
 import {
   defaultParams,
@@ -71,7 +72,16 @@ export function ConfigureScreen() {
       />
       <Stepper current={0} labels={["Parameters", "Permissions", "Review & sign"]} />
       {vault && <FieldPlaque name={name} config={config} />}
-      {config.routeUnavailable && <Notice kind="info">{config.routeUnavailable}</Notice>}
+      {config.routeUnavailable && (
+        <aside className="scarecrow-caveat" aria-label="Price Guard heads-up">
+          <SpotArt asset={art.priceScarecrow} className="scarecrow-caveat-art" />
+          <div>
+            <strong>Price Guard heads-up on {config.name}</strong>
+            <p>&ldquo;This test pool&apos;s price is far from Chainlink&apos;s real price, so I&apos;d block buy trades here to keep your barn safe.&rdquo;</p>
+            <small className="muted">{config.routeUnavailable}</small>
+          </div>
+        </aside>
+      )}
       <div className="flow-two-columns">
         <section className="card flow-form-sheet">
           <div className="card-head">

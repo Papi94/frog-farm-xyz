@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useConnection, useSwitchChain } from "wagmi";
-import { farmhands } from "@/art/manifest";
+import { art, farmhands } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
-import { Notice, PageHeading, Passport } from "@/components/ui";
+import { SpotArt } from "@/components/SpotArt";
+import { Notice, PageHeading, Passport, Status } from "@/components/ui";
 import { chainConfigs } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 
@@ -43,101 +44,167 @@ export function FarmhandsScreen() {
   const [openedOn] = useState(config.id);
   const { isConnected } = useConnection();
   const { mutate: switchChain, isPending, error } = useSwitchChain();
-  const configureHref = vaultHref("/configure", openedOn === config.id ? vault : undefined);
+  const activeVault = openedOn === config.id ? vault : undefined;
+  const hireHref = vaultHref("/permissions", activeVault);
+  const configureHref = vaultHref("/configure", activeVault);
+
   const chooseChain = (chainId: SupportedChainId) => {
     pickChain(chainId);
     if (isConnected && chainConfigs.find((chain) => chain.id === chainId)?.factory) switchChain({ chainId });
   };
+
   return (
     <>
       <PageHeading
-        eyebrow="Strategy templates"
-        title="Farmhands"
-        description="Choose a strategy, then set its parameters and vault permissions."
+        eyebrow="The Crew Barracks"
+        title="Meet the Farmhands"
+        description="Farmhands are automated trading agents that work your farm within your permit limits. Some use AI models, some follow simple rules, or you can bring your own."
         actions={
-          isPending ? <span className="muted" role="status">Switching network…</span> : config.factory ? (
-            <Link className="btn btn-primary" href={configureHref}>Configure {farmhands[config.farmhand].name}</Link>
-          ) : <span className="muted">Not deployed on {config.name} yet</span>
+          isPending ? (
+            <span className="muted" role="status">Switching world…</span>
+          ) : config.factory ? (
+            <div className="actions">
+              <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
+                <Icon name="permit" /> Draft a permit
+              </Link>
+              <Link className="game-btn game-btn-wood game-btn-sm" href={configureHref}>
+                Working instructions
+              </Link>
+            </div>
+          ) : (
+            <Status label={`Not deployed on ${config.name} yet`} kind="warning" />
+          )
         }
       />
+
+      <div className="game-resting-banner">
+        <SpotArt asset={art.restingFarmhand} className="game-resting-art" />
+        <div>
+          <Status label="Not working yet" kind="neutral" />
+          <h3>The crew is resting while testnets finish warming up</h3>
+          <p className="muted">
+            No hosted Farmhand runner is active yet. You can still configure working instructions, seal real on-chain permits, or assign your own operator address.
+          </p>
+        </div>
+      </div>
+
       <div className="flow-template-layout">
         <fieldset className="flow-template-picker">
-          <legend>Select a versioned template</legend>
+          <legend>Choose a Farmhand &amp; world</legend>
           <div className="flow-template-options">
-            {chainConfigs.filter((chain) => chain.testnet || chain.id === 8453).map((chain) => {
-              const hand = farmhands[chain.farmhand];
-              const selected = config.id === chain.id;
-              return (
-                <div key={chain.id} className={`flow-template-option ${selected ? "is-selected" : ""}`}>
-                  <label className="flow-template-selector">
-                    <input className="sr-only" type="radio" name="farmhand-template" checked={selected} disabled={isPending}
-                      onChange={() => chooseChain(chain.id as SupportedChainId)} />
-                    <span>{hand.name} · {chain.name}</span>
-                    {selected && <span className="flow-choice-check" aria-hidden="true"><Icon name="check" /></span>}
-                  </label>
-                  <Passport farmhand={chain.farmhand} chain={chain}
-                    status={{ label: "Not working yet", kind: "neutral" }}
-                    portraitSrc={chain.farmhand === "blue-chip" ? portrait.src : undefined} />
-                  <p className="flow-template-description">
-                    {chain.routeUnavailable ?? (chain.id === 296
-                      ? "Uses tWBTC and tUSDC, two test tokens, through the Hedera testnet adapter."
-                      : chain.testnet ? "For test-token routes on Base Sepolia."
-                      : "Tokenized stocks are planned for Base mainnet.")}
-                  </p>
-                </div>
-              );
-            })}
+            {chainConfigs
+              .filter((chain) => chain.testnet || chain.id === 8453)
+              .map((chain) => {
+                const hand = farmhands[chain.farmhand];
+                const selected = config.id === chain.id;
+                return (
+                  <div key={chain.id} className={`flow-template-option ${selected ? "is-selected" : ""}`}>
+                    <label className="flow-template-selector">
+                      <input
+                        className="sr-only"
+                        type="radio"
+                        name="farmhand-template"
+                        checked={selected}
+                        disabled={isPending}
+                        onChange={() => chooseChain(chain.id as SupportedChainId)}
+                      />
+                      <span>
+                        {hand.name} · {chain.name}
+                      </span>
+                      {selected && (
+                        <span className="flow-choice-check" aria-hidden="true">
+                          <Icon name="check" />
+                        </span>
+                      )}
+                    </label>
+                    <Passport
+                      farmhand={chain.farmhand}
+                      chain={chain}
+                      status={{ label: "Not working yet", kind: "neutral" }}
+                      portraitSrc={chain.farmhand === "blue-chip" ? portrait.src : undefined}
+                    />
+                    <p className="flow-template-description">
+                      {chain.routeUnavailable ??
+                        (chain.id === 296
+                          ? "Trades tWBTC and tUSDC test tokens through the Hedera testnet oracle swap adapter."
+                          : chain.testnet
+                            ? "Trades test-token routes on Base Sepolia."
+                            : "Planned for tokenized stocks on Base mainnet once contracts deploy.")}
+                    </p>
+                  </div>
+                );
+              })}
           </div>
           {error && <Notice kind="warning">Could not switch networks: {error.message}</Notice>}
         </fieldset>
-        <article className="card flow-custom-card">
-          <span className="flow-form-kicker">
-            <Icon name="upload" /> PORTRAIT STUDIO
-          </span>
-          <div className="flow-custom-art">
-            {portrait.src ? (
-              // eslint-disable-next-line @next/next/no-img-element -- local preview of the owner's own image
-              <img src={portrait.src} alt="Your custom Farmhand portrait" />
-            ) : (
-              <>
-                <span className="flow-large-icon">
-                  <Icon name="plus" />
+
+        <div className="stack">
+          <article className="card game-byo-card">
+            <div className="game-byo-head">
+              <SpotArt asset={art.customAgentFarmhand} className="game-byo-art" />
+              <div>
+                <span className="flow-form-kicker">
+                  <Icon name="tools" /> CUSTOM OPERATOR
                 </span>
-                <span className="mono small">YOUR CUSTOM PORTRAIT</span>
-              </>
-            )}
-          </div>
-          <h2>A familiar face.</h2>
-          <p className="muted">Bring your own artwork to Blue Chip. Its template, version and permissions stay in view.</p>
-          <div className="actions">
-            <label className="btn btn-secondary">
-              Choose custom portrait
-              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => portrait.choose(e.target.files?.[0])} />
-            </label>
-            {portrait.src && (
-              <button type="button" className="btn btn-small" onClick={portrait.reset}>
-                Reset
-              </button>
-            )}
-          </div>
-          {portrait.error && <p className="flow-inline-error">{portrait.error}</p>}
-          <p className="small muted">PNG, JPEG or WebP · up to 2 MB · this page only, never uploaded.</p>
-          <div className="flow-portrait-rule">
-            <Icon name="permit" /> Custom art. Same permission boundaries.
-          </div>
-        </article>
+                <h2>Bring your own agent</h2>
+              </div>
+            </div>
+            <p className="muted">
+              Already running your own rule-based bot or trading agent? Grant it a scoped permit on your vault—the exact same on-chain caps and Price Guard apply.
+            </p>
+            <Link className="game-btn game-btn-wood game-btn-sm" href={vaultHref("/permissions", activeVault) + (activeVault ? "&operator=custom" : "?operator=custom")}>
+              <Icon name="permit" /> Grant a custom operator
+            </Link>
+          </article>
+
+          <article className="card flow-custom-card">
+            <span className="flow-form-kicker">
+              <Icon name="upload" /> PORTRAIT STUDIO
+            </span>
+            <div className="flow-custom-art">
+              {portrait.src ? (
+                // eslint-disable-next-line @next/next/no-img-element -- local preview of the owner's own image
+                <img src={portrait.src} alt="Your custom Farmhand portrait" />
+              ) : (
+                <>
+                  <span className="flow-large-icon">
+                    <Icon name="plus" />
+                  </span>
+                  <span className="mono small">YOUR CUSTOM PORTRAIT</span>
+                </>
+              )}
+            </div>
+            <h2>A familiar face.</h2>
+            <p className="muted">Swap in your own artwork for Blue Chip locally. Its strategy template, version, and on-chain permits never change.</p>
+            <div className="actions">
+              <label className="game-btn game-btn-wood game-btn-sm">
+                Choose portrait
+                <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => portrait.choose(e.target.files?.[0])} />
+              </label>
+              {portrait.src && (
+                <button type="button" className="btn btn-small" onClick={portrait.reset}>
+                  Reset
+                </button>
+              )}
+            </div>
+            {portrait.error && <p className="flow-inline-error">{portrait.error}</p>}
+            <p className="small muted">PNG, JPEG or WebP · up to 2 MB · kept in this browser only.</p>
+          </article>
+        </div>
       </div>
+
       <section className="card flow-boundary-banner">
         <div>
-          <h2>What a Farmhand can do</h2>
+          <h2>How Farmhand safety works</h2>
           <p>
-            Model output is untrusted. It is validated, policy-checked and simulated before submission. The operator can only call execute for its own
-            grants and has no access to owner functions.
+            Every decision an agent proposes is treated as untrusted input—checked against policy, simulated, and enforced again on-chain by your vault&apos;s caps, energy window, and Chainlink Price Guard.
           </p>
         </div>
-        <Link className="btn btn-secondary" href={vaultHref("/permissions", vault)}>
-          Explore permissions
-        </Link>
+        {config.factory && (
+          <Link className="game-btn game-btn-gold game-btn-sm" href={hireHref}>
+            Open Contract Desk <Icon name="arrow" />
+          </Link>
+        )}
       </section>
     </>
   );
