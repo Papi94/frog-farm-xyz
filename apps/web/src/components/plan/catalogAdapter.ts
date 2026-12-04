@@ -1,0 +1,351 @@
+import catalogData from "../../../../../schemas/reports/catalog.json";
+import { formatTokenAmount } from "@/lib/format";
+import type {
+  PlanEndReason,
+  PlanKind,
+  PlanLiveness,
+  PlanSettingsStatus,
+  PlanState,
+  ReportField,
+  ReportFieldKind,
+  ReportReason,
+} from "./types";
+
+/**
+ * Thin catalog render adapter over schemas/reports/catalog.json.
+ * Every sentence shown in U2 living-plan components flows through this module.
+ *
+ * TODO(C2): swap this thin adapter to `@/lib/reports/catalog` once Codex's C2 PR lands.
+ */
+
+interface CatalogFieldSpec {
+  key: string;
+  kind: ReportFieldKind;
+}
+
+interface CatalogEntry {
+  group: string;
+  template: string;
+  fields: readonly CatalogFieldSpec[];
+}
+
+interface CatalogJson {
+  schemaVersion: string;
+  source: string;
+  names: Record<string, string>;
+  fallback: { template: string };
+  custom: { template: string };
+  shared: Record<string, CatalogEntry>;
+  strategies: Record<string, Record<string, CatalogEntry>>;
+  plan: Record<string, CatalogEntry>;
+}
+
+const catalog = catalogData as unknown as CatalogJson;
+
+const UTC_DAY_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+const UTC_SHORT_DAY_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+/** Formats integer basis points (100 bps = 1%) cleanly without trailing zero noise. */
+export function formatBpsPercent(bpsRaw: string | number | bigint): string {
+  const n = typeof bpsRaw === "bigint" ? bpsRaw : BigInt(String(bpsRaw));
+  const negative = n < 0n;
+  const abs = negative ? -n : n;
+  const whole = abs / 100n;
+  const frac = abs % 100n;
+  const sign = negative ? "-" : "";
+  if (frac === 0n) return `${sign}${whole.toString()}%`;
+  const fracStr = frac.toString().padStart(2, "0").replace(/0+$/, "");
+  return `${sign}${whole.toString()}.${fracStr}%`;
+}
+
+/** Formats an 8-decimal USD integer string (price-e8) using exact bigint math, e.g. "$52,976.10". */
+export function formatPriceE8(priceE8Raw: string | bigint): string {
+  const n = typeof priceE8Raw === "bigint" ? priceE8Raw : BigInt(priceE8Raw);
+  const negative = n < 0n;
+  const abs = negative ? -n : n;
+  // Round to nearest cent (10^6 units of e8) using half-up integer rounding.
+  const cents = (abs + 500_000n) / 1_000_000n;
+  const dollars = cents / 100n;
+  const remCents = cents % 100n;
+  const groupedDollars = dollars.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const sign = negative ? "-" : "";
+  return `${sign}$${groupedDollars}.${remCents.toString().padStart(2, "0")}`;
+}
+
+/** Formats unix seconds as "HH:MM UTC" (PLAN §2.8). */
+export function formatUtcClock(unixSeconds: string | bigint | number): string {
+  const sec = Number(unixSeconds);
+  if (!Number.isFinite(sec) || sec <= 0) return "unknown time";
+  const d = new Date(sec * 1000);
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} UTC`;
+}
+
+/** Formats unix seconds as "Jan 3, 2027" or short "Jan 3". */
+export function formatUtcDay(unixSeconds: string | bigint | number, includeYear = true): string {
+  const sec = Number(unixSeconds);
+  if (!Number.isFinite(sec) || sec <= 0) return "unknown date";
+  return (includeYear ? UTC_DAY_FMT : UTC_SHORT_DAY_FMT).format(new Date(sec * 1000));
+}
+
+/** Formats a duration in seconds in plain words ("6 hours", "1 hour 30 minutes"). */
+export function formatSecondsDuration(secondsRaw: string | number | bigint): string {
+  const total = Number(secondsRaw);
+  if (!Number.isFinite(total) || total < 0) return "0 seconds";
+  if (total === 0) return "0 seconds";
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const seconds = Math.floor(total % 60);
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? "day" : "days"}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes > 0) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  if (parts.length === 0 && seconds > 0) parts.push(`${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+  return parts.join(" ");
+}
+
+/** Formats one typed sdk.Field / report v2 field value cleanly. */
+export function formatCatalogField(field: ReportField): string {
+  switch (field.kind) {
+    case "bps":
+    case "prob":
+      return formatBpsPercent(field.value);
+    case "price-e8":
+      return formatPriceE8(field.value);
+    case "amount": {
+      if (field.decimals === undefined || !field.symbol) return field.value;
+      return `${formatTokenAmount(BigInt(field.value), field.decimals)} ${field.symbol}`;
+    }
+    case "time":
+      return field.key === "endsAt" ? formatUtcDay(field.value) : formatUtcClock(field.value);
+    case "seconds":
+      return formatSecondsDuration(field.value);
+    case "name":
+      return catalog.names[field.value] ?? field.value;
+    case "count":
+    case "symbol":
+      return field.value;
+  }
+}
+
+/** True when a hosted plan's settings are missing or failed verification (so no Farmhand name is verified). */
+export function isHostedSettingsUnverified(
+  kind: PlanKind,
+  settingsStatus?: PlanSettingsStatus | null,
+): settingsStatus is "missing" | "invalid" {
+  return kind === "hosted" && (settingsStatus === "missing" || settingsStatus === "invalid");
+}
+
+/**
+ * Resolves a verified Farmhand slug through catalog.names.
+ * Never returns a Farmhand name for BYO plans or for hosted plans with missing/invalid settings.
+ */
+export function catalogDisplayName(
+  slug: string | null | undefined,
+  kind: PlanKind = "hosted",
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
+  if (kind === "byo") return "Your own agent";
+  if (isHostedSettingsUnverified(kind, settingsStatus) || !slug) return "Hosted plan";
+  return catalog.names[slug] ?? "Hosted plan";
+}
+
+function lookupCatalogEntry(code: string, strategy?: string | null): CatalogEntry | undefined {
+  if (strategy && catalog.strategies[strategy]?.[code]) {
+    return catalog.strategies[strategy][code];
+  }
+  if (catalog.shared[code]) return catalog.shared[code];
+  if (catalog.plan[code]) return catalog.plan[code];
+  return undefined;
+}
+
+/**
+ * Renders one typed reason or watch entry through schemas/reports/catalog.json.
+ * - `x-*` custom codes render `catalog.custom.template` (never free text).
+ * - Unknown standard codes, missing template fields, or mismatched field kinds return `catalog.fallback.template`.
+ */
+export function renderCatalogReason(reason: ReportReason, strategy?: string | null): string {
+  if (reason.code.startsWith("x-")) {
+    return catalog.custom.template.replaceAll("{code}", reason.code);
+  }
+
+  const entry = lookupCatalogEntry(reason.code, strategy);
+  if (!entry) return catalog.fallback.template;
+
+  const byKey = new Map<string, ReportField>();
+  for (const field of reason.fields) {
+    if (!byKey.has(field.key)) byKey.set(field.key, field);
+  }
+
+  let rendered = entry.template;
+  for (const spec of entry.fields) {
+    const field = byKey.get(spec.key);
+    if (!field || field.kind !== spec.kind) {
+      return catalog.fallback.template;
+    }
+    try {
+      rendered = rendered.replaceAll(`{${spec.key}}`, formatCatalogField(field));
+    } catch {
+      return catalog.fallback.template;
+    }
+  }
+
+  return rendered;
+}
+
+/** Renders one plan-level catalog code (e.g. plan-starting, plan-sell-only, plan-ended-took-profit). */
+export function renderPlanCatalogLine(code: string, fields: readonly ReportField[] = []): string {
+  return renderCatalogReason({ code, fields }, null);
+}
+
+/** Renders the canonical catalog sentence for hosted plans whose settings are missing or invalid. */
+export function renderHostedSettingsLine(settingsStatus: "missing" | "invalid"): string {
+  return renderPlanCatalogLine(settingsStatus === "missing" ? "settings-missing" : "settings-invalid");
+}
+
+/** Renders the canonical catalog sentence when a plan is parked without a latest report. */
+export function renderPlanParkedLine(
+  farmhand: string | null | undefined,
+  kind: PlanKind,
+  settingsStatus?: PlanSettingsStatus | null,
+): string {
+  const farmhandValue = isHostedSettingsUnverified(kind, settingsStatus)
+    ? catalogDisplayName(null, kind, settingsStatus)
+    : farmhand ?? catalogDisplayName(null, kind, settingsStatus);
+  return renderPlanCatalogLine("plan-parked", [
+    { key: "farmhand", kind: "name", value: farmhandValue },
+  ]);
+}
+
+const PLAN_END_REASON_CODE: Record<Exclude<PlanEndReason, null>, string> = {
+  stopped: "plan-ended-stopped",
+  "took-profit": "plan-ended-took-profit",
+  "budget-used": "plan-ended-budget-used",
+  "ended-on-date": "plan-ended-on-date",
+};
+
+export interface PlanExitSummaryInput {
+  kind: PlanKind;
+  farmhand: string | null;
+  settingsStatus?: PlanSettingsStatus | null;
+  settings: {
+    exit?:
+      | { mode: "hold" }
+      | {
+          mode: "takeProfit";
+          upPct: number;
+          sellSharePct: 25 | 50 | 100;
+          after: "stop" | "repeat";
+        };
+    onPark?: "hold" | "exit-to-cash";
+  } | null;
+  state: PlanState;
+  endReason: PlanEndReason;
+  endsAt: string | null;
+  assets: readonly {
+    asset: { symbol: string };
+    stable: { symbol: string };
+  }[];
+}
+
+/**
+ * Renders PlanPath's "How it ends" sentence strictly through schemas/reports/catalog.json:
+ * - Finished plans -> plan-ended-{stopped,took-profit,budget-used,on-date}
+ * - Take profit -> plan-exit-take-profit / plan-exit-take-profit-repeat
+ * - Weathervane onPark -> plan-exit-on-park-cash / plan-exit-on-park-hold
+ * - End date -> plan-exit-on-date
+ * - Open-ended -> plan-exit-until-stopped
+ */
+export function renderPlanHowItEndsLine(plan: PlanExitSummaryInput): string {
+  const unverified = isHostedSettingsUnverified(plan.kind, plan.settingsStatus);
+  const farmhandValue = unverified
+    ? catalogDisplayName(null, plan.kind, plan.settingsStatus)
+    : plan.farmhand ?? catalogDisplayName(null, plan.kind, plan.settingsStatus);
+  const primaryAsset = plan.assets[0]?.asset.symbol ?? "tokens";
+  const primaryStable = plan.assets[0]?.stable.symbol ?? "cash";
+
+  if (plan.state === "finished" && plan.endReason) {
+    return renderPlanCatalogLine(PLAN_END_REASON_CODE[plan.endReason], [
+      { key: "farmhand", kind: "name", value: farmhandValue },
+    ]);
+  }
+  if (!unverified && plan.settings?.exit?.mode === "takeProfit") {
+    const exit = plan.settings.exit;
+    const code = exit.after === "repeat" ? "plan-exit-take-profit-repeat" : "plan-exit-take-profit";
+    return renderPlanCatalogLine(code, [
+      { key: "sellSharePct", kind: "count", value: String(exit.sellSharePct) },
+      { key: "asset", kind: "symbol", value: primaryAsset },
+      { key: "upPct", kind: "count", value: String(exit.upPct) },
+    ]);
+  }
+  if (!unverified && plan.settings?.onPark) {
+    if (plan.settings.onPark === "exit-to-cash") {
+      return renderPlanCatalogLine("plan-exit-on-park-cash", [
+        { key: "farmhand", kind: "name", value: farmhandValue },
+        { key: "asset", kind: "symbol", value: primaryAsset },
+        { key: "stable", kind: "symbol", value: primaryStable },
+      ]);
+    }
+    return renderPlanCatalogLine("plan-exit-on-park-hold", [
+      { key: "farmhand", kind: "name", value: farmhandValue },
+      { key: "asset", kind: "symbol", value: primaryAsset },
+    ]);
+  }
+  if (plan.endsAt) {
+    return renderPlanCatalogLine("plan-exit-on-date", [
+      { key: "endsAt", kind: "time", value: plan.endsAt },
+    ]);
+  }
+  return renderPlanCatalogLine("plan-exit-until-stopped");
+}
+
+/** Renders the canonical liveness sentence strictly from catalog.json plan templates. */
+export function renderLivenessLine(liveness: PlanLiveness): string {
+  switch (liveness.status) {
+    case "first-check-pending":
+      return renderPlanCatalogLine("liveness-first-check-pending");
+    case "live":
+      if (!liveness.lastCheckAt) return "Signed checks active.";
+      return renderPlanCatalogLine("liveness-live", [
+        { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
+      ]);
+    case "late":
+      if (liveness.nextCheckAt) {
+        return renderPlanCatalogLine("liveness-late", [
+          { key: "nextCheckAt", kind: "time", value: liveness.nextCheckAt },
+        ]);
+      }
+      if (liveness.lastCheckAt) {
+        return renderPlanCatalogLine("liveness-quiet", [
+          { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
+        ]);
+      }
+      return "Check is late.";
+    case "quiet":
+      if (!liveness.lastCheckAt) return "No recent signed checks.";
+      return renderPlanCatalogLine("liveness-quiet", [
+        { key: "lastCheckAt", kind: "time", value: liveness.lastCheckAt },
+      ]);
+  }
+}
+
+/** Case-insensitive 32-byte equality check for settingsHash matching. */
+export function settingsHashMatches(
+  reportSettingsHash: string | null | undefined,
+  expectedSettingsHash: string | null | undefined,
+): boolean {
+  if (!reportSettingsHash || !expectedSettingsHash) return false;
+  return reportSettingsHash.toLowerCase() === expectedSettingsHash.toLowerCase();
+}
