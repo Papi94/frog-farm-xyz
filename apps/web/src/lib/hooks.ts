@@ -22,6 +22,8 @@ import {
 import { legacyActivityItems, readActivityReceipts, settingsActivity, useActivity as useGroupedActivity } from "./indexer/activity";
 import type { DepositAssetOption } from "./depositForm";
 import { shortAddress } from "./format";
+import { readIndexerJson } from "./reports/indexer";
+import { object } from "./reports/json";
 import { executeTx, wasSubmitted, type TxOutcome, type TxState } from "./tx";
 
 export function useOwnedVaults(config: ChainConfig, owner: Address | undefined) {
@@ -86,10 +88,46 @@ export function useActivity(config: ChainConfig, vault: Address | undefined) {
     } };
 }
 
+const VAULT_HINT_MAX_BYTES = 2048;
+const VAULT_HINT_TIMEOUT_MS = 2_500;
+
+/**
+ * Fetches an advisory vault creation block hint from GET /v1/vaults/{vault}.
+ * The indexer response is never trusted on its own: verifyVaultOrigin verifies the VaultCreated log
+ * directly on-chain at that exact block (1 eth_getLogs call) and falls back to a full bounded scan on mismatch.
+ */
+export async function readIndexerVaultCreatedBlock(
+  config: Pick<ChainConfig, "indexerUrl">,
+  vault: Address,
+  signal?: AbortSignal,
+): Promise<bigint | undefined> {
+  if (!config.indexerUrl) return undefined;
+  try {
+    const base = new URL(config.indexerUrl);
+    const timeout = AbortSignal.timeout(VAULT_HINT_TIMEOUT_MS);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const body = await readIndexerJson(
+      base,
+      `/v1/vaults/${vault.toLowerCase()}`,
+      VAULT_HINT_MAX_BYTES,
+      combined,
+      { allowMissingEndpoint: true },
+    );
+    if (!object(body)) return undefined;
+    if (typeof body.address !== "string" || body.address.toLowerCase() !== vault.toLowerCase()) return undefined;
+    if (typeof body.createdBlock !== "number" || !Number.isSafeInteger(body.createdBlock) || body.createdBlock < 0) {
+      return undefined;
+    }
+    return BigInt(body.createdBlock);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Whether the configured factory created this vault. Vaults found through the owner's VaultCreated scan are verified
  * by construction; any other address (added by hand, from localStorage, or from a URL) is checked here before the UI
- * offers owner actions.
+ * offers owner actions. Uses the indexer's createdBlock as an untrusted hint verified in 1 on-chain eth_getLogs call.
  */
 export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, fromFactoryScan: boolean) {
   const client = usePublicClient({ chainId: config.id });
@@ -103,9 +141,10 @@ export function useVaultOrigin(config: ChainConfig, vault: Address | undefined, 
     staleTime: Infinity,
     refetchOnReconnect: false,
     initialData: scanned,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (scanned) return scanned;
-      return verifyVaultOrigin(client!, config, vault!);
+      const hintBlock = await readIndexerVaultCreatedBlock(config, vault!, signal);
+      return verifyVaultOrigin(client!, config, vault!, hintBlock !== undefined ? { hintBlock } : undefined);
     },
   });
 }

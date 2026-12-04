@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { EndStateCard } from "@/components/money/EndStateCard";
-import { deriveEndStateKind, formatFarmhandName, formatUtcDateTime } from "@/components/money/format";
+import { deriveEndStateKind, formatUtcDateTime } from "@/components/money/format";
 import { MoneyActions } from "@/components/money/MoneyActions";
 import { MoneyTiles } from "@/components/money/MoneyTiles";
 import { PlanResults } from "@/components/money/PlanResults";
 import type { HistoryRange, MoneyActionKind, PlanFill } from "@/components/money/types";
 import { ValueChart } from "@/components/money/ValueChart";
 import { PlanStory } from "@/components/plan/PlanStory";
+import { proofSignerLabel } from "@/components/plan/catalogAdapter";
 import { EmptyState, explorerUrl, Notice, Status } from "@/components/ui";
 import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
@@ -496,7 +497,7 @@ export function VaultOverviewContent({
   );
 
   const signerLabel = plan
-    ? formatFarmhandName(plan.farmhand, plan.kind, plan.settingsStatus)
+    ? proofSignerLabel(plan.farmhand, plan.kind, plan.settingsStatus)
     : "your Farmhand";
 
   const endStateKind = summaryV1 ? deriveEndStateKind(summaryV1.plan) : null;

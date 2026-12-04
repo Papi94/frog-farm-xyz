@@ -566,8 +566,10 @@ describe("Live hook wiring and security invariants", () => {
     }
 
     // L1: VaultScreen renders VaultBody in parallel with origin verification instead of blocking behind VaultGate
+    // and defers heavy RPC vault state reads on the indexer-backed Overview tab until needed.
     expect(vaultScreenSrc).not.toContain("<VaultGate");
     expect(vaultScreenSrc).toContain("origin={originView}");
+    expect(vaultScreenSrc).toContain("useVaultScope({ loadState })");
   });
 });
 
@@ -771,5 +773,68 @@ describe("Live preview fixes L1, L2, L4, L5", () => {
     expect(text).not.toContain("Not verified yet");
     expect(text).not.toContain("Signed by");
     expect(text).not.toContain("Matches your signed settings");
+  });
+
+  it("L6: uses 'Signed by your agent' consistently on both BYO check cards and BYO activity rows, never 'Signed by Your own agent'", async () => {
+    const byoSummary = loadSummary("byo-starting");
+    const byoHeartbeat = JSON.parse(
+      readFileSync(path.join(EXAMPLES_DIR, "heartbeat.v1/valid/byo-quiet.json"), "utf8"),
+    ) as { reports: ReportRecord[]; liveness: NonNullable<VaultSummary["plan"]>["liveness"] };
+    const record = byoHeartbeat.reports[0];
+
+    const { report, chainId, schemaVersion, payloadBase64, signature, authorization } = record;
+    const request = { report, chainId, schemaVersion, payloadBase64, signature };
+    const covered = { ...authorization, chainId, schemaVersion };
+    const verifiedResult = await verifyReport(
+      request,
+      covered,
+      {
+        chainId,
+        vault: report.vault,
+        grantId: BigInt(report.grantId),
+        operator: report.operator,
+        settingsHash: null,
+      },
+      1796380100n,
+      covered,
+    );
+    expect(verifiedResult.status).toBe("verified");
+    const verifiedEntry: HeartbeatReport = { record, result: verifiedResult };
+
+    const byoChecksItem: Extract<ActivityPage["items"][number], { kind: "checks" }> = {
+      id: "byo-checks-live",
+      kind: "checks",
+      grantId: report.grantId,
+      from: report.issuedAt,
+      to: report.issuedAt,
+      count: "1",
+      state: "waiting",
+      reasonCode: "byo-waiting-signal",
+      latest: record,
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(VaultDashboard, {
+        config: hederaTestnetConfig,
+        vaultName: "BYO Vault",
+        nowSeconds: BigInt(byoSummary.asOf.time),
+        summary: { status: "ready", data: byoSummary, indexedBlock: byoSummary.asOf.block },
+        heartbeat: {
+          status: "ready",
+          verifiedReports: [verifiedEntry],
+          verifiedLiveness: byoHeartbeat.liveness,
+        },
+        history: { status: "ready", data: loadHistory("empty-all"), range: "all" },
+        fills: { status: "idle" },
+        activity: { status: "ready", items: [byoChecksItem] },
+        verifiedActivityReports: indexVerifiedReports([verifiedEntry]),
+        hireHref: `/permissions?vault=${byoSummary.vault}`,
+      }),
+    );
+
+    const text = stripTags(html);
+    // Appears in BOTH the PlanStory/Heartbeat check card AND the VaultActivityFeed row with identical capitalization.
+    expect(countOccurrences(text, "Signed by your agent")).toBeGreaterThanOrEqual(2);
+    expect(text).not.toContain("Signed by Your own agent");
   });
 });

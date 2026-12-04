@@ -18,6 +18,7 @@ import { Icon } from "@/components/icons";
 import { formatFarmhandName } from "@/components/money/format";
 import type { HistoryRange, MoneyActionKind } from "@/components/money/types";
 import { useAdapterToggle, useRevoke } from "@/components/ownerActions";
+import { proofSignerLabel } from "@/components/plan/catalogAdapter";
 import { SpotArt } from "@/components/SpotArt";
 import {
   AddressText,
@@ -123,9 +124,11 @@ function indexerViewStatus(query: {
 }
 
 export function VaultScreen() {
-  const scope = useVaultScope();
   const search = useSearchParams();
   const requestedTab = resolveTab(search.get("tab"));
+  const [needsRpcState, setNeedsRpcState] = useState(false);
+  const loadState = requestedTab === "balances" || requestedTab === "permissions" || needsRpcState;
+  const scope = useVaultScope({ loadState });
   const requestedPermit = search.getAll("permit").length === 1 ? search.get("permit") : null;
   const requestedAction = search.get("action");
   const action =
@@ -143,6 +146,7 @@ export function VaultScreen() {
     rawDepositToken && isAddress(rawDepositToken, { strict: false })
       ? rawDepositToken
       : undefined;
+  const requestRpcState = useCallback(() => setNeedsRpcState(true), []);
 
   return (
     <>
@@ -165,6 +169,7 @@ export function VaultScreen() {
           action={action}
           initialDepositAmount={initialDepositAmount}
           initialDepositToken={initialDepositToken}
+          onNeedRpcState={requestRpcState}
         />
       )}
     </>
@@ -220,6 +225,7 @@ function VaultBody({
   action,
   initialDepositAmount,
   initialDepositToken,
+  onNeedRpcState,
 }: {
   scope: VaultScope;
   vault: Address;
@@ -229,6 +235,7 @@ function VaultBody({
   action?: PermitAction;
   initialDepositAmount?: string;
   initialDepositToken?: string;
+  onNeedRpcState: () => void;
 }) {
   const router = useRouter();
   const publicClient = usePublicClient({ chainId: scope.config.id });
@@ -422,6 +429,13 @@ function VaultBody({
         summaryData.plan.settingsStatus,
       )
     : undefined;
+  const activeProofSignerLabel = summaryData?.plan
+    ? proofSignerLabel(
+        summaryData.plan.farmhand,
+        summaryData.plan.kind,
+        summaryData.plan.settingsStatus,
+      )
+    : "your Farmhand";
 
   const stopRevoke = useRevoke(scope, state, {
     pause: true,
@@ -436,10 +450,14 @@ function VaultBody({
         : BigInt(requestedPermit)
       : undefined;
 
-  const selectTab = useCallback((id: Tab) => {
-    setDirectLink(false);
-    setTab(id);
-  }, []);
+  const selectTab = useCallback(
+    (id: Tab) => {
+      if (id === "balances" || id === "permissions") onNeedRpcState();
+      setDirectLink(false);
+      setTab(id);
+    },
+    [onNeedRpcState],
+  );
 
   const openStock = useCallback(() => {
     selectTab("balances");
@@ -603,6 +621,16 @@ function VaultBody({
   const nowSeconds = state?.nowSeconds ?? (summaryData ? BigInt(summaryData.asOf.time) : 0n);
 
   const summaryStatus = indexerViewStatus(summaryQuery);
+  useEffect(() => {
+    if (
+      summaryStatus === "error" ||
+      summaryStatus === "not-available" ||
+      summaryStatus === "not-configured" ||
+      summaryStatus === "unknown-vault"
+    ) {
+      onNeedRpcState();
+    }
+  }, [summaryStatus, onNeedRpcState]);
   const heartbeatStatus = indexerViewStatus(heartbeatQuery);
   const historyStatus = indexerViewStatus(historyQuery);
   const activityStatus: ActivityFeedStatus = indexerViewStatus(activityQuery);
@@ -833,7 +861,7 @@ function VaultBody({
             tokens={stateTokenMeta}
             verifiedReports={mergedVerifiedReports}
             expectedSettingsHash={expectedSettingsHash}
-            signerLabel={activeFarmhandLabel ?? "your Farmhand"}
+            signerLabel={activeProofSignerLabel}
             activePlanGrantIds={activePlanGrantIdSet}
             currentPlanKind={summaryData?.plan?.kind ?? null}
             permit={permit}

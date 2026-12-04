@@ -1,7 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Address, PublicClient } from "viem";
 import { baseSepoliaConfig } from "@/config/chains";
 import { fetchOwnedVaults, scanLogRanges, verifyVaultOrigin } from "./chainReads";
+import { readIndexerVaultCreatedBlock } from "./hooks";
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("splits an RPC-rejected range without losing the first or last block", async () => {
   const read = vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
@@ -150,4 +153,40 @@ it("stops scanning early once VaultCreated is found across many chunks (L1)", as
     status: "verified", factory, createdFor: owner, blockNumber: 298n,
   });
   expect(getLogs.mock.calls.length).toBeLessThanOrEqual(6);
+});
+
+it("reads advisory createdBlock hints from GET /v1/vaults/{vault} and ignores malformed or mismatched responses (L1)", async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        address: vault.toLowerCase(),
+        owner: owner.toLowerCase(),
+        creator: owner.toLowerCase(),
+        createdBlock: 43930021,
+        createdAt: 1796407600,
+        createdTx: "0xabc",
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ address: owner.toLowerCase(), createdBlock: 43930021 }))
+    .mockResolvedValueOnce(Response.json({ error: "unknown-vault" }, { status: 404 }))
+    .mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBe(43930021n);
+  expect(fetch.mock.calls[0][0].pathname).toBe(`/v1/vaults/${vault.toLowerCase()}`);
+
+  // Mismatched vault address, 404, and network errors all degrade safely to undefined (full RPC scan fallback).
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(
+    readIndexerVaultCreatedBlock({ indexerUrl: "https://indexer.example" }, vault),
+  ).resolves.toBeUndefined();
+  await expect(readIndexerVaultCreatedBlock({}, vault)).resolves.toBeUndefined();
 });
