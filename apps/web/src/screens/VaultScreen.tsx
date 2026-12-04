@@ -10,7 +10,7 @@ import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
-import { DepositForm } from "@/components/DepositForm";
+import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
 import { FaucetCard } from "@/components/FaucetCard";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
@@ -344,8 +344,7 @@ function StockBarnCard({
     [state.tokens, walletBalances.data, config.tokens],
   );
   const hasActiveFarmhand = activeGrants(state).length > 0;
-  const tusdcOption = depositTokens.find((t) => t.symbol === "tUSDC");
-  const walletHasNoTusdc = Boolean(account && tusdcOption && tusdcOption.walletBalance === 0n);
+  const walletNeedsTokens = needsDepositTokens(config, depositTokens, account);
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
@@ -355,7 +354,7 @@ function StockBarnCard({
 
   return (
     <>
-      {!walletHasNoTusdc && <FaucetCard variant="card" onClaimed={refresh} />}
+      {!walletNeedsTokens && <FaucetCard variant="card" onClaimed={refresh} />}
       <DepositForm
         config={config}
         vault={state.address}
@@ -380,7 +379,7 @@ function StockBarnCard({
         onConfirmed={refresh}
         onRefresh={refresh}
         onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-        faucetSlot={walletHasNoTusdc ? <FaucetCard variant="inline" onClaimed={refresh} /> : undefined}
+        faucetSlot={walletNeedsTokens ? <FaucetCard variant="inline" onClaimed={refresh} /> : undefined}
         sectionRef={sectionRef}
       />
     </>

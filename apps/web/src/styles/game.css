@@ -4898,10 +4898,6 @@ body {
   flex-shrink: 0;
 }
 
-.faucet-hbar-line {
-  margin-top: var(--pf-space-1);
-}
-
 .meadow-signpost .faucet-card {
   text-align: left;
   margin-top: var(--pf-space-3);

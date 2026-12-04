@@ -106,6 +106,23 @@ export async function requestWatchAsset(
   }
 }
 
+/** True when the connected wallet has zero balance of the chain's primary deposit token (or all known deposit tokens). */
+export function needsDepositTokens(
+  config: ChainConfig,
+  tokens: readonly DepositAssetOption[],
+  account?: Address,
+): boolean {
+  if (!account) return false;
+  const stableAddress = config.stockTrader?.stableToken?.toLowerCase();
+  const primary =
+    (stableAddress ? tokens.find((t) => t.address.toLowerCase() === stableAddress) : undefined) ??
+    tokens.find((t) => t.symbol === "tUSDC") ??
+    tokens[0];
+  if (primary && primary.walletBalance === 0n) return true;
+  const known = tokens.filter((t) => t.walletBalance !== undefined);
+  return known.length > 0 && known.every((t) => t.walletBalance === 0n);
+}
+
 export type DepositFormProps = {
   config: ChainConfig;
   vault: Address;
@@ -131,7 +148,7 @@ export type DepositFormProps = {
   onConfirmed?: () => void;
   onRefresh?: () => void;
   onSwitchChain?: () => void;
-  /** Optional testnet faucet card rendered inline when the connected wallet has no tUSDC. */
+  /** Optional testnet faucet card rendered inline when the connected wallet has no deposit tokens. */
   faucetSlot?: ReactNode;
   sectionRef?: RefObject<HTMLElement | null>;
   initialSelection?: string;
@@ -209,8 +226,7 @@ export function DepositForm({
     : tokens.find((t) => t.address.toLowerCase() === selection.toLowerCase()) ?? tokens[0];
 
   const symbolLabel = selectedToken?.symbol ?? "tokens";
-  const tusdcToken = tokens.find((t) => t.symbol === "tUSDC");
-  const walletHasNoTusdc = Boolean(account && tusdcToken && tusdcToken.walletBalance === 0n);
+  const walletNeedsTokens = needsDepositTokens(config, tokens, account);
   const percentPresets = buildDepositPercentPresets(selectedToken);
   const showWatchAsset = Boolean(selectedToken && (selectedToken.vaultBalance ?? 0n) === 0n);
   const activeWatchNotice =
@@ -433,7 +449,7 @@ export function DepositForm({
           )}
         </div>
 
-        {walletHasNoTusdc && faucetSlot}
+        {walletNeedsTokens && faucetSlot}
 
         {selectedToken && !selectedToken.allowed && (
           allowPlan ? (

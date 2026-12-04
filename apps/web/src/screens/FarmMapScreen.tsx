@@ -532,7 +532,7 @@ function EmptyMeadowStage({
           )}
         </div>
 
-        {account && hasFactory && <FaucetCard variant="inline" />}
+        {account && <FaucetCard variant="inline" />}
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>
