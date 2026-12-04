@@ -1,9 +1,55 @@
-import { expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
 import { hederaTestnetConfig } from "@/config/chains";
+import { executeTx } from "@/lib/tx";
 import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
 import type { HireReview, HireScope } from "./prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "./signing";
 import { buildSettingsOnlyTransaction } from "./transaction";
+
+const mockWriteContract = vi.fn();
+const mockGetConnection = vi.fn();
+const mockClientCall = vi.fn();
+
+vi.mock("wagmi", () => ({
+  useConfig: () => ({}),
+}));
+
+vi.mock("wagmi/actions", () => ({
+  getConnection: (...args: unknown[]) => mockGetConnection(...args),
+  writeContract: (...args: unknown[]) => mockWriteContract(...args),
+}));
+
+vi.mock("./chainFacts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./chainFacts")>();
+  return {
+    ...actual,
+    hireReadClient: () => ({
+      call: (...args: unknown[]) => mockClientCall(...args),
+    }),
+  };
+});
+
+vi.mock("@/lib/hooks", () => ({
+  useLocalStorage: () => [null, () => undefined],
+  useTx: () => ({
+    state: { status: "idle" as const },
+    busy: false,
+    reset: () => undefined,
+    run: (_chainId: number, send: () => Promise<`0x${string}`>) =>
+      executeTx({
+        guard: { current: false },
+        send,
+        wait: async () => {
+          throw new Error("unexpected wait");
+        },
+        setState: () => undefined,
+      }),
+  }),
+}));
+
+import { useHireFarmhand } from "./hooks";
 
 const vault = "0x1111111111111111111111111111111111111111";
 const account = "0x2222222222222222222222222222222222222222";
@@ -85,4 +131,45 @@ it("approves valid custom/BYO reviews and refuses unsimulated, mutated, or wrong
   failedCustom.canSign = true;
   expect(failedApproval).toBeUndefined();
   expect(() => requireHireSigningReview(scope, failedApproval, failedCustom)).toThrow(/simulate a fresh transaction/);
+});
+
+it("rejects a custom grant targeting the hosted Farmhand operator in useHireFarmhand.sign without calling writeContract", async () => {
+  mockWriteContract.mockReset();
+  mockClientCall.mockReset().mockResolvedValue({ data: "0x" });
+  mockGetConnection.mockReset().mockReturnValue({ chainId: scope.config.id, address: account });
+
+  const hostedOp = scope.config.farmhandOperator!;
+  const [stableToken, assetToken] = scope.config.tokens;
+  const callsWithHostedOp = buildSetupCalls({
+    adapter,
+    adapterEnabled: true,
+    tokens: [],
+    grants: [
+      {
+        operator: hostedOp,
+        adapter,
+        tokenIn: stableToken.address,
+        tokenOut: assetToken.address,
+        maxAmountPerTrade: 50_000_000n,
+        totalBudget: 200_000_000n,
+        expiry: 1_900_000_000n,
+        maxExecutionsPerWindow: 4,
+        windowSeconds: 21_600,
+        routeHashes: ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+      },
+    ],
+  });
+
+  let capturedHire: ReturnType<typeof useHireFarmhand> | undefined;
+  function Harness() {
+    capturedHire = useHireFarmhand(scope);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  expect(capturedHire).toBeDefined();
+
+  const prepared = await capturedHire!.prepareCustomHire(callsWithHostedOp);
+  expect(prepared.canSign).toBe(true);
+  await expect(capturedHire!.sign(prepared)).rejects.toThrow(/Use a hosted Farmhand plan for the Frog Farm operator/);
+  expect(mockWriteContract).not.toHaveBeenCalled();
 });
