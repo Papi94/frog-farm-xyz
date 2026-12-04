@@ -10,3 +10,5 @@ jq '[.transactions[] | {contractName, function, hash, contractAddress}]' \
 ```
 
 Commit records for public networks with the release they belong to. Local anvil records (`31337/`) are gitignored.
+
+`settings-relay-test-<block>.json` records the settings relay check (see design.md, "Farmhand settings"): a settings-only owner transaction with an `FFS1` suffix and the byte-for-byte comparison of its input read back over RPC with the signed calldata.

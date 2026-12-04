@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "kind": "settings-relay-test",
+  "chainId": 84532,
+  "description": "One owner settings-only update, vault.multicall([setAdapter(currentAdapter, true)]) with an FFS1 suffix, read back over RPC to check that the relay preserves trailing calldata byte for byte.",
+  "rpc": "https://sepolia.base.org",
+  "vault": "0xdaef0be67d14959824d99ed4dc8b51fabd58dfac",
+  "owner": "0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9",
+  "adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+  "transactionHash": "0x74bd372cf96b99ae76b44ce8555293b49790090c3b1d7db27d8e8b0faf0b2775",
+  "blockNumber": 67256732,
+  "status": 1,
+  "settingsHash": "0xe1c437da5aeed00229ffa1c97468fa3a8aa6735d799f08de7044266fead54e12",
+  "canonicalSettings": "{\"assets\":[\"0x4200000000000000000000000000000000000006\"],\"buySize\":\"10\",\"chainId\":84532,\"cooldownHours\":6,\"farmhand\":\"trench-digger\",\"maxBuysPerDay\":4,\"maxSourceGapPct\":2,\"priceSource\":\"coinbase\",\"rulebook\":\"trench-digger-1.0.0\",\"schemaVersion\":\"1\",\"stable\":\"0x036cbd53842c5426634e7929541ec2318f3dcf7e\",\"triggers\":[{\"kind\":\"drop24hPct\",\"pct\":5}]}",
+  "signedCalldataBytes": 582,
+  "readBackInputBytes": 582,
+  "callBytes": 228,
+  "suffixBytes": 354,
+  "inputMatchesSigned": true,
+  "binding": "ok",
+  "decode": "ok",
+  "checkedWith": "backend/cmd/settings check-tx -calldata <signed calldata>"
+}
