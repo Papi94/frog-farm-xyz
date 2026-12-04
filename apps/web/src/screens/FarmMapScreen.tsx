@@ -27,12 +27,12 @@ import { deriveJourney, type JourneySummary } from "@/lib/journey";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" }> = {
-  active: { label: "Permit active", kind: "success" },
-  "rate-limited": { label: "Resting", kind: "warning" },
-  unassigned: { label: "Ready to hire", kind: "neutral" },
-  paused: { label: "Tools off", kind: "warning" },
-  revoked: { label: "Revoked", kind: "danger" },
-  expired: { label: "Permit ended", kind: "warning" },
+  active: { label: "Permissions active", kind: "success" },
+  "rate-limited": { label: "Trade limit reached", kind: "warning" },
+  unassigned: { label: "No trading permissions", kind: "neutral" },
+  paused: { label: "Adapter off", kind: "warning" },
+  revoked: { label: "Permissions revoked", kind: "danger" },
+  expired: { label: "Permissions ended", kind: "warning" },
   unverified: { label: "Unverified", kind: "danger" },
   unreadable: { label: "Unreadable", kind: "danger" },
   loading: { label: "Checking…", kind: "neutral" },
@@ -119,14 +119,14 @@ export function FarmMapScreen() {
 
       {owned.error && (
         <div className="farm-home-error">
-          <ReadError title="Could not read your farms" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>
+          <ReadError title="Could not read your vaults" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>
             {errorMessage(owned.error)}
           </ReadError>
         </div>
       )}
 
       {isScanning ? (
-        <section className="meadow-clearing meadow-clearing-home" aria-label="Scanning for farms">
+        <section className="meadow-clearing meadow-clearing-home" aria-label="Scanning for vaults">
           <figure className="meadow-farmer-figure">
             {/* eslint-disable-next-line @next/next/no-img-element -- pre-optimised transparent WebP hero */}
             <img
@@ -176,12 +176,12 @@ export function FarmMapScreen() {
           }}
         />
       ) : (
-        <section className="meadow-planted" aria-label="Your farms and vaults">
+        <section className="meadow-planted" aria-label="Your vaults">
           <header className="meadow-bar">
             <div className="meadow-bar-summary">
               <div>
-                <h1 className="meadow-bar-title">Your Farms <span className="meadow-bar-flavour">· your vaults</span></h1>
-                <p className="meadow-bar-sub">Each farm is your own smart-contract vault. Select one to deposit, withdraw, or set Farmhand permissions.</p>
+                <h1 className="meadow-bar-title">Your vaults</h1>
+                <p className="meadow-bar-sub">Each vault is a smart contract you own on-chain. Select one to deposit, withdraw, or set Farmhand permissions.</p>
               </div>
               <div className="meadow-bar-stats" aria-label="Vault totals">
                 <span className="meadow-stat-chip" title="Total Chainlink USD estimate across your vaults">
@@ -198,7 +198,7 @@ export function FarmMapScreen() {
             </div>
 
             <div className="meadow-bar-controls">
-              <div className="game-segment" role="group" aria-label="Farm view">
+              <div className="game-segment" role="group" aria-label="Vault view">
                 {(["map", "list"] as const).map((mode) => (
                   <button
                     key={mode}
@@ -208,7 +208,7 @@ export function FarmMapScreen() {
                     aria-pressed={view === mode}
                     onClick={() => setView(mode)}
                   >
-                    {mode === "map" ? "Meadow" : "List"}
+                    {mode === "map" ? "Map" : "List"}
                   </button>
                 ))}
               </div>
@@ -238,7 +238,7 @@ export function FarmMapScreen() {
           ) : (
             <div className="meadow-grid-layout">
               <div className="meadow-plots-stage">
-                <div className="meadow-plot-grid" role="group" aria-label="Farm plots" onKeyDown={focusAdjacentPlot}>
+                <div className="meadow-plot-grid" role="group" aria-label="Your vaults" onKeyDown={focusAdjacentPlot}>
                   {plotIndices.map((index) => {
                     const entry = list[index];
                     return (
@@ -263,7 +263,7 @@ export function FarmMapScreen() {
                       <SpotArt asset={art.seedSatchel} className="meadow-plot-sprite meadow-plot-sprite-satchel" />
                       <span className="meadow-plot-plaque">
                         <strong>+ Create another vault</strong>
-                        <span>Plant a new farm on {config.name}</span>
+                        <span>Deploy a new vault on {config.name}</span>
                       </span>
                     </button>
                   )}
@@ -272,7 +272,7 @@ export function FarmMapScreen() {
                 {list.length > plotIndices.length && (
                   <div className="meadow-more-row">
                     <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={openList}>
-                      View all {list.length} farms
+                      View all {list.length} vaults
                     </button>
                   </div>
                 )}
@@ -282,14 +282,14 @@ export function FarmMapScreen() {
                     <SpotArt asset={art.priceGuardScale} className="meadow-guard-mini-art" />
                     <span>
                       <strong>Price check active</strong>
-                      <small>Every Farmhand trade clears your on-chain Chainlink floor and spend cap.</small>
+                      <small>Every Farmhand trade clears your on-chain Chainlink price check and spend cap.</small>
                     </span>
                   </button>
                 </div>
               </div>
 
               {selected && selectedIndex !== undefined && (
-                <section id="selected-field" className="meadow-inspector" aria-label="Selected farm">
+                <section id="selected-field" className="meadow-inspector" aria-label="Selected vault">
                   <FieldInspector
                     entry={selected}
                     state={states[selectedIndex]?.data}
@@ -346,7 +346,7 @@ function FarmJourney({
           <span className="quest-peg" aria-hidden="true">
             <Icon name="check" />
           </span>
-          <strong>Your farm is set up</strong>
+          <strong>Your vault is set up</strong>
           <small>Vault funded &amp; Farmhand permitted</small>
         </button>
       </div>
@@ -419,32 +419,32 @@ function EmptyMeadowStage({
   const heading = !hasFactory
     ? `Not deployed on ${config.name} yet`
     : !account
-      ? "Start your frog farm."
+      ? "Automate crypto trades."
       : "Create your first vault";
 
   const lead = !hasFactory
-    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to try real on-chain permissions.`
+    ? `Frog Farm is not live on ${config.name} yet. Switch to a live testnet below to create a vault and try real on-chain permissions.`
     : !account
-      ? "Your own vault. Your Farmhands. Your limits."
-      : `Your new vault on ${config.name} starts empty. Only your wallet can withdraw or set permissions.`;
+      ? "Frog Farm gives you an on-chain vault and automated trading agents called Farmhands. Farmhands can only trade inside the limits you sign, and only your wallet can withdraw."
+      : `Your vault on ${config.name} holds your tokens on-chain. Once it is live, you can give a Farmhand permission to trade inside your limits.`;
 
   const beats = [
     {
       step: "1",
-      title: "Your vault",
-      text: "Only your wallet can withdraw.",
+      title: "Create a vault",
+      text: "Your own smart contract. Only your wallet can withdraw.",
       asset: art.vaultBarnChest,
     },
     {
       step: "2",
-      title: "Your Farmhands",
-      text: "Some follow simple rules, some use a decision model, or bring your own.",
+      title: "Pick a Farmhand",
+      text: "Automated trading agents. Some follow rules, some use a decision model, or bring your own.",
       asset: art.weathervane,
     },
     {
       step: "3",
-      title: "Your rules",
-      text: "Caps, trade rates, and fair prices hold on-chain.",
+      title: "Set permissions",
+      text: "Trade caps, rate limits, and Chainlink price checks hold on-chain.",
       asset: art.contractScrollSeal,
     },
   ] as const;

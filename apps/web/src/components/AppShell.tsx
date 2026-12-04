@@ -89,8 +89,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const dockItems = [
     {
       href: "/",
-      label: "Farms",
-      title: "Your farms. Each farm is your own smart-contract vault.",
+      label: "Home",
+      title: "Your vaults and balances. Each vault is your own smart contract.",
       icon: "field",
       active: route === "/" || route === "/farm",
       always: true,
@@ -98,7 +98,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     {
       href: vaultHref("/vault", activeVault),
       label: "Vault",
-      title: "Your vault holds the tokens your Farmhands may trade. Only you can withdraw.",
+      title: "Deposit tokens, check balances, and manage permissions. Only you can withdraw.",
       icon: "barn",
       active: route === "/vault" || route === "/withdraw" || route === "/activity",
       always: false,
@@ -106,7 +106,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     {
       href: "/farmhands",
       label: "Farmhands",
-      title: "Automated trading agents that trade inside your vault limits.",
+      title: "Automated trading agents that trade inside your vault permissions.",
       icon: "farmer",
       active: route === "/farmhands" || route === "/configure",
       always: true,
@@ -211,13 +211,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className={isWorldStage ? "game-world-inner" : "game-folio-sheet"}>
           {showScreen ? (
-            <Suspense fallback={<p className="muted">Walking out to the meadow…</p>}>{children}</Suspense>
+            <Suspense fallback={<p className="muted">Loading Frog Farm…</p>}>{children}</Suspense>
           ) : (
             <section className="game-undeployed-gate" aria-labelledby="undeployed-title">
               <SpotArt asset={art.fieldRest} className="game-undeployed-art" />
               <h1 id="undeployed-title">Not deployed on {config.name} yet</h1>
               <p className="muted">
-                Frog Farm isn&apos;t live on {config.name} yet. Switch to a live testnet to plant a farm and try real on-chain permits.
+                Frog Farm is not live on {config.name} yet. Switch to a live testnet to create a vault and try real on-chain permissions.
               </p>
               <div className="game-inline-switches">
                 {liveChains.map((c) => (
@@ -282,7 +282,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <Icon name="sprout" />
                       <span>
                         <strong>Create vault</strong>
-                        <small>Plant a new farm or add an existing vault</small>
+                        <small>Deploy a new vault or add an existing vault</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/withdraw", activeVault)} onClick={closeShed} className="game-shed-link">

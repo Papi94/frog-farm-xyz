@@ -97,7 +97,7 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
       id: "create",
       number: 2,
       label: "Create vault",
-      description: "Plant your farm by deploying a personal smart-contract vault.",
+      description: "Deploy a personal smart-contract vault on-chain.",
       status: statusOf("create"),
       action: connected ? { kind: "create" } : { kind: "connect" },
     },
@@ -177,34 +177,34 @@ export function nextStepAfter(
     case "create-vault":
       return {
         primary: { label: "Deposit funds", href: `/vault?vault=${vault}#deposit-funds` },
-        secondary: { label: "See your farm", href: `/?vault=${vault}` },
+        secondary: { label: "See your vaults", href: `/?vault=${vault}` },
       };
     case "deposit":
       if (options?.hasActiveFarmhand) {
         return {
-          primary: { label: "See your farm", href: `/?vault=${vault}` },
-          secondary: { label: "Watch activity", href: `/activity?vault=${vault}` },
+          primary: { label: "See your vaults", href: `/?vault=${vault}` },
+          secondary: { label: "View activity", href: `/activity?vault=${vault}` },
         };
       }
       return {
         primary: { label: "Hire a Farmhand", href: `/permissions?vault=${vault}` },
-        secondary: { label: "See your farm", href: `/?vault=${vault}` },
+        secondary: { label: "See your vaults", href: `/?vault=${vault}` },
       };
     case "hire":
       return {
-        primary: { label: "See your farm", href: `/?vault=${vault}` },
-        secondary: { label: "Watch activity", href: `/activity?vault=${vault}` },
+        primary: { label: "See your vaults", href: `/?vault=${vault}` },
+        secondary: { label: "View activity", href: `/activity?vault=${vault}` },
       };
     case "withdraw":
     case "revoke":
       return {
         primary: { label: "Back to your vault", href: `/vault?vault=${vault}` },
-        secondary: { label: "Watch activity", href: `/activity?vault=${vault}` },
+        secondary: { label: "View activity", href: `/activity?vault=${vault}` },
       };
     case "change-limits":
       return {
         primary: { label: "Back to your vault", href: `/vault?vault=${vault}&tab=permissions` },
-        secondary: { label: "Watch activity", href: `/activity?vault=${vault}` },
+        secondary: { label: "View activity", href: `/activity?vault=${vault}` },
       };
   }
 }

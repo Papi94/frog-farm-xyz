@@ -70,7 +70,7 @@ export function VaultScreen() {
   return (
     <>
       <Link className="ws-back text-link" href="/farm">
-        ← Back to your farms
+        ← Back to your vaults
       </Link>
       {!scope.vault && <h1>Your vault</h1>}
       <VaultGate scope={scope}>

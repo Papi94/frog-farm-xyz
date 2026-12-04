@@ -44,7 +44,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         <SpotArt asset={art.farmerWelcome} className="game-modal-character" />
         <div>
           <p className="game-modal-lead">
-            Your browser wallet is the deed to your farm. Only your keys can plant a vault, move funds, or change a Farmhand&apos;s permit.
+            Your browser wallet owns your vaults. Only your keys can create a vault, withdraw funds, or change a Farmhand&apos;s permissions.
           </p>
           <p className="small muted">Injected browser wallets only. Frog Farm never holds keys or custody.</p>
         </div>
@@ -398,7 +398,7 @@ export function PlantFarmModal({
           detail={tx.state.status === "unconfirmed" ? tx.state.error : undefined}
           checking={checkingAgain}
           onCheckAgain={() => void checkAgain()}
-          fallback={{ label: "See your farms", href: "/" }}
+          fallback={{ label: "See your vaults", href: "/" }}
           onNavigate={onClose}
         />
       ) : phase === "reverted" ? (
@@ -415,7 +415,7 @@ export function PlantFarmModal({
             <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
             <div>
               <p className="game-modal-lead">
-                Your farm is your own FrogVault smart contract on {config.name}. Only you control it. It starts empty, with no Farmhands hired.
+                Your vault is your own FrogVault smart contract on {config.name}. Only you control it. It starts empty, with no Farmhands hired.
               </p>
             </div>
           </div>

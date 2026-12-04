@@ -202,12 +202,12 @@ describe("nextStepAfter", () => {
       href: `/permissions?vault=${VAULT}`,
     });
     expect(nextStepAfter("deposit", VAULT, { hasActiveFarmhand: true })).toEqual({
-      primary: { label: "See your farm", href: `/?vault=${VAULT}` },
-      secondary: { label: "Watch activity", href: `/activity?vault=${VAULT}` },
+      primary: { label: "See your vaults", href: `/?vault=${VAULT}` },
+      secondary: { label: "View activity", href: `/activity?vault=${VAULT}` },
     });
     expect(nextStepAfter("hire", VAULT)).toEqual({
-      primary: { label: "See your farm", href: `/?vault=${VAULT}` },
-      secondary: { label: "Watch activity", href: `/activity?vault=${VAULT}` },
+      primary: { label: "See your vaults", href: `/?vault=${VAULT}` },
+      secondary: { label: "View activity", href: `/activity?vault=${VAULT}` },
     });
     expect(nextStepAfter("withdraw", VAULT).primary.href).toBe(`/vault?vault=${VAULT}`);
     expect(nextStepAfter("revoke", VAULT).primary.href).toBe(`/vault?vault=${VAULT}`);

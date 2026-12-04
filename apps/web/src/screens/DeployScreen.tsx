@@ -85,15 +85,15 @@ export function DeployScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Create vault · Plant a farm"
+        eyebrow="Vault"
         title="Create a vault"
-        description="Your farm is your own personal smart-contract vault on-chain. Only your wallet can deposit, withdraw, or grant trading permissions."
+        description="A vault holds your funds on-chain. Only its owner wallet can withdraw or set trading permissions."
       />
       <div className="flow-two-columns">
         <section className="vault-ledger ledger-form">
           <header className="vault-ledger-rail">
             <h2>
-              <Icon name="sprout" /> New vault deed
+              <Icon name="sprout" /> New vault
             </h2>
             <ChainLabel name={config.name} testnet={config.testnet} />
           </header>
@@ -103,14 +103,14 @@ export function DeployScreen() {
               <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
               <p className="game-modal-lead">
                 {createdHere
-                  ? `Your new FrogVault is live on ${config.name}. Next, view it in your farms, deposit tokens into your vault, or set Farmhand permissions.`
+                  ? `Your new vault is live on ${config.name}. Next, view your vaults, deposit tokens, or set Farmhand permissions.`
                   : "Your vault starts empty, with no swap adapters enabled and no Farmhands hired. Every vault is identified cleanly by its address and network."}
               </p>
             </div>
 
             {!config.factory && (
               <Notice kind="warning">
-                <strong>Not deployed on {config.name} yet.</strong> Switch to a live testnet to plant a real farm on-chain.
+                <strong>Not deployed on {config.name} yet.</strong> Switch to a live testnet to create a vault on-chain.
                 {liveChains.length > 0 && (
                   <div className="game-inline-switches">
                     {liveChains.map((c) => (
@@ -197,11 +197,11 @@ export function DeployScreen() {
                 })}
                 onClose={() => setReview(undefined)}
                 onCheckAgain={() => void owned.refetch()}
-                unconfirmedFallback={{ label: "See your farms", href: "/" }}
+                unconfirmedFallback={{ label: "See your vaults", href: "/" }}
                 onSubmitted={(outcome) => recordCreation(outcome, review.request.to, review.request.account, review.chain)}
                 renderConfirmed={(outcome) => {
                   const vault = extractConfirmedVault(outcome.receipt, review.request.to, review.request.account);
-                  const links = vault ? nextStepAfter("create-vault", vault) : { primary: { label: "See your farms", href: "/" } };
+                  const links = vault ? nextStepAfter("create-vault", vault) : { primary: { label: "See your vaults", href: "/" } };
                   return (
                     <FlowDoneScene
                       config={config}

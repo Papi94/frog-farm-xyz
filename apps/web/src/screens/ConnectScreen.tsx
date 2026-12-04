@@ -92,7 +92,7 @@ export function ConnectScreen() {
           {!config.factory ? (
             <EmptyState
               title={`Not deployed on ${config.name} yet`}
-              description="Switch to a live testnet to plant a real vault and try on-chain permits."
+              description="Switch to a live testnet to create a vault and try on-chain permissions."
               actions={
                 <>
                   {chainConfigs.filter((c) => Boolean(c.factory)).map((live) => (
@@ -112,26 +112,26 @@ export function ConnectScreen() {
               }
             />
           ) : account && owned.error ? (
-            <ReadError title="Could not find your fields" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>
-          ) : account && (owned.isLoading || checkingRemembered) ? <Skeleton label="Finding your fields" /> : (
+            <ReadError title="Could not find your vaults" retrying={owned.isFetching} onRetry={() => void owned.refetch()}>{errorMessage(owned.error)}</ReadError>
+          ) : account && (owned.isLoading || checkingRemembered) ? <Skeleton label="Finding your vaults" /> : (
             <EmptyState
-              eyebrow="My farms"
-              title={list.length ? `${list.length} ${list.length === 1 ? "farm" : "farms"}${partial ? " found" : ""} on ${config.name}`
-                : partial ? "No farms found in the scanned blocks" : account ? "Plant your first farm" : "Connect to see your farms"}
+              eyebrow="Your vaults"
+              title={list.length ? `${list.length} ${list.length === 1 ? "vault" : "vaults"}${partial ? " found" : ""} on ${config.name}`
+                : partial ? "No vaults found in the scanned blocks" : account ? "Create your first vault" : "Connect to see your vaults"}
               description={
-                partial ? "Farm discovery covered recent blocks. Older farms may be missing."
+                partial ? "Vault discovery covered recent blocks. Older vaults may be missing."
                   : list.length
-                  ? "Open the farm map to inspect balances, grants and executions remaining."
-                  : account ? "Create a vault to get started." : "Connect your wallet to look up the farms you own."
+                  ? "Open your vaults to inspect balances, trading permissions, and remaining trades."
+                  : account ? "Create a vault to get started." : "Connect your wallet to look up the vaults you own."
               }
               actions={
                 <>
                   {list.length ? (
-                    <Link className="btn btn-primary" href="/farm">
-                      Open the farm map
+                    <Link className="btn btn-primary" href="/">
+                      View your vaults
                     </Link>
                   ) : account && (
-                    <Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Plant your first farm"}</Link>
+                    <Link className="btn btn-primary" href="/deploy">{partial ? "Create a vault" : "Create your first vault"}</Link>
                   )}
                   <Link className="btn btn-secondary" href="/farmhands">
                     Meet the Farmhands

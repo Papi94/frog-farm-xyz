@@ -7,7 +7,7 @@ export interface ScreenRoute {
 
 /** Every screen, for the screen search (Cmd/Ctrl+K). Plain meaning leads; farm word is flavour. */
 export const SCREENS: readonly ScreenRoute[] = [
-  { path: "/", title: "Farms", description: "Your farm is your own vault. View vaults, balances, and permissions.", icon: "leaf" },
+  { path: "/", title: "Home · your vaults", description: "View your vaults, balances, and Farmhand permissions.", icon: "leaf" },
   { path: "/vault", title: "Vault · your funds", description: "Deposit, balances, trading permissions, Farmhand, and activity.", icon: "layers" },
   { path: "/deploy", title: "Create vault", description: "Deploy a new personal FrogVault, or add an existing factory-verified vault.", icon: "plus" },
   { path: "/withdraw", title: "Withdraw funds", description: "Move tokens back to your wallet, plus advanced owner calls.", icon: "wallet" },
@@ -19,7 +19,7 @@ export const SCREENS: readonly ScreenRoute[] = [
   { path: "/adapters", title: "Swap adapters", description: "DEX swap adapters, routes, and price check details.", icon: "tools" },
   { path: "/settings", title: "Settings & networks", description: "Display preferences, motion, and live network contracts.", icon: "settings" },
   { path: "/connect", title: "Wallet & network", description: "Connect an injected browser wallet and choose a supported network.", icon: "wallet" },
-  { path: "/farm", title: "All farms", description: "Meadow and list view of every vault your wallet owns.", icon: "grid" },
+  { path: "/farm", title: "All vaults", description: "Map and list view of every vault your wallet owns.", icon: "grid" },
 ];
 
 export const visibleScreens = SCREENS;
@@ -34,9 +34,9 @@ export function findScreens(query: string, screens: readonly ScreenRoute[] = vis
 
 export const NAV_GROUPS: { title: string; items: { path: string; label: string; icon: string; also?: string[] }[] }[] = [
   {
-    title: "Your farm",
+    title: "Your vaults",
     items: [
-      { path: "/farm", label: "Farm map", icon: "grid" },
+      { path: "/farm", label: "All vaults", icon: "grid" },
       { path: "/vault", label: "Vault detail", icon: "layers" },
       { path: "/farmhands", label: "Farmhands", icon: "seed", also: ["/configure"] },
       { path: "/activity", label: "Activity", icon: "book" },

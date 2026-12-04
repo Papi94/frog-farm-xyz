@@ -14,8 +14,8 @@ import "@/styles/home.css";
 import "@/styles/game.css";
 
 export const metadata: Metadata = {
-  title: "Frog Farm · Your farm. Your rules.",
-  description: "User-owned smart vaults. Your keys, your funds, delegated actions only.",
+  title: "Frog Farm · Automated crypto trading",
+  description: "Your own on-chain vault, plus automated trading agents called Farmhands that can only trade inside limits you set.",
   icons: { icon: { url: "/art/favicon.svg", type: "image/svg+xml" } },
 };
 
