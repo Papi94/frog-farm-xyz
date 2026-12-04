@@ -124,17 +124,40 @@
           "notes": "ETH / USD feed. Confirm the heartbeat on data.chain.link before setting maxStaleness."
         }
       },
+      "chainlink": {
+        "BTC_USD": "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298",
+        "ETH_USD": "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1",
+        "USDC_USD": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165",
+        "LINK_USD": "0xb113F5A928BCfF189C998ab20d753a47F9dE5A61"
+      },
+      "demo": {
+        "notes": "The public Base Sepolia Uniswap v3 pools do not track Chainlink, so vault buys fell below the oracle floor. Base Sepolia trades our own DemoTokens (contracts/script/TestnetDemoAssets.s.sol) through the UniswapV3Adapter, SwapRouter02 and our own tUSDC/tWBTC 0.05% Uniswap v3 pool, initialized at the Chainlink price with full-range liquidity (contracts/script/BaseSepoliaUniswapPool.s.sol). The vault's Chainlink floor is unchanged. On testnet, a keeper re-centres our pool to Chainlink every minute, in steps of at most 0.4%, standing in for arbitrageurs that don't exist on testnet (backend/cmd/poolkeeper).",
+        "frogVaultFactory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
+        "uniswapV3Adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+        "uniswapV3Pool": { "address": "0x4561155Fb461E7556006aA4172EC57a90CBb2321", "token0": "tUSDC", "token1": "tWBTC", "fee": 500, "tickSpacing": 10, "observationCardinalityNext": 100, "record": "deploy/records/84532/uniswap-pool-1796412046.json" },
+        "tWBTC": { "address": "0xa69Ff65644C5C16DE3b0295d6875F9e5fF7EF6B5", "decimals": 8, "chainlinkUsdFeed": "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298", "maxStalenessSeconds": 90000, "maxSpreadBps": 100 },
+        "tUSDC": { "address": "0x3d69FDCfe14ba14b977EfacD3472aaBac75272C4", "decimals": 6, "chainlinkUsdFeed": "0xd30e2101a97dcbAeBCBC04F14C3f624E67A35165", "maxStalenessSeconds": 90000, "maxSpreadBps": 100 },
+        "retired": {
+          "notes": "Deployed with the demo tokens before the owner required every Base trade to go through Uniswap. Not used by any config, and disabled on every vault that had enabled it. tWETH and tLINK have no Uniswap pool.",
+          "oracleSwapAdapter": "0x465b3696AF146C008809A105dA7CB6A34195b468",
+          "tWETH": "0x96B3a95F5FC8a1797476092122b7144b0987cCc8",
+          "tLINK": "0xa4E401F23A128C53A10f88851CD0C0d4E7203f7d"
+        }
+      },
       "uniswap": {
         "v3SwapRouter02": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
         "v3Factory": "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24",
         "v3SwapRouter02CodeHash": "0x60e9352f5af4eee63b41456f85bf80c63044e98123ad599d41d87f2d068de0be",
         "v3FactoryCodeHash": "0x02ee6e36873eea6fbb674a23d53b735646f12dc84efa08eac17872fe2fad9d06",
         "v3PoolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
-        "codeHashNotes": "Runtime code keccak256 of the router and factory (eth_getCode, 2026-12-05) and the canonical pool init code hash, which reproduces the factory's USDC/WETH pools. DeployGuardedAdapter.s.sol refuses to deploy on any mismatch."
+        "codeHashNotes": "Runtime code keccak256 of the router and factory (eth_getCode, 2026-12-05) and the canonical pool init code hash, which reproduces the factory's USDC/WETH pools. DeployGuardedAdapter.s.sol refuses to deploy on any mismatch.",
+        "v3NonfungiblePositionManager": "0x27F971cb582BF9E50F397e4d29a5C7A34f11faA2",
+        "v3QuoterV2": "0xC5290058841028F1614F3A6F0F5816cAd0df5E27",
+        "addressSource": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments (Base Sepolia), checked 2026-12-05; on-chain NonfungiblePositionManager.factory(), SwapRouter02.factory() and QuoterV2.factory() all return v3Factory."
       },
       "verification": {
-        "checkedAt": "2026-12-04",
-        "method": "Read-only eth_call: USDC symbol/decimals, feed descriptions, SwapRouter02.factory() and WETH9().",
+        "checkedAt": "2026-12-05",
+        "method": "Read-only eth_call: USDC symbol/decimals, feed descriptions, SwapRouter02.factory() and WETH9(). 2026-12-05 (block ~67445400): each chainlink feed's description() (BTC / USD, ETH / USD, USDC / USD, LINK / USD), decimals() (8) and latestRoundData(): BTC 49028.41 and ETH 1540.28 updated 24 s before, LINK 8.19 about 3 minutes before, USDC 0.99966 about 7 hours before. After the demo deploy: owner(), spreadBps(), feeds(), adapter and faucet balances, and quote().",
         "unverified": [
           "tokens.USDC.feedHeartbeatSeconds",
           "tokens.USDC.maxStalenessSeconds",

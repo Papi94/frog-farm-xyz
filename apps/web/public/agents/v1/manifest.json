@@ -131,6 +131,11 @@
           "demoOnly": false,
           "deployTx": "0x83e8efac86649d6757e1cb4662ee2ea33f7fe545f12043fb10ebdcf0068c6922",
           "name": "UniswapV3Adapter",
+          "pool": {
+            "address": "0x4561155fb461e7556006aa4172ec57a90cbb2321",
+            "fee": 500,
+            "record": "deploy/records/84532/uniswap-pool-1796412046.json"
+          },
           "record": "deploy/records/84532/deploy-1796327008.json",
           "routeEncoding": "uniswap-v3-path",
           "tier": 0
@@ -155,32 +160,35 @@
         "record": "deploy/records/84532/deploy-1796327008.json"
       },
       "feeMode": "eip1559",
-      "houseOperators": [],
+      "houseOperators": [
+        "0x8959ece1cc5b6b330598141d82258e96c45fd05b"
+      ],
       "key": "base-sepolia",
       "name": "Base Sepolia",
-      "note": "pool-price-below-floor",
-      "readApiUrl": "https://indexer-base-sepolia.frogfarm.xyz",
+      "readApiUrl": "https://indexer-base.frogfarm.xyz",
       "rpcUrls": [
         "https://sepolia.base.org"
       ],
-      "status": "live-limited",
+      "status": "live",
       "testnet": true,
       "tokens": {
-        "USDC": {
-          "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+        "tUSDC": {
+          "address": "0x3d69fdcfe14ba14b977efacd3472aabac75272c4",
           "decimals": 6,
+          "deployTx": "0x6019a930279952f80c820f3bc398da6e6a9553b5f4266a3380d2ff58ee04c24e",
           "feed": "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165",
           "maxSpreadBps": 100,
           "maxStaleness": 90000,
-          "source": "deploy/chains.json"
+          "record": "deploy/records/84532/testnet-demo-1796410972.json"
         },
-        "WETH": {
-          "address": "0x4200000000000000000000000000000000000006",
-          "decimals": 18,
-          "feed": "0x4adc67696ba383f43dd60a9e78f2c97fbbfc7cb1",
-          "maxSpreadBps": null,
-          "maxStaleness": null,
-          "source": "deploy/chains.json"
+        "tWBTC": {
+          "address": "0xa69ff65644c5c16de3b0295d6875f9e5ff7ef6b5",
+          "decimals": 8,
+          "deployTx": "0xdd8603f47cf55a9aa8f63ac3c68a9353990ba9e2666c0fbcbb8253fcda9e8db9",
+          "feed": "0x0fb99723aee6f420bead13e6bbb79b7e6f034298",
+          "maxSpreadBps": 100,
+          "maxStaleness": 90000,
+          "record": "deploy/records/84532/testnet-demo-1796410972.json"
         }
       }
     }
@@ -193,7 +201,10 @@
       "deploy/records/296/settings-relay-test-43913248.json",
       "deploy/records/296/testnet-faucet-1796408975.json",
       "deploy/records/84532/deploy-1796327008.json",
-      "deploy/records/84532/settings-relay-test-67256732.json"
+      "deploy/records/84532/settings-relay-test-67256732.json",
+      "deploy/records/84532/testnet-demo-1796410972.json",
+      "deploy/records/84532/testnet-faucet-1796410972.json",
+      "deploy/records/84532/uniswap-pool-1796412046.json"
     ]
   },
   "kind": "frogfarm-agent-manifest",
