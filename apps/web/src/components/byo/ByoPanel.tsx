@@ -9,7 +9,7 @@ import { SpotArt } from "@/components/SpotArt";
 import { MetricTile, MetricTileGrid, Notice, PlanPath, Status } from "@/components/ui";
 import { ByoBadge } from "./ByoBadge";
 import {
-  BYO_NO_LIABILITY_NOTICE,
+  BYO_NO_LIABILITY_PARTS,
   buildByoSetupSnippets,
   readManifestMeta,
   readManifestNetworks,
@@ -121,7 +121,7 @@ export function ByoPanel({
 
         <div className="byo-panel-section">
           <span className="fh-qa-kicker">SUPPORTED NETWORKS · PINNED MANIFEST V{meta.releaseVersion}</span>
-          <MetricTileGrid columns={4} ariaLabel="Supported networks for bring your own agent">
+          <MetricTileGrid columns={2} ariaLabel="Supported networks for bring your own agent">
             {networks.map((net) => (
               <MetricTile
                 key={net.chainId}
@@ -137,8 +137,8 @@ export function ByoPanel({
         </div>
 
         <div className="byo-panel-section">
-          <div className="money-tile-head">
-            <span className="fh-qa-kicker">SETUP · {meta.binaryName} LOCAL STDIO MCP AND CLI</span>
+          <div className="byo-row-head">
+            <span className="fh-qa-kicker">SETUP · CONNECT YOUR AGENT</span>
             <div className="actions" role="tablist" aria-label="Agent host setup">
               {(
                 [
@@ -197,7 +197,15 @@ export function ByoPanel({
         </div>
 
         <Notice kind="warning">
-          <strong>Your agent wallet is yours to hold and guard.</strong> {BYO_NO_LIABILITY_NOTICE}
+          <div className="byo-notice-stack">
+            <p>
+              <strong>Your agent wallet is yours to hold and guard.</strong> {BYO_NO_LIABILITY_PARTS.custody}
+            </p>
+            <p>{BYO_NO_LIABILITY_PARTS.liability}</p>
+            <p>
+              <strong>{BYO_NO_LIABILITY_PARTS.action}</strong>
+            </p>
+          </div>
         </Notice>
 
         <div className="fh-showcase-actions">

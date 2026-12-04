@@ -118,6 +118,11 @@ func ForNeeds(needs []sdk.SignalNeed, markets []string, env Env) ([]sdk.AnySourc
 			if n.PerAsset && !ValidMarket(m) {
 				return nil, fmt.Errorf("invalid market %q; use a name such as BTC-USD", m)
 			}
+			if feed, listed := env.Feeds[m]; n.Role == sdk.RoleChainlinkRound && listed && feed == (common.Address{}) {
+				// The market's token has no Chainlink feed. The engine waits for no round for a token whose price
+				// check is off, and strategies skip their Chainlink cross-check with a typed reason.
+				continue
+			}
 			src, err := Build(n.Role, m, env)
 			if err != nil {
 				return nil, err

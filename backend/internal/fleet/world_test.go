@@ -104,7 +104,9 @@ type world struct {
 	balances map[common.Address]map[common.Address]*big.Int
 	// failLimit makes a vault's executionsRemaining fail, which fails its snapshot.
 	failLimit map[common.Address]bool
-	vaults    map[common.Address]bool
+	// priceOff lists tokens whose vault price check the owner turned off: priceFloor is then (false, 0).
+	priceOff map[common.Address]bool
+	vaults   map[common.Address]bool
 
 	st    *store.Store
 	srv   *httptest.Server
@@ -168,7 +170,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		t: t, chain: chain, c: testutil.New(uint64(now.Unix())), key: k, op: crypto.PubkeyToAddress(k.PublicKey),
 		tokens: map[common.Address]tokenInfo{}, grants: map[common.Address]map[string]*grantTuple{},
-		balances: map[common.Address]map[common.Address]*big.Int{}, failLimit: map[common.Address]bool{},
+		balances: map[common.Address]map[common.Address]*big.Int{}, failLimit: map[common.Address]bool{}, priceOff: map[common.Address]bool{},
 		vaults: map[common.Address]bool{}, block: 10, dir: t.TempDir(), logs: &strings.Builder{},
 		sources: map[string]map[string]sdk.Signal{},
 	}
@@ -252,7 +254,10 @@ func (w *world) addVault(v common.Address) {
 		info, ok := w.tokens[args[0].(common.Address)]
 		tt := tokenTuple{}
 		if ok {
-			tt = tokenTuple{Allowed: true, Feed: info.feed, MaxSpreadBps: 100, MaxStaleness: 90000}
+			w.mu.Lock()
+			off := w.priceOff[args[0].(common.Address)]
+			w.mu.Unlock()
+			tt = tokenTuple{Allowed: true, OracleCheckDisabled: off, Feed: info.feed, MaxSpreadBps: 100, MaxStaleness: 90000}
 		}
 		return vault.ABI.Methods["getToken"].Outputs.Pack(tt)
 	})
@@ -270,6 +275,13 @@ func (w *world) addVault(v common.Address) {
 	// The floor is the input at the oracle prices less 1%.
 	c.Handle(v, vault.ABI, "priceFloor", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
 		out := w.quote(v, args[0].(*big.Int), args[1].(*big.Int))
+		w.mu.Lock()
+		g := w.grants[v][args[0].(*big.Int).String()]
+		off := w.priceOff[g.TokenIn] || w.priceOff[g.TokenOut]
+		w.mu.Unlock()
+		if off {
+			return vault.ABI.Methods["priceFloor"].Outputs.Pack(false, new(big.Int))
+		}
 		floor := new(big.Int).Div(new(big.Int).Mul(out, big.NewInt(99)), big.NewInt(100))
 		return vault.ABI.Methods["priceFloor"].Outputs.Pack(true, floor)
 	})
@@ -398,7 +410,10 @@ func (w *world) hire(v common.Address, doc string, grants ...grant) common.Hash 
 	}
 	for _, tk := range []common.Address{tUSDC, tWBTC, tWETH} {
 		info := w.tokens[tk]
-		data, _ := vault.ABI.Events["TokenSet"].Inputs.NonIndexed().Pack(true, false, info.feed, uint16(100), uint32(90000))
+		w.mu.Lock()
+		off := w.priceOff[tk]
+		w.mu.Unlock()
+		data, _ := vault.ABI.Events["TokenSet"].Inputs.NonIndexed().Pack(true, off, info.feed, uint16(100), uint32(90000))
 		add([]common.Hash{vault.ABI.Events["TokenSet"].ID, common.BytesToHash(tk.Bytes())}, data)
 	}
 	// The multicall's setAdapter(adapter, true): the owner-only event a settings-only update binds with.
@@ -667,4 +682,13 @@ func readFile(t *testing.T, path string) string {
 func newTx(nonce uint64) *types.Transaction {
 	to := stranger
 	return types.NewTx(&types.LegacyTx{Nonce: nonce, GasPrice: big.NewInt(1), Gas: 21000, To: &to, Value: new(big.Int)})
+}
+
+// fairOut values amountIn of tokenIn in tokenOut at the oracle prices.
+func (w *world) fairOut(in, out common.Address, amountIn *big.Int) *big.Int {
+	ti, to := w.tokens[in], w.tokens[out]
+	num := new(big.Int).Mul(amountIn, big.NewInt(ti.priceE8))
+	num.Mul(num, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(to.decimals)), nil))
+	den := new(big.Int).Mul(big.NewInt(to.priceE8), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(ti.decimals)), nil))
+	return num.Div(num, den)
 }

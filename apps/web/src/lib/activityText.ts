@@ -74,9 +74,9 @@ export function describeActivity(a: ActivityItem, meta: (token: Address) => Toke
         summary: !arg.allowed
           ? "Grants can no longer use this token."
           : disabled
-            ? "Oracle check DISABLED: swaps with this token have no oracle price floor."
+            ? "Price check off: the vault sets no oracle floor for this token. Farmhands bound each trade by a fresh venue quote less your slippage limit."
             : `Oracle checked by ${shortAddress(String(arg.feed))}, spread ${formatBps(Number(arg.maxSpreadBps))}, max feed age ${formatDuration(Number(arg.maxStaleness))}`,
-        label: disabled ? "Oracle off" : "Token set",
+        label: disabled ? "Price check off" : "Token set",
         kind: disabled ? "warning" : "neutral",
         icon: disabled ? "alert" : "leaf",
       };

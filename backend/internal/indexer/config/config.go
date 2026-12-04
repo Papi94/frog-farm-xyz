@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,6 +79,47 @@ type File struct {
 	MinTradeUsdE6 string `json:"minTradeUsdE6,omitempty"`
 	// Money enables the vault money facts (transfers, Withdrawn, token metadata, Chainlink rounds). Optional.
 	Money *Money `json:"money,omitempty"`
+	// Testnet is served as summary.testnet.
+	Testnet bool `json:"testnet,omitempty"`
+	// Auth is the optional "Sign in with your wallet" section (auth.go). Absent means no sign-in routes and every
+	// read public, exactly as before.
+	Auth *Auth `json:"auth,omitempty"`
+	// ChainNote is a chain-level catalog code served as summary.chainNote, such as chain-no-trading, or empty for
+	// none. It must be one of ChainNotes: the UI renders it from catalog.json, never as prose.
+	ChainNote string `json:"chainNote,omitempty"`
+	// GuardedAdapters are the chain's GuardedUniswapV3Adapter deployments with their immutable oracleRequired()
+	// profile. Only the oracle-optional ones (oracleRequired false) bound the price of a grant whose token has the
+	// price check off, so only those reach the settings assessment (unbounded-price).
+	GuardedAdapters []GuardedAdapter `json:"guardedAdapters,omitempty"`
+}
+
+// GuardedAdapter is one guarded adapter and its profile.
+type GuardedAdapter struct {
+	Address        common.Address `json:"address"`
+	OracleRequired bool           `json:"oracleRequired"`
+}
+
+// OracleOptionalGuards lists the guarded adapters whose profile allows a token's price check off.
+func (f File) OracleOptionalGuards() []common.Address {
+	var out []common.Address
+	for _, g := range f.GuardedAdapters {
+		if !g.OracleRequired && g.Address != (common.Address{}) {
+			out = append(out, g.Address)
+		}
+	}
+	return out
+}
+
+// ChainNotes are the chain-level codes of schemas/reports/catalog.json (plan entries in group chain).
+var ChainNotes = []string{"chain-no-trading"}
+
+// SummaryConfig returns the summary and history configuration. The head reads are wired by the caller.
+func (f File) SummaryConfig() store.SummaryConfig {
+	c := store.SummaryConfig{Testnet: f.Testnet, ChainNote: f.ChainNote}
+	if f.Money != nil {
+		c.NativeSymbol = f.Money.NativeSymbol
+	}
+	return c
 }
 
 // Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
@@ -193,7 +235,11 @@ func Parse(b []byte) (File, error) {
 	}
 	f.applyDefaults()
 	f.BYOIngest.applyDefaults()
+	f.Auth.applyDefaults()
 	if err := f.Validate(); err != nil {
+		return f, err
+	}
+	if err := f.validateAuth(); err != nil {
 		return f, err
 	}
 	return f, f.validateBYO()
@@ -298,6 +344,16 @@ func (f File) validatePlan() error {
 		}
 		seen[a] = true
 	}
+	if len(f.GuardedAdapters) > 8 {
+		return errors.New("guardedAdapters lists more than 8 adapters")
+	}
+	seen = map[common.Address]bool{}
+	for _, g := range f.GuardedAdapters {
+		if g.Address == (common.Address{}) || seen[g.Address] {
+			return errors.New("guardedAdapters has a zero or repeated address")
+		}
+		seen[g.Address] = true
+	}
 	if len(f.Stables) > 16 {
 		return errors.New("stables lists more than 16 tokens")
 	}
@@ -313,6 +369,9 @@ func (f File) validatePlan() error {
 	}
 	if !minTradePattern.MatchString(f.MinTradeUsdE6) {
 		return errors.New("minTradeUsdE6 must be a decimal string")
+	}
+	if f.ChainNote != "" && !slices.Contains(ChainNotes, f.ChainNote) {
+		return fmt.Errorf("chainNote must be empty or one of %v", ChainNotes)
 	}
 	return nil
 }

@@ -1,4 +1,4 @@
-import { keccak256, maxUint256, type Address } from "viem";
+import { ContractFunctionZeroDataError, keccak256, maxUint256, type Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { defaultParams, stockTraderV1, validateParams, assertSupportedSchema } from "@/farmhands/schema";
 import { scanRanges, type GrantView, type VaultState } from "./chainReads";
@@ -173,7 +173,7 @@ describe("describeRevert", () => {
     const text = (data: `0x${string}`) => formatRevert(decodeRevert(data)!);
 
     expect(text(encodeErrorResult({ abi: uniswapV3AdapterAbi, errorName: "PathTokenMismatch" }))).toBe(
-      "PathTokenMismatch() [UniswapV3Adapter]",
+      "PathTokenMismatch() [UniswapV3Adapter or GuardedUniswapV3Adapter]",
     );
     expect(text(encodeErrorResult({ abi: uniswapV4AdapterAbi, errorName: "UnexpectedInputDelta", args: [-5n] }))).toBe(
       "UnexpectedInputDelta(-5) [UniswapV4Adapter]",
@@ -216,12 +216,26 @@ describe("vault origin", () => {
   const FACTORY: Address = "0x9999999999999999999999999999999999999999";
   const LOOKALIKE: Address = "0x5555555555555555555555555555555555555555";
 
-  async function check(opts: { code?: `0x${string}`; logs?: { address: Address; vault: Address }[]; factory?: Address }) {
+  async function check(opts: {
+    code?: `0x${string}`;
+    logs?: { address: Address; vault: Address }[];
+    factory?: Address;
+    // The factory's isVault answer; undefined models a pre-hardening factory without the function.
+    isVault?: boolean;
+    isVaultError?: Error;
+  }) {
     const { baseConfig } = await import("@/config/chains");
     const { verifyVaultOrigin } = await import("./chainReads");
     const requests: { fromBlock: bigint; toBlock: bigint; vault?: string }[] = [];
     const blockNumberArgs: unknown[] = [];
+    const isVaultCalls: { address: string; functionName: string; args: readonly unknown[] }[] = [];
     const client = {
+      readContract: async (args: { address: string; functionName: string; args: readonly unknown[] }) => {
+        isVaultCalls.push({ address: args.address, functionName: args.functionName, args: args.args });
+        if (opts.isVaultError) throw opts.isVaultError;
+        if (opts.isVault === undefined) throw new ContractFunctionZeroDataError({ functionName: "isVault" });
+        return opts.isVault;
+      },
       getCode: async () => opts.code ?? "0x6080",
       getBlockNumber: async (args?: unknown) => {
         blockNumberArgs.push(args);
@@ -240,8 +254,27 @@ describe("vault origin", () => {
     };
     const config = { ...baseConfig, factory: opts.factory, factoryDeployBlock: 10_000n, logChunkBlocks: 10_000n };
     const origin = await verifyVaultOrigin(client as never, config, VAULT);
-    return { origin, requests, blockNumberArgs };
+    return { origin, requests, blockNumberArgs, isVaultCalls };
   }
+
+  it("asks a hardened factory's isVault in one call, without scanning logs", async () => {
+    const verified = await check({ factory: FACTORY, isVault: true });
+    expect(verified.origin).toEqual({ status: "verified", factory: FACTORY, blockNumber: null, transactionHash: null });
+    expect(verified.isVaultCalls).toEqual([{ address: FACTORY, functionName: "isVault", args: [VAULT] }]);
+    expect(verified.requests).toEqual([]);
+
+    // A definitive no is not partial, and a log naming the vault cannot override it.
+    const refused = await check({ factory: FACTORY, isVault: false, logs: [{ address: FACTORY, vault: VAULT }] });
+    expect(refused.origin).toEqual({ status: "unverified", reason: expect.stringMatching(/did not create this address/) });
+    expect(refused.requests).toEqual([]);
+  });
+
+  it("falls back to the log scan for a factory without isVault, and rethrows non-RPC errors", async () => {
+    const legacy = await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: VAULT }] });
+    expect(legacy.origin).toMatchObject({ status: "verified", createdFor: OTHER });
+    expect(legacy.isVaultCalls).toHaveLength(1);
+    await expect(check({ factory: FACTORY, isVaultError: new TypeError("bug") })).rejects.toThrow("bug");
+  });
 
   it("verifies a vault named by the configured factory's VaultCreated event, scanning from the deploy block", async () => {
     const { origin, requests, blockNumberArgs } = await check({ factory: FACTORY, logs: [{ address: FACTORY, vault: VAULT }] });

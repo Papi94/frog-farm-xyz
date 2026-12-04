@@ -1,55 +1,63 @@
-import type { Hex } from "viem";
 import { expect, it } from "vitest";
-import type { TakeProfitPosition } from "./progress";
-import { signedTakeProfitValuation, type TakeProfitReportRow } from "./valuationReport";
+import { parseHeartbeat } from "@/lib/indexer/heartbeat";
+import type { VaultScope } from "@/lib/indexer/client";
+import { verifyStream } from "@/lib/reports/stream";
+import type { GrantEvidence } from "@/lib/reports/verify";
+import fixture from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/live-plan.json";
+import { EMPTY_FINGERPRINT } from "./costbasis";
+import type { FillsLedger } from "./indexer";
+import { positionProgress, type TakeProfitPosition } from "./progress";
+import { signedTakeProfitValuation } from "./valuationReport";
 
-const settingsHash: Hex = `0x${"aa".repeat(32)}`;
-const position = {
-  vault: "0x1111111111111111111111111111111111111111", stable: "0x2222222222222222222222222222222222222222",
-  asset: "0x3333333333333333333333333333333333333333", buyGrantId: 5n, sellGrantId: 8n, upPct: 10,
-  assetSymbol: "tWBTC", settingsHash, primaryReportGrantId: 1n,
-} as const satisfies TakeProfitPosition;
+const heartbeat = parseHeartbeat(fixture, fixture as VaultScope);
+const [record] = heartbeat.reports;
+const { tokenIn: stable, tokenOut: asset } = heartbeat.latestExecution!;
+const position: TakeProfitPosition = { vault: heartbeat.vault, stable, asset, buyGrantId: 7n, sellGrantId: 8n,
+  upPct: 10, assetSymbol: "tWBTC", settingsHash: heartbeat.settingsHash! };
+const authorization = { ...record.authorization, schemaVersion: "1", chainId: record.chainId };
+const grant: GrantEvidence = { chainId: heartbeat.chainId, vault: heartbeat.vault, grantId: 7n,
+  operator: record.report.operator };
+const issued = BigInt(record.report.issuedAt);
+const resolveSettings = async () => heartbeat.settingsHash;
+const verify = (entries: readonly unknown[], now: bigint, evidence = grant) =>
+  verifyStream(entries, authorization, evidence, now, true, undefined, true, resolveSettings);
 
-const fields = [
-  { key: "asset", kind: "symbol", value: "tWBTC" }, { key: "basis", kind: "price-e8", value: "2000000000" },
-  { key: "value", kind: "price-e8", value: "2175000000" }, { key: "upNowPct", kind: "bps", value: "875" },
-  { key: "targetPct", kind: "bps", value: "1000" }, { key: "avgCost", kind: "price-e8", value: "4444444444444" },
-];
-
-function report(options: { sequence?: string; status?: TakeProfitReportRow["result"]["status"]; reasonFields?: typeof fields;
-  grantId?: string; payload?: Record<string, unknown> } = {}): TakeProfitReportRow {
-  const { sequence = "10", status = "verified", reasonFields = fields, grantId = "1", payload = {} } = options;
-  const hash: Hex = `0x${"22".repeat(32)}`;
-  const binding = { vault: position.vault, grantId, operator: position.stable, reporter: position.asset };
-  return {
-    record: { schemaVersion: "1", chainId: 296, receivedAt: 1001,
-      report: { ...binding, kind: "hold", sequence, issuedAt: "1000", payloadHash: hash },
-      signature: "0x", payloadBase64: "", authorization: { authorization: { ...binding, nonce: "1", expiresAt: "2000" }, signature: "0x" } },
-    result: { status, payload: { kind: "hold", value: { schemaVersion: "2", dryRun: false, strategy: { name: "trench-digger" },
-      provider: { name: "rules" }, settingsHash, checkedAt: "999", reasons: [{ code: "take-profit-waiting", fields: reasonFields }], ...payload } } },
-  };
-}
-
-it("preserves the latest verified runner valuation and flags each difference from the browser price", () => {
-  const live = { basisE8: 2_000_000_000n, valueE8: 2_200_000_000n, upNowPct: 1000n };
-  const latest = report({ status: "stale" });
-  const wrong = report({ sequence: "11", status: "failed", payload: { reasons: [] } });
-  expect(signedTakeProfitValuation([latest, report({ sequence: "8" }), wrong], 296, position, live)).toMatchObject({
-    source: "runner-signed-report", label: "At the runner’s signed check", basisE8: 2_000_000_000n, valueE8: 2_175_000_000n,
-    upNowPct: 875n, targetPct: 1000n, checkedAt: 999n, stale: true, differences: ["valueE8", "upNowPct"],
+it("projects the actual C2 verified hold and flags differences from the browser price", async () => {
+  const rows = await verify([record], issued + 1n);
+  expect(rows[0].result).toMatchObject({ status: "verified", verified: true });
+  const atCurrentPrice = { basisE8: 15_000_000_000n, valueE8: 15_000_000_000n, upNowPct: 0n };
+  expect(signedTakeProfitValuation(rows, heartbeat.chainId, position, atCurrentPrice)).toMatchObject({
+    source: "runner-signed-report", stale: false, label: "At the runner’s signed check", basisE8: 15_000_000_000n,
+    valueE8: 15_521_997_300n, upNowPct: 347n, targetPct: 1000n, checkedAt: 1_796_388_600n, differences: ["valueE8", "upNowPct"],
   });
 });
 
-it("does not carry old figures forward over the newest check without take-profit numbers", () => {
-  const later = report({ sequence: "11", payload: { reasons: [{ code: "sale-pending-unknown", fields: [] }] } });
-  expect(signedTakeProfitValuation([report(), later], 296, position)).toBeUndefined();
+it("uses C2's stale proof age directly and keeps it separate from the live trigger inputs", async () => {
+  const rows = await verify([record], issued + 960n);
+  expect(rows[0].result).toMatchObject({ status: "stale", verified: true, ageSeconds: 960n });
+  const ledger: FillsLedger = { vault: position.vault, grants: ["7", "8"], indexedBlock: 1n, fromBlock: 1n, lastBlock: 1n,
+    count: 1, fingerprint: EMPTY_FINGERPRINT, byGrant: [], fills: [{ grantId: "7", tokenIn: stable, tokenOut: asset,
+      amountIn: 20_000_000n, amountOut: 40_000n, block: 1n, blockTime: 1n, logIndex: 0, txHash: heartbeat.planId! }] };
+  expect(positionProgress(ledger, position).atCurrentPrice).toBeUndefined();
+  const fresh = positionProgress(ledger, position, { assetE8: 5_000_000_000_000n, stableE8: 100_000_000n, assetDecimals: 8, stableDecimals: 6 });
+  expect(fresh.atCurrentPrice).toMatchObject({ reached: false, upNowPct: 0n });
+  expect(signedTakeProfitValuation(rows, heartbeat.chainId, position, fresh.atCurrentPrice)).toMatchObject({
+    stale: true, ageSeconds: 960n, upNowPct: 347n, label: "Last checked 16m ago",
+  });
 });
 
-it("ignores mismatched settings, grant scopes, unsigned values and numbers for another asset", () => {
-  const candidates = [report({ status: "failed" }), report({ grantId: "42" }), report({ payload: { schemaVersion: "1" } }),
-    report({ payload: { settingsHash: `0x${"bb".repeat(32)}` } }), report({ payload: { dryRun: true } }),
-    report({ reasonFields: [{ key: "asset", kind: "symbol", value: "tETH" }, ...fields.slice(1)] }),
-    report({ reasonFields: [...fields, { key: "basis", kind: "price-e8", value: "4000000000" }] })];
-  for (const candidate of candidates) expect(signedTakeProfitValuation([candidate], 296, position)).toBeUndefined();
-  expect(signedTakeProfitValuation([report()], 84532, position)).toBeUndefined();
+it("omits both a failed signature proof and unavailable on-chain evidence from C2", async () => {
+  const tampered = await verify([{ ...record, payloadBase64: btoa("{}") }], issued + 1n);
+  const unavailable = await verify([record], issued + 1n, { ...grant, revokedAt: null });
+  expect(tampered[0].result).toMatchObject({ status: "failed", failureCode: "payload-hash-mismatch" });
+  expect(unavailable[0].result).toMatchObject({ status: "failed", failureCode: "unavailable" });
+  expect(signedTakeProfitValuation([...tampered, ...unavailable], heartbeat.chainId, position)).toBeUndefined();
+});
+
+it("does not reuse a verified figure for another asset, grant, chain, or settings hash", async () => {
+  const rows = await verify([record], issued + 1n);
+  expect(signedTakeProfitValuation(rows, 84532, position)).toBeUndefined();
+  expect(signedTakeProfitValuation(rows, heartbeat.chainId, { ...position, buyGrantId: 12n })).toBeUndefined();
+  expect(signedTakeProfitValuation(rows, heartbeat.chainId, { ...position, assetSymbol: "tETH" })).toBeUndefined();
+  expect(signedTakeProfitValuation(rows, heartbeat.chainId, { ...position, settingsHash: `0x${"aa".repeat(32)}` })).toBeUndefined();
 });

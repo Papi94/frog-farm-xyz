@@ -1,6 +1,7 @@
-import type { Address } from "viem";
+import { isAddress, zeroAddress, type Address } from "viem";
 import { isAuthorizationRequest } from "./envelopes";
-import { exact, strictJson } from "./json";
+import { credentialsFor } from "@/lib/auth/session";
+import { exact, object, strictJson } from "./json";
 
 const timeoutMs = 8000;
 export const REPORTS_PAGE_SIZE = 20;
@@ -33,7 +34,8 @@ async function read(base: URL, path: string, cap: number, signal: AbortSignal, a
   url.search = search ?? "";
   const response = await fetch(url, {
     method: "GET", signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-    credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
+    // Cookies go only to an indexer this page is signed in to, so the owner sees withheld report payloads.
+    credentials: credentialsFor(base), cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
     headers: { Accept: "application/json" },
   });
   if (allowMissingEndpoint && response.status === 404) {
@@ -89,14 +91,35 @@ export class IndexerChainMismatchError extends Error {
   }
 }
 
+export class IndexerStatusUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super("The indexer returned an invalid chain status.", { cause });
+  }
+}
+
 export async function readIndexerChainStatus(base: URL, expected: number, signal: AbortSignal) {
-  const response = await read(base, "/v1/status", maxStatusBytes, signal);
-  if (!("body" in response) || !exact(response.body, ["chainId", "factory", "startBlock", "indexedBlock", "vaults"]) ||
-      typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
-    throw new Error("The indexer returned an invalid chain status.");
+  const response = await read(base, "/v1/status", maxStatusBytes, signal, true).catch((error: unknown) => {
+    signal.throwIfAborted();
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) throw error;
+    throw new IndexerStatusUnavailableError(error);
+  });
+  if (!("body" in response) || !object(response.body)) throw new IndexerStatusUnavailableError();
+  const keys = ["chainId", "factory", "startBlock", "indexedBlock", "vaults"];
+  if (Object.hasOwn(response.body, "houseOperators")) keys.push("houseOperators");
+  if (!exact(response.body, keys) || typeof response.body.chainId !== "number" || !Number.isSafeInteger(response.body.chainId) || response.body.chainId <= 0) {
+    throw new IndexerStatusUnavailableError();
   }
   if (response.body.chainId !== expected) throw new IndexerChainMismatchError(expected, response.body.chainId);
-  return response.body;
+  const { houseOperators: operators, chainId, factory, startBlock, indexedBlock, vaults } = response.body;
+  const status = { chainId, factory, startBlock, indexedBlock, vaults };
+  if (operators === undefined) return { ...status, houseOperators: undefined };
+  if (!Array.isArray(operators) || operators.length > 32 || !operators.every((operator): operator is Address =>
+    typeof operator === "string" && isAddress(operator, { strict: false }) && operator.toLowerCase() !== zeroAddress)) {
+    throw new IndexerStatusUnavailableError();
+  }
+  const houseOperators = operators.map((operator) => operator.toLowerCase() as Address);
+  if (new Set(houseOperators).size !== houseOperators.length) throw new IndexerStatusUnavailableError();
+  return { ...status, houseOperators };
 }
 
 /** Confirm the chain before sending vault or grant identifiers to a configured endpoint. */

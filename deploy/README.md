@@ -61,7 +61,38 @@ forge script script/Deploy.s.sol:Deploy --rpc-url https://sepolia.base.org --acc
 
 Use `https://mainnet.base.org` for Base and `https://testnet.hashio.io/api` for Hedera testnet (add `--slow` on Hedera; see the gotchas below). `--private-key` also works for throwaway keys, but never paste a funded key into a command line.
 
-A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
+A broadcast run writes `deploy/records/<chainId>/deploy-<timestamp>.json` (see [records/](records/README.md)). Copy the transaction hashes from `contracts/broadcast/` into the record (see [records/](records/README.md); `scripts/record-transactions.mjs` does it for the testnet scripts) and commit it with the release. Vaults are created per user through `FrogVaultFactory.createVault(owner)`; the owner then enables adapters, whitelists tokens, and creates grants in one `multicall`.
+
+## Deploying the guarded Uniswap v3 adapter
+
+`DeployGuardedAdapter.s.sol` deploys `GuardedUniswapV3Adapter` with values pinned in `chains.json` under `uniswap`:
+
+- the router and factory addresses;
+- the keccak256 of their runtime code (`v3SwapRouter02CodeHash`, `v3FactoryCodeHash`);
+- the pool init code hash (`v3PoolInitCodeHash`).
+
+Before deploying, the script checks both code hashes, that the router's `factory()` is the pinned factory, and that the init code hash reproduces every USDC/WETH pool the factory reports. It reverts on a mismatch, a missing pin, or no pool to check against.
+
+The profile follows the chain's `testnet` flag. Mainnets always deploy the production profile, where the Chainlink cross-check cannot be turned off, and `GUARD_ORACLE_REQUIRED=false` reverts there. Testnets default to the oracle-optional profile; set `GUARD_ORACLE_REQUIRED=true` to deploy the production profile.
+
+The adapter has no owner. Each vault owner opts in:
+
+1. `setAdapter(guarded, true)` on the vault.
+2. Optionally `setGuardConfig(vault, config)` on the adapter. Without it, the defaults apply. The owner can send this directly or inside the vault `multicall` as `ownerExecute([adapter.setGuardConfig(...)])`.
+3. Revoke the grants on the old adapter and grant the same routes on the guarded adapter (a revoke-and-grant `multicall`). A grant's adapter is fixed when it is created.
+4. Optionally `setAdapter(oldAdapter, false)`.
+
+Each pool in a granted route needs observation history covering the TWAP window. Call `increaseObservationCardinalityNext` on new pools; otherwise every swap reverts `ObservationTooShort`.
+
+On the Base Sepolia test pool, the keeper re-centres the price to Chainlink every 5 minutes. Right after a move, the spot sits up to about 1% from the 300 s TWAP. Trades on the side the move went against then fail the 50 bps TWAP floor until the TWAP catches up, while the other side passes. The live-pool fork test pins one such block. Smaller, more frequent keeper steps, or a wider owner slippage setting on testnet, reduce these holds.
+
+```sh
+cd contracts
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org
+forge script script/DeployGuardedAdapter.s.sol:DeployGuardedAdapter --rpc-url https://sepolia.base.org --account frog-deployer --broadcast
+```
+
+A broadcast writes `deploy/records/<chainId>/guarded-uniswap-v3-adapter-<timestamp>.json`.
 
 ## Hedera testnet permission demo
 
@@ -169,6 +200,23 @@ forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https:
 forge script script/HederaBasketTokens.s.sol:HederaBasketTokens --rpc-url https://testnet.hashio.io/api \
   --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys a new set
 ```
+
+### Hedera testnet token faucet
+
+`contracts/src/TestnetFaucet.sol` lets a visitor get demo tokens with one transaction: `claim()` sends the caller 1,000 tUSDC and 0.01 tWBTC, at most once per address per 24 hours, and the caller pays its own gas. The owner can change the amounts (`setAmounts`), `pause`/`unpause` claims, and `sweep` any token balance. The constructor reverts on every chain except Hedera testnet (296) and Base Sepolia (84532). Never deploy it on a mainnet.
+
+`contracts/script/DeployFaucet.s.sol` reads tUSDC and tWBTC from `chains.json`, requires the broadcaster to own both DemoTokens, deploys the faucet owned by the broadcaster, and mints 1,000,000 tUSDC and 10 tWBTC to it. It takes three transactions. A forked dry run on 2026-12-05 set gas limits of about 0.85 million (faucet creation) plus 0.07 and 0.08 million (mints), about 1.0 million in total, which at the quoted 1,880 gwei costs about 1.5–1.9 HBAR. Forge checks the balance against the doubled max fee, about 3.8 HBAR.
+
+```sh
+cd contracts
+forge test --match-contract 'TestnetFaucetTest|DeployFaucetTest'
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER                       # simulation
+forge script script/DeployFaucet.s.sol:DeployFaucet --rpc-url https://testnet.hashio.io/api \
+  --account frog-hedera-owner --sender $OWNER --broadcast --slow    # deploys and funds a faucet
+```
+
+The broadcast writes `records/296/testnet-faucet-<timestamp>.json`. Copy the transaction hashes into it as for the other records, then add its `faucet` address to `apps/web/src/config/deployments.json` under `296`; `deployments.test.ts` checks that the web app ships the latest record's faucet.
 
 ### Hedera gas and EVM notes
 

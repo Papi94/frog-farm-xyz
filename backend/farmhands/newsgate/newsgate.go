@@ -155,8 +155,11 @@ func (Guard) Watch(_ context.Context, s sdk.Snapshot) []sdk.Reason {
 // or stale holds with news-unavailable.
 func Check(s sdk.Snapshot) (sdk.Reason, bool) {
 	now := s.Now
-	// TC-R1: the vault stable's own Chainlink feed.
-	if o := s.Stable.Oracle; o == nil || !o.Usable || o.PriceE8 <= 0 {
+	// TC-R1: the vault stable's own Chainlink feed, used whenever the stable has a usable one, whether or not its price
+	// check is on. A stable with no usable feed and the check off skips this rule: the engine's not-priced note on the
+	// outcome says so, and the other rules still run.
+	if o := s.Stable.Oracle; (o == nil || !o.Usable || o.PriceE8 <= 0) && s.Stable.OracleCheckDisabled {
+	} else if o == nil || !o.Usable || o.PriceE8 <= 0 {
 		return sdk.R(CodeUnavailable, sdk.Name("source", "stable-peg")), true
 	} else if o.PriceE8 <= PegFloorE8 {
 		return sdk.R(CodeStableDepeg, sdk.Bps("gap", sdk.DropBps(o.PriceE8, 100_000_000)), sdk.PriceE8("price", o.PriceE8)), true

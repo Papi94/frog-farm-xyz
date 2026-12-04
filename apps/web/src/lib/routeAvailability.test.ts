@@ -23,14 +23,20 @@ it("compares exact raw cap and small sell amounts against their own floors", asy
     .toContain("small size passed at 0.01 WETH. Price check blocks the 1 WETH cap right now (quote 0.62 USDC < floor 1 USDC)");
 });
 
-it("flags blocked buys, reports unavailable RPCs and does not treat oracle opt-out as a pass", async () => {
+it("flags blocked buys, reports unavailable RPCs, and marks a price check that is off as quote-bounded", async () => {
   const buy = { ...grant, side: "buy" as const };
   const quote = vi.fn().mockResolvedValue(2n);
   const floor = vi.fn().mockResolvedValue({ oracleChecked: true, floor: 3n });
   expect(await checkRouteAvailability(buy, quote, floor, 10n)).toMatchObject({ cap: { kind: "blocked" }, small: undefined });
   expect(quote).toHaveBeenCalledTimes(1);
   floor.mockResolvedValue({ oracleChecked: false, floor: 0n });
-  expect(await checkRouteAvailability(buy, quote, floor)).toMatchObject({ cap: { kind: "unprotected" } });
+  const off = await checkRouteAvailability(buy, quote, floor);
+  expect(off).toMatchObject({ cap: { kind: "price-check-off", quote: 2n } });
+  expect(routeAvailabilityText(off, { symbol: "USDC", decimals: 0 }, { symbol: "WETH", decimals: 0 }))
+    .toBe("Buys: price check is off for this route. Quote 2 WETH at the 1,000 USDC cap right now; trades use your slippage limit below a fresh quote.");
+  // With the check off, a zero quote is never a usable bound.
+  quote.mockResolvedValueOnce(0n);
+  expect(await checkRouteAvailability(buy, quote, floor)).toMatchObject({ cap: { kind: "unavailable" } });
   quote.mockRejectedValue(new Error("No pool"));
   expect(await checkRouteAvailability(buy, quote, floor)).toMatchObject({ cap: { kind: "unavailable" } });
 });

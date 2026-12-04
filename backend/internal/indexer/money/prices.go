@@ -25,9 +25,9 @@ func (p Price) Fresh() bool { return p.Status == StatusFresh }
 
 type bookRound struct {
 	id        *big.Int
-	idText    string
 	e8        *big.Int
 	updatedAt uint64
+	raw       Round
 }
 
 // PriceBook answers price-at-time questions from cached rounds.
@@ -66,8 +66,8 @@ func NewPriceBook(rounds []Round) (*PriceBook, error) {
 		if ans.Sign() <= 0 {
 			continue
 		}
-		b.feeds[r.Feed] = append(b.feeds[r.Feed], bookRound{id: id, idText: key, e8: toE8(ans, r.Decimals),
-			updatedAt: uint64(r.UpdatedAt)})
+		b.feeds[r.Feed] = append(b.feeds[r.Feed], bookRound{id: id, e8: toE8(ans, r.Decimals),
+			updatedAt: uint64(r.UpdatedAt), raw: r})
 	}
 	for _, rs := range b.feeds {
 		sort.Slice(rs, func(i, j int) bool {
@@ -80,21 +80,63 @@ func NewPriceBook(rounds []Round) (*PriceBook, error) {
 	return b, nil
 }
 
+func (b *PriceBook) roundAt(feed common.Address, t uint64) *bookRound {
+	rs := b.feeds[feed]
+	i := sort.Search(len(rs), func(i int) bool { return rs[i].updatedAt > t })
+	if i == 0 {
+		return nil
+	}
+	return &rs[i-1]
+}
+
 // At returns the token's price at time t: the newest usable round of its feed with updatedAt ≤ t, fresh when
 // t − updatedAt ≤ MaxStaleness. Among rounds with the same updatedAt the highest round ID wins.
 func (b *PriceBook) At(tok Token, t uint64) Price {
 	if tok.Feed == nil {
 		return Price{Status: StatusMissing}
 	}
-	rs := b.feeds[*tok.Feed]
-	i := sort.Search(len(rs), func(i int) bool { return rs[i].updatedAt > t })
-	if i == 0 {
+	r := b.roundAt(*tok.Feed, t)
+	if r == nil {
 		return Price{Status: StatusMissing}
 	}
-	r := rs[i-1]
-	p := Price{Status: StatusFresh, E8: new(big.Int).Set(r.e8), RoundID: r.idText, UpdatedAt: r.updatedAt}
+	p := Price{Status: StatusFresh, E8: new(big.Int).Set(r.e8), RoundID: r.raw.RoundID, UpdatedAt: r.updatedAt}
 	if t-r.updatedAt > tok.MaxStaleness {
 		p.Status = StatusStale
 	}
 	return p
+}
+
+// VerificationRounds returns the raw price observations needed to recompute the summary. Shadow portfolio
+// withdrawals can need every token's price at the withdrawal time, even when the withdrawal is in another token.
+// A result above limit is omitted in full so callers never verify from an incomplete set.
+func (b *PriceBook) VerificationRounds(in Input, limit int) ([]Round, bool) {
+	times := map[Unix]bool{in.Now: true}
+	for _, t := range in.Transfers {
+		times[t.Time] = true
+	}
+	for _, e := range in.Events {
+		times[e.Time] = true
+	}
+	list := make([]Unix, 0, len(times))
+	for t := range times {
+		list = append(list, t)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i] < list[j] })
+	seen := map[*bookRound]bool{}
+	rounds := []Round{}
+	for _, tok := range in.Tokens {
+		if tok.Feed == nil {
+			continue
+		}
+		for _, t := range list {
+			if r := b.roundAt(*tok.Feed, uint64(t)); r != nil && !seen[r] {
+				if len(rounds) == limit {
+					return nil, false
+				}
+				seen[r] = true
+				rounds = append(rounds, r.raw)
+			}
+		}
+	}
+	return rounds, true
 }

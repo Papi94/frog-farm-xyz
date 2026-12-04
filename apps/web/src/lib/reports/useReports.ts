@@ -2,11 +2,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
-import type { Hex, PublicClient } from "viem";
+import type { PublicClient } from "viem";
 import type { ChainConfig } from "@/config/chains";
+import { getHireRegistry } from "@/config/hireRegistry";
+import { farmhandSettingsAt } from "@/farmhands/settings/current";
+import { readFarmhandSettings } from "@/farmhands/settings/validation";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { useTabVisible } from "@/lib/indexer/client";
 import { readGrantEvidence } from "./chain";
+import { same } from "./envelopes";
 import { checkIndexerChain, reportClient, type Missing, type PageRequest } from "./indexer";
 import { verifyStream, type ReportRow } from "./stream";
 
@@ -16,11 +20,11 @@ type Results =
 
 export function reportsQueryOptions(
   config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], client: PublicClient | undefined,
-  grantId: bigint | undefined, requested?: PageRequest, verifiedSettingsHash?: Hex | null,
+  grantId: bigint | undefined, requested?: PageRequest,
 ) {
   const endpoint = config.indexerUrl;
   return {
-    queryKey: ["signed-reports", config.id, endpoint, state.address, grantId?.toString(), requested, verifiedSettingsHash === null ? "no-settings" : verifiedSettingsHash],
+    queryKey: ["signed-reports", config.id, endpoint, state.address, grantId?.toString(), requested, config.farmhandOperator],
     enabled: grantId !== undefined && Boolean(client && endpoint),
     retry: false,
     staleTime: 30_000,
@@ -48,19 +52,36 @@ export function reportsQueryOptions(
       const previous = prior && "page" in prior ? prior.page.items : [];
       const items = [...previous, ...found.page.items];
       const now = BigInt(Math.floor(Date.now() / 1000));
-      const rows = await verifyStream(items, current.authorization, { ...evidence, settingsHash: verifiedSettingsHash }, now, pageOffset <= previous.length,
-        undefined, found.page.nextOffset === null);
+      const stableDecimals = getHireRegistry(config).settlement?.decimals;
+      const settingsAt = farmhandSettingsAt(client, base, {
+        config, vault: state.address, signal,
+        validate(value) {
+          const result = readFarmhandSettings(value, { chainId: config.id, stableDecimals });
+          if (!result.ok) throw new Error("The on-chain settings do not match the expected rulebook.");
+          return result.settings;
+        },
+      }, grantId);
+      // BYO plans are identified by the on-chain grant operator and the configured hosted operator.
+      const externalOperator = config.farmhandOperator !== undefined && !same(evidence.operator, config.farmhandOperator);
+      const rows = await verifyStream(items, current.authorization, evidence, now, pageOffset <= previous.length,
+        undefined, found.page.nextOffset === null, async (payload) => {
+          if ("checkedAt" in payload) {
+            if (externalOperator && payload.provider.name === "external") return null;
+            return settingsAt(payload.strategy.name, BigInt(payload.checkedAt));
+          }
+          if (externalOperator) return null;
+        });
       return { rows: rows.slice(previous.length), offset: pageOffset, nextOffset: found.page.nextOffset };
     },
   };
 }
 
 export function useReports(
-  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest, verifiedSettingsHash?: Hex | null,
+  config: ChainConfig, state: VaultState, activity: readonly ActivityItem[], grantId: bigint | undefined, requested?: PageRequest,
 ) {
   const client = usePublicClient({ chainId: config.id });
   const visible = useTabVisible();
-  const base = reportsQueryOptions(config, state, activity, client, grantId, requested, verifiedSettingsHash);
+  const base = reportsQueryOptions(config, state, activity, client, grantId, requested);
   return useQuery({
     ...base,
     enabled: base.enabled && visible,

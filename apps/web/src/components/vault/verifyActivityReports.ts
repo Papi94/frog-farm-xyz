@@ -224,11 +224,14 @@ export async function verifyActivityReports(
           expectedSettingsHash = config.farmhandOperator ? null : undefined;
         }
 
-        const evidence: GrantEvidence = {
-          ...baseEvidence,
-          settingsHash: expectedSettingsHash,
-        };
-        const result = await verifyReport(request, covered, evidence, now, current);
+        const result = await verifyReport(
+          request,
+          covered,
+          baseEvidence,
+          now,
+          current,
+          async () => expectedSettingsHash,
+        );
         return [key, { record, result }];
       }),
     );

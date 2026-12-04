@@ -476,3 +476,34 @@ func TestDipLineIsTheFiringBoundary(t *testing.T) {
 		}
 	}
 }
+
+// The take-profit exit works with the price check off: with feeds it values the position as before and sells; with
+// no stable feed the position is not priced, so no sale is judged, but the tick does not hold on it and dip buys go on.
+func TestTakeProfitWithPriceCheckOff(t *testing.T) {
+	set := settingsV2(takeProfit(10, 50, AfterStop))
+	off := bought(calm()).Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled, s.Asset.Token.OracleCheckDisabled = true, true })
+	if o := eval(t, set, off); o.Action != sdk.ActionSell || o.Reasons[0].Code != CodeTPSold {
+		t.Fatalf("check off with feeds: %s %+v", o.Action, o.Hold)
+	}
+	// Builders change in place, so each case builds its own.
+	noStableFeed := func() *sdktest.Builder {
+		return bought(calm()).Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled, s.Stable.Oracle = true, nil })
+	}
+	o := eval(t, set, noStableFeed())
+	wantHold(t, o, sdk.CodeNotPriced, "tUSDC has no price feed, so its value is not priced.")
+	if len(o.Reasons) != 2 || o.Reasons[1].Code != CodeNoDip {
+		t.Fatalf("the dip decision should follow: %+v", o.Reasons)
+	}
+	wantBuy(t, eval(t, set, dropped24h(noStableFeed(), 53_000_00000000)), 10, CodeDip24h, "")
+	// No asset feed either: the asset is not priced, and the cross-check is skipped.
+	noFeeds := noStableFeed().Edit(func(s *sdk.Snapshot) {
+		s.Asset.Token.OracleCheckDisabled, s.Asset.Token.Oracle = true, nil
+		delete(s.Signals, sdk.SignalKey(sdk.RoleChainlinkRound, s.Asset.Market))
+	})
+	o = eval(t, set, noFeeds)
+	if o.Hold == nil || o.Hold.Code != sdk.CodeNotPriced || o.Reasons[len(o.Reasons)-1].Code != sdk.CodeCrossCheckSkipped {
+		t.Fatalf("no feeds: %+v %+v", o.Hold, o.Reasons)
+	}
+	// Without a position there is nothing to value, so the plain dip hold leads.
+	wantHold(t, eval(t, set, calm().Edit(func(s *sdk.Snapshot) { s.Stable.OracleCheckDisabled, s.Stable.Oracle = true, nil })), CodeNoDip, "")
+}

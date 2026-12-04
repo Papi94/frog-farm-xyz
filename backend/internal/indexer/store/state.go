@@ -109,6 +109,8 @@ type Execution struct {
 	BlockTime    uint64         `json:"blockTime"`
 	TxHash       common.Hash    `json:"txHash"`
 	LogIndex     uint           `json:"logIndex"`
+	// Gas is the transaction's stored gas fact (gas.go), or nil while pending. Served through ExecutionView.
+	Gas *TxGas `json:"-"`
 }
 
 // OwnerCall is an OwnerCallExecuted event.
@@ -201,6 +203,8 @@ type grantRef struct {
 }
 
 type state struct {
+	// guarded are the oracle-optional guarded adapters given to OpenWithGuards, for the settings permit.
+	guarded    []common.Address
 	chainID    uint64
 	factory    common.Address
 	cursor     *Cursor
@@ -212,6 +216,10 @@ type state struct {
 	// plan is the plan, heartbeat, and activity index (plan.go, activity.go).
 	plan  planIndex
 	money moneyState
+	// proposals is the BYO proposal index (proposals.go).
+	proposals proposalIndex
+	// gas indexes the transactions with executions and their stored fees (gas.go).
+	gas gasState
 }
 
 func newState(chainID uint64, factory common.Address) *state {
@@ -282,6 +290,15 @@ func (st *state) applyChain(b ChainBatch, logger *slog.Logger) {
 	}
 	flush()
 	st.cover(b.From, b.To, b.CoversTokens, b.CoversWithdrawn)
+	// Match proposals once the whole batch is applied, so a grant's GrantRateLimitSet, which follows its
+	// GrantCreated in the same transaction, is in place.
+	matched := map[common.Address]bool{}
+	for _, l := range b.Logs {
+		if !matched[l.Address] && len(st.proposals.byVault[l.Address]) > 0 {
+			matched[l.Address] = true
+			st.matchProposals(l.Address)
+		}
+	}
 	st.cursor = &Cursor{Block: b.To, Hash: b.ToHash}
 }
 
@@ -418,6 +435,7 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 			RouteHash: e.RouteHash, Block: l.Block, BlockTime: l.BlockTime, TxHash: l.TxHash, LogIndex: l.Index,
 		}
 		v.executions = append(v.executions, ex)
+		st.gas.onExecution(v, l)
 		if g := v.grants[ex.GrantID]; g != nil {
 			g.Executions++
 			g.spent.Add(g.spent, e.AmountIn)

@@ -11,6 +11,7 @@ import type { SupportedChainId } from "@/config/wagmi";
 import { errorMessage } from "./errors";
 import {
   fetchAllOperatorGrants,
+  OperatorGrantScanLimitError,
   fetchGrant,
   fetchOwnedVaults,
   fetchVaultState,
@@ -19,7 +20,7 @@ import {
   type VaultOrigin,
   type VaultState,
 } from "./chainReads";
-import { legacyActivityItems, readActivityReceipts, settingsActivity, useActivity as useGroupedActivity } from "./indexer/activity";
+import { legacyActivityEvidence, readActivityReceipts, settingsActivity, useActivity as useGroupedActivity } from "./indexer/activity";
 import type { DepositAssetOption } from "./depositForm";
 import { shortAddress } from "./format";
 import { readIndexerJson } from "./reports/indexer";
@@ -73,13 +74,14 @@ export function useActivity(config: ChainConfig, vault: Address | undefined) {
     queryFn: ({ signal }) => readActivityReceipts(client!, vault!, settings, signal),
   });
   const block = BigInt(activity.indexedBlock ?? 0);
-  const items = activity.data && vault ? legacyActivityItems(activity.data, vault, receipts.data ?? []) : undefined;
+  const projected = activity.data && vault ? legacyActivityEvidence(activity.data, vault, receipts.isError ? undefined : receipts.data) : undefined;
   const blocks = activity.data?.items.flatMap((item) => "block" in item ? [BigInt(item.block)] : []) ?? [];
   const fromBlock = blocks.reduce((oldest, current) => current < oldest ? current : oldest, block);
   const toBlock = blocks.reduce((newest, current) => current > newest ? current : newest, block);
   const error = activity.error ?? (activity.unavailableMessage ? new Error(activity.unavailableMessage) : null);
-  return { ...activity, data: items ? { items, fromBlock, toBlock, inboundTransfersPartial: activity.data?.nextCursor !== null } : undefined,
+  return { ...activity, data: projected ? { ...projected, fromBlock, toBlock, inboundTransfersPartial: activity.data?.nextCursor !== null } : undefined,
     error, isError: Boolean(error), isPending: activity.isPending || (receipts.isPending && receipts.isFetching),
+    settingsReceiptsLoading: receipts.isPending && receipts.isFetching,
     isFetching: activity.isFetching || receipts.isFetching,
     refetch: async () => {
       const result = await activity.refetch();
@@ -162,7 +164,7 @@ export function useGrantLookup(config: ChainConfig, vault: Address | undefined, 
 /**
  * Ensures the one-hosted-Farmhand guard and Stop flow always see the COMPLETE set of hosted-operator grants
  * on a vault. When `state.omittedGrants === 0n`, reuses `state.grants` with zero extra RPC calls; when older
- * grants were omitted from the 50-grant display window, pages through every grant id on-chain.
+ * grants were omitted from the display window, scans within the RPC limit and holds if it cannot read the full set.
  */
 export function useCompleteHostedGrants(
   config: ChainConfig,
@@ -192,6 +194,7 @@ export function useCompleteHostedGrants(
     staleTime: 30_000,
     refetchOnReconnect: false,
     queryFn: () => fetchAllOperatorGrants(client!, state!.address, hosted!),
+    retry: (failures, error) => !(error instanceof OperatorGrantScanLimitError) && failures < 3,
   });
 
   if (!state) {

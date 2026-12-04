@@ -116,8 +116,6 @@ type pairingBundle struct {
 	OperatorSignature     string     `json:"operatorSignature"`
 	ReporterSignature     string     `json:"reporterSignature"`
 	InitialProposalBase64 string     `json:"initialProposalBase64,omitempty"`
-	AgentName             string     `json:"agentName,omitempty"`
-	PlanNote              string     `json:"planNote,omitempty"`
 }
 
 type proposalMsg struct {
@@ -544,10 +542,6 @@ func (g *gen) positivePairing(initial string) (*vector, error) {
 	if err != nil {
 		return nil, err
 	}
-	if initial != "" {
-		b.AgentName = "Field Scout"
-		b.PlanNote = "Buys tWBTC with up to 10 tUSDC when the price dips 3 percent, at most twice every 6 hours, for 3 days."
-	}
 	bj, err := compactJSON(b)
 	if err != nil {
 		return nil, err
@@ -801,7 +795,7 @@ func (g *gen) vectors() (*vectorsFile, error) {
 		return nil, err
 	}
 	add("pairing-with-initial-grant", "A pairing whose initialProposalHash is keccak256 of the embedded permit.grant "+
-		"payload bytes, with an agentName and a planNote for the fine print.", v)
+		"payload bytes.", v)
 
 	_, b, _, _, _, err := g.pairing(g.operator, g.operator, "", zeroHash, chainID)
 	if err != nil {
@@ -925,6 +919,18 @@ func (g *gen) vectors() (*vectorsFile, error) {
 		return nil, err
 	}
 	add("proposal-reporter-not-authorized", "Rejected: signed by the stranger as proposer with no ReporterAuthorization.",
+		&vector{Bundle: req, BundleJSON: rj, ExpectedError: "reporter-not-authorized"})
+
+	wrongGrant := strings.Replace(revokePayload, `"grantIds":["`+grantSeven+`"]`, `"grantIds":["8"]`, 1)
+	_, req, err = g.proposal(proposalSpec{signer: g.reporter, nonce: 7, kind: "permit.revoke", payload: wrongGrant,
+		expiresIn: day, state: revokeState, auth: auth})
+	if err != nil {
+		return nil, err
+	}
+	if rj, err = compactJSON(req); err != nil {
+		return nil, err
+	}
+	add("proposal-reporter-wrong-grant", "Rejected: the reporter, authorized on grant 7, asks to revoke grant 8 of the same operator.",
 		&vector{Bundle: req, BundleJSON: rj, ExpectedError: "reporter-not-authorized"})
 
 	add("fingerprint-words", "The 4 words and operator suffix for chain 296, the fixed vault, the operator and the reporter.",

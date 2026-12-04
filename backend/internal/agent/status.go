@@ -120,8 +120,9 @@ type VaultStatus struct {
 
 // ManifestSource names the pinned manifest the answer was checked against.
 type ManifestSource struct {
-	Version string `json:"version"`
-	Factory string `json:"factory"`
+	Version string     `json:"version"`
+	Factory string     `json:"factory"`
+	Binary  BinaryInfo `json:"binary"`
 }
 
 // indexerGrant is a grant as /v1/vaults/{v}/grants serves it, decoded into checked types. Fields the agent does not
@@ -194,7 +195,7 @@ type summaryDoc struct {
 		PlanID              Hash                 `json:"planId"`
 		Kind                PlanKind             `json:"kind"`
 		Farmhand            *Farmhand            `json:"farmhand"`
-		Settings            *presentObject       `json:"settings"`
+		Settings            *planSettings        `json:"settings"`
 		SettingsStatus      *SettingsStatus      `json:"settingsStatus"`
 		SettingsInvalidCode *SettingsInvalidCode `json:"settingsInvalidCode"`
 		State               PlanState            `json:"state"`
@@ -302,7 +303,7 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 		BlockTime: u64(head.Time),
 		Balances:  []Balance{},
 		Practice:  a.o.Practice,
-		Manifest:  ManifestSource{Version: ManifestVersion, Factory: hexAddr(a.o.Chain.Factory)},
+		Manifest:  ManifestSource{Version: ManifestVersion, Factory: hexAddr(a.o.Chain.Factory), Binary: a.binary()},
 	}
 	if out.Balances, terr = a.balances(ctx, head.Time); terr != nil {
 		return nil, terr
@@ -432,4 +433,11 @@ func (a *Agent) balances(ctx context.Context, now uint64) ([]Balance, *ToolError
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+func (a *Agent) binary() BinaryInfo {
+	if a.o.Binary != nil {
+		return a.o.Binary()
+	}
+	return BinaryInfo{Version: Version}
 }

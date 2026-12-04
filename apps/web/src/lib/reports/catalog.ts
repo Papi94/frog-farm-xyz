@@ -35,7 +35,7 @@ const pad2 = (n: number | bigint) => n.toString().padStart(2, "0");
 
 export function formatReportField(field: ReportField): string | undefined {
   const { value, kind } = field;
-  if (kind === "name") return own(names, value) ?? (value || undefined);
+  if (kind === "name") return own(names, value);
   if (kind === "symbol") return value || undefined;
   const digits = /^[+-]?\d+$/.exec(value);
   if (!digits || digits[0] !== value) return;

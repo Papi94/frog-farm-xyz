@@ -88,6 +88,21 @@ var runnerEntries = map[string]Entry{
 	CodeOperatorGasLow: entry(GroupReason, "Held a buy. The Farmhand's gas balance is below its reserve, so buys wait until it is topped up. Sells continue."),
 }
 
+// simulationEntries are the shared lines of the simulation error codes a decision may carry in simulation.errorCode
+// (vault.SimulationCodes): reverts with a precise cause, chiefly the guarded Uniswap adapter's owner-set pool checks.
+var simulationEntries = map[string]Entry{
+	"pool-spot-twap-deviation":   entry(GroupReason, "Held. The pool price had moved too far from its recent average, so your vault's pool check refused the trade."),
+	"pool-oracle-deviation":      entry(GroupReason, "Held. The pool price was too far from the Chainlink price, so your vault's pool check refused the trade."),
+	"pool-history-short":         entry(GroupReason, "Held. The pool does not keep enough price history yet for your vault's pool check."),
+	"pool-not-found":             entry(GroupReason, "Held. The trade route names a pool that does not exist."),
+	"output-below-floor":         entry(GroupReason, "Held. The trade would have returned less than the minimum your settings allow."),
+	"oracle-check-required":      entry(GroupReason, "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade."),
+	"input-not-received":         entry(GroupReason, "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer."),
+	"token-decimals-unsupported": entry(GroupReason, "Held. A token in this trade uses more decimals than your vault's pool check supports."),
+	"feed-decimals-unsupported":  entry(GroupReason, "Held. A Chainlink feed for this trade uses more decimals than your vault's pool check supports."),
+	"pool-quote-overflow":        entry(GroupReason, "Held. A pool price on this route is too extreme for your vault's pool check to quote."),
+}
+
 // names render name fields: a name value with an entry renders as the entry.
 var names = map[string]string{
 	"trench-digger": "Trench Digger",
@@ -102,26 +117,30 @@ var names = map[string]string{
 	"buy":           "buy",
 	"sell":          "sell",
 	// Runner checks, as the condition that held the trade.
-	"snapshot-binding":     "vault data mismatch",
-	"market-hours":         "outside market hours",
-	"sequencer":            "network not ready",
-	"cooldown":             "too soon after the last trade",
-	"max-trades-per-day":   "daily trade limit reached",
-	"min-confidence":       "confidence too low",
-	"grant-operator":       "permit names another operator",
-	"grant-tokens":         "permit tokens differ",
-	"adapter-enabled":      "trading route turned off",
-	"token-allowed":        "token not allowed",
-	"token-oracle-checked": "vault price check turned off",
-	"token-spread":         "spread above the default",
-	"token-feed":           "price feed differs",
-	"size":                 "no room for a trade",
-	"route-allowed":        "route not allowed",
-	"oracle-floor":         "no fair price floor",
-	"decision-valid":       "trade failed its final check",
-	"gas-price":            "network fee unknown",
-	"adapter-inventory":    "route lacks liquidity",
-	"policy-refused":       "trade refused",
+	"snapshot-binding":      "vault data mismatch",
+	"market-hours":          "outside market hours",
+	"sequencer":             "network not ready",
+	"cooldown":              "too soon after the last trade",
+	"max-trades-per-day":    "daily trade limit reached",
+	"min-confidence":        "confidence too low",
+	"grant-operator":        "permit names another operator",
+	"grant-tokens":          "permit tokens differ",
+	"adapter-enabled":       "trading route turned off",
+	"token-allowed":         "token not allowed",
+	"token-oracle-checked":  "vault price check turned off",
+	"token-spread":          "spread above the default",
+	"token-feed":            "price feed differs",
+	"size":                  "no room for a trade",
+	"route-allowed":         "route not allowed",
+	"oracle-floor":          "no fair price floor",
+	"unbounded-price":       "price not bounded on chain",
+	"quote-unavailable":     "no fresh quote from the swap route",
+	"token-price-check-off": "vault price check turned off",
+	"min-out":               "minimum output not set",
+	"decision-valid":        "trade failed its final check",
+	"gas-price":             "network fee unknown",
+	"adapter-inventory":     "route lacks liquidity",
+	"policy-refused":        "trade refused",
 }
 
 // Field kinds by key: the default for every scope, then overrides per strategy and per code where a key means
@@ -226,7 +245,7 @@ func Build(specs ...sdk.Spec) (Doc, error) {
 			return Doc{}, err
 		}
 	}
-	for _, m := range []map[string]Entry{runnerEntries, byoEntries} {
+	for _, m := range []map[string]Entry{runnerEntries, byoEntries, simulationEntries} {
 		for c, e := range m {
 			if err := addShared(c, e); err != nil {
 				return Doc{}, err
@@ -397,10 +416,8 @@ func (d Doc) format(f V2Field) (string, bool) {
 	case sdk.KindSymbol:
 		return f.Value, f.Value != ""
 	case sdk.KindName:
-		if n, ok := d.Names[f.Value]; ok {
-			return n, true
-		}
-		return f.Value, f.Value != ""
+		n, ok := d.Names[f.Value]
+		return n, ok
 	case sdk.KindAmount:
 		raw, ok := new(big.Int).SetString(f.Value, 10)
 		if !ok || f.Decimals == nil || *f.Decimals < 0 || *f.Decimals > 36 || f.Symbol == "" {

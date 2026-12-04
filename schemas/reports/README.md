@@ -43,7 +43,7 @@ The schemas alone allow a payload of about 21 KB (every array full and every fie
 
 ### Catalog lookup
 
-To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style, which the plain-text renderer writes in backticks (see the `byo-custom-code` render vector). Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
+To render a reason for strategy `S`, look up `strategies[S][code]`, then `shared[code]`. An `x-` code renders `custom`, with `{code}` set to the code in code style, which the plain-text renderer writes in backticks (see the `byo-custom-code` render vector). Anything else, a missing field, or a field of the wrong kind renders `fallback`, never a partial sentence. A `name` field renders as `names[value]` when that entry exists and uses the sentence fallback otherwise. `plan` holds the plan state, activity, end-reason, and liveness lines, and `chain` codes are the values of `summary.chainNote`. Templates follow `sdk.CheckTemplate` and the copy rules. `go test ./internal/schemas/` checks that every placeholder is a declared field and that every standard code in the v2 examples renders.
 
 ## Encoding summary
 
@@ -130,6 +130,7 @@ jq -r '.reports[0].signature.hex' schemas/reports/vectors.json   # the two lines
 
 - Hash `uint64` and `uint256` fields as `bigint`, parsed from the decimal strings.
 - Decode `payloadBase64` to a `Uint8Array` and hash those bytes. Do not hash a re-serialized object or a JavaScript string.
+- A served record's `payloadBase64` is `""` when the indexer withholds the payload (`auth.gate` `reports`, design.md "Sign in with your wallet"). A real payload is never empty. Verify the report signature as usual, then show the record as withheld (`withheld` in the web verifier), never as a hash mismatch.
 - Check `v` and low `s` before recovering, as above.
 - Reproduce `vectors.json` in the verifier's own tests.
 - Show executed amounts only from the on-chain `Executed` event. An `execution-context` report's `decisionSequence` is advisory and is not cross-checked at ingest: a verifier may link it to the `decision` report with that sequence for the same chain, vault, grant, and operator, but a missing or mismatched decision report must not change how the execution is shown.

@@ -92,7 +92,7 @@ export function TightenLimitsForm({
 
   return (
     <div className="barn-stock-preview byo-tighten-box" role="group" aria-label="Tighten limits downward">
-      <div className="money-tile-head">
+      <div className="byo-row-head">
         <div>
           <span className="fh-qa-kicker">TIGHTEN LIMITS BEFORE SIGNING</span>
           <p className="small muted">

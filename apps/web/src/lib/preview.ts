@@ -1,6 +1,7 @@
 import { getAbiItem, toFunctionSelector, toFunctionSignature, type Address, type Hex } from "viem";
 import { frogVaultAbi } from "@/abi";
-import { DEFAULT_SPREAD_BPS } from "@/config/chains";
+import { DEFAULT_SPREAD_BPS, getChainConfig } from "@/config/chains";
+import type { GuardProfile } from "./priceCheck";
 import { formatBps, formatDuration, formatRawAmount, formatRelative, formatTimestamp } from "./format";
 import { defaultFarmhandEligibility } from "./policy";
 import { formatRoute } from "./route";
@@ -42,6 +43,8 @@ export interface PreviewContext {
   firstGrantId?: bigint;
   /** Grants already on the vault, to flag new grants that duplicate an active one. */
   existingGrants?: readonly ExistingGrant[];
+  /** The chain's guarded adapters with their profiles; defaults to the chain config's list. */
+  guardedAdapters?: readonly GuardProfile[];
 }
 
 export interface ExistingGrant {
@@ -187,7 +190,7 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
               label: "oracleCheckDisabled",
               value: String(c.oracleCheckDisabled),
               warning: c.oracleCheckDisabled
-                ? "Oracle check DISABLED: swaps with this token have no price protection and default Farmhands refuse it."
+                ? "Price check off: the vault sets no Chainlink floor for this token. Farmhands bound each trade by a fresh venue quote less your slippage limit."
                 : undefined,
             },
             {
@@ -202,14 +205,14 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
               label: "maxSpreadBps",
               value: formatBps(c.maxSpreadBps),
               warning:
-                c.maxSpreadBps > DEFAULT_SPREAD_BPS
+                !c.oracleCheckDisabled && c.maxSpreadBps > DEFAULT_SPREAD_BPS
                   ? `Above the recommended ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse this token.`
                   : undefined,
             },
             { label: "maxStaleness", value: `${c.maxStaleness} s (${formatDuration(c.maxStaleness)})` },
           ];
           if (c.oracleCheckDisabled) {
-            warnings.push(`${symbolOf(ctx, s.token)}: oracle check disabled. Swaps have no oracle price floor.`);
+            warnings.push(`${symbolOf(ctx, s.token)}: price check off. Swaps have no on-chain oracle floor; Farmhands use your slippage limit below a fresh venue quote.`);
           }
           return { title: `settings[${i}]`, fields };
         }),
@@ -269,8 +272,8 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
         if (floor && "error" in floor) {
           floorValue = `unavailable: ${floor.error}`;
         } else if (floor && !floor.oracleChecked) {
-          floorValue = "none (oracle check disabled for a token in this grant)";
-          floorWarning = "No oracle floor: the operator's own minimum is the only output protection.";
+          floorValue = "none (price check off for a token in this grant)";
+          floorWarning = "No oracle floor: each trade's minimum output comes from a fresh venue quote less your slippage limit, and the vault requires it to be above zero.";
         } else if (floor) {
           floorValue = `${formatRawAmount(floor.floor, outMeta?.decimals, outMeta?.symbol)} for ${formatRawAmount(
             g.maxAmountPerTrade,
@@ -283,10 +286,15 @@ function buildPreview(input: SetupInput, ctx: PreviewContext, calls: VaultCall[]
         const eligibility = defaultFarmhandEligibility([
           { label: inMeta?.symbol ?? g.tokenIn, config: configAfter(g.tokenIn) },
           { label: outMeta?.symbol ?? g.tokenOut, config: configAfter(g.tokenOut) },
-        ]);
+        ], undefined, {
+          chainId: ctx.chainId, adapter: g.adapter,
+          guardedAdapters: ctx.guardedAdapters ?? getChainConfig(ctx.chainId)?.guardedAdapters ?? [],
+        });
         fields.push({
           label: "default Farmhand",
-          value: eligibility.eligible ? "eligible" : "will refuse this grant",
+          value: eligibility.eligible
+            ? eligibility.notes.length ? `eligible. ${eligibility.notes.join(" ")}` : "eligible"
+            : "will refuse this grant",
           warning: eligibility.eligible ? undefined : eligibility.reasons.join(" "),
         });
 

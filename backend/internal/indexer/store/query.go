@@ -146,10 +146,11 @@ func (s *Store) Grant(addr common.Address, grantID string) (GrantView, bool) {
 }
 
 // ExecutionView is an Executed event with the sequences of the execution-context reports that name its transaction
-// and match its vault, grant, and operator.
+// and match its vault, grant, and operator, and the fee its transaction paid (gas.go).
 type ExecutionView struct {
 	Execution
-	ContextReports []uint64 `json:"contextReports"`
+	ContextReports []uint64     `json:"contextReports"`
+	GasView        ExecutionGas `json:"gas"`
 }
 
 // Executions returns a vault's executions in chain order, optionally for one grant.
@@ -172,7 +173,8 @@ func (s *Store) Executions(addr common.Address, grantID string, p Page) ([]Execu
 	page, total := window(list, p)
 	out := make([]ExecutionView, 0, len(page))
 	for _, e := range page {
-		ev := ExecutionView{Execution: e, ContextReports: []uint64{}}
+		ev := ExecutionView{Execution: e, ContextReports: []uint64{},
+			GasView: gasView(e.Gas, s.planCfg.HouseOperators, s.st.gas.txExecutions(e.TxHash))}
 		if st := s.st.streams[StreamKey{Vault: addr, GrantID: e.GrantID, Operator: e.Operator}]; st != nil {
 			ev.ContextReports = append(ev.ContextReports, st.contexts[e.TxHash]...)
 		}
@@ -208,18 +210,23 @@ func (s *Store) Reports(addr common.Address, grantID string, p Page) ([]ReportRe
 
 // Status summarizes the indexed state.
 type Status struct {
-	ChainID      uint64         `json:"chainId"`
-	Factory      common.Address `json:"factory"`
-	StartBlock   uint64         `json:"startBlock"`
-	IndexedBlock *uint64        `json:"indexedBlock"`
-	Vaults       int            `json:"vaults"`
+	ChainID        uint64         `json:"chainId"`
+	Factory        common.Address `json:"factory"`
+	StartBlock     uint64         `json:"startBlock"`
+	IndexedBlock   *uint64        `json:"indexedBlock"`
+	Vaults         int            `json:"vaults"`
+	HouseOperators []string       `json:"houseOperators"`
 }
 
 // Status returns the indexed block and counts.
 func (s *Store) Status() Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st := Status{ChainID: s.meta.ChainID, Factory: s.meta.Factory, StartBlock: s.meta.StartBlock, Vaults: len(s.st.vaultOrder)}
+	st := Status{ChainID: s.meta.ChainID, Factory: s.meta.Factory, StartBlock: s.meta.StartBlock, Vaults: len(s.st.vaultOrder),
+		HouseOperators: make([]string, 0, len(s.planCfg.HouseOperators))}
+	for _, operator := range s.planCfg.HouseOperators {
+		st.HouseOperators = append(st.HouseOperators, lowerAddr(operator))
+	}
 	if s.st.cursor != nil {
 		b := s.st.cursor.Block
 		st.IndexedBlock = &b

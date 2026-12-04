@@ -842,11 +842,11 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     // Exercise the actual coin-picker toggle path (applyBasketCoinToggle) for Weathervane single-select:
     // clicking a second market coin replaces the first instead of appending a second row, keeping the
     // story and exact agreement valid and signed through buildSignedHirePlan.
-    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth, multiStable.decimals);
+    const wvPickedSecond = applyBasketCoinToggle(seededWvDraft, tWeth);
     expect(wvPickedSecond.basket).toHaveLength(1);
     expect(wvPickedSecond.basket[0].symbol).toBe("tWETH");
     // Clicking the already-selected coin keeps it selected rather than leaving an empty basket.
-    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth, multiStable.decimals);
+    const wvClickedSame = applyBasketCoinToggle(wvPickedSecond, tWeth);
     expect(wvClickedSame.basket).toHaveLength(1);
     expect(wvClickedSame.basket[0].symbol).toBe("tWETH");
 
@@ -880,7 +880,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       stable: multiStable,
       initialAssets: [tWbtc],
     });
-    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth, multiStable.decimals);
+    const tdAddedSecond = applyBasketCoinToggle(tdSingle, tWeth);
     expect(tdAddedSecond.basket.map((row) => row.symbol)).toEqual(["tWBTC", "tWETH"]);
   });
 
@@ -923,14 +923,14 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const tdBudgetGroup = tdBudgetHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/)![0];
     expect(tdBudgetGroup.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(stripTags(tdBudgetGroup)).toContain("Uses your 200 tUSDC");
-    // Picking Careful or Busy after choosing 200 tUSDC must NEVER overwrite the 200 tUSDC budget or 30-day term.
+    // Switching Comfort presets applies the complete C1 preset (budget, expiry, and dip size together).
     const afterCareful = applyHirePreset(tdBudgetDraft, "careful");
     expect(afterCareful.totalBudgetUsd).toBe(200);
-    expect(afterCareful.expiryDays).toBe(30);
+    expect(afterCareful.expiryDays).toBe(14);
     expect(afterCareful.buySize).toBe("25");
     const afterBusy = applyHirePreset(tdBudgetDraft, "busy");
-    expect(afterBusy.totalBudgetUsd).toBe(200);
-    expect(afterBusy.expiryDays).toBe(30);
+    expect(afterBusy.totalBudgetUsd).toBe(2000);
+    expect(afterBusy.expiryDays).toBe(60);
     expect(afterBusy.buySize).toBe("100");
 
     // Edit Trench Digger dip size manually: Standard must unselect and show Custom settings active.
@@ -1042,7 +1042,7 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       exit: TRENCH_DIGGER_TAKE_PROFIT_DEFAULTS,
     };
     const headline = buildHireContractHeadline(tdTpDraft);
-    expect(headline).toContain("selling 50% at +10%");
+    expect(headline).toContain("Take profit at +10% by selling 50%");
     expect(headline.toLowerCase()).not.toContain("never selling");
 
     // N7: Choosing 200 tUSDC with 55 tUSDC in vault renders inline "Deposit 145 tUSDC first" prefill link.

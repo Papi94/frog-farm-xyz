@@ -98,7 +98,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 
 // Spec returns the registry entry.
 func Spec() sdk.Spec {
-	codes := []sdk.Code{sdk.CodeSourceStale}
+	codes := []sdk.Code{sdk.CodeSourceStale, sdk.CodePriceStale, sdk.CodeCrossCheckSkipped}
 	for c := range journal {
 		codes = append(codes, c)
 	}
@@ -150,13 +150,22 @@ func (b *Strategy) Decide(_ context.Context, snap sdk.Snapshot) (sdk.Intent, []s
 	if !ok {
 		return hold(sdk.R(sdk.CodeSourceStale, sdk.Name("source", key)))
 	}
-	if gap := sdk.GapBps(snap.Asset.Token.Oracle.PriceE8, ref.Value.PriceE8); gap > MaxRefGapBps {
-		return hold(sdk.R(CodeRefGap, sdk.Bps("gap", gap), sdk.Bps("limit", MaxRefGapBps)))
+	// The reference check uses the vault's feed whenever the asset has a usable one. An asset with no usable feed and
+	// its price check off has nothing to check the reference against; the runner's venue quote bounds the fill instead.
+	var skipped []sdk.Reason
+	if o := snap.Asset.Token.Oracle; o != nil && o.Usable && o.PriceE8 > 0 {
+		if gap := sdk.GapBps(o.PriceE8, ref.Value.PriceE8); gap > MaxRefGapBps {
+			return hold(sdk.R(CodeRefGap, sdk.Bps("gap", gap), sdk.Bps("limit", MaxRefGapBps)))
+		}
+	} else if snap.Asset.Token.OracleCheckDisabled {
+		skipped = []sdk.Reason{sdk.R(sdk.CodeCrossCheckSkipped, sdk.Symbol("token", snap.Asset.Token.Symbol))}
+	} else {
+		return hold(sdk.R(sdk.CodePriceStale, sdk.Symbol("token", snap.Asset.Token.Symbol)))
 	}
 	amount, err := sdk.ParseUnits(b.s.AmountPerBuy, snap.Stable.Decimals)
 	if err != nil {
 		return hold(sdk.R(CodeWrong))
 	}
 	return sdk.Buy(snap.Asset.Token.Symbol, amount),
-		[]sdk.Reason{sdk.R(CodeDue, sdk.Seconds("every", time.Duration(b.s.CadenceHours)*time.Hour))}
+		append([]sdk.Reason{sdk.R(CodeDue, sdk.Seconds("every", time.Duration(b.s.CadenceHours)*time.Hour))}, skipped...)
 }

@@ -16,6 +16,8 @@
     }
   ],
   "uniswap": {
+    "quoterV2": "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
+    "v4Quoter": "0xE1A6C5803e3c44368b171BD680c7D32dfc92CA47",
     "tradingApiUrl": "https://trade-api.gateway.uniswap.org",
     "staticRoutes": [
       {

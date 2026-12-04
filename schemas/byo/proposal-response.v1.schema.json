@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:proposal-response:v1",
+  "title": "BYO proposal ingest response, version 1",
+  "description": "Response body of POST /v1/byo/proposals on the BYO ingest listener. It never echoes the request or any network address. HTTP 200 carries accepted; 4xx carries rejected (429 for quota-exceeded); 429 or 503 carries retry. A resubmission of a stored proposal (same EIP-712 digest and signature) is accepted with code duplicate, so an agent can retry after a lost response. A different proposal whose nonce is not above the highest stored nonce of its vault and operator is rejected with stale-nonce, and a nonce more than 86400 above the indexer clock (unix seconds) with nonce-too-high, so no proposal can push the nonce out of reach. rate-limited covers the global bucket, a bucket shared by all proposals, and the per-proposer bucket. quota-exceeded means the operator has too many pending proposals on the vault, the vault has too many pending proposals, or the operator sent too many proposals in the last 24 h; it is not retryable until a pending proposal is executed, superseded, or expires.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "code"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "rejected",
+        "retry"
+      ]
+    },
+    "code": {
+      "enum": [
+        "accepted",
+        "duplicate",
+        "malformed",
+        "unsupported-chain",
+        "unknown-vault",
+        "unknown-kind",
+        "nonzero-playbook",
+        "bad-expiry",
+        "expired",
+        "clock-skew",
+        "payload-hash-mismatch",
+        "payload-invalid",
+        "payload-too-large",
+        "bad-signature",
+        "signer-mismatch",
+        "reporter-not-authorized",
+        "operator-mismatch",
+        "grant-revoked",
+        "stale-nonce",
+        "nonce-too-high",
+        "quota-exceeded",
+        "rate-limited",
+        "unavailable"
+      ]
+    },
+    "retryAfterSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "code": {
+            "enum": [
+              "accepted",
+              "duplicate"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "retry"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "retryAfterSeconds"
+        ],
+        "properties": {
+          "code": {
+            "enum": [
+              "rate-limited",
+              "unavailable"
+            ]
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "retryAfterSeconds"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "rejected"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "code": {
+            "not": {
+              "enum": [
+                "accepted",
+                "duplicate",
+                "rate-limited",
+                "unavailable"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -13,6 +13,7 @@ export type VaultSummary = {
   plan: VaultSummaryPlan | null;
   previousPlans: ReadonlyArray<VaultSummaryPreviousPlan>;
   overlap: VaultSummaryOverlap | null;
+  verification?: VaultSummaryVerification;
 };
 export type VaultSummaryAsset = {
   asset: VaultSummaryTokenRef;
@@ -52,6 +53,7 @@ export type VaultSummaryBook = {
   resultSinceHireUsdE6: VaultSummaryInt;
   vaultHoldsRaw: VaultSummaryUint;
   oversell: boolean;
+  gasPaidByPlatform?: VaultSummaryGasTotal;
 };
 export type VaultSummaryByToken = {
   token: Address;
@@ -76,6 +78,17 @@ export type VaultSummaryExit = {
   after?: "stop" | "repeat";
 };
 export type VaultSummaryFarmhand = string | null;
+export type VaultSummaryGasTotal = {
+  symbol: VaultSummarySymbol;
+  decimals: 18;
+  amountRaw: VaultSummaryUint;
+  reason: null;
+} | {
+  symbol: VaultSummarySymbol;
+  decimals: 18;
+  amountRaw: null;
+  reason: "gas-pending" | "gas-unavailable" | "gas-shared-tx";
+};
 export type VaultSummaryGrant = {
   grantId: VaultSummaryGrantId;
   role: "buy" | "sell";
@@ -144,6 +157,7 @@ export type VaultSummaryPlan = {
     hash: Hex;
     exit?: VaultSummaryExit;
     onPark?: "hold" | "exit-to-cash";
+    maxSlippageBps?: number;
   } | null;
   hiredAt: VaultSummaryBlockTime;
   state: "starting" | "running" | "parked" | "finished";
@@ -180,6 +194,75 @@ export type VaultSummaryTokenRef = {
 };
 export type VaultSummaryUint = string;
 export type VaultSummaryUnixTime = string;
+export type VaultSummaryVerification = {
+  input: {
+    vault: Address;
+    tokens: ReadonlyArray<{
+      address: Address;
+      symbol: VaultSummarySymbol;
+      decimals: VaultSummaryDecimals;
+      feed: Address | null;
+      maxStaleness: number;
+    }>;
+    rounds: ReadonlyArray<{
+      feed: Address;
+      roundId: VaultSummaryUint;
+      answer: VaultSummaryInt;
+      decimals: VaultSummaryDecimals;
+      updatedAt: VaultSummaryUnixTime;
+    }>;
+    transfers: ReadonlyArray<{
+      block: VaultSummaryBlock;
+      logIndex: number;
+      txHash: Hex;
+      time: VaultSummaryUnixTime;
+      token: Address;
+      from: Address;
+      to: Address;
+      amountRaw: VaultSummaryUint;
+    }>;
+    events: ReadonlyArray<{
+      block: VaultSummaryBlock;
+      logIndex: number;
+      txHash: Hex;
+      time: VaultSummaryUnixTime;
+      kind: "executed";
+      tokenIn: Address;
+      tokenOut: Address;
+      amountIn: VaultSummaryUint;
+      amountOut: VaultSummaryUint;
+      grantId: VaultSummaryGrantId;
+    } | {
+      block: VaultSummaryBlock;
+      logIndex: number;
+      txHash: Hex;
+      time: VaultSummaryUnixTime;
+      kind: "withdrawn";
+      token: Address;
+      to: Address;
+      amountRaw: VaultSummaryUint;
+    } | {
+      block: VaultSummaryBlock;
+      logIndex: number;
+      txHash: Hex;
+      time: VaultSummaryUnixTime;
+      kind: "owner-call";
+      target: Address;
+    }>;
+    balances: Readonly<Record<string, VaultSummaryUint>>;
+    native: {
+      symbol: VaultSummarySymbol;
+      balanceRaw: VaultSummaryUint;
+    };
+    now: VaultSummaryUnixTime;
+    extraPartialReasons?: ReadonlyArray<VaultSummaryCode>;
+  };
+  keptTokens: ReadonlyArray<Address>;
+  plan: null | {
+    id: Hex;
+    assets: ReadonlyArray<Address>;
+  };
+};
 
 export type Heartbeat = {
   chainId: HeartbeatChainId;
@@ -222,6 +305,8 @@ export type HeartbeatUint = string;
 export type HeartbeatUnixTime = string;
 
 export type ActivityPage = {
+  chainId: number;
+  vault: Address;
   items: ReadonlyArray<ActivityPageItemChecks | ActivityPageItemTrade | ActivityPageItemHire | ActivityPageItemDeposit | ActivityPageItemWithdraw | ActivityPageItemStop | ActivityPageItemSettingsUpdate | ActivityPageItemOwnerCall>;
   nextCursor: string | null;
 };

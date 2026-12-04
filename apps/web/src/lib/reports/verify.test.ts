@@ -6,7 +6,7 @@ import spec from "../../../../../schemas/reports/eip712.json";
 import vectors from "../../../../../schemas/reports/vectors.json";
 import { isAuthorizationRequest, isReportRequest } from "./envelopes";
 import { strictJson } from "./json";
-import { decodePayloadBytes, parsePayload } from "./payload";
+import { decodePayloadBytes, parsePayload, supportsPayloadSchema } from "./payload";
 import { decisionFor, executionMatches } from "./presentation";
 import { verifyStream } from "./stream";
 import { typedMessage, verifyAuthorization, verifyReport } from "./verify";
@@ -68,7 +68,7 @@ describe("published Farmhand report vectors", () => {
     const settingsHash = parsed.value.settingsHash ?? null;
     const args = [vector.request, authorization] as const;
     const timestamp = BigInt(report.issuedAt);
-    await expect(verifyReport(...args, { ...grant, settingsHash }, timestamp, authorization)).resolves.toMatchObject({
+    await expect(verifyReport(...args, grant, timestamp, authorization, async () => settingsHash)).resolves.toMatchObject({
       status: "verified", verified: true, sequence: report.sequence, grantId: report.grantId,
       settingsHash: settingsHash ?? undefined,
       eip712: {
@@ -78,10 +78,10 @@ describe("published Farmhand report vectors", () => {
     });
     await expect(verifyReport(...args, grant, timestamp, authorization))
       .resolves.toMatchObject({ status: "pending", verified: false });
-    await expect(verifyReport(...args, { ...grant, settingsHash: zeroHash }, timestamp, authorization))
+    await expect(verifyReport(...args, grant, timestamp, authorization, async () => zeroHash))
       .resolves.toMatchObject({ status: "failed", verified: false, failureCode: "payload-invalid" });
     if (settingsHash) {
-      await expect(verifyReport(...args, { ...grant, settingsHash: null }, timestamp, authorization))
+      await expect(verifyReport(...args, grant, timestamp, authorization, async () => null))
         .resolves.toMatchObject({ status: "failed", failureCode: "payload-invalid" });
     }
   });
@@ -118,11 +118,12 @@ describe("report stream and chain evidence", () => {
     const timestamp = BigInt(request.report.issuedAt);
     const signed = parsePayload(new TextEncoder().encode(payload), "decision");
     if (signed?.value.schemaVersion !== "2" || !signed.value.settingsHash) throw new Error("Invalid decision fixture");
+    const { settingsHash } = signed.value;
     const row = {
       ...request, receivedAt: Number(timestamp),
       authorization: { authorization: authorization.authorization, signature: authorization.signature },
     };
-    await expect(verifyStream([row], authorization, { ...grant, settingsHash: signed.value.settingsHash }, timestamp, false))
+    await expect(verifyStream([row], authorization, grant, timestamp, false, undefined, true, async () => settingsHash))
       .resolves.toMatchObject([{ result: {
         status: "verified",
         payload: { kind: "decision", value: { provider: { answer: { choice: "buy" } } } },
@@ -130,6 +131,24 @@ describe("report stream and chain evidence", () => {
     await expect(verifyStream([row], authorization, grant, timestamp, false))
       .resolves.toMatchObject([{ result: { status: "failed", failureCode: "unavailable" } }]);
     expect(signed.value).not.toHaveProperty("provider.answer");
+  });
+
+  it("binds execution context to its verified decision's settings", async () => {
+    const [decision, execution] = vectors.reportsV2;
+    const payload = parsePayload(new TextEncoder().encode(decision.payload), "decision");
+    if (payload?.value.schemaVersion !== "2") throw new Error("Invalid decision fixture");
+    const { settingsHash } = payload.value;
+    const entries = [decision, execution].map(({ request }) => ({
+      ...request, receivedAt: Number(request.report.issuedAt),
+      authorization: { authorization: authorization.authorization, signature: authorization.signature },
+    }));
+    const timestamp = BigInt(execution.request.report.issuedAt);
+    const rows = await verifyStream(entries, authorization, grant, timestamp, false, undefined, true,
+      async (value) => "checkedAt" in value ? settingsHash : undefined);
+    expect(rows.map(({ result }) => result.status)).toEqual(["verified", "verified"]);
+    expect(rows[1].result.proof.expectedSettingsHash).toBe(settingsHash);
+    const orphan = await verifyStream(entries.slice(1), authorization, grant, timestamp, false);
+    expect(orphan[0].result).toMatchObject({ status: "failed", failureCode: "unavailable" });
   });
 
   it("marks only the newest verified report stale and uses the greater of 15 minutes and twice the tick", async () => {
@@ -241,6 +260,26 @@ describe("report stream and chain evidence", () => {
 });
 
 describe("strict payload and envelope parsing", () => {
+  it("supports every keyword used in every v2 payload schema", () => {
+    const directory = new URL("../../../../../schemas/reports/payloads/", import.meta.url);
+    const files = readdirSync(directory).filter((name) => name.endsWith(".v2.schema.json"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const name of files) {
+      const schema: unknown = JSON.parse(readFileSync(new URL(name, directory), "utf8"));
+      expect(supportsPayloadSchema(schema), name).toBe(true);
+    }
+  });
+
+  it.each([
+    { oneOf: [{ const: "2" }] },
+    { anyOf: [{ const: "2" }] },
+    { if: { required: ["unused"] }, then: { format: "uri" } },
+    { not: { properties: { values: { uniqueItems: true } } } },
+    { $defs: { unused: { additionalProperties: { type: "string" } } } },
+  ])("rejects unsupported schema keywords or forms, including unused branches", (schema) => {
+    expect(supportsPayloadSchema(schema)).toBe(false);
+  });
+
   const examples = new URL("../../../../../schemas/examples/reports/", import.meta.url);
   for (const kind of ["decision", "hold", "execution-context"] as const) {
     for (const version of ["1", "2"]) {
@@ -264,5 +303,21 @@ describe("strict payload and envelope parsing", () => {
     expect(decodePayloadBytes(btoa("x".repeat(8193)))).toBe("payload-too-large");
     expect(isReportRequest({ ...vectors.reports[0].request, extra: true })).toBe(false);
     expect(isAuthorizationRequest({ ...authorization, authorization: { ...authorization.authorization, nonce: "1\n" } })).toBe(false);
+  });
+});
+
+describe("withheld payloads (owner-only details)", () => {
+  it("checks the report signature and reports withheld, not a hash mismatch", async () => {
+    const request = { ...vectors.reports[0].request, payloadBase64: "" };
+    await expect(verifyReport(request, authorization, grant, now, authorization)).resolves.toMatchObject({
+      status: "failed", failureCode: "withheld", proof: { report: { signer: vectors.reports[0].signer } },
+    });
+    // A forged stub does not pass as withheld.
+    const forged = { ...request, report: { ...request.report, sequence: "99" } };
+    const result = await verifyReport(forged, authorization, grant, now, authorization);
+    expect(result).toMatchObject({ status: "failed" });
+    expect(result.status === "failed" && result.failureCode).not.toBe("withheld");
+    const rows = await verifyStream([{ ...records[0], payloadBase64: "" }], authorization, grant, now, true);
+    expect(rows[0].result).toMatchObject({ status: "failed", failureCode: "withheld" });
   });
 });

@@ -19,6 +19,7 @@ const reasons: Record<VerificationCode, string> = {
   "bad-signature": "invalid signature",
   "signer-mismatch": "signing key did not match",
   "payload-hash-mismatch": "payload does not match its signature",
+  withheld: "details are private to the vault owner; sign in with the owner's wallet to see them",
   "payload-invalid": "payload does not match the report format",
   "payload-too-large": "payload is too large",
   "reporter-not-authorized": "reporter authorization is missing, changed, or revoked",
@@ -85,7 +86,7 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
         {record && result.status !== "failed" && (
           <p className="report-meta">
             #{record.report.sequence} · <time dateTime={formatUtc(BigInt(record.report.issuedAt))}>{formatUtc(BigInt(record.report.issuedAt)).replace("T", " ").replace("Z", " UTC")}</time>
-            {result.status === "stale" && <> · {formatDuration(Number(result.ageSeconds))} old</>}
+            {result.status === "stale" && <> · Last checked {formatDuration(result.ageSeconds)} ago</>}
           </p>
         )}
         {row.gap !== undefined && <p className="report-meta">{row.gap.toString()} {row.gap === 1n ? "sequence number" : "sequence numbers"} missing before this report.</p>}

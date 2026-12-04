@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Frog Farm testnet pool keeper (chain %i) every minute
+
+[Timer]
+# Every minute, so a gap closes in small steps a TWAP can follow. A run waits at most 50 s for a fleet tick it can
+# see, so runs never overlap; a oneshot unit that is still active is not started again.
+OnCalendar=*:*:00
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

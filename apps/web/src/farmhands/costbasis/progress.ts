@@ -27,9 +27,27 @@ export type JournalBasisEvidence = {
   out?: Readonly<Record<string, string>>;
 };
 
-async function readTokenPrice(client: PublicClient, vault: Address, token: Address, blockNumber: bigint, now: bigint) {
+/** Why a cost-basis price could not be read. no-feed: the vault has no feed for the token, so it is not priced. */
+export type NotPricedReason = "not-allowed" | "no-feed" | "feed-stale" | "feed-invalid";
+
+/** A cost-basis valuation read: priced, or a typed reason a token is not priced. Never a zero price. */
+export type CostBasisPriceRead =
+  | { kind: "priced"; prices: BasisPrices }
+  | { kind: "not-priced"; token: Address; reason: NotPricedReason }
+  | { kind: "unavailable" };
+
+/** Default feed age for a token whose price check is off and whose vault setting carries no maxStaleness. */
+const PRICE_CHECK_OFF_MAX_AGE = 90_000;
+
+type TokenPriceRead = { kind: "priced"; priceE8: bigint; tokenDecimals: number } | { kind: "not-priced"; reason: NotPricedReason };
+
+async function readTokenPrice(client: PublicClient, vault: Address, token: Address, blockNumber: bigint, now: bigint): Promise<TokenPriceRead> {
   const config = await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "getToken", args: [token], blockNumber });
-  if (!config.allowed || config.oracleCheckDisabled || config.feed === zeroAddress || config.maxStaleness === 0) return undefined;
+  if (!config.allowed) return { kind: "not-priced", reason: "not-allowed" };
+  // The configured feed prices the token whether or not the vault's price check is on. No feed: not priced.
+  if (config.feed === zeroAddress) return { kind: "not-priced", reason: "no-feed" };
+  const maxAge = config.maxStaleness > 0 ? config.maxStaleness : config.oracleCheckDisabled ? PRICE_CHECK_OFF_MAX_AGE : 0;
+  if (maxAge === 0) return { kind: "not-priced", reason: "feed-stale" };
   const feed = { address: config.feed, abi: aggregatorV3Abi, blockNumber } as const;
   const [round, decimals, tokenDecimals] = await Promise.all([
     client.readContract({ ...feed, functionName: "latestRoundData" }),
@@ -37,26 +55,29 @@ async function readTokenPrice(client: PublicClient, vault: Address, token: Addre
     client.readContract({ address: token, abi: erc20Abi, functionName: "decimals", blockNumber }),
   ]);
   const [id, answer, , updatedAt, answeredInRound] = round;
-  if (id === 0n || answeredInRound < id || answer <= 0n || updatedAt === 0n || updatedAt > now ||
-      now - updatedAt > BigInt(config.maxStaleness) || tokenDecimals > 36) return undefined;
+  if (id === 0n || answeredInRound < id || answer <= 0n || tokenDecimals > 36) return { kind: "not-priced", reason: "feed-invalid" };
+  if (updatedAt === 0n || updatedAt > now || now - updatedAt > BigInt(maxAge)) return { kind: "not-priced", reason: "feed-stale" };
   const priceE8 = chainlinkPriceE8(answer, decimals);
-  return priceE8 > 0n ? { priceE8, tokenDecimals } : undefined;
+  return priceE8 > 0n ? { kind: "priced", priceE8, tokenDecimals } : { kind: "not-priced", reason: "feed-invalid" };
 }
 
-/** Value both legs from the vault's own feeds at a single chain block. */
+/** Value both legs from the vault's own feeds at a single chain block, whether or not their price checks are on. */
 export async function readCostBasisPrices(client: PublicClient, { vault, asset, stable }: Pick<TakeProfitPosition, "vault" | "asset" | "stable">) {
-  const prices = (async (): Promise<BasisPrices | undefined> => {
+  const prices = (async (): Promise<CostBasisPriceRead> => {
     const block = await client.getBlock({ blockTag: "latest", includeTransactions: false });
-    if (block.number === null) return undefined;
+    if (block.number === null) return { kind: "unavailable" };
     const [assetPrice, stablePrice] = await Promise.all([
       readTokenPrice(client, vault, asset, block.number, block.timestamp),
       readTokenPrice(client, vault, stable, block.number, block.timestamp),
     ]);
-    return assetPrice && stablePrice ? {
+    if (assetPrice.kind !== "priced") return { kind: "not-priced", token: asset, reason: assetPrice.reason };
+    if (stablePrice.kind !== "priced") return { kind: "not-priced", token: stable, reason: stablePrice.reason };
+    return { kind: "priced", prices: {
       assetE8: assetPrice.priceE8, stableE8: stablePrice.priceE8, assetDecimals: assetPrice.tokenDecimals, stableDecimals: stablePrice.tokenDecimals,
-    } : undefined;
+    } };
   })();
-  return withRouteDeadline(prices.catch(() => undefined), () => undefined, HIRE_READ_TIMEOUT_MS);
+  const unavailable = (): CostBasisPriceRead => ({ kind: "unavailable" });
+  return withRouteDeadline(prices.catch(unavailable), unavailable, HIRE_READ_TIMEOUT_MS);
 }
 
 export function basisVerification(ledger: FillsLedger, journal?: JournalBasisEvidence) {
@@ -71,7 +92,9 @@ export function basisVerification(ledger: FillsLedger, journal?: JournalBasisEvi
 }
 
 /** Build the indexer's position for the selected pair. Status separately records journal reconciliation. */
-export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition, prices?: BasisPrices) {
+export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition, read?: BasisPrices | CostBasisPriceRead) {
+  const priceRead: CostBasisPriceRead = !read ? { kind: "unavailable" } : "kind" in read ? read : { kind: "priced", prices: read };
+  const prices = priceRead.kind === "priced" ? priceRead.prices : undefined;
   const { stable, asset, buyGrantId, sellGrantId, upPct, sellSharePct, resetAt } = input;
   if (!Number.isInteger(upPct) || upPct < 5 || upPct > 500 || stable.toLowerCase() === asset.toLowerCase()) {
     throw new Error("Choose a valid take-profit target and token pair.");
@@ -91,12 +114,13 @@ export function positionProgress(ledger: FillsLedger, input: TakeProfitPosition,
   const position = computePosition(basisFills);
   const exit = sellSharePct === undefined ? undefined : exitOf(basisFills, BigInt(sellSharePct), resetAt);
   const valued = prices ? evaluatePosition(position, prices, BigInt(upPct)) : undefined;
-  const upNowPct = valued?.hasPosition ? valued.upBps : undefined;
-  const currentValuation = valued ? { ...valued, upNowPct, targetPct: valued.targetBps, source: "current-chainlink" as const,
-    label: "At current Chainlink price" } : undefined;
-  return {
-    ledger, fills, position, exit, prices, currentValuation, basisE8: valued?.basisE8, valueE8: valued?.valueE8, avgCostE8: valued?.avgCostE8,
-    // These names follow the journal. Both percentages are basis points.
-    upNowPct, targetPct: BigInt(upPct) * 100n, reached: valued?.reached,
-  };
+  const atCurrentPrice = valued ? {
+    ...valued,
+    upNowPct: valued.hasPosition ? valued.upBps : undefined,
+    source: "current-chainlink" as const,
+    label: "At current Chainlink price",
+  } : undefined;
+  // valuation says why atCurrentPrice is absent: a token with no feed is "not-priced", never valued at zero.
+  const valuation = priceRead.kind === "priced" ? { kind: "priced" as const } : priceRead;
+  return { ledger, fills, position, exit, targetPct: BigInt(upPct) * 100n, atCurrentPrice, valuation };
 }
