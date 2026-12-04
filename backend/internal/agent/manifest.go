@@ -81,9 +81,14 @@ type Chain struct {
 	// BYOIngestURL is the public BYO ingest listener that takes signed reports and reporter authorizations. Empty
 	// means the chain has none, and the submit tools refuse.
 	BYOIngestURL string `json:"byoIngestUrl"`
-	// AppBaseURL is the Frog Farm app that opens pairing and inbox links. Owners sign there, never in the agent.
-	AppBaseURL string         `json:"appBaseUrl"`
-	Factory    common.Address `json:"factory"`
+	// AppBaseURL is the Frog Farm app that opens pairing and inbox links, the first of AppBaseURLs unless
+	// --app-url picks another. Owners sign there, never in the agent.
+	AppBaseURL string `json:"appBaseUrl"`
+	// AppBaseURLs are the only app origins a link may point at. The first is the default.
+	AppBaseURLs []string `json:"appBaseUrls"`
+	// NativeSymbol names the gas token, for the *Native amounts (18 decimals at the JSON-RPC level).
+	NativeSymbol string         `json:"nativeSymbol"`
+	Factory      common.Address `json:"factory"`
 	// HouseOperators are Frog Farm's own hosted Farmhand operators. A BYO operator must not be one of them.
 	HouseOperators  []common.Address `json:"houseOperators"`
 	FeeMode         string           `json:"feeMode"`
@@ -115,7 +120,10 @@ func Pinned() Manifest {
 				RPCURLs:      []string{"https://testnet.hashio.io/api"},
 				ReadAPIURL:   "https://indexer-hedera.frogfarm.xyz",
 				BYOIngestURL: "https://ingest-hedera.frogfarm.xyz",
-				AppBaseURL:   "https://frogfarm.xyz",
+				// frogfarm.xyz does not resolve yet; the testnet app is served from the Pages preview.
+				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
+				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				NativeSymbol: "HBAR",
 				Factory:      common.HexToAddress("0x6b78579c70ea83507a79FC7c8ca881c7aC19272F"),
 				HouseOperators: []common.Address{
 					common.HexToAddress("0x8959eCE1CC5B6B330598141D82258E96c45Fd05b"),
@@ -149,8 +157,10 @@ func Pinned() Manifest {
 				RPCURLs:    []string{"https://sepolia.base.org"},
 				ReadAPIURL: "https://indexer-base-sepolia.frogfarm.xyz",
 				// No BYO ingest listener runs for Base Sepolia.
-				AppBaseURL: "https://frogfarm.xyz",
-				Factory:    common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
+				AppBaseURL:   "https://ui-game-preview.frogfarm.pages.dev",
+				AppBaseURLs:  []string{"https://ui-game-preview.frogfarm.pages.dev", "https://frogfarm.xyz"},
+				NativeSymbol: "ETH",
+				Factory:      common.HexToAddress("0x725Ac6355fA3D7D0A722f2b32021916a16837B16"),
 				// No hosted Farmhand operator is pinned on Base Sepolia.
 				HouseOperators:  []common.Address{},
 				FeeMode:         FeeModeEIP1559,
@@ -219,6 +229,11 @@ func (c Chain) Adapter(addr common.Address) (Adapter, bool) {
 // IsHouseOperator reports whether addr is a pinned hosted Farmhand operator.
 func (c Chain) IsHouseOperator(addr common.Address) bool {
 	return slices.Contains(c.HouseOperators, addr)
+}
+
+// AllowsAppURL reports whether url is one of the pinned app origins.
+func (c Chain) AllowsAppURL(url string) bool {
+	return slices.Contains(c.AppBaseURLs, strings.TrimSpace(url))
 }
 
 // AllowsRPC reports whether url is one of the pinned RPC URLs.

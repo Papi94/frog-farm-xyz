@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -75,12 +76,19 @@ type Trade struct {
 	GasPriceWei        *string `json:"gasPriceWei"`
 	MaxGasCostWei      *string `json:"maxGasCostWei"`
 	OperatorBalanceWei *string `json:"operatorBalanceWei"`
-	TxHash             *string `json:"txHash"`
-	Nonce              *string `json:"nonce"`
-	BlockNumber        *uint64 `json:"blockNumber"`
-	ActualAmountOut    *string `json:"actualAmountOut"`
-	GasUsed            *string `json:"gasUsed"`
-	FeeNative          *string `json:"feeNative"`
+	// The *Gwei and *Native fields restate the wei fields exactly: gwei is 10^9 wei, native is 10^18 wei of
+	// NativeSymbol.
+	GasPriceGwei          *string `json:"gasPriceGwei"`
+	MaxGasCostNative      *string `json:"maxGasCostNative"`
+	OperatorBalanceNative *string `json:"operatorBalanceNative"`
+	NativeSymbol          string  `json:"nativeSymbol"`
+	TxHash                *string `json:"txHash"`
+	Nonce                 *string `json:"nonce"`
+	BlockNumber           *uint64 `json:"blockNumber"`
+	ActualAmountOut       *string `json:"actualAmountOut"`
+	GasUsed               *string `json:"gasUsed"`
+	FeeWei                *string `json:"feeWei"`
+	FeeNative             *string `json:"feeNative"`
 	// Blockers are grant_limits' blockers at the block read.
 	Blockers   []string     `json:"blockers"`
 	Breaker    TradeBreaker `json:"breaker"`
@@ -136,6 +144,7 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 		RequestedAmountIn: requested.String(),
 		EffectiveAmountIn: "0",
 		FeeMode:           a.o.Chain.FeeMode,
+		NativeSymbol:      a.o.Chain.NativeSymbol,
 		GasLimit:          u64(a.o.Chain.ExecuteGasLimit),
 		Blockers:          []string{},
 	}
@@ -277,11 +286,12 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	}
 	maxCost := new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit))
 	t.GasPriceWei, t.MaxGasCostWei = decPtr(price), decPtr(maxCost)
+	t.GasPriceGwei, t.MaxGasCostNative = a.gasUnits(price)
 	bal, err := a.o.RPC.BalanceAt(ctx, op, nil)
 	if err != nil || bal == nil {
 		return nil, fail(CodeRPCUnavailable)
 	}
-	t.OperatorBalanceWei = decPtr(bal)
+	t.OperatorBalanceWei, t.OperatorBalanceNative = decPtr(bal), decUnits(bal, 18)
 	if bal.Cmp(maxCost) < 0 {
 		return hold(HoldOperatorGasLow)
 	}
@@ -362,7 +372,8 @@ func (a *Agent) broadcast(ctx context.Context, dir string, t Trade, msg ethereum
 	if paid == nil || paid.Sign() == 0 {
 		paid = price
 	}
-	t.FeeNative = decPtr(new(big.Int).Mul(paid, new(big.Int).SetUint64(rc.GasUsed)))
+	fee := new(big.Int).Mul(paid, new(big.Int).SetUint64(rc.GasUsed))
+	t.FeeWei, t.FeeNative = decPtr(fee), decUnits(fee, 18)
 	reverted := rc.Status != types.ReceiptStatusSuccessful
 	if reverted {
 		t.Status = TradeReverted
@@ -400,4 +411,31 @@ func (a *Agent) waitReceipt(ctx context.Context, s TxSender, h common.Hash) *typ
 		case <-tick.C:
 		}
 	}
+}
+
+// gasUnits returns the gas price in gwei and the most an execute can cost in native units, exactly.
+func (a *Agent) gasUnits(price *big.Int) (gwei, maxCostNative *string) {
+	return decUnits(price, 9), decUnits(new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit)), 18)
+}
+
+// decUnits renders x / 10^decimals as an exact decimal string without trailing zeros: 1880000000000 wei is "1880"
+// gwei, and 601600000000000000 wei is "0.6016" native.
+func decUnits(x *big.Int, decimals int) *string {
+	if x == nil {
+		return nil
+	}
+	neg := x.Sign() < 0
+	digits := new(big.Int).Abs(x).String()
+	if len(digits) <= decimals {
+		digits = strings.Repeat("0", decimals-len(digits)+1) + digits
+	}
+	whole, frac := digits[:len(digits)-decimals], strings.TrimRight(digits[len(digits)-decimals:], "0")
+	s := whole
+	if frac != "" {
+		s += "." + frac
+	}
+	if neg {
+		s = "-" + s
+	}
+	return &s
 }

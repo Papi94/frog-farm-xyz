@@ -51,6 +51,15 @@ type Options struct {
 	Now func() time.Time
 	// Action options (trade.go, report.go, pair.go).
 	Actions ActionOptions
+	// Binary reports this executable's version and SHA-256 in vault_status. Nil reports the version only.
+	Binary func() BinaryInfo
+}
+
+// BinaryInfo identifies the running binary, so an agent never has to search the disk for it.
+type BinaryInfo struct {
+	Version string `json:"version"`
+	// SHA256 is the lowercase hex SHA-256 of os.Executable(), or null when it cannot be read.
+	SHA256 *string `json:"sha256"`
 }
 
 // Agent runs the tools for one chain and one vault.

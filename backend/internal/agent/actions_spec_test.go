@@ -35,8 +35,8 @@ func TestEmbeddedReportSchemasMatchSpec(t *testing.T) {
 	}
 }
 
-// TestPinnedActionURLsMatchSkillManifest: the BYO ingest, the app base URL, and the stable token the binary pins
-// equal the hosted skill manifest (D3).
+// TestPinnedActionURLsMatchSkillManifest: the BYO ingest and the stable token the binary pins equal the hosted skill
+// manifest (D3), and its app base URL is one of the binary's app origins.
 func TestPinnedActionURLsMatchSkillManifest(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "apps", "web", "public", "agents", "v1", "manifest.json"))
 	if err != nil {
@@ -62,7 +62,7 @@ func TestPinnedActionURLsMatchSkillManifest(t *testing.T) {
 		if !ok {
 			t.Fatalf("chain %d missing from the skill manifest", c.ChainID)
 		}
-		if c.BYOIngestURL != m.BYOIngestURL || c.AppBaseURL != m.AppBaseURL {
+		if c.BYOIngestURL != m.BYOIngestURL || !c.AllowsAppURL(m.AppBaseURL) || c.AppBaseURL != c.AppBaseURLs[0] {
 			t.Errorf("chain %d: ingest %q app %q, skill manifest %q %q", c.ChainID, c.BYOIngestURL, c.AppBaseURL, m.BYOIngestURL, m.AppBaseURL)
 		}
 		st, ok := c.Token(c.Stable)

@@ -11,6 +11,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +55,8 @@ type deps struct {
 	now     func() time.Time
 	dial    func(ctx context.Context, chain agent.Chain, rpcURL string) (agent.ChainClient, error)
 	indexer func(chain agent.Chain) *agent.Indexer
+	// binary returns this executable's version and SHA-256 for vault_status. Nil in tests.
+	binary func() agent.BinaryInfo
 	// pin may adjust the selected pinned chain. It is the identity outside tests.
 	pin func(agent.Chain) agent.Chain
 }
@@ -67,6 +72,7 @@ func main() {
 		dial:    dialRPC,
 		indexer: func(c agent.Chain) *agent.Indexer { return agent.NewIndexer(c.ReadAPIURL, nil) },
 		pin:     func(c agent.Chain) agent.Chain { return c },
+		binary:  selfBinary,
 	})
 	stop()
 	os.Exit(code)
@@ -119,7 +125,8 @@ commands:
   reset-breaker [--chain ID] [--state-dir DIR]
                               close the execute_trade revert breaker after two reverts
   tools                       print tools/list
-  manifest                    print the pinned manifest
+  manifest [--check FILE]     print the pinned manifest in the published manifest.json shape, or
+                              check a published manifest.json against it (exit 1 on any mismatch)
   version                     print the version
 
 flags for every tool command and mcp:
@@ -129,6 +136,7 @@ flags for every tool command and mcp:
   --live              broadcast for real; turns --practice off
   --testnet-only      refuse non-testnet chains (default on)
   --rpc URL           one of the pinned RPC URLs (default: the first)
+  --app-url URL       one of the pinned app URLs for pairing and inbox links (default: the first)
   --state-dir DIR     operator lock, revert breaker, report sequences, nonces
                       (default $FROGFARM_AGENT_STATE_DIR, else ~/.frogfarm-agent)
   --json              accepted; output is always JSON
@@ -151,7 +159,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		fmt.Fprintf(d.stdout, "frogfarm-agent %s manifest %s\n", agent.Version, agent.ManifestVersion)
 		return exitOK
 	case "manifest":
-		return printJSON(d, agent.Pinned())
+		return manifestCmd(rest, d)
 	case "tools":
 		return printJSON(d, map[string]any{"tools": agent.ToolList()})
 	case "reset-breaker":
@@ -170,6 +178,7 @@ func run(ctx context.Context, args []string, d deps) int {
 	live := fs.Bool("live", false, "broadcast for real")
 	testnetOnly := fs.Bool("testnet-only", true, "refuse non-testnet chains")
 	rpcURL := fs.String("rpc", "", "pinned RPC URL")
+	appURL := fs.String("app-url", "", "pinned Frog Farm app URL for pairing and inbox links")
 	stateDir := fs.String("state-dir", "", "state directory (default $FROGFARM_AGENT_STATE_DIR or ~/.frogfarm-agent)")
 	fs.Bool("json", true, "output is always JSON")
 	grant := fs.String("grant", "", "grant ID")
@@ -211,6 +220,13 @@ func run(ctx context.Context, args []string, d deps) int {
 			return exitUsage
 		}
 		url = strings.TrimSpace(*rpcURL)
+	}
+	if *appURL != "" {
+		if !chain.AllowsAppURL(*appURL) {
+			fmt.Fprintf(d.stderr, "frogfarm-agent: --app-url must be one of the pinned app URLs for chain %d: %s\n", chain.ChainID, strings.Join(chain.AppBaseURLs, ", "))
+			return exitUsage
+		}
+		chain.AppBaseURL = strings.TrimSpace(*appURL)
 	}
 
 	// Build the tool call before any network access, so a bad command line costs nothing.
@@ -255,6 +271,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		Keys:     keys,
 		Now:      d.now,
 		Actions:  actions,
+		Binary:   d.binary,
 	})
 	if err != nil {
 		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
@@ -440,5 +457,66 @@ func resetBreaker(args []string, d deps) int {
 		return exitTool
 	}
 	fmt.Fprintf(d.stdout, "breaker closed for operator %s on chain %d\n", strings.ToLower(op.Hex()), *chainID)
+	return exitOK
+}
+
+// selfBinary hashes this executable once, so an agent can confirm the binary from vault_status without searching
+// the disk.
+var selfBinary = sync.OnceValue(func() agent.BinaryInfo {
+	info := agent.BinaryInfo{Version: agent.Version}
+	path, err := os.Executable()
+	if err != nil {
+		return info
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return info
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return info
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	info.SHA256 = &sum
+	return info
+})
+
+// manifestCmd prints the pinned manifest in the published shape, or with --check FILE compares a published
+// manifest.json with it and lists every mismatching path.
+func manifestCmd(args []string, d deps) int {
+	fs := flag.NewFlagSet("frogfarm-agent manifest", flag.ContinueOnError)
+	fs.SetOutput(d.stderr)
+	check := fs.String("check", "", "published manifest.json to compare")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return exitUsage
+	}
+	if *check == "" {
+		b, err := agent.EncodePublished(agent.Pinned())
+		if err != nil {
+			return exitTool
+		}
+		if _, err := d.stdout.Write(b); err != nil {
+			return exitTool
+		}
+		return exitOK
+	}
+	b, err := os.ReadFile(*check)
+	if err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: manifest --check: cannot read the file")
+		return exitUsage
+	}
+	bad, err := agent.Pinned().CheckPublished(b)
+	if err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: manifest --check: the file is not a manifest")
+		return exitTool
+	}
+	out := map[string]any{"match": len(bad) == 0, "version": agent.ManifestVersion, "mismatches": append([]string{}, bad...)}
+	if code := printJSON(d, out); code != exitOK {
+		return code
+	}
+	if len(bad) > 0 {
+		return exitTool
+	}
 	return exitOK
 }

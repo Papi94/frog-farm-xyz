@@ -59,17 +59,19 @@ const dataNote = " Every output is a frogfarm.mcp.data.v1 envelope of codes and 
 
 // Shared schema fragments.
 const (
-	vaultProp   = `"vault": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Optional. Must equal the vault the server was started with."}`
-	grantProp   = `"grantId": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
-	amountProp  = `"amountIn": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenIn base units."}`
-	minOutProp  = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor."}`
-	deadline    = `"deadlineSeconds": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180}`
-	addressProp = `{"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}`
-	uintProp    = `{"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
-	grantList   = `{"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}}`
-	reasonProp  = `"reason": {"type": "object", "additionalProperties": false, "required": ["code", "fields"], "description": "A typed report v2 reason: a shared catalog code such as byo-goal-reached, or an x- custom code. No free text.", "properties": {"code": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}, "fields": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false, "required": ["key", "kind", "value"], "properties": {"key": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"}, "kind": {"enum": ["bps", "count", "seconds", "time", "price-e8", "amount", "symbol", "name", "prob"]}, "value": {"type": "string", "maxLength": 80}, "decimals": {"type": "integer", "minimum": 0, "maximum": 36}, "symbol": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,16}$"}}}}}}`
-	kindProp    = `"kind": {"type": "string", "enum": ["hold", "decision", "execution-context"]}`
-	payloadProp = `"payload": {"type": "object", "description": "A report v2 payload of that kind."}`
+	vaultProp       = `"vault": {"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Optional. Must equal the vault the server was started with."}`
+	grantProp       = `"grantId": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
+	amountProp      = `"amountIn": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenIn base units."}`
+	minOutProp      = `"minAmountOut": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$", "description": "Raw tokenOut base units. Never lowers the vault's oracle floor."}`
+	deadline        = `"deadlineSeconds": {"type": "integer", "minimum": 30, "maximum": 600, "default": 180}`
+	addressProp     = `{"type": "string", "pattern": "^0x[0-9a-fA-F]{40}$"}`
+	uintProp        = `{"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}`
+	grantList       = `{"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[1-9][0-9]{0,77}$"}}`
+	reasonProp      = `"reason": {"type": "object", "additionalProperties": false, "required": ["code", "fields"], "description": "A typed report v2 reason: a shared catalog code such as byo-goal-reached, or an x- custom code. No free text.", "properties": {"code": {"type": "string", "maxLength": 48, "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"}, "fields": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false, "required": ["key", "kind", "value"], "properties": {"key": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"}, "kind": {"enum": ["bps", "count", "seconds", "time", "price-e8", "amount", "symbol", "name", "prob"]}, "value": {"type": "string", "maxLength": 80}, "decimals": {"type": "integer", "minimum": 0, "maximum": 36}, "symbol": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,16}$"}}}}}}`
+	kindProp        = `"kind": {"type": "string", "enum": ["hold", "decision", "execution-context"]}`
+	payloadProp     = `"payload": {"type": "object", "description": "A report v2 payload of that kind, or with fromQuote or fromExecute only the agent's own members."}`
+	fromQuoteProp   = `"fromQuote": {"type": "object", "description": "decision only: a quote_within_grant or execute_trade result. grantId and effectiveAmountIn are used; every trade field is re-read from the chain."}`
+	fromExecuteProp = `"fromExecute": {"type": "string", "pattern": "^0x[0-9a-fA-F]{64}$", "description": "execution-context only: the execute transaction hash."}`
 )
 
 var toolDefs = []toolDef{
@@ -151,17 +153,19 @@ var toolDefs = []toolDef{
 	{
 		name:        ToolSignReport,
 		title:       "Sign report",
-		description: "Sign a report v2 (hold, decision, or execution-context) for one of the agent's grants with the local reporter key. provider.name must be external; reasons use shared catalog codes such as byo-waiting-signal or x- custom codes, with typed fields only. Sends nothing." + dataNote,
-		schema:      `{"type": "object", "additionalProperties": false, "required": ["grantId", "kind", "payload"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp + `}}`,
-		key:         keyReporter,
-		run:         (*Agent).signReport,
+		description: "Sign a report v2 (hold, decision, or execution-context) for one of the agent's grants with the local reporter key. provider.name must be external; reasons use shared catalog codes such as byo-waiting-signal or x- custom codes, with typed fields only. For decision, pass fromQuote (a quote_within_grant or execute_trade result) and the agent re-reads every trade field from the chain; for execution-context, pass fromExecute (the execute txHash) and it fills txHash and decisionSequence. Sends nothing." + dataNote,
+		schema: `{"type": "object", "additionalProperties": false, "required": ["grantId", "kind"], "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp +
+			`, ` + fromQuoteProp + `, ` + fromExecuteProp + `}}`,
+		key: keyReporter,
+		run: (*Agent).signReport,
 	},
 	{
 		name:        ToolSubmitReport,
 		title:       "Submit report",
-		description: "Submit a signed report to the Frog Farm BYO ingest, or sign and submit in one call. In practice mode it validates locally and sends nothing." + dataNote,
+		description: "Submit a report to the Frog Farm BYO ingest. Pass exactly one of: signedRequest (from sign_report); grantId and kind with payload, fromQuote, or fromExecute (sign and submit); or retryPending: true (send every request the ingest has not settled again). Live submission needs a reporter authorization the ingest accepted (authorize_reporter). An unreachable ingest is the error ingest-unreachable and the signed request is kept for retryPending. In practice mode it validates locally and sends nothing." + dataNote,
 		schema: `{"type": "object", "additionalProperties": false, "properties": {` + vaultProp + `, ` + grantProp + `, ` + kindProp + `, ` + payloadProp +
-			`, "signedRequest": {"type": "object"}}, "oneOf": [{"required": ["signedRequest"]}, {"required": ["grantId", "kind", "payload"]}]}`,
+			`, ` + fromQuoteProp + `, ` + fromExecuteProp + `, "signedRequest": {"type": "object", "description": "A signedRequest from sign_report."}` +
+			`, "retryPending": {"type": "boolean", "description": "true sends every pending signed request again."}}}`,
 		key: keyReporter,
 		run: (*Agent).submitReport,
 	},

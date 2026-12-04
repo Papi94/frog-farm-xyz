@@ -168,7 +168,7 @@ func TestBuildersMatchBYOVectors(t *testing.T) {
 // decodeLink returns the bundle bytes of a link with the given path.
 func decodeLink(t *testing.T, link, path string) []byte {
 	t.Helper()
-	prefix := "https://frogfarm.xyz" + path + "#"
+	prefix := "https://ui-game-preview.frogfarm.pages.dev" + path + "#"
 	if !strings.HasPrefix(link, prefix) {
 		t.Fatalf("link %q does not start with %s", link[:min(len(link), 60)], prefix)
 	}

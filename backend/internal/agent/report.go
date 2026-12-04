@@ -53,6 +53,9 @@ const (
 	CodeAuthorizationExpired  = "authorization-expired"
 	CodeIngestNotConfigured   = "ingest-not-configured"
 	CodeSignedRequestMismatch = "signed-request-mismatch"
+	CodeReporterNotAuthorized = "reporter-not-authorized"
+	CodeIngestUnreachable     = "ingest-unreachable"
+	CodeIngestBadResponse     = "ingest-bad-response"
 )
 
 // Submission statuses: the ingest's accepted, rejected, and retry, plus practice-skipped when practice mode sent
@@ -281,7 +284,10 @@ type reportArgs struct {
 	GrantID       string          `json:"grantId"`
 	Kind          string          `json:"kind"`
 	Payload       json.RawMessage `json:"payload"`
+	FromQuote     json.RawMessage `json:"fromQuote"`
+	FromExecute   string          `json:"fromExecute"`
 	SignedRequest json.RawMessage `json:"signedRequest"`
+	RetryPending  *bool           `json:"retryPending"`
 }
 
 func (a *Agent) signReport(ctx context.Context, args json.RawMessage) (any, *ToolError) {
@@ -289,19 +295,36 @@ func (a *Agent) signReport(ctx context.Context, args json.RawMessage) (any, *Too
 	if terr := decodeArgs(args, &in); terr != nil {
 		return nil, terr
 	}
-	return a.sign(ctx, in)
+	return a.sign(ctx, in, false)
 }
 
-func (a *Agent) sign(ctx context.Context, in reportArgs) (*SignedReport, *ToolError) {
+// reportSources checks which payload sources a sign call names: payload for every kind, fromQuote only with
+// decision, and fromExecute only with execution-context, where it may stand alone.
+func reportSources(in reportArgs) *ToolError {
+	switch {
+	case in.GrantID == "":
+		return &ToolError{Code: CodeInvalidArguments, Field: "/grantId"}
+	case in.Kind == "":
+		return &ToolError{Code: CodeInvalidArguments, Field: "/kind"}
+	case len(in.FromQuote) > 0 && in.Kind != report.KindDecision:
+		return &ToolError{Code: CodeInvalidArguments, Field: "/fromQuote"}
+	case in.FromExecute != "" && in.Kind != report.KindExecutionContext:
+		return &ToolError{Code: CodeInvalidArguments, Field: "/fromExecute"}
+	case len(in.Payload) == 0 && in.FromExecute == "":
+		return &ToolError{Code: CodeInvalidArguments, Field: "/payload"}
+	}
+	return nil
+}
+
+// sign builds the payload bytes, checks them, reserves a durable sequence, and signs. With requireSubmitted, used
+// by a live submit_report, the grant must have a ReporterAuthorization the ingest accepted (F-K8), checked before
+// any sequence is used.
+func (a *Agent) sign(ctx context.Context, in reportArgs, requireSubmitted bool) (*SignedReport, *ToolError) {
+	if terr := reportSources(in); terr != nil {
+		return nil, terr
+	}
 	id, terr := grantID(in.GrantID)
 	if terr != nil {
-		return nil, terr
-	}
-	payload, terr := compactPayload(in.Payload)
-	if terr != nil {
-		return nil, terr
-	}
-	if terr := checkReportPayload(in.Kind, payload); terr != nil {
 		return nil, terr
 	}
 	g, terr := a.ownGrant(ctx, id)
@@ -312,6 +335,25 @@ func (a *Agent) sign(ctx context.Context, in reportArgs) (*SignedReport, *ToolEr
 	if rep == g.Operator {
 		return nil, fail(CodeReporterIsOperator)
 	}
+	now := uint64(a.o.Now().Unix())
+	if requireSubmitted && !a.submittedAuthorization(id, g.Operator, rep, now) {
+		return nil, &ToolError{Code: CodeReporterNotAuthorized, Field: "/grantId"}
+	}
+	var payload []byte
+	switch {
+	case len(in.FromQuote) > 0:
+		payload, terr = a.decisionFromQuote(ctx, id, g, in.FromQuote, in.Payload)
+	case in.FromExecute != "":
+		payload, terr = a.contextFromExecute(ctx, id, g, in.FromExecute, in.Payload)
+	default:
+		payload, terr = compactPayload(in.Payload)
+	}
+	if terr != nil {
+		return nil, terr
+	}
+	if terr := checkReportPayload(in.Kind, payload); terr != nil {
+		return nil, terr
+	}
 	notAfter := uint64(math.MaxUint64)
 	if _, va := a.loadAuthorization(id); va != nil && va.Authorization.Reporter == rep && va.Authorization.Operator == g.Operator {
 		notAfter = va.Authorization.ExpiresAt
@@ -320,7 +362,6 @@ func (a *Agent) sign(ctx context.Context, in reportArgs) (*SignedReport, *ToolEr
 	if terr != nil {
 		return nil, terr
 	}
-	now := uint64(a.o.Now().Unix())
 	seq, issuedAt, err := seqs.Reserve(reporter.CounterKey{ChainID: a.o.Chain.ChainID, Vault: a.o.Vault, GrantID: id, Operator: g.Operator}, now, notAfter)
 	if errors.Is(err, reporter.ErrIssuedAfterLimit) {
 		return nil, fail(CodeAuthorizationExpired)
@@ -336,6 +377,11 @@ func (a *Agent) sign(ctx context.Context, in reportArgs) (*SignedReport, *ToolEr
 	if _, err := req.Verify(); err != nil {
 		return nil, fail(CodeSignerNotConfigured)
 	}
+	if in.Kind == report.KindDecision {
+		if terr := a.setCounter(decisionKey(a.o.Chain.ChainID, a.o.Vault, id, g.Operator), seq); terr != nil {
+			return nil, terr
+		}
+	}
 	return &SignedReport{
 		GrantID: id.String(), Kind: in.Kind, Sequence: req.Report.Sequence, IssuedAt: req.Report.IssuedAt,
 		PayloadHash: req.Report.PayloadHash, SignedRequest: &req,
@@ -345,11 +391,12 @@ func (a *Agent) sign(ctx context.Context, in reportArgs) (*SignedReport, *ToolEr
 // Submission is the submit_report and authorize_reporter outcome.
 type Submission struct {
 	Status string `json:"status"`
-	// Code is the ingest's answer code, or for status failed a transport code: timeout, unreachable, or
-	// bad-response. It is null for practice-skipped.
+	// Code is the ingest's answer code. It is null for practice-skipped.
 	Code              *string `json:"code"`
 	HTTPStatus        *int    `json:"httpStatus"`
 	RetryAfterSeconds *int64  `json:"retryAfterSeconds"`
+	// Pending is true when the signed request is kept in the state directory for submit_report {retryPending: true}.
+	Pending bool `json:"pending"`
 }
 
 // SubmittedReport is the submit_report result.
@@ -364,10 +411,39 @@ type SubmittedReport struct {
 	SignedRequest *report.ReportRequest `json:"signedRequest"`
 }
 
+// submitReport takes exactly one of: signedRequest; retryPending: true; or grantId and kind with payload, fromQuote,
+// or fromExecute. The input schema is a plain object, so hosts show every argument; the either-or is checked here.
 func (a *Agent) submitReport(ctx context.Context, args json.RawMessage) (any, *ToolError) {
 	var in reportArgs
 	if terr := decodeArgs(args, &in); terr != nil {
 		return nil, terr
+	}
+	signArgs := map[string]bool{"/grantId": in.GrantID != "", "/kind": in.Kind != "", "/payload": len(in.Payload) > 0,
+		"/fromQuote": len(in.FromQuote) > 0, "/fromExecute": in.FromExecute != ""}
+	refuseSignArgs := func() *ToolError {
+		for _, f := range []string{"/grantId", "/kind", "/payload", "/fromQuote", "/fromExecute"} {
+			if signArgs[f] {
+				return &ToolError{Code: CodeInvalidArguments, Field: f}
+			}
+		}
+		return nil
+	}
+	switch {
+	case in.RetryPending != nil:
+		if !*in.RetryPending {
+			return nil, &ToolError{Code: CodeInvalidArguments, Field: "/retryPending"}
+		}
+		if len(in.SignedRequest) > 0 {
+			return nil, &ToolError{Code: CodeInvalidArguments, Field: "/signedRequest"}
+		}
+		if terr := refuseSignArgs(); terr != nil {
+			return nil, terr
+		}
+		return a.retryPending(ctx)
+	case len(in.SignedRequest) > 0:
+		if terr := refuseSignArgs(); terr != nil {
+			return nil, terr
+		}
 	}
 	var req *report.ReportRequest
 	if len(in.SignedRequest) > 0 {
@@ -375,9 +451,15 @@ func (a *Agent) submitReport(ctx context.Context, args json.RawMessage) (any, *T
 		if terr != nil {
 			return nil, terr
 		}
+		if !a.o.Practice {
+			vr, _ := r.Verify()
+			if !a.submittedAuthorization(vr.Report.GrantID, vr.Report.Operator, vr.Report.Reporter, uint64(a.o.Now().Unix())) {
+				return nil, &ToolError{Code: CodeReporterNotAuthorized, Field: "/signedRequest/report/grantId"}
+			}
+		}
 		req = r
 	} else {
-		s, terr := a.sign(ctx, in)
+		s, terr := a.sign(ctx, in, !a.o.Practice)
 		if terr != nil {
 			return nil, terr
 		}
@@ -395,7 +477,7 @@ func (a *Agent) submitReport(ctx context.Context, args json.RawMessage) (any, *T
 	if err != nil {
 		return nil, payloadErr("/payload")
 	}
-	sub, terr := a.postIngest(ctx, BYOReportsPath, body)
+	sub, terr := a.deliver(ctx, pendingItem{kind: pendingReport, grantID: req.Report.GrantID, serial: req.Report.Sequence}, body)
 	if terr != nil {
 		return nil, terr
 	}
@@ -457,7 +539,7 @@ type authorizeArgs struct {
 // authorizeReporter signs a ReporterAuthorization for one of the operator's own grants with the local operator key:
 // the local reporter key, a fresh nonce, and expiresAt equal to the grant's expiry. With revoke it signs a
 // revocation instead (reporter zero, expiresAt 0). It keeps the latest signed authorization in the state directory
-// and, in live mode, submits it to the BYO ingest.
+// and, in live mode, submits it to the BYO ingest; the ingest's acceptance is recorded, and submit_report needs it.
 func (a *Agent) authorizeReporter(ctx context.Context, args json.RawMessage) (any, *ToolError) {
 	var in authorizeArgs
 	if terr := decodeArgs(args, &in); terr != nil {
@@ -517,7 +599,7 @@ func (a *Agent) authorizeReporter(ctx context.Context, args json.RawMessage) (an
 	if err != nil {
 		return nil, fail(CodeInvalidArguments)
 	}
-	sub, terr := a.postIngest(ctx, BYOAuthorizationsPath, body)
+	sub, terr := a.deliver(ctx, pendingItem{kind: pendingAuthorization, grantID: id.String(), serial: req.Authorization.Nonce}, body)
 	if terr != nil {
 		return nil, terr
 	}

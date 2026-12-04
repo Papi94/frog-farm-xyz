@@ -56,3 +56,25 @@ func TestPracticeTradeAndResetBreaker(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+// manifest prints the published shape; manifest --check passes on the hosted manifest.json and fails, listing the
+// path, on a changed one. --app-url accepts only a pinned app origin.
+func TestManifestCheckAndAppURL(t *testing.T) {
+	h := newHarness(t)
+	hosted := filepath.Join("..", "..", "..", "apps", "web", "public", "agents", "v1", "manifest.json")
+	if code := h.run("", "manifest", "--check", hosted); code != exitOK || !strings.Contains(h.stdout.String(), `"match":true`) {
+		t.Fatalf("exit %d: %s %s", code, h.stdout.String(), h.stderr.String())
+	}
+	b, _ := os.ReadFile(hosted)
+	bad := filepath.Join(t.TempDir(), "manifest.json")
+	_ = os.WriteFile(bad, []byte(strings.Replace(string(b), "https://testnet.hashio.io/api", "https://rpc.example", 1)), 0o600)
+	if code := h.run("", "manifest", "--check", bad); code != exitTool || !strings.Contains(h.stdout.String(), `"/chains/296/rpcUrls"`) {
+		t.Fatalf("exit %d: %s", code, h.stdout.String())
+	}
+	if code := h.run("", "status", "--vault", vaultHex, "--app-url", "https://evil.example"); code != exitUsage {
+		t.Fatalf("unpinned app url: exit %d", code)
+	}
+	if code := h.run("", "status", "--vault", vaultHex, "--app-url", "https://frogfarm.xyz"); code != exitOK {
+		t.Fatalf("pinned app url: exit %d %s", code, h.stderr.String())
+	}
+}
