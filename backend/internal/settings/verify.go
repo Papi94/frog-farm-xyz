@@ -362,7 +362,7 @@ func (c IndexerClient) get(ctx context.Context, out any, query url.Values, path 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("indexer answered %d", resp.StatusCode)
+		return &StatusError{Code: resp.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
 	if err != nil {
@@ -423,6 +423,54 @@ func (c IndexerClient) OperatorGrantIDs(ctx context.Context, v, operator common.
 		off = *page.NextOffset
 	}
 	return nil, errors.New("too many grants on the vault")
+}
+
+// StatusError is a non-200 answer from the indexer read API.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("indexer answered %d", e.Code) }
+
+// GrantAuthorization is the reporter authorization the indexer stores for a grant: the highest nonce it accepted,
+// possibly a revocation (zero reporter).
+type GrantAuthorization struct {
+	Nonce     uint64
+	Reporter  common.Address
+	ExpiresAt uint64
+}
+
+// GrantAuthorization fetches GET {BaseURL}/v1/vaults/{vault}/grants/{grantId}/authorization. found is false when the
+// indexer stores none for the grant, or does not know the grant yet.
+func (c IndexerClient) GrantAuthorization(ctx context.Context, v common.Address, grantID *big.Int) (a GrantAuthorization, found bool, err error) {
+	var body struct {
+		ChainID       uint64 `json:"chainId"`
+		Authorization struct {
+			Vault     common.Address `json:"vault"`
+			GrantID   string         `json:"grantId"`
+			Reporter  common.Address `json:"reporter"`
+			Nonce     string         `json:"nonce"`
+			ExpiresAt string         `json:"expiresAt"`
+		} `json:"authorization"`
+	}
+	err = c.get(ctx, &body, nil, "v1", "vaults", strings.ToLower(v.Hex()), "grants", grantID.String(), "authorization")
+	var se *StatusError
+	if errors.As(err, &se) && se.Code == http.StatusNotFound {
+		return GrantAuthorization{}, false, nil
+	}
+	if err != nil {
+		return GrantAuthorization{}, false, err
+	}
+	m := body.Authorization
+	if m.Vault != v || m.GrantID != grantID.String() {
+		return GrantAuthorization{}, false, errors.New("indexer authorization is for another vault or grant")
+	}
+	if a.Nonce, err = strconv.ParseUint(m.Nonce, 10, 64); err != nil {
+		return GrantAuthorization{}, false, errors.New("indexer authorization nonce is not a uint64")
+	}
+	if a.ExpiresAt, err = strconv.ParseUint(m.ExpiresAt, 10, 64); err != nil {
+		return GrantAuthorization{}, false, errors.New("indexer authorization expiresAt is not a uint64")
+	}
+	a.Reporter = m.Reporter
+	return a, true, nil
 }
 
 // maxOperatorVaultPages bounds how many pages of 200 vaults OperatorVaults reads.

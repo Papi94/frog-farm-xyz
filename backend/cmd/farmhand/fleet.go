@@ -25,6 +25,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/oplock"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
@@ -206,10 +207,16 @@ func runFleet(args []string) (err error) {
 
 	idx := settings.IndexerClient{BaseURL: strings.TrimRight(cfg.IndexerURL, "/")}
 	verifier := settings.EthChain{RPC: rc, Operator: operator}
+	var reporting *fleet.Reporting
+	if cfg.Reporting() {
+		if reporting, err = fleetReporting(cfg, idx, red); err != nil {
+			return err
+		}
+	}
 	fl, err := fleet.New(fleet.Config{
 		Chain: cfg.Chain, Operator: operator, Signer: signer, DryRun: dryRun, StateDir: cfg.StateDir,
 		MaxVaults: maxVaults, Window: window, VaultReserve: reserve, Sources: srcFactory, Model: model,
-		MarketFor: referenceMarket, Resolver: resolver, Redactor: red, Logger: logger,
+		MarketFor: referenceMarket, Resolver: resolver, Redactor: red, Logger: logger, Reporting: reporting,
 	}, client, idx, verifier)
 	if err != nil {
 		return err
@@ -218,10 +225,29 @@ func runFleet(args []string) (err error) {
 
 	logger.Info("fleet starting", "chain", cfg.Chain.Name, "chainId", cfg.Chain.ChainID, "operator", operator.Hex(),
 		"dryRun", dryRun, "interval", interval, "tickWindow", window, "maxVaults", maxVaults, "stateDir", cfg.StateDir,
-		"decisionModel", cfg.OpenRouterAPIKey.IsSet(), "roster", strings.Join(sdk.Roster(), ","))
+		"decisionModel", cfg.OpenRouterAPIKey.IsSet(), "reporting", reporting != nil, "roster", strings.Join(sdk.Roster(), ","))
 	if once {
 		rep := fl.Tick(ctx)
 		return rep.Err
 	}
 	return fl.Run(ctx, interval)
+}
+
+// fleetReporting loads the reporter key and the operator key that signs its authorizations. The ingest URL is
+// registered with the redactor, so the indexer's address never reaches logs or audit records.
+func fleetReporting(cfg config.Fleet, idx settings.IndexerClient, red *redact.Redactor) (*fleet.Reporting, error) {
+	key, err := config.ReadKeyFile(cfg.ReporterKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", config.EnvReporterKeyFile, err)
+	}
+	opKey, err := cfg.OperatorKey.Load()
+	if err != nil {
+		return nil, err
+	}
+	red.Add(reporter.URLParts(cfg.IngestURL)...)
+	ingest, err := reporter.NewClient(cfg.IngestURL, reporter.ClientOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return &fleet.Reporting{Key: key, OperatorKey: opKey, Ingest: ingest, Current: idx.GrantAuthorization}, nil
 }

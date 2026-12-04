@@ -340,12 +340,17 @@ func TestLoadFleet(t *testing.T) {
 		t.Fatalf("fleet config %+v", f)
 	}
 	for name, edit := range map[string]func(m map[string]string){
-		"no indexer":            func(m map[string]string) { delete(m, EnvIndexerURL) },
-		"http indexer":          func(m map[string]string) { m[EnvIndexerURL] = "http://indexer.example" },
-		"indexer with path":     func(m map[string]string) { m[EnvIndexerURL] = "https://indexer.example/v1" },
-		"indexer with userinfo": func(m map[string]string) { m[EnvIndexerURL] = "https://u:p@indexer.example" },
-		"relative state dir":    func(m map[string]string) { m[EnvStateDir] = "state" },
-		"no state dir":          func(m map[string]string) { delete(m, EnvStateDir) },
+		"no indexer":                  func(m map[string]string) { delete(m, EnvIndexerURL) },
+		"http indexer":                func(m map[string]string) { m[EnvIndexerURL] = "http://indexer.example" },
+		"indexer with path":           func(m map[string]string) { m[EnvIndexerURL] = "https://indexer.example/v1" },
+		"indexer with userinfo":       func(m map[string]string) { m[EnvIndexerURL] = "https://u:p@indexer.example" },
+		"relative state dir":          func(m map[string]string) { m[EnvStateDir] = "state" },
+		"no state dir":                func(m map[string]string) { delete(m, EnvStateDir) },
+		"reporter key without ingest": func(m map[string]string) { m[EnvReporterKeyFile] = "/secure/reporter.key" },
+		"authorization file":          func(m map[string]string) { m[EnvReporterAuthorizationFile] = "/secure/auth.json" },
+		"reporting without operator key": func(m map[string]string) {
+			m[EnvReporterKeyFile], m[EnvIndexerIngestURL] = "/secure/reporter.key", "http://100.101.102.103:8081"
+		},
 		"both openrouter vars": func(m map[string]string) {
 			m[EnvOpenRouterAPIKey], m[EnvOpenRouterAPIKeyFile] = "x", "/nonexistent"
 		},

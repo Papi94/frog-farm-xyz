@@ -3,20 +3,28 @@ package fleet
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"math/big"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/exec"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/indexertest"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/ingest"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/indexer/store"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // unitsByKey indexes a tick's unit results by vault, Farmhand, and asset ("" for a vault-level entry).
@@ -517,5 +525,87 @@ func TestNewValidates(t *testing.T) {
 	dry.Signer, dry.DryRun = nil, true
 	if _, err := New(dry, w.c, w.idx, w.vchn); err != nil {
 		t.Errorf("dry run without signer: %v", err)
+	}
+}
+
+// With a reporter key, every unit's ticks are reported to the indexer's ingest, under authorizations the fleet signs
+// with its own operator key: no owner signature is needed. A restart reuses the stored authorization (same nonce) and
+// continues each grant's sequence.
+func TestFleetSignedReports(t *testing.T) {
+	w := newWorld(t)
+	va, vb := vaultAddr(1), vaultAddr(2)
+	w.hire(va, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
+	w.hire(vb, wvDoc(tWETH, "off"), buyGrant(1, tWETH), sellGrant(2, tWETH))
+	w.signals("BTC-USD", btcE8, 6)
+
+	grants := indexertest.NewFakeGrants()
+	for _, v := range []common.Address{va, vb} {
+		for id := int64(1); id <= 2; id++ {
+			grants.Set(v, id, vault.Grant{Operator: w.op})
+		}
+	}
+	ing, err := ingest.New(ingest.Config{ChainID: 296, ReporterPerMinute: 600, ReporterBurst: 100, GlobalPerMinute: 600,
+		GlobalBurst: 100, Now: func() time.Time { return now }}, w.st, grants, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingSrv := httptest.NewServer(ing)
+	t.Cleanup(ingSrv.Close)
+	client, err := reporter.NewClient(ingSrv.URL, reporter.ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repKey, _ := crypto.GenerateKey()
+	repAddr := crypto.PubkeyToAddress(repKey.PublicKey)
+	cfg := w.fleetConfig()
+	cfg.Reporting = &Reporting{Key: repKey, OperatorKey: w.key, Ingest: client, Current: w.idx.GrantAuthorization}
+
+	run := func() {
+		f, err := New(cfg, w.c, w.idx, w.vchn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Tick(context.Background())
+		f.Close() // drains the queued reports
+	}
+	run()
+	auth := func(v common.Address, id string) *store.ServedAuthorization {
+		g, ok := w.st.Grant(v, id)
+		if !ok {
+			t.Fatalf("grant %s/%s not indexed", v, id)
+		}
+		return g.CurrentAuthorization
+	}
+	for _, g := range []struct {
+		v  common.Address
+		id string
+	}{{va, "1"}, {vb, "1"}, {vb, "2"}} {
+		a := auth(g.v, g.id)
+		if a == nil || a.Authorization.Nonce != "1" || !strings.EqualFold(a.Authorization.Reporter, repAddr.Hex()) ||
+			!strings.EqualFold(a.Authorization.Operator, w.op.Hex()) {
+			t.Fatalf("authorization for %s/%s: %+v", g.v, g.id, a)
+		}
+	}
+	// Weathervane held: one hold report per grant.
+	held, _ := w.st.Reports(vb, "1", store.Page{Limit: 50})
+	if len(held) != 1 || held[0].Report.Kind != "hold" || held[0].Report.Sequence != "1" {
+		t.Fatalf("hold reports %+v", held)
+	}
+
+	// Restart: the unit's authorization file is reused, so the nonce stays 1, and the sequence continues.
+	run()
+	if a := auth(vb, "1"); a.Authorization.Nonce != "1" {
+		t.Fatalf("nonce after restart %s", a.Authorization.Nonce)
+	}
+	held, _ = w.st.Reports(vb, "1", store.Page{Limit: 50})
+	if len(held) != 2 || held[1].Report.Sequence != "2" {
+		t.Fatalf("hold reports after restart %+v", held)
+	}
+
+	// A fleet whose reporter key is its operator key refuses to start.
+	bad := cfg
+	bad.Reporting = &Reporting{Key: w.key, OperatorKey: w.key, Ingest: client, Current: w.idx.GrantAuthorization}
+	if _, err := New(bad, w.c, w.idx, w.vchn); err == nil {
+		t.Fatal("reporter key equal to the operator key accepted")
 	}
 }

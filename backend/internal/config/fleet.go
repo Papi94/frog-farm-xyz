@@ -40,7 +40,14 @@ type Fleet struct {
 	OpenRouterAPIKey      redact.Secret
 	UniswapAPIKey         redact.Secret
 	FeatureAgentProposals bool
+	// ReporterKeyFile and IngestURL turn on signed reports. The fleet signs each grant's reporter authorization with
+	// the operator key itself, so there is no authorization file.
+	ReporterKeyFile string
+	IngestURL       string
 }
+
+// Reporting reports whether signed reports are configured.
+func (f Fleet) Reporting() bool { return f.ReporterKeyFile != "" }
 
 // LoadFleet builds the fleet configuration from flags, environment, and files.
 func LoadFleet(p FleetPaths, getenv Getenv) (Fleet, error) {
@@ -92,6 +99,21 @@ func LoadFleet(p FleetPaths, getenv Getenv) (Fleet, error) {
 	}
 	if f.FeatureAgentProposals, err = parseBool(getenv(EnvFeatureAgentProposals)); err != nil {
 		return Fleet{}, fmt.Errorf("%s: %w", EnvFeatureAgentProposals, err)
+	}
+	f.ReporterKeyFile, f.IngestURL = first(getenv(EnvReporterKeyFile)), first(getenv(EnvIndexerIngestURL))
+	if first(getenv(EnvReporterAuthorizationFile)) != "" {
+		return Fleet{}, fmt.Errorf("the fleet signs each grant's reporter authorization itself; unset %s", EnvReporterAuthorizationFile)
+	}
+	if (f.ReporterKeyFile == "") != (f.IngestURL == "") {
+		return Fleet{}, fmt.Errorf("signed reporting needs both %s and %s, or neither", EnvReporterKeyFile, EnvIndexerIngestURL)
+	}
+	if f.IngestURL != "" {
+		if err := CheckIngestURL(f.IngestURL); err != nil {
+			return Fleet{}, err
+		}
+		if !f.OperatorKey.IsSet() {
+			return Fleet{}, fmt.Errorf("signed reporting needs the operator key to sign the reporter's authorizations")
+		}
 	}
 	return f, nil
 }

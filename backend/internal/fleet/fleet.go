@@ -40,6 +40,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/redact"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 )
@@ -121,6 +122,8 @@ type Config struct {
 	// NonceHintTTL is how long the nonce manager trusts its own count over the node's pending nonce. Zero means 10
 	// minutes.
 	NonceHintTTL time.Duration
+	// Reporting, when set, sends every unit's ticks to the indexer as signed reports.
+	Reporting *Reporting
 }
 
 // Fleet serves every vault of one operator on one chain. It is not safe for concurrent ticks.
@@ -133,6 +136,7 @@ type Fleet struct {
 
 	mu      sync.Mutex
 	units   map[unitKey]*unit
+	seqs    map[common.Address]*reporter.Sequences
 	cursor  int
 	gasHold *policy.Check
 
@@ -173,6 +177,13 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	if cfg.NonceHintTTL <= 0 {
 		cfg.NonceHintTTL = 10 * time.Minute
 	}
+	if cfg.Reporting != nil {
+		r := *cfg.Reporting
+		if err := r.validate(cfg.Operator); err != nil {
+			return nil, err
+		}
+		cfg.Reporting = &r
+	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
@@ -191,7 +202,8 @@ func New(cfg Config, backend Backend, indexer Indexer, verifier settings.Chain) 
 	if err != nil {
 		return nil, err
 	}
-	return &Fleet{cfg: cfg, backend: nm, indexer: indexer, verifier: verifier, pricer: pricer, units: map[unitKey]*unit{}}, nil
+	return &Fleet{cfg: cfg, backend: nm, indexer: indexer, verifier: verifier, pricer: pricer, units: map[unitKey]*unit{},
+		seqs: map[common.Address]*reporter.Sequences{}}, nil
 }
 
 // TickReport summarizes one fleet tick.
@@ -453,7 +465,7 @@ func (f *Fleet) serveVault(ctx context.Context, v common.Address) (rep VaultRepo
 				record(e)
 				continue
 			}
-			u, err := f.unitFor(unitKey{vault: v, farmhand: h.name, asset: asset}, h.ver, h.spec, stable, buy, sell)
+			u, err := f.unitFor(ctx, unitKey{vault: v, farmhand: h.name, asset: asset}, h.ver, h.spec, stable, buy, sell)
 			if err != nil {
 				e.Status, e.Reason, e.Detail = StatusHeld, ReasonUnitError, err.Error()
 				var he *holdError
@@ -527,14 +539,25 @@ func (f *Fleet) retire(discovered []common.Address) {
 	}
 }
 
-// Close closes every unit's audit log.
+// reportDrain bounds how long Close waits for every unit's queued reports.
+const reportDrain = 20 * time.Second
+
+// Close drains every unit's reports, together within 20 seconds, and closes their audit logs.
 func (f *Fleet) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), reportDrain)
+	defer cancel()
+	var wg sync.WaitGroup
 	for k, u := range f.units {
-		u.close()
+		wg.Add(1)
+		go func(u *unit) {
+			defer wg.Done()
+			u.closeWithin(ctx)
+		}(u)
 		delete(f.units, k)
 	}
+	wg.Wait()
 }
 
 // decisionModel builds the decision model once, on first need.

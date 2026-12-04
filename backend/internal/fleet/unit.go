@@ -22,6 +22,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/preflight"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
@@ -41,9 +42,39 @@ type unit struct {
 	fh          *farmhand.Farmhand
 	log         *audit.Log
 	fingerprint string
+	// rep is the unit's reporter, when reporting is on and its authorizations could be signed; reportTried is the
+	// last attempt, so a failed one is retried at most every reportRetry.
+	rep         *reporter.Reporter
+	reportTried time.Time
+	// repStarted is when rep started; it is restarted after a third of the authorization lifetime, which renews the
+	// authorizations before they expire.
+	repStarted time.Time
+	// build is what the reporter needs to start.
+	spec   sdk.Spec
+	stable common.Address
+	buy    *big.Int
+	sell   *big.Int
 }
 
-func (u *unit) close() { _ = u.log.Close() }
+// unitDrain bounds how long a rebuilt or retired unit waits for its queued reports.
+const unitDrain = 5 * time.Second
+
+// reportRetry is how often a unit whose reporter could not start tries again.
+const reportRetry = 10 * time.Minute
+
+func (u *unit) close() {
+	ctx, cancel := context.WithTimeout(context.Background(), unitDrain)
+	defer cancel()
+	u.closeWithin(ctx)
+}
+
+// closeWithin drains the unit's reports until ctx ends, then closes its audit log.
+func (u *unit) closeWithin(ctx context.Context) {
+	if u.rep != nil {
+		_ = u.rep.Close(ctx)
+	}
+	_ = u.log.Close()
+}
 
 // holdError is a unit build failure with a typed hold code.
 type holdError struct {
@@ -65,10 +96,11 @@ func UnitDir(stateDir string, chainID uint64, v common.Address, farmhandName str
 }
 
 // unitFor returns the cached unit for k, rebuilding it when its settings or grants changed.
-func (f *Fleet) unitFor(k unitKey, ver settings.Verified, spec sdk.Spec, stable common.Address, buy, sell *big.Int) (*unit, error) {
+func (f *Fleet) unitFor(ctx context.Context, k unitKey, ver settings.Verified, spec sdk.Spec, stable common.Address, buy, sell *big.Int) (*unit, error) {
 	fp := ver.Settings.Hash.Hex() + "|" + idString(buy) + "|" + idString(sell)
 	if u, ok := f.units[k]; ok {
 		if u.fingerprint == fp {
+			f.attachReporter(ctx, k, u)
 			return u, nil
 		}
 		u.close()
@@ -79,8 +111,41 @@ func (f *Fleet) unitFor(k unitKey, ver settings.Verified, spec sdk.Spec, stable 
 		return nil, err
 	}
 	u.fingerprint = fp
+	u.spec, u.stable, u.buy, u.sell = spec, stable, buy, sell
 	f.units[k] = u
+	f.attachReporter(ctx, k, u)
 	return u, nil
+}
+
+// attachReporter starts the unit's reporter when reporting is on and it has none, at most every reportRetry. A
+// failure is logged and leaves the unit trading without reports.
+func (f *Fleet) attachReporter(ctx context.Context, k unitKey, u *unit) {
+	if f.cfg.Reporting == nil {
+		return
+	}
+	now := f.cfg.Now()
+	if u.rep != nil && now.Sub(u.repStarted) >= f.cfg.Reporting.Lifetime/3 {
+		ctx, cancel := context.WithTimeout(ctx, unitDrain)
+		_ = u.rep.Close(ctx)
+		cancel()
+		u.rep, u.fh.Reports, u.reportTried = nil, nil, time.Time{}
+	}
+	if u.rep != nil {
+		return
+	}
+	if !u.reportTried.IsZero() && now.Sub(u.reportTried) < reportRetry {
+		return
+	}
+	u.reportTried = now
+	rep, err := f.startReporter(ctx, k, u.spec, u.stable, u.buy, u.sell, u.log)
+	if err != nil {
+		f.cfg.Logger.Warn("fleet: signed reporting not started for this unit; it trades without reports", "vault", k.vault.Hex(),
+			"farmhand", k.farmhand, "asset", k.asset.Hex(), "err", f.cfg.Redactor.Error(err))
+		return
+	}
+	u.rep, u.fh.Reports, u.repStarted = rep, rep, now
+	f.cfg.Logger.Info("fleet: signed reporting on", "vault", k.vault.Hex(), "farmhand", k.farmhand, "asset", k.asset.Hex(),
+		"reporter", rep.Address().Hex())
 }
 
 // buildUnit wires one farmhand exactly as the single-vault runner does for --strategy, with the owner's verified

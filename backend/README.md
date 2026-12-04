@@ -189,10 +189,14 @@ LoadCredential=openrouter.key:/etc/frogfarm/openrouter.key
 Environment=OPERATOR_KEYSTORE_FILE=%d/operator.keystore
 Environment=OPERATOR_PASSWORD_FILE=%d/operator.password
 Environment=OPENROUTER_API_KEY_FILE=%d/openrouter.key
+# Optional signed reports:
+LoadCredential=reporter.key:/etc/frogfarm/reporter.key
+Environment=REPORTER_KEY_FILE=%d/reporter.key
+Environment=INDEXER_INGEST_URL=http://100.101.102.103:8081
 StateDirectory=frogfarm/fleet-296
 ```
 
-The fleet does not send signed reports yet.
+**Signed reports.** With `REPORTER_KEY_FILE` and `INDEXER_INGEST_URL` set, every unit's ticks are reported as for one farmhand ([Signed reports](#signed-reports)), with no authorization file and no owner signature: a `ReporterAuthorization` is signed by the grant's operator, which is the fleet's own key. For each unit's grants the fleet reuses the newest authorization that names its reporter and has a third of its lifetime left, from the unit's `reporter-authorizations.json` or the indexer's `GET /v1/vaults/{vault}/grants/{grantId}/authorization`; otherwise it signs one with the next nonce, valid for 30 days, and writes the file before submitting it. Each vault keeps one `report-sequences.json` for all its units. `REPORTER_AUTHORIZATION_FILE` is refused. A unit whose authorizations cannot be prepared, for example while the indexer is unreachable, trades without reports and tries again every 10 minutes. Decision reports for SDK strategies are still skipped until the v2 report schemas accept the `rules` provider; holds are reported with their typed code.
 
 ### One process per operator
 
