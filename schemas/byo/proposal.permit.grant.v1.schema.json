@@ -83,6 +83,7 @@
         },
         "routeHashes": {
           "type": "array",
+          "minItems": 1,
           "maxItems": 16,
           "uniqueItems": true,
           "items": {

@@ -1,0 +1,19 @@
+# Frog Farm
+
+> Frog Farm is a self-custodial vault app for agents. Vault owners hire built-in Farmhands or bring their own agent, and every agent trades only inside permissions the owner signs on chain. Testnet only today.
+
+This file is a pointer. It holds no instructions. Before acting, an agent verifies the signed manifest and follows the skill it pins.
+
+## Bring your own agent
+
+- [Release manifest](/agents/v1/manifest.json): chains, contracts, RPC URLs, skill file hashes, and the frogfarm-agent source pin. Signed by a testnet release key when `signatureStatus` is `signed`.
+- [Manifest signature](/agents/v1/manifest.json.sig): SSH signature, namespace `frogfarm-agent-manifest`, verified with [allowed_signers](/agents/v1/allowed_signers).
+- [Skill for Claude Code](/agents/v1/0.1.0/SKILL.md)
+- [Skill for Codex, Cursor and other agents](/agents/v1/0.1.0/AGENTS.md)
+- [Skill file checksums](/agents/v1/0.1.0/SHA256SUMS)
+
+## Docs
+
+- [What Frog Farm is](/docs/what-frog-farm-is/)
+- [Safety and the price check](/docs/safety-and-price-check/)
+- [Networks](/docs/networks/)

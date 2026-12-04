@@ -21,3 +21,41 @@
 
 /art/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+# Bring-your-own agent skill. A version directory is meant to be immutable once its manifest is signed; until the
+# testnet release key signs 0.1.0, keep the cache short so a re-generated preview never mismatches its manifest.
+/agents/v1/0.1.0/*
+  Cache-Control: public, max-age=300, must-revalidate
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/agents/v1/0.1.0/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+/agents/v1/0.1.0/SHA256SUMS
+  Content-Type: text/plain; charset=utf-8
+
+# The manifest, its signature and the signer key change with each release.
+/agents/v1/manifest.json
+  Cache-Control: public, max-age=60, must-revalidate
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff
+
+/agents/v1/manifest.json.sig
+  Cache-Control: public, max-age=60, must-revalidate
+  Access-Control-Allow-Origin: *
+  Content-Type: text/plain; charset=utf-8
+
+/agents/v1/allowed_signers
+  Cache-Control: public, max-age=60, must-revalidate
+  Access-Control-Allow-Origin: *
+  Content-Type: text/plain; charset=utf-8
+
+/agents/v1/release-key-testnet.pub
+  Cache-Control: public, max-age=60, must-revalidate
+  Access-Control-Allow-Origin: *
+  Content-Type: text/plain; charset=utf-8
+
+/llms.txt
+  Cache-Control: public, max-age=300
+  Content-Type: text/plain; charset=utf-8
