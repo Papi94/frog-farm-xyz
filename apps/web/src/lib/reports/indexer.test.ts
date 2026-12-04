@@ -29,7 +29,8 @@ describe("public indexer reports reader", () => {
   it("includes session credentials only for report reads to the signed-in indexer", async () => {
     const otherBase = new URL("https://other.example.test/indexer");
     const otherClient = reportClient(otherBase, vectors.vault as Address, 1n);
-    const get = vi.fn((_url: URL, _init: RequestInit) => Promise.resolve(json({ items: [], total: 0, nextOffset: null })));
+    const get = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>()
+      .mockImplementation(async () => json({ items: [], total: 0, nextOffset: null }));
     vi.stubGlobal("fetch", get);
     rememberSession(base.href, {
       signedIn: true, chainId: vectors.chainId, address: vectors.vault as Address,
