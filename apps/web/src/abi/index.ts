@@ -3,6 +3,7 @@ import { parseAbi } from "viem";
 export { frogVaultAbi } from "./generated/FrogVault";
 export { frogVaultFactoryAbi } from "./generated/FrogVaultFactory";
 export { uniswapV3AdapterAbi } from "./generated/UniswapV3Adapter";
+export { guardedUniswapV3AdapterAbi } from "./generated/GuardedUniswapV3Adapter";
 export { uniswapV4AdapterAbi } from "./generated/UniswapV4Adapter";
 export { testnetFaucetAbi } from "./generated/TestnetFaucet";
 
