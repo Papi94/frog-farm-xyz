@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityList } from "@/components/ActivityList";
 import { vaultHref } from "@/components/FarmContext";
+import { DepositAction } from "@/components/DepositAction";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
 import { GrantReplacement } from "@/components/GrantReplacement";
@@ -28,7 +29,7 @@ import type { VaultState } from "@/lib/chainReads";
 import { FIELD_STATUS, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useLocalStorage } from "@/lib/hooks";
-import { grantStatus, parseGrantId } from "@/lib/policy";
+import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 
 const TABS = [
@@ -181,11 +182,19 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
           <h2><Icon name="crate" /> Balances</h2>
           <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
         </header>
+        <DepositAction key={`${scope.config.id}:${state.address}:${scope.account}`} scope={scope} state={state} />
         <table className="vault-balance-table">
           <thead>
             <tr><th scope="col">Asset</th><th scope="col">Balance</th><th scope="col">USD estimate</th></tr>
           </thead>
           <tbody>
+            {state.nativeBalance !== undefined && scope.config.chain.nativeCurrency && (
+              <tr>
+                <th scope="row"><TokenChip symbol={scope.config.nativeSymbol} /><small>Native currency</small></th>
+                <td>{amountText(state.nativeBalance, scope.config.chain.nativeCurrency)}</td>
+                <td>{state.nativeBalance === 0n ? "$0.00" : "No price configured"}</td>
+              </tr>
+            )}
             {state.tokens.map((t) => (
               <tr key={t.address}>
                 <th scope="row">
@@ -198,7 +207,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
             ))}
           </tbody>
         </table>
-        {state.tokens.length === 0 && <p className="vault-ledger-note">No token balances available.</p>}
+        {state.tokens.length === 0 && state.nativeBalance === undefined && <p className="vault-ledger-note">No token balances available.</p>}
         <p className="vault-ledger-note">
           USD values use each token&apos;s Chainlink feed when it is fresh. They are estimates for display; swaps are bounded by the vault&apos;s oracle floor.
         </p>
@@ -273,7 +282,7 @@ function Balances({ scope, state }: { scope: VaultScope; state: VaultState }) {
                 : "Not verified",
             ],
             ["Native fee token", scope.config.nativeSymbol],
-            ["Grants issued", `${(state.nextGrantId - 1n).toString()} (ids 1–${(state.nextGrantId - 1n).toString()})`],
+            ["Grants issued", formatIssuedGrants(state.nextGrantId)],
           ]}
         />
         <h3>Adapters</h3>

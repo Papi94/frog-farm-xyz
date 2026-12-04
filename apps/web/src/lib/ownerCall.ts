@@ -6,6 +6,7 @@ import {
   isAddress,
   isHex,
   maxUint256,
+  parseAbi,
   size,
   sliceHex,
   zeroAddress,
@@ -13,6 +14,24 @@ import {
   type Hex,
 } from "viem";
 import { erc20Abi, frogVaultAbi } from "@/abi";
+
+const recognizedErc20Abi = [
+  ...erc20Abi,
+  ...parseAbi([
+    "function allowance(address owner, address spender) view returns (uint256)",
+    "function name() view returns (string)",
+    "function totalSupply() view returns (uint256)",
+  ]),
+] as const;
+
+const erc20ReadArguments = {
+  balanceOf: ["account"],
+  allowance: ["owner", "spender"],
+  decimals: [],
+  symbol: [],
+  name: [],
+  totalSupply: [],
+} as const;
 
 export interface OwnerCallRow {
   target: string;
@@ -74,6 +93,8 @@ export function totalValue(calls: readonly OwnerCall[]): bigint {
 export interface OwnerCallAnalysis {
   selector: Hex | null;
   decoded: string | null;
+  /** The selector matches a standard ERC-20 read. The target's implementation still needs review. */
+  readOnly?: true;
   warnings: string[];
 }
 
@@ -90,7 +111,7 @@ export function analyzeOwnerCall(call: OwnerCall, vault: Address): OwnerCallAnal
 
   const selector = sliceHex(call.data, 0, 4);
   try {
-    const { functionName, args } = decodeFunctionData({ abi: erc20Abi, data: call.data });
+    const { functionName, args } = decodeFunctionData({ abi: recognizedErc20Abi, data: call.data });
     if (functionName === "transfer") {
       const [to, amount] = args as readonly [Address, bigint];
       if (!same(to)) warnings.push(`Transfers tokens out of the vault to ${to}.`);
@@ -106,6 +127,12 @@ export function analyzeOwnerCall(call: OwnerCall, vault: Address): OwnerCallAnal
       const [from, to, amount] = args as readonly [Address, Address, bigint];
       if (!same(to)) warnings.push(`Moves tokens to ${to}, not the vault.`);
       return { selector, decoded: `ERC-20 transferFrom(from=${from}, to=${to}, amount=${amount})`, warnings };
+    }
+    const canonical = encodeFunctionData({ abi: recognizedErc20Abi, functionName, args });
+    if (canonical.toLowerCase() === call.data.toLowerCase()) {
+      const argumentNames = erc20ReadArguments[functionName];
+      const parameters = argumentNames.map((name, index) => `${name}=${args?.[index]}`).join(", ");
+      return { selector, decoded: `ERC-20 ${functionName}(${parameters}) (read-only selector)`, readOnly: true, warnings };
     }
   } catch {
     // Not a known ERC-20 call.

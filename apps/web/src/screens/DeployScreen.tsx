@@ -8,18 +8,21 @@ import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { useFarm, vaultHref } from "@/components/FarmContext";
+import { OwnerTxDialog } from "@/components/OwnerTxDialog";
 import { Icon } from "@/components/icons";
-import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, Stepper, TxStatus } from "@/components/ui";
+import { AddressText, Authority, ChainLabel, Kv, Notice, PageHeading, Stepper } from "@/components/ui";
 import { verifyVaultOrigin } from "@/lib/chainReads";
 import { errorMessage } from "@/lib/errors";
-import { useTx, useWatchedVaults } from "@/lib/hooks";
+import { createVaultRequest } from "@/lib/createVault";
+import type { TxOutcome } from "@/lib/tx";
+import { useWatchedVaults } from "@/lib/hooks";
 
 export function DeployScreen() {
   const { config, account, canSign } = useFarm();
   const router = useRouter();
   const wagmiConfig = useConfig();
   const client = usePublicClient({ chainId: config.id });
-  const tx = useTx();
+  const [review, setReview] = useState<{ chain: number; request: ReturnType<typeof createVaultRequest> }>();
   const watched = useWatchedVaults(config.id, account);
   const [manual, setManual] = useState("");
   const [checking, setChecking] = useState(false);
@@ -29,20 +32,19 @@ export function DeployScreen() {
 
   const open = (vault: Address) => router.push(vaultHref("/vault", vault));
 
-  const create = async () => {
+  const create = () => {
     if (!config.factory || !account || !canSign || createdHere) return;
     setCreatedField(undefined);
-    const factory = config.factory;
-    const outcome = await tx.run(config.id, () =>
-      writeContract(wagmiConfig, { chainId: config.id, address: factory, abi: frogVaultFactoryAbi, functionName: "createVault", args: [account] }),
-    );
+    setReview({ chain: config.id, request: createVaultRequest(config.factory, account) });
+  };
+  const recordCreation = (outcome: TxOutcome, factory: Address, owner: Address, chainId: number) => {
     if (outcome.kind !== "confirmed") return;
     const [created] = parseEventLogs({ abi: frogVaultFactoryAbi, eventName: "VaultCreated", logs: outcome.receipt.logs }).filter(
-      (l) => l.address.toLowerCase() === factory.toLowerCase(),
+      (l) => l.address.toLowerCase() === factory.toLowerCase() && l.args.owner.toLowerCase() === owner.toLowerCase(),
     );
     if (created) {
       watched.add(created.args.vault);
-      setCreatedField({ address: created.args.vault, chainId: config.id, owner: account });
+      setCreatedField({ address: created.args.vault, chainId, owner });
     }
   };
 
@@ -105,13 +107,35 @@ export function DeployScreen() {
             </details>
             <div className="flow-form-submit">
               <p>
-                <Icon name="eye" /> Your wallet shows the exact factory call before signing.
+                <Icon name="eye" /> Review the exact factory call before signing.
               </p>
-              <button type="button" className="btn btn-primary" onClick={create} disabled={!canSign || !config.factory || tx.busy || Boolean(createdHere)}>
+              <button type="button" className="btn btn-primary" onClick={create} disabled={!canSign || !config.factory || Boolean(createdHere)}>
                 Create vault on {config.name}
               </button>
             </div>
-            {(!createdField || createdHere) && <TxStatus config={config} state={tx.state} />}
+            {review && review.chain === config.id && review.request.to === config.factory && review.request.account === account && (
+              <OwnerTxDialog
+                title="Review farm creation"
+                receiptTitle="Create vault"
+                rows={[
+                  ["Factory", <AddressText key="factory" config={config} address={review.request.to} full />],
+                  ["Function", "createVault(owner)"],
+                  ["Owner", <AddressText key="owner" config={config} address={review.request.account} full />],
+                ]}
+                config={config}
+                account={review.request.account}
+                to={review.request.to}
+                data={review.request.data}
+                canSign={canSign}
+                send={() => writeContract(wagmiConfig, {
+                  chainId: config.id, account: review.request.account, address: review.request.to,
+                  abi: frogVaultFactoryAbi, functionName: "createVault", args: [review.request.account],
+                })}
+                onClose={() => setReview(undefined)}
+                onSubmitted={(outcome) => recordCreation(outcome, review.request.to, review.request.account, review.chain)}
+                keepOpenWhileBusy
+              />
+            )}
             {createdHere && (
               <div className="actions">
                 <Link className="btn btn-primary" href={vaultHref("/permissions", createdHere)}>Hire your first Farmhand</Link>

@@ -17,7 +17,7 @@ import type { ChainConfig } from "@/config/chains";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
-import { amountText, symbolOf, tokenMeta } from "@/lib/tokens";
+import { symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 import { describeActivity } from "@/lib/activityText";
 
 export function FarmMapScreen() {
@@ -257,7 +257,7 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
       </header>
       <div className="farm-inspector-body">
         <div className="farm-inspector-balance">
-          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}</strong>
+          <strong>{usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}</strong>
           <small>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</small>
         </div>
         {verified && state ? (
@@ -369,7 +369,7 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
         {name}
       </Link>
       <div className="ws-field-balance">
-        {usd?.value !== undefined ? formatUsd(usd.value) : state ? tokenSummary(state) : "—"}
+        {usd?.value !== undefined ? formatUsd(usd.value) : state ? vaultBalanceSummary(state, config.chain.nativeCurrency) : "—"}
         <span>{usd?.value !== undefined ? (usd.partial ? "Partial Chainlink USD estimate" : "Chainlink USD estimate") : "Vault balances"}</span>
       </div>
       <div className="ws-worker">
@@ -424,15 +424,6 @@ function FieldCard({ entry, state, error, retrying, onRetry, compact }: FieldRea
       </div>
     </article>
   );
-}
-
-function tokenSummary(state: VaultState): string {
-  const held = state.tokens.filter((token) => token.balance !== undefined && token.balance > 0n);
-  if (held.length === 0) return state.tokens.some((token) => token.balance === undefined) ? "Balances unavailable" : "Empty";
-  return held
-    .slice(0, 2)
-    .map((token) => amountText(token.balance ?? 0n, token))
-    .join(" · ");
 }
 
 function Noticeboard({ entries, states, complete, pending }: {

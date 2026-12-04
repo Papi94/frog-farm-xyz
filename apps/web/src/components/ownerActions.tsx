@@ -8,6 +8,7 @@ import { frogVaultAbi } from "@/abi";
 import { adapterLabel } from "@/lib/adapters";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { shortAddress } from "@/lib/format";
+import { permitRevocationCopy } from "@/lib/policy";
 import { symbolOf } from "@/lib/tokens";
 import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { OwnerTxDialog } from "./OwnerTxDialog";
@@ -67,7 +68,7 @@ export function useRevoke(
   const ids = grants?.map((g) => g.id) ?? [];
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? "Pause this permit" : "Call the Farmhand in"}
+      title={options?.pause ? permitRevocationCopy.title : "Revoke operator permissions"}
       seal="revoked"
       receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
@@ -94,7 +95,7 @@ export function useRevoke(
       }
       onClose={close}
     >
-      {options?.pause && <Notice kind="warning">Pausing permanently revokes this grant and blocks every later trade under it.</Notice>}
+      {options?.pause && <Notice kind="warning">{permitRevocationCopy.confirmation}</Notice>}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Proposed but unexecuted actions are blocked once it confirms.</Notice>
     </OwnerTxDialog>
   );
