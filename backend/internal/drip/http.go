@@ -1,10 +1,12 @@
 package drip
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -29,15 +31,33 @@ const maxBody = 8 << 10
 type Handler struct {
 	s       *Service
 	origins map[string]bool
+	// Request limits, checked before any chain read or Turnstile call.
+	statusIP, statusAll, dripIP, dripAll *limiter
 }
 
 // Handler returns the HTTP API.
 func (s *Service) Handler() *Handler {
-	h := &Handler{s: s, origins: map[string]bool{}}
+	h := &Handler{s: s, origins: map[string]bool{},
+		statusIP: newLimiter(s.cfg.StatusPerIP), statusAll: newLimiter(s.cfg.StatusGlobal),
+		dripIP: newLimiter(s.cfg.DripPerIP), dripAll: newLimiter(s.cfg.DripGlobal)}
 	for _, o := range s.cfg.CORSOrigins {
 		h.origins[o] = true
 	}
 	return h
+}
+
+// throttle takes a token from the per-client and the global bucket for this route. It answers 429 and returns false
+// when either is empty.
+func (h *Handler) throttle(w http.ResponseWriter, r *http.Request, perIP, all *limiter) bool {
+	now := h.s.now()
+	ok, wait := perIP.allow(h.s.ipHash(h.clientIP(r)), now)
+	if ok {
+		ok, wait = all.allow("all", now)
+	}
+	if !ok {
+		writeErr(w, http.StatusTooManyRequests, "rate-limited", "too many requests; slow down", max(wait, time.Second))
+	}
+	return ok
 }
 
 // ServeHTTP implements http.Handler.
@@ -84,8 +104,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if method == http.MethodPost {
-		h.drip(w, r)
-	} else {
+		if h.throttle(w, r, h.dripIP, h.dripAll) {
+			h.drip(w, r)
+		}
+	} else if h.throttle(w, r, h.statusIP, h.statusAll) {
 		h.status(w, r)
 	}
 }
@@ -111,10 +133,11 @@ type dripRequest struct {
 }
 
 func (h *Handler) drip(w http.ResponseWriter, r *http.Request) {
-	ct := r.Header.Get("Content-Type")
-	if ct != "" && !strings.HasPrefix(strings.ToLower(ct), "application/json") {
-		writeErr(w, 415, "bad-request", "send Content-Type: application/json", 0)
-		return
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+			writeErr(w, 415, "bad-request", "send Content-Type: application/json", 0)
+			return
+		}
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
 	if err != nil || len(body) > maxBody {
@@ -122,9 +145,7 @@ func (h *Handler) drip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req dripRequest
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || dec.More() {
+	if err := decodeStrict(body, &req); err != nil {
 		writeErr(w, 400, "bad-request", "body must be {\"address\", \"turnstileToken\", optional \"idempotencyKey\"}", 0)
 		return
 	}
@@ -162,6 +183,40 @@ func (h *Handler) drip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, status, h.s.view(rec))
+}
+
+// decodeStrict decodes exactly one JSON object into v: no unknown fields, no repeated keys, nothing after it.
+func decodeStrict(body []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return errors.New("not an object")
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := t.(string)
+		key = strings.ToLower(key) // encoding/json matches field names case-insensitively
+		if seen[key] {
+			return errors.New("repeated key")
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return err
+		}
+	}
+	if _, err := dec.Token(); err != nil { // the closing brace
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("trailing data")
+	}
+	dec = json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {

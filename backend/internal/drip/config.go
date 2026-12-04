@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -140,6 +142,9 @@ type Settings struct {
 	PollInterval    time.Duration
 	// ResumeEvery is how often the worker retries pending drips, such as those held while paused.
 	ResumeEvery time.Duration
+	// Request limits per client IP and in total, checked before any chain read or Turnstile call. Not config keys:
+	// the defaults (DefaultStatusPerIP and the rest) apply; a zero PerMinute turns one off (tests only).
+	StatusPerIP, StatusGlobal, DripPerIP, DripGlobal RateLimit
 }
 
 // Token is a demo token with its per-drip amount in raw units. A nil Amount is filled from the faucet at startup.
@@ -182,12 +187,16 @@ func (c Config) Settings() (Settings, error) {
 		PauseFile: c.PauseFile, NativeSymbol: or(c.NativeSymbol, "HBAR"), CORSOrigins: c.CORSOrigins,
 		TrustCFIP: c.TrustCloudflareIP, Turnstile: c.Turnstile, Refuse: map[common.Address]bool{},
 		ExplorerTxURL: c.ExplorerTxURL, PollInterval: 2 * time.Second, ResumeEvery: 15 * time.Second,
+		StatusPerIP: DefaultStatusPerIP, StatusGlobal: DefaultStatusGlobal, DripPerIP: DefaultDripPerIP, DripGlobal: DefaultDripGlobal,
 	}
 	if !testnets[c.ChainID] {
 		return s, fmt.Errorf("chainId %d is not a supported testnet; the drip is testnet only", c.ChainID)
 	}
 	if c.RPCURL == "" || c.Listen == "" || c.StateDir == "" {
 		return s, errors.New("rpcUrl, listen and stateDir are required")
+	}
+	if c.TrustCloudflareIP && !proxyOnlyListen(c.Listen) {
+		return s, errors.New("trustCloudflareIP needs listen on a loopback, private or tailnet address reachable only through the tunnel; anyone who reaches a public listener can forge CF-Connecting-IP")
 	}
 	var err error
 	if s.NativeAmount, err = units.Parse(or(c.NativeAmount, "20"), nativeDecimals); err != nil {
@@ -284,6 +293,27 @@ func (c Config) Settings() (Settings, error) {
 		s.MaxQueue = 20
 	}
 	return s, nil
+}
+
+// tailnetV4 is Tailscale's IPv4 range (RFC 6598 shared address space).
+var tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
+
+// proxyOnlyListen reports whether a listen address can only be reached from the host or a private network: a loopback,
+// private or tailnet IP, or "localhost". A wildcard, a public IP, or another hostname is not.
+func proxyOnlyListen(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || tailnetV4.Contains(ip)
 }
 
 func or(v, d string) string {

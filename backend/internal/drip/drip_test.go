@@ -64,6 +64,11 @@ type fakeChain struct {
 	lagNonce *uint64
 	// estimateFailFrom, when non-zero, fails every gas estimate from that call on (1-based).
 	estimateFailFrom int
+	// codeReads counts CodeAt calls.
+	codeReads int
+	// priceReads counts SuggestGasPrice calls; onPrice, when set, runs (without the lock) after each one.
+	priceReads int
+	onPrice    func(n int)
 }
 
 func newFakeChain(hot common.Address) *fakeChain {
@@ -85,6 +90,7 @@ func newFakeChain(hot common.Address) *fakeChain {
 func (c *fakeChain) CodeAt(_ context.Context, a common.Address, _ *big.Int) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.codeReads++
 	if c.failRead {
 		return nil, errors.New("rpc down")
 	}
@@ -115,8 +121,13 @@ func (c *fakeChain) PendingNonceAt(ctx context.Context, a common.Address) (uint6
 
 func (c *fakeChain) SuggestGasPrice(context.Context) (*big.Int, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return new(big.Int).Set(c.gasPrice), nil
+	c.priceReads++
+	n, hook, p := c.priceReads, c.onPrice, new(big.Int).Set(c.gasPrice)
+	c.mu.Unlock()
+	if hook != nil {
+		hook(n)
+	}
+	return p, nil
 }
 
 func (c *fakeChain) EstimateGas(_ context.Context, msg ethereum.CallMsg) (uint64, error) {
@@ -282,6 +293,10 @@ type harness struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	logs   *syncBuffer
+	// tune, when set, adjusts the parsed settings (such as request limits) before the service starts.
+	tune func(*Settings)
+	// signer, when set, wraps the hot wallet signer.
+	wrapSigner func(exec.Signer) exec.Signer
 }
 
 type syncBuffer struct {
@@ -344,9 +359,18 @@ func (h *harness) start() {
 	}
 	set.PollInterval = 5 * time.Millisecond
 	set.ResumeEvery = 20 * time.Millisecond
+	// Status is read in tight loops below; TestStatusThrottle covers its limits. POST keeps the shipped defaults.
+	set.StatusPerIP, set.StatusGlobal = RateLimit{}, RateLimit{}
+	if h.tune != nil {
+		h.tune(&set)
+	}
 	h.logs = &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(h.logs, nil))
-	svc, err := New(context.Background(), set, h.chain, exec.NewKeySigner(h.key, big.NewInt(296)), h.ver, log, h.clk.now)
+	var signer exec.Signer = exec.NewKeySigner(h.key, big.NewInt(296))
+	if h.wrapSigner != nil {
+		signer = h.wrapSigner(signer)
+	}
+	svc, err := New(context.Background(), set, h.chain, signer, h.ver, log, h.clk.now)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -1056,7 +1080,6 @@ func TestShippedConfigLoads(t *testing.T) {
 	}
 }
 
-
 func (c *fakeChain) set(f func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1324,7 +1347,10 @@ func TestRedactsLoggedErrors(t *testing.T) {
 	red := &redact.Redactor{}
 	red.Add("https://rpc.example/key-abc123")
 	h.svc.SetRedactor(red)
-	h.chain.set(func() { h.chain.sendErr = errors.New("post https://rpc.example/key-abc123: timeout"); h.chain.hold = true })
+	h.chain.set(func() {
+		h.chain.sendErr = errors.New("post https://rpc.example/key-abc123: timeout")
+		h.chain.hold = true
+	})
 	h.drip(freshAddr(t).Hex(), "good", "203.0.113.7")
 	if strings.Contains(h.logs.String(), "key-abc123") {
 		t.Fatal("RPC URL in logs")

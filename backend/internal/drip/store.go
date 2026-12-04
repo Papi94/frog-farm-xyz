@@ -62,10 +62,10 @@ type Leg struct {
 	Amount   *big.Int        `json:"amount"`
 	Decimals uint8           `json:"decimals"`
 	// Gas is the planning estimate for the reservation.
-	Gas         uint64    `json:"gasEstimate"`
-	Status      string    `json:"status"`
-	Attempts    int       `json:"attempts"`
-	Nonce       *uint64   `json:"nonce,omitempty"`
+	Gas      uint64  `json:"gasEstimate"`
+	Status   string  `json:"status"`
+	Attempts int     `json:"attempts"`
+	Nonce    *uint64 `json:"nonce,omitempty"`
 	// PinnedNonce is the nonce of the first signature. Every later signature of this transfer reuses it.
 	PinnedNonce *uint64   `json:"pinnedNonce,omitempty"`
 	TxHash      string    `json:"txHash,omitempty"`
@@ -129,6 +129,7 @@ func (r *Record) counts() bool {
 type Store struct {
 	path    string
 	f       *os.File
+	lock    *os.File
 	records map[string]*Record
 	order   []string
 	salt    []byte
@@ -137,16 +138,28 @@ type Store struct {
 const (
 	logName  = "drips.jsonl"
 	saltName = "ip-salt"
+	lockName = "drip.lock"
 	// keepFor is how long finished drips are kept when the log is compacted at startup.
 	keepFor = 8 * 24 * time.Hour
 )
 
-// OpenStore loads the log, compacts it, and opens it for appending. A torn last line (a crash mid-write) is dropped.
-func OpenStore(dir string, now time.Time) (*Store, error) {
+// OpenStore takes the state directory's exclusive lock, loads the log, compacts it, and opens it for appending. A torn
+// last line (a crash mid-write) is dropped. A second store on the same directory, in this process or another, is
+// refused until the first is closed: two drips sharing a hot wallet would collide on nonces and could pay twice.
+func OpenStore(dir string, now time.Time) (st *Store, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, logName), records: map[string]*Record{}}
+	lock, err := lockDir(filepath.Join(dir, lockName))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			lock.Close()
+		}
+	}()
+	s := &Store{path: filepath.Join(dir, logName), records: map[string]*Record{}, lock: lock}
 	salt, err := loadSalt(filepath.Join(dir, saltName))
 	if err != nil {
 		return nil, err
@@ -304,8 +317,15 @@ func (s *Store) All() []*Record {
 	return out
 }
 
-// Close closes the log.
-func (s *Store) Close() error { return s.f.Close() }
+// Close closes the log and releases the state directory lock.
+func (s *Store) Close() error {
+	err := s.f.Close()
+	if s.lock != nil {
+		_ = s.lock.Close()
+		s.lock = nil
+	}
+	return err
+}
 
 func newID() string {
 	b := make([]byte, 12)
