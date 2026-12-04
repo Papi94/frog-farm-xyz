@@ -22,11 +22,14 @@ const (
 	NameJEV        = "jev"
 	NameMock       = "mock"
 	NameOpenRouter = "openrouter"
+	// NameRules marks an answer from an SDK rules strategy, which asks no model. Its model is the strategy's rulebook
+	// id, such as "trench-digger-1.0.0".
+	NameRules = "rules"
 )
 
 // KnownName reports whether name is a supported decision provider.
 func KnownName(name string) bool {
-	return name == NameJEV || name == NameMock || name == NameOpenRouter
+	return name == NameJEV || name == NameMock || name == NameOpenRouter || name == NameRules
 }
 
 // Answer is a provider's validated answer.

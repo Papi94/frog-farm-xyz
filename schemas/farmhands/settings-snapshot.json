@@ -1,139 +1,582 @@
 {
-  "schemaCommit": "38b2b2116eb44f25ca7a2108f0b78de3b02d7967",
-  "blobs": {
-    "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json": "3a074549b6da179360b95ceef930a5468105a334",
-    "schemas/examples/farmhands/balancer.v1/invalid/band-too-wide.json": "8963b527d3e6fe4e2ecb2c66c6c0f30e6f377ca3",
-    "schemas/examples/farmhands/balancer.v1/invalid/basket-empty.json": "3586fa4805a4ededc2b0c28d044e80297fff7ad2",
-    "schemas/examples/farmhands/balancer.v1/invalid/basket-too-long.json": "2bb3e1c8b0591603061ba4b953af0f937a24654c",
-    "schemas/examples/farmhands/balancer.v1/invalid/item-extra-field.json": "2903cbcdbd087f66314f53149b7dedada4170160",
-    "schemas/examples/farmhands/balancer.v1/invalid/item-missing-target.json": "1b6e143a556ccd9fddf21489f72b0fe839489433",
-    "schemas/examples/farmhands/balancer.v1/invalid/missing-band.json": "82e916bd2440a9785d963232a717e67f1accd953",
-    "schemas/examples/farmhands/balancer.v1/invalid/stable-target-100.json": "e5da1a779b663978978be7c431686b9d44abb852",
-    "schemas/examples/farmhands/balancer.v1/invalid/step-number.json": "33f0844afc5ec3fc48ecb22c2d167c37a28e337f",
-    "schemas/examples/farmhands/balancer.v1/invalid/target-zero.json": "76c21e29ef9951b16934e067fe27cfadc02d9c40",
-    "schemas/examples/farmhands/balancer.v1/invalid/wrong-rulebook.json": "fef545396e1d0cc3f442800c1b1b5853a6439470",
-    "schemas/examples/farmhands/balancer.v1/rules/amount-above-cap.json": "dcb8fddf33d2f21aaea55c419b6ab3d46c155115",
-    "schemas/examples/farmhands/balancer.v1/rules/asset-is-stable.json": "a265ebf34e23512e6a1ca8f73a7e5811e6e860da",
-    "schemas/examples/farmhands/balancer.v1/rules/band-outside-range.json": "b50d99da04724d6578fb1f893b20f777570588cd",
-    "schemas/examples/farmhands/balancer.v1/rules/basket-duplicate-asset.json": "fc79f9eebb648e45f9b43718675728b64b90391c",
-    "schemas/examples/farmhands/balancer.v1/rules/basket-sum.json": "4a25427f58ea7bdc5ca555e14ac56214c7f7e558",
-    "schemas/examples/farmhands/balancer.v1/rules/permit-ok.json": "9b457e878f3774c86b2dd389b78ae28b6d19b42c",
-    "schemas/examples/farmhands/balancer.v1/rules/sell-not-granted.json": "ba4da5e54d68cbd8ee12a9f03952e82d664e41f8",
-    "schemas/examples/farmhands/balancer.v1/rules/several-issues.json": "ca07b8346e72f3e6bbaf2c8323010a07c300b99d",
-    "schemas/examples/farmhands/balancer.v1/valid/base-three-assets.json": "1065de85f1efe74339f4b5087dd83ee99eb0d564",
-    "schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json": "5f41b4d57cd715f16eccbee8b0d928bd33dfaf52",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/asset-as-object.json": "13a23f539f31abb1dcb9b02f60744bb5fd57f805",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/asset-checksummed.json": "2ef4a553a831210633822de4cd94c828ff8aca47",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/assets-empty.json": "e74c9433cede62438fa434427fc949b431c4140e",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/assets-too-many.json": "7948e9bc7e067e6359c923582128d77cd5e0de44",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-exponent.json": "f83815b171d255b757b333b9cee6f416b60d4602",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-leading-zero.json": "8216f4742960a7373314e0ac60218fdcb8fd1473",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-negative.json": "3e85da26ae473d8d31a83dbb2ed5fb00340d9fc8",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-number.json": "b508db705e3608fadf767eb8049dceba97015366",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-trailing-zero.json": "16a7be965f156bdfbc1d3e4ef08c32160d06414a",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-zero.json": "2b5dc0db95820f55cd16b2b687cb156b9c1283b8",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/carries-grant-ids.json": "fd85bf16f24a37936c81c6c52289fc0a14b24f15",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/carries-sell.json": "50efe36fd888a24ba6a967c36876afb006b723e8",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/carries-vault.json": "752cb362e9bd2e755bc06ebb457bd6b25932d345",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/chain-id-string.json": "83deace6bc9e399c2a47d1e34cc6f0c333c03018",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/chain-id-zero.json": "42dfa763d4a2f4966c997e244223aa62ebd5777a",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/cooldown-fractional.json": "9041669a314150a0d665f583f4fb6f674a91b315",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/cooldown-zero.json": "f48c12d23b0b9f7aa5652bd8dfeaa56c79a840fe",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/max-buys-25.json": "bb1254d9bafcb90d47e96b600a62389f1af13a10",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/max-buys-zero.json": "b36ce209d7200e352212f654337cc6b7c3930b89",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/missing-price-source.json": "d2192ee8827cf9024e261edd0e564f5ead2dc56c",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/missing-rulebook.json": "63f71de46dbb4411067bc16ffb21e302fcd569aa",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/missing-source-gap.json": "5d8a41308134c5666c3cf7d59fb71fe090791789",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/multiplier-above-3.json": "44c62f8fe0124b2e90204b0619d3c5ed8ef06016",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/multiplier-one.json": "58719b65da16fd55f4e8ef3591f7cf0be5a919db",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/old-steady-buyer-name.json": "f2b61a570dba0c424038d48077430a7bafb59bca",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/price-source-unknown.json": "9d35aaa98b934b2efc4b6a9548fa558fca0b0ddb",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/schema-version-2.json": "85e01a87132b6c7b0f90fcc97fc6a8b59fdd47d4",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/schema-version-number.json": "be3a18871440ebebb57620a6c63741ab7d52b73b",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/source-gap-too-large.json": "c23fd779a31a18649d479e07b3df400d9cb28c30",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/source-gap-zero.json": "ac417f814283374b26f945a19b60fd029fa44760",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-avg-days-fractional.json": "a29ad00b8d3e611a5fc884c6997106032636c243",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-avg-pct-below-1.json": "065f413a34246db751947a57a0a0e759ad7b91d3",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-too-large.json": "f5f7fb50409423440f83a0053bb31312ccf96d3c",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-too-small.json": "d31affce787100c436ba0a260b8a6ecb0d2bd5ae",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-with-days.json": "9a2af0bdd10fbffd206cf04c0807f5eb0c80381e",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-days-91.json": "4e9ee253ac62771e799c86453f7bae7382176d35",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-days-zero.json": "bfe42613a84dc026bb3a3cc06f102f6ec6df4822",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-missing-days.json": "0e7bc56c6b0acb43399842312a1890614a7f1491",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-pct-81.json": "13ea68ce507b2cdf2946bd1974e09512b0beb97a",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-pct-string.json": "6dac0d50da473be0015355a9b3641e102f6fb723",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-unknown-kind.json": "42e37be0b27fe69853ae5bdb7f0ad95feacdd757",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/triggers-empty.json": "b315b6d0e3c74db431d8709c8884f5e4b3759dc0",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/triggers-too-many.json": "30b393014a294b7812298250fb055799391c0f79",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/unknown-rulebook.json": "633399c214439efe5b35181f54a5ae8cc8bc2b5a",
-    "schemas/examples/farmhands/trench-digger.v1/invalid/wrong-farmhand.json": "ad462c0ea52d904888f247cbd4d650948afc7a1a",
-    "schemas/examples/farmhands/trench-digger.v1/rules/amount-above-cap.json": "94c4b07bc2218f443c265de84ff0f7ec2c9f9bb5",
-    "schemas/examples/farmhands/trench-digger.v1/rules/amount-precision.json": "d37d042551124d8b2466d95a21493a1c0a7957fd",
-    "schemas/examples/farmhands/trench-digger.v1/rules/asset-duplicate.json": "a1a690672a23aa47eb73339d92c02a96548e252b",
-    "schemas/examples/farmhands/trench-digger.v1/rules/asset-is-stable.json": "198a001ae563dd2ca23bb3a14324194796101803",
-    "schemas/examples/farmhands/trench-digger.v1/rules/basket-per-asset-caps.json": "4992996024125043f3bfd3189225e5563221774c",
-    "schemas/examples/farmhands/trench-digger.v1/rules/basket-per-asset.json": "297ea0a5b820c749711dfdf912240ae3c6b74bb0",
-    "schemas/examples/farmhands/trench-digger.v1/rules/buy-grant-expired.json": "56f7f76b5826d141a3263998eb06ea834b3e4e48",
-    "schemas/examples/farmhands/trench-digger.v1/rules/buy-grant-revoked.json": "aa568b1421d6b6d3bfebe332afca2ae6ab6fd4f0",
-    "schemas/examples/farmhands/trench-digger.v1/rules/buy-not-granted.json": "154b597a0a8536f8b9376238d67dc96ea34949c6",
-    "schemas/examples/farmhands/trench-digger.v1/rules/chain-mismatch.json": "9d7e191190524664217c6b9324b779c8e6538407",
-    "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-above-cap.json": "b8c217704729a97ac0a1e5de7e9544950661692d",
-    "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-at-cap.json": "416028f9c1e8322aa9d4040d164e80ee68b315e8",
-    "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-fits.json": "ccc9a71c43f5a56aa553eb373b0f6cb199f60165",
-    "schemas/examples/farmhands/trench-digger.v1/rules/latest-grant-wins.json": "d3cdc6515c1cc661ef12d189b54af5df412529e2",
-    "schemas/examples/farmhands/trench-digger.v1/rules/max-buys-above-rate.json": "42ec7e5880a53350401038e6020b3aefbebf583e",
-    "schemas/examples/farmhands/trench-digger.v1/rules/max-buys-long-window.json": "8cd17808fe8474753ccba3125d0d40c63c5ae0e5",
-    "schemas/examples/farmhands/trench-digger.v1/rules/no-permit-context-free-ok.json": "27f0db50dd19b54d894e8957ace15758c9ac9606",
-    "schemas/examples/farmhands/trench-digger.v1/rules/permit-ok.json": "ce90bda34ef507c84f2dfb7a4dfdb625b8c30d03",
-    "schemas/examples/farmhands/trench-digger.v1/rules/trigger-duplicate.json": "7b68635e062a65e2f4768dddc6861d09917ba3af",
-    "schemas/examples/farmhands/trench-digger.v1/rules/triggers-same-kind-other-days.json": "6a76360c82458447ebd110bc79e5043cf60415c1",
-    "schemas/examples/farmhands/trench-digger.v1/valid/base-bounds.json": "967ea047b51b6b431f98c54d3d3735cc16f6f4b7",
-    "schemas/examples/farmhands/trench-digger.v1/valid/hedera-basket-all-triggers.json": "9700267a0179afdf3078bc5549d46883b7ff9947",
-    "schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json": "2c1efbdfc7c06b2d1da87a8e8d3e9bb0a20ea6bc",
-    "schemas/examples/farmhands/trench-digger.v1/valid/lower-bounds.json": "9b0d8c48c154ebd10bf9db3fc39789bddca97a86",
-    "schemas/examples/farmhands/weathervane.v1/invalid/basket-empty.json": "819bccceea52210cf9fc490e3588170461f6eedc",
-    "schemas/examples/farmhands/weathervane.v1/invalid/carries-model-id.json": "37f9219f0f714f881e03268e19e4cda52dec7539",
-    "schemas/examples/farmhands/weathervane.v1/invalid/chain-id-too-large.json": "84c47d4f811fd671770d5ecab1ce3eb5989cd21e",
-    "schemas/examples/farmhands/weathervane.v1/invalid/comfort-unknown.json": "ea0d6c0a398cf0fa8d8cd42085e2eb07b7de0062",
-    "schemas/examples/farmhands/weathervane.v1/invalid/decision-model-live.json": "1a4484cd30e6710d4bd3fe1da84973ac7bd3018c",
-    "schemas/examples/farmhands/weathervane.v1/invalid/execution-unknown.json": "8fc42a9b2d9161b38564b390aa5dab7ac77ba560",
-    "schemas/examples/farmhands/weathervane.v1/invalid/item-missing-trim.json": "ef37c1f074533b87c28d12b557747acd6e9c04e7",
-    "schemas/examples/farmhands/weathervane.v1/invalid/missing-comfort.json": "c5bdb4db8f274eb51327d43f2aca9a70c211f89d",
-    "schemas/examples/farmhands/weathervane.v1/invalid/news-caution-off.json": "8ab69ab3dc78e6c3f5ef41d6bd33bbb55f9cba21",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-bidi-override.json": "88b402f50762c003c746815e3aaf1eb6ef416bb2",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-bom.json": "3f4fab7a5d61d179e0a3fa3bb3fdc415e275f9b7",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-c1-control.json": "617a1f99e6ec7e681ebf12c6b2ac03f65f499792",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-control-char.json": "a36c2a637cd5e4398d9a02a180f4df206ddcaf3a",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-empty.json": "2f4e8e6716f955153353a8a07da798f2a5f676cd",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-leading-space.json": "7a2ddea2dd1f4ebd945ee5c165040429daac5c7d",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-newline.json": "d40ae1a0c877ff23e53fa68a732c5d3a944c86bd",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-too-long.json": "bf3deb101ef9cb5a9431e499b0f9fccaac722784",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-trailing-space.json": "37d7b8c88bf380f8c7cd7fc0e52050716ba6bbf0",
-    "schemas/examples/farmhands/weathervane.v1/invalid/notes-zero-width.json": "00f1611f61559b01f20454c1f3f8ddd6b516ab87",
-    "schemas/examples/farmhands/weathervane.v1/invalid/stable-checksummed.json": "f4074f069219ddb21a532b8661f0e3fa785a97a7",
-    "schemas/examples/farmhands/weathervane.v1/invalid/target-above-60.json": "3e3a26494d56c04971649404d2f9ee1d0ce685bd",
-    "schemas/examples/farmhands/weathervane.v1/invalid/target-below-5.json": "419274afeaa90718cb1bc7a286031756631d6f69",
-    "schemas/examples/farmhands/weathervane.v1/invalid/target-fractional.json": "dbca7a4f9c68d59d6260e01e65589307497f727d",
-    "schemas/examples/farmhands/weathervane.v1/invalid/trim-above-80.json": "9d1689a18826c8cfbf8a9371062c25c77cb261bd",
-    "schemas/examples/farmhands/weathervane.v1/rules/asset-is-stable.json": "6ca0288fb86655d66ce20710f3e96a64a990ccf1",
-    "schemas/examples/farmhands/weathervane.v1/rules/basket-duplicate-asset.json": "d8433f818c195312db8b744a929f06dfa93d3af3",
-    "schemas/examples/farmhands/weathervane.v1/rules/basket-target-total.json": "95c6a053d25853f976f33989978d7da6cefcccca",
-    "schemas/examples/farmhands/weathervane.v1/rules/buy-not-granted.json": "c73ea616b5cff44b06f8df3db65e073c191d791c",
-    "schemas/examples/farmhands/weathervane.v1/rules/chain-mismatch.json": "310008d99917ffd6ace589ee2f95e903405fac77",
-    "schemas/examples/farmhands/weathervane.v1/rules/execution-unavailable.json": "9b56a22bd455e576381086d0d6c120555ea7ea79",
-    "schemas/examples/farmhands/weathervane.v1/rules/permit-ok.json": "27f540dfff8cc2bf033cdb09ba508273058c26fb",
-    "schemas/examples/farmhands/weathervane.v1/rules/sell-not-granted.json": "a693da37c0deca5a3cf9044df3a7e7a837d7cb59",
-    "schemas/examples/farmhands/weathervane.v1/rules/trim-not-above-target.json": "cb488595d3202212dee5f4546d198ec7bcbb26d2",
-    "schemas/examples/farmhands/weathervane.v1/valid/base-basket.json": "9bd7e98c4b68bbc854bc671daca0f6a68383291c",
-    "schemas/examples/farmhands/weathervane.v1/valid/bounds.json": "a0683ce2eab0bbf802688220b115e1a6e92ee504",
-    "schemas/examples/farmhands/weathervane.v1/valid/hedera-btc-eth-notes.json": "986c6925704e33265894e345c51d102410c6e1b2",
-    "schemas/examples/farmhands/weathervane.v1/valid/hedera-btc.json": "5b39d1812ad7fc64aa96d3008bce4d1f7d082da5",
-    "schemas/examples/farmhands/weathervane.v1/valid/notes-280-astral.json": "8afa25f251c6a1e3bab405b8ab9590c6c442f108",
-    "schemas/farmhands/README.md": "007b70381f52b4f8bde95d10554c2aef6c36199b",
-    "schemas/farmhands/balancer.v1.schema.json": "b88627212e6ad8688763eaab00514523da1b77c1",
-    "schemas/farmhands/trench-digger.v1.schema.json": "adec43e15752d327ebe2abf56446c11e42dea030",
-    "schemas/farmhands/vectors.json": "be4057da7be816e63f77eb1f40490270b88ca18d",
-    "schemas/farmhands/weathervane.v1.schema.json": "9857b8bdd9c19ef31e998c8475c4b1631a523ab9"
-  },
-  "vectorCommit": "cf538223389c8d8d3b54cf8cd22d47d4c0fb02eb"
+  "schemaCommit": "49a6d2d6fca08739ad9dd8bbb5119f3855829e06",
+  "blobs": [
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-narrow.json",
+      "gitBlob": "3a074549b6da179360b95ceef930a5468105a334"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/band-too-wide.json",
+      "gitBlob": "8963b527d3e6fe4e2ecb2c66c6c0f30e6f377ca3"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/basket-empty.json",
+      "gitBlob": "3586fa4805a4ededc2b0c28d044e80297fff7ad2"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/basket-too-long.json",
+      "gitBlob": "2bb3e1c8b0591603061ba4b953af0f937a24654c"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/item-extra-field.json",
+      "gitBlob": "2903cbcdbd087f66314f53149b7dedada4170160"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/item-missing-target.json",
+      "gitBlob": "1b6e143a556ccd9fddf21489f72b0fe839489433"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/missing-band.json",
+      "gitBlob": "82e916bd2440a9785d963232a717e67f1accd953"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/stable-target-100.json",
+      "gitBlob": "e5da1a779b663978978be7c431686b9d44abb852"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/step-number.json",
+      "gitBlob": "33f0844afc5ec3fc48ecb22c2d167c37a28e337f"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/target-zero.json",
+      "gitBlob": "76c21e29ef9951b16934e067fe27cfadc02d9c40"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/invalid/wrong-rulebook.json",
+      "gitBlob": "fef545396e1d0cc3f442800c1b1b5853a6439470"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/amount-above-cap.json",
+      "gitBlob": "dcb8fddf33d2f21aaea55c419b6ab3d46c155115"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/asset-is-stable.json",
+      "gitBlob": "a265ebf34e23512e6a1ca8f73a7e5811e6e860da"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/band-outside-range.json",
+      "gitBlob": "b50d99da04724d6578fb1f893b20f777570588cd"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/basket-duplicate-asset.json",
+      "gitBlob": "fc79f9eebb648e45f9b43718675728b64b90391c"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/basket-sum.json",
+      "gitBlob": "4a25427f58ea7bdc5ca555e14ac56214c7f7e558"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/permit-ok.json",
+      "gitBlob": "9b457e878f3774c86b2dd389b78ae28b6d19b42c"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/sell-not-granted.json",
+      "gitBlob": "ba4da5e54d68cbd8ee12a9f03952e82d664e41f8"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/rules/several-issues.json",
+      "gitBlob": "ca07b8346e72f3e6bbaf2c8323010a07c300b99d"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/valid/base-three-assets.json",
+      "gitBlob": "1065de85f1efe74339f4b5087dd83ee99eb0d564"
+    },
+    {
+      "path": "schemas/examples/farmhands/balancer.v1/valid/hedera-half-btc.json",
+      "gitBlob": "5f41b4d57cd715f16eccbee8b0d928bd33dfaf52"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/asset-as-object.json",
+      "gitBlob": "13a23f539f31abb1dcb9b02f60744bb5fd57f805"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/asset-checksummed.json",
+      "gitBlob": "2ef4a553a831210633822de4cd94c828ff8aca47"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/assets-empty.json",
+      "gitBlob": "e74c9433cede62438fa434427fc949b431c4140e"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/assets-too-many.json",
+      "gitBlob": "7948e9bc7e067e6359c923582128d77cd5e0de44"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-exponent.json",
+      "gitBlob": "f83815b171d255b757b333b9cee6f416b60d4602"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-leading-zero.json",
+      "gitBlob": "8216f4742960a7373314e0ac60218fdcb8fd1473"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-negative.json",
+      "gitBlob": "3e85da26ae473d8d31a83dbb2ed5fb00340d9fc8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-number.json",
+      "gitBlob": "b508db705e3608fadf767eb8049dceba97015366"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-trailing-zero.json",
+      "gitBlob": "16a7be965f156bdfbc1d3e4ef08c32160d06414a"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/buy-size-zero.json",
+      "gitBlob": "2b5dc0db95820f55cd16b2b687cb156b9c1283b8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/carries-grant-ids.json",
+      "gitBlob": "fd85bf16f24a37936c81c6c52289fc0a14b24f15"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/carries-sell.json",
+      "gitBlob": "50efe36fd888a24ba6a967c36876afb006b723e8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/carries-vault.json",
+      "gitBlob": "752cb362e9bd2e755bc06ebb457bd6b25932d345"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/chain-id-string.json",
+      "gitBlob": "83deace6bc9e399c2a47d1e34cc6f0c333c03018"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/chain-id-zero.json",
+      "gitBlob": "42dfa763d4a2f4966c997e244223aa62ebd5777a"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/cooldown-fractional.json",
+      "gitBlob": "9041669a314150a0d665f583f4fb6f674a91b315"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/cooldown-zero.json",
+      "gitBlob": "f48c12d23b0b9f7aa5652bd8dfeaa56c79a840fe"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/max-buys-25.json",
+      "gitBlob": "bb1254d9bafcb90d47e96b600a62389f1af13a10"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/max-buys-zero.json",
+      "gitBlob": "b36ce209d7200e352212f654337cc6b7c3930b89"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/missing-price-source.json",
+      "gitBlob": "d2192ee8827cf9024e261edd0e564f5ead2dc56c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/missing-rulebook.json",
+      "gitBlob": "63f71de46dbb4411067bc16ffb21e302fcd569aa"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/missing-source-gap.json",
+      "gitBlob": "5d8a41308134c5666c3cf7d59fb71fe090791789"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/multiplier-above-3.json",
+      "gitBlob": "44c62f8fe0124b2e90204b0619d3c5ed8ef06016"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/multiplier-one.json",
+      "gitBlob": "58719b65da16fd55f4e8ef3591f7cf0be5a919db"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/old-steady-buyer-name.json",
+      "gitBlob": "f2b61a570dba0c424038d48077430a7bafb59bca"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/price-source-unknown.json",
+      "gitBlob": "9d35aaa98b934b2efc4b6a9548fa558fca0b0ddb"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/schema-version-2.json",
+      "gitBlob": "85e01a87132b6c7b0f90fcc97fc6a8b59fdd47d4"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/schema-version-number.json",
+      "gitBlob": "be3a18871440ebebb57620a6c63741ab7d52b73b"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/source-gap-too-large.json",
+      "gitBlob": "c23fd779a31a18649d479e07b3df400d9cb28c30"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/source-gap-zero.json",
+      "gitBlob": "ac417f814283374b26f945a19b60fd029fa44760"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-avg-days-fractional.json",
+      "gitBlob": "a29ad00b8d3e611a5fc884c6997106032636c243"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-avg-pct-below-1.json",
+      "gitBlob": "065f413a34246db751947a57a0a0e759ad7b91d3"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-too-large.json",
+      "gitBlob": "f5f7fb50409423440f83a0053bb31312ccf96d3c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-too-small.json",
+      "gitBlob": "d31affce787100c436ba0a260b8a6ecb0d2bd5ae"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-drop-with-days.json",
+      "gitBlob": "9a2af0bdd10fbffd206cf04c0807f5eb0c80381e"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-days-91.json",
+      "gitBlob": "4e9ee253ac62771e799c86453f7bae7382176d35"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-days-zero.json",
+      "gitBlob": "bfe42613a84dc026bb3a3cc06f102f6ec6df4822"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-missing-days.json",
+      "gitBlob": "0e7bc56c6b0acb43399842312a1890614a7f1491"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-high-pct-81.json",
+      "gitBlob": "13ea68ce507b2cdf2946bd1974e09512b0beb97a"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-pct-string.json",
+      "gitBlob": "6dac0d50da473be0015355a9b3641e102f6fb723"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/trigger-unknown-kind.json",
+      "gitBlob": "42e37be0b27fe69853ae5bdb7f0ad95feacdd757"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/triggers-empty.json",
+      "gitBlob": "b315b6d0e3c74db431d8709c8884f5e4b3759dc0"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/triggers-too-many.json",
+      "gitBlob": "30b393014a294b7812298250fb055799391c0f79"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/unknown-rulebook.json",
+      "gitBlob": "633399c214439efe5b35181f54a5ae8cc8bc2b5a"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/invalid/wrong-farmhand.json",
+      "gitBlob": "ad462c0ea52d904888f247cbd4d650948afc7a1a"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/amount-above-cap.json",
+      "gitBlob": "94c4b07bc2218f443c265de84ff0f7ec2c9f9bb5"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/amount-precision.json",
+      "gitBlob": "d37d042551124d8b2466d95a21493a1c0a7957fd"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/asset-duplicate.json",
+      "gitBlob": "a1a690672a23aa47eb73339d92c02a96548e252b"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/asset-is-stable.json",
+      "gitBlob": "198a001ae563dd2ca23bb3a14324194796101803"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/basket-per-asset-caps.json",
+      "gitBlob": "4992996024125043f3bfd3189225e5563221774c"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/basket-per-asset.json",
+      "gitBlob": "297ea0a5b820c749711dfdf912240ae3c6b74bb0"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/buy-grant-expired.json",
+      "gitBlob": "56f7f76b5826d141a3263998eb06ea834b3e4e48"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/buy-grant-revoked.json",
+      "gitBlob": "aa568b1421d6b6d3bfebe332afca2ae6ab6fd4f0"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/buy-not-granted.json",
+      "gitBlob": "154b597a0a8536f8b9376238d67dc96ea34949c6"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/chain-mismatch.json",
+      "gitBlob": "9d7e191190524664217c6b9324b779c8e6538407"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-above-cap.json",
+      "gitBlob": "b8c217704729a97ac0a1e5de7e9544950661692d"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-at-cap.json",
+      "gitBlob": "416028f9c1e8322aa9d4040d164e80ee68b315e8"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/deeper-tier-fits.json",
+      "gitBlob": "ccc9a71c43f5a56aa553eb373b0f6cb199f60165"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/feed-answer-invalid.json",
+      "gitBlob": "d59ef495354e053201ed1c2c0174ffe754088483"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/feed-stale.json",
+      "gitBlob": "03fbe45727c3dad277fa97e78c3a1987c2cd7f51"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/latest-grant-wins.json",
+      "gitBlob": "d3cdc6515c1cc661ef12d189b54af5df412529e2"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/max-buys-above-rate.json",
+      "gitBlob": "42ec7e5880a53350401038e6020b3aefbebf583e"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/max-buys-long-window.json",
+      "gitBlob": "8cd17808fe8474753ccba3125d0d40c63c5ae0e5"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/no-permit-context-free-ok.json",
+      "gitBlob": "27f0db50dd19b54d894e8957ace15758c9ac9606"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/oracle-check-disabled.json",
+      "gitBlob": "3547cab58e22589ee457f61250c9dc32e99bd3f4"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/permit-ok.json",
+      "gitBlob": "ce90bda34ef507c84f2dfb7a4dfdb625b8c30d03"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/spread-above-default.json",
+      "gitBlob": "48d84110e5b240c1f7f6fac3c0cafac34686e6f5"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/staleness-above-default.json",
+      "gitBlob": "755abf7ec4260366157f631ceb179758dd829ef7"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/token-missing.json",
+      "gitBlob": "08c100e30f987b090a1bfd90d824cfd63892c666"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/token-not-allowed.json",
+      "gitBlob": "760f68815a7a93563a856567da458015b882b4cc"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/tokens-config-only.json",
+      "gitBlob": "65109555ab2d58ab57eaf251903bfa3f091038e0"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/tokens-ok.json",
+      "gitBlob": "0e43108bc400c50e17382d42f972a6aacb6df267"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/tokens-rule-order.json",
+      "gitBlob": "092405a33c99253fec948816c4351481dfe2cc00"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/trigger-duplicate.json",
+      "gitBlob": "7b68635e062a65e2f4768dddc6861d09917ba3af"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/rules/triggers-same-kind-other-days.json",
+      "gitBlob": "6a76360c82458447ebd110bc79e5043cf60415c1"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/valid/base-bounds.json",
+      "gitBlob": "967ea047b51b6b431f98c54d3d3735cc16f6f4b7"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/valid/hedera-basket-all-triggers.json",
+      "gitBlob": "9700267a0179afdf3078bc5549d46883b7ff9947"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/valid/hedera-btc-drop.json",
+      "gitBlob": "2c1efbdfc7c06b2d1da87a8e8d3e9bb0a20ea6bc"
+    },
+    {
+      "path": "schemas/examples/farmhands/trench-digger.v1/valid/lower-bounds.json",
+      "gitBlob": "9b0d8c48c154ebd10bf9db3fc39789bddca97a86"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/basket-empty.json",
+      "gitBlob": "819bccceea52210cf9fc490e3588170461f6eedc"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/carries-model-id.json",
+      "gitBlob": "37f9219f0f714f881e03268e19e4cda52dec7539"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/chain-id-too-large.json",
+      "gitBlob": "84c47d4f811fd671770d5ecab1ce3eb5989cd21e"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/comfort-unknown.json",
+      "gitBlob": "ea0d6c0a398cf0fa8d8cd42085e2eb07b7de0062"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/decision-model-live.json",
+      "gitBlob": "1a4484cd30e6710d4bd3fe1da84973ac7bd3018c"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/execution-unknown.json",
+      "gitBlob": "8fc42a9b2d9161b38564b390aa5dab7ac77ba560"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/item-missing-trim.json",
+      "gitBlob": "ef37c1f074533b87c28d12b557747acd6e9c04e7"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/missing-comfort.json",
+      "gitBlob": "c5bdb4db8f274eb51327d43f2aca9a70c211f89d"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/news-caution-off.json",
+      "gitBlob": "8ab69ab3dc78e6c3f5ef41d6bd33bbb55f9cba21"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-bidi-override.json",
+      "gitBlob": "88b402f50762c003c746815e3aaf1eb6ef416bb2"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-bom.json",
+      "gitBlob": "3f4fab7a5d61d179e0a3fa3bb3fdc415e275f9b7"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-c1-control.json",
+      "gitBlob": "617a1f99e6ec7e681ebf12c6b2ac03f65f499792"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-control-char.json",
+      "gitBlob": "a36c2a637cd5e4398d9a02a180f4df206ddcaf3a"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-empty.json",
+      "gitBlob": "2f4e8e6716f955153353a8a07da798f2a5f676cd"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-leading-space.json",
+      "gitBlob": "7a2ddea2dd1f4ebd945ee5c165040429daac5c7d"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-newline.json",
+      "gitBlob": "d40ae1a0c877ff23e53fa68a732c5d3a944c86bd"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-too-long.json",
+      "gitBlob": "bf3deb101ef9cb5a9431e499b0f9fccaac722784"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-trailing-space.json",
+      "gitBlob": "37d7b8c88bf380f8c7cd7fc0e52050716ba6bbf0"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/notes-zero-width.json",
+      "gitBlob": "00f1611f61559b01f20454c1f3f8ddd6b516ab87"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/stable-checksummed.json",
+      "gitBlob": "f4074f069219ddb21a532b8661f0e3fa785a97a7"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/target-above-60.json",
+      "gitBlob": "3e3a26494d56c04971649404d2f9ee1d0ce685bd"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/target-below-5.json",
+      "gitBlob": "419274afeaa90718cb1bc7a286031756631d6f69"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/target-fractional.json",
+      "gitBlob": "dbca7a4f9c68d59d6260e01e65589307497f727d"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/invalid/trim-above-80.json",
+      "gitBlob": "9d1689a18826c8cfbf8a9371062c25c77cb261bd"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/asset-is-stable.json",
+      "gitBlob": "6ca0288fb86655d66ce20710f3e96a64a990ccf1"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/basket-duplicate-asset.json",
+      "gitBlob": "d8433f818c195312db8b744a929f06dfa93d3af3"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/basket-target-total.json",
+      "gitBlob": "95c6a053d25853f976f33989978d7da6cefcccca"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/basket-token-oracle-disabled.json",
+      "gitBlob": "fa302674cfb68f4ad9f07579ff8ce475e43fafb2"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/buy-not-granted.json",
+      "gitBlob": "c73ea616b5cff44b06f8df3db65e073c191d791c"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/chain-mismatch.json",
+      "gitBlob": "310008d99917ffd6ace589ee2f95e903405fac77"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/execution-unavailable.json",
+      "gitBlob": "9b56a22bd455e576381086d0d6c120555ea7ea79"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/permit-ok.json",
+      "gitBlob": "27f540dfff8cc2bf033cdb09ba508273058c26fb"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/sell-not-granted.json",
+      "gitBlob": "a693da37c0deca5a3cf9044df3a7e7a837d7cb59"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/rules/trim-not-above-target.json",
+      "gitBlob": "cb488595d3202212dee5f4546d198ec7bcbb26d2"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/valid/base-basket.json",
+      "gitBlob": "9bd7e98c4b68bbc854bc671daca0f6a68383291c"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/valid/bounds.json",
+      "gitBlob": "a0683ce2eab0bbf802688220b115e1a6e92ee504"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/valid/hedera-btc-eth-notes.json",
+      "gitBlob": "986c6925704e33265894e345c51d102410c6e1b2"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/valid/hedera-btc.json",
+      "gitBlob": "5b39d1812ad7fc64aa96d3008bce4d1f7d082da5"
+    },
+    {
+      "path": "schemas/examples/farmhands/weathervane.v1/valid/notes-280-astral.json",
+      "gitBlob": "8afa25f251c6a1e3bab405b8ab9590c6c442f108"
+    },
+    {
+      "path": "schemas/farmhands/README.md",
+      "gitBlob": "2ff3087320754dbeb82f6d72dc107b12e4b3f8be"
+    },
+    {
+      "path": "schemas/farmhands/balancer.v1.schema.json",
+      "gitBlob": "b88627212e6ad8688763eaab00514523da1b77c1"
+    },
+    {
+      "path": "schemas/farmhands/trench-digger.v1.schema.json",
+      "gitBlob": "95d6aecabd11780730c7c761913679545cc2949c"
+    },
+    {
+      "path": "schemas/farmhands/vectors.json",
+      "gitBlob": "be4057da7be816e63f77eb1f40490270b88ca18d"
+    },
+    {
+      "path": "schemas/farmhands/weathervane.v1.schema.json",
+      "gitBlob": "9857b8bdd9c19ef31e998c8475c4b1631a523ab9"
+    }
+  ],
+  "vectorCommit": "49a6d2d6fca08739ad9dd8bbb5119f3855829e06"
 }

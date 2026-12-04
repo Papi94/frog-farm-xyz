@@ -1,3 +1,5 @@
+import { zeroAddress } from "viem";
+import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS } from "@/config/chains";
 import { formatTokenAmount, parseAmount } from "@/lib/format";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
@@ -12,8 +14,17 @@ export type SettingsPermitGrant = {
   grantId: string; in: string; out: string; maxAmountPerTrade: string; totalBudget: string; expiry: number;
   revoked: boolean; maxExecutionsPerWindow: number; windowSeconds: number;
 };
+export type SettingsPermitToken = {
+  address: string;
+  allowed: boolean;
+  oracleCheckDisabled: boolean;
+  feed: string;
+  maxSpreadBps: number;
+  maxStaleness: number;
+} & ({ feedUpdatedAt?: undefined; feedAnswer?: undefined } | { feedUpdatedAt: number; feedAnswer: string });
 export type SettingsPermitContext = {
-  chainId: number; now: number; stableDecimals: number; grants: readonly SettingsPermitGrant[];
+  chainId: number; now: number; stableDecimals?: number; grants: readonly SettingsPermitGrant[];
+  tokens?: readonly SettingsPermitToken[];
 };
 type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: SettingsPermitContext }
   | SettingsPermitContext;
@@ -45,6 +56,49 @@ function getTypedSettings(input: unknown): SettingsValidation {
     }] };
   }
   return { ok: true, settings: input as FarmhandSettings };
+}
+
+const tokenRules = {
+  "token-not-allowed": "Whitelist this token in the vault.",
+  "oracle-check-disabled": "Enable the oracle check and configure a feed for this token.",
+  "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
+  "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
+  "feed-stale": "The token’s price feed is stale.",
+  "feed-answer-invalid": "The token’s price feed must return a positive answer.",
+} as const;
+
+function permitTokenIssues(
+  stable: string, assets: readonly { token: string; path: string }[], permit?: SettingsPermitContext,
+): SettingsIssue[] {
+  if (!permit || !permit.tokens) return [];
+  const ranked = new Map<keyof typeof tokenRules, string[]>();
+  const add = (code: keyof typeof tokenRules, path: string) => {
+    const paths = ranked.get(code);
+    if (paths) paths.push(path);
+    else ranked.set(code, [path]);
+  };
+  for (const { token, path } of [{ token: stable, path: "/stable" }, ...assets]) {
+    const setting = permit.tokens.find(({ address }) => address.toLowerCase() === token);
+    if (!setting?.allowed) {
+      add("token-not-allowed", path);
+      continue;
+    }
+    if (setting.oracleCheckDisabled || setting.feed.toLowerCase() === zeroAddress) {
+      add("oracle-check-disabled", path);
+      continue;
+    }
+    if (setting.maxSpreadBps > DEFAULT_SPREAD_BPS) add("spread-above-default", path);
+    if (setting.maxStaleness === 0 || setting.maxStaleness > DEFAULT_MAX_FEED_AGE_SECONDS) {
+      add("staleness-above-default", path);
+    }
+    if (setting.feedUpdatedAt !== undefined) {
+      if (setting.feedUpdatedAt > permit.now || permit.now - setting.feedUpdatedAt > setting.maxStaleness) add("feed-stale", path);
+      if (BigInt(setting.feedAnswer) <= 0n) add("feed-answer-invalid", path);
+    }
+  }
+  // Backend issues are ordered by rule, with the stable first and then assets in document order.
+  return (Object.keys(tokenRules) as (keyof typeof tokenRules)[]).flatMap((code) =>
+    (ranked.get(code) ?? []).map((path) => ({ code, path, message: tokenRules[code] })));
 }
 
 export function readFarmhandSettings(input: unknown, context: ValidationContext = {}): SettingsValidation {
@@ -137,6 +191,7 @@ export function readFarmhandSettings(input: unknown, context: ValidationContext 
       }
     }
   }
+  issues.push(...permitTokenIssues(settings.stable, assets, permit));
   return issues.length ? { ok: false, issues } : parsed;
 }
 

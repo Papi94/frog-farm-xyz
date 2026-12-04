@@ -15,9 +15,9 @@ function fixtureFiles(name: typeof families[number], group: "valid" | "invalid" 
 }
 
 it("keeps every shared settings file byte-identical to the committed upstream blob", () => {
-  for (const [name, hash] of Object.entries(snapshot.blobs)) {
-    const bytes = readFileSync(new URL(name, root));
-    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), name).toBe(hash);
+  for (const { path, gitBlob } of snapshot.blobs) {
+    const bytes = readFileSync(new URL(path, root));
+    expect(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex"), path).toBe(gitBlob);
   }
 });
 

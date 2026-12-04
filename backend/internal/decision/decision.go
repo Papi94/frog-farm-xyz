@@ -284,7 +284,7 @@ func Validate(d Decision, now time.Time) error {
 }
 
 func validateProvider(p Provider) error {
-	if p.Name != "jev" && p.Name != "mock" && p.Name != "openrouter" {
+	if p.Name != "jev" && p.Name != "mock" && p.Name != "openrouter" && p.Name != "rules" {
 		return fmt.Errorf("unknown provider %q", p.Name)
 	}
 	if !modelid.Valid(p.Model) {
