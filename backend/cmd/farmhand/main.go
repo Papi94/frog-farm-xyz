@@ -114,14 +114,15 @@ func run(args []string) (err error) {
 	// Operator: the signer's address, or in dry-run without a key, the operator recorded on the first grant.
 	var signer exec.Signer
 	var operator common.Address
-	if cfg.OperatorKeyFile != "" {
-		ks, err := exec.LoadKeySigner(cfg.OperatorKeyFile, chainID)
+	if cfg.OperatorKey.IsSet() {
+		ks, err := exec.LoadOperatorSigner(cfg.OperatorKey, chainID)
 		if err != nil {
 			return err
 		}
 		signer, operator = ks, ks.Address()
 	} else if !dryRun {
-		return fmt.Errorf("set %s to submit transactions, or use --dry-run", config.EnvOperatorKeyFile)
+		return fmt.Errorf("set %s, or %s with %s, to submit transactions, or use --dry-run",
+			config.EnvOperatorKeyFile, config.EnvOperatorKeystoreFile, config.EnvOperatorPasswordFile)
 	} else {
 		id := prm.GrantIDs.Buy
 		if id == nil {

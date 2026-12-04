@@ -51,7 +51,22 @@ func LoadKeySigner(path string, chainID *big.Int) (*KeySigner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("operator key file: %w", err)
 	}
-	return &KeySigner{key: key, addr: crypto.PubkeyToAddress(key.PublicKey), signer: types.LatestSignerForChainID(chainID)}, nil
+	return NewKeySigner(key, chainID), nil
+}
+
+// LoadOperatorSigner loads the configured operator key, a hex key file or a decrypted keystore, into a signer. The
+// key stays in memory and is never logged or returned.
+func LoadOperatorSigner(k config.OperatorKey, chainID *big.Int) (*KeySigner, error) {
+	key, err := k.Load()
+	if err != nil {
+		return nil, err
+	}
+	return NewKeySigner(key, chainID), nil
+}
+
+// NewKeySigner wraps an in-memory key. The signer keeps the only reference callers should hold.
+func NewKeySigner(key *ecdsa.PrivateKey, chainID *big.Int) *KeySigner {
+	return &KeySigner{key: key, addr: crypto.PubkeyToAddress(key.PublicKey), signer: types.LatestSignerForChainID(chainID)}
 }
 
 // Address returns the operator address.

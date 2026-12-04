@@ -152,10 +152,12 @@ type Config struct {
 
 	RPCURL          redact.Secret
 	OperatorKeyFile string
-	TypesafeAPIKey  redact.Secret
-	TypesafeAPIURL  string
-	UniswapAPIKey   redact.Secret
-	AuditLog        string
+	// OperatorKey is where the operator key comes from: OperatorKeyFile, or an encrypted keystore and its password.
+	OperatorKey    OperatorKey
+	TypesafeAPIKey redact.Secret
+	TypesafeAPIURL string
+	UniswapAPIKey  redact.Secret
+	AuditLog       string
 	// LockDir holds the per-operator lock file a signing farmhand takes. Default: the audit log's directory.
 	LockDir    string
 	MockAnswer string
@@ -286,6 +288,9 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 		MockAnswer:      getenv(EnvMockAnswer),
 	}
 	cfg.LockDir = first(p.LockDir, getenv(EnvLockDir), filepath.Dir(cfg.AuditLog))
+	if cfg.OperatorKey, err = OperatorKeyFromEnv(getenv); err != nil {
+		return Config{}, err
+	}
 	rpc := first(getenv(EnvRPCURL), chain.RPCURL)
 	if rpc == "" {
 		return Config{}, fmt.Errorf("set rpcUrl in the chain config or %s", EnvRPCURL)
@@ -380,27 +385,9 @@ func secretFromEnv(getenv Getenv, valueVar, fileVar string) (redact.Secret, erro
 
 // ReadSecretFile reads a small credential file and trims whitespace. It refuses files that other users can read.
 func ReadSecretFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	b, err := readSecret(path, maxSecretFileBytes)
 	if err != nil {
 		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("file mode %o is readable by other users; use 0600", st.Mode().Perm())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxSecretFileBytes {
-		return nil, errors.New("secret file too large")
 	}
 	return bytes.TrimSpace(b), nil
 }
