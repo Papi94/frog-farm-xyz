@@ -228,7 +228,16 @@ func TestDevAccounts(t *testing.T) {
 }
 
 func TestEmbeddedPayloadSchemasMatchSpec(t *testing.T) {
-	for _, name := range []string{"decision.v1.schema.json", "hold.v1.schema.json", "execution-context.v1.schema.json"} {
+	specs, err := filepath.Glob(filepath.Join(indexertest.SchemasDir, "reports", "payloads", "*.schema.json"))
+	if err != nil || len(specs) < 6 {
+		t.Fatalf("payload schemas: %v %v", specs, err)
+	}
+	copies, err := filepath.Glob(filepath.Join("payloads", "*.schema.json"))
+	if err != nil || len(copies) != len(specs) {
+		t.Errorf("payloads/ holds %d schemas, the specification %d", len(copies), len(specs))
+	}
+	for _, path := range specs {
+		name := filepath.Base(path)
 		spec, err := os.ReadFile(filepath.Join(indexertest.SchemasDir, "reports", "payloads", name))
 		if err != nil {
 			t.Fatal(err)
@@ -250,7 +259,10 @@ func TestPayloadValidatorMatchesExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := map[string]string{"decision.v1": report.KindDecision, "hold.v1": report.KindHold, "execution-context.v1": report.KindExecutionContext}
+	kinds := map[string]string{
+		"decision.v1": report.KindDecision, "hold.v1": report.KindHold, "execution-context.v1": report.KindExecutionContext,
+		"decision.v2": report.KindDecision, "hold.v2": report.KindHold, "execution-context.v2": report.KindExecutionContext,
+	}
 	for dir, kind := range kinds {
 		for _, want := range []string{"valid", "invalid"} {
 			files, err := filepath.Glob(filepath.Join(indexertest.SchemasDir, "examples", "reports", dir, want, "*.json"))
@@ -315,6 +327,42 @@ func TestHappyPathVectors(t *testing.T) {
 	e.expect(ingest.PathAuthorizations, v.Authorizations[1].Request, ingest.CodeAccepted)
 	e.expect(ingest.PathReports, e.signReport(2, 10, issuedAt0+300, report.KindDecision, decisionPayload(t)),
 		report.CodeReporterNotAuthorized)
+}
+
+// TestV2Vectors submits the v1 and then the v2 report vectors in sequence order: the indexer accepts payload v1 and
+// v2 for every kind. Each v2 payload negative is a correctly signed, covered report that ingest rejects as
+// payload-invalid without storing it, including an x- code from provider rules and a code outside the catalog.
+func TestV2Vectors(t *testing.T) {
+	e := newEnv(t, indexertest.VectorChainID)
+	v := indexertest.LoadVectors(t)
+	if len(v.ReportsV2) < 4 || len(v.NegativeV2) == 0 {
+		t.Fatal("vectors.json has no v2 vectors")
+	}
+	e.expect(ingest.PathAuthorizations, v.Authorizations[0].Request, ingest.CodeAccepted)
+	all := append(append([]indexertest.ReportVector(nil), v.Reports...), v.ReportsV2...)
+	for _, r := range all {
+		var req report.ReportRequest
+		json.Unmarshal(r.Request, &req)
+		e.setNow(int64(mustUint(t, req.Report.IssuedAt)) + 2)
+		e.expect(ingest.PathReports, r.Request, ingest.CodeAccepted)
+	}
+	for _, n := range v.NegativeV2 {
+		var req report.ReportRequest
+		json.Unmarshal(n.Request, &req)
+		e.setNow(int64(mustUint(t, req.Report.IssuedAt)) + 2)
+		if resp := e.expect(ingest.PathReports, n.Request, n.ExpectedError); resp.http == http.StatusOK {
+			t.Errorf("%s: HTTP %d", n.Name, resp.http)
+		}
+	}
+	got, total := e.st.Reports(indexertest.VectorVault, "1", store.Page{Limit: 20})
+	if total != len(all) {
+		t.Fatalf("stored %d reports, want %d", total, len(all))
+	}
+	for i, r := range all {
+		if got[i].PayloadBase64 != r.PayloadBase64 {
+			t.Errorf("%s: payload not stored verbatim", r.Name)
+		}
+	}
 }
 
 func mustUint(t *testing.T, s string) uint64 {

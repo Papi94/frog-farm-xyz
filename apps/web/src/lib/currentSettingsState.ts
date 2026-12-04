@@ -1,9 +1,11 @@
-import type { Hex } from "viem";
+import type { Address, Hex } from "viem";
 import { art, type ArtAsset } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
+import type { GrantView, VaultState } from "./chainReads";
 import { errorMessage } from "./hooks";
+import { isLivePermit } from "./policy";
 
 export type CurrentSettingsViewState =
   | { kind: "none" }
@@ -148,4 +150,158 @@ export function resolveHostedFarmhand(
       "Strategy details appear once this vault's on-chain hire settings are confirmed. Your vault enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
     showWeathervaneGuide: false,
   };
+}
+
+export type VaultHostedFarmhandState =
+  | { status: "active"; identity: HostedFarmhandIdentity; activeGrants: GrantView[] }
+  | { status: "stopped"; revokedCount: number }
+  | { status: "expired"; expiredCount: number; endedAt: bigint }
+  | { status: "none" };
+
+const PLAN_DATE_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** Formats an expired grant's UTC end date for plain-language expired status copy. */
+export function formatPlanEnded(endedAt: bigint): string {
+  const ms = Number(endedAt) * 1000;
+  if (!Number.isFinite(ms) || endedAt <= 0n) return "Plan ended";
+  return `Plan ended on ${PLAN_DATE_FMT.format(new Date(ms))}`;
+}
+
+export type EndedGrantState =
+  | { kind: "none" }
+  | { kind: "stopped"; revokedCount: number }
+  | { kind: "expired"; expiredCount: number; endedAt: bigint };
+
+/**
+ * Classifies a vault's grant history when no live permits remain.
+ * Never labels expired-only grants as "stopped". If both revoked and expired grants exist,
+ * follows the newest grant by id so an explicitly revoked latest plan shows "stopped" while a
+ * naturally expired latest plan shows "expired" with its end date.
+ */
+export function classifyEndedGrants(
+  grants: readonly Pick<GrantView, "id" | "revoked" | "expiry">[],
+  nowSeconds: bigint,
+): EndedGrantState {
+  if (grants.length === 0) return { kind: "none" };
+  const live = grants.some((g) => isLivePermit(g, nowSeconds));
+  if (live) return { kind: "none" };
+
+  const revoked = grants.filter((g) => g.revoked);
+  const expired = grants.filter((g) => !g.revoked && g.expiry <= nowSeconds);
+
+  if (expired.length === 0) {
+    return { kind: "stopped", revokedCount: revoked.length };
+  }
+  const latestExpiry = expired.reduce((max, g) => (g.expiry > max ? g.expiry : max), expired[0].expiry);
+  if (revoked.length === 0) {
+    return { kind: "expired", expiredCount: expired.length, endedAt: latestExpiry };
+  }
+
+  const newest = grants.reduce((best, g) => (g.id > best.id ? g : best), grants[0]);
+  if (newest.revoked) {
+    return { kind: "stopped", revokedCount: revoked.length };
+  }
+  return { kind: "expired", expiredCount: expired.length, endedAt: latestExpiry };
+}
+
+/**
+ * Derives a vault's hosted Farmhand strictly from BOTH verified current settings AND live permits
+ * (`!revoked && expiry > now`). Rate-limited and spent grants still count as live so a second hosted
+ * hire cannot stack and Stop revokes every live hosted grant. Revoked-only vaults show `"stopped"`
+ * with no Farmhand name; expired-only vaults show `"expired"` with their end date.
+ */
+export function deriveVaultHostedFarmhand(input: {
+  config: Pick<ChainConfig, "farmhandOperator">;
+  state?: Pick<VaultState, "grants" | "nowSeconds">;
+  settingsState: CurrentSettingsViewState;
+  pose?: "active" | "resting";
+}): VaultHostedFarmhandState {
+  const { config, state, settingsState, pose = "resting" } = input;
+  const hosted = config.farmhandOperator?.toLowerCase();
+  if (!state || !hosted) return { status: "none" };
+
+  const hostedGrants = state.grants.filter((g) => g.operator.toLowerCase() === hosted);
+  if (hostedGrants.length === 0) return { status: "none" };
+
+  const liveGrants = hostedGrants.filter((g) => isLivePermit(g, state.nowSeconds));
+  if (liveGrants.length > 0) {
+    return {
+      status: "active",
+      identity: resolveHostedFarmhand(settingsState, pose),
+      activeGrants: liveGrants,
+    };
+  }
+
+  const ended = classifyEndedGrants(hostedGrants, state.nowSeconds);
+  if (ended.kind === "stopped") {
+    return { status: "stopped", revokedCount: ended.revokedCount };
+  }
+  if (ended.kind === "expired") {
+    return { status: "expired", expiredCount: ended.expiredCount, endedAt: ended.endedAt };
+  }
+  return { status: "none" };
+}
+
+export const HOSTED_OPERATOR_CUSTOM_ERROR =
+  "This is Frog Farm's own Farmhand address. Hire a Farmhand instead.";
+
+/**
+ * Pure guard shared by HireWorkspace, PermissionsScreen.runReview, and PermissionsScreen.sign:
+ * 1. Rejects the configured hosted operator on the custom/outside-agent path.
+ * 2. Holds hosted hires while older omitted grants are still being scanned or failed to load.
+ * 3. Blocks hiring or stacking a second hosted grant while any live hosted permit exists.
+ */
+export function checkHostedHireGuard(input: {
+  farmhand: string;
+  effectiveOperator?: Address;
+  hostedOperator?: Address;
+  hostedGrantsComplete: boolean;
+  hostedGrantsLoading?: boolean;
+  hostedGrantsError?: string;
+  hostedFarmhand: VaultHostedFarmhandState;
+}): { blocked: false } | { blocked: true; kind: "hosted-as-custom" | "grants-incomplete" | "already-hired"; reason: string } {
+  const {
+    farmhand,
+    effectiveOperator,
+    hostedOperator,
+    hostedGrantsComplete,
+    hostedGrantsLoading,
+    hostedGrantsError,
+    hostedFarmhand,
+  } = input;
+
+  const isHostedOperator = Boolean(
+    hostedOperator && effectiveOperator && effectiveOperator.toLowerCase() === hostedOperator.toLowerCase(),
+  );
+  if (farmhand === "custom" && isHostedOperator) {
+    return { blocked: true, kind: "hosted-as-custom", reason: HOSTED_OPERATOR_CUSTOM_ERROR };
+  }
+
+  const targetsHosted = farmhand !== "custom" || isHostedOperator;
+  if (!targetsHosted) return { blocked: false };
+
+  if (!hostedGrantsComplete) {
+    const reason = hostedGrantsError
+      ? `Could not check all permissions on this vault: ${hostedGrantsError}. Try again before hiring.`
+      : hostedGrantsLoading
+        ? "Checking older permissions on this vault before hiring…"
+        : "Waiting for a complete read of this vault's permissions before hiring.";
+    return { blocked: true, kind: "grants-incomplete", reason };
+  }
+
+  if (hostedFarmhand.status === "active") {
+    const name = hostedFarmhand.identity.name;
+    return {
+      blocked: true,
+      kind: "already-hired",
+      reason: `This vault already has ${name} working. Stop ${name} first, or use another vault.`,
+    };
+  }
+
+  return { blocked: false };
 }

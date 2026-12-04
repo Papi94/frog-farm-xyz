@@ -6,11 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
+	"math/big"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -30,8 +28,8 @@ type PairingMessage struct {
 }
 
 // PairingBundle is the pairing link's fragment, pairing-bundle.v1. InitialProposalBase64 carries the exact bytes of
-// the embedded permit.grant payload; it is absent exactly when initialProposalHash is zero. AgentName and PlanNote are
-// the agent's own words: the page shows them only inside "Read the fine print", labelled as written by the agent.
+// the embedded permit.grant payload; it is absent exactly when initialProposalHash is zero. A bundle carries no agent
+// prose (PLAN D2): everything the pairing page shows is a typed field covered by both signatures.
 type PairingBundle struct {
 	SchemaVersion         string         `json:"schemaVersion"`
 	ChainID               uint64         `json:"chainId"`
@@ -39,8 +37,6 @@ type PairingBundle struct {
 	OperatorSignature     string         `json:"operatorSignature"`
 	ReporterSignature     string         `json:"reporterSignature"`
 	InitialProposalBase64 string         `json:"initialProposalBase64,omitempty"`
-	AgentName             string         `json:"agentName,omitempty"`
-	PlanNote              string         `json:"planNote,omitempty"`
 }
 
 // ProposalMessage is the JSON form of an AgentProposal. Integers are decimal strings.
@@ -72,7 +68,7 @@ type ProposalRequest struct {
 
 var (
 	pairingAllowed = keySet("schemaVersion", "chainId", "pairing", "operatorSignature", "reporterSignature",
-		"initialProposalBase64", "agentName", "planNote",
+		"initialProposalBase64",
 		"vault", "operator", "reporter", "issuedAt", "expiresAt", "initialProposalHash", "playbookHash")
 	pairingRequired = [][]string{{"schemaVersion"}, {"chainId"}, {"operatorSignature"}, {"reporterSignature"},
 		{"pairing", "vault"}, {"pairing", "operator"}, {"pairing", "reporter"}, {"pairing", "issuedAt"},
@@ -85,59 +81,6 @@ var (
 		{"proposal", "issuedAt"}, {"proposal", "expiresAt"}, {"proposal", "kind"}, {"proposal", "payloadHash"},
 		{"proposal", "playbookHash"}, {"proposal", "basedOnBlock"}, {"proposal", "stateHash"}}
 )
-
-// Limits on the agent's own words.
-const (
-	MaxAgentNameRunes = 24
-	MaxPlanNoteRunes  = 280
-)
-
-var (
-	agentNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 '.-]{0,23}$`)
-	// reservedNames are built-in Farmhand and brand names. A BYO agent name may not contain one, compared on
-	// lowercase letters and digits only.
-	reservedNames = []string{"weathervane", "trenchdigger", "bluechip", "newsgate", "balancer", "frogfarm", "farmhand"}
-)
-
-// CheckAgentName applies the agentName rules: 1 to 24 letters, digits, spaces, apostrophes, dots, or hyphens,
-// starting with a letter or digit, and containing no built-in Farmhand or brand name.
-func CheckAgentName(s string) error {
-	if !agentNameRe.MatchString(s) {
-		return reject(CodeTextInvalid, "agentName must be 1 to %d plain characters", MaxAgentNameRunes)
-	}
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		}
-	}
-	for _, n := range reservedNames {
-		if strings.Contains(b.String(), n) {
-			return reject(CodeTextInvalid, "agentName uses a built-in Farmhand or brand name")
-		}
-	}
-	return nil
-}
-
-// CheckPlanNote applies the planNote rules: 1 to 280 characters of printable text with no control characters, no
-// angle brackets, and nothing that looks like a link.
-func CheckPlanNote(s string) error {
-	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > MaxPlanNoteRunes {
-		return reject(CodeTextInvalid, "planNote must be 1 to %d characters", MaxPlanNoteRunes)
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) || r == '<' || r == '>' || !unicode.IsPrint(r) && r != ' ' {
-			return reject(CodeTextInvalid, "planNote has a control or markup character")
-		}
-	}
-	l := strings.ToLower(s)
-	for _, bad := range []string{"://", "www.", "http", "mailto:", "javascript:"} {
-		if strings.Contains(l, bad) {
-			return reject(CodeTextInvalid, "planNote must not contain a link")
-		}
-	}
-	return nil
-}
 
 // Message returns the JSON form of p, with lowercase addresses and hashes.
 func (p Pairing) Message() PairingMessage {
@@ -244,8 +187,6 @@ type VerifiedPairing struct {
 	// InitialProposal is the embedded permit.grant payload bytes, or nil. Initial is its checked form.
 	InitialProposal []byte
 	Initial         *Payload
-	AgentName       string
-	PlanNote        string
 	Fingerprint     Fingerprint
 }
 
@@ -282,8 +223,8 @@ func DecodeProposalRequest(b []byte) (ProposalRequest, error) {
 // this order, and the first failure is returned: strict decoding (malformed), schemaVersion and chainId
 // (chain-mismatch), field formats (malformed), operator != reporter (operator-equals-reporter), zero playbookHash
 // (nonzero-playbook), issuedAt < expiresAt <= issuedAt + 24 h (bad-expiry), the embedded initial proposal against
-// initialProposalHash (payload-hash-mismatch) and the permit.grant rules (payload-invalid), agentName and planNote
-// (text-invalid), then the operator signature and the reporter signature (bad-signature, signer-mismatch).
+// initialProposalHash (payload-hash-mismatch) and the permit.grant rules (payload-invalid), then the operator
+// signature and the reporter signature (bad-signature, signer-mismatch).
 //
 // Time against the verifier's clock is checked separately with CheckTime. Chain state (operator is not the owner,
 // the vault, a house operator, or a contract) is the caller's.
@@ -327,7 +268,7 @@ func (pb PairingBundle) Verify(chainID uint64) (VerifiedPairing, error) {
 	if p.ExpiresAt <= p.IssuedAt || p.ExpiresAt-p.IssuedAt > MaxPairingLifetime {
 		return VerifiedPairing{}, reject(CodeBadExpiry, "expiresAt must be after issuedAt and at most 24 h later")
 	}
-	v := VerifiedPairing{ChainID: chainID, Pairing: p, AgentName: pb.AgentName, PlanNote: pb.PlanNote}
+	v := VerifiedPairing{ChainID: chainID, Pairing: p}
 	switch {
 	case pb.InitialProposalBase64 == "" && p.InitialProposalHash != (common.Hash{}):
 		return VerifiedPairing{}, reject(CodePayloadHashMismatch, "initialProposalHash is set but no proposal is embedded")
@@ -344,16 +285,6 @@ func (pb PairingBundle) Verify(chainID uint64) (VerifiedPairing, error) {
 			return VerifiedPairing{}, err
 		}
 		v.InitialProposal, v.Initial = payload, &parsed
-	}
-	if pb.AgentName != "" {
-		if err := CheckAgentName(pb.AgentName); err != nil {
-			return VerifiedPairing{}, err
-		}
-	}
-	if pb.PlanNote != "" {
-		if err := CheckPlanNote(pb.PlanNote); err != nil {
-			return VerifiedPairing{}, err
-		}
 	}
 	d := p.Digest(chainID)
 	if err := recoverAs(d, opSig, p.Operator, "operator"); err != nil {
@@ -467,6 +398,13 @@ func (req ProposalRequest) Verify(chainID uint64) (VerifiedProposal, error) {
 		a.Reporter != p.Proposer || p.IssuedAt > a.ExpiresAt {
 		return VerifiedProposal{}, reject(CodeReporterNotAuthorized, "the authorization does not cover this proposer")
 	}
+	// A reporter speaks for the one grant it is authorized on: every grant a permit.change replaces or a
+	// permit.revoke ends must be that grant. A permit.grant names no existing grant.
+	for _, id := range append(append([]*big.Int{}, parsed.ReplaceGrantIDs...), parsed.GrantIDs...) {
+		if id.Cmp(a.GrantID) != 0 {
+			return VerifiedProposal{}, reject(CodeReporterNotAuthorized, "the reporter is authorized for another grant")
+		}
+	}
 	v.Authorization = &va
 	return v, nil
 }
@@ -491,17 +429,16 @@ func recoverAs(d common.Hash, sig report.Signature, want common.Address, role st
 }
 
 // SignPairing signs p with both keys and returns the bundle. When initialProposal is not nil it must be a valid
-// permit.grant payload; p.InitialProposalHash is set from it. agentName and planNote may be empty. The result passes
-// Verify, or SignPairing returns the error Verify would.
-func SignPairing(chainID uint64, p Pairing, operatorKey, reporterKey *ecdsa.PrivateKey, initialProposal []byte,
-	agentName, planNote string) (PairingBundle, error) {
+// permit.grant payload; p.InitialProposalHash is set from it. The result passes Verify, or SignPairing returns the
+// error Verify would.
+func SignPairing(chainID uint64, p Pairing, operatorKey, reporterKey *ecdsa.PrivateKey, initialProposal []byte) (PairingBundle, error) {
 	if operatorKey == nil || crypto.PubkeyToAddress(operatorKey.PublicKey) != p.Operator {
 		return PairingBundle{}, errors.New("byo: operator key does not match the pairing's operator")
 	}
 	if reporterKey == nil || crypto.PubkeyToAddress(reporterKey.PublicKey) != p.Reporter {
 		return PairingBundle{}, errors.New("byo: reporter key does not match the pairing's reporter")
 	}
-	pb := PairingBundle{SchemaVersion: SchemaVersion, ChainID: chainID, AgentName: agentName, PlanNote: planNote}
+	pb := PairingBundle{SchemaVersion: SchemaVersion, ChainID: chainID}
 	p.InitialProposalHash = common.Hash{}
 	if initialProposal != nil {
 		p.InitialProposalHash = PayloadHash(initialProposal)

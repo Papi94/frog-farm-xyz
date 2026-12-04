@@ -18,12 +18,12 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Farmhand",
     whereInApp: "Farmhands",
-    meaning: "Automated trading agent that trades inside your vault's on-chain limits.",
+    meaning: "Automated trader that trades inside your vault's on-chain limits.",
   },
   {
     term: "Permissions",
     whereInApp: "Permissions, Set trading permissions",
-    meaning: "Your signed on-chain limits for an agent: token pair, per-trade cap, total budget, trades per 6-hour window, and expiry.",
+    meaning: "Your signed on-chain limits for a Farmhand: token pair, per-trade cap, total budget, trades per 6-hour window, and expiry.",
   },
   {
     term: "Deposit",
@@ -43,7 +43,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "News Gate",
     whereInApp: "Weathervane and Trench Digger",
-    meaning: "Off-chain safety pause on new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
+    meaning: "Off-chain pause on new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
   },
   {
     term: "Keep the same total",
@@ -53,7 +53,7 @@ export const DOCS_TERMS: readonly DocsTerm[] = [
   {
     term: "Revoke permissions",
     whereInApp: "Permissions, Revoke permissions",
-    meaning: "Permanently cancel an agent's active permissions on-chain so no further trades can run.",
+    meaning: "Permanently cancel a Farmhand's active permissions on-chain so no further trades can run.",
   },
   {
     term: "Activity",

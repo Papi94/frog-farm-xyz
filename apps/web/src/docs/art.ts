@@ -30,7 +30,7 @@ export const docsArt = {
     src: "/art/docs-chapter-crew.webp",
     width: 560,
     height: 540,
-    alt: "Weathervane, digging shovel, balance scale, and straw hat representing the Frog Farm agents.",
+    alt: "Weathervane, digging shovel, balance scale, and straw hat representing the Frog Farm Farmhands.",
   },
   pageActivity: {
     src: "/art/docs-chapter-journal.webp",

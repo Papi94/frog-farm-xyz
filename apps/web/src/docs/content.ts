@@ -66,7 +66,7 @@ export function loadDocChapter(slug: string): DocChapter | null {
 
   const summary =
     entry.slug === "the-agents"
-      ? `How ${formatRosterNames(DOCS_ROSTER)}, the News Gate, and bringing your own agent work.`
+      ? `How ${formatRosterNames(DOCS_ROSTER)}, the News Gate, and Bring your own agent work.`
       : fm.summary || entry.summary;
 
   return {

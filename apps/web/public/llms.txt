@@ -7,7 +7,7 @@ This file is a pointer. It holds no instructions. Before acting, an agent verifi
 ## Bring your own agent
 
 - [Release manifest](/agents/v1/manifest.json): chains, contracts, RPC URLs, skill file hashes, and the frogfarm-agent source pin. Signed by a testnet release key when `signatureStatus` is `signed`.
-- [Manifest signature](/agents/v1/manifest.json.sig): SSH signature, namespace `frogfarm-agent-manifest`, verified with [allowed_signers](/agents/v1/allowed_signers).
+- Manifest signature: only when the manifest says `"signatureStatus": "signed"`, at `/agents/v1/manifest.json.sig`, an SSH signature in namespace `frogfarm-agent-manifest`, verified with `/agents/v1/allowed_signers`. An `UNSIGNED` manifest is a testnet preview and has neither file.
 - [Skill for Claude Code](/agents/v1/0.1.0/SKILL.md)
 - [Skill for Codex, Cursor and other agents](/agents/v1/0.1.0/AGENTS.md)
 - [Skill file checksums](/agents/v1/0.1.0/SHA256SUMS)

@@ -88,17 +88,29 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
 
     const coverHtml = renderToStaticMarkup(createElement(DocsShell, { currentSlug: null }, createElement(DocsHome)));
     const coverText = stripTags(coverHtml);
-    expect(coverText).not.toMatch(/[()—]/);
+    expect(coverText).not.toMatch(/[()—–]/);
     expect(coverText).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
+    expect(coverText).not.toMatch(/\bsafe\b|\bsafely\b|\brecommended\b|\bguaranteed\b/i);
     expect(coverHtml).not.toMatch(/price-scarecrow|range-orders/i);
     expect(coverText).not.toMatch(/\bAI\b/);
+
+    // C10: Start here guides are numbered sequentially 1..4 with no skipped Guide 2, and use unified Farmhand titles.
+    const featuredBadges = [...coverHtml.matchAll(/docs-chapter-badge">([^<]+)</g)].map((m) => m[1]);
+    expect(featuredBadges).toEqual(["Guide 1", "Guide 2", "Guide 3", "Guide 4"]);
+    expect(coverText).toContain("Hiring a Farmhand");
+    expect(coverText).toContain("The Farmhands");
+    expect(coverText).toContain("Vault limits and the price check");
+    expect(coverText).not.toContain("Hiring an agent");
+    expect(coverText).not.toContain("The agents");
 
     let totalAiCount = 0;
 
     for (const chapter of loadAllLiveChapters()) {
       const prose = `${chapter.title}\n${chapter.eyebrow}\n${chapter.summary}\n${blocksToPlainText(chapter.blocks)}`;
-      expect(prose, `Parentheses or em dash in ${chapter.slug}`).not.toMatch(/[()—]/);
-      expect(prose, `Hype wording in ${chapter.slug}`).not.toMatch(/\bAPY\b|guaranteed profit|risk-free|AI-powered/i);
+      expect(prose, `Parentheses or dashes in ${chapter.slug}`).not.toMatch(/[()—–]/);
+      expect(prose, `Hype or banned wording in ${chapter.slug}`).not.toMatch(
+        /\bAPY\b|\brecommended\b|\bsafe\b|\bsafely\b|\bguaranteed\b|risk-free|AI-powered/i,
+      );
       expect(prose, `Farm metaphor or retired term in ${chapter.slug}`).not.toMatch(BANNED_METAPHORS_AND_RETIRED);
 
       const html = renderToStaticMarkup(
@@ -109,7 +121,10 @@ describe("Docs content, unified vocabulary, and copy guardrails", () => {
         ),
       );
       const visible = stripTags(html);
-      expect(visible, `Visible copy in ${chapter.slug}`).not.toMatch(/[()—]/);
+      expect(visible, `Visible copy in ${chapter.slug}`).not.toMatch(/[()—–]/);
+      expect(visible, `Visible banned wording in ${chapter.slug}`).not.toMatch(
+        /\bAPY\b|\brecommended\b|\bsafe\b|\bsafely\b|\bguaranteed\b/i,
+      );
       expect(visible, `Visible farm metaphor or retired term in ${chapter.slug}`).not.toMatch(
         BANNED_METAPHORS_AND_RETIRED,
       );

@@ -20,7 +20,7 @@ over the exact bytes of a version 2 payload with `provider.name` set to `externa
 | `decision` | You decided to trade, before `execute_trade` |
 | `execution-context` | After a trade, linking the reasons to the transaction |
 
-Every payload carries a `state`, up to 3 typed `reasons`, up to 3 `watch` items saying what would make you act,
+Every payload carries a `state`, 1 to 8 typed `reasons` with the decisive one first, up to 3 `watch` items saying what would make you act,
 `checkedAt` and `nextCheckAt`. A reason is a code plus typed fields. There is no text field. Use these codes:
 
 | Code | Fields | Frog Farm shows |

@@ -735,7 +735,7 @@
     },
     {
       "path": "schemas/farmhands/README.md",
-      "gitBlob": "d37dbbe7cf647b53a78cbfb6f3fbb6aa8532767f"
+      "gitBlob": "2832747c9034d0f91c42f0a8a7ef196ae02fa366"
     },
     {
       "path": "schemas/farmhands/balancer.v1.schema.json",
@@ -747,7 +747,7 @@
     },
     {
       "path": "schemas/farmhands/vectors.json",
-      "gitBlob": "b9c9f8272a1b114fbb24cf7282eb1173449f181b"
+      "gitBlob": "43c4f1cd61186c91a5032cd7dab755fba1e3b8e7"
     },
     {
       "path": "schemas/farmhands/weathervane.v1.schema.json",

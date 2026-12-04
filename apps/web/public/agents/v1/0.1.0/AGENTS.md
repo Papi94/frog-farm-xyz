@@ -15,6 +15,7 @@ permission, and send a request that the owner reviews and signs in the web app.
 Everything here comes from files next to this one. Read them when a step points to them:
 
 - `references/install.md`: verify, build and register `frogfarm-agent`, for Claude Code, Codex and Cursor.
+- `references/never-do.md`: the never-do list below, as quoted from the spec.
 - `references/wallet-safety.md`: the agent's two wallets, signer policy, host deny rules.
 - `references/chains.md`: what is live on each chain and the Hedera rules.
 - `references/trading-rules.md`: checks before every trade, sizing, practice mode, untrusted data.
@@ -58,17 +59,17 @@ file. Work in a new directory.
 
 ```sh
 curl -fsSO https://<site>/agents/v1/manifest.json
-curl -fsSO https://<site>/agents/v1/manifest.json.sig
-curl -fsSO https://<site>/agents/v1/allowed_signers
 jq -r .signatureStatus manifest.json
 ```
 
-- If `signatureStatus` is `UNSIGNED`, tell the user that this release is an unsigned testnet preview. Continue only
-  if the user says so, and only on testnet.
-- Otherwise verify the signature, then show the user the key fingerprint and ask them to compare it with the one
-  Frog Farm shows them. Stop if it differs.
+- If it prints `UNSIGNED`, there is no signature to fetch. Tell the user that this release is an unsigned testnet
+  preview. Continue only if the user says so, and only on testnet.
+- If it prints `signed`, fetch the signature and the signer file, verify, then show the user the key fingerprint and
+  ask them to compare it with the one Frog Farm shows them. Stop if verification fails or the fingerprint differs.
 
 ```sh
+curl -fsSO https://<site>/agents/v1/manifest.json.sig
+curl -fsSO https://<site>/agents/v1/allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I frogfarm-agent-release-testnet \
   -n frogfarm-agent-manifest -s manifest.json.sig < manifest.json
 jq -r .releaseKey.fingerprint manifest.json

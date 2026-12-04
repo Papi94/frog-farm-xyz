@@ -25,7 +25,7 @@ import type { TxOutcome } from "@/lib/tx";
 import { useWatchedVaults } from "@/lib/hooks";
 
 export function DeployScreen() {
-  const { config, account, canSign, pickChain } = useFarm();
+  const { config, account, canSign, pickChain, selectVault } = useFarm();
   const { owned } = useFarmVaults();
   const { isConnected } = useConnection();
   const { mutate: switchChain } = useSwitchChain();
@@ -62,6 +62,7 @@ export function DeployScreen() {
     const vault = extractConfirmedVault(outcome.receipt, factory, owner);
     if (vault) {
       watched.add(vault);
+      selectVault(vault);
       setCreatedField({ address: vault, hash: outcome.hash, chainId, owner });
       void owned.refetch();
     }
@@ -81,6 +82,7 @@ export function DeployScreen() {
       const owner = await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "owner" });
       if (owner.toLowerCase() !== account.toLowerCase()) return setAddError("This vault belongs to another wallet.");
       watched.add(vault);
+      selectVault(vault);
       setManual("");
       router.push(vaultHref("/vault", vault));
     } catch (e) {
@@ -131,7 +133,7 @@ export function DeployScreen() {
                           if (isConnected) switchChain({ chainId: c.id as SupportedChainId });
                         }}
                       >
-                        Switch to {c.name}
+                        Use {c.name}
                       </button>
                     ))}
                   </div>

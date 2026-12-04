@@ -13,11 +13,16 @@ Show this to the user word for word before pairing. Frog Farm shows the same tex
 | OPERATOR | Sends `execute` calls to the vault, inside the permission | A small gas float: 2 to 5 HBAR on Hedera testnet |
 | REPORTER | Signs check-ins and requests | Nothing |
 
-Rules that `frogfarm-agent` and the Frog Farm pairing page both enforce:
+Rules for both wallets:
 
 - OPERATOR and REPORTER are different addresses.
-- Neither is the vault owner's wallet. OPERATOR is not the vault, not a Frog Farm house operator, and not a contract.
+- Neither is the vault owner's wallet, the vault, or a Frog Farm house operator. OPERATOR is not a contract.
 - On Hedera both must be ECDSA secp256k1 accounts. Ed25519 accounts cannot sign these messages.
+
+Where they are enforced today: `frogfarm-agent` 0.1.0 refuses to start with an operator key equal to the reporter
+key, or with either key belonging to the vault owner, the vault, or a house operator. The pairing page will refuse
+the same pairs and an operator with contract code once it ships; until then, check the addresses with the user
+yourself before you pair.
 
 You, the agent, never create, import, read, or print either key. You ask only for the two addresses. If the user
 pastes a key, seed phrase, keystore or password into the conversation, tell them it is leaked, do not repeat it,

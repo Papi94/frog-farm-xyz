@@ -67,8 +67,13 @@
       "type": "string",
       "pattern": "^0x[0-9a-f]{64}$"
     },
+    "code": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
     "farmhand": {
-      "description": "Hosted Farmhand name, such as trench-digger or weathervane. null for a BYO plan.",
+      "description": "The hosted Farmhand's name from the plan's verified settings, such as trench-digger or weathervane. null for a BYO plan, and for a hosted plan whose settingsStatus is missing or invalid: the Farmhand is known only from verified settings.",
       "type": [
         "string",
         "null"
@@ -189,7 +194,10 @@
         "block",
         "txHash",
         "planId",
+        "planKind",
         "farmhand",
+        "settingsStatus",
+        "settingsInvalidCode",
         "replacedPlanId",
         "grants",
         "settingsHash",
@@ -214,8 +222,17 @@
         "planId": {
           "$ref": "#/$defs/bytes32"
         },
+        "planKind": {
+          "$ref": "#/$defs/planKind"
+        },
         "farmhand": {
           "$ref": "#/$defs/farmhand"
+        },
+        "settingsStatus": {
+          "$ref": "#/$defs/settingsStatus"
+        },
+        "settingsInvalidCode": {
+          "$ref": "#/$defs/settingsInvalidCode"
         },
         "replacedPlanId": {
           "oneOf": [
@@ -253,28 +270,143 @@
           }
         }
       },
-      "description": "A hosted hire has a farmhand and a verified settingsHash. A BYO hire, grants for a non-house operator with no settings suffix, has both null.",
-      "if": {
-        "properties": {
-          "farmhand": {
-            "type": "null"
+      "description": "planKind, farmhand, settingsStatus, settingsInvalidCode, and settingsHash follow the one identity rule: a hosted hire with verified settings has farmhand and settingsHash; a hosted hire whose settings are missing or invalid has both null; a BYO hire has all of them null.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "planKind"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "byo"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsStatus": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "settingsStatus": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "verified"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "string"
+              },
+              "settingsHash": {
+                "type": "string"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "planKind",
+              "settingsStatus"
+            ],
+            "properties": {
+              "planKind": {
+                "const": "hosted"
+              },
+              "settingsStatus": {
+                "const": "invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "farmhand": {
+                "type": "null"
+              },
+              "settingsHash": {
+                "type": "null"
+              },
+              "settingsInvalidCode": {
+                "type": "string"
+              }
+            }
           }
         }
-      },
-      "then": {
-        "properties": {
-          "settingsHash": {
-            "type": "null"
-          }
-        }
-      },
-      "else": {
-        "properties": {
-          "settingsHash": {
-            "$ref": "#/$defs/bytes32"
-          }
-        }
-      }
+      ]
     },
     "item-owner-call": {
       "type": "object",
@@ -512,6 +644,13 @@
       "type": "string",
       "pattern": "^[a-z]+:[0-9a-zA-Zx:-]{1,160}$"
     },
+    "planKind": {
+      "description": "hosted: the plan's grants are for an operator in the indexer's houseOperators. byo: any other operator.",
+      "enum": [
+        "hosted",
+        "byo"
+      ]
+    },
     "rawEvent": {
       "type": "object",
       "additionalProperties": false,
@@ -564,6 +703,26 @@
     "record": {
       "description": "A report-record.v1 object exactly as /v1/grants/{id}/reports serves it.",
       "$ref": "urn:frog-farm:schemas:reports:envelopes:report-record:v1"
+    },
+    "settingsInvalidCode": {
+      "description": "The settings verifier code (backend/internal/settings/codes.go), such as schema-invalid or buy-not-granted, when settingsStatus is invalid; null otherwise. Every such code has an entry in the catalog's plan map.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/code"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "settingsStatus": {
+      "description": "Hosted plans only, null for BYO. verified: the owner-signed settings passed every check. missing: no settings suffix is on-chain for the plan. invalid: the settings failed a check, named by settingsInvalidCode. Only verified settings name the Farmhand and give a settingsHash.",
+      "enum": [
+        "verified",
+        "missing",
+        "invalid",
+        null
+      ]
     },
     "uint": {
       "description": "Unsigned integer as a decimal string.",
