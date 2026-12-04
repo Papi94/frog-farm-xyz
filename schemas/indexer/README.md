@@ -9,6 +9,7 @@ These are JSON Schema 2020-12 documents for the indexer's public read endpoints 
 | [summary.v1.schema.json](summary.v1.schema.json) | `/v1/vaults/{v}/summary`: money, the plan and its state machine, previous plans, overlap | B5 (B9 adds the optional `book.gasPaidByPlatform`) |
 | [history.v1.schema.json](history.v1.schema.json) | `/v1/vaults/{v}/history?range=24h\|7d\|30d\|all`: up to 240 points and the markers | B5 |
 | [proposals.v1.schema.json](proposals.v1.schema.json) | `/v1/vaults/{v}/proposals?status=pending\|all&limit=&cursor=`: BYO agent proposals, newest first, each with its status and the signed `proposal-request.v1` as received | D4 |
+| [read-error.v1.schema.json](read-error.v1.schema.json) | JSON errors from the read API, including HTTP 503 for `summary-busy` and `summary-too-large` | C5 |
 | [plan-state-vectors.json](plan-state-vectors.json) | Case list for the plan state machine and liveness. B3 fills `input` and `want`. | S0 lists, B3 fills |
 
 `/v1/vaults/{v}/fills` from #36 is unchanged and is not redefined here.

@@ -1,0 +1,1072 @@
+{
+  "hosted": {
+    "chainId": 296,
+    "testnet": true,
+    "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+    "owner": "0x53aa000000000000000000000000000000c092c9",
+    "asOf": {
+      "block": 110,
+      "time": "1796000000"
+    },
+    "chainNote": null,
+    "money": {
+      "worthTodayUsdE6": "1055000000",
+      "totalDepositedUsdE6": "1000000000",
+      "totalWithdrawnUsdE6": "0",
+      "netDepositedUsdE6": "1000000000",
+      "gainLossUsdE6": "55000000",
+      "gainLossBps": "550",
+      "holdDepositsNowUsdE6": "1000000000",
+      "marketMoveUsdE6": "0",
+      "planTradesEffectUsdE6": "55000000",
+      "byToken": [
+        {
+          "token": "0x600d000000000000000000000000000000000001",
+          "symbol": "tUSDC",
+          "decimals": 6,
+          "depositedRaw": "1000000000",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "890000000",
+          "priceE8": "100000000",
+          "priceRoundId": "18446744073709552229",
+          "priceUpdatedAt": "1795049600",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "890000000"
+        },
+        {
+          "token": "0x9a65000000000000000000000000000000000002",
+          "symbol": "tWBTC",
+          "decimals": 8,
+          "depositedRaw": "0",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "300000",
+          "priceE8": "5500000000000",
+          "priceRoundId": "18446744073709562404",
+          "priceUpdatedAt": "1795996400",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "165000000"
+        }
+      ],
+      "pricing": {
+        "partial": false,
+        "partialReasons": [],
+        "oldestPriceAt": "1795049600"
+      },
+      "nativeExcluded": {
+        "symbol": "HBAR",
+        "balanceRaw": "0"
+      }
+    },
+    "plan": {
+      "planId": "0x484bf06f3118ce360605f902ef526c45207bc469c2b056352f14b8408f9f6f9a",
+      "kind": "hosted",
+      "farmhand": "trench-digger",
+      "operator": "0x8959000000000000000000000000000000d05b00",
+      "settingsStatus": "verified",
+      "settingsInvalidCode": null,
+      "settings": {
+        "schema": "trench-digger.v2",
+        "hash": "0x57fa15fc66c6ff718ee20b272043db81fc0a698e8d6ac6a4521fa6cef99ac185",
+        "exit": {
+          "mode": "takeProfit",
+          "upPct": 10,
+          "sellSharePct": 50,
+          "after": "stop"
+        }
+      },
+      "hiredAt": {
+        "block": 103,
+        "time": "1795222400"
+      },
+      "state": "starting",
+      "activity": null,
+      "endReason": null,
+      "endsAt": "1798592000",
+      "liveness": {
+        "status": "first-check-pending",
+        "lastCheckAt": null,
+        "nextCheckAt": null
+      },
+      "latest": null,
+      "grants": [
+        {
+          "grantId": "1",
+          "role": "buy",
+          "tokenIn": "0x600d000000000000000000000000000000000001",
+          "tokenOut": "0x9a65000000000000000000000000000000000002",
+          "maxAmountPerTradeRaw": "100000000",
+          "totalBudgetRaw": "500000000",
+          "spentRaw": "200000000",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        },
+        {
+          "grantId": "2",
+          "role": "sell",
+          "tokenIn": "0x9a65000000000000000000000000000000000002",
+          "tokenOut": "0x600d000000000000000000000000000000000001",
+          "maxAmountPerTradeRaw": "1000000",
+          "totalBudgetRaw": "2000000",
+          "spentRaw": "150000",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        }
+      ],
+      "assets": [
+        {
+          "asset": {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8
+          },
+          "stable": {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6
+          },
+          "book": {
+            "fills": 3,
+            "fingerprint": "0xde6f1db9784e6a826ea3b98f7272fb5f0e6e31215b6f39577d57bc6373167110",
+            "units": "300000",
+            "cost": "133333334",
+            "bought": "450000",
+            "sold": "150000",
+            "realized": "23333334",
+            "avgCostE8": "4444444466666",
+            "basisE8": "13333333400",
+            "valueE8": "16500000000",
+            "upBps": "2374",
+            "resultSinceHireUsdE6": "55000000",
+            "vaultHoldsRaw": "300000",
+            "oversell": false,
+            "gasPaidByPlatform": {
+              "symbol": "HBAR",
+              "decimals": 18,
+              "amountRaw": null,
+              "reason": "gas-pending"
+            }
+          },
+          "takeProfit": {
+            "upPct": 10,
+            "targetBps": "1000",
+            "reached": true,
+            "sellAmountRaw": "75000",
+            "finished": false
+          },
+          "price": {
+            "assetE8": "5500000000000",
+            "stableE8": "100000000",
+            "roundId": "18446744073709562404",
+            "updatedAt": "1795996400"
+          }
+        }
+      ]
+    },
+    "previousPlans": [],
+    "overlap": null,
+    "verification": {
+      "input": {
+        "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+        "tokens": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6,
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "maxStaleness": 2592000
+          },
+          {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8,
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "maxStaleness": 90000
+          }
+        ],
+        "rounds": [
+          {
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "roundId": "18446744073709552229",
+            "answer": "100000000",
+            "decimals": 8,
+            "updatedAt": "1795049600"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562401",
+            "answer": "5000000000000",
+            "decimals": 8,
+            "updatedAt": "1795222340"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562402",
+            "answer": "4000000000000",
+            "decimals": 8,
+            "updatedAt": "1795827140"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562403",
+            "answer": "6000000000000",
+            "decimals": 8,
+            "updatedAt": "1795913540"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562404",
+            "answer": "5500000000000",
+            "decimals": 8,
+            "updatedAt": "1795996400"
+          }
+        ],
+        "transfers": [
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0x53aa000000000000000000000000000000c092c9",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "amountRaw": "1000000000",
+            "block": 102,
+            "logIndex": 0,
+            "txHash": "0xeb675fc4bb8b5e150ea01ad7f76db8fa38d1b05fa6225e317b92c17f5aeeefc7",
+            "time": "1795136100"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "100000000",
+            "block": 104,
+            "logIndex": 0,
+            "txHash": "0xad7c5bef027816a800da1736444fb58a807ef4c9603b7848673f7e3a68eb14a5",
+            "time": "1795226000"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "amountRaw": "200000",
+            "block": 104,
+            "logIndex": 1,
+            "txHash": "0xad7c5bef027816a800da1736444fb58a807ef4c9603b7848673f7e3a68eb14a5",
+            "time": "1795226000"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "100000000",
+            "block": 107,
+            "logIndex": 0,
+            "txHash": "0x52f1a9b320cab38e5da8a8f97989383aab0a49165fc91c737310e4f7e9821021",
+            "time": "1795827200"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "amountRaw": "250000",
+            "block": 107,
+            "logIndex": 1,
+            "txHash": "0x52f1a9b320cab38e5da8a8f97989383aab0a49165fc91c737310e4f7e9821021",
+            "time": "1795827200"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "150000",
+            "block": 108,
+            "logIndex": 0,
+            "txHash": "0xe4b1702d9298fee62dfeccc57d322a463ad55ca201256d01f62b45b2e1c21c10",
+            "time": "1795913600"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+            "amountRaw": "90000000",
+            "block": 108,
+            "logIndex": 1,
+            "txHash": "0xe4b1702d9298fee62dfeccc57d322a463ad55ca201256d01f62b45b2e1c21c10",
+            "time": "1795913600"
+          }
+        ],
+        "events": [
+          {
+            "kind": "executed",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "amountIn": "100000000",
+            "amountOut": "200000",
+            "grantId": "1",
+            "block": 104,
+            "logIndex": 2,
+            "txHash": "0xad7c5bef027816a800da1736444fb58a807ef4c9603b7848673f7e3a68eb14a5",
+            "time": "1795226000"
+          },
+          {
+            "kind": "executed",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "amountIn": "100000000",
+            "amountOut": "250000",
+            "grantId": "1",
+            "block": 107,
+            "logIndex": 2,
+            "txHash": "0x52f1a9b320cab38e5da8a8f97989383aab0a49165fc91c737310e4f7e9821021",
+            "time": "1795827200"
+          },
+          {
+            "kind": "executed",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "amountIn": "150000",
+            "amountOut": "90000000",
+            "grantId": "2",
+            "block": 108,
+            "logIndex": 2,
+            "txHash": "0xe4b1702d9298fee62dfeccc57d322a463ad55ca201256d01f62b45b2e1c21c10",
+            "time": "1795913600"
+          }
+        ],
+        "balances": {
+          "0x600d000000000000000000000000000000000001": "890000000",
+          "0x9a65000000000000000000000000000000000002": "300000"
+        },
+        "native": {
+          "symbol": "HBAR",
+          "balanceRaw": "0"
+        },
+        "now": "1796000000"
+      },
+      "keptTokens": [
+        "0x600d000000000000000000000000000000000001",
+        "0x9a65000000000000000000000000000000000002"
+      ],
+      "plan": {
+        "id": "0x484bf06f3118ce360605f902ef526c45207bc469c2b056352f14b8408f9f6f9a",
+        "assets": [
+          "0x9a65000000000000000000000000000000000002"
+        ]
+      }
+    }
+  },
+  "overlap": {
+    "chainId": 296,
+    "testnet": true,
+    "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+    "owner": "0x53aa000000000000000000000000000000c092c9",
+    "asOf": {
+      "block": 110,
+      "time": "1796000000"
+    },
+    "chainNote": null,
+    "money": {
+      "worthTodayUsdE6": "512000000",
+      "totalDepositedUsdE6": "500000000",
+      "totalWithdrawnUsdE6": "0",
+      "netDepositedUsdE6": "500000000",
+      "gainLossUsdE6": "12000000",
+      "gainLossBps": "240",
+      "holdDepositsNowUsdE6": "500000000",
+      "marketMoveUsdE6": "0",
+      "planTradesEffectUsdE6": "12000000",
+      "byToken": [
+        {
+          "token": "0x600d000000000000000000000000000000000001",
+          "symbol": "tUSDC",
+          "decimals": 6,
+          "depositedRaw": "500000000",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "435000000",
+          "priceE8": "100000000",
+          "priceRoundId": "18446744073709552229",
+          "priceUpdatedAt": "1795049600",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "435000000"
+        },
+        {
+          "token": "0x9a65000000000000000000000000000000000002",
+          "symbol": "tWBTC",
+          "decimals": 8,
+          "depositedRaw": "0",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "140000",
+          "priceE8": "5500000000000",
+          "priceRoundId": "18446744073709562404",
+          "priceUpdatedAt": "1795996400",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "77000000"
+        }
+      ],
+      "pricing": {
+        "partial": false,
+        "partialReasons": [],
+        "oldestPriceAt": "1795049600"
+      },
+      "nativeExcluded": {
+        "symbol": "HBAR",
+        "balanceRaw": "0"
+      }
+    },
+    "plan": {
+      "planId": "0xe455bf8ea6e7463a1046a0b52804526e119b4bf5136279614e0b1e8e296a4e2d",
+      "kind": "byo",
+      "farmhand": null,
+      "operator": "0xb0b0000000000000000000000000000000000002",
+      "settingsStatus": null,
+      "settingsInvalidCode": null,
+      "settings": null,
+      "hiredAt": {
+        "block": 106,
+        "time": "1795568000"
+      },
+      "state": "starting",
+      "activity": null,
+      "endReason": null,
+      "endsAt": "1798592000",
+      "liveness": {
+        "status": "first-check-pending",
+        "lastCheckAt": null,
+        "nextCheckAt": null
+      },
+      "latest": null,
+      "grants": [
+        {
+          "grantId": "6",
+          "role": "buy",
+          "tokenIn": "0x600d000000000000000000000000000000000001",
+          "tokenOut": "0x9a65000000000000000000000000000000000002",
+          "maxAmountPerTradeRaw": "100000000",
+          "totalBudgetRaw": "500000000",
+          "spentRaw": "0",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        }
+      ],
+      "assets": [
+        {
+          "asset": {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8
+          },
+          "stable": {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6
+          },
+          "book": null,
+          "takeProfit": null,
+          "price": {
+            "assetE8": "5500000000000",
+            "stableE8": "100000000",
+            "roundId": "18446744073709562404",
+            "updatedAt": "1795996400"
+          }
+        }
+      ]
+    },
+    "previousPlans": [
+      {
+        "planId": "0x04994f67dc55b09e814ab7ffc8df3686b4afb2bb53e60eae97ef043fe03fb829",
+        "kind": "byo",
+        "farmhand": null,
+        "settingsStatus": null,
+        "hiredAt": {
+          "block": 103,
+          "time": "1795308800"
+        },
+        "endedAt": {
+          "block": 106,
+          "time": "1795568000"
+        },
+        "endReason": "replaced",
+        "resultSinceHireUsdE6": "0"
+      }
+    ],
+    "overlap": {
+      "plans": [
+        {
+          "planId": "0xe455bf8ea6e7463a1046a0b52804526e119b4bf5136279614e0b1e8e296a4e2d",
+          "kind": "byo",
+          "farmhand": null,
+          "settingsStatus": null,
+          "operator": "0xb0b0000000000000000000000000000000000002",
+          "grants": [
+            "6"
+          ]
+        },
+        {
+          "planId": "0x04994f67dc55b09e814ab7ffc8df3686b4afb2bb53e60eae97ef043fe03fb829",
+          "kind": "byo",
+          "farmhand": null,
+          "settingsStatus": null,
+          "operator": "0xb0b0000000000000000000000000000000000001",
+          "grants": [
+            "5"
+          ]
+        }
+      ]
+    },
+    "verification": {
+      "input": {
+        "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+        "tokens": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6,
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "maxStaleness": 2592000
+          },
+          {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8,
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "maxStaleness": 90000
+          }
+        ],
+        "rounds": [
+          {
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "roundId": "18446744073709552229",
+            "answer": "100000000",
+            "decimals": 8,
+            "updatedAt": "1795049600"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562401",
+            "answer": "5000000000000",
+            "decimals": 8,
+            "updatedAt": "1795222340"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562403",
+            "answer": "6000000000000",
+            "decimals": 8,
+            "updatedAt": "1795913540"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562404",
+            "answer": "5500000000000",
+            "decimals": 8,
+            "updatedAt": "1795996400"
+          }
+        ],
+        "transfers": [
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0x53aa000000000000000000000000000000c092c9",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+            "amountRaw": "500000000",
+            "block": 102,
+            "logIndex": 3,
+            "txHash": "0x681afa780d17da29203322b473d3f210a7d621259a4e6ce9e403f5a266ff719a",
+            "time": "1795136100"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "55000000",
+            "block": 104,
+            "logIndex": 6,
+            "txHash": "0x13600b294191fc92924bb3ce4b969c1e7e2bab8f4c93c3fc6d0a51733df3c060",
+            "time": "1795395200"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+            "amountRaw": "110000",
+            "block": 104,
+            "logIndex": 7,
+            "txHash": "0x13600b294191fc92924bb3ce4b969c1e7e2bab8f4c93c3fc6d0a51733df3c060",
+            "time": "1795395200"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "10000000",
+            "block": 109,
+            "logIndex": 0,
+            "txHash": "0x96d280011b274d9410ea6c6fc28e2bb076b01d2fac329c49c4b29a719ec4650c",
+            "time": "1795956800"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0003",
+            "amountRaw": "30000",
+            "block": 109,
+            "logIndex": 1,
+            "txHash": "0x96d280011b274d9410ea6c6fc28e2bb076b01d2fac329c49c4b29a719ec4650c",
+            "time": "1795956800"
+          }
+        ],
+        "events": [
+          {
+            "kind": "executed",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "amountIn": "55000000",
+            "amountOut": "110000",
+            "grantId": "5",
+            "block": 104,
+            "logIndex": 8,
+            "txHash": "0x13600b294191fc92924bb3ce4b969c1e7e2bab8f4c93c3fc6d0a51733df3c060",
+            "time": "1795395200"
+          },
+          {
+            "kind": "executed",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "amountIn": "10000000",
+            "amountOut": "30000",
+            "grantId": "5",
+            "block": 109,
+            "logIndex": 2,
+            "txHash": "0x96d280011b274d9410ea6c6fc28e2bb076b01d2fac329c49c4b29a719ec4650c",
+            "time": "1795956800"
+          }
+        ],
+        "balances": {
+          "0x600d000000000000000000000000000000000001": "435000000",
+          "0x9a65000000000000000000000000000000000002": "140000"
+        },
+        "native": {
+          "symbol": "HBAR",
+          "balanceRaw": "0"
+        },
+        "now": "1796000000"
+      },
+      "keptTokens": [
+        "0x600d000000000000000000000000000000000001",
+        "0x9a65000000000000000000000000000000000002"
+      ],
+      "plan": {
+        "id": "0xe455bf8ea6e7463a1046a0b52804526e119b4bf5136279614e0b1e8e296a4e2d",
+        "assets": [
+          "0x9a65000000000000000000000000000000000002"
+        ]
+      }
+    }
+  },
+  "oversold": {
+    "chainId": 296,
+    "testnet": true,
+    "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+    "owner": "0x53aa000000000000000000000000000000c092c9",
+    "asOf": {
+      "block": 110,
+      "time": "1796000000"
+    },
+    "chainNote": null,
+    "money": {
+      "worthTodayUsdE6": "758500000",
+      "totalDepositedUsdE6": "500000000",
+      "totalWithdrawnUsdE6": "0",
+      "netDepositedUsdE6": "500000000",
+      "gainLossUsdE6": "258500000",
+      "gainLossBps": "5170",
+      "holdDepositsNowUsdE6": null,
+      "marketMoveUsdE6": null,
+      "planTradesEffectUsdE6": null,
+      "byToken": [
+        {
+          "token": "0x600d000000000000000000000000000000000001",
+          "symbol": "tUSDC",
+          "decimals": 6,
+          "depositedRaw": "500000000",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "610000000",
+          "priceE8": "100000000",
+          "priceRoundId": "18446744073709552229",
+          "priceUpdatedAt": "1795049600",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "610000000"
+        },
+        {
+          "token": "0x9a65000000000000000000000000000000000002",
+          "symbol": "tWBTC",
+          "decimals": 8,
+          "depositedRaw": "500000",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "270000",
+          "priceE8": "5500000000000",
+          "priceRoundId": "18446744073709562404",
+          "priceUpdatedAt": "1795996400",
+          "priceStatus": "fresh",
+          "worthTodayUsdE6": "148500000"
+        },
+        {
+          "token": "0x5f6f000000000000000000000000000000000003",
+          "symbol": "tWETH",
+          "decimals": 18,
+          "depositedRaw": "0",
+          "withdrawnRaw": "0",
+          "balanceNowRaw": "1000000",
+          "priceE8": null,
+          "priceRoundId": null,
+          "priceUpdatedAt": null,
+          "priceStatus": "missing",
+          "worthTodayUsdE6": null
+        }
+      ],
+      "pricing": {
+        "partial": true,
+        "partialReasons": [
+          "flow-unpriced",
+          "history-incomplete",
+          "price-missing"
+        ],
+        "oldestPriceAt": "1795049600"
+      },
+      "nativeExcluded": {
+        "symbol": "HBAR",
+        "balanceRaw": "0"
+      }
+    },
+    "plan": {
+      "planId": "0x59d76dc3b33357eda30db1508968fbb18f21b9cd2442f1559b20154ddaa4d7ed",
+      "kind": "byo",
+      "farmhand": null,
+      "operator": "0xb0b0000000000000000000000000000000000001",
+      "settingsStatus": null,
+      "settingsInvalidCode": null,
+      "settings": null,
+      "hiredAt": {
+        "block": 103,
+        "time": "1795308800"
+      },
+      "state": "starting",
+      "activity": null,
+      "endReason": null,
+      "endsAt": "1798592000",
+      "liveness": {
+        "status": "first-check-pending",
+        "lastCheckAt": null,
+        "nextCheckAt": null
+      },
+      "latest": null,
+      "grants": [
+        {
+          "grantId": "3",
+          "role": "buy",
+          "tokenIn": "0x600d000000000000000000000000000000000001",
+          "tokenOut": "0x9a65000000000000000000000000000000000002",
+          "maxAmountPerTradeRaw": "100000000",
+          "totalBudgetRaw": "500000000",
+          "spentRaw": "40000000",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        },
+        {
+          "grantId": "4",
+          "role": "sell",
+          "tokenIn": "0x9a65000000000000000000000000000000000002",
+          "tokenOut": "0x600d000000000000000000000000000000000001",
+          "maxAmountPerTradeRaw": "1000000",
+          "totalBudgetRaw": "1000000",
+          "spentRaw": "300000",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        },
+        {
+          "grantId": "7",
+          "role": "buy",
+          "tokenIn": "0x9a65000000000000000000000000000000000002",
+          "tokenOut": "0x5f6f000000000000000000000000000000000003",
+          "maxAmountPerTradeRaw": "100000",
+          "totalBudgetRaw": "100000",
+          "spentRaw": "10000",
+          "expiry": "1798592000",
+          "revoked": false,
+          "window": {
+            "max": 2,
+            "seconds": 21600,
+            "usedNow": 0,
+            "resetsAt": null
+          }
+        }
+      ],
+      "assets": [
+        {
+          "asset": {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8
+          },
+          "stable": {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6
+          },
+          "book": {
+            "fills": 2,
+            "fingerprint": "0x5ea9101ecf0648242ceb6fbd96917e63e987ef36cfb928f9992348892ac8800a",
+            "units": "80000",
+            "cost": "40000000",
+            "bought": "80000",
+            "sold": "300000",
+            "realized": "150000000",
+            "avgCostE8": null,
+            "basisE8": null,
+            "valueE8": "4400000000",
+            "upBps": null,
+            "resultSinceHireUsdE6": "-11000000",
+            "vaultHoldsRaw": "270000",
+            "oversell": true,
+            "gasPaidByPlatform": {
+              "symbol": "HBAR",
+              "decimals": 18,
+              "amountRaw": null,
+              "reason": "gas-pending"
+            }
+          },
+          "takeProfit": null,
+          "price": {
+            "assetE8": "5500000000000",
+            "stableE8": "100000000",
+            "roundId": "18446744073709562404",
+            "updatedAt": "1795996400"
+          }
+        }
+      ]
+    },
+    "previousPlans": [],
+    "overlap": null,
+    "verification": {
+      "input": {
+        "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+        "tokens": [
+          {
+            "address": "0x600d000000000000000000000000000000000001",
+            "symbol": "tUSDC",
+            "decimals": 6,
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "maxStaleness": 2592000
+          },
+          {
+            "address": "0x9a65000000000000000000000000000000000002",
+            "symbol": "tWBTC",
+            "decimals": 8,
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "maxStaleness": 90000
+          },
+          {
+            "address": "0x5f6f000000000000000000000000000000000003",
+            "symbol": "tWETH",
+            "decimals": 18,
+            "feed": null,
+            "maxStaleness": 0
+          }
+        ],
+        "rounds": [
+          {
+            "feed": "0xfeed000000000000000000000000000000000001",
+            "roundId": "18446744073709552229",
+            "answer": "100000000",
+            "decimals": 8,
+            "updatedAt": "1795049600"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562401",
+            "answer": "5000000000000",
+            "decimals": 8,
+            "updatedAt": "1795222340"
+          },
+          {
+            "feed": "0xfeed000000000000000000000000000000000002",
+            "roundId": "18446744073709562404",
+            "answer": "5500000000000",
+            "decimals": 8,
+            "updatedAt": "1795996400"
+          }
+        ],
+        "transfers": [
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0x53aa000000000000000000000000000000c092c9",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "amountRaw": "500000000",
+            "block": 102,
+            "logIndex": 1,
+            "txHash": "0xb1e3dca14f93910c30eea9c1da9b82e953f19ee2946ae5a121d681d73278f7df",
+            "time": "1795136100"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x53aa000000000000000000000000000000c092c9",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "amountRaw": "500000",
+            "block": 102,
+            "logIndex": 2,
+            "txHash": "0xb1e3dca14f93910c30eea9c1da9b82e953f19ee2946ae5a121d681d73278f7df",
+            "time": "1795136100"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "300000",
+            "block": 104,
+            "logIndex": 3,
+            "txHash": "0x2a80e1ef1d7842f27f2e6be0972bb708b9a135c38860dbe73c27c3486c34f4de",
+            "time": "1795312400"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "amountRaw": "150000000",
+            "block": 104,
+            "logIndex": 4,
+            "txHash": "0x2a80e1ef1d7842f27f2e6be0972bb708b9a135c38860dbe73c27c3486c34f4de",
+            "time": "1795312400"
+          },
+          {
+            "token": "0x600d000000000000000000000000000000000001",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "40000000",
+            "block": 105,
+            "logIndex": 0,
+            "txHash": "0xceebf77a833b30520287ddd9478ff51abbdffa30aa90a8d655dba0e8a79ce0c1",
+            "time": "1795740800"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "amountRaw": "80000",
+            "block": 105,
+            "logIndex": 1,
+            "txHash": "0xceebf77a833b30520287ddd9478ff51abbdffa30aa90a8d655dba0e8a79ce0c1",
+            "time": "1795740800"
+          },
+          {
+            "token": "0x9a65000000000000000000000000000000000002",
+            "from": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "to": "0x00000000000000000000000000000000000ada97",
+            "amountRaw": "10000",
+            "block": 105,
+            "logIndex": 3,
+            "txHash": "0xd2f8f61201b2b11a78d6e866abc9c3db2ae8631fa656bfe5cb53668255367afb",
+            "time": "1795740860"
+          },
+          {
+            "token": "0x5f6f000000000000000000000000000000000003",
+            "from": "0x00000000000000000000000000000000000ada97",
+            "to": "0xc27ee903d5dba3bb844a3aa15f303231ed9a0002",
+            "amountRaw": "1000000",
+            "block": 105,
+            "logIndex": 4,
+            "txHash": "0xd2f8f61201b2b11a78d6e866abc9c3db2ae8631fa656bfe5cb53668255367afb",
+            "time": "1795740860"
+          }
+        ],
+        "events": [
+          {
+            "kind": "executed",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x600d000000000000000000000000000000000001",
+            "amountIn": "300000",
+            "amountOut": "150000000",
+            "grantId": "4",
+            "block": 104,
+            "logIndex": 5,
+            "txHash": "0x2a80e1ef1d7842f27f2e6be0972bb708b9a135c38860dbe73c27c3486c34f4de",
+            "time": "1795312400"
+          },
+          {
+            "kind": "executed",
+            "tokenIn": "0x600d000000000000000000000000000000000001",
+            "tokenOut": "0x9a65000000000000000000000000000000000002",
+            "amountIn": "40000000",
+            "amountOut": "80000",
+            "grantId": "3",
+            "block": 105,
+            "logIndex": 2,
+            "txHash": "0xceebf77a833b30520287ddd9478ff51abbdffa30aa90a8d655dba0e8a79ce0c1",
+            "time": "1795740800"
+          },
+          {
+            "kind": "executed",
+            "tokenIn": "0x9a65000000000000000000000000000000000002",
+            "tokenOut": "0x5f6f000000000000000000000000000000000003",
+            "amountIn": "10000",
+            "amountOut": "1000000",
+            "grantId": "7",
+            "block": 105,
+            "logIndex": 5,
+            "txHash": "0xd2f8f61201b2b11a78d6e866abc9c3db2ae8631fa656bfe5cb53668255367afb",
+            "time": "1795740860"
+          }
+        ],
+        "balances": {
+          "0x5f6f000000000000000000000000000000000003": "1000000",
+          "0x600d000000000000000000000000000000000001": "610000000",
+          "0x9a65000000000000000000000000000000000002": "270000"
+        },
+        "native": {
+          "symbol": "HBAR",
+          "balanceRaw": "0"
+        },
+        "now": "1796000000",
+        "extraPartialReasons": [
+          "history-incomplete"
+        ]
+      },
+      "keptTokens": [
+        "0x600d000000000000000000000000000000000001",
+        "0x9a65000000000000000000000000000000000002",
+        "0x5f6f000000000000000000000000000000000003"
+      ],
+      "plan": {
+        "id": "0x59d76dc3b33357eda30db1508968fbb18f21b9cd2442f1559b20154ddaa4d7ed",
+        "assets": [
+          "0x9a65000000000000000000000000000000000002"
+        ]
+      }
+    }
+  }
+}

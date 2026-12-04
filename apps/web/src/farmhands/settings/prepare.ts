@@ -2,10 +2,11 @@ import type { Address } from "viem";
 import type { ChainConfig } from "@/config/chains";
 import { findHireAsset, getHireRegistry, sameToken } from "@/config/hireRegistry";
 import { errorMessage } from "@/lib/errors";
+import { buildCanonicalSettings, buildSignedHirePlan, type HireSettingsDraft, type HostedHireAdvanced, type SignedHirePlan } from "@/lib/hireSettings";
 import { describeRevert } from "@/lib/revert";
 import { withRouteDeadline } from "@/lib/routeAvailability";
-import { buildBasketFromIntent, HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
-import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, type HireCheck } from "./chainFacts";
+import { HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
+import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, readLiveHireGrantIds, type HireCheck } from "./chainFacts";
 import { hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, type FarmhandSettings } from "./validation";
 import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type SettingsTransaction } from "./transaction";
 
@@ -13,7 +14,7 @@ export type HireScope = { config: ChainConfig; vault: Address; account?: Address
 export type HirePreparationCheck = HireCheck | {
   code: "farmhand-unavailable" | "schema-invalid" | "settings-invalid" | "simulation-failed" | "simulation-passed" | "scope-unavailable"
     | "token-not-allowed" | "oracle-check-disabled" | "spread-above-default" | "staleness-above-default" | "feed-stale"
-    | "feed-answer-invalid" | "adapter-disabled";
+    | "feed-answer-invalid" | "adapter-disabled" | "replace-unavailable";
   severity: HireCheck["severity"];
   path?: string;
   text: string;
@@ -25,13 +26,15 @@ export type HireReview = {
   /** The exact settings encoded in the reviewed transaction. */
   settings?: FarmhandSettings;
   permit?: BasketPermit;
+  plan?: SignedHirePlan;
   transaction?: SettingsTransaction;
   simulation: "not-run" | "passed" | "failed";
   checks: HirePreparationCheck[];
   canSign: boolean;
 };
 
-type Request = { mode: "hire"; settings: unknown; options: BasketPermitOptions; operator?: Address }
+type Request = ({ mode: "hire"; operator?: Address; replaceGrantIds?: readonly bigint[] } &
+    ({ settings: unknown; options: BasketPermitOptions } | { draft: HireSettingsDraft; advanced?: HostedHireAdvanced }))
   | { mode: "settings-only"; settings: unknown; operator?: Address };
 
 export async function prepareHireReview(scope: HireScope, request: Request): Promise<HireReview> {
@@ -45,7 +48,8 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   }
 
   const registry = getHireRegistry(config);
-  const parsed = readFarmhandSettings(request.settings, { chainId: config.id, stableDecimals: registry.settlement?.decimals });
+  const raw = "draft" in request ? buildCanonicalSettings(request.draft, config.id)?.payload : request.settings;
+  const parsed = readFarmhandSettings(raw, { chainId: config.id, stableDecimals: registry.settlement?.decimals });
   if (!parsed.ok) return stop(parsed.issues.map(({ code, path, message }) => ({
     code: code === "schema-invalid" ? code : "settings-invalid", severity: "blocking", path, text: `${path === "$" ? "Settings" : path.slice(1)}. ${message}`,
   })));
@@ -60,16 +64,14 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   if (cadence) return stop([{ code: "settings-invalid", severity: "blocking", text: cadence.message }]);
 
   const client = hireReadClient(config);
-  const settingsIssues = (issues: { message: string }[]): HirePreparationCheck[] => issues.map(({ message }) =>
-    ({ code: "settings-invalid", severity: "blocking", text: message }));
   let transaction: SettingsTransaction;
   const checks: HirePreparationCheck[] = [];
-  let permit: BasketPermit | undefined;
+  let plan: SignedHirePlan | undefined;
   let routeChecks: Promise<HireCheck[]> | undefined;
   try {
     const operator = request.operator ?? config.farmhandOperator;
     const stable = registry.settlement;
-    if (!operator || !stable || !sameToken(stable.address, settings.stable)) {
+    if (!operator || !config.farmhandOperator || !sameToken(operator, config.farmhandOperator) || !stable || !sameToken(stable.address, settings.stable)) {
       throw new Error("Choose the chain’s configured settlement token and Farmhand operator.");
     }
     const intents = settingsBasket(settings, stable.decimals);
@@ -101,25 +103,18 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
       }]);
       transaction = buildSettingsOnlyTransaction(vault, updateAdapter, settings);
     } else {
-      if (settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.comfort !== request.options.comfort.toLowerCase()) {
+      if ("options" in request && settings.farmhand === "weathervane" && settings.schemaVersion === "1" && settings.comfort !== request.options.comfort.toLowerCase()) {
         throw new Error("Match the comfort level in the settings and permit.");
       }
       const { snapshot, checks: snapshotChecks } = await readHireSnapshot(client, { vault, owner: account, operator, stable, tokens: [stable, ...assets] });
       if (!snapshot || snapshotChecks.some(({ severity }) => severity === "blocking")) return stop(snapshotChecks);
-      permit = buildBasketFromIntent(registry, snapshot, settings, intents, request.options);
-      const bound = readFarmhandSettings(settings, {
-        chainId: config.id, now: Number(snapshot.nowSeconds), stableDecimals: stable.decimals,
-        grants: permit.grants.map(({ params }, i) => ({
-          grantId: (snapshot.firstGrantId + BigInt(i)).toString(), in: params.tokenIn, out: params.tokenOut,
-          maxAmountPerTrade: params.maxAmountPerTrade.toString(), totalBudget: params.totalBudget.toString(),
-          expiry: Number(params.expiry), revoked: false, maxExecutionsPerWindow: params.maxExecutionsPerWindow,
-          windowSeconds: params.windowSeconds,
-        })),
-      });
-      if (!bound.ok) return stop([...permit.checks, ...settingsIssues(bound.issues)]);
-      transaction = permit.transaction;
-      checks.push(...permit.checks);
-      routeChecks = checkHireRoutes(client, config, registry, snapshot, transaction.calls, permit.grants);
+      const liveGrantIds = await readLiveHireGrantIds(client, { vault, operator, snapshot });
+      if (!liveGrantIds) return stop([{ code: "replace-unavailable", severity: "blocking", text: "Could not check every active permission. Try again or stop the active plan first." }]);
+      const input = "draft" in request ? { draft: request.draft, advanced: request.advanced } : { settings, options: request.options };
+      plan = buildSignedHirePlan({ ...input, mode: "hire", registry, snapshot, liveGrantIds, replaceGrantIds: request.replaceGrantIds });
+      transaction = plan.transaction;
+      checks.push(...plan.checks);
+      routeChecks = checkHireRoutes(client, config, registry, snapshot, transaction.calls, plan.grants);
     }
   } catch (error) {
     if (error instanceof HireSpreadConfirmationError) {
@@ -135,7 +130,7 @@ export async function prepareHireReview(scope: HireScope, request: Request): Pro
   const [routes, simulation] = await Promise.all([routeChecks, simulationCheck]);
   checks.push(...(routes ?? []), simulation);
   return {
-    ...identity, checks, permit, settings, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
+    ...identity, checks, permit: plan, plan, settings: plan?.settings ?? settings, transaction, simulation: simulation.code === "simulation-passed" ? "passed" : "failed",
     canSign: checks.every(({ severity }) => severity !== "blocking"),
   };
 }
