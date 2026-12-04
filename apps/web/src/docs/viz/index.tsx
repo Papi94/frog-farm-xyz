@@ -1,15 +1,31 @@
 "use client";
 
 import type { ComponentType } from "react";
+import { PermitCardViz } from "./PermitCardViz";
 import { PriceCheckViz } from "./PriceCheckViz";
+import { RangeOrderViz } from "./RangeOrderViz";
+import { RateWindowViz } from "./RateWindowViz";
+import { ResultsVsHoldingViz } from "./ResultsVsHoldingViz";
 import { TradeJourneyViz } from "./TradeJourneyViz";
 
-export const VIZ_IDS = ["trade-journey", "price-check"] as const;
+export const VIZ_IDS = [
+  "trade-journey",
+  "price-check",
+  "permit-card",
+  "rate-window",
+  "range-orders",
+  "results-vs-holding",
+] as const;
+
 export type VizId = (typeof VIZ_IDS)[number];
 
 const VIZ_REGISTRY: Record<VizId, ComponentType> = {
   "trade-journey": TradeJourneyViz,
   "price-check": PriceCheckViz,
+  "permit-card": PermitCardViz,
+  "rate-window": RateWindowViz,
+  "range-orders": RangeOrderViz,
+  "results-vs-holding": ResultsVsHoldingViz,
 };
 
 export function isKnownVizId(id: string): id is VizId {
