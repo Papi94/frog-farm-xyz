@@ -17,13 +17,16 @@ import { ReadError, Skeleton } from "@/components/VaultGate";
 import type { ChainConfig } from "@/config/chains";
 import { detailsAccess } from "@/lib/auth/gated";
 import type { WalletSessionState } from "@/lib/auth/session";
+import type { TokenPricing } from "@/lib/chainReads";
 import { formatTokenAmount, shortAddress } from "@/lib/format";
 import type { GroupedActivityItem } from "@/lib/indexer/activity";
 import type { Heartbeat, VaultHistory, VaultSummary } from "@/lib/indexer/generated";
 import type { HeartbeatReport } from "@/lib/indexer/heartbeat";
 import type { PlanLiveness } from "@/lib/indexer/liveness";
 import { planActions } from "@/lib/money/actions";
+import type { TakeProfitValuationState } from "@/components/plan/TakeProfitBar";
 import {
+  deriveTakeProfitValuation,
   detectStaleSummary,
   indexVerifiedReports,
   matchingSettingsHashForPlan,
@@ -137,6 +140,8 @@ export interface VaultOverviewContentProps {
   activity: ActivityViewProps;
   originStatus?: OriginStatusView["status"];
   tokens?: readonly ActivityTokenMeta[];
+  /** Live on-chain per-token pricing keyed by lowercase address (used to surface Not priced in TakeProfitBar). */
+  tokenPricing?: ReadonlyMap<string, TokenPricing>;
   verifiedActivityReports?: ReadonlyMap<string, HeartbeatReport>;
   onMoneyAction?: (action: MoneyActionKind) => void;
   actionHrefs?: Partial<Record<MoneyActionKind, string>>;
@@ -409,6 +414,7 @@ export function VaultOverviewContent({
   activity,
   originStatus,
   tokens,
+  tokenPricing,
   verifiedActivityReports,
   onMoneyAction,
   actionHrefs,
@@ -482,6 +488,23 @@ export function VaultOverviewContent({
     () => (plan ? toPlanSummary(plan, effectiveLiveness) : null),
     [plan, effectiveLiveness],
   );
+
+  const takeProfitValuations = useMemo(() => {
+    if (!planStoryInput) return undefined;
+    const map = new Map<string, TakeProfitValuationState>();
+    for (const asset of planStoryInput.assets) {
+      if (!asset.takeProfit) continue;
+      const addrKey = asset.asset.address.toLowerCase();
+      const valuation = deriveTakeProfitValuation(
+        asset,
+        tokenPricing?.get(addrKey),
+        summaryData?.money.byToken,
+        config,
+      );
+      if (valuation) map.set(addrKey, valuation);
+    }
+    return map.size > 0 ? map : undefined;
+  }, [planStoryInput, tokenPricing, summaryData?.money.byToken, config]);
 
   const mergedVerifiedReports = useMemo(() => {
     const map = new Map(indexVerifiedReports(heartbeat.verifiedReports));
@@ -690,6 +713,7 @@ export function VaultOverviewContent({
             chainNote={null}
             nowSeconds={nowSeconds > 0n ? nowSeconds.toString() : summaryData.asOf.time}
             config={config}
+            takeProfitValuations={takeProfitValuations}
             detailsAccess={
               verifiedSelection.proof?.status === "failed" && verifiedSelection.proof.failureCode === "withheld"
                 ? walletSession

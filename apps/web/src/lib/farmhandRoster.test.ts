@@ -5,6 +5,7 @@ import type { ActivityItem, GrantView, VaultState } from "./chainReads";
 import {
   BLUE_CHIP_AVAILABILITY,
   BYO_AVAILABILITY,
+  byoChainAvailability,
   describeLiveVaultPanel,
   deriveChainPerformance,
   deriveFarmhandStatus,
@@ -240,12 +241,44 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(byId.get("blue-chip")?.availability).toBe(BLUE_CHIP_AVAILABILITY);
     expect(byId.get("custom")?.availability).toBe(BYO_AVAILABILITY);
 
-    const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet");
+    const byoStatus = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Hedera testnet", 296);
     expect(byoStatus.stageLabel).toBe("Pair on Hedera testnet");
     expect(byoStatus.shortLabel).toBe("Ready on Hedera testnet");
     expect(byoStatus.ctaLabel).toBe("Pair your agent");
     expect(byoStatus.badgeLabel).toBe("Your own agent");
     expect(byoStatus.hireable).toBe(false);
+
+    // Base Sepolia is pairing + simulation per manifest; mainnets are Not deployed yet.
+    const byoBaseSepolia = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base Sepolia", 84532);
+    expect(byoBaseSepolia.stageLabel).toBe("Pairing and simulation on Base Sepolia");
+    expect(byoBaseSepolia.ctaLabel).toBe("Pair for simulation");
+
+    const byoMainnet = farmhandAvailabilityStatus(byId.get("custom")!, "available", "Base", 8453);
+    expect(byoMainnet.stageLabel).toBe("Not deployed yet");
+    expect(byoMainnet.shortLabel).toBe("Not deployed yet");
+    expect(byoMainnet.badgeLabel).toBe("Not deployed yet");
+
+    expect(byoChainAvailability(296, "Hedera testnet").canPair).toBe(true);
+    expect(byoChainAvailability(84532, "Base Sepolia")).toMatchObject({
+      status: "live-limited",
+      canPair: true,
+      badgeLabel: "Pairing and simulation",
+    });
+    expect(byoChainAvailability(8453, "Base")).toMatchObject({
+      status: "not-deployed",
+      canPair: false,
+      badgeLabel: "Not deployed yet",
+    });
+    expect(byoChainAvailability(295, "Hedera Mainnet")).toMatchObject({
+      status: "not-deployed",
+      canPair: false,
+      badgeLabel: "Not deployed yet",
+    });
+
+    // Weathervane decision model only vetoes proposed buys and never reviews sells.
+    expect(WEATHERVANE_STEPS[2].body).toBe(
+      "A decision model can veto a proposed buy; it never starts a trade or reviews a sell.",
+    );
 
     const blueChipStatus = farmhandAvailabilityStatus(byId.get("blue-chip")!, "unavailable", "Hedera testnet");
     expect(blueChipStatus.stageLabel).toBe(BLUE_CHIP_AVAILABILITY);

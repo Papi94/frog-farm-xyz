@@ -6,44 +6,62 @@ import type { Address } from "viem";
 import { art } from "@/art/manifest";
 import { AgentsSubnav } from "@/components/AgentsSubnav";
 import { BYO_NO_LIABILITY_NOTICE, ByoBadge } from "@/components/byo";
-import { useSelectedVault, vaultHref } from "@/components/FarmContext";
+import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { TrustStrip } from "@/components/TrustStrip";
 import { Notice, PageHeading, Status } from "@/components/ui";
+import { getChainConfig, type ChainConfig } from "@/config/chains";
 import {
+  BYO_REPO_NOTE,
   BYO_TEMPLATES_README_PATH,
   HOSTED_AGENTS_PROMPT_PATH,
   HOSTED_MANIFEST_PATH,
   HOSTED_SKILL_PATH,
   STRATEGY_TEMPLATES,
   buildHostTemplates,
-  repoBlobUrl,
 } from "@/lib/byoTemplates";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 
 export interface AgentTemplatesViewProps {
+  config?: ChainConfig;
   vault?: Address;
 }
 
 /**
- * Templates screen (/agents/templates): cards for OpenCode and Claude Code starters
- * plus the 3 swappable strategies from examples/byo-agents, linked to repo paths and
- * the hosted skill. Plain 3-step instructions; zero secrets.
+ * Copies text only when the browser exposes `navigator.clipboard.writeText` and it resolves.
+ * Returns false when clipboard access is unavailable or denied so callers never falsely report "Copied".
  */
-export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
+export async function copyToClipboard(
+  text: string,
+  clipboard: Pick<Clipboard, "writeText"> | undefined = typeof navigator !== "undefined" ? navigator.clipboard : undefined,
+): Promise<boolean> {
+  if (!clipboard?.writeText) return false;
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Templates screen (/agents/templates): cards for OpenCode and Claude Code starters
+ * plus the 3 swappable strategies from examples/byo-agents, linked to the hosted skill
+ * with copyable repository paths. Plain 3-step instructions; zero secrets.
+ */
+export function AgentTemplatesView({ config = getChainConfig(296)!, vault }: AgentTemplatesViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const hosts = buildHostTemplates(vault);
   const pairHref = vaultHref("/agents/pair", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
+  const byo = byoChainAvailability(config.id, config.name);
 
   const copyText = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard?.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
-    } catch {
-      // Clipboard can be restricted in headless or non-secure contexts.
-    }
+    const ok = await copyToClipboard(text);
+    if (!ok) return;
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };
 
   return (
@@ -56,9 +74,13 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
         description="Ready-to-copy setups for OpenCode and Claude Code from examples/byo-agents, plus swappable trading strategies. Every starter begins in practice mode with shell variable placeholders and zero stored secrets."
         actions={
           <div className="actions">
-            <Link href={pairHref} className="game-btn game-btn-gold">
-              <Icon name="permit" /> Pair your agent
-            </Link>
+            {byo.canPair ? (
+              <Link href={pairHref} className="game-btn game-btn-gold">
+                <Icon name="permit" /> {byo.status === "live" ? "Pair your agent" : byo.ctaLabel}
+              </Link>
+            ) : (
+              <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+            )}
             <a
               href={HOSTED_SKILL_PATH}
               className="game-btn game-btn-wood"
@@ -70,6 +92,12 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
           </div>
         }
       />
+
+      {!byo.canPair && (
+        <Notice kind="info">
+          <strong>{byo.badgeLabel} on {config.name}.</strong> {byo.detail}
+        </Notice>
+      )}
 
       {/* Hosted skill & examples/byo-agents anchor card */}
       <section className="ff-tpl-banner" aria-label="Hosted skill and template repository">
@@ -92,14 +120,18 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
             <a href={HOSTED_MANIFEST_PATH} className="ff-tpl-pill" target="_blank" rel="noreferrer">
               <Icon name="shield" /> manifest.json <Icon name="external" />
             </a>
-            <a
-              href={repoBlobUrl(BYO_TEMPLATES_README_PATH)}
+            <button
+              type="button"
               className="ff-tpl-pill"
-              target="_blank"
-              rel="noreferrer"
+              onClick={() => void copyText("readme-path", BYO_TEMPLATES_README_PATH)}
+              title={`Copy repo path · ${BYO_REPO_NOTE}`}
             >
-              <Icon name="tools" /> examples/byo-agents/README.md <Icon name="external" />
-            </a>
+              <Icon name={copiedId === "readme-path" ? "check" : "copy"} />
+              <span className="mono">{BYO_TEMPLATES_README_PATH}</span>
+              <span className="muted small">
+                {copiedId === "readme-path" ? "Copied" : BYO_REPO_NOTE}
+              </span>
+            </button>
           </div>
         </div>
       </section>
@@ -111,45 +143,51 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
             <span className="barn-kicker">STEP 1 · PICK YOUR HOST</span>
             <h2 id="tpl-hosts-heading">OpenCode and Claude Code starters</h2>
             <p className="muted">
-              Both starters attach the local frogfarm-agent MCP server in practice mode so you can check vault status and run dry ticks before going live.
+              Both starters attach the local frogfarm-agent MCP server in practice mode so you can check vault status and run dry ticks before going live. Template files are available in the repo; copy any path below.
             </p>
           </div>
         </div>
 
         <div className="ff-tpl-host-grid">
-          {hosts.map((host) => (
-            <article key={host.id} id={host.id} className="ff-tpl-host-card">
-              <header className="ff-tpl-host-head">
-                <div>
-                  <Status label={host.badge} kind="success" />
-                  <h3>{host.name}</h3>
-                  <p className="muted small">{host.summary}</p>
-                </div>
-                <a
-                  href={repoBlobUrl(host.repoDir)}
-                  className="text-link small mono"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {host.repoDir}/ <Icon name="external" />
-                </a>
-              </header>
-
-              <div className="ff-tpl-file-row" aria-label={`${host.name} repository files`}>
-                {host.files.map((file) => (
-                  <a
-                    key={file.path}
-                    href={repoBlobUrl(file.path)}
+          {hosts.map((host) => {
+            const dirCopyKey = `dir-${host.id}`;
+            return (
+              <article key={host.id} id={host.id} className="ff-tpl-host-card">
+                <header className="ff-tpl-host-head">
+                  <div>
+                    <Status label={host.badge} kind="success" />
+                    <h3>{host.name}</h3>
+                    <p className="muted small">{host.summary}</p>
+                  </div>
+                  <button
+                    type="button"
                     className="ff-tpl-file-chip"
-                    target="_blank"
-                    rel="noreferrer"
-                    title={file.role}
+                    onClick={() => void copyText(dirCopyKey, `${host.repoDir}/`)}
+                    title={`Copy folder path · ${BYO_REPO_NOTE}`}
                   >
-                    <span className="mono">{file.path}</span>
-                    <Icon name="external" />
-                  </a>
-                ))}
-              </div>
+                    <span className="mono">{host.repoDir}/</span>
+                    <Icon name={copiedId === dirCopyKey ? "check" : "copy"} />
+                  </button>
+                </header>
+
+                <div className="ff-tpl-file-row" aria-label={`${host.name} repository files`}>
+                  {host.files.map((file) => {
+                    const fileCopyKey = `file-${file.path}`;
+                    return (
+                      <button
+                        key={file.path}
+                        type="button"
+                        className="ff-tpl-file-chip"
+                        onClick={() => void copyText(fileCopyKey, file.path)}
+                        title={`${file.role} · ${BYO_REPO_NOTE}`}
+                      >
+                        <span className="mono">{file.path}</span>
+                        <Icon name={copiedId === fileCopyKey ? "check" : "copy"} />
+                      </button>
+                    );
+                  })}
+                  <span className="small muted">{BYO_REPO_NOTE}</span>
+                </div>
 
               {host.importantNote && (
                 <Notice kind="warning">
@@ -185,9 +223,10 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
                     </li>
                   );
                 })}
-              </ol>
-            </article>
-          ))}
+                </ol>
+              </article>
+            );
+          })}
         </div>
       </section>
 
@@ -245,14 +284,16 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
                 </div>
 
                 <div className="ff-tpl-strategy-links">
-                  <a
-                    href={repoBlobUrl(strategy.repoPath)}
-                    className="text-link small mono"
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    className="ff-tpl-file-chip"
+                    onClick={() => void copyText(`path-${strategy.id}`, strategy.repoPath)}
+                    title={`Copy repo path · ${BYO_REPO_NOTE}`}
                   >
-                    {strategy.repoPath} <Icon name="external" />
-                  </a>
+                    <span className="mono">{strategy.repoPath}</span>
+                    <Icon name={copiedId === `path-${strategy.id}` ? "check" : "copy"} />
+                  </button>
+                  <span className="small muted">{BYO_REPO_NOTE}</span>
                   {strategy.readyMadeCounterpart && (
                     <Link href={strategy.readyMadeCounterpart.href} className="text-link small">
                       {strategy.readyMadeCounterpart.label} <Icon name="arrow" />
@@ -276,6 +317,7 @@ export function AgentTemplatesView({ vault }: AgentTemplatesViewProps) {
 }
 
 export function AgentTemplatesScreen() {
+  const { config } = useFarm();
   const { vault } = useSelectedVault();
-  return <AgentTemplatesView vault={vault} />;
+  return <AgentTemplatesView config={config} vault={vault} />;
 }

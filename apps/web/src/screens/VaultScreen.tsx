@@ -64,7 +64,7 @@ import { findFeed, findToken } from "@/config/chains";
 import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
-import type { VaultState } from "@/lib/chainReads";
+import type { TokenPricing, VaultState } from "@/lib/chainReads";
 import { classifyEndedGrants, formatPlanEnded } from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
 import { routeUnavailableNotice } from "@/lib/farmhandRoster";
@@ -87,6 +87,7 @@ import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import { useHistory } from "@/lib/indexer/history";
 import { useVaultSummary } from "@/lib/indexer/summary";
 import { formatIssuedGrants, grantStatus, isLivePermit, parseGrantId } from "@/lib/policy";
+import { probeVaultGuardSettings } from "@/lib/protections";
 import { amountText } from "@/lib/tokens";
 import { useDeposit } from "@/lib/useDeposit";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
@@ -110,7 +111,7 @@ export function vaultUsdSummary(state: VaultState): { value?: number; partial: b
   return { value: undefined, partial: usd.partial || hasNative, empty };
 }
 
-function resolveTab(rawTab: string | null): Tab {
+export function resolveVaultTab(rawTab: string | null): Tab {
   if (rawTab === "farmhand") return "overview";
   return TABS.find(([id]) => id === rawTab)?.[0] ?? "overview";
 }
@@ -132,7 +133,7 @@ function indexerViewStatus(query: {
 
 export function VaultScreen() {
   const search = useSearchParams();
-  const requestedTab = resolveTab(search.get("tab"));
+  const requestedTab = resolveVaultTab(search.get("tab"));
   const [needsRpcState, setNeedsRpcState] = useState(false);
   const loadState =
     requestedTab === "balances" ||
@@ -711,6 +712,15 @@ function VaultBody({
     [state, scope.config.tokens],
   );
 
+  const stateTokenPricing = useMemo(() => {
+    if (!state) return undefined;
+    const map = new Map<string, TokenPricing>();
+    for (const token of state.tokens) {
+      if (token.pricing) map.set(token.address.toLowerCase(), token.pricing);
+    }
+    return map.size > 0 ? map : undefined;
+  }, [state]);
+
   const expectedSettingsHash = useMemo(
     () =>
       matchingSettingsHashForPlan(
@@ -843,6 +853,7 @@ function VaultBody({
             activity={activityView}
             originStatus={originView.status}
             tokens={stateTokenMeta}
+            tokenPricing={stateTokenPricing}
             verifiedActivityReports={mergedVerifiedReports}
             onMoneyAction={isUnverifiedOrigin ? undefined : handleMoneyAction}
             onStopOverlap={isUnverifiedOrigin ? undefined : handleStopOverlap}
@@ -1060,7 +1071,23 @@ function StockBarnCard({
 }) {
   const { config, account, canSign, verified, isOwner, ownerActions } = scope;
   const wagmiConfig = useConfig();
+  const client = usePublicClient({ chainId: config.id });
   const { mutate: switchChain } = useSwitchChain();
+  const adapterSignature = state.adapters
+    .map((a) => `${a.address.toLowerCase()}:${a.enabled ? "1" : "0"}`)
+    .sort()
+    .join(",");
+  const guardQuery = useQuery({
+    queryKey: ["vault-guard-settings", config.id, state.address.toLowerCase(), adapterSignature],
+    enabled: Boolean(client),
+    staleTime: 30_000,
+    retry: false,
+    queryFn: async () => {
+      if (!client) throw new Error("Network client is not ready.");
+      return probeVaultGuardSettings(client, config, state);
+    },
+  });
+  const hasGuardedAdapter = guardQuery.data?.status === "active";
   const { prepare, simulate, send } = useDeposit(config, state.address, account, ownerActions);
   const allowToken = useCallback(
     (setting: TokenSettingInput) =>
@@ -1118,6 +1145,7 @@ function StockBarnCard({
       verified={verified}
       isOwner={isOwner}
       hasActiveFarmhand={hasActiveFarmhand}
+      hasGuardedAdapter={hasGuardedAdapter}
       tokens={depositTokens}
       walletBalancesLoading={walletBalances.isLoading}
       customAddress={customAddress}

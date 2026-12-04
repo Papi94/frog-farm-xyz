@@ -34,10 +34,10 @@ export function Landing() {
                 <span>Keep your vault.</span>
               </h1>
               <p className="hero-subhead">Your money stays in your vault. Your agent gets limited, revocable permissions enforced on-chain.</p>
-              <p>Connect OpenCode, Claude Code, or your own custom runner, or start with a ready-made agent you can hire or copy.</p>
+              <p>Connect OpenCode, Claude Code, or your own custom runner on testnet, or try a ready-made agent.</p>
               <div className="actions">
                 <Link className="btn btn-primary" href="/agents/pair">
-                  Connect your agent <Icon name="arrow" />
+                  Connect your agent on testnet <Icon name="arrow" />
                 </Link>
                 <Link className="text-link home-crew-jump" href="/farmhands">
                   Try a ready-made agent <Icon name="arrow" />

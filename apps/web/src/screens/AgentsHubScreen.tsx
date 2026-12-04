@@ -9,7 +9,7 @@ import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { TrustStrip } from "@/components/TrustStrip";
-import { PageHeading, Status } from "@/components/ui";
+import { Notice, PageHeading, Status } from "@/components/ui";
 import type { ChainConfig } from "@/config/chains";
 import {
   BYO_HOME_STEPS,
@@ -17,6 +17,7 @@ import {
   protectionsHref,
   STRATEGY_TEMPLATES,
 } from "@/lib/byoTemplates";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
 import { useFieldName, useVaultState } from "@/lib/hooks";
 import { isLivePermit } from "@/lib/policy";
@@ -43,6 +44,7 @@ export function AgentsHubView({
   const inboxHref = vaultHref("/inbox", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
   const vaultProtections = protectionsHref(vault);
+  const byo = byoChainAvailability(config.id, config.name);
 
   return (
     <div className="ff-agents-page">
@@ -54,9 +56,13 @@ export function AgentsHubView({
         description="Run your own trading agent inside on-chain permissions, copy a starter template for OpenCode or Claude Code, or try a ready-made agent."
         actions={
           <div className="actions">
-            <Link href={pairHref} className="game-btn game-btn-gold">
-              <Icon name="permit" /> Connect your agent
-            </Link>
+            {byo.canPair ? (
+              <Link href={pairHref} className="game-btn game-btn-gold">
+                <Icon name="permit" /> {byo.ctaLabel}
+              </Link>
+            ) : (
+              <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+            )}
             <Link href={templatesHref} className="game-btn game-btn-wood">
               <Icon name="book" /> Starter templates
             </Link>
@@ -64,11 +70,17 @@ export function AgentsHubView({
         }
       />
 
+      {!byo.canPair && (
+        <Notice kind="info">
+          <strong>{byo.badgeLabel} on {config.name}.</strong> {byo.detail}
+        </Notice>
+      )}
+
       {/* Quick path strip: 4 core surfaces under Agents */}
       <section className="ff-agents-hero" aria-labelledby="agents-hub-lead">
         <div className="ff-agents-hero-stage">
           <SpotArt asset={art.customAgentFarmhand} className="ff-agents-hero-art" priority />
-          <Status label="Your own agent" kind="info" />
+          <Status label={byo.badgeLabel} kind={byo.badgeKind} />
         </div>
 
         <div className="ff-agents-hero-body">
@@ -91,13 +103,27 @@ export function AgentsHubView({
           </ol>
 
           <div className="ff-agents-quick-grid">
-            <Link href={pairHref} className="ff-agents-quick-tile">
-              <span className="ff-agents-quick-icon"><Icon name="permit" /></span>
-              <span>
-                <strong>Pair your agent</strong>
-                <small>Paste a pairing link, match the 4-word code, and sign limits.</small>
-              </span>
-            </Link>
+            {byo.canPair ? (
+              <Link href={pairHref} className="ff-agents-quick-tile">
+                <span className="ff-agents-quick-icon"><Icon name="permit" /></span>
+                <span>
+                  <strong>{byo.status === "live" ? "Pair your agent" : byo.ctaLabel}</strong>
+                  <small>
+                    {byo.status === "live"
+                      ? "Paste a pairing link, match the 4-word code, and sign limits."
+                      : "Pairing and simulation are live on Base Sepolia; test pools have limited pricing."}
+                  </small>
+                </span>
+              </Link>
+            ) : (
+              <div className="ff-agents-quick-tile" aria-disabled="true">
+                <span className="ff-agents-quick-icon"><Icon name="permit" /></span>
+                <span>
+                  <strong>Pair your agent · {byo.badgeLabel}</strong>
+                  <small>Switch to Hedera testnet to pair and trade, or Base Sepolia for pairing and simulation.</small>
+                </span>
+              </div>
+            )}
             <Link href={templatesHref} className="ff-agents-quick-tile">
               <span className="ff-agents-quick-icon"><Icon name="book" /></span>
               <span>
@@ -116,7 +142,7 @@ export function AgentsHubView({
               <span className="ff-agents-quick-icon"><Icon name="sprout" /></span>
               <span>
                 <strong>Ready-made agents</strong>
-                <small>Hire Weathervane or Trench Digger, or copy their rules.</small>
+                <small>Hire Weathervane or Trench Digger on testnet, or browse starter templates.</small>
               </span>
             </Link>
           </div>
@@ -202,9 +228,9 @@ export function AgentsHubView({
         <div className="ff-agents-section-head">
           <div>
             <span className="barn-kicker">READY-MADE AGENTS</span>
-            <h2 id="agents-ready-made-title">Built-in examples you can hire or copy</h2>
+            <h2 id="agents-ready-made-title">Built-in examples you can hire on testnet</h2>
             <p className="muted">
-              Want to see Frog Farm running without hosting your own runner first? Hire a ready-made agent on testnet or copy its strategy into your own agent.
+              Want to see Frog Farm running without hosting your own runner first? Hire a ready-made agent on testnet, or compare them with the simplified starter templates.
             </p>
           </div>
           <Link href={readyMadeHref} className="game-btn game-btn-wood game-btn-sm">
@@ -232,7 +258,7 @@ export function AgentsHubView({
                 How it works <Icon name="arrow" />
               </Link>
               <Link href={`${templatesHref}#trend-follower`} className="text-link small">
-                Copy as template
+                Simplified starter, not Weathervane
               </Link>
             </div>
           </article>
@@ -259,7 +285,7 @@ export function AgentsHubView({
                 How it works <Icon name="arrow" />
               </Link>
               <Link href={`${templatesHref}#news-dip-buyer`} className="text-link small">
-                Copy as template
+                Example news-dip starter
               </Link>
             </div>
           </article>

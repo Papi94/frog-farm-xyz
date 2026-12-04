@@ -26,8 +26,9 @@ export interface WizardTokenRow {
   feed: string;
   spreadBps: string;
   maxAgeHours: string;
-  /** Advanced, unsafe: only honoured together with `confirmDisable`. */
+  /** Owner choice: when true, disables the vault's Chainlink price check for this token. */
   disableOracle: boolean;
+  /** Legacy field kept for compatibility; toggling the price check off requires no second confirmation box. */
   confirmDisable: boolean;
   note?: string;
 }
@@ -173,7 +174,7 @@ export function wizardExpiry(days: string, nowSeconds: bigint): bigint | undefin
 
 /**
  * Converts the wizard form into the exact setup batch. Returns errors instead of guessing whenever input is
- * ambiguous. A disabled oracle check without the explicit confirmation is an error.
+ * ambiguous. Turning off a token's price check adds a plain warning and preserves the review-before-sign flow.
  */
 export function buildWizardSetup(
   form: WizardForm,

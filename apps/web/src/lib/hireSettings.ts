@@ -446,7 +446,9 @@ export function buildCanonicalSettings(
       ...(draft.fillCostAlertBps !== undefined ? { fillCostAlertBps: draft.fillCostAlertBps } : {}),
       decisionModel: draft.decisionModel,
       newsGate: draft.newsGate,
-      ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
+      ...(draft.maxSlippageBps !== undefined && Number.isFinite(draft.maxSlippageBps)
+        ? { maxSlippageBps: draft.maxSlippageBps }
+        : {}),
     };
     return encodeBundle("weathervane.v2", payload);
   }
@@ -467,7 +469,9 @@ export function buildCanonicalSettings(
     maxSourceGapPct: draft.maxSourceGapPct,
     newsGate: draft.newsGate,
     exit: draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT,
-    ...(draft.maxSlippageBps !== undefined ? { maxSlippageBps: draft.maxSlippageBps } : {}),
+    ...(draft.maxSlippageBps !== undefined && Number.isFinite(draft.maxSlippageBps)
+      ? { maxSlippageBps: draft.maxSlippageBps }
+      : {}),
   };
   return encodeBundle("trench-digger.v2", payload);
 }

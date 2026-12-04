@@ -31,7 +31,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
-import { routeUnavailableNotice } from "@/lib/farmhandRoster";
+import { byoChainAvailability, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
@@ -211,12 +211,16 @@ export function FarmMapScreen() {
                   </button>
                 ))}
               </div>
-              <Link
-                href={vaultHref("/agents/pair", selected?.vault ?? rememberedVault)}
-                className="game-btn game-btn-wood game-btn-sm"
-              >
-                <Icon name="permit" /> Connect your agent
-              </Link>
+              {byoChainAvailability(config.id, config.name).canPair ? (
+                <Link
+                  href={vaultHref("/agents/pair", selected?.vault ?? rememberedVault)}
+                  className="game-btn game-btn-wood game-btn-sm"
+                >
+                  <Icon name="permit" /> {byoChainAvailability(config.id, config.name).ctaLabel}
+                </Link>
+              ) : (
+                <Status label="Not deployed yet" kind="neutral" />
+              )}
               <button
                 type="button"
                 className="game-btn game-btn-gold game-btn-sm"
@@ -424,6 +428,7 @@ export function HomeHeroStage({
   onSwitchLive: (chain: ChainConfig) => void;
 }) {
   const hasFactory = Boolean(config.factory);
+  const byo = byoChainAvailability(config.id, config.name);
   const pairHref = vaultHref("/agents/pair", vault);
   const readyMadeHref = vaultHref("/farmhands", vault);
   const templatesHref = vaultHref("/agents/templates", vault);
@@ -473,9 +478,21 @@ export function HomeHeroStage({
           <p className="meadow-signpost-lead">{lead}</p>
 
           <div className="meadow-primary-actions">
-            <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
-              <Icon name="permit" /> Connect your agent
-            </Link>
+            {byo.canPair ? (
+              <Link href={pairHref} className="game-btn game-btn-gold game-btn-hero">
+                <Icon name="permit" /> {byo.ctaLabel}
+              </Link>
+            ) : liveChains[0] ? (
+              <button
+                type="button"
+                className="game-btn game-btn-gold game-btn-hero"
+                onClick={() => onSwitchLive(liveChains[0])}
+              >
+                <Icon name="permit" /> Use {liveChains[0].name}
+              </button>
+            ) : (
+              <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+            )}
             <Link href={readyMadeHref} className="game-btn game-btn-wood">
               <Icon name="farmer" /> Try a ready-made agent
             </Link>
@@ -573,7 +590,7 @@ export function HomeHeroStage({
               <div className="ff-home-agent-id">
                 <Status label="Ready-made agent" kind="success" />
                 <h3>Weathervane</h3>
-                <p>Rides the 50-day trend in the asset when up and moves to cash when it breaks. Hire or copy.</p>
+                <p>Rides the 50-day trend in the asset when up and moves to cash when it breaks. Hire on testnet.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">
@@ -594,7 +611,7 @@ export function HomeHeroStage({
               <div className="ff-home-agent-id">
                 <Status label="Ready-made agent" kind="success" />
                 <h3>Trench Digger</h3>
-                <p>Buys dips in chunks with optional take profit and pauses around major news. Hire or copy.</p>
+                <p>Buys dips in chunks with optional take profit and pauses around major news. Hire on testnet.</p>
               </div>
             </div>
             <div className="ff-home-agent-actions">

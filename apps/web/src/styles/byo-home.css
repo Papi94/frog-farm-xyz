@@ -454,6 +454,16 @@
   background: var(--surface);
 }
 
+.ff-agents-quick-tile[aria-disabled="true"] {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.ff-agents-quick-tile[aria-disabled="true"]:hover {
+  border-color: var(--ff-linen-deep);
+  background: var(--ff-parchment);
+}
+
 .ff-agents-quick-icon {
   display: inline-grid;
   place-items: center;
@@ -616,15 +626,18 @@
 .ff-tpl-pill {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 6px 11px;
   border-radius: 10px;
   border: 1.5px solid var(--ff-ink);
   background: var(--ff-parchment);
   color: var(--ff-ink);
+  font-family: inherit;
   font-size: 0.8rem;
   font-weight: 700;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .ff-tpl-pill:hover,
@@ -681,6 +694,7 @@
 .ff-tpl-file-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--pf-space-2);
 }
 
@@ -693,9 +707,11 @@
   border: 1.5px solid var(--ff-linen-deep);
   background: var(--ff-parchment);
   color: var(--ff-ink);
+  font-family: inherit;
   font-size: 0.78rem;
   font-weight: 700;
   text-decoration: none;
+  cursor: pointer;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
