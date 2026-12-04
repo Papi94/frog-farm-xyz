@@ -12,7 +12,7 @@ import { shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
 import { permitRevocationCopy } from "@/lib/policy";
 import { symbolOf } from "@/lib/tokens";
-import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
+import { decodeRevokeCall, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { OwnerTxDialog } from "./OwnerTxDialog";
 import { FlowDoneScene } from "./SignedFlowState";
 import { Notice } from "./ui";
@@ -25,7 +25,7 @@ export function useAdapterToggle(scope: VaultScope) {
   const dialog = pending && scope.vault && (
     <OwnerTxDialog
       title={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
-      receiptTitle={`${pending.enabled ? "Enable" : "Disable"} ${adapterLabel(scope.config, pending.adapter)}`}
+      receiptTitle={`setAdapter(${shortAddress(pending.adapter)}, ${pending.enabled})`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "setAdapter(address,bool)"],
@@ -59,7 +59,14 @@ export function useAdapterToggle(scope: VaultScope) {
 export function useRevoke(
   scope: VaultScope,
   state: VaultState | undefined,
-  options?: { pause?: boolean; initial?: GrantView; restoreFocus?: () => void },
+  options?: {
+    pause?: boolean;
+    initial?: GrantView;
+    restoreFocus?: () => void;
+    /** Optional Farmhand name when revoking all grants for a hosted Farmhand (e.g. "Weathervane"). */
+    farmhandLabel?: string;
+    onConfirmed?: () => void;
+  },
 ) {
   const wagmiConfig = useConfig();
   const [grants, setGrants] = useState<GrantView[] | null>(() => options?.initial ? [options.initial] : null);
@@ -69,20 +76,36 @@ export function useRevoke(
     if (restoreFocus) requestAnimationFrame(restoreFocus);
   }, [restoreFocus]);
   const ids = grants?.map((g) => g.id) ?? [];
-  const dialog = grants && scope.vault && (
+  const label = options?.farmhandLabel;
+  const revokeData = grants ? encodeRevoke(ids) : undefined;
+  const decodedRevoke = revokeData ? decodeRevokeCall(revokeData, ids) : undefined;
+  const revokeMatches = Boolean(decodedRevoke?.matchesReview);
+  const dialog = grants && revokeData && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
+      title={label ? `Stop ${label}` : options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
       seal="revoked"
-      receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
+      receiptTitle={label ? `Stop ${label} · revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}` : `Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "revoke(uint256[])"],
-        ["Grant ids", ids.map((i) => `#${i}`).join(", ")],
+        ...(label ? ([["Farmhand", label]] as [string, string][]) : []),
+        [
+          "Grant ids",
+          decodedRevoke
+            ? decodedRevoke.grantIds.map((i) => `#${i}`).join(", ")
+            : "Could not decode calldata.",
+        ],
         [
           "Grants covered",
           grants
             .map((g) => `#${g.id} ${symbolOf(state, g.tokenIn, scope.config)} → ${symbolOf(state, g.tokenOut, scope.config)}, operator ${shortAddress(g.operator)}`)
             .join("; "),
+        ],
+        [
+          "Calldata check",
+          revokeMatches
+            ? `Revokes exactly ${decodedRevoke!.grantIds.map((i) => `#${i}`).join(", ")} on this vault.`
+            : "Mismatch: do not sign. Close and review again.",
         ],
         ["Effect", "Permanently revokes these permissions on-chain; every later trade reverts with GrantRevokedError"],
         ["Funds transferred", "None"],
@@ -90,18 +113,31 @@ export function useRevoke(
       config={scope.config}
       account={scope.account}
       to={scope.vault}
-      data={encodeRevoke(ids)}
+      data={revokeData}
       canSign={scope.ownerActions}
-      keepOpenWhileBusy={options?.pause}
+      signReady={revokeMatches}
+      keepOpenWhileBusy={Boolean(options?.pause || label)}
       artwork={art.permissionGate}
-      send={() =>
-        writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
-      }
+      send={() => {
+        if (!decodedRevoke?.matchesReview) {
+          throw new Error("Revoke calldata does not match the reviewed grant IDs.");
+        }
+        return writeContract(wagmiConfig, {
+          chainId: scope.config.id,
+          address: scope.vault!,
+          abi: frogVaultAbi,
+          functionName: "revoke",
+          args: [decodedRevoke.grantIds],
+        });
+      }}
       onClose={close}
       onCheckAgain={() => void scope.state.refetch()}
       unconfirmedFallback={nextStepAfter("revoke", scope.vault).primary}
       onSubmitted={(outcome) => {
-        if (outcome.kind === "confirmed") void scope.state.refetch();
+        if (outcome.kind === "confirmed") {
+          void scope.state.refetch();
+          options?.onConfirmed?.();
+        }
       }}
       renderConfirmed={(outcome) => {
         const links = nextStepAfter("revoke", scope.vault!);
@@ -110,15 +146,24 @@ export function useRevoke(
             config={scope.config}
             hash={outcome.hash}
             eyebrow="Revocation confirmed"
-            title={ids.length === 1 ? "Permission revoked" : `${ids.length} permissions revoked`}
+            title={label ? `${label} stopped` : ids.length === 1 ? `Grant #${ids[0]} revoked` : `${ids.length} permissions revoked`}
             artwork={art.permissionGate}
             summary={
               <p>
-                Revoked {ids.length === 1 ? "permission" : "permissions"} <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> in vault{" "}
-                <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                {label ? (
+                  <>
+                    Stopped <strong>{label}</strong> by permanently revoking <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                    <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                  </>
+                ) : (
+                  <>
+                    Permanently revoked <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                    <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                  </>
+                )}
               </p>
             }
-            details={<p className="small muted">Your tokens are in your vault. You can hire again with new permissions.</p>}
+            details={<p className="small muted">Your funds stay in your vault, and you can hire again later with fresh permissions.</p>}
             primary={links.primary}
             secondary={links.secondary}
             onNavigate={close}
@@ -126,9 +171,9 @@ export function useRevoke(
         );
       }}
     >
-      {options?.pause && (
+      {(options?.pause || label) && (
         <Notice kind="warning">
-          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay in your vault. You can hire again with new permissions.
+          <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay in your vault, and you can hire again later with new permissions.
         </Notice>
       )}
       <Notice kind="warning">Revocation does not undo swaps that already executed. Pending actions are blocked once it confirms.</Notice>

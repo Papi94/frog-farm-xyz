@@ -28,7 +28,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       shortLabel: "50-day rule",
       title: "Weathervane checks the 50-day trend",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 68,
       y: 128,
       summary:
@@ -41,21 +41,21 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       shortLabel: "News Gate",
       title: "News Gate checks for scheduled or shock events",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 192,
       y: 108,
       summary:
         "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. The News Gate allows the trade to proceed.",
-      failDetail: "Paused off-chain. A CPI announcement window is open, so the agent skips the buy and sends no transaction.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Clear to continue.",
+      failDetail: "Paused off-chain. A CPI announcement window is open, so the Farmhand skips the buy and sends no transaction.",
     },
     {
       id: "simulate",
       step: 3,
       shortLabel: "Simulate",
-      title: "Agent simulates the swap before sending",
+      title: "Farmhand simulates the swap before sending",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 316,
       y: 128,
       summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
@@ -108,7 +108,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       shortLabel: "Drop rule",
       title: "Trench Digger checks your drop triggers",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 68,
       y: 128,
       summary:
@@ -121,21 +121,21 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       shortLabel: "News Gate",
       title: "News Gate checks for scheduled or shock events",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 192,
       y: 108,
       summary:
         "Pauses new buys around Fed and CPI announcements, during a USDC depeg, and for 72 hours after major crypto shocks. Never forces a trade.",
-      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. The News Gate allows the trade to proceed.",
+      passDetail: "No Fed, CPI, USDC depeg, or 72-hour shock pause is active. Clear to continue.",
       failDetail: "Paused off-chain. A major crypto shock occurred inside the last 72 hours, so Trench Digger holds back.",
     },
     {
       id: "simulate",
       step: 3,
       shortLabel: "Simulate",
-      title: "Agent simulates the buy before sending",
+      title: "Farmhand simulates the buy before sending",
       zone: "agent",
-      zoneLabel: "Agent check · Off-chain",
+      zoneLabel: "Farmhand check · Off-chain",
       x: 316,
       y: 128,
       summary: "Before touching the chain, the runner checks the quote, simulates the call, and prepares a signed decision note.",
@@ -150,7 +150,7 @@ const AGENT_STEPS: Record<AgentMode, readonly StepDefinition[]> = {
       zoneLabel: "Vault limit · On-chain",
       x: 454,
       y: 108,
-      summary: "Your vault enforces the exact same on-chain permissions for every agent: pair, cap, budget, 6-hour window, and expiry.",
+      summary: "Your vault enforces the exact same on-chain permissions for every Farmhand: pair, cap, budget, 6-hour window, and expiry.",
       passDetail: "100 USDC fits your 100 USDC cap, budget has room, and 3 of 4 window slots remain.",
       failDetail: "Blocked on-chain. The requested 140 USDC buy exceeds your 100 USDC per-trade cap.",
     },
@@ -210,7 +210,7 @@ const SCENARIOS: Record<ScenarioId, ScenarioConfig> = {
     stopIndex: 1,
     blocked: true,
     verdictTitle: "Paused at Step 2 · News Gate",
-    verdictCopy: "The agent paused off-chain and sent no transaction. Your vault balances did not move.",
+    verdictCopy: "The Farmhand paused off-chain and sent no transaction. Your vault balances did not move.",
   },
   "blocked-permissions": {
     id: "blocked-permissions",
@@ -307,11 +307,11 @@ export function TradeJourneyViz() {
         <div>
           <span className="docs-viz-tag">Interactive illustration · Not live data</span>
           <h3 id="viz-trade-journey-title" className="docs-viz-title">
-            How a trade moves from agent to vault
+            How a trade moves from Farmhand to vault
           </h3>
         </div>
         <div className="docs-viz-control-stack">
-          <div className="docs-viz-controls" role="group" aria-label="Agent">
+          <div className="docs-viz-controls" role="group" aria-label="Farmhand">
             <button
               type="button"
               className={`docs-seg-btn ${agent === "weathervane" ? "is-active" : ""}`}
@@ -370,7 +370,7 @@ export function TradeJourneyViz() {
           <rect x="10" y="12" width="368" height="204" rx="16" fill="url(#ff-dots-agent)" />
           <rect x="24" y="24" width="204" height="24" rx="12" fill="#fbf5e6" stroke="#162e20" strokeWidth="1.5" />
           <text x="126" y="40" textAnchor="middle" className="docs-svg-zone-label">
-            AGENT CHECKS · OFF-CHAIN
+            FARMHAND CHECKS · OFF-CHAIN
           </text>
 
           {/* Right zone: On-chain vault limits */}

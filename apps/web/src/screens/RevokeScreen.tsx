@@ -6,7 +6,7 @@ import { vaultHref } from "@/components/FarmContext";
 import { grantStatusInfo } from "@/components/GrantCard";
 import { Icon } from "@/components/icons";
 import { useRevoke } from "@/components/ownerActions";
-import { EmptyState, FieldPlaque, Kv, Notice, PageHeading, Status } from "@/components/ui";
+import { EmptyState, Kv, Notice, PageHeading, Status, ChainLabel } from "@/components/ui";
 import { FieldLoading, OwnerActionNote, ReadError, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
 import type { GrantView, VaultState } from "@/lib/chainReads";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
@@ -19,9 +19,9 @@ export function RevokeScreen() {
   return (
     <>
       <PageHeading
-        eyebrow="Permissions · Revoke"
+        eyebrow="Permissions · Stop Farmhand"
         title="Revoke permissions"
-        description="Revoking a permission permanently stops trades under it. Your tokens stay in your vault. You can hire again later."
+        description="Permanently revoking a permission stops every later trade under it immediately on-chain. Your tokens stay in your vault, and you can hire again later."
       />
       <VaultGate scope={scope}>{(state) => <Revoke scope={scope} state={state} />}</VaultGate>
     </>
@@ -43,27 +43,41 @@ function Revoke({ scope, state }: { scope: VaultScope; state: VaultState }) {
 
   return (
     <>
-      <FieldPlaque name={scope.name} config={scope.config} />
+      <div className="flow-context flow-field-plaque">
+        <span className="flow-field-icon">
+          <Icon name="barn" />
+        </span>
+        <div>
+          <span className="flow-context-label">YOUR VAULT</span>
+          <strong>{scope.name}</strong>
+        </div>
+        <div className="flow-context-meta">
+          <ChainLabel name={scope.config.name} testnet={scope.config.testnet} />
+          <span>
+            <Icon name="lock" /> Owner only
+          </span>
+        </div>
+      </div>
       <OwnerActionNote scope={scope} />
       <div className="flow-two-columns">
         <section className="card flow-form-sheet">
           <div className="card-head">
-            <h2>Revoke operator permissions</h2>
+            <h2>Stop trading permissions</h2>
             <Status label="Owner only" kind="warning" />
           </div>
           <Kv
             rows={[
               ["Vault", <span key="v" className="mono break">{state.address}</span>],
               ["Chain", `${scope.config.name} · ${scope.config.id}`],
-              ["Active grants loaded", String(active.length)],
+              ["Active permissions loaded", String(active.length)],
               ["Selected", chosen.length ? chosen.map((g) => `#${g.id}`).join(", ") : "None"],
             ]}
           />
           {state.grants.length === 0 ? (
             <EmptyState
-              eyebrow="Nothing to call in"
+              eyebrow="No active permissions"
               title="No permissions to revoke."
-              description="This vault has no operator grants. The owner keeps full control."
+              description="This vault has no active Farmhand permissions. Only your wallet controls it."
               art="permission-gate"
             />
           ) : (
@@ -111,9 +125,9 @@ function Revoke({ scope, state }: { scope: VaultScope; state: VaultState }) {
             {/* eslint-disable-next-line @next/next/no-img-element -- transparent spot art */}
             <img src="/art/permission-gate.webp" loading="lazy" decoding="async" alt="A closed wooden farm gate" />
             <div>
-              <span className="eyebrow">THE FENCE CLOSES ON-CHAIN</span>
-              <h3>Once confirmed, the gate stays shut.</h3>
-              <p>The operator cannot execute with a revoked grant. Revocation does not undo trades that already executed.</p>
+              <span className="eyebrow">TRADING STOPS ON-CHAIN</span>
+              <h3>Once confirmed, trading stops immediately.</h3>
+              <p>Your Farmhand cannot trade with a revoked permission. Revocation does not undo trades that already settled.</p>
             </div>
           </section>
           <Notice kind="warning">
@@ -169,7 +183,7 @@ function LookupById({ scope, state, onAdd }: { scope: VaultScope; state: VaultSt
               ["Direction", `${tokenMeta(state, g.tokenIn, scope.config).symbol} → ${tokenMeta(state, g.tokenOut, scope.config).symbol}`],
               ["Operator", <span key="o" className="mono break">{g.operator}</span>],
               ["Spent / budget", `${amountText(g.spent, tokenMeta(state, g.tokenIn, scope.config))} / ${amountText(g.totalBudget, tokenMeta(state, g.tokenIn, scope.config))}`],
-              ["Rate limit", authority.historical ? "Revoked · no executions allowed" : `${authority.remainingExecutions} of ${g.maxExecutionsPerWindow} executions left this window`],
+              ["Rate limit", authority.historical ? "Stopped · no more trades allowed" : `${authority.remainingExecutions} of ${g.maxExecutionsPerWindow} trades left this window`],
               ["Expiry", formatUtc(g.expiry)],
             ]}
           />

@@ -310,7 +310,7 @@ export function PriceCheckViz() {
       </div>
 
       <figcaption className="docs-viz-caption">
-        Illustrative prices only. The price check is a rule built into your vault contract, not a person or an agent.
+        Illustrative prices only. The price check is a rule built into your vault contract, not a person or a Farmhand.
       </figcaption>
     </figure>
   );

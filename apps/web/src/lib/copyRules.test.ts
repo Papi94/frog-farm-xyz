@@ -37,6 +37,7 @@ const technicalPanels = [
 const exceptions = [
   ["components/DepositAction.tsx", "transfer(vault, amount)", "Deposit review call signature"],
   ["components/ownerActions.tsx", "setAdapter(address,bool)", "Adapter review call signature"],
+  ["components/ownerActions.tsx", "setAdapter(…, …)", "Adapter receipt call signature"],
   ["components/ownerActions.tsx", "revoke(uint256[])", "Revocation review call signature"],
   ["screens/AdaptersScreen.tsx", "abi.encode(PoolKey), exactly 160 bytes", "Adapter route encoding"],
   ["screens/AdaptersScreen.tsx", "abi.encodePacked(tokenIn, tokenOut)", "Adapter route encoding"],

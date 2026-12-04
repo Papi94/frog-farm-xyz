@@ -339,14 +339,76 @@ export interface VaultState {
 
 /** Most recent grants shown per vault. Older grants can still be looked up and revoked by id. */
 export const MAX_GRANTS_SHOWN = 50n;
+/** Page size for complete operator grant scans when a vault has more than MAX_GRANTS_SHOWN grants. */
+export const GRANT_PAGE_SIZE = 50;
+
+export interface CompleteOperatorGrantsResult {
+  grants: GrantView[];
+  nowSeconds: bigint;
+  nextGrantId: bigint;
+}
+
+type GrantReadClient = Pick<PublicClient, "readContract" | "getBlock">;
 
 /** Reads one grant and its rate-limit state. Returns undefined for an id the vault never issued. */
-export async function fetchGrant(client: PublicClient, vault: Address, id: bigint): Promise<GrantView | undefined> {
+export async function fetchGrant(client: Pick<PublicClient, "readContract">, vault: Address, id: bigint): Promise<GrantView | undefined> {
   const contract = { address: vault, abi: frogVaultAbi } as const;
   const grant = await client.readContract({ ...contract, functionName: "getGrant", args: [id] });
   if (sameAddress(grant.operator, zeroAddress)) return undefined;
   const [remaining, windowResetsAt] = await client.readContract({ ...contract, functionName: "executionsRemaining", args: [id] });
   return { id, ...grant, remaining, windowResetsAt };
+}
+
+/**
+ * Pages through every grant id issued on `vault` (1 .. nextGrantId - 1) and returns the complete set of
+ * grants belonging to `operator` (newest first) alongside the current block timestamp.
+ * Avoids missing older live grants when `VaultState.omittedGrants > 0n`.
+ */
+export async function fetchAllOperatorGrants(
+  client: GrantReadClient,
+  vault: Address,
+  operator: Address,
+  options: { pageSize?: number } = {},
+): Promise<CompleteOperatorGrantsResult> {
+  const pageSize = Math.max(1, Math.floor(options.pageSize ?? GRANT_PAGE_SIZE));
+  const contract = { address: vault, abi: frogVaultAbi } as const;
+  const [nextGrantId, block] = await Promise.all([
+    client.readContract({ ...contract, functionName: "nextGrantId" }),
+    client.getBlock(),
+  ]);
+
+  const grants: GrantView[] = [];
+  if (nextGrantId <= 1n) {
+    return { grants, nowSeconds: block.timestamp, nextGrantId };
+  }
+
+  let cursor = nextGrantId - 1n;
+  while (cursor >= 1n) {
+    const ids: bigint[] = [];
+    for (let count = 0; count < pageSize && cursor >= 1n; count++, cursor--) {
+      ids.push(cursor);
+    }
+    const rawGrants = await Promise.all(
+      ids.map(async (id) => ({
+        id,
+        grant: await client.readContract({ ...contract, functionName: "getGrant", args: [id] }),
+      })),
+    );
+    const matching = rawGrants.filter(({ grant }) => sameAddress(grant.operator, operator));
+    const hydrated = await Promise.all(
+      matching.map(async ({ id, grant }): Promise<GrantView> => {
+        const [remaining, windowResetsAt] = await client.readContract({
+          ...contract,
+          functionName: "executionsRemaining",
+          args: [id],
+        });
+        return { id, ...grant, remaining, windowResetsAt };
+      }),
+    );
+    grants.push(...hydrated);
+  }
+
+  return { grants, nowSeconds: block.timestamp, nextGrantId };
 }
 
 /** USD value of a raw token amount from a Chainlink answer. Returns undefined for non-positive prices. */

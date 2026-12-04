@@ -1,8 +1,8 @@
 ---
 slug: safety-and-price-check
-title: Safety and the price check
-eyebrow: Guide 5 of 8
-summary: How the built-in Chainlink price check blocks bad fills, what your vault enforces versus what agent code promises, and honest risks.
+title: Vault limits and the price check
+eyebrow: Guide 4 of 8
+summary: How the built-in Chainlink price check blocks bad fills, what your vault enforces versus what Farmhand code promises, and honest risks.
 readTime: 3 min read
 art: pagePriceCheck
 ctaLabel: Open Swap adapters
@@ -11,7 +11,7 @@ ctaHref: /adapters
 
 ## The price check
 
-The price check is a rule built directly into your vault smart contract. It is not a person, a backend service, or an agent.
+The price check is a rule built directly into your vault smart contract. It is not a person, a backend service, or a Farmhand.
 
 Before any swap finishes, your vault checks the actual fill against the live **Chainlink** price minus a small allowed spread, usually **1% to 2%**.
 
@@ -23,19 +23,19 @@ Drag the fill price slider below to test when your vault allows or blocks a swap
 :::
 
 :::callout rule | Default protection stays on
-Default agents only accept permissions whose tokens have the price check enabled with spreads at or below the default. Turning off the oracle check is an owner-only advanced action.
+Default Farmhands only accept permissions whose tokens have the price check enabled with spreads at or below the default. Turning off the oracle check is an owner-only advanced action.
 :::
 
-## On-chain vault limits versus agent rules
+## On-chain vault limits versus Farmhand rules
 
-Always separate what the smart contract guarantees from what off-chain agent software tries to do.
+Always separate what the smart contract enforces on-chain from what off-chain Farmhand software tries to do.
 
 | Layer | Enforced by | What it controls |
 | --- | --- | --- |
 | **Vault contract** | On-chain code | Withdrawals, token pair, per-trade cap, total budget, 6-hour trade window, expiry, and the price check. |
-| **Agent code** | Off-chain runner | Strategy signals, dip triggers, the News Gate pause, and signed decision notes. |
+| **Farmhand code** | Off-chain runner | Strategy signals, dip triggers, the News Gate pause, and signed decision notes. |
 
-Even if an agent has a bug, stops running, or submits a bad quote, your vault contract enforces every on-chain limit before funds move.
+Even if a Farmhand has a bug, stops running, or submits a bad quote, your vault contract enforces every on-chain limit before funds move.
 
 ## What can go wrong
 
@@ -51,4 +51,4 @@ Farmhands can lose money. Your vault limits how much.
 
 ## Next step
 
-See how trades, decision notes, and results appear in [Activity and results](/docs/activity-and-results).
+See how ownership, deposits, and withdrawals work in [Your vault](/docs/your-vault).

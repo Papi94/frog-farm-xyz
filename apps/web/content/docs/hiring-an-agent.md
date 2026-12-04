@@ -1,8 +1,8 @@
 ---
 slug: hiring-an-agent
-title: Hiring an agent
-eyebrow: Guide 3 of 8
-summary: Every limit enforced on-chain when you set trading permissions, changing limits, revoking, and public on-chain settings.
+title: Hiring a Farmhand
+eyebrow: Guide 2 of 8
+summary: Every limit enforced on-chain when you hire a Farmhand, changing limits, revoking, and public on-chain settings.
 readTime: 3 min read
 art: pagePermissions
 ctaLabel: Open Permissions
@@ -11,7 +11,7 @@ ctaHref: /permissions
 
 ## What signed permissions enforce
 
-When you hire an agent on **Permissions**, you sign an on-chain transaction specifying exact limits.
+When you hire a Farmhand on **Permissions**, you sign an on-chain transaction specifying exact limits.
 
 Your vault contract checks every single one of these limits before any swap can execute:
 
@@ -32,7 +32,7 @@ Inspect each limit on the example card below.
 ## Public settings on-chain
 
 :::callout warning | Settings and notes are public on-chain
-Your agent settings travel with the hire transaction and are public on-chain. Do not put private or personal information in notes.
+Your Farmhand settings travel with the hire transaction and are public on-chain. Do not put private or personal information in notes.
 :::
 
 Anyone reading the blockchain can see the settings included in your hire transaction. Keep notes plain and free of personal details, emails, or account numbers.
@@ -46,4 +46,4 @@ You stay in full control after signing permissions:
 
 ## Next step
 
-Compare how each agent decides when to trade in [The agents](/docs/the-agents).
+Compare how each Farmhand decides when to trade in [The Farmhands](/docs/the-agents).
