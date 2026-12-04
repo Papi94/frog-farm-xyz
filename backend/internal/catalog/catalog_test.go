@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 const root = "../../.."
@@ -118,5 +119,21 @@ func TestRender(t *testing.T) {
 		{Key: "next", Kind: "time", Value: "1796410200"}}}, false)
 	if !strings.Contains(got, "less than 1 hour 30 minutes ago") {
 		t.Fatalf("seconds: %q", got)
+	}
+}
+
+// Every simulation error code a report can carry has a shared catalog line.
+func TestSimulationCodesHaveLines(t *testing.T) {
+	d, err := Build(Roster()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range vault.SimulationCodes() {
+		if _, ok := d.Shared[c]; !ok {
+			t.Errorf("simulation code %s has no shared line", c)
+		}
+	}
+	if len(simulationEntries) != len(vault.SimulationCodes()) {
+		t.Errorf("simulationEntries has %d lines for %d codes", len(simulationEntries), len(vault.SimulationCodes()))
 	}
 }

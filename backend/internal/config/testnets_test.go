@@ -14,8 +14,8 @@ import (
 // routeHashes in each grant's GrantCreated event, read with cast on 2026-12-04:
 //   - chain 296, vault 0xc9Ba16C1BE988E2D541948dcc09f68B096872E25: grants 1 and 3 (tUSDC to tWBTC) and grant 2 (tWBTC
 //     to tUSDC) through the OracleSwapAdapter;
-//   - chain 84532, vault 0xdaEF0Be67d14959824D99ED4Dc8B51fABd58DfaC: grant 1 (USDC to WETH) and grant 2 (WETH to
-//     USDC) through UniswapV3Adapter and the 0.01% pool.
+//   - chain 84532, vault 0xdaEF0Be67d14959824D99ED4Dc8B51fABd58DfaC: grant 5 (tUSDC to tWBTC) through UniswapV3Adapter
+//     and the tUSDC/tWBTC 0.05 percent pool, read on 2026-12-05.
 func TestTestnetChainConfigs(t *testing.T) {
 	cases := []struct {
 		file, params string
@@ -43,11 +43,14 @@ func TestTestnetChainConfigs(t *testing.T) {
 			inventory: []common.Address{common.HexToAddress("0xcfe85927E3A426608A8a69B5e907aF6349E172Ee")},
 		},
 		{
-			file: "../../config/base-sepolia.json", params: "../../../schemas/examples/farmhands/stock-trader.v1/valid/base-sepolia-weth.json",
+			file: "../../config/base-sepolia.json", params: "../../../schemas/examples/farmhands/stock-trader.v1/valid/base-sepolia-twbtc.json",
 			chainID: 84532, feeMode: FeeModeEIP1559, encoding: route.EncodingV3Path,
+			// The demo tokens through UniswapV3Adapter and Frog Farm's tUSDC/tWBTC 0.05 percent pool
+			// (deploy/records/84532/uniswap-pool-1796412046.json). Grant 5 of vault 0xdaEF0Be67d14959824D99ED4Dc8B51fABd58DfaC
+			// (Trench Digger hire tx 0x0159991a58a4db0e1c0e5e39a1bcd217010e4754fb0695245d7ca1f883655a53) carries the buy hash.
 			routeHashes: map[string]string{
-				"USDC>WETH": "0xd98ff48e0171c600d3285e4d4a56354b6173b757b4aca29936e4c5e555c86887",
-				"WETH>USDC": "0x595cbb79d596217263b021b057827b37d111eb88d0182f714372669169fcd312",
+				"tUSDC>tWBTC": "0xa1ae01e88b2a4d815d9d011d107f789d23cfd133cd7c9904316862e0f77e671b",
+				"tWBTC>tUSDC": "0x0dfda8601b165bddc3a172522affeac6807798db06fe23ea933c88c60b7bccf4",
 			},
 		},
 	}

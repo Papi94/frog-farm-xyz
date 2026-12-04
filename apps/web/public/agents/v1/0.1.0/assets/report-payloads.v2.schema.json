@@ -1,0 +1,1050 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:skill:report-payloads:v2",
+  "title": "Frog Farm report payloads, version 2",
+  "description": "The three report v2 payload schemas, unchanged from schemas/reports/payloads at the pinned commit. Validate a hold payload against $defs[\"hold.v2\"], a decision against $defs[\"decision.v2\"], and an execution context against $defs[\"execution-context.v2\"]. Each keeps its own $id.",
+  "$defs": {
+    "hold.v2": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:frog-farm:schemas:reports:payloads:hold:v2",
+      "title": "Farmhand report payload: hold, version 2",
+      "description": "Signed with kind \"hold\" and chosen by schemaVersion \"2\". One tick that ended without a swap, signed on the plan's primary grant only. No free text: every reason is a typed code with typed fields, rendered by schemas/reports/catalog.json. The chain, vault, grant, operator, and reporter are bound by the signed FarmhandReport message. This is a Farmhand claim.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "strategy",
+        "provider",
+        "dryRun",
+        "state",
+        "reasonCode",
+        "reasons",
+        "watch",
+        "checkedAt",
+        "nextCheckAt",
+        "coalesce",
+        "checks"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "2"
+        },
+        "strategy": {
+          "$ref": "#/$defs/strategy"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider"
+        },
+        "settingsHash": {
+          "$ref": "#/$defs/settingsHash"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "waiting",
+            "holding",
+            "paused",
+            "parked",
+            "finished"
+          ]
+        },
+        "reasonCode": {
+          "description": "The decisive code; equals reasons[0].code.",
+          "$ref": "#/$defs/code"
+        },
+        "reasons": {
+          "$ref": "#/$defs/reasons"
+        },
+        "watch": {
+          "$ref": "#/$defs/watch"
+        },
+        "position": {
+          "$ref": "#/$defs/position"
+        },
+        "checkedAt": {
+          "description": "When the tick read the market.",
+          "$ref": "#/$defs/unixTime"
+        },
+        "nextCheckAt": {
+          "description": "When the next tick is due. Liveness is computed from it.",
+          "$ref": "#/$defs/unixTime"
+        },
+        "coalesce": {
+          "description": "count is the number of consecutive ticks on this grant with the same (reasonCode, state), this one included; sinceAt is the checkedAt of the first of them.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "sinceAt"
+          ],
+          "properties": {
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "sinceAt": {
+              "$ref": "#/$defs/unixTime"
+            }
+          }
+        },
+        "checks": {
+          "$ref": "#/$defs/checks"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "provider"
+            ],
+            "properties": {
+              "provider": {
+                "properties": {
+                  "name": {
+                    "not": {
+                      "const": "external"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "settingsHash"
+            ],
+            "properties": {
+              "reasons": {
+                "items": {
+                  "properties": {
+                    "code": {
+                      "$ref": "#/$defs/standardCode"
+                    }
+                  }
+                }
+              },
+              "watch": {
+                "items": {
+                  "properties": {
+                    "code": {
+                      "$ref": "#/$defs/standardCode"
+                    }
+                  }
+                }
+              },
+              "reasonCode": {
+                "$ref": "#/$defs/standardCode"
+              }
+            }
+          }
+        }
+      ],
+      "$defs": {
+        "address": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
+        },
+        "bytes32": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]{64}$"
+        },
+        "unixTime": {
+          "description": "Unix seconds as a decimal string without sign or leading zeros.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,12}$"
+        },
+        "count": {
+          "description": "A positive whole count as a decimal string.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "code": {
+          "description": "Reason code: lowercase kebab-case, at most 48 bytes. The x- prefix marks a custom code, allowed only when provider.name is external. Every other code must have an entry in schemas/reports/catalog.json; ingest checks that, the schema cannot.",
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        },
+        "standardCode": {
+          "description": "A reason code without the x- custom prefix.",
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "not": {
+            "pattern": "^x-"
+          }
+        },
+        "model": {
+          "description": "Provider model identifier, such as jev-1.15.0-rc1 or typesafe/jev-1.14: lowercase letters, digits, '.', '-', '_', and '/', at most 64 bytes. '/' separates segments; each segment starts with a letter or digit and contains at least one letter. A '.' must be followed by a digit. It has no ':', '@', or whitespace, so it cannot hold a URL, host:port, or credentials, and the '.' and letter rules keep out dotted hostnames and IP addresses.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*(/[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*)*$",
+          "not": {
+            "pattern": "(^|/)[0-9._-]*(/|$)"
+          }
+        },
+        "strategy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[0-9]+(\\.[0-9]+){0,2}$"
+            },
+            "rulebook": {
+              "description": "The settings rulebook, such as trench-digger-2.0.0. Absent for BYO agents.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9.-]*$"
+            }
+          }
+        },
+        "provider": {
+          "description": "Who decided. rules: deterministic SDK strategy rules. openrouter, jev: a model provider. mock: tests. external: a bring-your-own agent, the only provider that may use x- codes. There is no answer object and no confidence: a model's view travels as typed reasons, such as model-confirm with a prob field.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "enum": [
+                "rules",
+                "openrouter",
+                "jev",
+                "mock",
+                "external"
+              ]
+            },
+            "model": {
+              "$ref": "#/$defs/model"
+            }
+          }
+        },
+        "field": {
+          "description": "One typed value. Numeric kinds carry a decimal string; only bps and price-e8 may be negative. amount needs decimals and symbol; no other kind may carry them. Keys are unique within a reason; the Go and TS checkers enforce that, the schema cannot.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"
+            },
+            "kind": {
+              "enum": [
+                "bps",
+                "count",
+                "seconds",
+                "time",
+                "price-e8",
+                "amount",
+                "symbol",
+                "name",
+                "prob"
+              ]
+            },
+            "value": {
+              "type": "string"
+            },
+            "decimals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 36
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9.]{1,16}$"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "bps",
+                      "price-e8"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "count",
+                      "seconds",
+                      "time"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,18})$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "prob"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,3}|10000)$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "symbol"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^[A-Za-z0-9.]{1,16}$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "name"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^[a-z0-9-]{1,32}$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "amount"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "decimals",
+                  "symbol"
+                ],
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,77})$"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "decimals": false,
+                  "symbol": false
+                }
+              }
+            }
+          ]
+        },
+        "reason": {
+          "description": "A typed reason code and up to 8 typed fields. No free text.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "fields"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/code"
+            },
+            "fields": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/field"
+              }
+            }
+          }
+        },
+        "reasons": {
+          "description": "1 to 8 reasons, decisive first. In hold.v2, reasons[0].code equals reasonCode; the Go and TS checkers enforce that.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "watch": {
+          "description": "What would make it act: 0 to 3 typed reasons the strategy computed, such as watch-dip or watch-buy-line. The browser renders them and never derives a trigger itself.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "position": {
+          "description": "The strategy's own position in one asset, from #36's audit.Position: the asset, the number of its own fills, and costbasis.Fingerprint over their transaction hashes. Present for strategies with VerifyBasis.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "asset",
+            "fills",
+            "fingerprint"
+          ],
+          "properties": {
+            "asset": {
+              "$ref": "#/$defs/address"
+            },
+            "fills": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
+            },
+            "fingerprint": {
+              "$ref": "#/$defs/bytes32"
+            }
+          }
+        },
+        "settingsHash": {
+          "description": "The settingsHash of the owner-signed settings the strategy ran with. Required unless provider.name is external, because BYO plans have no settings suffix.",
+          "$ref": "#/$defs/bytes32"
+        },
+        "checks": {
+          "description": "Policy checks in evaluation order, by name and outcome only. Check details are not reported.",
+          "type": "array",
+          "maxItems": 48,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "ok"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/standardCode"
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "decision.v2": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:frog-farm:schemas:reports:payloads:decision:v2",
+      "title": "Farmhand report payload: decision, version 2",
+      "description": "Signed with kind \"decision\" and chosen by schemaVersion \"2\". A swap decision that passed policy and was simulated, signed on the traded grant. The v1 swap fields are unchanged, including the integer deadline and expiresAt; v1's summary is removed; the provider, settingsHash, state, reasons, watch, position, checkedAt, and nextCheckAt are added. There is no reasonCode: the decisive code is reasons[0].code. Executed amounts come only from the chain.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "strategy",
+        "provider",
+        "assetIn",
+        "assetOut",
+        "amountIn",
+        "minAmountOut",
+        "routeHash",
+        "deadline",
+        "expiresAt",
+        "checks",
+        "simulation",
+        "dryRun",
+        "state",
+        "reasons",
+        "watch",
+        "checkedAt",
+        "nextCheckAt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "2"
+        },
+        "strategy": {
+          "$ref": "#/$defs/strategy"
+        },
+        "assetIn": {
+          "$ref": "#/$defs/address"
+        },
+        "assetOut": {
+          "$ref": "#/$defs/address"
+        },
+        "amountIn": {
+          "description": "Exact input in the input token's base units.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "minAmountOut": {
+          "description": "Minimum output from the vault's oracle floor, in the output token's base units.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "routeHash": {
+          "description": "keccak256 of the adapter route bytes, as checked by isRouteAllowed.",
+          "$ref": "#/$defs/bytes32"
+        },
+        "routeSource": {
+          "enum": [
+            "uniswap-api",
+            "static"
+          ]
+        },
+        "quotedAmountOut": {
+          "description": "Advisory quote, never used as a minimum.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "deadline": {
+          "$ref": "#/$defs/unixTimeInt"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/unixTimeInt"
+        },
+        "checks": {
+          "$ref": "#/$defs/checks"
+        },
+        "simulation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "ok"
+          ],
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "amountOut": {
+              "$ref": "#/$defs/uint"
+            },
+            "errorCode": {
+              "$ref": "#/$defs/standardCode"
+            },
+            "rateLimitedUntil": {
+              "$ref": "#/$defs/unixTimeInt"
+            }
+          }
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider"
+        },
+        "settingsHash": {
+          "$ref": "#/$defs/settingsHash"
+        },
+        "state": {
+          "enum": [
+            "buying",
+            "selling"
+          ]
+        },
+        "reasons": {
+          "$ref": "#/$defs/reasons"
+        },
+        "watch": {
+          "$ref": "#/$defs/watch"
+        },
+        "position": {
+          "$ref": "#/$defs/position"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "nextCheckAt": {
+          "$ref": "#/$defs/unixTime"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "provider"
+            ],
+            "properties": {
+              "provider": {
+                "properties": {
+                  "name": {
+                    "not": {
+                      "const": "external"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "settingsHash"
+            ],
+            "properties": {
+              "reasons": {
+                "items": {
+                  "properties": {
+                    "code": {
+                      "$ref": "#/$defs/standardCode"
+                    }
+                  }
+                }
+              },
+              "watch": {
+                "items": {
+                  "properties": {
+                    "code": {
+                      "$ref": "#/$defs/standardCode"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "$defs": {
+        "address": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
+        },
+        "bytes32": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]{64}$"
+        },
+        "uint": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,77})$"
+        },
+        "positiveUint": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,77}$"
+        },
+        "unixTime": {
+          "description": "Unix seconds as a decimal string without sign or leading zeros.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,12}$"
+        },
+        "code": {
+          "description": "Reason code: lowercase kebab-case, at most 48 bytes. The x- prefix marks a custom code, allowed only when provider.name is external. Every other code must have an entry in schemas/reports/catalog.json; ingest checks that, the schema cannot.",
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^(x-)?[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+        },
+        "standardCode": {
+          "description": "A reason code without the x- custom prefix.",
+          "type": "string",
+          "maxLength": 48,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "not": {
+            "pattern": "^x-"
+          }
+        },
+        "model": {
+          "description": "Provider model identifier, such as jev-1.15.0-rc1 or typesafe/jev-1.14: lowercase letters, digits, '.', '-', '_', and '/', at most 64 bytes. '/' separates segments; each segment starts with a letter or digit and contains at least one letter. A '.' must be followed by a digit. It has no ':', '@', or whitespace, so it cannot hold a URL, host:port, or credentials, and the '.' and letter rules keep out dotted hostnames and IP addresses.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*(/[a-z0-9][a-z0-9_-]*(\\.[0-9][a-z0-9_-]*)*)*$",
+          "not": {
+            "pattern": "(^|/)[0-9._-]*(/|$)"
+          }
+        },
+        "strategy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[0-9]+(\\.[0-9]+){0,2}$"
+            },
+            "rulebook": {
+              "description": "The settings rulebook, such as trench-digger-2.0.0. Absent for BYO agents.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9.-]*$"
+            }
+          }
+        },
+        "provider": {
+          "description": "Who decided. rules: deterministic SDK strategy rules. openrouter, jev: a model provider. mock: tests. external: a bring-your-own agent, the only provider that may use x- codes. There is no answer object and no confidence: a model's view travels as typed reasons, such as model-confirm with a prob field.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "enum": [
+                "rules",
+                "openrouter",
+                "jev",
+                "mock",
+                "external"
+              ]
+            },
+            "model": {
+              "$ref": "#/$defs/model"
+            }
+          }
+        },
+        "field": {
+          "description": "One typed value. Numeric kinds carry a decimal string; only bps and price-e8 may be negative. amount needs decimals and symbol; no other kind may carry them. Keys are unique within a reason; the Go and TS checkers enforce that, the schema cannot.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,23}$"
+            },
+            "kind": {
+              "enum": [
+                "bps",
+                "count",
+                "seconds",
+                "time",
+                "price-e8",
+                "amount",
+                "symbol",
+                "name",
+                "prob"
+              ]
+            },
+            "value": {
+              "type": "string"
+            },
+            "decimals": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 36
+            },
+            "symbol": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9.]{1,16}$"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "bps",
+                      "price-e8"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|-?[1-9][0-9]{0,18})$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "count",
+                      "seconds",
+                      "time"
+                    ]
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,18})$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "prob"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,3}|10000)$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "symbol"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^[A-Za-z0-9.]{1,16}$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "name"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "value": {
+                    "pattern": "^[a-z0-9-]{1,32}$"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "kind": {
+                    "const": "amount"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "decimals",
+                  "symbol"
+                ],
+                "properties": {
+                  "value": {
+                    "pattern": "^(0|[1-9][0-9]{0,77})$"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "decimals": false,
+                  "symbol": false
+                }
+              }
+            }
+          ]
+        },
+        "reason": {
+          "description": "A typed reason code and up to 8 typed fields. No free text.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "fields"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/code"
+            },
+            "fields": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/field"
+              }
+            }
+          }
+        },
+        "reasons": {
+          "description": "1 to 8 reasons, decisive first. In hold.v2, reasons[0].code equals reasonCode; the Go and TS checkers enforce that.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "watch": {
+          "description": "What would make it act: 0 to 3 typed reasons the strategy computed, such as watch-dip or watch-buy-line. The browser renders them and never derives a trigger itself.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "position": {
+          "description": "The strategy's own position in one asset, from #36's audit.Position: the asset, the number of its own fills, and costbasis.Fingerprint over their transaction hashes. Present for strategies with VerifyBasis.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "asset",
+            "fills",
+            "fingerprint"
+          ],
+          "properties": {
+            "asset": {
+              "$ref": "#/$defs/address"
+            },
+            "fills": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
+            },
+            "fingerprint": {
+              "$ref": "#/$defs/bytes32"
+            }
+          }
+        },
+        "settingsHash": {
+          "description": "The settingsHash of the owner-signed settings the strategy ran with. Required unless provider.name is external, because BYO plans have no settings suffix.",
+          "$ref": "#/$defs/bytes32"
+        },
+        "checks": {
+          "description": "Policy checks in evaluation order, by name and outcome only. Check details are not reported.",
+          "type": "array",
+          "maxItems": 48,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "ok"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/standardCode"
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "unixTimeInt": {
+          "description": "v1 swap-field time: an integer, kept unchanged from decision.v1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1099511627775
+        }
+      }
+    },
+    "execution-context.v2": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "urn:frog-farm:schemas:reports:payloads:execution-context:v2",
+      "title": "Farmhand report payload: execution context, version 2",
+      "description": "Signed with kind \"execution-context\". Non-authoritative context for a submitted transaction. The indexer and UI show it only next to an on-chain Executed event in transaction txHash whose vault, grantId, and operator match the signed FarmhandReport message. Amounts actually executed come only from that event. Version 2 is version 1 without note, plus settingsHash. settingsHash is optional because BYO plans have none; hosted Farmhands always send it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "txHash",
+        "decisionSequence"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "2"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "decisionSequence": {
+          "description": "Advisory and not cross-checked: the sequence of the decision report for the same grant that this transaction executes, as a decimal uint64 string. Verifiers may link it to the decision report with that sequence for the same chain, vault, grant, and operator. A missing or mismatched decision report never changes how the execution is shown, and executed amounts come only from the on-chain event.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
+        },
+        "simulatedAmountOut": {
+          "description": "Output predicted by the pre-submission simulation.",
+          "$ref": "#/$defs/uint"
+        },
+        "quotedAmountOut": {
+          "description": "Advisory quote, never used as a minimum.",
+          "$ref": "#/$defs/positiveUint"
+        },
+        "settingsHash": {
+          "description": "The settingsHash of the settings the decision ran with.",
+          "$ref": "#/$defs/bytes32"
+        }
+      },
+      "$defs": {
+        "bytes32": {
+          "type": "string",
+          "pattern": "^0x[0-9a-f]{64}$"
+        },
+        "uint": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,77})$"
+        },
+        "positiveUint": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,77}$"
+        }
+      }
+    }
+  }
+}

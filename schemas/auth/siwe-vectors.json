@@ -1,0 +1,187 @@
+{
+  "description": "EIP-4361 (Sign-In with Ethereum) vectors for Frog Farm wallet sign-in. 'build' vectors are produced by apps/web/src/lib/auth/siwe.ts and parsed by backend/internal/indexer/auth; 'signed' vectors are EIP-191 personal_sign signatures by a test key that both sides recover; 'eip' are the examples from the EIP text; 'invalid' must be refused by the strict parser.",
+  "build": [
+    {
+      "name": "frogfarm-hedera-testnet",
+      "input": {
+        "domain": "frogfarm.xyz",
+        "address": "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6",
+        "statement": "Sign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.",
+        "uri": "https://frogfarm.xyz/",
+        "chainId": 296,
+        "nonce": "Abc123def456GHI789jkl0",
+        "issuedAt": "2026-12-05T10:00:00Z",
+        "expirationTime": "2026-12-06T10:00:00Z"
+      },
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "localhost-explicit-http-scheme",
+      "input": {
+        "scheme": "http",
+        "domain": "localhost:3000",
+        "address": "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6",
+        "statement": "Sign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.",
+        "uri": "http://localhost:3000/",
+        "chainId": 84532,
+        "nonce": "n0nce0000Local",
+        "issuedAt": "2026-12-05T10:00:00Z",
+        "expirationTime": "2026-12-06T10:00:00Z"
+      },
+      "message": "http://localhost:3000 wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: http://localhost:3000/\nVersion: 1\nChain ID: 84532\nNonce: n0nce0000Local\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    }
+  ],
+  "signed": [
+    {
+      "name": "frogfarm-hedera-testnet",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z",
+      "address": "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6",
+      "signature": "0xd23c6afeb629744cec09efcd6e9b6544d86ca04f4a9fde0db001d5878167883c3ef44183b7214eb0c7052ef38d21fe7d5e61395e16891f85b5cd5d2cae72ce5b1c"
+    },
+    {
+      "name": "localhost-explicit-http-scheme",
+      "message": "http://localhost:3000 wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: http://localhost:3000/\nVersion: 1\nChain ID: 84532\nNonce: n0nce0000Local\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z",
+      "address": "0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6",
+      "signature": "0x0c6cd4e9b614242fd4ca6a8f580fb2a01e6fcebcf3eeafa51713b02836913a056f756dd99b83ede2bc441ba300e52210799be4becd9fb21e8d6a87150f5d35c31c"
+    }
+  ],
+  "eip": [
+    {
+      "name": "eip-example",
+      "message": "example.com wants you to sign in with your Ethereum account:\n0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\n\nI accept the ExampleOrg Terms of Service: https://example.com/tos\n\nURI: https://example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24Z\nResources:\n- ipfs://bafybeiemxf5abjwjbikoz4mc3a3dla6ual3jsgpdr4cjr3oz3evfyavhwq/\n- https://example.com/my-web2-claim.json",
+      "scheme": "",
+      "domain": "example.com",
+      "resources": 2
+    },
+    {
+      "name": "eip-implicit-scheme-explicit-port",
+      "message": "example.com:3388 wants you to sign in with your Ethereum account:\n0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\n\nI accept the ExampleOrg Terms of Service: https://example.com/tos\n\nURI: https://example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24Z\nResources:\n- ipfs://bafybeiemxf5abjwjbikoz4mc3a3dla6ual3jsgpdr4cjr3oz3evfyavhwq/\n- https://example.com/my-web2-claim.json",
+      "scheme": "",
+      "domain": "example.com:3388",
+      "resources": 2
+    },
+    {
+      "name": "eip-explicit-scheme",
+      "message": "https://example.com wants you to sign in with your Ethereum account:\n0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\n\nI accept the ExampleOrg Terms of Service: https://example.com/tos\n\nURI: https://example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24Z\nResources:\n- ipfs://bafybeiemxf5abjwjbikoz4mc3a3dla6ual3jsgpdr4cjr3oz3evfyavhwq/\n- https://example.com/my-web2-claim.json",
+      "scheme": "https",
+      "domain": "example.com",
+      "resources": 2
+    },
+    {
+      "name": "no-statement",
+      "message": "example.com wants you to sign in with your Ethereum account:\n0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\n\n\nURI: https://example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24Z",
+      "scheme": "",
+      "domain": "example.com",
+      "resources": 0
+    },
+    {
+      "name": "all-optional-fields",
+      "message": "example.com wants you to sign in with your Ethereum account:\n0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2\n\nI accept.\n\nURI: https://example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2021-09-30T16:25:24.123Z\nExpiration Time: 2021-10-01T16:25:24+02:00\nNot Before: 2021-09-30T16:25:24Z\nRequest ID: req-42\nResources:\n- https://example.com/a",
+      "scheme": "",
+      "domain": "example.com",
+      "resources": 1
+    }
+  ],
+  "invalid": [
+    {
+      "name": "crlf-line-endings",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\r\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\r\n\r\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\r\n\r\nURI: https://frogfarm.xyz/\r\nVersion: 1\r\nChain ID: 296\r\nNonce: Abc123def456GHI789jkl0\r\nIssued At: 2026-12-05T10:00:00Z\r\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "trailing-newline",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z\n"
+    },
+    {
+      "name": "lowercase-address-not-checksummed",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843ee1009d1aeb45b2e7d36879f4844539eccf6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "short-address",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCc\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "missing-preamble",
+      "message": "frogfarm.xyz wants you to sign in:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "empty-domain",
+      "message": " wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "domain-with-path",
+      "message": "frogfarm.xyz/x wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "statement-with-quote",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault\"s private details. This does not send a transaction or cost gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "one-blank-line-only",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "version-2",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 2\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "chain-id-leading-zero",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 0296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "chain-id-not-a-number",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 0x128\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "nonce-too-short",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: abc1234\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "nonce-not-alphanumeric",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: abc-1234-xyz\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "issued-at-not-rfc3339",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05 10:00:00\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "issued-at-bad-calendar",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-02-30T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "fields-out-of-order",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nChain ID: 296\nVersion: 1\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "missing-uri",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "relative-uri",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: /login\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "duplicate-expiration",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "unknown-trailing-field",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z\nFoo: bar"
+    },
+    {
+      "name": "empty-resources-list",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z\nResources:"
+    },
+    {
+      "name": "resource-without-dash",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z\nResources:\nhttps://frogfarm.xyz/"
+    },
+    {
+      "name": "non-ascii",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Fr\u00f6g Farm to see your vault's private details. This does not send a transaction or cost gas.\n\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    },
+    {
+      "name": "statement-without-blank-line",
+      "message": "frogfarm.xyz wants you to sign in with your Ethereum account:\n0xd843eE1009D1Aeb45B2e7d36879f4844539eCcF6\n\nSign in to Frog Farm to see your vault's private details. This is not a transaction or a permit and costs no gas.\nURI: https://frogfarm.xyz/\nVersion: 1\nChain ID: 296\nNonce: Abc123def456GHI789jkl0\nIssued At: 2026-12-05T10:00:00Z\nExpiration Time: 2026-12-06T10:00:00Z"
+    }
+  ]
+}

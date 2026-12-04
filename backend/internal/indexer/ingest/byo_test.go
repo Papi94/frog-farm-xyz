@@ -92,7 +92,7 @@ type byoEnv struct {
 func defaultBYOConfig() ingest.BYOConfig {
 	return ingest.BYOConfig{
 		ChainID: indexertest.VectorChainID, SignerPerMinute: 600, SignerBurst: 100, MaxSigners: 100_000,
-		GlobalPerMinute: 6000, GlobalBurst: 1000,
+		GlobalPerMinute: 6000, GlobalBurst: 1000, ProposalPerMinute: 6000, ProposalBurst: 1000,
 	}
 }
 
@@ -151,6 +151,8 @@ func byoSchema(t *testing.T, path string) *jsonschema.Schema {
 		return schemaFor(t, ingest.PathAuthorizations)
 	case ingest.PathBYOReports:
 		return schemaFor(t, ingest.PathReports)
+	case ingest.PathBYOProposals:
+		return proposalResponseSchema(t)
 	}
 	t.Fatalf("no schema for %s", path)
 	return nil
@@ -521,7 +523,7 @@ func TestBYOLimitsAndRouting(t *testing.T) {
 		t.Fatalf("%d RPC calls, want 0", got)
 	}
 
-	// Only the two BYO routes exist: the house paths are not served on this listener.
+	// Only the BYO routes exist: the house paths are not served on this listener.
 	for _, tc := range []struct {
 		method, path string
 		want         int
@@ -529,6 +531,7 @@ func TestBYOLimitsAndRouting(t *testing.T) {
 		{http.MethodPost, ingest.PathReports, 404},
 		{http.MethodPost, ingest.PathAuthorizations, 404},
 		{http.MethodGet, ingest.PathBYOReports, 405},
+		{http.MethodGet, ingest.PathBYOProposals, 405},
 		{http.MethodGet, "/v1/status", 404},
 	} {
 		rec := httptest.NewRecorder()

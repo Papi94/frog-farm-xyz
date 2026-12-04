@@ -377,9 +377,11 @@ function FarmJourney({
   if (journey.complete && !expanded) {
     const completeDetail = config.routeUnavailable
       ? `Test prices on ${config.name} are off · Trades blocked`
-      : config.testnet
-        ? "Vault funded · Waiting for runner to start"
-        : "Vault funded & Farmhand active";
+      : config.hostedRunnerLive
+        ? "Vault funded · Hosted runner live"
+        : config.testnet
+          ? "Vault funded · Waiting for runner to start"
+          : "Vault funded & Farmhand active";
     return (
       <div className="quest-complete-bar">
         <button
@@ -730,9 +732,11 @@ export function describeVaultOperators(
     if (allHosted) {
       const statusPrefix = config.routeUnavailable
         ? `Can't trade on ${config.name} · `
-        : config.testnet
-          ? "Waiting for runner · "
-          : "";
+        : config.hostedRunnerLive
+          ? "Runner live · "
+          : config.testnet
+            ? "Waiting for runner · "
+            : "";
       return {
         label: identity.name,
         detail: `${statusPrefix}Operator ${shortAddress(operators[0])}`,

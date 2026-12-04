@@ -38,9 +38,14 @@ type Quote struct {
 	GasLimit            string  `json:"gasLimit"`
 	GasPriceWei         *string `json:"gasPriceWei"`
 	// MaxGasCostWei is gasLimit × gasPriceWei, an upper bound for the operator's fee. Hedera bills at least 80% of it.
-	MaxGasCostWei *string  `json:"maxGasCostWei"`
-	WouldPass     bool     `json:"wouldPass"`
-	Blockers      []string `json:"blockers"`
+	MaxGasCostWei *string `json:"maxGasCostWei"`
+	// GasPriceGwei and MaxGasCostNative restate the wei values exactly: gwei is 10^9 wei, native is 10^18 wei of
+	// NativeSymbol (HBAR on Hedera's JSON-RPC, ETH on Base).
+	GasPriceGwei     *string  `json:"gasPriceGwei"`
+	MaxGasCostNative *string  `json:"maxGasCostNative"`
+	NativeSymbol     string   `json:"nativeSymbol"`
+	WouldPass        bool     `json:"wouldPass"`
+	Blockers         []string `json:"blockers"`
 }
 
 type quoteArgs struct {
@@ -83,6 +88,7 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 		RequestedAmountIn: requested.String(),
 		OracleChecked:     st.out.OracleChecked,
 		GasLimit:          u64(a.o.Chain.ExecuteGasLimit),
+		NativeSymbol:      a.o.Chain.NativeSymbol,
 		Blockers:          slices.Clone(st.out.Blockers),
 	}
 	add := func(code string) {
@@ -158,6 +164,7 @@ func (a *Agent) quoteWithinGrant(ctx context.Context, args json.RawMessage) (any
 	if price, err := a.o.RPC.SuggestGasPrice(ctx); err == nil && price != nil {
 		q.GasPriceWei = decPtr(price)
 		q.MaxGasCostWei = decPtr(new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit)))
+		q.GasPriceGwei, q.MaxGasCostNative = a.gasUnits(price)
 	}
 	q.WouldPass = len(q.Blockers) == 0
 	return q, nil
@@ -177,10 +184,13 @@ type Simulation struct {
 	Deadline              string  `json:"deadline"`
 	SimulatedAmountOut    *string `json:"simulatedAmountOut"`
 	// RevertCode is the vault's custom error name, such as AmountAboveTradeLimit, or error-string or unknown-revert.
-	RevertCode    *string `json:"revertCode"`
-	GasLimit      string  `json:"gasLimit"`
-	GasPriceWei   *string `json:"gasPriceWei"`
-	MaxGasCostWei *string `json:"maxGasCostWei"`
+	RevertCode       *string `json:"revertCode"`
+	GasLimit         string  `json:"gasLimit"`
+	GasPriceWei      *string `json:"gasPriceWei"`
+	MaxGasCostWei    *string `json:"maxGasCostWei"`
+	GasPriceGwei     *string `json:"gasPriceGwei"`
+	MaxGasCostNative *string `json:"maxGasCostNative"`
+	NativeSymbol     string  `json:"nativeSymbol"`
 }
 
 type simulateArgs struct {
@@ -243,13 +253,14 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 		return nil, fail(CodeRouteUnavailable)
 	}
 	s := Simulation{
-		GrantID:   id.String(),
-		Operator:  hexAddr(g.Operator),
-		Block:     head.Number.Uint64(),
-		AmountIn:  amountIn.String(),
-		Route:     hexutil.Encode(route),
-		RouteHash: vault.RouteHash(route).Hex(),
-		GasLimit:  u64(a.o.Chain.ExecuteGasLimit),
+		GrantID:      id.String(),
+		Operator:     hexAddr(g.Operator),
+		Block:        head.Number.Uint64(),
+		AmountIn:     amountIn.String(),
+		Route:        hexutil.Encode(route),
+		RouteHash:    vault.RouteHash(route).Hex(),
+		GasLimit:     u64(a.o.Chain.ExecuteGasLimit),
+		NativeSymbol: a.o.Chain.NativeSymbol,
 	}
 	// The effective minimum is never below the vault's own oracle floor: a lower minAmountOut cannot weaken it.
 	if checked, f, err := vc.PriceFloor(ctx, id, amountIn); err == nil && checked {
@@ -287,6 +298,7 @@ func (a *Agent) simulateTrade(ctx context.Context, args json.RawMessage) (any, *
 	if price, err := a.o.RPC.SuggestGasPrice(ctx); err == nil && price != nil {
 		s.GasPriceWei = decPtr(price)
 		s.MaxGasCostWei = decPtr(new(big.Int).Mul(price, new(big.Int).SetUint64(a.o.Chain.ExecuteGasLimit)))
+		s.GasPriceGwei, s.MaxGasCostNative = a.gasUnits(price)
 	}
 	return s, nil
 }
