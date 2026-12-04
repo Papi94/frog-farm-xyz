@@ -35,7 +35,7 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 ### Bring your own agent
 
-An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill ([`SKILL.md`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md), source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md), with the signed chain manifest at [`/agents/v1/manifest.json`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/manifest.json)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
+An owner can point their own AI agent, such as Claude Code, Codex or an OpenCode agent, at a vault. The agent reads a hosted skill ([`SKILL.md`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/0.1.0/SKILL.md), source in [`apps/web/public/agents/v1/0.1.0`](apps/web/public/agents/v1/0.1.0/SKILL.md), with the chain manifest at [`/agents/v1/manifest.json`](https://ui-game-preview.frogfarm.pages.dev/agents/v1/manifest.json)) and runs `frogfarm-agent`, a single Go binary that is a local stdio MCP server and a CLI with the same tools ([`backend/cmd/frogfarm-agent`](backend/cmd/frogfarm-agent/README.md)). The binary pins the factory, adapters, tokens, feeds and RPC URLs for each chain. It has no tool that uses an owner key, signs raw data or builds arbitrary calldata.
 
 On `main`, the binary can read the vault and its grants, quote and simulate within a grant, trade with `execute_trade`, authorize its reporter, and sign and submit reports. `propose_permission` returns a pairing link for a first permit, or a link to change or revoke one, which the owner opens and signs with their own wallet. The agent holds its own operator key, which can only trade inside that permit, and a separate reporter key. Indexer-backed agent proposals (PR #67) are on `main`. Still in review: the web app's pairing and inbox screens and their browser checks (PRs #56 and #54). The Hedera proof below ran before PRs #45 and #50 merged: the agent's binary was built from commit `aad4074`, which `main` now contains, and a scripted MetaMask driver signed the pairing link as the testnet owner account, on a preview build of the web app.
 
@@ -183,7 +183,7 @@ Reused third-party code and services, none of it modified:
 
 ## AI usage
 
-This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md). Not every review was posted to GitHub: on 5 December, 8 of the 57 merged pull requests (#2 to #8 and #10) record a review verdict there.
+This project was built by its owner directing AI coding agents. The sections below say which tools did what. Work went through pull requests. The workflow in [AGENTS.md](AGENTS.md) has a separate agent review each pull request against [REVIEW.md](REVIEW.md). Not every review was posted to GitHub: on 5 December, 9 of the 57 merged pull requests (#1 to #8 and #10) record a review verdict there.
 
 ### Development tools
 
