@@ -1,0 +1,55 @@
+import type { Address } from "viem";
+import { afterEach, expect, it, vi } from "vitest";
+import sampleHeartbeat from "../../../../../schemas/examples/indexer/heartbeat.v1/valid/no-plan.json";
+import { readHeartbeat } from "./heartbeat";
+
+const config = { id: 296, indexerUrl: "https://indexer.example" };
+const vault = sampleHeartbeat.vault as Address;
+const otherVault: Address = "0x4444444444444444444444444444444444444444";
+const status = { chainId: config.id, factory: vault, startBlock: 1, indexedBlock: 43922302, vaults: 2 };
+const signal = new AbortController().signal;
+const tagged = () => Response.json(sampleHeartbeat, { headers: { ETag: '"abc123"' } });
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("sends the scoped ETag and reuses the parsed result on 304", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
+    .mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await readHeartbeat(config, vault, signal);
+  expect(first).toMatchObject({ status: "available", etag: '"abc123"', data: sampleHeartbeat });
+  await expect(readHeartbeat(config, vault, signal, first)).resolves.toBe(first);
+  expect(fetch.mock.calls[3][1].headers).toMatchObject({ "If-None-Match": '"abc123"' });
+});
+
+it("rejects a 304 for an unrelated vault and never sends that vault's cached ETag", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
+    .mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(new Response(null, { status: 304 }));
+  vi.stubGlobal("fetch", fetch);
+  const first = await readHeartbeat(config, vault, signal);
+  await expect(readHeartbeat(config, otherVault, signal, first)).rejects.toThrow("304 without a matching cached response");
+  expect(fetch.mock.calls[3][1].headers).not.toHaveProperty("If-None-Match");
+});
+
+it("retries without a custom conditional header if CORS refuses the conditional request", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(tagged())
+    .mockResolvedValueOnce(Response.json(status)).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(Response.json(sampleHeartbeat));
+  vi.stubGlobal("fetch", fetch);
+  const first = await readHeartbeat(config, vault, signal);
+  await expect(readHeartbeat(config, vault, signal, first)).resolves.toMatchObject({ status: "available", etag: undefined });
+  expect(fetch.mock.calls[3][1].headers).toHaveProperty("If-None-Match");
+  expect(fetch.mock.calls[4][1].headers).not.toHaveProperty("If-None-Match");
+});
+
+it("exposes the real availability states and rejects a wrong-chain endpoint before making the vault request", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(new Response("404 page not found", { status: 404 }))
+    .mockResolvedValueOnce(Response.json(status)).mockResolvedValueOnce(Response.json({ error: "unknown-vault" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ...status, chainId: 84532 }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(readHeartbeat({ id: 296 }, vault, signal)).resolves.toMatchObject({ status: "not-configured" });
+  await expect(readHeartbeat(config, vault, signal)).resolves.toEqual({ status: "not-available", message: "This indexer view is not available yet." });
+  await expect(readHeartbeat(config, vault, signal)).resolves.toMatchObject({ status: "unknown-vault" });
+  await expect(readHeartbeat(config, vault, signal)).rejects.toThrow("serves chain 84532");
+  expect(fetch).toHaveBeenCalledTimes(5);
+});

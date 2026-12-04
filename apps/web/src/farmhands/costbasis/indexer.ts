@@ -121,7 +121,7 @@ export async function readFillsLedger(
   const fills: LedgerFill[] = [];
   let offset = 0;
   for (;;) {
-    const value = await readIndexerJson(base, `${path}&offset=${offset}`, MAX_FILLS_PAGE_BYTES, deadline);
+    const value = await readIndexerJson(base, `${path}&offset=${offset}`, MAX_FILLS_PAGE_BYTES, deadline, { allowMissingEndpoint: true });
     if (value === undefined) {
       if (anchor) invalid();
       return undefined;

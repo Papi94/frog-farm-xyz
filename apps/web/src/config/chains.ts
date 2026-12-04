@@ -367,7 +367,7 @@ export const hederaTestnetConfig: ChainConfig = {
   name: "Hedera testnet",
   shortName: "hedera-testnet",
   rpcUrl: urlOr("NEXT_PUBLIC_HEDERA_TESTNET_RPC_URL", rawEnv.hederaTestnetRpcUrl, "https://testnet.hashio.io/api"),
-  indexerUrl: optionalIndexerUrl(hederaTestnet.id),
+  indexerUrl: optionalIndexerUrl(hederaTestnet.id) ?? "https://indexer-hedera.frogfarm.xyz/",
   testnet: true,
   factory: hederaFactory ?? getAddress(hederaDeployment.factory),
   factoryDeployBlock: optionalBlock("NEXT_PUBLIC_HEDERA_TESTNET_FACTORY_DEPLOY_BLOCK", rawEnv.hederaTestnetFactoryDeployBlock) ??
