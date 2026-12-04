@@ -61,6 +61,8 @@ type File struct {
 	AddressesPerQuery   int            `json:"addressesPerQuery"`
 	PollIntervalSeconds int            `json:"pollIntervalSeconds"`
 	DataDir             string         `json:"dataDir"`
+	// BYOIngest is the optional public bring-your-own-agent ingest listener (byo.go).
+	BYOIngest *BYOIngest `json:"byoIngest,omitempty"`
 	// MirrorURL is the Hedera mirror node that resolves long-zero senders of settings transactions. Hedera chains
 	// only; it defaults to settings.DefaultMirrorURL.
 	MirrorURL string  `json:"mirrorUrl,omitempty"`
@@ -92,6 +94,27 @@ func (f File) SummaryConfig() store.SummaryConfig {
 	c := store.SummaryConfig{Testnet: f.Testnet, ChainNote: f.ChainNote}
 	if f.Money != nil {
 		c.NativeSymbol = f.Money.NativeSymbol
+	}
+	return c
+}
+
+// Stable is one configured cash token. Decimals is required: a missing value would otherwise read as 0 and shrink
+// the minimum trade to a few raw units.
+type Stable struct {
+	Address  common.Address `json:"address"`
+	Decimals *uint8         `json:"decimals"`
+}
+
+// PlanConfig returns the plan index configuration. Balances are wired by the caller.
+func (f File) PlanConfig() store.PlanConfig {
+	c := store.PlanConfig{HouseOperators: append([]common.Address(nil), f.HouseOperators...)}
+	for _, s := range f.Stables {
+		if s.Decimals != nil {
+			c.Stables = append(c.Stables, store.Stable{Address: s.Address, Decimals: *s.Decimals})
+		}
+	}
+	if v, ok := new(big.Int).SetString(f.MinTradeUsdE6, 10); ok {
+		c.MinTradeUsdE6 = v
 	}
 	return c
 }
@@ -208,7 +231,11 @@ func Parse(b []byte) (File, error) {
 		return File{}, errors.New("config: trailing data")
 	}
 	f.applyDefaults()
-	return f, f.Validate()
+	f.BYOIngest.applyDefaults()
+	if err := f.Validate(); err != nil {
+		return f, err
+	}
+	return f, f.validateBYO()
 }
 
 func (f *File) applyDefaults() {

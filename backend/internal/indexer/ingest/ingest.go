@@ -171,6 +171,11 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, kind string, fn 
 		}
 	}
 	h.logger.Info("ingest", "kind", kind, "status", o.status, "code", o.code)
+	writeOutcome(w, o)
+}
+
+// writeOutcome writes o as an authorization-response.v1 or report-response.v1 body.
+func writeOutcome(w http.ResponseWriter, o outcome) {
 	resp := map[string]any{"schemaVersion": report.SchemaVersion, "status": o.status, "code": o.code}
 	if o.status == "retry" {
 		resp["retryAfterSeconds"] = o.retryAfter
@@ -226,6 +231,15 @@ func (h *Handler) authorization(ctx context.Context, body []byte) outcome {
 	if !h.st.HasVault(a.Vault) {
 		return rejected(CodeUnknownVault)
 	}
+	return h.commitAuthorization(ctx, req, va, nil)
+}
+
+// commitAuthorization reads the grant on-chain, checks its operator and, when onChain is not nil, the rest of the
+// grant with onChain, then stores the authorization if its nonce is above the stored one. Callers have verified the
+// signature and the chain.
+func (h *Handler) commitAuthorization(ctx context.Context, req report.AuthorizationRequest, va report.VerifiedAuthorization,
+	onChain func(vault.Grant) outcome) outcome {
+	a := va.Authorization
 	rec := store.AuthorizationRecord{
 		ChainID:       req.ChainID,
 		Authorization: req.Authorization,
@@ -239,6 +253,11 @@ func (h *Handler) authorization(ctx context.Context, body []byte) outcome {
 	}
 	if g.Operator != a.Operator {
 		return rejected(CodeOperatorMismatch)
+	}
+	if onChain != nil {
+		if o := onChain(g); o.code != "" {
+			return o
+		}
 	}
 	now := uint64(h.cfg.Now().Unix())
 	err = h.st.CommitAuthorization(rec, func(cur *store.Authorization) error {
@@ -284,6 +303,16 @@ func (h *Handler) report(ctx context.Context, body []byte) outcome {
 	if !h.st.HasVault(r.Vault) {
 		return rejected(CodeUnknownVault)
 	}
+	return h.commitReport(ctx, req, vr, nil)
+}
+
+// commitReport answers a stored resubmission with duplicate, reads the grant on-chain, checks its operator and, when
+// onChain is not nil, the rest of the grant with onChain, then the clock, and stores the report if the stored
+// authorization covers it and its sequence increases. Callers have verified the signature, the chain, and the
+// payload.
+func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr report.VerifiedReport,
+	onChain func(vault.Grant) outcome) outcome {
+	r := vr.Report
 	rec := store.ReportRecord{
 		SchemaVersion: report.SchemaVersion,
 		ChainID:       req.ChainID,
@@ -302,6 +331,11 @@ func (h *Handler) report(ctx context.Context, body []byte) outcome {
 	}
 	if g.Operator != r.Operator {
 		return rejected(CodeOperatorMismatch)
+	}
+	if onChain != nil {
+		if o := onChain(g); o.code != "" {
+			return o
+		}
 	}
 	if !withinSkew(r.IssuedAt, h.cfg.Now()) {
 		return rejected(CodeClockSkew)
