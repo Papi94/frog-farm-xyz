@@ -81,9 +81,13 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
   const base = new URL(config.indexerUrl);
   const hosted = heartbeat.planKind === "hosted";
   const house = new Set((houseOperators ?? []).map((operator) => operator.toLowerCase()).filter((operator) => operator !== zeroAddress));
+  const hasIndexerRoster = house.size > 0;
+  // A status response can add operators, but cannot relabel the locally configured house operator as BYO.
+  const pinned = config.farmhandOperator?.toLowerCase();
+  if (pinned && pinned !== zeroAddress) house.add(pinned);
   const [ids, settingsHash] = await Promise.all([
     planGrants(client, heartbeat.vault, heartbeat.planId).catch(() => undefined),
-    hosted && house.size ? verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined) : undefined,
+    hosted && hasIndexerRoster ? verifiedSettingsHash ?? ownerSettingsHash(client, config, heartbeat, signal).catch(() => undefined) : undefined,
   ]);
   signal.throwIfAborted();
   const result: HeartbeatReport[] = [];
@@ -98,7 +102,7 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         return { record, result: code && proof.status === "pending" ? failedProof(code, {}, proof) : proof };
       };
       try {
-        if (hosted && !house.size) return withoutEvidence("unavailable");
+        if (hosted && !hasIndexerRoster) return withoutEvidence("unavailable");
         if (hosted && !settingsHash) return withoutEvidence();
         if (!ids) return withoutEvidence();
         if (!ids.has(report.grantId)) return withoutEvidence("operator-mismatch");
@@ -112,10 +116,10 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         if (same(grant.operator, zeroAddress) || (hosted && !isHouse) ||
             (heartbeat.planKind === "byo" && isHouse)) return withoutEvidence("operator-mismatch");
         const evidence: GrantEvidence = { chainId: config.id, vault: heartbeat.vault, grantId, operator: grant.operator,
-          revokedAt: grant.revoked ? null : undefined,
-          settingsHash: hosted ? settingsHash : houseOperators !== undefined ? null : undefined };
+          revokedAt: grant.revoked ? null : undefined };
         const current = "authorization" in activeReporter ? activeReporter.authorization : null;
-        const verified = await verifyReport(request, covered, evidence, now, current);
+        const verified = await verifyReport(request, covered, evidence, now, current,
+          async () => hosted ? settingsHash : houseOperators !== undefined ? null : undefined);
         if (verified.status === "verified" && hosted &&
             (!verified.settingsHash || !heartbeat.settingsHash || !same(verified.settingsHash, heartbeat.settingsHash))) {
           return { record, result: failedProof("payload-invalid", verified.proof, { grantId: report.grantId, sequence: report.sequence }) };
@@ -159,7 +163,7 @@ export function useHeartbeat(config: ChainConfig, vault: Address | undefined,
   const fingerprint = useMemo(() => data?.reports.length ? keccak256(toBytes(JSON.stringify(data.reports))) : undefined, [data]);
   const reports = useQuery({
     queryKey: ["heartbeat-proofs", config.id, config.indexerUrl, config.rpcUrl, vault?.toLowerCase(), data?.planId,
-      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, houseOperators, fingerprint],
+      data?.planKind, data?.indexedBlock, data?.settingsHash, verifiedSettingsHash, config.farmhandOperator, houseOperators, fingerprint],
     enabled: Boolean(client && data?.reports.length && visible), retry: false,
     queryFn: ({ signal }) => verifyHeartbeatReports(client!, config, data!, signal,
       BigInt(Math.floor(Date.now() / 1000)), verifiedSettingsHash, houseOperators),

@@ -57,6 +57,16 @@ it("verifies a second house operator from the indexer's set and rejects it when 
     .resolves.toMatchObject([{ result: { status: "failed", failureCode: "operator-mismatch" } }]);
 });
 
+it("retains the configured house operator when the indexer omits it and refuses a BYO relabel", async () => {
+  authorize();
+  const omitted = [record.report.reporter];
+  const byo = { ...heartbeat, planKind: "byo", settingsHash: null, settingsStatus: null } as const;
+  await expect(verifyHeartbeatReports(client(), config, byo, signal, now, undefined, omitted))
+    .resolves.toMatchObject([{ result: { status: "failed", failureCode: "operator-mismatch" } }]);
+  await expect(verifyHeartbeatReports(client(), config, heartbeat, signal, now, heartbeat.settingsHash!, omitted))
+    .resolves.toMatchObject([{ result: { status: "verified", settingsHash: heartbeat.settingsHash } }]);
+});
+
 it("does not surface unsigned payload changes, other plans' grants or stale owner settings as verified", async () => {
   authorize();
   const tampered = { ...heartbeat, reports: [{ ...record, payloadBase64: btoa("{}") }] };

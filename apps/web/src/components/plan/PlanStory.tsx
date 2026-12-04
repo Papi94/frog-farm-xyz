@@ -3,7 +3,6 @@
 import "@/styles/plan.css";
 import Link from "next/link";
 import type { ChainConfig } from "@/config/chains";
-import type { SignedTakeProfitValuation } from "@/farmhands/costbasis/valuationReport";
 import { formatTokenAmount } from "@/lib/format";
 import { Meter } from "../ui/Meter";
 import { PlanPath } from "../ui/PlanPath";
@@ -35,8 +34,6 @@ export interface PlanStoryProps {
   latestReport?: ReportPayloadV2 | null;
   /** Typed browser EIP-712 verification result produced by C2's verifier. */
   proof?: ProofResult | null;
-  /** Signed valuations by asset address, including historical checks. */
-  signedTakeProfitByAsset?: Readonly<Record<string, SignedTakeProfitValuation>>;
   /** Optional chain-level catalog code from /summary, e.g. "chain-no-trading". */
   chainNote?: string | null;
   /** Deterministic unix seconds for elapsed day count; defaults to latest report or hire time. */
@@ -274,7 +271,6 @@ export function PlanStory({
   plan,
   latestReport = null,
   proof = null,
-  signedTakeProfitByAsset,
   chainNote = null,
   nowSeconds,
   config,
@@ -404,7 +400,6 @@ export function PlanStory({
           asset={asset}
           exitRule={plan.settings?.exit}
           reportCheckedAt={latestReport?.checkedAt ?? null}
-          signedValuation={signedTakeProfitByAsset?.[asset.asset.address.toLowerCase()]}
         />
       ))}
     </div>
