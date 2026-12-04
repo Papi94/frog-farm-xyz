@@ -10,7 +10,8 @@ import { frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
 import { ActivityList } from "@/components/ActivityList";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
-import { DepositForm } from "@/components/DepositForm";
+import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
+import { FaucetCard, useLowGasContext } from "@/components/FaucetCard";
 import { vaultHref } from "@/components/FarmContext";
 import { GrantCard } from "@/components/GrantCard";
 import { fieldHasUnprotectedPermit, permitHref } from "@/components/GrantPermit";
@@ -343,40 +344,52 @@ function StockBarnCard({
     [state.tokens, walletBalances.data, config.tokens],
   );
   const hasActiveFarmhand = activeGrants(state).length > 0;
+  const walletNeedsTokens = needsDepositTokens(config, depositTokens, account);
+  const { lowGas, balanceLabel, refetch: refetchNativeBalance } = useLowGasContext(config, account);
+  const showInlineFaucet = walletNeedsTokens || lowGas;
+  const lowGasNote = lowGas && balanceLabel
+    ? `Your wallet has ${balanceLabel}. Get test funds for gas and demo tokens.`
+    : undefined;
 
   const refresh = useCallback(() => {
     void scope.state.refetch();
     void walletBalances.refetch();
+    refetchNativeBalance();
     if (customAddress.trim()) void customQuery.refetch();
-  }, [scope.state, walletBalances, customQuery, customAddress]);
+  }, [scope.state, walletBalances, refetchNativeBalance, customQuery, customAddress]);
 
   return (
-    <DepositForm
-      config={config}
-      vault={state.address}
-      vaultName={scope.name}
-      vaultOwner={state.owner}
-      account={account}
-      onChain={canSign}
-      verified={verified}
-      isOwner={isOwner}
-      hasActiveFarmhand={hasActiveFarmhand}
-      tokens={depositTokens}
-      walletBalancesLoading={walletBalances.isLoading}
-      customAddress={customAddress}
-      onCustomAddressChange={setCustomAddress}
-      customToken={customQuery.data ?? null}
-      customLoading={customQuery.isFetching}
-      customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
-      prepare={prepare}
-      simulate={simulate}
-      send={send}
-      onAllowToken={allowToken}
-      onConfirmed={refresh}
-      onRefresh={refresh}
-      onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
-      sectionRef={sectionRef}
-    />
+    <>
+      {!showInlineFaucet && <FaucetCard variant="card" onClaimed={refresh} />}
+      <DepositForm
+        config={config}
+        vault={state.address}
+        vaultName={scope.name}
+        vaultOwner={state.owner}
+        account={account}
+        onChain={canSign}
+        verified={verified}
+        isOwner={isOwner}
+        hasActiveFarmhand={hasActiveFarmhand}
+        tokens={depositTokens}
+        walletBalancesLoading={walletBalances.isLoading}
+        customAddress={customAddress}
+        onCustomAddressChange={setCustomAddress}
+        customToken={customQuery.data ?? null}
+        customLoading={customQuery.isFetching}
+        customError={customQuery.error ? errorMessage(customQuery.error) : undefined}
+        prepare={prepare}
+        simulate={simulate}
+        send={send}
+        onAllowToken={allowToken}
+        onConfirmed={refresh}
+        onRefresh={refresh}
+        onSwitchChain={() => switchChain({ chainId: config.id as SupportedChainId })}
+        faucetSlot={showInlineFaucet ? <FaucetCard variant="inline" contextNote={lowGasNote} onClaimed={refresh} /> : undefined}
+        forceFaucetSlot={lowGas}
+        sectionRef={sectionRef}
+      />
+    </>
   );
 }
 

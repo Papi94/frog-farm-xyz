@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Address } from "viem";
 import { useConnection, useSwitchChain } from "wagmi";
 import { art, type ArtAsset } from "@/art/manifest";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
+import { FaucetCard } from "@/components/FaucetCard";
 import { useFarm, useFarmVaults, vaultHref, type FarmVault } from "@/components/FarmContext";
 import { ConnectWalletModal, FenceRulesModal, PlantFarmModal } from "@/components/GameModals";
 import { grantStatusInfo } from "@/components/GrantCard";
@@ -29,6 +30,7 @@ import {
   type CurrentSettingsViewState,
   type EndedGrantState,
 } from "@/lib/currentSettingsState";
+import { dripConfig } from "@/lib/drip";
 import { routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
@@ -62,6 +64,28 @@ export function vaultHasFunds(state?: VaultState): boolean {
     state.tokens.some((t) => t.balance !== undefined && t.balance > 0n) ||
     (state.nativeBalance !== undefined && state.nativeBalance > 0n)
   );
+}
+
+export type HomeFaucetPlacement = "empty-inline" | "planted-card" | "none";
+
+/**
+ * Decides where, if anywhere, Home mounts a single faucet card.
+ * Guarantees at most one Home faucet card and hides it while the create-vault modal
+ * is open (the modal shows its own low-gas prompt when needed).
+ */
+export function homeFaucetPlacement(opts: {
+  isEmptyState: boolean;
+  isScanning: boolean;
+  plantOpen: boolean;
+  account?: Address;
+  listLength: number;
+  config: ChainConfig;
+}): HomeFaucetPlacement {
+  if (opts.plantOpen || opts.isScanning) return "none";
+  if (opts.isEmptyState) {
+    return opts.account || Boolean(dripConfig(opts.config)) ? "empty-inline" : "none";
+  }
+  return opts.account && opts.listLength > 0 ? "planted-card" : "none";
 }
 
 export function FarmMapScreen() {
@@ -114,6 +138,14 @@ export function FarmMapScreen() {
 
   const isScanning = Boolean(account && config.factory && list.length === 0 && (owned.isFetching || checkingRemembered) && !owned.error);
   const isEmptyState = !config.factory || !account || (list.length === 0 && !isScanning && !owned.error);
+  const faucetPlacement = homeFaucetPlacement({
+    isEmptyState,
+    isScanning,
+    plantOpen,
+    account,
+    listLength: list.length,
+    config,
+  });
 
   return (
     <div className="farm-home">
@@ -165,6 +197,7 @@ export function FarmMapScreen() {
           account={account}
           config={config}
           liveChains={liveChains}
+          showFaucet={faucetPlacement === "empty-inline"}
           onConnect={() => setConnectOpen(true)}
           onPlant={() => setPlantOpen(true)}
           onFence={() => setFenceOpen(true)}
@@ -220,6 +253,7 @@ export function FarmMapScreen() {
               </button>
             </div>
           </header>
+          {faucetPlacement === "planted-card" && <FaucetCard variant="card" />}
           {view === "list" ? (
             <div className="meadow-list-grid">
               {list.map((entry, index) => (
@@ -410,10 +444,12 @@ function FarmJourney({
   );
 }
 
-function EmptyMeadowStage({
+export function EmptyMeadowStage({
   account,
   config,
   liveChains,
+  showFaucet,
+  faucetSlot,
   onConnect,
   onPlant,
   onFence,
@@ -422,12 +458,15 @@ function EmptyMeadowStage({
   account?: Address;
   config: ChainConfig;
   liveChains: ChainConfig[];
+  showFaucet?: boolean;
+  faucetSlot?: ReactNode;
   onConnect: () => void;
   onPlant: () => void;
   onFence: () => void;
   onSwitchLive: (chain: ChainConfig) => void;
 }) {
   const hasFactory = Boolean(config.factory);
+  const shouldShowFaucet = showFaucet ?? Boolean(account || dripConfig(config));
 
   const heading = !hasFactory
     ? `Not deployed on ${config.name} yet`
@@ -531,6 +570,8 @@ function EmptyMeadowStage({
             </button>
           )}
         </div>
+
+        {shouldShowFaucet && (faucetSlot ?? <FaucetCard variant="inline" />)}
 
         <div className="meadow-trust-strip">
           <button type="button" className="meadow-guard-link" onClick={onFence}>

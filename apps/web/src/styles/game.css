@@ -5466,5 +5466,168 @@ body {
   }
 }
 
+/* ============================================================================
+   Testnet Faucet Card (.faucet-*)
+   ============================================================================ */
 
+.faucet-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--pf-space-3);
+  min-width: 0;
+}
+
+.barn-hero-card.faucet-card {
+  padding: var(--pf-space-4);
+}
+
+.faucet-card--inline {
+  display: grid;
+  gap: var(--pf-space-3);
+}
+
+.faucet-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-3) var(--pf-space-4);
+  width: 100%;
+}
+
+.faucet-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pf-space-3);
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.faucet-card-art {
+  width: 52px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.faucet-card-copy {
+  display: grid;
+  gap: var(--pf-space-1);
+  min-width: 0;
+}
+
+.faucet-card-copy p {
+  margin: 0;
+}
+
+.faucet-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+}
+
+.faucet-card-head h3 {
+  margin: 0;
+}
+
+.faucet-card-actions {
+  display: grid;
+  justify-items: end;
+  gap: var(--pf-space-1);
+  flex-shrink: 0;
+}
+
+.meadow-signpost .faucet-card {
+  text-align: left;
+  margin-top: var(--pf-space-3);
+}
+
+.faucet-address-form {
+  display: grid;
+  gap: var(--pf-space-2);
+  min-width: 0;
+}
+
+.faucet-address-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.faucet-prefill-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.faucet-address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--pf-space-2);
+  width: 100%;
+}
+
+.faucet-address-input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.faucet-turnstile {
+  display: grid;
+  gap: var(--pf-space-1);
+}
+
+.faucet-turnstile p {
+  margin: 0;
+}
+
+.faucet-result-body {
+  display: grid;
+  gap: var(--pf-space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.faucet-transfer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--pf-space-1);
+}
+
+.faucet-transfer-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pf-space-2);
+}
+
+.faucet-transfer-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-space-2);
+}
+
+.faucet-balance-line,
+.faucet-gas-line {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .barn-hero-card.faucet-card {
+    padding: var(--pf-space-3);
+  }
+
+  .faucet-card-actions {
+    justify-items: start;
+    width: 100%;
+  }
+}
 
