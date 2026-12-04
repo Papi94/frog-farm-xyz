@@ -35,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [compact] = useLocalStorage("frogfarm:pref:compact");
   const [reduceMotion] = useLocalStorage("frogfarm:pref:motion");
-  const { config, walletChainId, account, pickChain } = useFarm();
+  const { config, walletChainId, account, pickChain, selectedVault } = useFarm();
   const { isConnected } = useConnection();
   const { list, owned, checkingRemembered } = useFarmVaults();
   const { mutate: switchChain } = useSwitchChain();
@@ -45,7 +45,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isDocsRoute = route === "/docs" || route.startsWith("/docs/");
   const worldBackdrop = isWorldStage ? art.farmWorldBgHome : art.farmWorldBg;
   const showScreen = Boolean(config.factory) || ALWAYS_OPEN_ROUTES.has(route) || isDocsRoute;
-  const activeVault = list[0]?.vault;
+  const activeVault =
+    (selectedVault && list.some((entry) => entry.vault.toLowerCase() === selectedVault.toLowerCase())
+      ? selectedVault
+      : undefined) ??
+    list[0]?.vault ??
+    selectedVault;
   const liveChains = chainConfigs.filter((c) => Boolean(c.factory));
 
   useEffect(() => {
@@ -105,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       always: false,
     },
     {
-      href: "/farmhands",
+      href: vaultHref("/farmhands", activeVault),
       label: "Farmhands",
       title: "Automated trading agents that trade inside your vault permissions.",
       icon: "farmer",
@@ -120,9 +125,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       active: route === "/permissions" || route === "/revoke",
       always: false,
     },
+    {
+      href: "/docs",
+      label: "Docs",
+      title: "Plain-English guides to vaults, Farmhands, permissions, and the price check.",
+      icon: "book",
+      active: isDocsRoute,
+      always: true,
+    },
   ].filter((item) => Boolean(config.factory) || item.always);
 
-  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route) || isDocsRoute;
+  const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
 
   return (
