@@ -5160,4 +5160,233 @@ body {
   }
 }
 
+/* ============================================================================
+   BYO Agent Components & Screens (.byo-*)
+   Layout bindings built strictly from existing design tokens & classes.
+   Zero hardcoded colors, fonts, or box-shadow rules.
+   ============================================================================ */
+
+.byo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pf-space-1);
+}
+
+.byo-badge-stage {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+}
+
+.byo-badge-thumb {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-parchment);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.byo-badge-stage--compact .byo-badge-thumb {
+  width: 36px;
+  height: 36px;
+}
+
+.byo-badge-art {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.byo-card-stack,
+.byo-panel-section,
+.byo-section-body,
+.byo-paste-form,
+.byo-state-drift-box,
+.byo-request-head,
+.byo-expiry-picker,
+.byo-code-box {
+  display: grid;
+  gap: var(--pf-space-3);
+  min-width: 0;
+}
+
+.byo-section-body {
+  padding: var(--pf-space-4);
+  gap: var(--pf-space-4);
+}
+
+.byo-card-banner {
+  border: 2px solid var(--ff-ink);
+  border-radius: 14px;
+}
+
+.byo-panel .fh-showcase-stage {
+  align-self: start;
+}
+
+.byo-step-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--pf-space-3);
+}
+
+.byo-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid var(--ff-ink);
+  background: var(--ff-gold);
+  color: var(--ff-ink);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.byo-step-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.byo-step-copy h3,
+.byo-step-copy p {
+  margin: 0;
+}
+
+.byo-code-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+}
+
+.byo-link-textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 0.84rem;
+  word-break: break-all;
+}
+
+.byo-fingerprint-display {
+  display: grid;
+  gap: var(--pf-space-2);
+  padding: var(--pf-space-3) var(--pf-space-4);
+  border: 2px solid var(--ff-ink);
+  border-radius: 12px;
+  background: var(--ff-parchment);
+}
+
+.byo-fingerprint-display p {
+  margin: 0;
+}
+
+.byo-word-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--pf-space-2);
+}
+
+.byo-word-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--pf-space-1) var(--pf-space-3);
+  border: 1.5px solid var(--ff-ink);
+  border-radius: 999px;
+  background: var(--surface);
+  font-family: var(--display);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.byo-word-sep {
+  font-weight: 700;
+  color: var(--ff-sage-ink);
+}
+
+.byo-suffix-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--pf-space-1) var(--pf-space-3);
+  border: 1.5px solid var(--ff-pine);
+  border-radius: 999px;
+  background: var(--ff-linen);
+  font-family: var(--mono);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--ff-ink);
+}
+
+.byo-confirm-check {
+  padding: var(--pf-space-3);
+  border: 1.5px solid var(--ff-linen-deep);
+  border-radius: 12px;
+  background: var(--ff-linen);
+}
+
+.byo-danger-confirm {
+  max-width: 420px;
+}
+
+.byo-tighten-box {
+  display: grid;
+  gap: var(--pf-space-3);
+}
+
+.byo-tighten-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--pf-space-3);
+}
+
+.byo-gas-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--pf-space-3);
+}
+
+.byo-gas-input {
+  min-width: 180px;
+}
+
+.byo-request-head h2,
+.byo-request-head p {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .byo-section-body {
+    padding: var(--pf-space-3);
+  }
+
+  .byo-tighten-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .byo-gas-controls {
+    align-items: stretch;
+  }
+
+  .byo-gas-input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+
 

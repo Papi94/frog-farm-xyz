@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:frog-farm:schemas:byo:proposal-request:v1",
+  "title": "BYO proposal request, version 1",
+  "description": "The JSON an inbox link carries (https://<app>/inbox/#<unpadded base64url of these exact bytes>), and the body of POST /v1/byo/proposals in wave 3. The proposal object is the AgentProposal EIP-712 message in JSON form, signed by proposer under domain Frog Farm Proposal with verifyingContract = vault. payloadBase64 decodes to the exact bytes of the kind's payload, whose keccak256 is payloadHash. When proposer differs from operator, authorization is the operator-signed ReporterAuthorization request naming proposer as reporter; it is absent otherwise. Schema checks cannot express the 72 h expiry bound, the hash match, or the authorization match; verifiers apply them in the order of README.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "chainId",
+    "proposal",
+    "payloadBase64",
+    "signature"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "1"
+    },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vault",
+        "operator",
+        "proposer",
+        "nonce",
+        "issuedAt",
+        "expiresAt",
+        "kind",
+        "payloadHash",
+        "playbookHash",
+        "basedOnBlock",
+        "stateHash"
+      ],
+      "properties": {
+        "vault": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "operator": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "proposer": {
+          "$ref": "#/$defs/nonZeroAddress"
+        },
+        "nonce": {
+          "$ref": "#/$defs/positiveUint64"
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/uint64"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/positiveUint64"
+        },
+        "kind": {
+          "enum": [
+            "permit.grant",
+            "permit.change",
+            "permit.revoke"
+          ]
+        },
+        "payloadHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "playbookHash": {
+          "$ref": "#/$defs/zeroBytes32"
+        },
+        "basedOnBlock": {
+          "$ref": "#/$defs/uint64"
+        },
+        "stateHash": {
+          "$ref": "#/$defs/bytes32"
+        }
+      }
+    },
+    "payloadBase64": {
+      "$ref": "#/$defs/payloadBase64"
+    },
+    "signature": {
+      "$ref": "#/$defs/signature"
+    },
+    "authorization": {
+      "$ref": "urn:frog-farm:schemas:reports:envelopes:authorization-request:v1"
+    }
+  },
+  "$defs": {
+    "nonZeroAddress": {
+      "type": "string",
+      "pattern": "^0x[0-9a-fA-F]{40}$",
+      "not": {
+        "pattern": "^0x0{40}$"
+      }
+    },
+    "uint64": {
+      "description": "uint64 decimal string. Decoders also reject values above 18446744073709551615.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "positiveUint64": {
+      "description": "uint64 decimal string, at least 1.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,19}$"
+    },
+    "bytes32": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "zeroBytes32": {
+      "description": "Reserved for playbook v1 (phase 2); always zero tonight.",
+      "const": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "signature": {
+      "description": "65-byte r || s || v as lowercase hex. Verifiers reject v other than 27 or 28 and high-s values with bad-signature.",
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{130}$"
+    },
+    "payloadBase64": {
+      "description": "Standard padded base64 of the exact payload bytes, at most 8192 bytes decoded.",
+      "type": "string",
+      "maxLength": 10924,
+      "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+    }
+  }
+}
