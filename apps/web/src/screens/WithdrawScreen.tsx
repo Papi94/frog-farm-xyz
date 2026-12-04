@@ -76,7 +76,7 @@ export function WithdrawScreen() {
                   <span className="flow-form-kicker">
                     <Icon name="alert" /> ADVANCED
                   </span>
-                  <strong>Owner call (ownerExecute)</strong>
+                  <strong>Owner call · ownerExecute</strong>
                 </summary>
                 <OwnerCallPanel scope={scope} state={state} />
               </details>
@@ -166,7 +166,7 @@ function Withdraw({ scope, state }: { scope: VaultScope; state: VaultState }) {
           <select value={token} onChange={(e) => setToken(e.target.value)}>
             {tokens.map((t) => (
               <option key={t.address} value={t.address}>
-                {t.symbol} ({t.balance !== undefined ? groupedUnits(t.balance, t.decimals!) : "?"})
+                {t.symbol} · {t.balance !== undefined ? groupedUnits(t.balance, t.decimals!) : "?"}
               </option>
             ))}
           </select>
@@ -363,13 +363,13 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
                 <FieldError id={`${prefix}-target`} message={errors?.target} />
               </label>
               <label className="field">
-                <span>Value (wei)</span>
-                <input {...fieldErrorProps(`${prefix}-value`, errors?.value)} aria-label="Value (wei)" inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
+                <span>Value in wei</span>
+                <input {...fieldErrorProps(`${prefix}-value`, errors?.value)} aria-label="Value in wei" inputMode="numeric" value={row.value} onChange={(e) => setRow(i, { value: e.target.value })} />
                 <FieldError id={`${prefix}-value`} message={errors?.value} />
               </label>
               <label className="field">
-                <span>Calldata (hex)</span>
-                <textarea {...fieldErrorProps(`${prefix}-data`, errors?.data)} aria-label="Calldata (hex)" rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
+                <span>Calldata hex</span>
+                <textarea {...fieldErrorProps(`${prefix}-data`, errors?.data)} aria-label="Calldata hex" rows={2} value={row.data} onChange={(e) => setRow(i, { data: e.target.value })} />
                 <FieldError id={`${prefix}-data`} message={errors?.data} />
               </label>
             </div>
@@ -424,10 +424,10 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
         <>
           <Receipt
             eyebrow="Owner call preview"
-            title={`ownerExecute · ${parsed.calls.length} call(s)`}
+            title={`ownerExecute · ${parsed.calls.length} ${parsed.calls.length === 1 ? "call" : "calls"}`}
             rows={[
               ["To", <span key="to" className="mono break">{state.address}</span>],
-              ["Value", `${value.toString()} wei (${formatEther(value)} ${scope.config.nativeSymbol})`],
+              ["Value", `${value.toString()} wei · ${formatEther(value)} ${scope.config.nativeSymbol}`],
               ...parsed.calls.map((c, i): [string, React.ReactNode] => [
                 `Call ${i + 1}`,
                 <span key={i} className="mono break">{`${c.target} · ${c.value} wei · ${c.data}`}</span>,
@@ -435,12 +435,12 @@ function OwnerCallPanel({ scope, state }: { scope: VaultScope; state: VaultState
             ]}
           />
           <details className="flow-envelope" open>
-            <summary>Raw ownerExecute calldata ({(calldata.length - 2) / 2} bytes)</summary>
+            <summary>Raw ownerExecute calldata · {(calldata.length - 2) / 2} bytes</summary>
             <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw owner call bytes">{calldata}</pre>
           </details>
           <div className="actions">
             <button type="button" className="btn btn-secondary" onClick={simulate} disabled={simulating || !client || !scope.account}>
-              {simulating ? "Simulating…" : "Simulate (eth_call)"}
+              {simulating ? "Simulating…" : "Simulate via eth_call"}
             </button>
           </div>
         </>

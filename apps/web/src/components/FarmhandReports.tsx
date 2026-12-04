@@ -71,7 +71,7 @@ export function ReportEntry({ row, state, config, rows, onProof }: {
   const { record, result } = row;
   const { title, description } = summary(row, state, config);
   const decision = decisionFor(row, rows);
-  const seal = result.status === "failed" ? `Not verified (${reasons[result.code]})`
+  const seal = result.status === "failed" ? `Not verified: ${reasons[result.code]}`
     : result.status === "stale" ? "Stale" : "Verified by the Farmhand’s key";
   return (
     <div className="report-entry" id={result.status === "failed" ? undefined : reportId(row)}>
@@ -114,7 +114,7 @@ export function FarmhandReports({ query, rows, state, config, grant, onGrant, ch
   return (
     <section id="farmhand-reports" className="vault-ledger farmhand-report-slot" aria-labelledby={id}>
       <header className="vault-ledger-rail">
-        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Farmhand reports (signed)</h2>
+        <h2 id={id} ref={heading} tabIndex={-1}><Icon name="permit" /> Signed Farmhand reports</h2>
       </header>
       {!reportsIndexer ? <p>Reports not connected</p> : grant === undefined ? <p>Reports appear after you grant a permit.</p> : (
         <>

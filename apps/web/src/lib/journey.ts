@@ -81,7 +81,7 @@ export function deriveJourney(input: JourneyInput): JourneySummary {
       id: "connect",
       number: 1,
       label: "Connect wallet",
-      description: "Connect your browser wallet—your keys own the vault.",
+      description: "Connect your browser wallet. Your keys own the vault.",
       status: statusOf("connect"),
       action: { kind: "connect" },
     },

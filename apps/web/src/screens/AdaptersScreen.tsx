@@ -47,7 +47,7 @@ export function AdaptersScreen() {
         </aside>
       )}
       <div className="flow-adapter-stack">
-        {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables (see .env.example).</Notice>}
+        {adapters.length === 0 && <Notice kind="warning">No adapter deployment is configured for {config.name}. Set the adapter address variables in .env.example.</Notice>}
         {adapters.map((a) => (
           <AdapterCard key={a.address} adapter={a} config={config} enabled={enabledOf(a.address)} scope={scope} onToggle={toggle.open} />
         ))}
@@ -166,10 +166,10 @@ function V4Pools({ config }: { config: ChainConfig }) {
             <Kv
               rows={[
                 ["Currencies", `${symbolOf(undefined, p.key.currency0, config)} / ${symbolOf(undefined, p.key.currency1, config)}`],
-                ["Fee", dynamic ? "Dynamic (set by the hook on every swap)" : `${p.key.fee} (${(p.key.fee / 10_000).toFixed(2)}%)`],
+                ["Fee", dynamic ? "Dynamic, set by the hook on every swap" : `${p.key.fee} · ${(p.key.fee / 10_000).toFixed(2)}%`],
                 ["Tick spacing", String(p.key.tickSpacing)],
                 ["Hooks", <AddressText key="h" config={config} address={p.key.hooks} />],
-                ["Route hash (pool id)", <span key="r" className="mono break">{routeHash(encodeV4PoolKey(p.key))}</span>],
+                ["Route hash · pool id", <span key="r" className="mono break">{routeHash(encodeV4PoolKey(p.key))}</span>],
               ]}
             />
             {(dynamic || hasHooks(p.key)) && (

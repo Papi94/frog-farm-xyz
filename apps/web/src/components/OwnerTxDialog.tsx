@@ -185,7 +185,7 @@ export function OwnerTxDialog({
         <div className="stack flow-review">
           {typeof reviewSummary === "function" ? reviewSummary(tx.busy || sent) : reviewSummary}
           <Receipt
-            eyebrow={`Owner transaction · ${config.name} (${config.id})`}
+            eyebrow={`Owner transaction · ${config.name} · chain ${config.id}`}
             title={receiptTitle}
             rows={[
               ...rows,
@@ -198,7 +198,7 @@ export function OwnerTxDialog({
           {children}
           {showRawCalldata && (
             <details className="flow-envelope">
-              <summary>Raw calldata ({(data.length - 2) / 2} bytes)</summary>
+              <summary>Raw calldata · {(data.length - 2) / 2} bytes</summary>
               <pre className="ff-raw" tabIndex={0} role="region" aria-label="Raw transaction bytes">{data}</pre>
             </details>
           )}

@@ -65,7 +65,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         <div className="game-connector-stack">
           {connectors.length === 0 ? (
             <Notice kind="info">
-              No browser wallet extension was found yet. Install a browser wallet (such as MetaMask, Rabby, or Coinbase Wallet) and reload this page to connect.
+              No browser wallet extension was found yet. Install MetaMask, Rabby, or Coinbase Wallet and reload this page to connect.
             </Notice>
           ) : (
             connectors.map((c) => (
@@ -155,15 +155,15 @@ export function FenceRulesModal({ onClose }: { onClose: () => void }) {
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="shield" /></span>
           <div>
-            <strong>Price-Guard Scarecrow (Chainlink floor)</strong>
-            <p>Before any swap settles, your vault checks Chainlink USD feeds and blocks fills that land below your allowed spread (2.00% combined default).</p>
+            <strong>Price Guard · Chainlink floor</strong>
+            <p>Before any swap settles, your vault checks Chainlink USD feeds and blocks fills below your allowed spread, defaulting to 2.00% combined.</p>
           </div>
         </li>
         <li>
           <span className="game-rule-mark" aria-hidden="true"><Icon name="clock" /></span>
           <div>
             <strong>Hard caps &amp; energy windows</strong>
-            <p>Every permit caps how much a Farmhand can spend per trade, its total budget, how many trades it can make per 6-hour window (default 4), and when it expires.</p>
+            <p>Every permit caps how much a Farmhand can spend per trade, its total budget, how many trades it can make per 6-hour window, defaulting to 4, and when it expires.</p>
           </div>
         </li>
         <li>
@@ -415,7 +415,7 @@ export function PlantFarmModal({
             <SpotArt asset={art.seedSatchel} className="game-modal-satchel" />
             <div>
               <p className="game-modal-lead">
-                Your farm is your own FrogVault smart contract on {config.name}—only you control it. It starts empty, with no Farmhands hired.
+                Your farm is your own FrogVault smart contract on {config.name}. Only you control it. It starts empty, with no Farmhands hired.
               </p>
             </div>
           </div>
@@ -447,12 +447,12 @@ export function PlantFarmModal({
 
             <details className="game-fine-print">
               <summary>
-                <Icon name="eye" /> Read the fine print (exact contract call)
+                <Icon name="eye" /> Read the fine print · exact contract call
               </summary>
               <div className="game-fine-print-body">
                 <Kv
                   rows={[
-                    ["Network", `${config.name} (chain ${config.id})`],
+                    ["Network", `${config.name} · chain ${config.id}`],
                     ["Factory contract", config.factory ? <AddressText key="f" config={config} address={config.factory} /> : "Not deployed yet"],
                     ["Call", "createVault(owner)"],
                     ["Owner wallet", account ? <AddressText key="o" config={config} address={account} /> : "Connect a wallet"],

@@ -173,7 +173,7 @@ describe("DepositForm component render and submit path", () => {
 
   it("labels every input and exposes the disabled reason to assistive tech", () => {
     const html = renderToStaticMarkup(React.createElement(DepositForm, baseFormProps({ initialAmount: "0" })));
-    const amountFor = html.match(/<label for="([^"]+)">Amount \(tUSDC\)<\/label>/)?.[1];
+    const amountFor = html.match(/<label for="([^"]+)">Amount in tUSDC<\/label>/)?.[1];
     expect(amountFor).toBeTruthy();
     expect(html).toContain(`id="${amountFor}"`);
     const describedBy = html.match(/<button[^>]*type="submit"[^>]*aria-describedby="([^"]+)"/)?.[1];
@@ -187,7 +187,7 @@ describe("DepositForm component render and submit path", () => {
       [{ account: undefined }, "Connect the vault owner&#x27;s wallet to deposit."],
       [{ onChain: false }, "Switch your wallet to Hedera testnet to deposit."],
       [{ initialAmount: "0" }, "Enter an amount greater than zero."],
-      [{ initialAmount: "10" }, "Amount exceeds your wallet balance (5 tUSDC)."],
+      [{ initialAmount: "10" }, "Amount exceeds your wallet balance of 5 tUSDC."],
       [
         {
           initialSelection: "custom",

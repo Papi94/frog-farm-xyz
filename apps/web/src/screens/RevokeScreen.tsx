@@ -93,12 +93,12 @@ function Revoke({ scope, state }: { scope: VaultScope; state: VaultState }) {
             </div>
           )}
           {state.omittedGrants > 0n && (
-            <Notice kind="info">{state.omittedGrants.toString()} older grant(s) are not listed. Look them up by id below.</Notice>
+            <Notice kind="info">{state.omittedGrants.toString()} older {state.omittedGrants === 1n ? "grant is" : "grants are"} not listed. Look them up by ID below.</Notice>
           )}
           <LookupById scope={scope} state={state} onAdd={(g) => toggle(g, true)} />
           <div className="actions flow-form-actions">
             <button type="button" className="btn btn-danger" disabled={chosen.length === 0} onClick={() => revoke.open(chosen)}>
-              Review revocation ({chosen.length})
+              Review revocation · {chosen.length}
             </button>
             <Link className="btn btn-secondary" href={vaultHref("/vault", scope.vault)}>
               Back to the vault

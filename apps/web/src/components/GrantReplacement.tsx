@@ -243,7 +243,7 @@ export function GrantReplacement({ scope, state, grant, onClose }: {
             <small className="muted">{amountText(unused, input)} left from the original budget. The trade cap is limited to this amount.</small>
           </div>
           <label className="field">
-            <span>Expiry (UTC)</span>
+            <span>Expiry UTC</span>
             <input {...fieldErrorProps(expiryId, expiryError)} type="datetime-local" step={1} value={expiry} onChange={(event) => setExpiry(event.target.value)} />
             <FieldError id={expiryId} message={expiryError} />
             <small>Enter the date and time in UTC.</small>

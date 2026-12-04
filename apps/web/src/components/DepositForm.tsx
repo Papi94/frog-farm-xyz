@@ -265,7 +265,7 @@ export function DepositForm({
                       ? amountText(t.walletBalance, t)
                       : walletBalancesLoading
                         ? "Reading…"
-                        : "—"}
+                        : "-"}
                 </small>
                 <small className="muted">In vault: {t.vaultBalance !== undefined ? amountText(t.vaultBalance, t) : "?"}</small>
               </button>
@@ -315,7 +315,7 @@ export function DepositForm({
 
         <div className="barn-stock-amount-row">
           <div className="field flow-amount-field">
-            <label htmlFor={amountId}>Amount ({symbolLabel})</label>
+            <label htmlFor={amountId}>Amount in {symbolLabel}</label>
             <div className="flow-input-unit">
               <input
                 id={amountId}
@@ -498,7 +498,7 @@ function depositReviewRows(review: DepositReviewSubmission, vault: Address): [st
   const decoded = decodeDepositCall(preview);
   const recipientIsVault = decoded !== undefined && decoded.recipient.toLowerCase() === vault.toLowerCase();
   return [
-    ["Recipient (this vault)", <span key="vault" className="mono break">{preview.vault}</span>],
+    ["Vault recipient", <span key="vault" className="mono break">{preview.vault}</span>],
     [
       "Token contract",
       preview.asset.kind === "erc20" ? (
@@ -508,7 +508,7 @@ function depositReviewRows(review: DepositReviewSubmission, vault: Address): [st
       ),
     ],
     ["Amount", amountText(preview.amount, preview.asset)],
-    ["Amount (raw)", <span key="raw" className="mono break">{preview.amount.toString()}</span>],
+    ["Raw amount", <span key="raw" className="mono break">{preview.amount.toString()}</span>],
     [
       "Calldata",
       decoded ? (

@@ -67,7 +67,7 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
     return {
       canSubmit: false,
       code: "not-owner",
-      reason: `Connect the vault owner's wallet (${shortAddress(input.vaultOwner)}) to deposit.`,
+      reason: `Connect the vault owner's wallet ${shortAddress(input.vaultOwner)} to deposit.`,
     };
   }
   if (input.customLoading) {
@@ -109,7 +109,7 @@ export function validateDepositForm(input: DepositFormCheckInput): DepositValida
       canSubmit: false,
       code: "insufficient-balance",
       rawAmount: raw,
-      reason: `Amount exceeds your wallet balance (${amountText(input.token.walletBalance, input.token)}).`,
+      reason: `Amount exceeds your wallet balance of ${amountText(input.token.walletBalance, input.token)}.`,
     };
   }
   return { canSubmit: true, rawAmount: raw, reason: undefined, code: undefined };

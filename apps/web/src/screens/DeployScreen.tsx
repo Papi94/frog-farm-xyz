@@ -133,7 +133,7 @@ export function DeployScreen() {
 
             <details className="game-fine-print">
               <summary>
-                <Icon name="eye" /> Read the fine print ({config.name} deployment record)
+                <Icon name="eye" /> Read the fine print · {config.name} deployment record
               </summary>
               <div className="game-fine-print-body">
                 <Kv
