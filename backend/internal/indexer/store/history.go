@@ -115,21 +115,19 @@ func (s *Store) History(ctx context.Context, vault common.Address, rng string, n
 	if !ok {
 		return History{}, true, errors.New("store: unknown history range")
 	}
-	sn, ok := s.snapshot(vault)
+	// One snapshot for points, plans, and markers. History reads no balances, so it never calls the balance reader.
+	sn, ok := s.snapshot(vault, now)
 	if !ok {
 		return History{}, false, nil
 	}
-	hd := readHead(ctx, sn, cfg, now, false)
+	hd := readHead(ctx, sn, cfg, now, nil)
 	to := hd.time
 	from := sn.vault.CreatedAt
 	if span > 0 && to > span && to-span > from {
 		from = to - span
 	}
 	from = min(from, to)
-	in, ok := s.MoneyInput(vault, MoneyParams{Now: to})
-	if !ok {
-		return History{}, false, nil
-	}
+	in := sn.moneyInput(to, nil, money.Native{})
 	// money.Series marks the points itself: stale or missing prices, unpriced flows, a negative replayed balance,
 	// an unpriceable shadow, and the store's history-incomplete and token-meta-missing, which mark every point.
 	points, reasons, err := money.Series(in, HistoryTimes(from, to))
@@ -144,7 +142,7 @@ func (s *Store) History(ctx context.Context, vault common.Address, rng string, n
 				MaxStaleness: t.MaxStaleness})
 		}
 	}
-	markers, err := s.markers(sn, in, from, to, now)
+	markers, err := markers(sn, in, from, to)
 	if err != nil {
 		return History{}, true, err
 	}
@@ -154,7 +152,7 @@ func (s *Store) History(ctx context.Context, vault common.Address, rng string, n
 
 // markers lists the events in [from, to] in chain order, the newest maxHistoryMarkers of them, each valued with
 // money.Series at its block time.
-func (s *Store) markers(sn *summarySnap, in money.Input, from, to, now uint64) ([]HistoryMarker, error) {
+func markers(sn *summarySnap, in money.Input, from, to uint64) ([]HistoryMarker, error) {
 	pb, err := money.NewPriceBook(in.Rounds)
 	if err != nil {
 		return nil, err
@@ -197,10 +195,7 @@ func (s *Store) markers(sn *summarySnap, in money.Input, from, to, now uint64) (
 			AmountRaw: c.AmountRaw, PriceE8: p.E8.String(), RoundID: p.RoundID, logIndex: c.LogIndex})
 	}
 
-	plans, ok := s.Plans(sn.vault.Address, now)
-	if !ok {
-		return out, nil
-	}
+	plans := sn.plans(nil)
 	all := append([]Plan{}, plans.Previous...)
 	if plans.Current != nil {
 		all = append(all, *plans.Current)

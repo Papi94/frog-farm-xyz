@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,8 +29,10 @@ import (
 // The money fixture: one Hedera testnet store with three vaults, priced tokens, and Chainlink rounds.
 //
 //   - vTD: a hosted Trench Digger takeProfit plan (+10%, sell 50%, then stop) that bought twice and sold once;
-//   - vOver: a BYO plan that sold tokens the owner deposited before it bought any (an oversell);
-//   - vStack: two BYO plans, the first never revoked, so the second stacks on it (an overlap).
+//   - vOver: a BYO plan that sold tokens the owner deposited before it bought any (an oversell), and also holds a
+//     WBTC→WETH grant outside its stable pairs, which fills once;
+//   - vStack: two BYO plans, the first never revoked, so the second stacks on it (an overlap); the first plan's
+//     grant fills once more after the second hire.
 const (
 	day = 86400
 	t0  = 1_796_000_000
@@ -38,6 +41,7 @@ const (
 var (
 	tUSDC    = common.HexToAddress("0x600d000000000000000000000000000000000001")
 	tWBTC    = common.HexToAddress("0x9a65000000000000000000000000000000000002")
+	tWETH    = common.HexToAddress("0x5f6f000000000000000000000000000000000003")
 	feedUSDC = common.HexToAddress("0xfeed000000000000000000000000000000000001")
 	feedWBTC = common.HexToAddress("0xfeed000000000000000000000000000000000002")
 	house    = common.HexToAddress("0x8959000000000000000000000000000000d05b00")
@@ -139,20 +143,25 @@ func newMoneyFixture(t *testing.T) *moneyFixture {
 	add(grantLog(t, vOver, 3, byoOp, tUSDC, tWBTC, new(big.Int).Mul(big.NewInt(100), usdc), new(big.Int).Mul(big.NewInt(500), usdc), at(103, t0-8*day, 41, 5)),
 		rateLog(t, vOver, 3, at(103, t0-8*day, 41, 6)),
 		grantLog(t, vOver, 4, byoOp, tWBTC, tUSDC, big.NewInt(1_000_000), big.NewInt(1_000_000), at(103, t0-8*day, 41, 7)),
-		rateLog(t, vOver, 4, at(103, t0-8*day, 41, 8)))
-	add(grantLog(t, vStack, 5, byoOp, tUSDC, tWBTC, new(big.Int).Mul(big.NewInt(100), usdc), new(big.Int).Mul(big.NewInt(500), usdc), at(103, t0-8*day, 42, 9)),
-		rateLog(t, vStack, 5, at(103, t0-8*day, 42, 10)))
+		rateLog(t, vOver, 4, at(103, t0-8*day, 41, 8)),
+		grantLog(t, vOver, 7, byoOp, tWBTC, tWETH, big.NewInt(100_000), big.NewInt(100_000), at(103, t0-8*day, 41, 9)),
+		rateLog(t, vOver, 7, at(103, t0-8*day, 41, 10)))
+	add(grantLog(t, vStack, 5, byoOp, tUSDC, tWBTC, new(big.Int).Mul(big.NewInt(100), usdc), new(big.Int).Mul(big.NewInt(500), usdc), at(103, t0-8*day, 42, 11)),
+		rateLog(t, vStack, 5, at(103, t0-8*day, 42, 12)))
 
 	// Fills.
 	add(fill(t, vTD, 1, house, tUSDC, tWBTC, 100_000_000, 200_000, at(104, t0-9*day+3600, 50, 0))...)   // $50k
 	add(fill(t, vOver, 4, byoOp, tWBTC, tUSDC, 300_000, 150_000_000, at(104, t0-8*day+3600, 51, 3))...) // sells the owner's
 	add(fill(t, vStack, 5, byoOp, tUSDC, tWBTC, 55_000_000, 110_000, at(104, t0-7*day, 52, 6))...)
 	add(fill(t, vOver, 3, byoOp, tUSDC, tWBTC, 40_000_000, 80_000, at(105, t0-3*day, 53, 0))...)
+	add(fill(t, vOver, 7, byoOp, tWBTC, tWETH, 10_000, 1_000_000, at(105, t0-3*day+60, 57, 3))...) // outside the stable pairs
 	// vStack's second plan, with grant 5 still live: a stacked plan.
 	add(grantLog(t, vStack, 6, byoOp2, tUSDC, tWBTC, new(big.Int).Mul(big.NewInt(100), usdc), new(big.Int).Mul(big.NewInt(500), usdc), at(106, t0-5*day, 54, 0)),
 		rateLog(t, vStack, 6, at(106, t0-5*day, 54, 1)))
 	add(fill(t, vTD, 1, house, tUSDC, tWBTC, 100_000_000, 250_000, at(107, t0-2*day, 55, 0))...) // $40k
 	add(fill(t, vTD, 2, house, tWBTC, tUSDC, 150_000, 90_000_000, at(108, t0-day, 56, 0))...)    // $60k
+	// The first vStack plan's grant fills after the second hire: not part of the first plan's result at its end.
+	add(fill(t, vStack, 5, byoOp, tUSDC, tWBTC, 10_000_000, 30_000, at(109, t0-day/2, 58, 0))...)
 
 	canonical, err := settings.Canonical([]byte(tdDoc))
 	if err != nil {
@@ -169,7 +178,8 @@ func newMoneyFixture(t *testing.T) *moneyFixture {
 		t.Fatal(err)
 	}
 	for _, m := range []store.TokenMeta{{Token: tUSDC, Symbol: "tUSDC", Decimals: 6, Status: store.MetaOK},
-		{Token: tWBTC, Symbol: "tWBTC", Decimals: 8, Status: store.MetaOK}} {
+		{Token: tWBTC, Symbol: "tWBTC", Decimals: 8, Status: store.MetaOK},
+		{Token: tWETH, Symbol: "tWETH", Decimals: 18, Status: store.MetaOK}} {
 		if err := st.CommitTokenMeta(m); err != nil {
 			t.Fatal(err)
 		}
@@ -194,8 +204,8 @@ func newMoneyFixture(t *testing.T) *moneyFixture {
 
 	balances := map[common.Address]map[common.Address]int64{
 		vTD:    {tUSDC: 1000_000_000 - 200_000_000 + 90_000_000, tWBTC: 200_000 + 250_000 - 150_000},
-		vOver:  {tUSDC: 500_000_000 + 150_000_000 - 40_000_000, tWBTC: 500_000 - 300_000 + 80_000},
-		vStack: {tUSDC: 500_000_000 - 55_000_000, tWBTC: 110_000},
+		vOver:  {tUSDC: 500_000_000 + 150_000_000 - 40_000_000, tWBTC: 500_000 - 300_000 + 80_000 - 10_000, tWETH: 1_000_000},
+		vStack: {tUSDC: 500_000_000 - 55_000_000 - 10_000_000, tWBTC: 110_000 + 30_000},
 	}
 	f := &moneyFixture{st: st, now: time.Unix(t0+60, 0)}
 	f.cfg = store.SummaryConfig{
@@ -354,14 +364,22 @@ func TestSummaryOversell(t *testing.T) {
 	s, _ := f.summaryOf(t, vOver)
 	p := s.Plan
 	if p == nil || p.Kind != store.PlanBYO || p.Farmhand != nil || p.Settings != nil || p.SettingsStatus != nil ||
-		p.SettingsInvalidCode != nil || len(p.Assets) != 1 {
+		p.SettingsInvalidCode != nil || len(p.Assets) != 1 || len(p.Grants) != 3 || p.Assets[0].Asset.Symbol != "tWBTC" {
 		t.Fatalf("plan %+v", p)
+	}
+	// Grant 7 (WBTC→WETH) is listed but books nothing: no WETH asset, and the WBTC book's count and fingerprint
+	// cover only the two stable fills, as /fills over the book grants 3 and 4 does.
+	var l costbasis.Ledger
+	(&fixture{read: f.read}).getJSON(t, "/v1/vaults/"+vOver.Hex()+"/fills?grants=3,4", &l)
+	if p.Assets[0].Book.Fingerprint != strings.ToLower(l.Fingerprint.Hex()) || p.Assets[0].Book.Fills != l.Count {
+		t.Fatalf("book fingerprint %s, /fills %s", p.Assets[0].Book.Fingerprint, l.Fingerprint.Hex())
 	}
 	b := p.Assets[0].Book
 	// (150 − 40) USDC + (80000 − 300000) sat × $55,000 = 110 − 121 = −$11.
 	if b == nil || !b.Oversell || b.ResultSinceHireUsdE6 != "-11000000" || b.AvgCostE8 != nil || b.BasisE8 != nil ||
 		b.UpBps != nil || b.Bought != "80000" || b.Sold != "300000" || b.Units != "80000" || b.Cost != "40000000" ||
-		b.Realized != "150000000" || deref(b.ValueE8) != "4400000000" || b.VaultHoldsRaw != "280000" || b.Fills != 2 {
+		b.Realized != "150000000" || deref(b.ValueE8) != "4400000000" || b.VaultHoldsRaw != "270000" || b.Fills != 2 ||
+		b.Fingerprint != strings.ToLower(costbasis.Fingerprint([]common.Hash{tx(51), tx(53)}).Hex()) {
 		t.Fatalf("book %+v", b)
 	}
 	r, err := money.PlanResult(money.ResultInput{Fills: []money.Fill{{Side: "sell", Paid: "300000", Got: "150000000"},
@@ -394,6 +412,7 @@ func TestSummaryOverlapAndPrevious(t *testing.T) {
 	}
 	pp := s.PreviousPlans[0]
 	// Valued at the replacing hire (t0 − 5d), when WBTC's newest round is the $50,000 one: −55 + 110000 × 50000.
+	// Grant 5's later fill (10 USDC for 30000 sat, after the replacement) is not part of it.
 	if pp.PlanID != strings.ToLower(tx(42).Hex()) || pp.EndReason != store.EndReplaced || pp.EndedAt.Block != 106 ||
 		pp.EndedAt.Time != i64s(t0-5*day) || pp.HiredAt.Block != 103 || deref(pp.ResultSinceHireUsdE6) != "0" {
 		t.Fatalf("previous %+v result %s", pp, deref(pp.ResultSinceHireUsdE6))
@@ -662,5 +681,125 @@ func TestSummaryWindow(t *testing.T) {
 	s, _ = f.summaryOf(t, vTD)
 	if w := s.Plan.Grants[1].Window; w.UsedNow != 0 || w.ResetsAt != nil {
 		t.Fatalf("ended window %+v", w)
+	}
+}
+
+// TestSummaryLaterInvalidSettings: a settings-only update after the hire that fails its checks makes the plan's
+// settings unverified, as the runner's newer-invalid rule does: settingsStatus invalid with the record's code, and
+// no Farmhand, settings, or take-profit line. The heartbeat agrees and validates.
+func TestSummaryLaterInvalidSettings(t *testing.T) {
+	f := newMoneyFixture(t)
+	doc := strings.Replace(tdDoc, `"assets":["0x9a65000000000000000000000000000000000002"]`,
+		`"assets":["0x5f6f000000000000000000000000000000000003"]`, 1)
+	canonical, err := settings.Canonical([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix, err := settings.EncodeSuffix(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upd := at(111, t0-600, 60, 0)
+	adapterSet, _ := vault.ABI.Events["AdapterSet"].Inputs.NonIndexed().Pack(true)
+	to := vTD
+	if err := f.st.CommitChain(store.ChainBatch{From: 111, To: 111, ToHash: it.BlockHash(111),
+		CoversTokens: []common.Address{tUSDC, tWBTC}, CoversWithdrawn: true,
+		Logs: []store.RawLog{rawLog(vTD, upd, []common.Hash{vault.ABI.Events["AdapterSet"].ID, common.BytesToHash(adapter.Bytes())}, adapterSet)},
+		Txs:  []store.TxFact{{Vault: vTD, Hash: tx(60), Block: 111, From: owner, To: &to, Status: 1, Suffix: suffix}}}, true); err != nil {
+		t.Fatal(err)
+	}
+	vs, _ := f.st.Settings(vTD, store.Page{Limit: 10})
+	if len(vs.History) != 2 || vs.History[1].Status != settings.StatusInvalid || vs.History[1].Error == "" {
+		t.Fatalf("settings history %+v", vs.History)
+	}
+	s, _ := f.summaryOf(t, vTD)
+	p := s.Plan
+	if deref(p.SettingsStatus) != store.SettingsInvalid || deref(p.SettingsInvalidCode) != vs.History[1].Error ||
+		p.Farmhand != nil || p.Settings != nil || len(p.Assets) != 1 || p.Assets[0].TakeProfit != nil || p.Assets[0].Book == nil {
+		t.Fatalf("plan %+v", p)
+	}
+	rec := f.get(t, "/v1/vaults/"+vTD.Hex()+"/heartbeat")
+	validate(t, compileByID(t, "indexer/heartbeat.v1.schema.json"), rec.Body.Bytes())
+	var hb struct {
+		SettingsStatus      *string `json:"settingsStatus"`
+		SettingsInvalidCode *string `json:"settingsInvalidCode"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &hb)
+	if deref(hb.SettingsStatus) != store.SettingsInvalid || deref(hb.SettingsInvalidCode) != vs.History[1].Error {
+		t.Fatalf("heartbeat %s", rec.Body)
+	}
+}
+
+// TestSummaryUnderConcurrentCommits: summaries and histories served while chain batches commit (new stacked hires
+// and fills on every block) always validate, so no answer mixes two heads.
+func TestSummaryUnderConcurrentCommits(t *testing.T) {
+	f := newMoneyFixture(t)
+	usdc := big.NewInt(1_000_000)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 30; i++ {
+			b := uint64(111 + i)
+			id := int64(100 + i)
+			when := uint64(t0 - 3600 + 60*i)
+			logs := []store.RawLog{
+				grantLog(t, vStack, id, byoOp2, tUSDC, tWBTC, new(big.Int).Mul(big.NewInt(100), usdc), new(big.Int).Mul(big.NewInt(500), usdc), at(b, when, int64(1000+i), 0)),
+				rateLog(t, vStack, id, at(b, when, int64(1000+i), 1)),
+			}
+			logs = append(logs, fill(t, vStack, id, byoOp2, tUSDC, tWBTC, 1_000_000, 2_000, at(b, when, int64(2000+i), 2))...)
+			logs = append(logs, fill(t, vTD, 1, house, tUSDC, tWBTC, 1_000_000, 2_000, at(b, when, int64(3000+i), 5))...)
+			if err := f.st.CommitChain(store.ChainBatch{From: b, To: b, ToHash: it.BlockHash(b), Logs: logs,
+				CoversTokens: []common.Address{tUSDC, tWBTC}, CoversWithdrawn: true}, true); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func(r int) {
+			defer wg.Done()
+			summary := compileByID(t, "indexer/summary.v1.schema.json")
+			history := compileByID(t, "indexer/history.v1.schema.json")
+			paths := []struct {
+				path   string
+				schema *jsonschema.Schema
+			}{
+				{"/v1/vaults/" + vStack.Hex() + "/summary", summary},
+				{"/v1/vaults/" + vTD.Hex() + "/summary", summary},
+				{"/v1/vaults/" + vStack.Hex() + "/history?range=24h", history},
+			}
+			for n := 0; ; n++ {
+				select {
+				case <-done:
+					if n > 0 {
+						return
+					}
+				default:
+				}
+				c := paths[(n+r)%len(paths)]
+				rec := (&fixture{read: f.read}).get(t, c.path)
+				if rec.Code != http.StatusOK {
+					t.Errorf("%s: HTTP %d", c.path, rec.Code)
+					return
+				}
+				inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(rec.Body.Bytes()))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := c.schema.Validate(inst); err != nil {
+					t.Errorf("%s does not validate mid-commit: %v", c.path, err)
+					return
+				}
+			}
+		}(r)
+	}
+	wg.Wait()
+	<-done
+	s, _ := f.summaryOf(t, vStack)
+	if len(s.PreviousPlans) != 31 || s.Overlap == nil || len(s.Overlap.Plans) != 16 || s.AsOf.Block != 140 {
+		t.Fatalf("after the commits: %d previous, overlap %v, block %d", len(s.PreviousPlans), s.Overlap != nil, s.AsOf.Block)
 	}
 }

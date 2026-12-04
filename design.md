@@ -152,7 +152,14 @@ The web UI reads from an indexer, never from the backend. The backend never acce
 ### Components
 
 - **Backend orchestrator (private).** It runs on a host with no inbound ports. It makes only outbound connections: to its RPC, its decision provider, and the indexer ingest endpoints.
-- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `AdapterSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, grant state, and the Farmhand settings carried by owner transactions (see [Farmhand settings](#farmhand-settings)). It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI. Token balances are deliberately deferred in the first indexer: it does not index or serve them, and the browser reads each vault's token balances directly from the chain through its own RPC.
+- **Indexer (public read API).** It follows the chain itself for every on-chain fact: `VaultCreated`, `TokenSet`, `AdapterSet`, `GrantCreated`, `GrantRateLimitSet`, `GrantRevoked`, `Executed`, `OwnerCallExecuted`, grant state, and the Farmhand settings carried by owner transactions (see [Farmhand settings](#farmhand-settings)). It also accepts signed Farmhand reports, which carry off-chain context: decisions, holds, policy results, and simulation outcomes. It serves the web UI.
+- **Indexer head reads (summary).** `GET /v1/vaults/{v}/summary` values a vault at the indexed head, so the indexer reads three things that are not logs, at exactly that block (`cmd/indexer` `summaryConfig`, `headReads`):
+  - the block's timestamp, which is the summary's `asOf.time` and the time money is priced at;
+  - `balanceOf(vault)` for the vault's tokens: those with a transfer, swap or withdrawal fact, plus each plan's stable, at most 32;
+  - the vault's native balance, which is reported beside the totals and never priced.
+
+  Each read is shared among concurrent requests: one call per block for the time, per (block, vault, token) for `balanceOf`, and per (block, vault) for the native balance. Answers are cached for the newest block, a failed call is not cached, and each call times out after 5 s. If `balanceOf` fails, the summary uses the balances replayed from the logs and marks pricing partial with `balance-unread`; an unread native balance adds `native-unread`. A mismatch between `balanceOf` and the replay adds `balance-replay-mismatch`. `/history` makes no balance reads: it replays balances from the logs. The browser still reads live balances itself for anything it signs.
+- **One snapshot per summary.** The summary and history copy the vault's grants, fills, settings, plan input, money facts, token metadata, and rounds under one read lock, then make the head reads at that snapshot's block. A batch committed meanwhile cannot mix two heads into one answer.
 - **On-chain facts always come from the chain.** A report can point to a transaction hash, but the indexer and the UI show executions, balances, and grant state only from chain data.
 
 ### Keeping the backend's address private

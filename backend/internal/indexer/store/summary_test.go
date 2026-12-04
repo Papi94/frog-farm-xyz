@@ -173,3 +173,44 @@ func TestHistoryTimes(t *testing.T) {
 		}
 	}
 }
+
+// TestLaterInvalidSettings: a later invalid settings record for the plan's Farmhand makes a verified plan invalid
+// with its code; one that is not the owner's settings transaction at all (tx-failed) or names another Farmhand does
+// not, and a later valid record restores verified.
+func TestLaterInvalidSettings(t *testing.T) {
+	hire := common.HexToHash("0x01")
+	op := house
+	base := store.PlanInput{Now: 2000, HouseOperators: []common.Address{op},
+		Grants: []store.PlanGrantInput{{GrantID: "1", Operator: op, TokenIn: common.HexToAddress("0xa"), TokenOut: common.HexToAddress("0xb"),
+			MaxAmountPerTrade: big.NewInt(1), TotalBudget: big.NewInt(100), Spent: big.NewInt(0), Expiry: 9999,
+			CreatedTx: hire, CreatedBlock: 10, CreatedAt: 1000}}}
+	valid := func(tx byte, block uint64) store.PlanSettingsInput {
+		return store.PlanSettingsInput{Status: settings.StatusValid, TxHash: common.Hash{tx}, Block: block, Farmhand: "trench-digger",
+			Schema: "trench-digger.v2", SettingsHash: common.Hash{0xee, tx}}
+	}
+	invalid := func(tx byte, block uint64, fh, code string) store.PlanSettingsInput {
+		return store.PlanSettingsInput{Status: settings.StatusInvalid, Error: code, TxHash: common.Hash{tx}, Block: block, Farmhand: fh}
+	}
+	h := valid(0, 10)
+	h.TxHash = hire
+	for _, c := range []struct {
+		name       string
+		later      []store.PlanSettingsInput
+		status     string
+		code, farm string
+	}{
+		{"none", nil, store.SettingsVerified, "", "trench-digger"},
+		{"later invalid", []store.PlanSettingsInput{invalid(2, 12, "trench-digger", "buy-not-granted")}, store.SettingsInvalid, "buy-not-granted", ""},
+		{"tx failed", []store.PlanSettingsInput{invalid(2, 12, "trench-digger", settings.CodeTxFailed)}, store.SettingsVerified, "", "trench-digger"},
+		{"other farmhand", []store.PlanSettingsInput{invalid(2, 12, "weathervane", "buy-not-granted")}, store.SettingsVerified, "", "trench-digger"},
+		{"fixed later", []store.PlanSettingsInput{invalid(2, 12, "trench-digger", "buy-not-granted"), valid(3, 13)}, store.SettingsVerified, "", "trench-digger"},
+	} {
+		in := base
+		in.Settings = append([]store.PlanSettingsInput{h}, c.later...)
+		p := store.EvaluatePlans(in).Current
+		if p.SettingsStatus != c.status || p.SettingsInvalidCode != c.code || p.Farmhand != c.farm ||
+			(c.status == store.SettingsVerified) != (p.SettingsHash != nil) {
+			t.Errorf("%s: %s %q %q hash %v", c.name, p.SettingsStatus, p.SettingsInvalidCode, p.Farmhand, p.SettingsHash)
+		}
+	}
+}

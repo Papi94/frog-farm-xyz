@@ -230,52 +230,45 @@ func settingsStatusOf(p *Plan) *string {
 	return &s
 }
 
-// summarySnap is what the summary and history copy from the store under one read lock.
+// MaxBalanceTokens caps the tokens a summary reads balanceOf for: summary.v1 lists at most 32 in byToken.
+const MaxBalanceTokens = 32
+
+// summarySnap is one consistent copy of everything the summary and history read, taken under one read lock: the
+// vault, its grants, fills, and settings, the token metadata and every priced feed's rounds, the plan state machine's
+// input, and the money input (without balances). Nothing read afterwards comes from the store, so a chain batch
+// committed meanwhile cannot mix two heads into one answer.
 type summarySnap struct {
 	chainID   uint64
 	vault     Vault
 	cursor    uint64
 	hasCursor bool
-	// tokens are the vault's TokenSet tokens, then its grants' tokens, without duplicates.
-	tokens []common.Address
-	grants map[string]Grant
-	execs  map[string][]Execution
+	grants    map[string]Grant
+	// execs are every fill of the vault in chain order.
+	execs []Execution
 	// settings are the valid settings records.
 	settings []settings.Record
 	meta     map[common.Address]TokenMeta
 	priced   map[common.Address]PricedToken
+	rounds   []money.Round
+	planIn   PlanInput
+	money    money.Input
 }
 
-func (s *Store) snapshot(addr common.Address) (*summarySnap, bool) {
+func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v := s.st.vaults[addr]
 	if v == nil {
 		return nil, false
 	}
-	sn := &summarySnap{chainID: s.meta.ChainID, vault: v.Vault, grants: map[string]Grant{}, execs: map[string][]Execution{},
-		meta: map[common.Address]TokenMeta{}, priced: map[common.Address]PricedToken{}}
+	sn := &summarySnap{chainID: s.meta.ChainID, vault: v.Vault, grants: map[string]Grant{},
+		execs: append([]Execution(nil), v.executions...), meta: map[common.Address]TokenMeta{},
+		priced: map[common.Address]PricedToken{}}
 	if s.st.cursor != nil {
 		sn.cursor, sn.hasCursor = s.st.cursor.Block, true
 	}
-	seen := map[common.Address]bool{}
-	add := func(a common.Address) {
-		if a != (common.Address{}) && !seen[a] {
-			seen[a] = true
-			sn.tokens = append(sn.tokens, a)
-		}
-	}
-	for _, t := range v.tokenOrder {
-		add(t)
-	}
 	for _, id := range v.grantOrder {
-		g := v.grants[id]
-		sn.grants[id] = g.Grant
-		add(g.TokenIn)
-		add(g.TokenOut)
-	}
-	for _, e := range v.executions {
-		sn.execs[e.GrantID] = append(sn.execs[e.GrantID], e)
+		sn.grants[id] = v.grants[id].Grant
 	}
 	for _, rec := range v.settings.history {
 		if rec.Status == settings.StatusValid && rec.SettingsHash != nil {
@@ -285,10 +278,73 @@ func (s *Store) snapshot(addr common.Address) (*summarySnap, bool) {
 	for a, m := range s.st.money.meta {
 		sn.meta[a] = m
 	}
+	feeds := map[common.Address]bool{}
 	for a, p := range s.st.money.priced {
 		sn.priced[a] = p
+		feeds[p.Feed] = true
 	}
+	list := make([]common.Address, 0, len(feeds))
+	for f := range feeds {
+		list = append(list, f)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Cmp(list[j]) < 0 })
+	for _, f := range list {
+		sn.rounds = append(sn.rounds, s.roundsLocked(f)...)
+	}
+	sn.planIn = s.planInputLocked(v, now)
+	sn.money = s.moneyInputLocked(v, MoneyParams{})
 	return sn, true
+}
+
+// balanceTokens are the tokens whose balanceOf the summary reads: the money input's tokens (those with a fact)
+// and every plan's stable, in that order, at most MaxBalanceTokens.
+func (sn *summarySnap) balanceTokens() []common.Address {
+	var out []common.Address
+	seen := map[common.Address]bool{}
+	add := func(a common.Address) {
+		if !seen[a] && a != (common.Address{}) && len(out) < MaxBalanceTokens {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	for _, t := range sn.money.Tokens {
+		add(t.Address)
+	}
+	in := sn.planIn
+	for _, p := range groupPlans(&in) {
+		if p.Stable != nil {
+			add(*p.Stable)
+		}
+	}
+	return out
+}
+
+// plans evaluates the snapshot's plans. balances are the head balances when read; nil leaves no-cash unknown.
+func (sn *summarySnap) plans(balances map[common.Address]*big.Int) VaultPlans {
+	in := sn.planIn
+	if balances != nil {
+		in.Balances = map[common.Address]*big.Int{}
+		for t, b := range balances {
+			if b != nil {
+				in.Balances[t] = new(big.Int).Set(b)
+			}
+		}
+	}
+	return EvaluatePlans(in)
+}
+
+// moneyInput is the snapshot's money input at time now with the head balances and native balance.
+func (sn *summarySnap) moneyInput(now uint64, balances map[common.Address]*big.Int, native money.Native) money.Input {
+	in := sn.money
+	in.Now, in.Native = money.Unix(now), native
+	in.Balances = map[common.Address]string{}
+	for _, t := range in.Tokens {
+		if b := balances[t.Address]; b != nil {
+			in.Balances[t.Address] = b.String()
+		}
+	}
+	in.ExtraPartialReasons = append([]string(nil), sn.money.ExtraPartialReasons...)
+	return in
 }
 
 // token is a token's money metadata: its symbol, decimals, and feed. It is false without readable metadata.
@@ -309,24 +365,6 @@ func tokenRef(t money.Token) TokenRef {
 	return TokenRef{Address: lowerAddr(t.Address), Symbol: t.Symbol, Decimals: t.Decimals}
 }
 
-// priceBook indexes the cached rounds of every priced feed.
-func (s *Store) priceBook(sn *summarySnap) (*money.PriceBook, error) {
-	feeds := map[common.Address]bool{}
-	for _, p := range sn.priced {
-		feeds[p.Feed] = true
-	}
-	list := make([]common.Address, 0, len(feeds))
-	for f := range feeds {
-		list = append(list, f)
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Cmp(list[j]) < 0 })
-	var rounds []money.Round
-	for _, f := range list {
-		rounds = append(rounds, s.Rounds(f)...)
-	}
-	return money.NewPriceBook(rounds)
-}
-
 // head is the indexed head as the summary sees it.
 type head struct {
 	block    uint64
@@ -335,9 +373,9 @@ type head struct {
 	native   *big.Int
 }
 
-// readHead reads the head block's time and, with balances, the vault's balances there. Failures fall back as
-// SummaryConfig describes.
-func readHead(ctx context.Context, sn *summarySnap, cfg SummaryConfig, now uint64, balances bool) head {
+// readHead reads the snapshot block's time and, given tokens, the vault's balances there. It runs without the
+// store lock. Failures fall back as SummaryConfig describes.
+func readHead(ctx context.Context, sn *summarySnap, cfg SummaryConfig, now uint64, tokens []common.Address) head {
 	h := head{block: sn.cursor, time: now}
 	if !sn.hasCursor {
 		return h
@@ -347,8 +385,8 @@ func readHead(ctx context.Context, sn *summarySnap, cfg SummaryConfig, now uint6
 			h.time = t
 		}
 	}
-	if balances && cfg.Balances != nil {
-		if b, n, err := cfg.Balances(ctx, sn.vault.Address, sn.tokens, sn.cursor); err == nil {
+	if tokens != nil && cfg.Balances != nil {
+		if b, n, err := cfg.Balances(ctx, sn.vault.Address, tokens, sn.cursor); err == nil {
 			h.balances, h.native = b, n
 		}
 	}
@@ -365,26 +403,21 @@ func nativeSymbol(cfg SummaryConfig, chainID uint64) string {
 	return "ETH"
 }
 
-// Summary returns the vault's summary.v1 at now (unix seconds, the plan state's clock). Money is valued at the
-// indexed head's block time. It returns false for an unknown vault.
+// Summary returns the vault's summary.v1 at now (unix seconds, the plan state's clock). Every part is computed from
+// one snapshot at the indexed head; money is valued at that head's block time, with balanceOf read at that block.
+// It returns false for an unknown vault.
 func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, cfg SummaryConfig) (Summary, bool, error) {
-	sn, ok := s.snapshot(vault)
+	sn, ok := s.snapshot(vault, now)
 	if !ok {
 		return Summary{}, false, nil
 	}
-	hd := readHead(ctx, sn, cfg, now, true)
-	plans, ok := s.Plans(vault, now)
-	if !ok {
-		return Summary{}, false, nil
-	}
+	hd := readHead(ctx, sn, cfg, now, append([]common.Address{}, sn.balanceTokens()...))
+	plans := sn.plans(hd.balances)
 	native := money.Native{Symbol: nativeSymbol(cfg, sn.chainID), BalanceRaw: "0"}
 	if hd.native != nil {
 		native.BalanceRaw = hd.native.String()
 	}
-	in, ok := s.MoneyInput(vault, MoneyParams{Balances: hd.balances, Native: native, Now: hd.time})
-	if !ok {
-		return Summary{}, false, nil
-	}
+	in := sn.moneyInput(hd.time, hd.balances, native)
 	if hd.native == nil {
 		in.ExtraPartialReasons = append(in.ExtraPartialReasons, ReasonNativeUnread)
 		sort.Strings(in.ExtraPartialReasons)
@@ -393,7 +426,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	if err != nil {
 		return Summary{}, true, err
 	}
-	pb, err := s.priceBook(sn)
+	pb, err := money.NewPriceBook(sn.rounds)
 	if err != nil {
 		return Summary{}, true, err
 	}
@@ -407,7 +440,7 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 	for _, row := range m.ByToken {
 		holds[common.HexToAddress(row.Token)] = row.BalanceNowRaw
 	}
-	b := &bookCtx{s: s, sn: sn, pb: pb, holds: holds, head: hd}
+	b := &bookCtx{sn: sn, pb: pb, holds: holds, head: hd}
 	if p := plans.Current; p != nil {
 		out.Plan = b.plan(p, now)
 	}
@@ -423,7 +456,6 @@ func (s *Store) Summary(ctx context.Context, vault common.Address, now uint64, c
 
 // bookCtx carries what the plan views read.
 type bookCtx struct {
-	s     *Store
 	sn    *summarySnap
 	pb    *money.PriceBook
 	holds map[common.Address]string
@@ -475,7 +507,7 @@ func (b *bookCtx) plan(p *Plan, now uint64) *SummaryPlan {
 		if len(out.Assets) == maxPlanAssets {
 			break
 		}
-		if av, ok := b.asset(p, a, set, b.head.time); ok {
+		if av, ok := b.asset(p, a, set, b.head.time, 0); ok {
 			out.Assets = append(out.Assets, av.view)
 		}
 	}
@@ -557,7 +589,10 @@ func (b *bookCtx) grant(g PlanGrant, now uint64) SummaryGrant {
 		Window: SummaryWindow{Max: full.MaxExecutionsPerWindow, Seconds: full.WindowSeconds},
 	}
 	var start, used uint64
-	for _, e := range b.sn.execs[g.GrantID] {
+	for _, e := range b.sn.execs {
+		if e.GrantID != g.GrantID {
+			continue
+		}
 		if e.BlockTime >= start+uint64(full.WindowSeconds) {
 			start, used = e.BlockTime, 0
 		}
@@ -590,10 +625,13 @@ type assetView struct {
 	unpriced bool
 }
 
-// asset builds the asset's view, with the book and prices at time t. It is false when the plan has no stable, the
-// asset is the stable, or either token has no readable metadata.
-func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t uint64) (assetView, bool) {
-	if p.Stable == nil || asset == *p.Stable {
+// asset builds the asset's view, with the book and prices at time t, over the plan's fills of the asset before
+// block before (0 for no bound). Its grants are the plan grants that trade the asset against the plan's stable; a
+// grant of another pair (a BYO plan may hold one) is listed in plan.grants but is not part of any book. It is false
+// when the plan has no stable, no such grant for the asset, or either token has no readable metadata.
+func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t, before uint64) (assetView, bool) {
+	ids := bookGrants(p, asset)
+	if len(ids) == 0 {
 		return assetView{}, false
 	}
 	at, okA := b.sn.token(asset)
@@ -616,11 +654,7 @@ func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t uint
 	if tp != nil {
 		out.view.TakeProfit = &SummaryTakeProfit{UpPct: tp.upPct, TargetBps: u64s(uint64(tp.upPct) * 100), SellAmountRaw: "0"}
 	}
-	ledger, found := b.s.Fills(b.sn.vault.Address, grantIDs(p, asset))
-	if !found {
-		return out, true
-	}
-	fills := PlanFills(ledger.Fills, asset, *p.Stable)
+	fills, txs := b.sn.planFills(ids, asset, *p.Stable, before)
 	if len(fills) == 0 {
 		return out, true
 	}
@@ -637,7 +671,8 @@ func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t uint
 	if err != nil {
 		return out, true
 	}
-	bk.Fills, bk.Fingerprint = ledger.Count, lowerHex(ledger.Fingerprint[:])
+	fp := costbasis.Fingerprint(txs)
+	bk.Fills, bk.Fingerprint = len(fills), lowerHex(fp[:])
 	bk.VaultHoldsRaw = "0"
 	if h, ok := b.holds[asset]; ok {
 		bk.VaultHoldsRaw = h
@@ -660,26 +695,46 @@ func (b *bookCtx) asset(p *Plan, asset common.Address, set *planSettings, t uint
 	return out, true
 }
 
-// PlanFills turns a ledger's fills into costbasis fills against stable: a fill that pays stable for asset is a buy,
-// one that pays asset for stable a sell. Other fills are not part of the asset's book.
-func PlanFills(ledger []costbasis.LedgerFill, asset, stable common.Address) []costbasis.Fill {
+// bookGrants are the plan's grants that trade asset against its stable, in grant order: the grants of the asset's
+// book. /v1/vaults/{v}/fills over them serves exactly the book's fills.
+func bookGrants(p *Plan, asset common.Address) map[string]bool {
+	if p.Stable == nil || asset == *p.Stable {
+		return nil
+	}
+	ids := map[string]bool{}
+	for _, g := range p.Grants {
+		if (g.TokenIn == *p.Stable && g.TokenOut == asset) || (g.TokenIn == asset && g.TokenOut == *p.Stable) {
+			ids[g.GrantID] = true
+		}
+	}
+	return ids
+}
+
+// planFills are the fills of grants ids in chain order, before block before when it is not 0, as costbasis fills
+// against stable (a fill paying stable for asset is a buy, the reverse a sell), with their transaction hashes for
+// the fingerprint.
+func (sn *summarySnap) planFills(ids map[string]bool, asset, stable common.Address, before uint64) ([]costbasis.Fill, []common.Hash) {
 	var out []costbasis.Fill
-	for _, f := range ledger {
-		side := costbasis.Side("")
+	var txs []common.Hash
+	for _, e := range sn.execs {
+		if !ids[e.GrantID] || (before > 0 && e.Block >= before) {
+			continue
+		}
+		side := costbasis.Buy
 		switch {
-		case f.TokenIn == stable && f.TokenOut == asset:
-			side = costbasis.Buy
-		case f.TokenIn == asset && f.TokenOut == stable:
+		case e.TokenIn == stable && e.TokenOut == asset:
+		case e.TokenIn == asset && e.TokenOut == stable:
 			side = costbasis.Sell
 		default:
 			continue
 		}
-		paid, _ := new(big.Int).SetString(f.AmountIn, 10)
-		got, _ := new(big.Int).SetString(f.AmountOut, 10)
-		out = append(out, costbasis.Fill{Side: side, Paid: paid, Got: got, TxHash: lowerHex(f.TxHash[:]), Block: f.Block,
-			At: time.Unix(int64(f.BlockTime), 0)})
+		paid, _ := new(big.Int).SetString(e.AmountIn, 10)
+		got, _ := new(big.Int).SetString(e.AmountOut, 10)
+		out = append(out, costbasis.Fill{Side: side, Paid: paid, Got: got, TxHash: lowerHex(e.TxHash[:]), Block: e.Block,
+			At: time.Unix(int64(e.BlockTime), 0)})
+		txs = append(txs, e.TxHash)
 	}
-	return out
+	return out, txs
 }
 
 // Book computes a plan book from its fills, oldest first, at prices pr, against a take-profit line of upPct (0 for
@@ -767,29 +822,45 @@ func clampedPosition(fills []costbasis.Fill) costbasis.Position {
 	return p
 }
 
-// previous is an earlier plan with its end and its result since hire valued at its end.
+// previous is an earlier plan with its end and its result since hire valued at its end. A replaced plan counts only
+// the fills before the replacing hire's block: on a stacked vault its grants may still trade afterwards, and those
+// fills are not part of the result it ended with. The result is null when a fill cannot be priced at the end or
+// falls on a grant outside the plan's stable pairs, which no book covers.
 func (b *bookCtx) previous(p *Plan) SummaryPrevious {
 	out := SummaryPrevious{PlanID: lowerHex(p.PlanID[:]), Kind: p.Kind, Farmhand: strOrNil(p.Farmhand),
 		SettingsStatus: settingsStatusOf(p),
 		HiredAt:        BlockTime{Block: p.HiredBlock, Time: u64s(p.HiredAt)}, EndReason: p.EndReason}
 	end := b.endOf(p)
 	out.EndedAt = BlockTime{Block: end.block, Time: u64s(end.time)}
+	var before uint64
+	if p.EndReason == EndReplaced {
+		before = p.EndedBlock
+	}
 	set := b.settings(p)
 	total := new(big.Int)
 	ok := p.Stable != nil
+	booked := map[string]bool{}
 	for _, a := range planAssets(p) {
 		if !ok {
 			break
 		}
-		if a == *p.Stable {
+		for id := range bookGrants(p, a) {
+			booked[id] = true
+		}
+		if a == *p.Stable || len(bookGrants(p, a)) == 0 {
 			continue
 		}
-		av, found := b.asset(p, a, set, end.time)
+		av, found := b.asset(p, a, set, end.time, before)
 		switch {
 		case !found || av.unpriced:
 			ok = false
 		case av.result != nil:
 			total.Add(total, av.result)
+		}
+	}
+	for _, e := range b.sn.execs {
+		if ok && !booked[e.GrantID] && (before == 0 || e.Block < before) && planHasGrant(p, e.GrantID) {
+			ok = false
 		}
 	}
 	if ok {
@@ -799,14 +870,13 @@ func (b *bookCtx) previous(p *Plan) SummaryPrevious {
 	return out
 }
 
-func grantIDs(p *Plan, asset common.Address) []string {
-	var ids []string
+func planHasGrant(p *Plan, id string) bool {
 	for _, g := range p.Grants {
-		if g.Asset == asset {
-			ids = append(ids, g.GrantID)
+		if g.GrantID == id {
+			return true
 		}
 	}
-	return ids
+	return false
 }
 
 type blockAt struct{ block, time uint64 }
@@ -824,12 +894,16 @@ func (b *bookCtx) endOf(p *Plan) blockAt {
 	if p.EndReason == EndEndedOnDate || p.EndReason == "" {
 		limit = p.EndsAt
 	}
+	ids := map[string]bool{}
 	for _, g := range p.Grants {
-		for _, e := range b.sn.execs[g.GrantID] {
-			if e.BlockTime <= limit && e.Block > last.block {
-				last = blockAt{e.Block, e.BlockTime}
-			}
+		ids[g.GrantID] = true
+	}
+	for _, e := range b.sn.execs {
+		if ids[e.GrantID] && e.BlockTime <= limit && e.Block > last.block {
+			last = blockAt{e.Block, e.BlockTime}
 		}
+	}
+	for _, g := range p.Grants {
 		if g.Revoked && g.RevokedAt <= limit && g.RevokedBlock > last.block {
 			last = blockAt{g.RevokedBlock, g.RevokedAt}
 		}
