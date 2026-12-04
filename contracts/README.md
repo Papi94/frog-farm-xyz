@@ -1,6 +1,6 @@
 # Frog Farm contracts
 
-Foundry project for `FrogVault`, its factory, and typed swap adapters.
+Foundry project for `FrogVault`, `FrogVaultV2` (range orders), their factories, typed swap adapters and position drivers.
 
 ## Tests
 
@@ -17,6 +17,33 @@ BASE_FORK_TESTS=true forge test --match-path 'test/fork/*' --network base --hard
 ```
 
 They read `BASE_RPC_URL` and default to a public archive RPC listed on Chainlist.
+
+`BaseUniswapV3Positions.fork.t.sol` runs FrogVaultV2 range orders against the live v3 NonfungiblePositionManager. It uses the WETH/USDC 0.05% pool, where WETH is token0, and the cbBTC/USDC 0.05% pool, where USDC is token0. It records gas snapshots for open, close, `closeCrossed` and collect in `snapshots/FrogVaultV2-UniswapV3.json`.
+
+`BaseFrogVaultV2Venues.fork.t.sol` runs the real FrogVaultV2 with both drivers. It places v4 orders in the live hookless native-ETH/USDC 0.05% pool, places v3 and v4 orders side by side in one vault, and checks that the DynamicFee stock-pool hook is refused. It records v4 gas snapshots in `snapshots/FrogVaultV2-UniswapV4.json`.
+
+`BaseUniswapV4Positions.fork.t.sol` runs the Uniswap v4 position driver against the live PositionManager, PoolManager and Permit2. It uses the hookless native-ETH/USDC 0.05% and WETH/USDC 0.3% pools, plus hookless pools the test initialises itself, and drives the driver through `test/harness/V4VaultHarness.sol`, a stand-in for how FrogVault v2 delegatecalls it. Its pinned block is recent, so `BASE_RPC_URL=https://mainnet.base.org` also serves it when the default endpoint rate-limits.
+
+## Range orders (FrogVaultV2)
+
+`FrogVaultV2` is `FrogVault` plus the `FrogPositions` module. The range-order logic is in the linked `PositionLogic` library, which forge links automatically in tests and scripts. Venue code sits behind `IPositionDriver` and runs by delegatecall, so the vault owns every position NFT. `UniswapV3PositionDriver` targets the v3 NonfungiblePositionManager (`0x03a5…34f1` on Base). `src/drivers/UniswapV4PositionDriver.sol` implements `IPositionDriver` for one-sided range orders in hookless, static-fee Uniswap v4 pools, including native-ETH pools. FrogVault v2 delegatecalls it; see `design.md` for the guardrails.
+
+| Owner setup | Call |
+| --- | --- |
+| Enable a venue for new orders | `setVenue(venue, true)` |
+| Whitelist both pool tokens with oracle checks (native ETH under `NATIVE_CURRENCY`) | `setTokens` |
+| Create grants | `grantPositions(PositionGrantParams[])` |
+
+| Who | Call | When |
+| --- | --- | --- |
+| Operator | `openPosition(grantId, tickLower, tickUpper, amountIn, deadline)` | Live grant; band, gap, caps and window checks pass |
+| Operator or owner | `closePosition`, `collectFees` | Any time |
+| Owner | `closeAllPositions(deadline)` | Any time |
+| Anyone | `closeCrossed` | The order holds none of its deposit token |
+| Anyone | `unwind` | Grant revoked or expired, order too old, venue disabled, or token removed |
+| Anyone | `reconcile` | The owner moved the NFT out through `ownerExecute` |
+
+Views: `getPositionGrant`, `getPosition`, `positionStatus`, `unwindable`, `openPositionIds`, `oracleTick`, `grantKind` and `grantOperator`. See `design.md` for the rules.
 
 ## Grant limits
 
