@@ -99,11 +99,18 @@
       "maximum": 140
     },
     "decisionModel": {
-      "description": "off: the decision model is never asked. on: the model is asked before buys only, in shadow until the operator's evidence gate passes; it can only veto a buy, never a sell, and the owner cannot force live use. The runner refuses on until the model call is wired into this build.",
+      "description": "The pinned decision model, asked about buys only and never about a sell. off: never asked. shadow: asked on every buy proposal; its reading is recorded and changes nothing. on: a buy is skipped when the model's buy probability, averaged over both option orders, is below modelThresholdPct, when the two orders disagree, or when the model fails. It can only skip a buy, never start, enlarge, or hold back a sell. The runner refuses shadow and on without a configured model.",
       "enum": [
         "off",
+        "shadow",
         "on"
       ]
+    },
+    "modelThresholdPct": {
+      "description": "With decisionModel on, the buy probability in percent a buy needs to go ahead. Default 55. At 50 or more a buy both option orders voted against can never pass.",
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 80
     },
     "newsGate": {
       "description": "The News Gate, on by default. on: hold new buys while the stable is off its peg, within 4 hours of an FOMC statement or CPI release, and for 72 hours after a CEX hack of at least 25M dollars, a USDT depeg, or a broad crypto news panic; hold buys when a required news source is down. It never holds a sell and never starts or enlarges a trade. off: no news checks.",

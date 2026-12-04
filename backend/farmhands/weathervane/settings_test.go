@@ -95,6 +95,18 @@ func TestSettingsDecode(t *testing.T) {
 	if s, err = DecodeSettings(b); err != nil || s.FillCostAlertBps != 40 || s.OnPark != OnParkExitToCash || s.NewsGate != GateOff || s.ResumeNonce != 3 {
 		t.Fatalf("settings = %+v %v", s, err)
 	}
+	for file, want := range map[string]struct {
+		mode string
+		bps  int64
+	}{
+		"model-shadow.json": {ModelShadow, 5500}, "model-on-threshold-60.json": {ModelOn, 6000},
+		"bounds-min.json": {ModelOff, 5000}, "bounds-max.json": {ModelOff, 8000},
+	} {
+		b, _ := os.ReadFile("testdata/valid/" + file)
+		if s, err := DecodeSettings(b); err != nil || s.DecisionModel != want.mode || s.ModelThresholdBps != want.bps {
+			t.Fatalf("%s: %+v %v", file, s, err)
+		}
+	}
 	if _, err := DecodeSettings(append(b[:len(b)-2:len(b)-2], []byte(`, "maDays": 60}`)...)); err == nil {
 		t.Fatal("repeated member accepted")
 	}

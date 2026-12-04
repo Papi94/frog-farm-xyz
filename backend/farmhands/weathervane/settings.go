@@ -20,12 +20,10 @@ const (
 	OnParkExitToCash = "exit-to-cash"
 )
 
-// Decision model and News Gate modes.
+// News Gate modes. The decision model modes are in model.go.
 const (
-	ModelOff = "off"
-	ModelOn  = "on"
-	GateOn   = "on"
-	GateOff  = "off"
+	GateOn  = "on"
+	GateOff = "off"
 )
 
 // Settings are Weathervane's decoded settings. Percentages are held in basis points.
@@ -43,17 +41,20 @@ type Settings struct {
 	OnPark           string `json:"onPark"`
 	ResumeNonce      int64  `json:"resumeNonce"`
 	// FillCostAlertBps is the owner's alert line, or zero for the chain default (see FillCostAlertDefault).
-	FillCostAlertBps int64  `json:"fillCostAlertBps,omitempty"`
-	DecisionModel    string `json:"decisionModel"`
-	NewsGate         string `json:"newsGate"`
+	FillCostAlertBps int64 `json:"fillCostAlertBps,omitempty"`
+	// DecisionModel is off, shadow, or on; ModelThresholdBps is the buy probability a buy needs when it is on.
+	DecisionModel     string `json:"decisionModel"`
+	ModelThresholdBps int64  `json:"modelThresholdBps"`
+	NewsGate          string `json:"newsGate"`
 }
 
 // Defaults returns the default settings for a chain, stable, and asset: MA 50, 3% buffer, 60% share, 10 point band,
-// 12% park line, hold on park, decision model off, News Gate on.
+// 12% park line, hold on park, decision model off with a 55% threshold, News Gate on.
 func Defaults(chainID uint64, stable, asset string) Settings {
 	return Settings{
 		ChainID: chainID, Stable: stable, Asset: asset, MADays: 50, HysteresisBps: 300, RiskOnShareBps: 6000,
-		RebalanceBandBps: 1000, LossParkBps: 1200, OnPark: OnParkHold, DecisionModel: ModelOff, NewsGate: GateOn,
+		RebalanceBandBps: 1000, LossParkBps: 1200, OnPark: OnParkHold, DecisionModel: ModelOff,
+		ModelThresholdBps: DefaultModelThresholdPct * 100, NewsGate: GateOn,
 	}
 }
 
@@ -73,6 +74,7 @@ type wire struct {
 	ResumeNonce      json.RawMessage `json:"resumeNonce"`
 	FillCostAlertBps json.RawMessage `json:"fillCostAlertBps"`
 	DecisionModel    *string         `json:"decisionModel"`
+	ModelThreshold   json.RawMessage `json:"modelThresholdPct"`
 	NewsGate         *string         `json:"newsGate"`
 }
 
@@ -97,7 +99,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		w.ResumeNonce == nil || w.DecisionModel == nil || w.NewsGate == nil:
 		return Settings{}, errors.New("missing required setting")
 	}
-	var s Settings
+	s := Settings{ModelThresholdBps: DefaultModelThresholdPct * 100}
 	ints := []struct {
 		name   string
 		raw    json.RawMessage
@@ -111,6 +113,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		{"lossParkPct", w.LossParkPct, 8, 20, func(v int64) { s.LossParkBps = v * 100 }},
 		{"resumeNonce", w.ResumeNonce, 0, 4294967295, func(v int64) { s.ResumeNonce = v }},
 		{"fillCostAlertBps", w.FillCostAlertBps, 10, 140, func(v int64) { s.FillCostAlertBps = v }},
+		{"modelThresholdPct", w.ModelThreshold, MinModelThresholdPct, MaxModelThresholdPct, func(v int64) { s.ModelThresholdBps = v * 100 }},
 	}
 	for _, f := range ints {
 		n, err := number(f.raw)
@@ -118,7 +121,7 @@ func DecodeSettings(raw []byte) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s: %w", f.name, err)
 		}
 		if n == nil {
-			continue // only the optional fillCostAlertBps can be absent here
+			continue // only the optional fillCostAlertBps and modelThresholdPct can be absent here
 		}
 		v, err := integer(*n, f.lo, f.hi)
 		if err != nil {
@@ -151,10 +154,10 @@ func DecodeSettings(raw []byte) (Settings, error) {
 		return Settings{}, errors.New("onPark must be hold or exit-to-cash")
 	}
 	switch *w.DecisionModel {
-	case ModelOff, ModelOn:
+	case ModelOff, ModelShadow, ModelOn:
 		s.DecisionModel = *w.DecisionModel
 	default:
-		return Settings{}, errors.New("decisionModel must be off or on")
+		return Settings{}, errors.New("decisionModel must be off, shadow, or on")
 	}
 	switch *w.NewsGate {
 	case GateOn, GateOff:

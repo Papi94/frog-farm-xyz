@@ -1,7 +1,6 @@
 package weathervane
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -42,7 +41,8 @@ func settings(extra map[string]string) string {
 	b.WriteString("{")
 	first := true
 	for _, k := range []string{"schemaVersion", "farmhand", "rulebook", "chainId", "stable", "asset", "maDays", "hysteresisPct",
-		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel", "newsGate"} {
+		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel",
+		"modelThresholdPct", "newsGate"} {
 		v, ok := fields[k]
 		if !ok {
 			continue
@@ -585,34 +585,6 @@ func isPark(o sdk.Outcome) bool {
 		}
 	}
 	return false
-}
-
-// The decision model may only veto buys; sells are never asked, and a broken reading fails safe on buys only.
-func TestModelVerdictVetoesBuysOnly(t *testing.T) {
-	good := Reading{Q1Yes: 0.1, Q2: [4]float64{0.6, 0.25, 0.1, 0.05}, Q3Yes: 0.9}
-	if ok, _ := Verdict(sdk.ActionBuy, good, nil); !ok {
-		t.Fatal("a confirming reading vetoed")
-	}
-	for _, c := range []struct {
-		r    Reading
-		err  error
-		code sdk.Code
-	}{
-		{Reading{Q1Yes: 0.7, Q2: good.Q2}, nil, CodeModelNewsVeto},
-		{Reading{Q2: [4]float64{0.3, 0.3, 0.3, 0.1}}, nil, CodeModelVeto},
-		{Reading{Q2: [4]float64{0.5, 0.5, 0.5, 0}}, nil, CodeModelFallback},
-		{good, context.DeadlineExceeded, CodeModelFallback},
-	} {
-		if ok, code := Verdict(sdk.ActionBuy, c.r, c.err); ok || code != c.code {
-			t.Fatalf("%+v: %v %s", c, ok, code)
-		}
-		if ok, _ := Verdict(sdk.ActionSell, c.r, c.err); !ok {
-			t.Fatal("a sell was vetoed")
-		}
-	}
-	if _, err := sdk.NewEngine(Spec(), []byte(settings(map[string]string{"decisionModel": `"on"`})), sdk.Options{}); err == nil {
-		t.Fatal("decisionModel on started without a wired model")
-	}
 }
 
 func TestCardCopy(t *testing.T) {

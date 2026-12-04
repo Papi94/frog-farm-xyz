@@ -13,6 +13,7 @@
   "onPark": "hold",
   "resumeNonce": 4294967295,
   "decisionModel": "off",
+  "modelThresholdPct": 80,
   "newsGate": "on",
   "fillCostAlertBps": 140
 }

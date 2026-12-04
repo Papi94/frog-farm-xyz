@@ -39,6 +39,9 @@ type Engine struct {
 	// Names are read once, at construction, so a misbehaving Name never runs on a tick.
 	guardNames []string
 	sizerName  string
+	// reviewer checks sized buys after Evaluate (see ReviewBuy); nil when the spec or its settings ask for none.
+	reviewer     Reviewer
+	reviewerName string
 }
 
 // Options tunes the engine.
@@ -53,6 +56,9 @@ type Options struct {
 	// means FutureSkew (30 seconds), a negative value none, and it is capped at MaxFutureSkew. Signals further ahead
 	// are stale.
 	FutureSkew time.Duration
+	// Model is the decision model the runner lends to the spec's Reviewer, or nil when none is configured. Only
+	// Spec.Reviewer sees it, and only ReviewBuy uses what it builds.
+	Model DecisionModel
 }
 
 // NewEngine decodes the settings with the spec's codec and builds the strategy, guards, and sizer.
@@ -105,6 +111,20 @@ func NewEngine(spec Spec, rawSettings []byte, opts Options) (*Engine, error) {
 	if e.sizerName, err = callName(parts.Sizer.Name); err != nil || len(e.sizerName) > 48 {
 		return nil, fmt.Errorf("%s: sizer needs a short name", spec.Name)
 	}
+	if spec.Reviewer != nil {
+		r, err := spec.Reviewer(set.Value, opts.Model)
+		if err != nil {
+			return nil, fmt.Errorf("%s: reviewer: %w", spec.Name, err)
+		}
+		if r != nil {
+			name, err := callName(r.Name)
+			if err != nil || !specNamePattern.MatchString(name) || len(name) > 48 {
+				return nil, fmt.Errorf("%s: reviewer needs a short lowercase name", spec.Name)
+			}
+			e.reviewer, e.reviewerName = r, name
+		}
+	}
+	e.opts.Model = nil // only the reviewer holds it
 	return e, nil
 }
 
@@ -210,8 +230,11 @@ type Outcome struct {
 	Signals []SignalState `json:"signals,omitempty"`
 	// Journal is the plain-language line for the deciding reason.
 	Journal string `json:"journal"`
-	// Error is set when a strategy, guard, or sizer misbehaved: a panic or an invalid answer. It is fixed text.
+	// Error is set when a strategy, guard, sizer, or reviewer misbehaved: a panic or an invalid answer. It is fixed
+	// text.
 	Error string `json:"error,omitempty"`
+	// Review records the buy review, when ReviewBuy ran one.
+	Review *ReviewRecord `json:"review,omitempty"`
 }
 
 // Evaluate runs one tick for the snapshot's focus asset. The engine replaces the snapshot's settings with its own and
@@ -224,13 +247,7 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 		Strategy: e.spec.Name, Version: e.spec.Version, Rulebook: e.spec.Rulebook,
 		Settings: e.settings.Schema, SettingsHash: e.settings.Hash, Asset: truncate(snap.Asset.Token.Symbol, 64),
 	}
-	ctxFields := []Field{}
-	if symbolPattern.MatchString(snap.Asset.Token.Symbol) {
-		ctxFields = append(ctxFields, Symbol("asset", snap.Asset.Token.Symbol))
-	}
-	if symbolPattern.MatchString(snap.Stable.Symbol) {
-		ctxFields = append(ctxFields, Symbol("stable", snap.Stable.Symbol))
-	}
+	ctxFields := e.contextFields(snap)
 	hold := func(by string, r Reason) Outcome {
 		r = r.clone()
 		o.Action, o.Hold, o.DecidedBy, o.Order = ActionHold, &r, by, nil
@@ -438,6 +455,18 @@ func (e *Engine) Evaluate(ctx context.Context, snap Snapshot) Outcome {
 	ctxFields = append(ctxFields, Amount("amount", order.AmountIn, tokenIn.Decimals, tokenIn.Symbol))
 	o.Journal = journalLine(e.spec, reasons[0], ctxFields)
 	return o
+}
+
+// contextFields are the fields every journal line may use besides its reason's: asset and stable.
+func (e *Engine) contextFields(snap Snapshot) []Field {
+	out := []Field{}
+	if symbolPattern.MatchString(snap.Asset.Token.Symbol) {
+		out = append(out, Symbol("asset", snap.Asset.Token.Symbol))
+	}
+	if symbolPattern.MatchString(snap.Stable.Symbol) {
+		out = append(out, Symbol("stable", snap.Stable.Symbol))
+	}
+	return out
 }
 
 type capLimit struct {

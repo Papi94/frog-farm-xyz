@@ -63,6 +63,13 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		return fmt.Errorf("sdk snapshot: %w", err)
 	}
 	out := r.Engine.Evaluate(ctx, view)
+	if out.Action == sdk.ActionBuy && r.Engine.HasReviewer() {
+		// The buy review, such as a decision model check, runs outside the pure engine and can only hold the buy or
+		// make it smaller. Sells and holds never reach it.
+		rctx, cancel := context.WithTimeout(ctx, f.reviewTimeout())
+		out = r.Engine.ReviewBuy(rctx, view, out)
+		cancel()
+	}
 	rec.SDK = &audit.SDKTick{Outcome: out, Fetches: fetches}
 	r.latch(now, out, f.DryRun)
 
@@ -88,6 +95,14 @@ func (f *Farmhand) sdkTick(ctx context.Context, now time.Time, rec *audit.Record
 		r.Book = append(r.Book, t)
 	}
 	return nil
+}
+
+// reviewTimeout bounds a buy review: the provider timeout, or 20 seconds.
+func (f *Farmhand) reviewTimeout() time.Duration {
+	if f.ProviderTimeout > 0 {
+		return f.ProviderTimeout
+	}
+	return 20 * time.Second
 }
 
 // bookFor returns the book the strategy sees: live trades, plus simulated ones in a dry run so a practice loop paces

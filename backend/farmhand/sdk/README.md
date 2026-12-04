@@ -53,6 +53,7 @@ Everything above the runner box is code a strategy author can read and test. The
 | `SettingsCodec` | `Schema()` and `Decode(raw)`; `CodecFunc` adapts a typed decoder and `DecodeStrict` refuses unknown or repeated members, a byte order mark, and trailing data. |
 | `Spec`, `Register`, `Lookup`, `Names`, `Roster` | Compile-time registration with validation: names and versions, a template for every code, no parentheses or em dashes in templates. |
 | `Engine`, `Outcome`, `Order` | `NewEngine(spec, settings, opts)` and `Evaluate(ctx, Snapshot)`. |
+| `Reviewer`, `Review`, `DecisionModel` | The buy review: `Spec.Reviewer` builds one from the settings and the runner's decision model; `Engine.ReviewBuy` runs it after `Evaluate`. See [Buy review](#buy-review). |
 
 Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink rounds over any RPC, and `RegisterRole` for new source roles), `sdk/guards` (cooldown, daily limit, readable book), and `sdk/sdktest` (a snapshot builder and an `Evaluate` helper for tests).
 
@@ -67,6 +68,7 @@ Built-ins: `sdk/sources` (Coinbase Exchange public ticker and candles, Chainlink
 7. Each strategy, guard, and sizer call gets its own deep copy of the snapshot.
 8. Signal sources bound time and size, parse strictly, retry transient failures with backoff, and never put URLs or response bodies in errors.
 9. Every tick, hold or trade, is audited with its outcome; reports are signed by the reporter key, outside the trade path.
+10. A buy review, such as a decision model, sees only sized buys and can only veto or lower them. It never sees a sell or a hold, and anything malformed it returns, including a panic, holds the buy.
 
 ## Signal sources
 
@@ -101,6 +103,22 @@ go build -o bin/farmhand ./cmd/farmhand
 
 The parameter file still supplies the chain, vault, grants, and tokens; the settings document supplies the strategy's routine. When owner settings are read from the hire transaction, the same codec decodes those bytes.
 
+## Buy review
+
+A decision model never runs inside `Strategy.Decide`, which stays pure, or inside `Engine.Evaluate`. It runs as the spec's buy reviewer, which the runner calls after `Evaluate`:
+
+```
+Evaluate (pure) -> Outcome -> Engine.ReviewBuy(ctx, snapshot, outcome) -> policy -> floor, simulation, signing
+                                 | only when Action is buy; holds and sells pass through untouched
+                                 v
+                              Reviewer.ReviewBuy -> Review{Veto | CapIn | Note, Detail}
+```
+
+- `Spec.Reviewer(settings, model)` builds the reviewer at startup from the decoded settings and the runner's `DecisionModel`, or returns nil for none. When the settings need a model the runner does not have, it returns an error and the Farmhand refuses to start.
+- `ReviewBuy` calls the reviewer only for a buy with an order, with its own copies of the snapshot and outcome, bounded by the runner's provider timeout. A veto holds with `DecidedBy` `review:<name>`. A cap applies only when it is lower, and must still clear the minimum trade. A note changes nothing and is added to the decision's reasons; `Outcome.Review` records the effect, the reasons, and a bounded JSON detail for the audit log.
+- A `DecisionModel` takes a `BuyQuestion`: a code-owned mandate key and typed facts, of which only `Name` and `Count` fields are allowed, so no free text, price, or headline can reach the model. It answers `BuyAnswer{PBuy, Consistent, Detail}`. The runner's implementation is the pinned OpenRouter buy check (`farmhand.SDKModel`).
+- `KindProb` fields render probabilities as decimals, rounded down: 4100 is "0.41".
+
 ## Weathervane
 
 [Weathervane 2](../../farmhands/weathervane) (rulebook `regime-switch-2.0.0`) is the SDK's first Farmhand that sells. It holds 60% of the field in the asset while the completed daily close is more than 3% above its 50-day average, and 0% after it falls more than 3% below; in between the trend keeps its state. Settings are `weathervane.v2` (`schemas/farmhands/weathervane.v2.schema.json`).
@@ -109,6 +127,7 @@ The parameter file still supplies the chain, vault, grants, and tokens; the sett
 - **State without storage.** The trend is replayed from the candles each tick. `Spec.Parks` and `Book.Parked` latch a park; `Book.ResetAt` is when the current settings took effect, and the runner restores both from the audit log. New owner settings, for example a raised `resumeNonce`, are the resume.
 - **Fill cost.** `Order.OracleE8` and `Trade.OracleE8` carry the oracle price at decision time, so the book measures each fill against Chainlink.
 - **Sells are protected.** Only parks hold a risk-off exit. `onPark: exit-to-cash` sells to 0% within the permit before stopping.
+- **Decision model, buy veto only.** `decisionModel` is `off` (default), `shadow`, or `on`, with `modelThresholdPct` 50 to 80 (default 55). It is Weathervane's buy reviewer and is never asked about a sell: the Pulse Reader study found the model agreed with deterministic regime labels 95% of the time but vetoed 20 of 20 deterministic risk-off sells. The model sees four typed facts: the trend distance bucket, the volatility bucket, the regime's age in days, and the share held in percent; there is no typed funding source yet, so no funding context. In `shadow` the reading is recorded in the audit log and as a `model-shadow-*` note on the decision and changes nothing. With `on`, a buy is skipped when the averaged buy probability is below the threshold (`model-veto`, "Skipped a buy. The decision model judged this entry weak, 0.41 against the 0.55 bar."), when the two option orders disagree (`model-disagree`), or when anything fails (`model-fallback`); a passing buy carries `model-confirm`. Shadow and on need `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY_FILE`.
 - **Backtest.** `go run ./farmhands/weathervane/backtest -data /tmp/ff-weathervane-v2/data -asset btc` drives the real engine hourly over historical candles with a simulated vault and weekly permits.
 
 Run it:

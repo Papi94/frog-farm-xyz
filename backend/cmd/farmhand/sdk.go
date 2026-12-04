@@ -19,6 +19,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/farmhand"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/policy"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/provider"
 )
 
 // sdkFetchTimeout bounds each signal source on a tick.
@@ -60,7 +61,11 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 		return fmt.Errorf("--settings: %w", err)
 	}
 	skew := sdkSkew(cfg.Chain.Execution.FeedFutureSkew())
-	eng, err := sdk.NewEngine(spec, raw, sdk.Options{FutureSkew: skew})
+	model, err := sdkDecisionModel(cfg)
+	if err != nil {
+		return err
+	}
+	eng, err := sdk.NewEngine(spec, raw, sdk.Options{FutureSkew: skew, Model: model})
 	if err != nil {
 		return err
 	}
@@ -98,8 +103,23 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	set := eng.Settings()
 	logger.Info("sdk strategy", "strategy", spec.Name, "version", spec.Version, "rulebook", spec.Rulebook,
 		"settings", set.Schema, "settingsHash", set.Hash, "market", mkt, "signals", len(srcs), "bookTrades", len(book), "resetAt", hist.ResetAt,
-		"parked", hist.Parked != nil)
+		"parked", hist.Parked != nil, "buyReview", eng.HasReviewer())
 	return nil
+}
+
+// sdkDecisionModel is the pinned OpenRouter decision model an SDK strategy's buy reviewer may use, or nil when no
+// OpenRouter key is configured. A strategy whose settings ask for the model then refuses to start.
+func sdkDecisionModel(cfg config.Config) (sdk.DecisionModel, error) {
+	if !cfg.OpenRouterAPIKey.IsSet() {
+		return nil, nil
+	}
+	or, err := provider.NewOpenRouter(provider.OpenRouterOptions{
+		APIKey: cfg.OpenRouterAPIKey, Timeout: time.Duration(cfg.Chain.Execution.ProviderTimeoutSecs) * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("decision model: %w", err)
+	}
+	return farmhand.SDKModel{Checker: or}, nil
 }
 
 // sdkSkew maps the chain config's feed future skew, where zero is strict, to the SDK's, where zero is the default and

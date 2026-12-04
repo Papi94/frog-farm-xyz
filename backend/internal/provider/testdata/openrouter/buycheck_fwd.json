@@ -1,0 +1,1 @@
+{"model":"liquid/d1.3-ultra-20261130","answers":{"action":{"type":"choice","choice":"buy","probabilities":{"hold":0.38,"buy":0.62},"confidence":0.4}},"usage":{"input_tokens":190,"output_tokens":0,"cost":8.1e-06,"is_byok":false},"id":"gen-dec-1700000101-FixtureBuyCheckFwd0","provider":"Liquid"}
