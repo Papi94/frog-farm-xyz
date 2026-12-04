@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"os"
 	"strings"
 	"time"
@@ -78,7 +79,10 @@ func (o *sdkOptions) attach(fh *farmhand.Farmhand, cfg config.Config, pol *polic
 	if err != nil {
 		return err
 	}
-	book, err := farmhand.LoadSDKBook(cfg.AuditLog, spec.Name)
+	book, err := farmhand.LoadSDKBookFor(cfg.AuditLog, farmhand.BookFilter{
+		Strategy: spec.Name, ChainID: cfg.Chain.ChainID, Vault: cfg.Params.Vault,
+		Grants: []*big.Int{cfg.Params.GrantIDs.Buy, cfg.Params.GrantIDs.Sell},
+	})
 	if err != nil {
 		return fmt.Errorf("read the strategy's book from the audit log: %w", err)
 	}

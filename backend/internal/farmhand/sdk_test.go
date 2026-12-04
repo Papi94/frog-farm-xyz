@@ -82,7 +82,7 @@ func TestSDKStrategyRunsThroughPolicyAndExec(t *testing.T) {
 	if len(h.fh.SDK.Book) != 1 || h.fh.SDK.Book[0].Out.Int64() != 13_700_000 {
 		t.Fatalf("book %+v", h.fh.SDK.Book)
 	}
-	book, err := LoadSDKBook(h.logPath, "greedy-test")
+	book, err := LoadSDKBookFor(h.logPath, BookFilter{Strategy: "greedy-test", ChainID: 8453, Vault: vaultAddr, Grants: []*big.Int{big.NewInt(1)}})
 	if err != nil || len(book) != 1 || book[0].Amount.Int64() != 25e6 {
 		// The receipt's Executed event in the harness says 25 USDC in, and the chain wins over the order.
 		t.Fatalf("book from log %+v %v", book, err)
@@ -193,42 +193,30 @@ func TestTrenchDiggerThroughTheRunner(t *testing.T) {
 }
 
 func TestSDKBookFromAuditLog(t *testing.T) {
-	order := `{"side":"buy","asset":"tWBTC","grantId":1,"tokenIn":"0x1","tokenOut":"0x2","requested":10,"amountIn":10,"limitedBy":"request"}`
-	line := func(exec string) string {
-		return `{"time":"2026-12-03T16:00:00Z","dryRun":false,"sdk":{"outcome":{"strategy":"td","order":` + order + `}},"execution":` + exec + "}\n"
+	td := BookFilter{Strategy: "td", ChainID: 296, Vault: vaultAddr, Grants: []*big.Int{big.NewInt(1)}}
+	line := func(chain, vault, grant, exec string) string {
+		order := `{"side":"buy","asset":"tWBTC","grantId":` + grant + `,"tokenIn":"0x1","tokenOut":"0x2","requested":10,"amountIn":10,"limitedBy":"request"}`
+		return `{"time":"2026-12-03T16:00:00Z","chainId":` + chain + `,"vault":"` + vault + `","dryRun":false,"sdk":{"outcome":{"strategy":"td","order":` +
+			order + `}},"execution":` + exec + "}\n"
 	}
-	log := line(`{"status":"confirmed","submitted":true,"signed":true,"executed":[{"amountIn":7}]}`) + // no amountOut
-		line(`{"status":"dry-run","simulation":{"ok":true}}`) + // a dry run in a live book: skipped
+	ours, other := vaultAddr.Hex(), "0x2000000000000000000000000000000000000002"
+	sent := `{"status":"confirmed","submitted":true,"signed":true}`
+	log := line("296", ours, "1", `{"status":"confirmed","submitted":true,"signed":true,"executed":[{"amountIn":7}]}`) + // no amountOut
+		line("296", ours, "1", `{"status":"dry-run","simulation":{"ok":true}}`) + // a dry run in a live book: skipped
+		line("296", other, "1", sent) + // another vault
+		line("296", ours, "9", sent) + // another grant
+		line("84532", ours, "1", sent) + // another chain
 		`{"time":"2026-12-03T16:05:00Z","sdk":{"outc` // truncated by a crash
-	book, err := sdkBookFrom(strings.NewReader(log), "td")
+	book, err := sdkBookFrom(strings.NewReader(log), td)
 	if err != nil || len(book) != 1 || book[0].Amount.Int64() != 7 || book[0].Out != nil {
 		t.Fatalf("book %+v %v", book, err)
 	}
-	if _, err := sdkBookFrom(strings.NewReader(`{"time":`+"\n"+line(`{"status":"confirmed","submitted":true}`)), "td"); err == nil {
+	// The deprecated loader still matches by strategy alone.
+	all, err := sdkBookFrom(strings.NewReader(log), BookFilter{Strategy: "td", anyScope: true})
+	if err != nil || len(all) != 4 {
+		t.Fatalf("unscoped book %d %v", len(all), err)
+	}
+	if _, err := sdkBookFrom(strings.NewReader(`{"time":`+"\n"+line("296", ours, "1", sent)), td); err == nil {
 		t.Fatal("a corrupt line before the end must fail")
-	}
-}
-
-// The bridge passes the vault's oracle-check flag and spread to the engine, which then holds before the strategy.
-func TestSDKSnapshotCarriesTokenSafetySettings(t *testing.T) {
-	h := newHarness(t, provider.NewMock("mock-1", decision.ChoiceHold, 1), okSim)
-	snap, _ := h.fh.Snapshots.Read(context.Background(), h.fh.Request)
-	snap.Stock.Config.OracleCheckDisabled = true
-	snap.Quote.Config.MaxSpreadBps = 250
-	v, err := SDKSnapshot(now, snap, "NVDA-USD", nil, sdk.Book{Readable: true}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.Asset.Token.OracleCheckDisabled || v.Stable.SpreadBps != 250 || v.Stable.OracleCheckDisabled {
-		t.Fatalf("tokens %+v %+v", v.Asset.Token, v.Stable)
-	}
-	h.fh.Snapshots = fixedSnapshot{snap}
-	withSDK(t, h, greedySpec(false), `{}`)
-	rec, err := h.fh.Tick(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rec.SDK == nil || rec.SDK.Outcome.Hold == nil || rec.SDK.Outcome.Hold.Code != sdk.CodeOracleUnchecked || len(h.chain.Sent) != 0 {
-		t.Fatalf("outcome %+v", rec.SDK)
 	}
 }

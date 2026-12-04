@@ -11,6 +11,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/decision"
@@ -189,22 +191,56 @@ func copyInt(v *big.Int) *big.Int {
 	return new(big.Int).Set(v)
 }
 
-// LoadSDKBook rebuilds an SDK strategy's book from the audit log: every tick of that strategy with a sized order whose
-// transaction was signed or submitted, and every dry-run tick whose simulation passed, marked DryRun. A missing log
-// is an empty, readable book; a truncated final line, as a crash can leave, is skipped.
+// BookFilter selects the audit records that make up one Farmhand's own book: its strategy, on its chain and vault,
+// trading through its own grants. An audit log shared by several vaults or grants then never mixes their trades.
+type BookFilter struct {
+	Strategy string
+	ChainID  uint64
+	Vault    common.Address
+	Grants   []*big.Int
+
+	anyScope bool
+}
+
+func (f BookFilter) match(strategy string, chainID uint64, vault string, grant *big.Int) bool {
+	if f.anyScope {
+		return strategy == f.Strategy
+	}
+	if strategy != f.Strategy || chainID != f.ChainID || grant == nil || !common.IsHexAddress(vault) ||
+		common.HexToAddress(vault) != f.Vault {
+		return false
+	}
+	for _, g := range f.Grants {
+		if g != nil && g.Cmp(grant) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadSDKBook rebuilds a book by strategy name alone.
+//
+// Deprecated: it mixes trades from every chain, vault, and grant in the log. Use LoadSDKBookFor.
 func LoadSDKBook(path, strategy string) ([]sdk.Trade, error) {
-	f, err := os.Open(path)
+	return LoadSDKBookFor(path, BookFilter{Strategy: strategy, anyScope: true})
+}
+
+// LoadSDKBookFor rebuilds a Farmhand's book from the audit log: every tick that matches the filter and has a sized
+// order whose transaction was signed or submitted, and every dry-run tick whose simulation passed, marked DryRun. A
+// missing log is an empty, readable book; a truncated final line, as a crash can leave, is skipped.
+func LoadSDKBookFor(path string, f BookFilter) ([]sdk.Trade, error) {
+	fh, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	return sdkBookFrom(f, strategy)
+	defer fh.Close()
+	return sdkBookFrom(fh, f)
 }
 
-func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
+func sdkBookFrom(rd io.Reader, f BookFilter) ([]sdk.Trade, error) {
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	var out []sdk.Trade
@@ -216,6 +252,8 @@ func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
 		}
 		var rec struct {
 			Time      time.Time      `json:"time"`
+			ChainID   uint64         `json:"chainId"`
+			Vault     string         `json:"vault"`
 			DryRun    bool           `json:"dryRun"`
 			SDK       *audit.SDKTick `json:"sdk"`
 			Execution *exec.Result   `json:"execution"`
@@ -224,7 +262,8 @@ func sdkBookFrom(rd io.Reader, strategy string) ([]sdk.Trade, error) {
 			pending = fmt.Errorf("audit log line: %w", err)
 			continue
 		}
-		if rec.SDK == nil || rec.SDK.Outcome.Strategy != strategy || rec.SDK.Outcome.Order == nil {
+		if rec.SDK == nil || rec.SDK.Outcome.Order == nil ||
+			!f.match(rec.SDK.Outcome.Strategy, rec.ChainID, rec.Vault, rec.SDK.Outcome.Order.GrantID) {
 			continue
 		}
 		if t, ok := tradeFrom(rec.Time, rec.SDK.Outcome.Order, rec.Execution, rec.DryRun); ok {
