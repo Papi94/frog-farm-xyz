@@ -52,6 +52,8 @@ import type { SetupPreview } from "@/lib/preview";
 import type { RouteAvailability } from "@/lib/routeAvailability";
 import { amountText, tokenMeta as reportTokenMeta } from "@/lib/tokens";
 import type { TxState } from "@/lib/tx";
+import { ByoBadge } from "./byo/ByoBadge";
+import { ByoPanel } from "./byo/ByoPanel";
 import { CurrentSettingsNotice } from "./CurrentSettingsNotice";
 import { Icon } from "./icons";
 import { PermitStamp } from "./PermitStamp";
@@ -1028,7 +1030,10 @@ export function HireWorkspace({
             const selected = draft.farmhand === item.id;
             const regEntry = rosterById.get(item.id);
             const unavailable = regEntry !== undefined && regEntry.availability !== "available";
-            const availabilityBadge = farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
+            const availabilityBadge =
+              item.id === "custom"
+                ? "Your own agent"
+                : farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
             return (
               <button
                 key={item.id}
@@ -1086,19 +1091,16 @@ export function HireWorkspace({
           </section>
         )}
 
-        {/* BYO / CUSTOM AGENT SLOT + MANUAL OPERATOR ENTRY */}
+        {/* BYO / CUSTOM AGENT PANEL + MANUAL OPERATOR ENTRY */}
         {draft.farmhand === "custom" && (
           <div className="stack">
-            {/* TODO(U5): Replace this slot with `import { ByoPanel } from "@/components/byo/ByoPanel"` once feat/u5-byo-screens lands. */}
-            <section className="hire-byo-slot" data-byo-slot="ByoPanel" aria-label="Bring your own agent">
+            <ByoPanel vault={state.address} chainId={config.id} />
+            <section className="hire-byo-slot" aria-label="Manual outside operator limits">
               <div className="hire-byo-slot-head">
                 <SpotArt asset={art.customAgentFarmhand} className="hire-byo-art" />
                 <div>
-                  <div className="actions">
-                    <span className="barn-kicker">YOUR OWN AGENT</span>
-                    <Status label="Not run by Frog Farm" kind="info" />
-                  </div>
-                  <h3>Give your own agent scoped vault permissions</h3>
+                  <ByoBadge />
+                  <h3>Set outside operator limits manually</h3>
                   <p className="small muted">
                     Enter the separate operator address your bot signs from. Your vault enforces every cap, budget, rate window, expiry, and Chainlink price check on-chain. Only your wallet can withdraw.
                   </p>

@@ -465,10 +465,10 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       initialAssets: [wbtc],
     });
     const customHtml = renderToStaticMarkup(createElement(HireWorkspace, makeProps(customDraft)));
-    expect(customHtml).toContain('data-byo-slot="ByoPanel"');
     const customText = stripTags(customHtml);
-    expect(customText).toContain("YOUR OWN AGENT");
-    expect(customText).toContain("Not run by Frog Farm");
+    expect(customText).toContain("Bring your own agent");
+    expect(customText).toContain("Pair your agent");
+    expect(customText).toContain("Your own agent · Not run by Frog Farm");
 
     const tdDraft = createInitialHireDraft({
       farmhand: "trench-digger",
@@ -515,10 +515,15 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
       path.join(REPO_ROOT, "apps/web/src/farmhands/settings/hooks.ts"),
       "utf8",
     );
+    const farmhandsSrc = readFileSync(
+      path.join(REPO_ROOT, "apps/web/src/screens/FarmhandsScreen.tsx"),
+      "utf8",
+    );
     expect(permissionsSrc).toContain("hire.prepareSignedHire(");
     expect(permissionsSrc).toContain("hire.sign(");
     expect(permissionsSrc).not.toContain("hire.prepareHire(");
     expect(hooksSrc).toContain("requireHireSigningReview(");
+    expect(farmhandsSrc).toContain('@/components/byo/ByoPanel');
   });
 
   it("satisfies every Q1 copy rule across HireWorkspace, PermissionsScreen, and FarmhandsScreen", () => {

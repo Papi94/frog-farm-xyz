@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import type { Address } from "viem";
 import { art } from "@/art/manifest";
+import { ByoPanel } from "@/components/byo/ByoPanel";
 import { CurrentSettingsNotice } from "@/components/CurrentSettingsNotice";
 import { useFarm, useFarmVaults, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
@@ -246,7 +247,7 @@ function FarmhandsBody({
 
   const hireHrefFor = (profile: StrategyProfile) => farmhandHireHref(profile, vault);
   const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
-  const customProfile = STRATEGY_ROSTER.find((entry) => entry.id === "custom");
+  const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const firstLiveProfile =
     STRATEGY_ROSTER.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name).hireable) ??
     STRATEGY_ROSTER[0];
@@ -303,7 +304,7 @@ function FarmhandsBody({
                 </span>
                 <span className="fh-selector-meta">
                   <strong>{entry.name}</strong>
-                  <small>{entryStatus.badgeLabel}</small>
+                  <small>{entry.id === "custom" ? "Your own agent" : entryStatus.badgeLabel}</small>
                 </span>
               </button>
             );
@@ -312,83 +313,80 @@ function FarmhandsBody({
 
         <PoliteStatus>{`${selected.name}: ${selected.tagline}`}</PoliteStatus>
 
-        <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
-          <div className="fh-showcase-stage">
-            <SpotArt asset={selected.activeArt} className="fh-showcase-art" priority />
-            <Status label={selectedStatus.stageLabel} kind={selectedStatus.kind} />
-          </div>
-
-          <div className="fh-showcase-body">
-            <div className="fh-showcase-head">
-              <span className="barn-kicker">{selected.badge.toUpperCase()}</span>
-              <h3 id="fh-showcase-title">{selected.name}</h3>
-              <p className="fh-showcase-lead">{FARMHAND_GOAL_TAGLINE[selected.id] ?? selected.tagline}</p>
+        {selected.id === "custom" ? (
+          <ByoPanel vault={vault} chainId={config.id} />
+        ) : (
+          <article className="fh-showcase-card" aria-labelledby="fh-showcase-title">
+            <div className="fh-showcase-stage">
+              <SpotArt asset={selected.activeArt} className="fh-showcase-art" priority />
+              <Status label={selectedStatus.stageLabel} kind={selectedStatus.kind} />
             </div>
 
-            <div className="fh-showcase-details">
-              <div className="fh-detail-block">
-                <span className="fh-qa-kicker">WHAT HAPPENS TO YOUR MONEY</span>
-                <p>{selected.howItDecides}</p>
+            <div className="fh-showcase-body">
+              <div className="fh-showcase-head">
+                <span className="barn-kicker">{selected.badge.toUpperCase()}</span>
+                <h3 id="fh-showcase-title">{selected.name}</h3>
+                <p className="fh-showcase-lead">{FARMHAND_GOAL_TAGLINE[selected.id] ?? selected.tagline}</p>
               </div>
 
-              <div className="fh-detail-block">
-                <span className="fh-qa-kicker">HOW IT ENDS</span>
-                <p>{HOW_IT_ENDS_COPY[selected.id].detail}</p>
-              </div>
-
-              <div className="fh-risk-box" role="note" aria-label="Strategy risk">
-                <span className="fh-risk-kicker">
-                  <Icon name="alert" /> HONEST RISK
-                </span>
-                <p>{selected.riskLine}</p>
-              </div>
-
-              <dl className="fh-facts-row">
-                <div>
-                  <dt>Markets</dt>
-                  <dd>{selected.markets}</dd>
+              <div className="fh-showcase-details">
+                <div className="fh-detail-block">
+                  <span className="fh-qa-kicker">WHAT HAPPENS TO YOUR MONEY</span>
+                  <p>{selected.howItDecides}</p>
                 </div>
-                <div>
-                  <dt>Availability</dt>
-                  <dd>{selected.availability}</dd>
-                </div>
-              </dl>
-            </div>
 
-            <div className="fh-showcase-actions">
-              {selected.id === "blue-chip" ? (
-                <>
-                  <Status label={selectedStatus.ctaLabel} kind="info" />
-                  <button
-                    type="button"
-                    className="game-btn game-btn-wood game-btn-sm"
-                    onClick={() => onSelect(firstLiveProfile.id)}
-                  >
-                    Back to plans on {config.name}
-                  </button>
-                </>
-              ) : selected.id === "custom" ? (
-                <>
-                  <Status label="Your own agent · Not run by Frog Farm" kind="neutral" />
-                  <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(selected)}>
-                    <Icon name="permit" /> Set up outside agent permissions
+                <div className="fh-detail-block">
+                  <span className="fh-qa-kicker">HOW IT ENDS</span>
+                  <p>{HOW_IT_ENDS_COPY[selected.id].detail}</p>
+                </div>
+
+                <div className="fh-risk-box" role="note" aria-label="Strategy risk">
+                  <span className="fh-risk-kicker">
+                    <Icon name="alert" /> HONEST RISK
+                  </span>
+                  <p>{selected.riskLine}</p>
+                </div>
+
+                <dl className="fh-facts-row">
+                  <div>
+                    <dt>Markets</dt>
+                    <dd>{selected.markets}</dd>
+                  </div>
+                  <div>
+                    <dt>Availability</dt>
+                    <dd>{selected.availability}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="fh-showcase-actions">
+                {selected.id === "blue-chip" ? (
+                  <>
+                    <Status label={selectedStatus.ctaLabel} kind="info" />
+                    <button
+                      type="button"
+                      className="game-btn game-btn-wood game-btn-sm"
+                      onClick={() => onSelect(firstLiveProfile.id)}
+                    >
+                      Back to plans on {config.name}
+                    </button>
+                  </>
+                ) : selectedStatus.hireable ? (
+                  <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
+                    <Icon name="permit" /> {hireActionLabel(selected, activeHosted)}
                   </Link>
-                </>
-              ) : selectedStatus.hireable ? (
-                <Link className="game-btn game-btn-gold" href={hireHrefFor(selected)}>
-                  <Icon name="permit" /> {hireActionLabel(selected, activeHosted)}
-                </Link>
-              ) : (
-                <Status label={selectedStatus.ctaLabel} kind="info" />
-              )}
-              {selected.id === "weathervane" && (
-                <Link className="text-link" href={vaultHref("/configure", vault)}>
-                  How Weathervane decides <Icon name="arrow" />
-                </Link>
-              )}
+                ) : (
+                  <Status label={selectedStatus.ctaLabel} kind="info" />
+                )}
+                {selected.id === "weathervane" && (
+                  <Link className="text-link" href={vaultHref("/configure", vault)}>
+                    How Weathervane decides <Icon name="arrow" />
+                  </Link>
+                )}
+              </div>
             </div>
-          </div>
-        </article>
+          </article>
+        )}
       </section>
 
       {/* 2. ALL FARMHANDS SIDE-BY-SIDE (SPACIOUS 2x2 COMPARISON) */}
@@ -443,8 +441,8 @@ function FarmhandsBody({
                       <Icon name="permit" /> {hireActionLabel(entry, activeHosted)}
                     </Link>
                   ) : entry.id === "custom" ? (
-                    <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(entry)}>
-                      Set up outside agent
+                    <Link className="game-btn game-btn-wood game-btn-sm" href={pairHref}>
+                      Pair your agent
                     </Link>
                   ) : (
                     <span className="small muted">{entryStatus.shortLabel}</span>
@@ -456,28 +454,12 @@ function FarmhandsBody({
         </div>
       </section>
 
-      {/* 3. BRING YOUR OWN AGENT SLOT (U5 ByoPanel DROP-IN) */}
-      {/* TODO(U5): Replace slot body with <ByoPanel /> once origin/feat/u5-byo-screens lands components/byo/ByoPanel.tsx. */}
-      <section className="card hire-byo-slot" data-byo-slot="ByoPanel" aria-labelledby="fh-byo-heading">
-        <div className="hire-byo-slot-head">
-          <SpotArt asset={art.customAgentFarmhand} className="hire-byo-art" />
-          <div>
-            <span className="eyebrow">OUTSIDE AGENT</span>
-            <h2 id="fh-byo-heading">Bring your own agent</h2>
-            <p className="muted">
-              Connect an agent you run yourself. Your vault enforces every per-trade cap, total budget, Chainlink price floor, and end date on-chain.
-            </p>
-          </div>
-          <Status label="Your own agent · Not run by Frog Farm" kind="neutral" />
-        </div>
-        <div className="fh-showcase-actions">
-          {customProfile && (
-            <Link className="game-btn game-btn-wood game-btn-sm" href={hireHrefFor(customProfile)}>
-              <Icon name="permit" /> Grant permissions to your own agent
-            </Link>
-          )}
-        </div>
-      </section>
+      {/* 3. BRING YOUR OWN AGENT ENTRY CARD (FROM U5 ByoPanel) */}
+      {selected.id !== "custom" && (
+        <section className="fh-directory-section" aria-label="Bring your own agent">
+          <ByoPanel vault={vault} chainId={config.id} />
+        </section>
+      )}
 
       {/* 4. SEPARATE LIVE "YOUR VAULT" STATUS STRIP */}
       <section className="fh-vault-panel" aria-labelledby="fh-vault-status-heading">
