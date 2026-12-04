@@ -8,7 +8,8 @@ import { getChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import { describeVaultOperators } from "@/screens/FarmMapScreen";
-import { describeCurrentSettingsState, resolveHostedFarmhand } from "./currentSettingsState";
+import type { GrantView } from "./chainReads";
+import { deriveVaultHostedFarmhand, describeCurrentSettingsState, resolveHostedFarmhand } from "./currentSettingsState";
 
 const HASH = "0x1111111111111111111111111111111111111111111111111111111111111111" as Hex;
 const TX_HASH = "0x2222222222222222222222222222222222222222222222222222222222222222" as Hex;
@@ -195,5 +196,59 @@ describe("currentSettingsState and retry rendering", () => {
 
     const errState = describeCurrentSettingsState(hedera, { error: new Error("RPC down") });
     expect(resolveHostedFarmhand(errState, "active").name).toBe("Hosted Farmhand");
+  });
+
+  it("derives active hosted Farmhand from live grants + settings, and shows Stopped with no name after revoke", () => {
+    const NOW = 1_800_000_000n;
+    const makeGrant = (patch: Partial<GrantView> = {}): GrantView => ({
+      id: 1n,
+      operator: HOSTED_OP,
+      adapter: hedera.adapters[0].address,
+      tokenIn: hedera.tokens[0].address,
+      tokenOut: hedera.tokens[1].address,
+      maxAmountPerTrade: 100_000_000n,
+      totalBudget: 500_000_000n,
+      spent: 0n,
+      expiry: NOW + 86_400n,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+      ...patch,
+    });
+
+    const tdSettings = describeCurrentSettingsState(hedera, { data: VERIFIED_TRENCH_DIGGER });
+    const active = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [makeGrant({ id: 5n })], nowSeconds: NOW },
+      settingsState: tdSettings,
+    });
+    expect(active.status).toBe("active");
+    if (active.status === "active") {
+      expect(active.identity.name).toBe("Trench Digger");
+      expect(active.activeGrants.map((g) => g.id)).toEqual([5n]);
+    }
+
+    // Once revoked, even with stale verified Trench Digger settings on-chain, status is "stopped" with NO name.
+    const stopped = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [makeGrant({ id: 5n, revoked: true })], nowSeconds: NOW },
+      settingsState: tdSettings,
+    });
+    expect(stopped).toEqual({ status: "stopped", revokedCount: 1 });
+    expect("identity" in stopped).toBe(false);
+
+    // FarmMapScreen describeVaultOperators also renders "Stopped" with no Farmhand name when all grants are revoked.
+    const mapStopped = describeVaultOperators(hedera, [], tdSettings, "resting", {
+      totalGrants: 1,
+      anyRevoked: true,
+    });
+    expect(mapStopped.label).toBe("Stopped");
+    expect(mapStopped.isHosted).toBe(false);
+    expect(mapStopped.label).not.toContain("Trench Digger");
+    expect(mapStopped.label).not.toContain("Weathervane");
   });
 });

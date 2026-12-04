@@ -8,9 +8,10 @@ import { useConfig, usePublicClient } from "wagmi";
 import { writeContract } from "wagmi/actions";
 import { erc20Abi, frogVaultAbi } from "@/abi";
 import { art } from "@/art/manifest";
-import { vaultHref } from "@/components/FarmContext";
+import { useFarmVaults, vaultHref } from "@/components/FarmContext";
 import { HireWorkspace, type HireCompletionState, type HireReviewSnapshot } from "@/components/HireWorkspace";
 import { Icon } from "@/components/icons";
+import { useRevoke } from "@/components/ownerActions";
 import { SpotArt } from "@/components/SpotArt";
 import { FieldError, fieldErrorProps, Notice, PoliteStatus } from "@/components/ui";
 import { OwnerActionNote, useVaultScope, VaultGate, type VaultScope } from "@/components/VaultGate";
@@ -20,7 +21,7 @@ import type { HireReview } from "@/farmhands/settings/prepare";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
-import { describeCurrentSettingsState } from "@/lib/currentSettingsState";
+import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import {
@@ -32,6 +33,7 @@ import {
 } from "@/lib/hireSettings";
 import { useActivity, useTx } from "@/lib/hooks";
 import { extractConfirmedGrants, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
+import { estimateNetworkFee } from "@/lib/networkFee";
 import { buildSetupPreview } from "@/lib/preview";
 import { describeRevert } from "@/lib/revert";
 import { hasHooks, isDynamicFee, V3_FEE_TIERS, type RouteEncoding } from "@/lib/route";
@@ -137,9 +139,28 @@ function HireController({
     account: scope.account,
     ownerActions: scope.ownerActions,
   });
+  const { list: ownedVaults } = useFarmVaults();
   const activity = useActivity(config, state.address);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
     activity: activity.data?.items,
+  });
+  const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
+  const hostedFarmhand = deriveVaultHostedFarmhand({
+    config,
+    state,
+    settingsState: currentSettingsState,
+  });
+  const activeHostedName = hostedFarmhand.status === "active" ? hostedFarmhand.identity.name : undefined;
+  const stopHostedFarmhand = useRevoke(scope, state, {
+    pause: true,
+    farmhandLabel: activeHostedName,
+    onConfirmed: () => {
+      hire.clearReview();
+      setReview(null);
+      setAcknowledged(false);
+      void currentSettingsQuery.refetch();
+      void activity.refetch();
+    },
   });
   const fieldId = useId();
 
@@ -216,6 +237,12 @@ function HireController({
     setAcknowledged(false);
     try {
       const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+      if (isHostedBasket && hostedFarmhand.status === "active") {
+        setReviewError(
+          `This vault already has ${hostedFarmhand.identity.name} working. Stop ${hostedFarmhand.identity.name} first, or use another vault.`,
+        );
+        return;
+      }
       if (isHostedBasket) {
         const bundle = buildCanonicalSettings(draft, config.id);
         if (!bundle) {
@@ -270,6 +297,15 @@ function HireController({
           });
         }
 
+        const fee =
+          client && scope.account && hireReview.transaction && simulation && "ok" in simulation && simulation.ok
+            ? await estimateNetworkFee(
+                client,
+                { account: scope.account, to: state.address, data: hireReview.transaction.data },
+                config.chain.nativeCurrency,
+              )
+            : undefined;
+
         setReview({
           key: draftKey,
           errors: blockingErrors,
@@ -281,6 +317,7 @@ function HireController({
           limitsStatement: hireReview.permit?.limits.statement,
           transaction: hireReview.transaction,
           canSign: hireReview.canSign,
+          estimatedFee: fee?.label,
           hireReview,
         });
         return;
@@ -377,6 +414,15 @@ function HireController({
         existingGrants: state.grants,
       });
 
+      const fee =
+        client && scope.account && simulation && "ok" in simulation && simulation.ok
+          ? await estimateNetworkFee(
+              client,
+              { account: scope.account, to: state.address, data: encodeMulticall(calls.map((c) => c.data)) },
+              config.chain.nativeCurrency,
+            )
+          : undefined;
+
       setReview({
         key: draftKey,
         errors: built.errors,
@@ -385,6 +431,7 @@ function HireController({
         preview,
         simulation,
         routeChecks,
+        estimatedFee: fee?.label,
       });
     } catch (e) {
       setReviewError(errorMessage(e));
@@ -396,6 +443,12 @@ function HireController({
   const sign = async () => {
     if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
     const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
+    if (isHostedBasket && hostedFarmhand.status === "active") {
+      setReviewError(
+        `This vault already has ${hostedFarmhand.identity.name} working. Stop ${hostedFarmhand.identity.name} first, or use another vault.`,
+      );
+      return;
+    }
     if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
       setReviewError("Build and simulate a fresh transaction for this vault before signing.");
       return;
@@ -641,43 +694,62 @@ function HireController({
   );
 
   return (
-    <HireWorkspace
-      config={config}
-      vaultName={scope.name}
-      state={state}
-      account={scope.account}
-      ownerActions={scope.ownerActions}
-      knownOperator={knownOperator}
-      ownerNote={<OwnerActionNote scope={scope} />}
-      advancedBody={advancedBody}
-      customOperatorAddress={customOperatorAddress}
-      onCustomOperatorChange={(next) => {
-        setCustomOperatorAddress(next);
-        hire.clearReview();
-        setAcknowledged(false);
-      }}
-      draft={draft}
-      onDraftChange={updateDraft}
-      currentSettingsState={describeCurrentSettingsState(config, currentSettingsQuery)}
-      retryingCurrentSettings={currentSettingsQuery.isFetching}
-      onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
-      review={currentReview}
-      reviewing={reviewing}
-      reviewError={reviewError}
-      acknowledged={acknowledged}
-      onAcknowledgedChange={setAcknowledged}
-      onBuildReview={() => void runReview()}
-      onSign={() => void sign()}
-      txState={activeTx.state}
-      txBusy={activeTx.busy}
-      inFlightPhase={phase === "in-flight"}
-      inFlightHash={txHashOf(activeTx.state)}
-      completion={completion}
-      checkingAgain={checkingAgain}
-      onCheckAgain={() => void checkUnconfirmed()}
-      onReset={resetForAnother}
-      nextLinks={nextStepAfter("hire", state.address)}
-    />
+    <>
+      <HireWorkspace
+        config={config}
+        vaultName={scope.name}
+        state={state}
+        account={scope.account}
+        ownerActions={scope.ownerActions}
+        knownOperator={knownOperator}
+        ownerNote={<OwnerActionNote scope={scope} />}
+        advancedBody={advancedBody}
+        customOperatorAddress={customOperatorAddress}
+        onCustomOperatorChange={(next) => {
+          setCustomOperatorAddress(next);
+          hire.clearReview();
+          setAcknowledged(false);
+        }}
+        draft={draft}
+        onDraftChange={updateDraft}
+        currentSettingsState={
+          hostedFarmhand.status === "active"
+            ? currentSettingsState
+            : currentSettingsState.kind === "retry"
+              ? currentSettingsState
+              : { kind: "none" }
+        }
+        retryingCurrentSettings={currentSettingsQuery.isFetching}
+        onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
+        activeHostedFarmhand={
+          hostedFarmhand.status === "active"
+            ? {
+                name: hostedFarmhand.identity.name,
+                grantCount: hostedFarmhand.activeGrants.length,
+                onStop: () => stopHostedFarmhand.open(hostedFarmhand.activeGrants),
+              }
+            : undefined
+        }
+        hasOtherVault={ownedVaults.length > 1}
+        review={currentReview}
+        reviewing={reviewing}
+        reviewError={reviewError}
+        acknowledged={acknowledged}
+        onAcknowledgedChange={setAcknowledged}
+        onBuildReview={() => void runReview()}
+        onSign={() => void sign()}
+        txState={activeTx.state}
+        txBusy={activeTx.busy}
+        inFlightPhase={phase === "in-flight"}
+        inFlightHash={txHashOf(activeTx.state)}
+        completion={completion}
+        checkingAgain={checkingAgain}
+        onCheckAgain={() => void checkUnconfirmed()}
+        onReset={resetForAnother}
+        nextLinks={nextStepAfter("hire", state.address)}
+      />
+      {stopHostedFarmhand.dialog}
+    </>
   );
 }
 

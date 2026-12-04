@@ -7,7 +7,7 @@ export type FieldStatus = "active" | "unassigned" | "revoked" | "expired" | "pau
 export const FIELD_STATUS: Record<FieldStatus, { label: string; kind: "success" | "neutral" | "danger" | "warning" }> = {
   active: { label: "Active", kind: "success" },
   unassigned: { label: "No Farmhand", kind: "neutral" },
-  revoked: { label: "Revoked", kind: "danger" },
+  revoked: { label: "Stopped", kind: "danger" },
   expired: { label: "Expired grant", kind: "warning" },
   paused: { label: "Adapter off", kind: "warning" },
 };

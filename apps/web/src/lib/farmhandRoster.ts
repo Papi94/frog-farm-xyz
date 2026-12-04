@@ -55,6 +55,27 @@ export const HOSTED_FARMHAND_AVAILABILITY =
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
 export const BYO_AVAILABILITY = "Coming soon";
 
+/** Concise plain-language warning kept visible wherever a chain's test pool cannot clear the price check (e.g. Base Sepolia). */
+export function routeUnavailableNotice(
+  config: Pick<ChainConfig, "name" | "routeUnavailable">,
+): string | undefined {
+  if (!config.routeUnavailable) return undefined;
+  return `Test prices on ${config.name} are off, so buy trades are blocked by the price check. Your Farmhand won't trade here.`;
+}
+
+/** Chain-aware availability sentence for the Hire screen so Base Sepolia never shows Hedera testnet copy. */
+export function hostedAvailabilityForChain(
+  config: Pick<ChainConfig, "id" | "name" | "testnet" | "routeUnavailable">,
+): string {
+  const blocked = routeUnavailableNotice(config);
+  if (blocked) return blocked;
+  if (config.id === 296) return HOSTED_FARMHAND_AVAILABILITY;
+  if (config.testnet) {
+    return `Permissions are live on ${config.name}. Hosted Farmhands start trading once the runner is live.`;
+  }
+  return "";
+}
+
 export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
 
 export interface FarmhandAvailabilityDisplay {
@@ -220,11 +241,11 @@ export function deriveFarmhandStatus(input: {
     const anyRevoked = state.grants.some((g) => g.revoked);
     return {
       code: "parked",
-      label: anyRevoked ? "Parked" : "Expired",
+      label: anyRevoked ? "Stopped" : "Expired",
       kind: anyRevoked ? "danger" : "warning",
       sentence: anyRevoked
-        ? "Permissions were revoked on-chain. Waiting for you to grant fresh limits."
-        : "Permissions expired on-chain. Waiting for you to renew.",
+        ? "Permissions were revoked on-chain. No Farmhand is active on this vault."
+        : "Permissions expired on-chain. No Farmhand is active on this vault.",
       pose: "resting",
     };
   }
@@ -260,9 +281,9 @@ export function deriveFarmhandStatus(input: {
   if (config.routeUnavailable) {
     return {
       code: "blocked-price",
-      label: "Blocked by price check",
+      label: "Can't trade here",
       kind: "warning",
-      sentence: "The test pool price sits outside the vault's Chainlink floor, so trades stay blocked.",
+      sentence: routeUnavailableNotice(config)!,
       pose: "resting",
     };
   }
@@ -276,9 +297,9 @@ export function deriveFarmhandStatus(input: {
   if (config.testnet && usesHostedOperator) {
     return {
       code: "not-running",
-      label: "Not working yet",
-      kind: "neutral",
-      sentence: "Permissions are active on-chain. Hosted Farmhands start trading once the runner is live.",
+      label: "Waiting to start",
+      kind: "info",
+      sentence: "Permissions are set on-chain. Hosted Farmhands start trading once the runner is live.",
       pose: "resting",
     };
   }

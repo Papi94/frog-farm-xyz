@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { art } from "@/art/manifest";
@@ -11,7 +12,8 @@ import type { VaultState } from "@/lib/chainReads";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
 import {
   farmhandAvailabilityStatus,
-  HOSTED_FARMHAND_AVAILABILITY,
+  hostedAvailabilityForChain,
+  routeUnavailableNotice,
   STRATEGY_ROSTER,
 } from "@/lib/farmhandRoster";
 import { formatDuration, formatUtc, shortAddress } from "@/lib/format";
@@ -55,6 +57,7 @@ export interface HireReviewSnapshot {
   limitsStatement?: string;
   transaction?: SettingsTransaction;
   canSign?: boolean;
+  estimatedFee?: string;
   simulation?: { ok: true } | { ok: false; error: string } | { skipped: string };
 }
 
@@ -102,6 +105,13 @@ export interface HireWorkspaceProps {
   currentSettingsState: CurrentSettingsViewState;
   retryingCurrentSettings?: boolean;
   onRetryCurrentSettings?: () => void;
+  /** Present when this vault already has an active hosted Farmhand (one hosted Farmhand per vault). */
+  activeHostedFarmhand?: {
+    name: string;
+    grantCount: number;
+    onStop: () => void;
+  };
+  hasOtherVault?: boolean;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
   reviewing: boolean;
@@ -155,6 +165,8 @@ export function HireWorkspace({
   currentSettingsState,
   retryingCurrentSettings,
   onRetryCurrentSettings,
+  activeHostedFarmhand,
+  hasOtherVault = false,
   review,
   reviewing,
   reviewError,
@@ -405,16 +417,21 @@ export function HireWorkspace({
                 <span className="mono">{shortAddress(completion.settingsHash)}</span>
               </p>
             )}
-            {config.testnet && completion.isKnownFarmhand && (
-              <p className="small muted">
-                {completion.operatorName} is assigned to your vault. Not working yet until the hosted testnet runner starts. Your vault enforces every limit on-chain.
-              </p>
+            {config.routeUnavailable ? (
+              <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+            ) : (
+              config.testnet &&
+              completion.isKnownFarmhand && (
+                <p className="small muted">
+                  {completion.operatorName} is set up on your vault. Waiting for the hosted testnet runner to start. Your vault enforces every limit on-chain.
+                </p>
+              )
             )}
           </div>
         }
         primary={nextLinks.primary}
         secondary={nextLinks.secondary}
-        onAgain={{ label: "Hire another Farmhand", onClick: onReset }}
+        onAgain={completion.isKnownFarmhand ? undefined : { label: "Set another operator permission", onClick: onReset }}
       />
     );
   }
@@ -448,16 +465,19 @@ export function HireWorkspace({
   const reviewAllowsSign = review?.canSign ?? simulationOk;
   const activeRegistryEntry = rosterById.get(draft.farmhand);
   const farmhandUnavailable = activeRegistryEntry !== undefined && activeRegistryEntry.availability !== "available";
-  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable;
-  const reviewDisabledReason = farmhandUnavailable
-    ? activeRegistryEntry?.availability === "coming-soon"
-      ? `${activeStrategy.name} is coming soon on ${config.name}.`
-      : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
-    : hasBlockingValidation
-      ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
-      : !knownOperator && draft.farmhand !== "custom"
-        ? `Operator not configured for ${config.name} yet.`
-        : undefined;
+  const blockedByExistingHosted = Boolean(activeHostedFarmhand && draft.farmhand !== "custom");
+  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByExistingHosted;
+  const reviewDisabledReason = blockedByExistingHosted
+    ? `This vault already has ${activeHostedFarmhand!.name} working. Stop ${activeHostedFarmhand!.name} first, or use another vault.`
+    : farmhandUnavailable
+      ? activeRegistryEntry?.availability === "coming-soon"
+        ? `${activeStrategy.name} is coming soon on ${config.name}.`
+        : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
+      : hasBlockingValidation
+        ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
+        : !knownOperator && draft.farmhand !== "custom"
+          ? `Operator not configured for ${config.name} yet.`
+          : undefined;
   const signDisabledReason = !ownerActions
     ? `Connect the vault owner wallet on ${config.name} to sign.`
     : hasBlockingValidation
@@ -477,6 +497,36 @@ export function HireWorkspace({
   return (
     <div className="hire-workspace">
       {ownerNote}
+
+      {activeHostedFarmhand && draft.farmhand !== "custom" && (
+        <Notice kind="warning">
+          <div className="stack">
+            <p>
+              <strong>
+                This vault already has {activeHostedFarmhand.name} working. Stop {activeHostedFarmhand.name} first, or use another vault.
+              </strong>
+            </p>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn btn-danger btn-small"
+                disabled={!ownerActions}
+                onClick={activeHostedFarmhand.onStop}
+              >
+                <Icon name="gate" /> Stop {activeHostedFarmhand.name}
+              </button>
+              <Link className="game-btn game-btn-wood game-btn-sm" href={hasOtherVault ? "/" : "/deploy"}>
+                Use another vault
+              </Link>
+              {hasOtherVault && (
+                <Link className="text-link small" href="/deploy">
+                  Create new vault <Icon name="arrow" />
+                </Link>
+              )}
+            </div>
+          </div>
+        </Notice>
+      )}
 
       <CurrentSettingsNotice
         state={currentSettingsState}
@@ -569,7 +619,7 @@ export function HireWorkspace({
                 <>
                   Scoped operator <AddressText address={knownOperator} /> · Schema{" "}
                   <span className="mono">{activeStrategy.schemaId}</span>
-                  {config.testnet ? ` · ${HOSTED_FARMHAND_AVAILABILITY}` : ""}
+                  {hostedAvailabilityForChain(config) ? ` · ${hostedAvailabilityForChain(config)}` : ""}
                 </>
               ) : (
                 `Operator not deployed on ${config.name} yet.`
@@ -1508,6 +1558,9 @@ export function HireWorkspace({
                 ["Basket", `${draft.basket.length} ${draft.basket.length === 1 ? "asset" : "assets"} · ${totals.permitCount} permissions`],
                 ...(review.transaction ?? settingsBundle
                   ? ([["Settings hash", <span key="sh" className="mono break">{review.transaction?.settingsHash ?? settingsBundle!.hash}</span>]] as [string, ReactNode][])
+                  : []),
+                ...(review.estimatedFee
+                  ? ([["Estimated network fee", `≈ ${review.estimatedFee}`]] as [string, ReactNode][])
                   : []),
                 ["Owner functions granted", "None"],
               ]}

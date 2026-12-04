@@ -3,7 +3,9 @@ import { art, type ArtAsset } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
+import type { GrantView, VaultState } from "./chainReads";
 import { errorMessage } from "./hooks";
+import { grantStatus } from "./policy";
 
 export type CurrentSettingsViewState =
   | { kind: "none" }
@@ -148,4 +150,45 @@ export function resolveHostedFarmhand(
       "Strategy details appear once this vault's on-chain hire settings are confirmed. Your vault enforces every cap, rate limit, expiry, and Chainlink price floor on-chain.",
     showWeathervaneGuide: false,
   };
+}
+
+export type VaultHostedFarmhandState =
+  | { status: "active"; identity: HostedFarmhandIdentity; activeGrants: GrantView[] }
+  | { status: "stopped"; revokedCount: number }
+  | { status: "expired"; expiredCount: number }
+  | { status: "none" };
+
+/**
+ * Derives a vault's hosted Farmhand strictly from BOTH verified current settings AND live grants.
+ * When all hosted grants have been revoked, returns `{ status: "stopped" }` with NO Farmhand name
+ * so stale settings never leave an old Farmhand name behind after a revoke.
+ */
+export function deriveVaultHostedFarmhand(input: {
+  config: Pick<ChainConfig, "farmhandOperator">;
+  state?: Pick<VaultState, "grants" | "nowSeconds">;
+  settingsState: CurrentSettingsViewState;
+  pose?: "active" | "resting";
+}): VaultHostedFarmhandState {
+  const { config, state, settingsState, pose = "resting" } = input;
+  const hosted = config.farmhandOperator?.toLowerCase();
+  if (!state || !hosted) return { status: "none" };
+
+  const hostedGrants = state.grants.filter((g) => g.operator.toLowerCase() === hosted);
+  if (hostedGrants.length === 0) return { status: "none" };
+
+  const activeGrants = hostedGrants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+  if (activeGrants.length > 0) {
+    return {
+      status: "active",
+      identity: resolveHostedFarmhand(settingsState, pose),
+      activeGrants,
+    };
+  }
+
+  const revokedCount = hostedGrants.filter((g) => g.revoked).length;
+  if (revokedCount > 0) {
+    return { status: "stopped", revokedCount };
+  }
+
+  return { status: "expired", expiredCount: hostedGrants.length };
 }

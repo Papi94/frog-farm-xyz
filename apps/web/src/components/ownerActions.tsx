@@ -59,7 +59,14 @@ export function useAdapterToggle(scope: VaultScope) {
 export function useRevoke(
   scope: VaultScope,
   state: VaultState | undefined,
-  options?: { pause?: boolean; initial?: GrantView; restoreFocus?: () => void },
+  options?: {
+    pause?: boolean;
+    initial?: GrantView;
+    restoreFocus?: () => void;
+    /** Optional Farmhand name when revoking all grants for a hosted Farmhand (e.g. "Weathervane"). */
+    farmhandLabel?: string;
+    onConfirmed?: () => void;
+  },
 ) {
   const wagmiConfig = useConfig();
   const [grants, setGrants] = useState<GrantView[] | null>(() => options?.initial ? [options.initial] : null);
@@ -69,14 +76,16 @@ export function useRevoke(
     if (restoreFocus) requestAnimationFrame(restoreFocus);
   }, [restoreFocus]);
   const ids = grants?.map((g) => g.id) ?? [];
+  const label = options?.farmhandLabel;
   const dialog = grants && scope.vault && (
     <OwnerTxDialog
-      title={options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
+      title={label ? `Stop ${label}` : options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
       seal="revoked"
-      receiptTitle={`Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
+      receiptTitle={label ? `Stop ${label} · revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}` : `Revoke ${ids.length === 1 ? `grant #${ids[0]}` : `${ids.length} grants`}`}
       rows={[
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "revoke(uint256[])"],
+        ...(label ? ([["Farmhand", label]] as [string, string][]) : []),
         ["Grant ids", ids.map((i) => `#${i}`).join(", ")],
         [
           "Grants covered",
@@ -92,7 +101,7 @@ export function useRevoke(
       to={scope.vault}
       data={encodeRevoke(ids)}
       canSign={scope.ownerActions}
-      keepOpenWhileBusy={options?.pause}
+      keepOpenWhileBusy={Boolean(options?.pause || label)}
       artwork={art.permissionGate}
       send={() =>
         writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
@@ -101,7 +110,10 @@ export function useRevoke(
       onCheckAgain={() => void scope.state.refetch()}
       unconfirmedFallback={nextStepAfter("revoke", scope.vault).primary}
       onSubmitted={(outcome) => {
-        if (outcome.kind === "confirmed") void scope.state.refetch();
+        if (outcome.kind === "confirmed") {
+          void scope.state.refetch();
+          options?.onConfirmed?.();
+        }
       }}
       renderConfirmed={(outcome) => {
         const links = nextStepAfter("revoke", scope.vault!);
@@ -110,12 +122,21 @@ export function useRevoke(
             config={scope.config}
             hash={outcome.hash}
             eyebrow="Revocation confirmed"
-            title={ids.length === 1 ? `Grant #${ids[0]} revoked` : `${ids.length} permissions revoked`}
+            title={label ? `${label} stopped` : ids.length === 1 ? `Grant #${ids[0]} revoked` : `${ids.length} permissions revoked`}
             artwork={art.permissionGate}
             summary={
               <p>
-                Permanently revoked <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
-                <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                {label ? (
+                  <>
+                    Stopped <strong>{label}</strong> by permanently revoking <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                    <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                  </>
+                ) : (
+                  <>
+                    Permanently revoked <strong>{ids.map((i) => `#${i}`).join(", ")}</strong> on vault{" "}
+                    <strong>{shortAddress(scope.vault!)}</strong>. No further trades can run under {ids.length === 1 ? "it" : "them"}.
+                  </>
+                )}
               </p>
             }
             details={<p className="small muted">Your funds stay safe in your vault, and you can hire again later with fresh permissions.</p>}
@@ -126,7 +147,7 @@ export function useRevoke(
         );
       }}
     >
-      {options?.pause && (
+      {(options?.pause || label) && (
         <Notice kind="warning">
           <strong>This cannot be undone.</strong> {permitRevocationCopy.confirmation} Your tokens stay safe in your vault, and you can hire again later with new permissions.
         </Notice>
