@@ -5,7 +5,7 @@ import { art } from "@/art/manifest";
 import { useFarm, useSelectedVault, vaultHref } from "@/components/FarmContext";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
-import { FieldPlaque, Notice, PageHeading, Status } from "@/components/ui";
+import { ChainLabel, Notice, PageHeading, Status } from "@/components/ui";
 import { WEATHERVANE_STEPS } from "@/lib/farmhandRoster";
 import { useFieldName } from "@/lib/hooks";
 
@@ -36,7 +36,23 @@ export function ConfigureScreen() {
         }
       />
 
-      {vault && <FieldPlaque name={name} config={config} />}
+      {vault && (
+        <div className="flow-context flow-field-plaque">
+          <span className="flow-field-icon">
+            <Icon name="barn" />
+          </span>
+          <div>
+            <span className="flow-context-label">YOUR VAULT</span>
+            <strong>{name}</strong>
+          </div>
+          <div className="flow-context-meta">
+            <ChainLabel name={config.name} testnet={config.testnet} />
+            <span>
+              <Icon name="lock" /> Owner only
+            </span>
+          </div>
+        </div>
+      )}
 
       <Notice kind="info">
         This page is read-only. Strategy logic is built into Weathervane. Your vault limits, pairs, caps, and expiry are set on-chain on the Permissions screen.
