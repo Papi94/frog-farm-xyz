@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
 	"sort"
 	"sync"
@@ -52,7 +53,15 @@ func init() {
 	sources.RegisterRole(RoleGDELT, func(_ string, env sources.Env) (sdk.AnySource, error) {
 		h := sources.NewHTTP(GDELTHost)
 		h.Retries = 0 // GDELT throttles retries harder; the cache serves the last reading instead
-		return sdk.Erase[Panic](NewCached[Panic](GDELTSource{HTTP: h, Pause: 6 * time.Second, Now: env.Now}, gdeltEvery, env.Now)), nil
+		h.Timeout = 40 * time.Second
+		if tr, ok := h.Client.Transport.(*http.Transport); ok {
+			tr.ResponseHeaderTimeout = h.Timeout // GDELT's 100-day timelines take longer than the default to start
+		}
+		// GDELT's two slow requests do not fit a tick's fetch timeout, so they run in the background and the tick
+		// reads the last result.
+		c := NewCached[Panic](GDELTSource{HTTP: h, Pause: 6 * time.Second, Now: env.Now}, gdeltEvery, env.Now)
+		c.Background = 2 * time.Minute
+		return sdk.Erase[Panic](c), nil
 	})
 }
 
@@ -296,10 +305,14 @@ type Cached[T any] struct {
 	src   sdk.SignalSource[T]
 	every time.Duration
 	now   func() time.Time
+	// Background, when set, refreshes in a goroutine bounded by this timeout instead of on the tick: Fetch returns
+	// the last good reading at once, or an error until the first refresh lands.
+	Background time.Duration
 
-	mu   sync.Mutex
-	last *sdk.Reading[T]
-	at   time.Time
+	mu       sync.Mutex
+	last     *sdk.Reading[T]
+	at       time.Time
+	inFlight bool
 }
 
 // NewCached wraps src.
@@ -310,6 +323,9 @@ func NewCached[T any](src sdk.SignalSource[T], every time.Duration, now func() t
 func (c *Cached[T]) Name() string { return c.src.Name() }
 
 func (c *Cached[T]) Fetch(ctx context.Context) (sdk.Reading[T], error) {
+	if c.Background > 0 {
+		return c.fetchBackground()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := clock(c.now)
@@ -327,6 +343,30 @@ func (c *Cached[T]) Fetch(ctx context.Context) (sdk.Reading[T], error) {
 	}
 	c.last, c.at = &r, now
 	return r, nil
+}
+
+func (c *Cached[T]) fetchBackground() (sdk.Reading[T], error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := clock(c.now)
+	if !c.inFlight && (c.at.IsZero() || now.Sub(c.at) >= c.every) {
+		c.inFlight, c.at = true, now
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), c.Background)
+			defer cancel()
+			r, err := c.src.Fetch(ctx)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.inFlight = false
+			if err == nil {
+				c.last = &r
+			}
+		}()
+	}
+	if c.last == nil {
+		return sdk.Reading[T]{}, fmt.Errorf("%w: first reading pending", sources.ErrFetch)
+	}
+	return *c.last, nil
 }
 
 // Renamed serves a source under another signal name.

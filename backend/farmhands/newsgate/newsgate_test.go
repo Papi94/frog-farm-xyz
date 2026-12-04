@@ -260,3 +260,53 @@ func TestPanicOf(t *testing.T) {
 		t.Fatalf("last = %v", last)
 	}
 }
+
+type countingSource struct {
+	n    *int
+	fail bool
+}
+
+func (countingSource) Name() string { return newsgate.RoleHacks }
+func (c countingSource) Fetch(context.Context) (sdk.Reading[newsgate.Hacks], error) {
+	*c.n++
+	if c.fail {
+		return sdk.Reading[newsgate.Hacks]{}, context.DeadlineExceeded
+	}
+	return sdk.Reading[newsgate.Hacks]{Source: newsgate.RoleHacks, At: now, MaxAge: time.Hour}, nil
+}
+
+func TestCachedServesTheLastGoodReading(t *testing.T) {
+	n, clock := 0, now
+	src := &countingSource{n: &n}
+	c := newsgate.NewCached[newsgate.Hacks](src, 15*time.Minute, func() time.Time { return clock })
+	ctx := context.Background()
+	if _, err := c.Fetch(ctx); err != nil || n != 1 {
+		t.Fatal(err, n)
+	}
+	clock = clock.Add(5 * time.Minute)
+	if _, err := c.Fetch(ctx); err != nil || n != 1 {
+		t.Fatal("refetched within the interval")
+	}
+	clock, src.fail = clock.Add(20*time.Minute), true
+	if r, err := c.Fetch(ctx); err != nil || n != 2 || !r.At.Equal(now) {
+		t.Fatal("a failed refresh did not serve the last reading")
+	}
+	clock = clock.Add(time.Minute)
+	if _, _ = c.Fetch(ctx); n != 2 {
+		t.Fatal("retried a failing host before the interval")
+	}
+	// Background mode answers at once and fills in later.
+	m := 0
+	bg := newsgate.NewCached[newsgate.Hacks](&countingSource{n: &m}, time.Minute, func() time.Time { return now })
+	bg.Background = time.Second
+	if _, err := bg.Fetch(ctx); err == nil {
+		t.Fatal("background cache served before its first reading")
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := bg.Fetch(ctx); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background reading never landed")
+}
