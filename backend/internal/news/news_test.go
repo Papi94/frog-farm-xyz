@@ -48,6 +48,14 @@ func TestFedAndCalendars(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Category != CatMacroRelease || !items[0].PublishedAt.Equal(now.Add(-20*time.Minute)) {
 		t.Fatalf("fed %+v %v", items, err)
 	}
+	// The live feed writes one-digit days without padding, after a byte-order mark.
+	if items, err := ParseFedRSS([]byte("\ufeff" + `<?xml version="1.0" encoding="utf-8" ?><rss version="2.0"><channel><item><guid>g</guid><pubDate><![CDATA[Thu, 9 Jul 2026 19:00:00 GMT]]></pubDate></item></channel></rss>`)); err != nil ||
+		!items[0].PublishedAt.Equal(time.Date(2026, 7, 9, 19, 0, 0, 0, time.UTC)) {
+		t.Fatalf("one-digit day: %v %v", items, err)
+	}
+	if _, err := ParseFedRSS([]byte(`<rss><channel><item><guid>g</guid><pubDate>yesterday</pubDate></item></channel></rss>`)); err == nil {
+		t.Fatal("bad date accepted")
+	}
 	if _, err := ParseFedRSS([]byte(`<rss><channel></channel></rss>`)); err == nil {
 		t.Fatal("empty fed feed accepted")
 	}

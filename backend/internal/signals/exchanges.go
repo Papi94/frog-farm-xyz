@@ -42,13 +42,17 @@ func num(n json.Number) (float64, error) {
 
 func numStr(s string) (float64, error) { return num(json.Number(s)) }
 
-// validCandles checks bars: positive, consistent prices, aligned starts, strictly increasing, none in the future.
+// MaxClockSkew is how far after the caller's time a bar may open (the fetch runs after the tick time is fixed).
+const MaxClockSkew = 10 * time.Minute
+
+// validCandles checks bars: positive, consistent prices, aligned starts, strictly increasing, none opening more than
+// MaxClockSkew after now. Bars that have not closed by now are ignored later by lastCompleted.
 func validCandles(cs []Candle, interval time.Duration, now time.Time) error {
 	for i, c := range cs {
 		if c.Low <= 0 || c.High < c.Low || c.Open < c.Low || c.Open > c.High || c.Close < c.Low || c.Close > c.High {
 			return fmt.Errorf("%w: inconsistent candle", ErrFetch)
 		}
-		if c.Start.Unix()%int64(interval/time.Second) != 0 || c.Start.After(now) {
+		if c.Start.Unix()%int64(interval/time.Second) != 0 || c.Start.After(now.Add(MaxClockSkew)) {
 			return fmt.Errorf("%w: misaligned or future candle", ErrFetch)
 		}
 		if i > 0 && !c.Start.After(cs[i-1].Start) {

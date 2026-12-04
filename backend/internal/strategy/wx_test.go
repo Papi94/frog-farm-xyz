@@ -495,6 +495,18 @@ func TestWeathervaneHoldsFailClosed(t *testing.T) {
 	}
 }
 
+// A missing input never shows a lean, and its ratios stay neutral.
+func TestWeathervaneMissingInputsNoLean(t *testing.T) {
+	w := newWx(t, DefaultWxParams(), nil, &MemoryGuardLog{}, nil)
+	tick := wxTick()
+	tick.Market.RefE8 = 0
+	decideWx(t, w, tick)
+	tr := w.LastTrace()
+	if tr.Almanac.Lean != decision.ChoiceHold || tr.Inputs.StretchBps != 0 || tr.Inputs.DayMoveBps != 0 || len(tr.Inputs.Missing) != 1 {
+		t.Fatalf("almanac %+v inputs %+v", tr.Almanac, tr.Inputs)
+	}
+}
+
 func TestWeathervaneRestartWaitsThenRecovers(t *testing.T) {
 	log := &MemoryGuardLog{Err: errors.New("indexer down")}
 	w := newWx(t, DefaultWxParams(), nil, log, nil)

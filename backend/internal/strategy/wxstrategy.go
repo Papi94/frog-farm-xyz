@@ -421,6 +421,10 @@ func (w *Weathervane) decide(ctx context.Context, in Input, tr *WxTrace) (Verdic
 	facts, almIn, inputs := w.facts(t, now)
 	tr.Inputs = &inputs
 	alm := Score(almIn)
+	if len(facts.Missing) > 0 {
+		// Unknown inputs never make a lean, even on the published board.
+		alm.Lean = decision.ChoiceHold
+	}
 	tr.Almanac = &alm
 
 	// S5: guide rules, after the sides the safety gate and safeguards removed.
@@ -568,9 +572,16 @@ func (w *Weathervane) facts(t *WxTick, now time.Time) (WxFacts, AlmanacInputs, W
 	if pair.Sign() > 0 {
 		in.ShareBps = new(big.Int).Quo(new(big.Int).Mul(baseVal, big.NewInt(10_000)), pair).Int64()
 	}
-	in.TrendBps = bpsOf(m.MA7E8, m.MA30E8)
-	in.StretchBps = bpsOf(m.RefE8, m.MA7E8)
-	in.DayMoveBps = bpsOf(m.RefE8, m.DayAgoE8)
+	// A ratio with an unknown side stays 0 (neutral) and is listed in Missing.
+	if m.MA7E8 > 0 && m.MA30E8 > 0 {
+		in.TrendBps = bpsOf(m.MA7E8, m.MA30E8)
+	}
+	if m.RefE8 > 0 && m.MA7E8 > 0 {
+		in.StretchBps = bpsOf(m.RefE8, m.MA7E8)
+	}
+	if m.RefE8 > 0 && m.DayAgoE8 > 0 {
+		in.DayMoveBps = bpsOf(m.RefE8, m.DayAgoE8)
+	}
 	if m.RefE8 > 0 && t.FeedPriceE8 > 0 {
 		in.FeedRefGap = bpsOf(t.FeedPriceE8, m.RefE8)
 		if in.FeedRefGap < 0 {

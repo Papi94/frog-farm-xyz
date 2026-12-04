@@ -137,15 +137,22 @@ type AlmanacInputs struct {
 
 // Card is one scored almanac test.
 type Card struct {
-	T1, T2, T3, T4, T5, T6 int
+	T1 int `json:"T1"`
+	T2 int `json:"T2"`
+	T3 int `json:"T3"`
+	T4 int `json:"T4"`
+	T5 int `json:"T5"`
+	T6 int `json:"T6"`
 	// Score is T1+..+T6; Market leaves out T3, the field mix, so a light field alone cannot make a firm lean.
-	Score, Market int
+	Score  int `json:"score"`
+	Market int `json:"market"`
 }
 
 // Almanac is the scorecard for one tick. With an unknown funding rate the buy and sell tests differ in T5.
 type Almanac struct {
-	BuyTest, SellTest Card
-	Lean              decision.Choice
+	BuyTest  Card            `json:"buyTest"`
+	SellTest Card            `json:"sellTest"`
+	Lean     decision.Choice `json:"lean"`
 }
 
 func card(in AlmanacInputs, testingBuy bool) Card {
@@ -235,13 +242,15 @@ type RuleResult struct {
 
 // Allowed is the outcome of the pre-trade rules.
 type Allowed struct {
-	Buy, Sell bool
-	Rules     []RuleResult
+	Buy   bool         `json:"buy"`
+	Sell  bool         `json:"sell"`
+	Rules []RuleResult `json:"rules"`
 	// BuyBlockedBy and SellBlockedBy name the first rule that removed each side. HoldBy names the rule that removed
 	// the last action, and HoldReason its typed reason.
-	BuyBlockedBy, SellBlockedBy string
-	HoldBy                      string
-	HoldReason                  HoldReason
+	BuyBlockedBy  string     `json:"buyBlockedBy,omitempty"`
+	SellBlockedBy string     `json:"sellBlockedBy,omitempty"`
+	HoldBy        string     `json:"holdBy,omitempty"`
+	HoldReason    HoldReason `json:"holdReason,omitempty"`
 }
 
 // GuideRules applies the pre-trade rules in order and returns what is still allowed. Rules only remove actions.

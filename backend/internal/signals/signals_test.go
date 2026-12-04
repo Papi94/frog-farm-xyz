@@ -262,3 +262,16 @@ func (staticSource) Name() string { return "static" }
 func (staticSource) Fetch(context.Context) (Reading[struct{}], error) {
 	return Reading[struct{}]{Source: "static", At: now, MaxAge: time.Hour}, nil
 }
+
+// A bar that opened a few seconds after the tick time is tolerated (and ignored as open); one far ahead is not.
+func TestClockSkew(t *testing.T) {
+	m := now.Truncate(time.Minute)
+	near := []Candle{{Start: m.Add(time.Minute), Interval: time.Minute, Open: 1, High: 1, Low: 1, Close: 1}}
+	if err := validCandles(near, time.Minute, now); err != nil {
+		t.Fatal(err)
+	}
+	far := []Candle{{Start: m.Add(time.Hour), Interval: time.Minute, Open: 1, High: 1, Low: 1, Close: 1}}
+	if err := validCandles(far, time.Minute, now); err == nil {
+		t.Fatal("bar an hour ahead accepted")
+	}
+}

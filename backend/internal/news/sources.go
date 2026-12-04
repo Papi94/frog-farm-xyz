@@ -161,6 +161,17 @@ func (s FedMonetary) Fetch(ctx context.Context) (Items, error) {
 	return Items{Source: s.Name(), At: now, FetchedAt: now, MaxAge: PollMaxAge, Value: items}, nil
 }
 
+// parseRSSDate reads an RSS pubDate (RFC 1123, with a one- or two-digit day and a zone name or offset).
+func parseRSSDate(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	for _, layout := range []string{"Mon, 2 Jan 2006 15:04:05 MST", "Mon, 2 Jan 2006 15:04:05 -0700"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errors.New("bad pubDate")
+}
+
 // ParseFedRSS reads each item's guid and publication time.
 func ParseFedRSS(data []byte) ([]Item, error) {
 	var r rss
@@ -172,7 +183,7 @@ func ParseFedRSS(data []byte) ([]Item, error) {
 	}
 	var out []Item
 	for _, it := range r.Channel.Items {
-		t, err := time.Parse(time.RFC1123, strings.TrimSpace(it.PubDate))
+		t, err := parseRSSDate(it.PubDate)
 		if err != nil {
 			return nil, fmt.Errorf("%w: fed pubDate", signals.ErrFetch)
 		}

@@ -358,13 +358,17 @@ type GuardOutcome struct {
 	Trips  []GuardReport `json:"trips,omitempty"`
 	Alerts []Alert       `json:"alerts,omitempty"`
 	// NoBuyBy and NoSellBy name a guard that removes one side while trading continues (G3, G4).
-	NoBuyBy, NoSellBy string
-	NoBuyUntil        time.Time
-	NoSellUntil       time.Time
+	NoBuyBy     string    `json:"noBuyBy,omitempty"`
+	NoSellBy    string    `json:"noSellBy,omitempty"`
+	NoBuyUntil  time.Time `json:"noBuyUntil,omitzero"`
+	NoSellUntil time.Time `json:"noSellUntil,omitzero"`
 	// WaitBy names a guard whose input is unknown (G5 without a field value); the tick holds and nothing trips.
-	WaitBy string
+	WaitBy string `json:"waitBy,omitempty"`
 	// Timing figures, for the report's book claim.
-	TimingE6, DayChangeE6, ResultSinceHireE6, Fees30dE6 int64
+	TimingE6          int64 `json:"timingE6"`
+	DayChangeE6       int64 `json:"dayChangeE6"`
+	ResultSinceHireE6 int64 `json:"resultSinceHireE6"`
+	Fees30dE6         int64 `json:"fees30dE6"`
 }
 
 // EvaluateGuards applies G1-G5, G8, and M1 to the chain book, in that order, from a restored state. A parked or
