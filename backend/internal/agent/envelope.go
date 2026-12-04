@@ -47,6 +47,8 @@ const (
 	CodeRouteUnavailable    = "route-unavailable"
 	CodeRPCUnavailable      = "rpc-unavailable"
 	CodeIndexerUnavailable  = "indexer-unavailable"
+	CodeIndexerInvalid      = "indexer-invalid"
+	CodeNotPinned           = "not-pinned"
 	CodeRateLimited         = "rate-limited"
 	CodeSignerNotConfigured = "signer-not-configured"
 	// CodeNotBuilt marks a listed tool whose implementation lands in a later release (PLAN D1b, D5).

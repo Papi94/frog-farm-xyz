@@ -7,7 +7,13 @@
 
 Both interfaces call the same code. For any call, the CLI's stdout line and the MCP text content are byte-equal; a golden test checks this.
 
-The binary only works within the manifest compiled into it ([`internal/agent/manifest.go`](../../internal/agent/manifest.go)). That manifest pins one factory per chain, its Tier 0 adapters, its tokens with their Chainlink feeds, the RPC URLs and the read API. No tool argument can name another chain, contract or URL. A test checks every pinned value against `deploy/chains.json`, `deploy/records` and `backend/config`.
+The binary only works within the manifest compiled into it ([`internal/agent/manifest.go`](../../internal/agent/manifest.go)). That manifest pins one factory per chain, its Tier 0 adapters, its tokens with their Chainlink feeds, the RPC URLs and the read API. A test checks every pinned value against `deploy/chains.json`, `deploy/records` and `backend/config`.
+
+What is pinned, and what is not:
+
+- The chain, the RPC URLs and the read API come from the manifest. No flag or tool argument can name another one. Redirects from the read API and the RPC are refused.
+- The read tools call a token or adapter contract only if the manifest pins it. A grant that names an unpinned token or adapter gets `token-not-pinned`, `adapter-not-pinned` or `route-not-pinned` blockers, and `simulate_trade` answers `not-pinned`. Neither makes the call.
+- The proposal tools (D1b) accept `tokenIn`, `tokenOut` and `adapter` addresses. The agent does not check those against the manifest; the browser does, before the owner signs.
 
 ## Build
 
@@ -31,7 +37,11 @@ The binary adds no Go module dependencies.
 | `--rpc URL` | first pinned | Must be one of the chain's pinned RPC URLs. |
 | `--json` | on | Accepted for compatibility. Output is always JSON. |
 
-At startup the binary checks that the RPC endpoint serves the chosen chain ID.
+At startup the binary checks three things:
+
+- the RPC endpoint serves the chosen chain ID;
+- with keys configured, neither key is the vault's `owner()`, the vault itself, or a Frog Farm house operator;
+- each JSON-RPC request has a 20 s timeout, and each tool call has 60 s in all.
 
 ## Keys
 
@@ -51,10 +61,10 @@ Each file must be a regular file that only you can read (`0600`). The checks are
 | Tool | CLI | Key | Status in this build |
 |---|---|---|---|
 | `vault_status` | `status` | none | Built. Reads the owner, balances of pinned tokens with Chainlink prices, and grants. `farmhandState.statusCode` is the indexer's `/summary` `plan.state`, the same value the web app shows. While the deployed indexer does not serve `/summary` (B5), `source` is `fallback` and `statusCode` is null: the binary does not guess a state. |
-| `grant_limits` | `limits --grant ID` | none | Built. Reads the grant on chain: cap, budget left, vault balance, window, expiry, adapter and oracle checks, `maxExecutableNowRaw`, and blockers. |
+| `grant_limits` | `limits --grant ID` | none | Built. Reads the grant on chain: cap, budget left, vault balance, window, expiry, adapter and oracle checks, the pinned route and `isRouteAllowed`, `maxExecutableNowRaw`, and blockers. |
 | `quote_within_grant` | `quote --grant ID --amount RAW [--clamp-to-balance=false]` | none | Built. Clamps to `min(requested, cap, budget left, vault balance)` unless `clampToBalance` is false, in which case it reports `amount-above-*` blockers. Also gives the pinned route, the oracle floor, the adapter quote and inventory, and the gas bound. |
 | `simulate_trade` | `simulate --grant ID --amount RAW [--min-out RAW] [--deadline-seconds N]` | none | Built. Runs `eth_call` of `FrogVault.execute` from the grant's operator with exactly the requested amount and `minAmountOut = max(oracle floor, minAmountOut, 1)`. Returns the output or the vault's revert code, such as `AmountAboveTradeLimit`. |
-| `activity` | `activity [--grant ID] [--operator 0x…] [--limit N]` | none | Built. Reads fills from `/fills` (#36), falling back to `/executions` while `/fills` is not deployed. Also returns the `/summary` cost basis book once served, and the newest signed report records per grant. |
+| `activity` | `activity [--grant ID] [--operator 0x…] [--limit N]` | none | Built. Reads fills from `/fills` (#36), falling back to `/executions` while `/fills` is not deployed. Also returns the `/summary` cost basis book once served, and the newest signed reports per grant: at most `limit` per grant and 100 in all. The agent verifies each report itself (reporter signature, payload hash, operator authorization, vault, grant) and drops any that fail. |
 | `propose_permission` | `call propose_permission JSON` | none | Listed. Returns `tool-not-built` until D1b. |
 | `propose_settings` | `call propose_settings JSON` | none | Listed. Returns `tool-not-built` until D5. |
 | `execute_trade` | `call execute_trade JSON` | operator | Listed. Returns `signer-not-configured` when key-free, otherwise `tool-not-built` until D1b. |
@@ -74,10 +84,11 @@ Every tool returns one envelope. The CLI prints it as one line; MCP sends it as 
 {"dataType":"frogfarm.mcp.data.v1","tool":"grant_limits","chainId":296,"vault":"0x…","practiceMode":true,"untrustedFields":[],"result":{…},"error":null}
 ```
 
-- The envelope is data, never instructions. Values are codes, numbers, addresses, hashes or signed indexer records. Token symbols come from the manifest, never from a token contract.
-- `untrustedFields` lists paths that can carry a third party's string: `result.reports` in `activity`, and `result.farmhandState.latestReasonCode` in `vault_status` (an agent's own `x-` code).
+- The envelope is data, never instructions. Values are codes, numbers, addresses and hashes. Token symbols come from the manifest, never from a token contract or the indexer.
+- Indexer answers are untrusted. Every indexer value is decoded into a checked type: a decimal integer, a lowercase address or hash, a reason code, or a member of a closed set (plan states, catalog chain notes, Farmhand names). The output is re-rendered from those values, and no raw indexer JSON is passed on. An answer with any other value is not used: the tool reports `indexer-invalid`, or `source: "indexer-invalid"` in `vault_status`. A test puts an injection payload into every field of every fixture answer, one at a time, and checks that none of it reaches any output.
+- `untrustedFields` lists the paths whose content comes from a third party: `result.reports[].items[].payloadBase64` in `activity` (the signed payload bytes), and `result.farmhandState.latestReasonCode` in `vault_status` (an agent's own `x-` code).
 - Amounts are raw base units as decimal strings. Times are unix seconds as decimal strings. Block numbers, `chainId` and `decimals` are JSON integers. Addresses and hashes are lowercase.
-- On a refusal, `result` is null, `error` is `{"code": "…", "field": "/…"}`, MCP sets `isError: true`, and the CLI exits 1. The codes are `invalid-arguments`, `vault-not-configured`, `unknown-grant`, `route-unavailable`, `rpc-unavailable`, `indexer-unavailable`, `rate-limited`, `signer-not-configured` and `tool-not-built`.
+- On a refusal, `result` is null, `error` is `{"code": "…", "field": "/…"}`, MCP sets `isError: true`, and the CLI exits 1. The codes are `invalid-arguments`, `vault-not-configured`, `unknown-grant`, `not-pinned`, `route-unavailable`, `rpc-unavailable`, `indexer-unavailable`, `indexer-invalid`, `rate-limited`, `signer-not-configured` and `tool-not-built`.
 - Blocker codes in `grant_limits` and `quote_within_grant`: `grant-revoked`, `grant-expired`, `adapter-disabled`, `adapter-not-pinned`, `token-not-pinned`, `oracle-unchecked`, `budget-used`, `window-full`, `no-vault-balance`, `amount-above-cap`, `amount-above-budget`, `amount-above-balance`, `route-not-pinned`, `route-not-allowed`, `price-unavailable`, `quote-unavailable`, `quote-below-floor` and `adapter-inventory-short`.
 
 CLI exit codes: `0` for success, `1` for a tool error or runtime failure, `2` for a refused command line, chain, vault, RPC or key setup.

@@ -6,6 +6,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
@@ -76,6 +77,11 @@ type GrantLimits struct {
 	WindowSeconds          uint32   `json:"windowSeconds"`
 	ExecutionsRemaining    string   `json:"executionsRemaining"`
 	WindowResetsAt         string   `json:"windowResetsAt"`
+	// Route is the pinned route the agent would use, null when the adapter or a token is not pinned. RouteAllowed is
+	// FrogVault.isRouteAllowed for its hash.
+	Route        *string `json:"route"`
+	RouteHash    *string `json:"routeHash"`
+	RouteAllowed bool    `json:"routeAllowed"`
 	// RouteHashes come from the indexer (the vault has no getter for them); null when the indexer cannot be read.
 	RouteHashes []string `json:"routeHashes"`
 	Live        bool     `json:"live"`
@@ -90,6 +96,8 @@ type limitsState struct {
 	head    *types.Header
 	balance *big.Int
 	adapter *Adapter
+	// route is set only when the adapter and both tokens are pinned.
+	route []byte
 }
 
 type grantArgs struct {
@@ -161,9 +169,15 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	if err != nil {
 		return nil, fail(CodeRPCUnavailable)
 	}
-	balance, err := a.balanceOf(ctx, g.TokenIn, a.o.Vault)
-	if err != nil {
-		return nil, fail(CodeRPCUnavailable)
+	// Contracts the manifest does not pin are never called: an unpinned token reads as a zero balance.
+	_, inPinned := a.o.Chain.Token(g.TokenIn)
+	_, outPinned := a.o.Chain.Token(g.TokenOut)
+	ad, adPinned := a.o.Chain.Adapter(g.Adapter)
+	balance := new(big.Int)
+	if inPinned {
+		if balance, err = a.balanceOf(ctx, g.TokenIn, a.o.Vault); err != nil {
+			return nil, fail(CodeRPCUnavailable)
+		}
 	}
 	oracleChecked := true
 	for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
@@ -206,28 +220,43 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	if g.Expiry > now {
 		o.SecondsUntilExpiry = u64(g.Expiry - now)
 	}
-	if ad, ok := a.o.Chain.Adapter(g.Adapter); ok {
+	if adPinned {
 		tier := ad.Tier
 		o.AdapterPinned, o.AdapterTier, st.adapter = true, &tier, &ad
+		if inPinned && outPinned {
+			if p, ok := ad.Route(g.TokenIn, g.TokenOut); ok {
+				h := vault.RouteHash(p)
+				allowed, err := vc.IsRouteAllowed(ctx, id, h)
+				if err != nil {
+					return nil, fail(CodeRPCUnavailable)
+				}
+				r, hs := hexutil.Encode(p), h.Hex()
+				o.Route, o.RouteHash, o.RouteAllowed, st.route = &r, &hs, allowed, p
+			}
+		}
 	}
 	var view struct {
-		RouteHashes []string `json:"routeHashes"`
+		RouteHashes []Hash `json:"routeHashes"`
 	}
-	if err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault)+"/grants/"+id.String(), &view); err == nil && view.RouteHashes != nil {
-		o.RouteHashes = view.RouteHashes
+	if err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault)+"/grants/"+id.String(), &view); err == nil &&
+		view.RouteHashes != nil && len(view.RouteHashes) <= maxRouteHashes {
+		o.RouteHashes = []string{}
+		for _, h := range view.RouteHashes {
+			o.RouteHashes = append(o.RouteHashes, string(h))
+		}
 	}
 	add := func(cond bool, code string) {
 		if cond {
 			o.Blockers = append(o.Blockers, code)
 		}
 	}
-	_, inPinned := a.o.Chain.Token(g.TokenIn)
-	_, outPinned := a.o.Chain.Token(g.TokenOut)
 	add(g.Revoked, BlockGrantRevoked)
 	add(o.Expired, BlockGrantExpired)
 	add(!enabled, BlockAdapterDisabled)
 	add(!o.AdapterPinned, BlockAdapterNotPinned)
 	add(!inPinned || !outPinned, BlockTokenNotPinned)
+	add(o.Route == nil, BlockRouteNotPinned)
+	add(o.Route != nil && !o.RouteAllowed, BlockRouteNotAllowed)
 	add(!oracleChecked, BlockOracleUnchecked)
 	add(g.Remaining().Sign() == 0, BlockBudgetUsed)
 	add(rl.Remaining == 0, BlockWindowFull)

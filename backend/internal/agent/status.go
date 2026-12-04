@@ -3,9 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"slices"
-	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -25,6 +25,8 @@ const (
 	SourceSummary     = "summary"
 	SourceFallback    = "fallback"
 	SourceUnavailable = "unavailable"
+	// SourceInvalid means the indexer answered with a value outside the read API's types; nothing of it is used.
+	SourceInvalid = "indexer-invalid"
 )
 
 // Balance is one pinned token in the vault.
@@ -118,22 +120,31 @@ type ManifestSource struct {
 	Factory string `json:"factory"`
 }
 
+// indexerGrant is a grant as /v1/vaults/{v}/grants serves it, decoded into checked types. Fields the agent does not
+// use are ignored.
 type indexerGrant struct {
-	GrantID              string          `json:"grantId"`
-	Operator             common.Address  `json:"operator"`
-	Adapter              common.Address  `json:"adapter"`
-	TokenIn              common.Address  `json:"tokenIn"`
-	TokenOut             common.Address  `json:"tokenOut"`
-	MaxAmountPerTrade    string          `json:"maxAmountPerTrade"`
-	TotalBudget          string          `json:"totalBudget"`
-	Spent                string          `json:"spent"`
-	Expiry               uint64          `json:"expiry"`
-	Revoked              bool            `json:"revoked"`
-	CurrentAuthorization json.RawMessage `json:"currentAuthorization"`
+	GrantID              GrantID   `json:"grantId"`
+	Operator             Address   `json:"operator"`
+	Adapter              Address   `json:"adapter"`
+	TokenIn              Address   `json:"tokenIn"`
+	TokenOut             Address   `json:"tokenOut"`
+	MaxAmountPerTrade    Uint      `json:"maxAmountPerTrade"`
+	TotalBudget          Uint      `json:"totalBudget"`
+	Spent                Uint      `json:"spent"`
+	Expiry               uint64    `json:"expiry"`
+	RouteHashes          []Hash    `json:"routeHashes"`
+	Revoked              bool      `json:"revoked"`
+	CurrentAuthorization *struct{} `json:"currentAuthorization"`
 }
 
-// maxGrantPages bounds how many indexer pages of grants one call reads.
-const maxGrantPages = 4
+func (g indexerGrant) operator() common.Address { return common.HexToAddress(string(g.Operator)) }
+
+// Bounds on indexer lists.
+const (
+	maxGrantPages  = 4
+	grantPageLimit = 200
+	maxRouteHashes = 16
+)
 
 // listGrants reads every grant of the vault from the indexer, oldest first.
 func (a *Agent) listGrants(ctx context.Context) ([]indexerGrant, error) {
@@ -144,13 +155,24 @@ func (a *Agent) listGrants(ctx context.Context) ([]indexerGrant, error) {
 			Items      []indexerGrant `json:"items"`
 			NextOffset *int           `json:"nextOffset"`
 		}
-		path := "/v1/vaults/" + hexAddr(a.o.Vault) + "/grants?limit=200&offset=" + itoa(offset)
+		path := "/v1/vaults/" + hexAddr(a.o.Vault) + "/grants?limit=" + itoa(grantPageLimit) + "&offset=" + itoa(offset)
 		if err := a.o.Indexer.get(ctx, path, &page); err != nil {
 			return nil, err
+		}
+		if len(page.Items) > grantPageLimit {
+			return nil, errInvalid
+		}
+		for _, g := range page.Items {
+			if len(g.RouteHashes) > maxRouteHashes {
+				return nil, errInvalid
+			}
 		}
 		all = append(all, page.Items...)
 		if page.NextOffset == nil {
 			break
+		}
+		if *page.NextOffset <= offset {
+			return nil, errInvalid
 		}
 		offset = *page.NextOffset
 	}
@@ -159,29 +181,55 @@ func (a *Agent) listGrants(ctx context.Context) ([]indexerGrant, error) {
 
 func itoa(n int) string { return big.NewInt(int64(n)).String() }
 
+// summaryDoc is the part of summary.v1 the agent reads, in checked types.
 type summaryDoc struct {
-	ChainNote *string `json:"chainNote"`
+	ChainNote *ChainNote `json:"chainNote"`
 	Plan      *struct {
-		PlanID    string    `json:"planId"`
-		Kind      string    `json:"kind"`
-		Farmhand  *string   `json:"farmhand"`
-		State     string    `json:"state"`
-		Activity  *string   `json:"activity"`
-		EndReason *string   `json:"endReason"`
-		Liveness  *Liveness `json:"liveness"`
-		Latest    *struct {
-			ReasonCode string `json:"reasonCode"`
+		PlanID    Hash          `json:"planId"`
+		Kind      PlanKind      `json:"kind"`
+		Farmhand  *Farmhand     `json:"farmhand"`
+		State     PlanState     `json:"state"`
+		Activity  *PlanActivity `json:"activity"`
+		EndReason *EndReason    `json:"endReason"`
+		Liveness  *struct {
+			Status      LivenessStatus `json:"status"`
+			LastCheckAt *UnixTime      `json:"lastCheckAt"`
+			NextCheckAt *UnixTime      `json:"nextCheckAt"`
+		} `json:"liveness"`
+		Latest *struct {
+			ReasonCode ReasonCode `json:"reasonCode"`
 		} `json:"latest"`
-		Assets []json.RawMessage `json:"assets"`
+		Assets []summaryAsset `json:"assets"`
 	} `json:"plan"`
 }
+
+// maxSummaryAssets is summary.v1's maxItems for plan.assets.
+const maxSummaryAssets = 16
 
 func (a *Agent) summary(ctx context.Context) (*summaryDoc, error) {
 	var s summaryDoc
 	if err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault)+"/summary", &s); err != nil {
 		return nil, err
 	}
+	if s.Plan != nil {
+		if len(s.Plan.Assets) > maxSummaryAssets {
+			return nil, errInvalid
+		}
+		for _, as := range s.Plan.Assets {
+			if !as.valid() {
+				return nil, errInvalid
+			}
+		}
+	}
 	return &s, nil
+}
+
+func strPtr[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	s := string(*v)
+	return &s
 }
 
 func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *ToolError) {
@@ -213,11 +261,11 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 		return nil, terr
 	}
 	var known struct {
-		Address string `json:"address"`
+		Address Address `json:"address"`
 	}
 	switch err := a.o.Indexer.get(ctx, "/v1/vaults/"+hexAddr(a.o.Vault), &known); {
 	case err == nil:
-		v := strings.EqualFold(known.Address, a.o.Vault.Hex())
+		v := string(known.Address) == hexAddr(a.o.Vault)
 		out.FactoryVerified = &v
 	case isIndexerCode(err, "unknown-vault"):
 		v := false
@@ -226,26 +274,29 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 
 	fs := FarmhandState{Source: SourceUnavailable, ActiveAgentKind: "none", ActiveOperators: []string{}}
 	grants, gerr := a.listGrants(ctx)
+	if errors.Is(gerr, errInvalid) {
+		fs.Source = SourceInvalid
+	}
 	if gerr == nil {
 		out.Grants = []GrantRow{}
 		var house, other bool
 		for _, g := range grants {
 			live := !g.Revoked && g.Expiry >= head.Time
 			out.Grants = append(out.Grants, GrantRow{
-				GrantID: g.GrantID, Operator: hexAddr(g.Operator), OperatorKind: a.operatorKind(g.Operator),
-				Adapter: hexAddr(g.Adapter), TokenIn: hexAddr(g.TokenIn), TokenOut: hexAddr(g.TokenOut),
-				MaxAmountPerTradeRaw: g.MaxAmountPerTrade, TotalBudgetRaw: g.TotalBudget, SpentRaw: g.Spent,
+				GrantID: string(g.GrantID), Operator: string(g.Operator), OperatorKind: a.operatorKind(g.operator()),
+				Adapter: string(g.Adapter), TokenIn: string(g.TokenIn), TokenOut: string(g.TokenOut),
+				MaxAmountPerTradeRaw: string(g.MaxAmountPerTrade), TotalBudgetRaw: string(g.TotalBudget), SpentRaw: string(g.Spent),
 				Expiry: u64(g.Expiry), Revoked: g.Revoked, Live: live,
-				ReporterAuthorized: len(g.CurrentAuthorization) > 0 && string(g.CurrentAuthorization) != "null",
+				ReporterAuthorized: g.CurrentAuthorization != nil,
 			})
 			if !live {
 				continue
 			}
-			op := hexAddr(g.Operator)
+			op := string(g.Operator)
 			if !slices.Contains(fs.ActiveOperators, op) {
 				fs.ActiveOperators = append(fs.ActiveOperators, op)
 			}
-			if a.o.Chain.IsHouseOperator(g.Operator) {
+			if a.o.Chain.IsHouseOperator(g.operator()) {
 				house = true
 			} else {
 				other = true
@@ -261,16 +312,22 @@ func (a *Agent) vaultStatus(ctx context.Context, args json.RawMessage) (any, *To
 		}
 		fs.Source = SourceFallback
 	}
-	if s, err := a.summary(ctx); err == nil {
+	switch s, err := a.summary(ctx); {
+	case err == nil:
 		fs.Source = SourceSummary
-		fs.ChainNote = s.ChainNote
+		fs.ChainNote = strPtr(s.ChainNote)
 		if p := s.Plan; p != nil {
-			fs.PlanID, fs.PlanKind, fs.Farmhand = &p.PlanID, &p.Kind, p.Farmhand
-			fs.StatusCode, fs.Activity, fs.EndReason, fs.Liveness = &p.State, p.Activity, p.EndReason, p.Liveness
+			fs.PlanID, fs.PlanKind, fs.Farmhand = strPtr(&p.PlanID), strPtr(&p.Kind), strPtr(p.Farmhand)
+			fs.StatusCode, fs.Activity, fs.EndReason = strPtr(&p.State), strPtr(p.Activity), strPtr(p.EndReason)
+			if l := p.Liveness; l != nil {
+				fs.Liveness = &Liveness{Status: string(l.Status), LastCheckAt: strPtr(l.LastCheckAt), NextCheckAt: strPtr(l.NextCheckAt)}
+			}
 			if p.Latest != nil {
-				fs.LatestReasonCode = &p.Latest.ReasonCode
+				fs.LatestReasonCode = strPtr(&p.Latest.ReasonCode)
 			}
 		}
+	case errors.Is(err, errInvalid):
+		fs.Source = SourceInvalid
 	}
 	out.FarmhandState = fs
 	if op := a.o.Keys.Operator(); op != nil {

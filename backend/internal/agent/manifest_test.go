@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -223,5 +224,25 @@ func TestAdapterRoute(t *testing.T) {
 	b, _ := Pinned().Select(84532, true)
 	if _, ok := b.Adapters[0].Route(usdc, btc); ok {
 		t.Fatal("unpinned v3 route built")
+	}
+}
+
+// ChainNotes are exactly the catalog's chain-level codes.
+func TestChainNotesMatchCatalog(t *testing.T) {
+	var cat struct {
+		Plan map[string]json.RawMessage `json:"plan"`
+	}
+	readJSON(t, "schemas/reports/catalog.json", &cat)
+	var want []string
+	for code := range cat.Plan {
+		if strings.HasPrefix(code, "chain-") {
+			want = append(want, code)
+		}
+	}
+	slices.Sort(want)
+	got := slices.Clone(ChainNotes)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("ChainNotes = %v, catalog chain codes = %v", got, want)
 	}
 }

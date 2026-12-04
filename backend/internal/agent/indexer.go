@@ -24,13 +24,22 @@ type Indexer struct {
 	client *http.Client
 }
 
-// NewIndexer returns a reader for base, a pinned readApiUrl. client may be nil.
+// IndexerRequestTimeout bounds one read API request.
+const IndexerRequestTimeout = 15 * time.Second
+
+// NewIndexer returns a reader for base, a pinned readApiUrl. client may be nil. Whatever client is given, the reader
+// refuses every redirect, so an answer can only come from the pinned host.
 func NewIndexer(base string, client *http.Client) *Indexer {
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+	c := http.Client{Timeout: IndexerRequestTimeout}
+	if client != nil {
+		c = *client
 	}
-	return &Indexer{base: strings.TrimRight(base, "/"), client: client}
+	c.CheckRedirect = refuseRedirect
+	return &Indexer{base: strings.TrimRight(base, "/"), client: &c}
 }
+
+// refuseRedirect stops at the first 3xx, which get then treats as unavailable.
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // IndexerError is a non-200 answer. Code is the read API's error code, such as unknown-vault, unknown-grant, or
 // not-found for a route the deployed indexer does not serve yet.
@@ -60,6 +69,9 @@ func (ix *Indexer) get(ctx context.Context, path string, out any) error {
 	if err != nil || len(body) > maxIndexerBody {
 		return errUnavailable
 	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return errUnavailable
+	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct {
 			Error string `json:"error"`
@@ -71,9 +83,17 @@ func (ix *Indexer) get(ctx context.Context, path string, out any) error {
 		return &IndexerError{Status: resp.StatusCode, Code: e.Error}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return errUnavailable
+		return errInvalid
 	}
 	return nil
+}
+
+// indexerCode maps a read failure to a tool error code.
+func indexerCode(err error) *ToolError {
+	if errors.Is(err, errInvalid) {
+		return fail(CodeIndexerInvalid)
+	}
+	return fail(CodeIndexerUnavailable)
 }
 
 // notServed reports whether err means the deployed indexer has no such route yet, as opposed to an unknown vault or

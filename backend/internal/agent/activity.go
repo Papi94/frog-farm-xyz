@@ -2,13 +2,17 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
+
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 )
 
 // Fill sources.
@@ -17,11 +21,17 @@ const (
 	FillsFromExecutions = "executions"
 )
 
-// maxActivityGrants is the indexer's MaxFillGrants: the most grants one fills request may list.
-const maxActivityGrants = 16
-
-// DefaultActivityLimit is the default number of fills and of reports per grant.
-const DefaultActivityLimit = 25
+// Bounds on activity.
+const (
+	// maxActivityGrants is the indexer's MaxFillGrants: the most grants one fills request may list.
+	maxActivityGrants = 16
+	// DefaultActivityLimit is the default number of fills and of reports per grant.
+	DefaultActivityLimit = 25
+	// MaxActivityReports caps the report records in one answer across all grants.
+	MaxActivityReports = 100
+	// maxLedgerFills bounds a /fills answer.
+	maxLedgerFills = 10_000
+)
 
 // ActivityFill is one Executed event.
 type ActivityFill struct {
@@ -46,11 +56,148 @@ type GrantTotals struct {
 	AmountOut string `json:"amountOut"`
 }
 
-// GrantReports are the newest signed report records of one grant, oldest first, exactly as the indexer serves them.
+// ReportItem is one signed report whose reporter signature, payload hash, and operator authorization the agent
+// verified itself. Every field is re-rendered from the verified values. PayloadBase64 holds the signed payload bytes;
+// they are the reporter's own words and are untrusted.
+type ReportItem struct {
+	GrantID       string `json:"grantId"`
+	Sequence      string `json:"sequence"`
+	IssuedAt      string `json:"issuedAt"`
+	Kind          string `json:"kind"`
+	Operator      string `json:"operator"`
+	Reporter      string `json:"reporter"`
+	PayloadHash   string `json:"payloadHash"`
+	Signature     string `json:"signature"`
+	PayloadBase64 string `json:"payloadBase64"`
+}
+
+// GrantReports are the newest verified report records of one grant, oldest first. Dropped counts records the agent
+// could not verify; they are left out.
 type GrantReports struct {
-	GrantID string            `json:"grantId"`
-	Total   int               `json:"total"`
-	Items   []json.RawMessage `json:"items"`
+	GrantID string       `json:"grantId"`
+	Total   int          `json:"total"`
+	Dropped int          `json:"dropped"`
+	Items   []ReportItem `json:"items"`
+}
+
+// Book is summary.v1's costbasis book, re-rendered from checked values.
+type Book struct {
+	Fills                int     `json:"fills"`
+	Fingerprint          string  `json:"fingerprint"`
+	Units                string  `json:"units"`
+	Cost                 string  `json:"cost"`
+	Bought               string  `json:"bought"`
+	Sold                 string  `json:"sold"`
+	Realized             string  `json:"realized"`
+	AvgCostE8            *string `json:"avgCostE8"`
+	BasisE8              *string `json:"basisE8"`
+	ValueE8              *string `json:"valueE8"`
+	UpBps                *string `json:"upBps"`
+	ResultSinceHireUsdE6 string  `json:"resultSinceHireUsdE6"`
+	VaultHoldsRaw        string  `json:"vaultHoldsRaw"`
+	Oversell             bool    `json:"oversell"`
+}
+
+// TakeProfit is summary.v1's Trench Digger take-profit progress.
+type TakeProfit struct {
+	UpPct         int    `json:"upPct"`
+	TargetBps     string `json:"targetBps"`
+	Reached       bool   `json:"reached"`
+	SellAmountRaw string `json:"sellAmountRaw"`
+	Finished      bool   `json:"finished"`
+}
+
+// AssetPrice is the cached Chainlink round the book was valued at.
+type AssetPrice struct {
+	AssetE8   string `json:"assetE8"`
+	StableE8  string `json:"stableE8"`
+	RoundID   string `json:"roundId"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// CostBasisAsset is one plan asset's book. Token symbols and decimals come from the manifest.
+type CostBasisAsset struct {
+	Asset      TokenRef    `json:"asset"`
+	Stable     TokenRef    `json:"stable"`
+	Book       *Book       `json:"book"`
+	TakeProfit *TakeProfit `json:"takeProfit"`
+	Price      *AssetPrice `json:"price"`
+}
+
+type summaryAsset struct {
+	Asset struct {
+		Address Address `json:"address"`
+	} `json:"asset"`
+	Stable struct {
+		Address Address `json:"address"`
+	} `json:"stable"`
+	Book *struct {
+		Fills                int   `json:"fills"`
+		Fingerprint          Hash  `json:"fingerprint"`
+		Units                Uint  `json:"units"`
+		Cost                 Uint  `json:"cost"`
+		Bought               Uint  `json:"bought"`
+		Sold                 Uint  `json:"sold"`
+		Realized             Int   `json:"realized"`
+		AvgCostE8            *Uint `json:"avgCostE8"`
+		BasisE8              *Uint `json:"basisE8"`
+		ValueE8              *Uint `json:"valueE8"`
+		UpBps                *Int  `json:"upBps"`
+		ResultSinceHireUsdE6 Int   `json:"resultSinceHireUsdE6"`
+		VaultHoldsRaw        Uint  `json:"vaultHoldsRaw"`
+		Oversell             bool  `json:"oversell"`
+	} `json:"book"`
+	TakeProfit *struct {
+		UpPct         int  `json:"upPct"`
+		TargetBps     Uint `json:"targetBps"`
+		Reached       bool `json:"reached"`
+		SellAmountRaw Uint `json:"sellAmountRaw"`
+		Finished      bool `json:"finished"`
+	} `json:"takeProfit"`
+	Price *struct {
+		AssetE8   Uint     `json:"assetE8"`
+		StableE8  Uint     `json:"stableE8"`
+		RoundID   Uint     `json:"roundId"`
+		UpdatedAt UnixTime `json:"updatedAt"`
+	} `json:"price"`
+}
+
+// valid checks the integer ranges the string types cannot.
+func (s summaryAsset) valid() bool {
+	if s.Asset.Address == "" || s.Stable.Address == "" {
+		return false
+	}
+	if s.Book != nil && (s.Book.Fills < 0 || s.Book.Fills > maxLedgerFills) {
+		return false
+	}
+	if s.TakeProfit != nil && (s.TakeProfit.UpPct < 5 || s.TakeProfit.UpPct > 500) {
+		return false
+	}
+	return true
+}
+
+func (a *Agent) costBasisAsset(s summaryAsset) CostBasisAsset {
+	out := CostBasisAsset{
+		Asset:  a.tokenRef(common.HexToAddress(string(s.Asset.Address))),
+		Stable: a.tokenRef(common.HexToAddress(string(s.Stable.Address))),
+	}
+	if b := s.Book; b != nil {
+		out.Book = &Book{
+			Fills: b.Fills, Fingerprint: string(b.Fingerprint), Units: string(b.Units), Cost: string(b.Cost),
+			Bought: string(b.Bought), Sold: string(b.Sold), Realized: string(b.Realized),
+			AvgCostE8: strPtr(b.AvgCostE8), BasisE8: strPtr(b.BasisE8), ValueE8: strPtr(b.ValueE8), UpBps: strPtr(b.UpBps),
+			ResultSinceHireUsdE6: string(b.ResultSinceHireUsdE6), VaultHoldsRaw: string(b.VaultHoldsRaw), Oversell: b.Oversell,
+		}
+	}
+	if t := s.TakeProfit; t != nil {
+		out.TakeProfit = &TakeProfit{UpPct: t.UpPct, TargetBps: string(t.TargetBps), Reached: t.Reached,
+			SellAmountRaw: string(t.SellAmountRaw), Finished: t.Finished}
+	}
+	if p := s.Price; p != nil {
+		out.Price = &AssetPrice{AssetE8: string(p.AssetE8), StableE8: string(p.StableE8), RoundID: string(p.RoundID),
+			UpdatedAt: string(p.UpdatedAt)}
+	}
+	return out
 }
 
 // Activity is the activity result.
@@ -65,10 +212,12 @@ type Activity struct {
 	Fills        []ActivityFill `json:"fills"`
 	// Totals is null when the fallback could not read every fill.
 	Totals []GrantTotals `json:"totals"`
-	// CostBasis is summary.v1 plan.assets verbatim: the indexer's costbasis book. null until /summary is served.
-	CostBasis       []json.RawMessage `json:"costBasis"`
-	CostBasisSource string            `json:"costBasisSource"`
-	Reports         []GrantReports    `json:"reports"`
+	// CostBasis is the indexer's costbasis book per plan asset (summary.v1 plan.assets). null until /summary is served.
+	CostBasis       []CostBasisAsset `json:"costBasis"`
+	CostBasisSource string           `json:"costBasisSource"`
+	Reports         []GrantReports   `json:"reports"`
+	// ReportsTruncated is set when MaxActivityReports cut the reports short.
+	ReportsTruncated bool `json:"reportsTruncated"`
 }
 
 type activityArgs struct {
@@ -89,7 +238,7 @@ func (a *Agent) activity(ctx context.Context, args json.RawMessage) (any, *ToolE
 	}
 	grants, err := a.listGrants(ctx)
 	if err != nil {
-		return nil, fail(CodeIndexerUnavailable)
+		return nil, indexerCode(err)
 	}
 	var ids []string
 	switch {
@@ -97,7 +246,7 @@ func (a *Agent) activity(ctx context.Context, args json.RawMessage) (any, *ToolE
 		if _, terr := grantID(in.GrantID); terr != nil {
 			return nil, terr
 		}
-		if !slices.ContainsFunc(grants, func(g indexerGrant) bool { return g.GrantID == in.GrantID }) {
+		if !slices.ContainsFunc(grants, func(g indexerGrant) bool { return string(g.GrantID) == in.GrantID }) {
 			return nil, &ToolError{Code: CodeUnknownGrant, Field: "/grantId"}
 		}
 		ids = []string{in.GrantID}
@@ -110,8 +259,8 @@ func (a *Agent) activity(ctx context.Context, args json.RawMessage) (any, *ToolE
 			op = a.o.Keys.Operator()
 		}
 		for _, g := range grants {
-			if op == nil || g.Operator == *op {
-				ids = append(ids, g.GrantID)
+			if (op == nil || g.operator() == *op) && !slices.Contains(ids, string(g.GrantID)) {
+				ids = append(ids, string(g.GrantID))
 			}
 		}
 	}
@@ -129,19 +278,30 @@ func (a *Agent) activity(ctx context.Context, args json.RawMessage) (any, *ToolE
 	if terr := a.fills(ctx, ids, limit, &out); terr != nil {
 		return nil, terr
 	}
+	budget := MaxActivityReports
 	for _, id := range ids {
-		r, terr := a.reports(ctx, id, limit)
+		r, terr := a.reports(ctx, id, min(limit, budget))
 		if terr != nil {
 			return nil, terr
 		}
+		budget -= len(r.Items)
 		out.Reports = append(out.Reports, r)
-	}
-	if s, err := a.summary(ctx); err == nil {
-		out.CostBasisSource = SourceSummary
-		out.CostBasis = []json.RawMessage{}
-		if s.Plan != nil {
-			out.CostBasis = append(out.CostBasis, s.Plan.Assets...)
+		if budget <= 0 {
+			out.ReportsTruncated = id != ids[len(ids)-1]
+			break
 		}
+	}
+	switch s, err := a.summary(ctx); {
+	case err == nil:
+		out.CostBasisSource = SourceSummary
+		out.CostBasis = []CostBasisAsset{}
+		if s.Plan != nil {
+			for _, as := range s.Plan.Assets {
+				out.CostBasis = append(out.CostBasis, a.costBasisAsset(as))
+			}
+		}
+	case errors.Is(err, errInvalid):
+		out.CostBasisSource = SourceInvalid
 	}
 	return out, nil
 }
@@ -156,61 +316,81 @@ func sortIDs(ids []string) {
 	})
 }
 
+type grantTotalsDoc struct {
+	GrantID   GrantID `json:"grantId"`
+	Count     int     `json:"count"`
+	AmountIn  Uint    `json:"amountIn"`
+	AmountOut Uint    `json:"amountOut"`
+}
+
 type ledgerDoc struct {
-	IndexedBlock uint64        `json:"indexedBlock"`
-	Count        int           `json:"count"`
-	Fingerprint  string        `json:"fingerprint"`
-	ByGrant      []GrantTotals `json:"byGrant"`
+	IndexedBlock uint64           `json:"indexedBlock"`
+	Count        int              `json:"count"`
+	Fingerprint  Hash             `json:"fingerprint"`
+	ByGrant      []grantTotalsDoc `json:"byGrant"`
 	Fills        []struct {
-		GrantID   string         `json:"grantId"`
-		TokenIn   common.Address `json:"tokenIn"`
-		TokenOut  common.Address `json:"tokenOut"`
-		AmountIn  string         `json:"amountIn"`
-		AmountOut string         `json:"amountOut"`
-		Block     uint64         `json:"block"`
-		BlockTime uint64         `json:"blockTime"`
-		TxHash    common.Hash    `json:"txHash"`
-		LogIndex  uint           `json:"logIndex"`
+		GrantID   GrantID `json:"grantId"`
+		TokenIn   Address `json:"tokenIn"`
+		TokenOut  Address `json:"tokenOut"`
+		AmountIn  Uint    `json:"amountIn"`
+		AmountOut Uint    `json:"amountOut"`
+		Block     uint64  `json:"block"`
+		BlockTime uint64  `json:"blockTime"`
+		TxHash    Hash    `json:"txHash"`
+		LogIndex  uint    `json:"logIndex"`
 	} `json:"fills"`
 }
 
 type executionDoc struct {
-	GrantID      string         `json:"grantId"`
-	TokenIn      common.Address `json:"tokenIn"`
-	TokenOut     common.Address `json:"tokenOut"`
-	AmountIn     string         `json:"amountIn"`
-	AmountOut    string         `json:"amountOut"`
-	MinAmountOut string         `json:"minAmountOut"`
-	Block        uint64         `json:"block"`
-	BlockTime    uint64         `json:"blockTime"`
-	TxHash       common.Hash    `json:"txHash"`
-	LogIndex     uint           `json:"logIndex"`
+	GrantID      GrantID `json:"grantId"`
+	TokenIn      Address `json:"tokenIn"`
+	TokenOut     Address `json:"tokenOut"`
+	AmountIn     Uint    `json:"amountIn"`
+	AmountOut    Uint    `json:"amountOut"`
+	MinAmountOut Uint    `json:"minAmountOut"`
+	Block        uint64  `json:"block"`
+	BlockTime    uint64  `json:"blockTime"`
+	TxHash       Hash    `json:"txHash"`
+	LogIndex     uint    `json:"logIndex"`
 }
 
 // executionPage is the most executions the fallback reads per grant.
 const executionPage = 200
 
 // fills reads the grants' fills from /fills, or from /executions when the deployed indexer does not serve /fills yet.
+// Only fills of the requested grants are kept.
 func (a *Agent) fills(ctx context.Context, ids []string, limit int, out *Activity) *ToolError {
 	base := "/v1/vaults/" + hexAddr(a.o.Vault)
 	var l ledgerDoc
 	err := a.o.Indexer.get(ctx, base+"/fills?grants="+strings.Join(ids, ","), &l)
 	switch {
 	case err == nil:
+		if l.Count < 0 || len(l.Fills) > maxLedgerFills || len(l.ByGrant) > maxActivityGrants {
+			return fail(CodeIndexerInvalid)
+		}
 		out.FillsSource = FillsFromLedger
 		out.FillCount = l.Count
-		fp, ib := l.Fingerprint, l.IndexedBlock
+		fp, ib := string(l.Fingerprint), l.IndexedBlock
 		out.Fingerprint, out.IndexedBlock = &fp, &ib
-		out.Totals = append([]GrantTotals{}, l.ByGrant...)
+		out.Totals = []GrantTotals{}
+		for _, t := range l.ByGrant {
+			if !slices.Contains(ids, string(t.GrantID)) || t.Count < 0 {
+				return fail(CodeIndexerInvalid)
+			}
+			out.Totals = append(out.Totals, GrantTotals{GrantID: string(t.GrantID), Count: t.Count, AmountIn: string(t.AmountIn), AmountOut: string(t.AmountOut)})
+		}
 		for _, f := range l.Fills[max(0, len(l.Fills)-limit):] {
+			if !slices.Contains(ids, string(f.GrantID)) {
+				return fail(CodeIndexerInvalid)
+			}
 			out.Fills = append(out.Fills, ActivityFill{
-				GrantID: f.GrantID, TxHash: f.TxHash.Hex(), Block: f.Block, BlockTime: u64(f.BlockTime), LogIndex: f.LogIndex,
-				TokenIn: hexAddr(f.TokenIn), TokenOut: hexAddr(f.TokenOut), AmountIn: f.AmountIn, AmountOut: f.AmountOut,
+				GrantID: string(f.GrantID), TxHash: string(f.TxHash), Block: f.Block, BlockTime: u64(f.BlockTime), LogIndex: f.LogIndex,
+				TokenIn: string(f.TokenIn), TokenOut: string(f.TokenOut), AmountIn: string(f.AmountIn), AmountOut: string(f.AmountOut),
 			})
 		}
 		return nil
 	case !notServed(err):
-		return fail(CodeIndexerUnavailable)
+		return indexerCode(err)
 	}
 	out.FillsSource = FillsFromExecutions
 	var all []executionDoc
@@ -222,13 +402,21 @@ func (a *Agent) fills(ctx context.Context, ids []string, limit int, out *Activit
 		}
 		path := base + "/executions?grantId=" + id + "&limit=" + itoa(executionPage)
 		if err := a.o.Indexer.get(ctx, path, &page); err != nil {
-			return fail(CodeIndexerUnavailable)
+			return indexerCode(err)
 		}
 		if page.Total > len(page.Items) {
 			complete = false
 			path += "&offset=" + itoa(page.Total-executionPage)
 			if err := a.o.Indexer.get(ctx, path, &page); err != nil {
-				return fail(CodeIndexerUnavailable)
+				return indexerCode(err)
+			}
+		}
+		if len(page.Items) > executionPage || page.Total < len(page.Items) {
+			return fail(CodeIndexerInvalid)
+		}
+		for _, e := range page.Items {
+			if string(e.GrantID) != id {
+				return fail(CodeIndexerInvalid)
 			}
 		}
 		out.FillCount += page.Total
@@ -246,51 +434,92 @@ func (a *Agent) fills(ctx context.Context, ids []string, limit int, out *Activit
 			t := GrantTotals{GrantID: id}
 			in, outSum := new(big.Int), new(big.Int)
 			for _, e := range all {
-				if e.GrantID != id {
+				if string(e.GrantID) != id {
 					continue
 				}
-				x, y := parseUint(e.AmountIn), parseUint(e.AmountOut)
-				if x == nil || y == nil {
-					return fail(CodeIndexerUnavailable)
-				}
 				t.Count++
-				in.Add(in, x)
-				outSum.Add(outSum, y)
+				in.Add(in, parseUint(string(e.AmountIn)))
+				outSum.Add(outSum, parseUint(string(e.AmountOut)))
 			}
 			t.AmountIn, t.AmountOut = in.String(), outSum.String()
 			out.Totals = append(out.Totals, t)
 		}
 	}
 	for _, e := range all[max(0, len(all)-limit):] {
-		min := e.MinAmountOut
+		min := string(e.MinAmountOut)
 		out.Fills = append(out.Fills, ActivityFill{
-			GrantID: e.GrantID, TxHash: e.TxHash.Hex(), Block: e.Block, BlockTime: u64(e.BlockTime), LogIndex: e.LogIndex,
-			TokenIn: hexAddr(e.TokenIn), TokenOut: hexAddr(e.TokenOut), AmountIn: e.AmountIn, AmountOut: e.AmountOut,
+			GrantID: string(e.GrantID), TxHash: string(e.TxHash), Block: e.Block, BlockTime: u64(e.BlockTime), LogIndex: e.LogIndex,
+			TokenIn: string(e.TokenIn), TokenOut: string(e.TokenOut), AmountIn: string(e.AmountIn), AmountOut: string(e.AmountOut),
 			MinAmountOut: &min,
 		})
 	}
 	return nil
 }
 
-// reports reads the newest limit report records of one grant. The read API pages oldest first, so it reads the total
-// and then the last page.
+// reportRecord is report-record.v1 as the read API serves it. The agent re-verifies each one.
+type reportRecord struct {
+	SchemaVersion string               `json:"schemaVersion"`
+	ChainID       uint64               `json:"chainId"`
+	Report        report.ReportMessage `json:"report"`
+	Signature     string               `json:"signature"`
+	PayloadBase64 string               `json:"payloadBase64"`
+	Authorization struct {
+		Authorization report.AuthorizationMessage `json:"authorization"`
+		Signature     string                      `json:"signature"`
+	} `json:"authorization"`
+}
+
+// verify checks the reporter's signature and payload hash, the operator's authorization of that reporter, and that
+// the record is for this chain, vault, and grant. It returns the item re-rendered from the verified values.
+func (a *Agent) verifyRecord(rec reportRecord, grant string) (ReportItem, bool) {
+	vr, err := report.ReportRequest{SchemaVersion: rec.SchemaVersion, ChainID: rec.ChainID, Report: rec.Report,
+		Signature: rec.Signature, PayloadBase64: rec.PayloadBase64}.Verify()
+	if err != nil {
+		return ReportItem{}, false
+	}
+	va, err := report.AuthorizationRequest{SchemaVersion: rec.SchemaVersion, ChainID: rec.ChainID,
+		Authorization: rec.Authorization.Authorization, Signature: rec.Authorization.Signature}.Verify()
+	if err != nil || report.Covers(va, vr) != nil {
+		return ReportItem{}, false
+	}
+	r := vr.Report
+	if vr.ChainID != a.o.Chain.ChainID || r.Vault != a.o.Vault || r.GrantID.String() != grant {
+		return ReportItem{}, false
+	}
+	return ReportItem{
+		GrantID: r.GrantID.String(), Sequence: u64(r.Sequence), IssuedAt: u64(r.IssuedAt), Kind: r.Kind,
+		Operator: hexAddr(r.Operator), Reporter: hexAddr(r.Reporter), PayloadHash: r.PayloadHash.Hex(),
+		Signature: "0x" + common.Bytes2Hex(vr.Signature[:]), PayloadBase64: base64.StdEncoding.EncodeToString(vr.Payload),
+	}, true
+}
+
+// reports reads the newest limit report records of one grant and keeps those that verify. The read API pages oldest
+// first, so it reads the total and then the last page.
 func (a *Agent) reports(ctx context.Context, id string, limit int) (GrantReports, *ToolError) {
 	path := "/v1/vaults/" + hexAddr(a.o.Vault) + "/grants/" + id + "/reports?limit=" + itoa(limit)
 	var page struct {
-		Items []json.RawMessage `json:"items"`
-		Total int               `json:"total"`
+		Items []reportRecord `json:"items"`
+		Total int            `json:"total"`
 	}
 	if err := a.o.Indexer.get(ctx, path, &page); err != nil {
-		return GrantReports{}, fail(CodeIndexerUnavailable)
+		return GrantReports{}, indexerCode(err)
 	}
 	if page.Total > len(page.Items) {
 		if err := a.o.Indexer.get(ctx, path+"&offset="+itoa(page.Total-limit), &page); err != nil {
-			return GrantReports{}, fail(CodeIndexerUnavailable)
+			return GrantReports{}, indexerCode(err)
 		}
 	}
-	items := page.Items
-	if items == nil {
-		items = []json.RawMessage{}
+	if page.Total < 0 {
+		return GrantReports{}, fail(CodeIndexerInvalid)
 	}
-	return GrantReports{GrantID: id, Total: page.Total, Items: items}, nil
+	recs := page.Items[max(0, len(page.Items)-limit):]
+	out := GrantReports{GrantID: id, Total: page.Total, Items: []ReportItem{}}
+	for _, rec := range recs {
+		if item, ok := a.verifyRecord(rec, id); ok {
+			out.Items = append(out.Items, item)
+		} else {
+			out.Dropped++
+		}
+	}
+	return out, nil
 }

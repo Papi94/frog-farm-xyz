@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/mcp"
@@ -69,14 +71,23 @@ func main() {
 	os.Exit(code)
 }
 
+// RPCRequestTimeout bounds one JSON-RPC request.
+const RPCRequestTimeout = 20 * time.Second
+
 // dialRPC connects to a pinned RPC URL and checks that it serves the chain.
 func dialRPC(ctx context.Context, chain agent.Chain, rpcURL string) (agent.ChainClient, error) {
 	dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	c, err := ethclient.DialContext(dctx, rpcURL)
+	// One request may take at most RPCRequestTimeout, and a redirect away from the pinned URL is refused.
+	httpClient := &http.Client{
+		Timeout:       RPCRequestTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("RPC redirect refused") },
+	}
+	rc, err := rpc.DialOptions(dctx, rpcURL, rpc.WithHTTPClient(httpClient))
 	if err != nil {
 		return nil, fmt.Errorf("dial RPC: %w", err)
 	}
+	c := ethclient.NewClient(rc)
 	id, err := c.ChainID(dctx)
 	if err != nil {
 		c.Close()
@@ -230,6 +241,11 @@ func run(ctx context.Context, args []string, d deps) int {
 	if err != nil {
 		fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
 		return exitTool
+	}
+
+	if err := ag.CheckKeys(ctx); err != nil {
+		fmt.Fprintln(d.stderr, "frogfarm-agent: keys:", err)
+		return exitUsage
 	}
 
 	if cmd == "mcp" {

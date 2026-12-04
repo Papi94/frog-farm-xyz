@@ -4,7 +4,9 @@ package agenttest
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -21,9 +23,11 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/market"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/report"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
@@ -33,7 +37,7 @@ var (
 	Vault       = common.HexToAddress("0xc27ee903d5dba3bb844a3aa15f303231ed9a1272")
 	Owner       = common.HexToAddress("0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9")
 	House       = common.HexToAddress("0x8959eCE1CC5B6B330598141D82258E96c45Fd05b")
-	BYOOperator = common.HexToAddress("0x00000000000000000000000000000000000b10a1")
+	BYOOperator = crypto.PubkeyToAddress(OperatorKey.PublicKey)
 	Adapter     = common.HexToAddress("0xcfe85927E3A426608A8a69B5e907aF6349E172Ee")
 	// The fixture tokens are low-entropy stand-ins for the pinned tUSDC and tWBTC, as in the S0 fixtures:
 	// the secret scanner flags real addresses under token keys in committed files.
@@ -42,6 +46,20 @@ var (
 	FeedUSDC = common.HexToAddress("0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5")
 	FeedBTC  = common.HexToAddress("0x058fE79CB5775d4b167920Ca6036B824805A9ABd")
 )
+
+// Fixture agent keys, derived from fixed labels so that signatures, and so the golden files, are deterministic.
+var (
+	OperatorKey = fixtureKey("frogfarm-agent fixture operator")
+	ReporterKey = fixtureKey("frogfarm-agent fixture reporter")
+)
+
+func fixtureKey(label string) *ecdsa.PrivateKey {
+	k, err := crypto.ToECDSA(crypto.Keccak256([]byte(label)))
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
 
 // Block is the fake head.
 const (
@@ -56,13 +74,24 @@ type Chain struct {
 	Grants map[int64]vault.Grant
 	// Calls counts CallContract by 4-byte selector name, and "eth_sendRawTransaction" if anything ever sends.
 	Calls map[string]int
+	// Targets counts CallContract by target address.
+	Targets map[common.Address]int
+	// Owner is the vault's owner().
+	Owner common.Address
+	// NoDeadline counts header reads whose context had no deadline.
+	NoDeadline int
 }
+
+// Unpinned is a token no manifest pins. Grant 3 buys it.
+var Unpinned = common.HexToAddress("0xbad0000000000000000000000000000000000003")
 
 // NewChain returns the fixture chain.
 func NewChain() *Chain {
 	exp := uint64(BlockTime + 3*86400)
 	return &Chain{
-		Calls: map[string]int{},
+		Calls:   map[string]int{},
+		Targets: map[common.Address]int{},
+		Owner:   Owner,
 		Grants: map[int64]vault.Grant{
 			1: {Operator: House, Adapter: Adapter, TokenIn: TUSDC, TokenOut: TWBTC, MaxAmountPerTrade: big.NewInt(100_000_000),
 				TotalBudget: big.NewInt(300_000_000), Spent: big.NewInt(50_000_000), Expiry: exp, Revoked: true,
@@ -70,6 +99,8 @@ func NewChain() *Chain {
 			2: {Operator: BYOOperator, Adapter: Adapter, TokenIn: TUSDC, TokenOut: TWBTC, MaxAmountPerTrade: big.NewInt(10_000_000),
 				TotalBudget: big.NewInt(30_000_000), Spent: big.NewInt(10_000_000), Expiry: exp,
 				MaxExecutionsPerWindow: 2, WindowSeconds: 21600, WindowStart: BlockTime - 600, ExecutionsInWindow: 1},
+			3: {Operator: BYOOperator, Adapter: Adapter, TokenIn: TUSDC, TokenOut: Unpinned, MaxAmountPerTrade: big.NewInt(10_000_000),
+				TotalBudget: big.NewInt(30_000_000), Spent: new(big.Int), Expiry: exp, MaxExecutionsPerWindow: 2, WindowSeconds: 21600},
 		},
 	}
 }
@@ -148,6 +179,9 @@ func (c *Chain) CallContract(_ context.Context, msg ethereum.CallMsg, _ *big.Int
 		return nil, errors.New("no target")
 	}
 	to := *msg.To
+	c.mu.Lock()
+	c.Targets[to]++
+	c.mu.Unlock()
 	switch {
 	case to == Vault:
 		m, args, err := find(vault.ABI, msg.Data)
@@ -194,7 +228,7 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 	}
 	switch m.Name {
 	case "owner":
-		return pack(m, Owner), nil
+		return pack(m, c.Owner), nil
 	case "getGrant":
 		g, _ := grant(0)
 		if g.MaxAmountPerTrade == nil {
@@ -245,7 +279,12 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 }
 
 // HeaderByNumber returns the fixed head.
-func (c *Chain) HeaderByNumber(context.Context, *big.Int) (*types.Header, error) {
+func (c *Chain) HeaderByNumber(ctx context.Context, _ *big.Int) (*types.Header, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		c.mu.Lock()
+		c.NoDeadline++
+		c.mu.Unlock()
+	}
 	return &types.Header{Number: big.NewInt(BlockNumber), Time: BlockTime}, nil
 }
 
@@ -292,11 +331,16 @@ func NewIndexer() (*Indexer, error) {
 		return nil, err
 	}
 	v := "/v1/vaults/" + strings.ToLower(Vault.Hex())
+	op := strings.ToLower(BYOOperator.Hex())
 	exp := fmt.Sprint(BlockTime + 3*86400)
 	grant1 := `{"grantId":"1","operator":"0x8959ece1cc5b6b330598141d82258e96c45fd05b","adapter":"0xcfe85927e3a426608a8a69b5e907af6349e172ee","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","maxAmountPerTrade":"100000000","totalBudget":"300000000","spent":"50000000","expiry":` + exp + `,"routeHashes":["0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"],"maxExecutionsPerWindow":4,"windowSeconds":21600,"executions":1,"createdBlock":43891193,"createdAt":1796328128,"createdTx":"0x36982d6f609ba147696252a4855deb5971bde6ec1339948df98ee4ffb05028a4","revoked":true,"revokedBlock":43891197,"revokedAt":1796328136,"revokedTx":"0xa5ff0170d169bcd8d8d8f2251a625df425d472016e3682f55833fcd332a3518e","currentAuthorization":null}`
-	grant2 := `{"grantId":"2","operator":"0x00000000000000000000000000000000000b10a1","adapter":"0xcfe85927e3a426608a8a69b5e907af6349e172ee","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","maxAmountPerTrade":"10000000","totalBudget":"30000000","spent":"10000000","expiry":` + exp + `,"routeHashes":["0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"],"maxExecutionsPerWindow":2,"windowSeconds":21600,"executions":1,"createdBlock":43921000,"createdAt":1796386000,"createdTx":"0x1111111111111111111111111111111111111111111111111111111111111111","revoked":false,"currentAuthorization":null}`
-	exec2 := `{"grantId":"2","operator":"0x00000000000000000000000000000000000b10a1","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","amountIn":"10000000","amountOut":"16640","minAmountOut":"16500","routeHash":"0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9","block":43921990,"blockTime":1796388000,"txHash":"0x2222222222222222222222222222222222222222222222222222222222222222","logIndex":3,"contextReports":[]}`
-	report := `{"schemaVersion":"1","chainId":296,"report":{"vault":"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272","grantId":"2","operator":"0x00000000000000000000000000000000000b10a1","reporter":"0x00000000000000000000000000000000000c0ffe","sequence":"1","issuedAt":1796388100,"kind":"hold","payloadHash":"0x3333333333333333333333333333333333333333333333333333333333333333"},"signature":"0x00","payloadBase64":"e30=","authorization":{"authorization":{},"signature":"0x00"},"receivedAt":1796388101}`
+	grant2 := `{"grantId":"2","operator":"` + op + `","adapter":"0xcfe85927e3a426608a8a69b5e907af6349e172ee","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","maxAmountPerTrade":"10000000","totalBudget":"30000000","spent":"10000000","expiry":` + exp + `,"routeHashes":["0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9"],"maxExecutionsPerWindow":2,"windowSeconds":21600,"executions":1,"createdBlock":43921000,"createdAt":1796386000,"createdTx":"0x1111111111111111111111111111111111111111111111111111111111111111","revoked":false,"currentAuthorization":null}`
+	exec2 := `{"grantId":"2","operator":"` + op + `","tokenIn":"0x600d000000000000000000000000000000000001","tokenOut":"0x9a65000000000000000000000000000000000002","amountIn":"10000000","amountOut":"16640","minAmountOut":"16500","routeHash":"0x22ea65040b5d2b92cc615d2c694b0cdb2a6fef5e6aa763a38f1ec7c07a34dde9","block":43921990,"blockTime":1796388000,"txHash":"0x2222222222222222222222222222222222222222222222222222222222222222","logIndex":3,"contextReports":[]}`
+	rec, err := SignedReport(2, 1, []byte(`{"schemaVersion":"2","reasonCode":"byo-waiting-signal"}`))
+	if err != nil {
+		return nil, err
+	}
+	report := string(rec)
 	ix := &Indexer{Routes: map[string]Response{
 		v:                                     {200, `{"address":"0xc27ee903d5dba3bb844a3aa15f303231ed9a1272","owner":"0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9","creator":"0x53aa6424fbdc2ab89a00a39fbdbedacb6dcb92c9","createdBlock":43891188,"createdAt":1796328118,"createdTx":"0xb6b71c2abb9c624ec676dfb8f4f9d1ef6e9e4a2514ef3bfaec4f3b7982c44d02"}`},
 		v + "/grants?limit=200&offset=0":      {200, `{"items":[` + grant1 + `,` + grant2 + `],"total":2,"nextOffset":null}`},
@@ -351,3 +395,26 @@ func Agent(chain *Chain, ix *Indexer, keys agent.Keys) (*agent.Agent, error) {
 
 // Now is the fixture clock: the head's block time.
 func Now() time.Time { return time.Unix(BlockTime, 0) }
+
+// SignedReport returns a report-record.v1 for the fixture vault, signed by the fixture reporter and authorized by the
+// fixture operator, as the read API serves it.
+func SignedReport(grantID int64, sequence uint64, payload []byte) ([]byte, error) {
+	g := big.NewInt(grantID)
+	auth, err := report.SignAuthorization(296, report.Authorization{Vault: Vault, GrantID: g, Operator: BYOOperator,
+		Reporter: crypto.PubkeyToAddress(ReporterKey.PublicKey), Nonce: 1, ExpiresAt: BlockTime + 86400}, OperatorKey)
+	if err != nil {
+		return nil, err
+	}
+	req, err := report.SignReport(296, report.Report{Vault: Vault, GrantID: g, Operator: BYOOperator,
+		Reporter: crypto.PubkeyToAddress(ReporterKey.PublicKey), Sequence: sequence, IssuedAt: BlockTime - 500, Kind: report.KindHold},
+		payload, ReporterKey)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"schemaVersion": req.SchemaVersion, "chainId": req.ChainID, "report": req.Report, "signature": req.Signature,
+		"payloadBase64": req.PayloadBase64,
+		"authorization": map[string]any{"authorization": auth.Authorization, "signature": auth.Signature},
+		"receivedAt":    BlockTime - 499,
+	})
+}

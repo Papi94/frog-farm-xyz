@@ -23,6 +23,9 @@ import (
 // Version is the frogfarm-agent release.
 const Version = "0.1.0"
 
+// CallTimeout bounds one tool call, across every RPC and indexer request it makes.
+const CallTimeout = 60 * time.Second
+
 // ReadCallsPerMinute bounds the read tools, so a looping host cannot get the user rate-limited by the RPC or the
 // indexer.
 const ReadCallsPerMinute = 30
@@ -119,6 +122,8 @@ func (a *Agent) Call(ctx context.Context, name string, args json.RawMessage) (mc
 		PracticeMode:    a.o.Practice,
 		UntrustedFields: []string{},
 	}
+	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	defer cancel()
 	result, terr := a.run(ctx, def, args)
 	if terr != nil {
 		env.Error = terr
@@ -256,6 +261,36 @@ func decodeArgs(args json.RawMessage, v any) *ToolError {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return fail(CodeInvalidArguments)
+	}
+	return nil
+}
+
+// CheckKeys refuses configured keys that must never belong to an agent: the vault owner's, the vault's own address,
+// and a Frog Farm house operator. It reads owner() and is a no-op when no key is configured.
+func (a *Agent) CheckKeys(ctx context.Context) error {
+	op, rp := a.o.Keys.Operator(), a.o.Keys.Reporter()
+	if op == nil && rp == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	defer cancel()
+	owner, err := a.owner(ctx)
+	if err != nil {
+		return fmt.Errorf("read the vault owner to check the agent keys: %w", err)
+	}
+	for _, k := range []struct {
+		name string
+		addr *common.Address
+	}{{"operator", op}, {"reporter", rp}} {
+		switch {
+		case k.addr == nil:
+		case *k.addr == owner:
+			return fmt.Errorf("the %s key is the vault owner's key: use a separate agent key, never the owner wallet", k.name)
+		case *k.addr == a.o.Vault:
+			return fmt.Errorf("the %s key's address is the vault", k.name)
+		case a.o.Chain.IsHouseOperator(*k.addr):
+			return fmt.Errorf("the %s key is a Frog Farm house operator", k.name)
+		}
 	}
 	return nil
 }
