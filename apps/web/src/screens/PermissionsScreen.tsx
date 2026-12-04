@@ -66,9 +66,9 @@ interface Review {
 }
 
 const ENCODING_LABEL: Record<RouteEncoding, string> = {
-  "uniswap-v3-path": "Uniswap v3 packed path (tokenIn | fee | tokenOut)",
-  "uniswap-v4-poolkey": "Uniswap v4 exact PoolKey (abi.encode, 160 bytes)",
-  "token-pair": "OracleSwapAdapter pair (abi.encodePacked(tokenIn, tokenOut))",
+  "uniswap-v3-path": "Uniswap v3 packed path · tokenIn | fee | tokenOut",
+  "uniswap-v4-poolkey": "Uniswap v4 exact PoolKey · 160 bytes",
+  "token-pair": "OracleSwapAdapter pair · tokenIn + tokenOut",
 };
 
 export function PermissionsScreen() {
@@ -437,7 +437,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           details={
             config.testnet && completion.isKnownFarmhand ? (
               <p className="small muted">
-                {completion.operatorName} is now on your plot (Not working yet until the hosted testnet runner starts). Your vault enforces every limit on-chain.
+                {completion.operatorName} is now assigned to your vault. Not working yet until the hosted testnet runner starts. Your vault enforces every limit on-chain.
               </p>
             ) : undefined
           }
@@ -507,7 +507,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
         <div className="permit-slip-head">
           <div>
             <h2 id="permit-title">Work contract for {operatorMode === "custom" ? "your operator" : name}{stable && asset && stable.address !== asset.address ? `: ${stable.symbol} ⇄ ${asset.symbol}` : ""}</h2>
-            <p>Pick a Farmhand, a token pair, and how careful or busy they may be. Buy and sell caps stay separate.</p>
+            <p>Pick the market and a comfort level. Read the one-sentence contract, then sign.</p>
           </div>
           <PermitStamp draft>{current?.preview ? "Exact preview ready" : "Draft contract"}</PermitStamp>
         </div>
@@ -517,7 +517,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             <div className="permit-farmhand-choice">
               <label>
                 <input type="radio" name="permit-farmhand" checked={operatorMode === "known"} disabled={!knownOperator} onChange={() => pickOperator("known")} />
-                <SpotArt asset={config.testnet ? art.restingFarmhand : config.farmhand === "hash" ? art.hashAvatar : art.blueChipAvatar} />
+                <SpotArt asset={config.testnet ? art.weathervaneResting : art.weathervane} />
                 <span>
                   <strong>{farmhand.name}</strong>
                   <small>{farmhand.template}{config.testnet ? " · Not working yet" : ""}</small>
@@ -531,7 +531,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             </div>
             <label className="permit-custom-choice">
               <input type="radio" name="permit-farmhand" checked={operatorMode === "custom"} onChange={() => pickOperator("custom")} />
-              Bring your own agent (custom operator)
+              Bring your own agent · outside operator
             </label>
           </fieldset>
           <div className="form-grid permit-pair-fields">
@@ -576,7 +576,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           )}
         </div>
         <fieldset className="permit-presets">
-          <legend>Limits</legend>
+          <legend>Comfort level</legend>
           <div className="ws-segment">
             {(Object.keys(PERMIT_PRESETS) as PermitPreset[]).map((option) => (
               <button key={option} type="button" className={`ws-segment-btn ${preset === option ? "is-active" : ""}`} aria-pressed={preset === option}
@@ -614,14 +614,14 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
           )}
           <div className="form-grid">
             <label className="field">
-              <span>Expiry (days from now)</span>
+              <span>Expiry in days from now</span>
               <input {...fieldErrorProps(`${fieldId}-expiry`, expiryError)} inputMode="decimal" value={form.grant.expiryDays} onChange={(e) => update((f) => void (f.grant.expiryDays = e.target.value), "Custom")} />
               <FieldError id={`${fieldId}-expiry`} message={expiryError} />
               <small>After expiry, the operator can no longer trade. Standard: {PERMIT_PRESETS.Standard.expiryDays} days.</small>
             </label>
             {activePair.map((row) => (
               <label key={row.address} className="field">
-                <span>{row.symbol} spread (bps)</span>
+                <span>{row.symbol} spread in bps</span>
                 <input inputMode="numeric" value={row.spreadBps}
                   onChange={(event) => update((f) => void (f.tokens.find((token) => token.address === row.address)!.spreadBps = event.target.value), "Custom")} />
                 <small>Added to the other token&apos;s spread. Standard: {DEFAULT_SPREAD_BPS} bps per token.</small>
@@ -697,7 +697,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
                   <select value={form.grant.fee} onChange={(e) => update((f) => void (f.grant.fee = Number(e.target.value)))}>
                     {V3_FEE_TIERS.map((fee) => (
                       <option key={fee} value={fee}>
-                        {fee} ({(fee / 10_000).toFixed(2)}%)
+                        {fee} · {(fee / 10_000).toFixed(2)}%
                       </option>
                     ))}
                   </select>
@@ -705,7 +705,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
               )}
               {form.grant.routeEncoding === "uniswap-v4-poolkey" && (
                 <label className="field">
-                  <span>Uniswap v4 pool (exact PoolKey)</span>
+                  <span>Uniswap v4 pool · exact PoolKey</span>
                   <select value={form.grant.v4Pool} onChange={(e) => update((f) => void (f.grant.v4Pool = Number(e.target.value)))}>
                     {(config.uniswapV4?.pools ?? []).map((p, i) => (
                       <option key={p.label} value={i}>
@@ -736,9 +736,7 @@ function Wizard({ scope, state, customOperator }: { scope: VaultScope; state: Va
             </div>
             <h2>Token whitelist and price feeds</h2>
             <p className="muted">
-              <code>setTokens</code>. Per token: the Chainlink USD feed, the maximum spread below the oracle value (recommended {DEFAULT_SPREAD_BPS} bps,
-              cap {MAX_TOKEN_SPREAD_BPS}), and the maximum feed age (default {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} h: the 24 h heartbeat plus 1 h). Stock
-              feeds pause outside market hours, so trades revert until a fresh update.
+              <code>setTokens</code> sets each token&apos;s Chainlink USD feed, max spread below oracle value, and max feed age. Recommended spread is {DEFAULT_SPREAD_BPS} bps, cap is {MAX_TOKEN_SPREAD_BPS} bps, and default feed age is {DEFAULT_MAX_FEED_AGE_SECONDS / 3600} hours. Stock feeds pause outside market hours, so trades wait for a fresh update.
             </p>
             <datalist id={`feeds-${config.id}`}>
               {config.feeds.map((f) => (
@@ -899,7 +897,7 @@ function TokenRowEditor({ config, row, errors, onChange }: {
                     })
                   }
                 />
-                <span>Disable the oracle check for {row.symbol} (unsafe)</span>
+                <span>Disable the oracle check for {row.symbol}. Unsafe.</span>
               </label>
               {row.disableOracle && (
                 <Notice kind="danger">

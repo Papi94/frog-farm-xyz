@@ -89,7 +89,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     {
       href: "/",
       label: "Farms",
-      title: "Your farms — each farm is your own smart-contract vault",
+      title: "Your farms. Each farm is your own smart-contract vault.",
       icon: "field",
       active: route === "/" || route === "/farm",
       always: true,
@@ -97,15 +97,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     {
       href: vaultHref("/vault", activeVault),
       label: "Vault",
-      title: "Your vault (the barn): the tokens your Farmhands may trade. Only you can withdraw.",
+      title: "Your vault holds the tokens your Farmhands may trade. Only you can withdraw.",
       icon: "barn",
-      active: route === "/vault" || route === "/withdraw",
+      active: route === "/vault" || route === "/withdraw" || route === "/activity",
       always: false,
     },
     {
       href: "/farmhands",
       label: "Farmhands",
-      title: "Farmhands (the crew): automated trading agents that trade within your vault’s limits",
+      title: "Automated trading agents that trade inside your vault limits.",
       icon: "farmer",
       active: route === "/farmhands" || route === "/configure",
       always: true,
@@ -113,17 +113,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     {
       href: vaultHref("/permissions", activeVault),
       label: "Permissions",
-      title: "Permissions (work permits): set per-trade caps, budgets, rate limits, and expiry",
+      title: "Hire a Farmhand and set per-trade caps, budgets, rate limits, and expiry.",
       icon: "permit",
       active: route === "/permissions" || route === "/revoke",
-      always: false,
-    },
-    {
-      href: vaultHref("/activity", activeVault),
-      label: "Activity",
-      title: "Activity (farm ledger): verified on-chain trades, deposits, withdrawals, and permissions",
-      icon: "journal",
-      active: route === "/activity",
       always: false,
     },
   ].filter((item) => Boolean(config.factory) || item.always);
@@ -181,7 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             className="game-compass-btn"
             aria-label="Find a screen. Command or Control K"
-            title="Jump anywhere (⌘K / Ctrl+K)"
+            title="Jump anywhere · ⌘K"
             onClick={() => setSearch(true)}
           >
             <Icon name="search" />
@@ -269,7 +261,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-expanded={shedOpen}
               aria-haspopup="menu"
               aria-label="Settings and tools"
-              title="Settings & tools (the Tool Shed): create vault, withdraw, revoke, swap adapters, and networks"
+              title="Settings and tools: create vault, withdraw, activity, revoke, swap adapters, and networks"
               onClick={() => setShedOpen((v) => !v)}
             >
               <span className="game-dock-icon" aria-hidden="true">
@@ -297,6 +289,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <span>
                         <strong>Withdraw funds</strong>
                         <small>Move tokens from your vault to your wallet</small>
+                      </span>
+                    </Link>
+                    <Link role="menuitem" href={vaultHref("/activity", activeVault)} onClick={closeShed} className="game-shed-link">
+                      <Icon name="journal" />
+                      <span>
+                        <strong>Activity journal</strong>
+                        <small>Verified on-chain trades, deposits, and permit changes</small>
                       </span>
                     </Link>
                     <Link role="menuitem" href={vaultHref("/revoke", activeVault)} onClick={closeShed} className="game-shed-link">
@@ -357,7 +356,7 @@ function ChainSignpost() {
   const live = Boolean(config.factory);
 
   return (
-    <label className="game-chain-pill" title={live ? `${config.name} (live)` : `${config.name} (not deployed yet)`}>
+    <label className="game-chain-pill" title={live ? `${config.name} · live` : `${config.name} · not deployed yet`}>
       <span className="sr-only">Network</span>
       <span className={`game-chain-dot ${live ? "is-live" : "is-pending"}`} aria-hidden="true" />
       <select
