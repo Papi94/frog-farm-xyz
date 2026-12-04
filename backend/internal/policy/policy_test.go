@@ -625,7 +625,9 @@ type requirerQuotes struct {
 	err      error
 }
 
-func (r *requirerQuotes) OracleRequired(context.Context, common.Address) (bool, error) { return r.required, r.err }
+func (r *requirerQuotes) OracleRequired(context.Context, common.Address) (bool, error) {
+	return r.required, r.err
+}
 
 // A guarded adapter in its production profile refuses swaps with the price check off: the policy holds with
 // oracle-check-required before simulating. In the oracle-optional profile it trades; an unreadable profile holds.
