@@ -1,0 +1,479 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import {
+  EndStateCard,
+  MoneyActions,
+  MoneyTiles,
+  PlanResults,
+  ValueChart,
+  WalletPreview,
+  buildEndStateView,
+  deriveEndStateKind,
+  deriveMoneyActions,
+  formatBpsPct,
+  formatPriceE8,
+  formatTokenRaw,
+  formatUsdE6,
+  formatUsdE8,
+  type PlanEndStateKind,
+  type PlanFill,
+  type VaultHistoryV1,
+  type VaultSummaryV1,
+} from "./index";
+
+const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
+const EXAMPLES_DIR = path.join(REPO_ROOT, "schemas/examples/indexer");
+
+function loadSummaryFixture(name: string): VaultSummaryV1 {
+  const filePath = path.join(EXAMPLES_DIR, "summary.v1/valid", `${name}.json`);
+  return JSON.parse(readFileSync(filePath, "utf8")) as VaultSummaryV1;
+}
+
+function loadHistoryFixture(name: string): VaultHistoryV1 {
+  const filePath = path.join(EXAMPLES_DIR, "history.v1/valid", `${name}.json`);
+  return JSON.parse(readFileSync(filePath, "utf8")) as VaultHistoryV1;
+}
+
+function loadActivityTradeFills(): PlanFill[] {
+  const filePath = path.join(EXAMPLES_DIR, "activity.v1/valid/every-kind.json");
+  const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
+    items: Array<Record<string, unknown>>;
+  };
+  return parsed.items
+    .filter((item) => item.kind === "trade")
+    .map((item) => ({
+      grantId: String(item.grantId),
+      tokenIn: String(item.tokenIn),
+      tokenOut: String(item.tokenOut),
+      amountIn: String(item.amountIn),
+      amountOut: String(item.amountOut),
+      block: Number(item.block),
+      time: String(item.time),
+      txHash: String(item.txHash),
+      side: item.side as "buy" | "sell",
+    }));
+}
+
+function stripTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+describe("money BigInt formatters", () => {
+  it("formats E6, E8, bps, and raw token amounts without float precision loss", () => {
+    expect(formatUsdE6("509910000")).toBe("$509.91");
+    expect(formatUsdE6("155219973")).toBe("$155.22");
+    expect(formatUsdE6("-1450000")).toBe("-$1.45");
+    expect(formatUsdE8("15522000000")).toBe("$155.22");
+    expect(formatPriceE8("5297610000000")).toBe("$52,976.10");
+    expect(formatPriceE8("5119453924914")).toBe("$51,194.54");
+    expect(formatPriceE8("4880000")).toBe("$0.0488");
+    expect(formatBpsPct("348")).toBe("+3.48%");
+    expect(formatBpsPct("-120")).toBe("-1.20%");
+    expect(formatTokenRaw("293000", 8, "tWBTC")).toBe("0.00293 tWBTC");
+    expect(formatTokenRaw("350000000", 6, "tUSDC")).toBe("350.00 tUSDC");
+  });
+});
+
+describe("MoneyTiles", () => {
+  it("renders all 4 tiles, exact fixture amounts, Chainlink and on-chain badges, and neutral gain badge", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const html = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary,
+        depositHref: "/vault#deposit",
+        withdrawHref: "/withdraw",
+      }),
+    );
+    const text = stripTags(html);
+
+    expect(text).toContain("Testnet USD · no real value");
+    expect(text).toContain("$505.22");
+    expect(text).toContain("$500.00");
+    expect(text).toContain("Put in $600.00 · Taken out $100.00");
+    expect(text).toContain("Up $5.22");
+    expect(text).toContain("+1.04%");
+    expect(text).toContain("Ahead $5.22");
+    expect(text).toContain("Market move on deposits");
+    expect(text).toContain("+$5.22");
+    expect(text).toContain("350.00 tUSDC");
+    expect(text).toContain("0.00293 tWBTC");
+    expect(text).toContain("$52,976.10");
+    expect(text).toContain("Chainlink");
+    expect(text).toContain("On-chain");
+    expect(text).toContain("43922302");
+    expect(text).toContain("Testnet values have no real dollar value.");
+
+    // Hero buttons are Deposit and Withdraw only (UX-AUDIT P6).
+    expect(text).toContain("Deposit");
+    expect(text).toContain("Withdraw");
+    expect(text).not.toContain("Revoke access");
+    expect(text).not.toContain("Advanced owner call");
+
+    // Gain pill uses neutral badge colour, never green success (DMS 8b).
+    expect(html).toContain('class="badge pf-status badge-neutral"');
+    expect(html).not.toMatch(/badge-success[^>]*>[^<]*Up \$5\.22/);
+  });
+
+  it("hides the comparison tile when marketMoveUsdE6 is null and surfaces partial pricing plus chainNote", () => {
+    const summary = loadSummaryFixture("no-plan-partial-pricing");
+    const html = renderToStaticMarkup(createElement(MoneyTiles, { summary }));
+    const text = stripTags(html);
+
+    expect(text).not.toContain("VS HOLDING DEPOSITS");
+    expect(text).toContain("Partial USD total");
+    expect(text).toContain("A held or deposited token has no Chainlink price feed yet.");
+    expect(text).toContain("Farmhands can't trade on this network yet. Your vault still holds your tokens.");
+    expect(html).toContain("money-tiles-grid-3");
+  });
+});
+
+describe("ValueChart", () => {
+  it("renders a hand-rolled SVG with net deposited step line, stale gap band, and marker details from seven-days fixture", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const history = loadHistoryFixture("seven-days");
+    const html = renderToStaticMarkup(
+      createElement(ValueChart, {
+        history,
+        tokens: summary.money.byToken,
+        testnet: true,
+      }),
+    );
+    const text = stripTags(html);
+
+    expect(html).toContain("<svg");
+    expect(html).toContain("money-chart-line-deposited");
+    expect(html).toContain("money-chart-stale-band");
+    expect(html).toContain("money-chart-marker-deposit");
+    expect(html).toContain("money-chart-marker-buy");
+
+    expect(text).toContain("Vault value over time");
+    expect(text).toContain("On-chain balances · Chainlink rounds");
+    expect(text).toContain("Price feed stale");
+    expect(text).toContain("tWBTC");
+    expect(text).toContain("Bought 0.00097168 tWBTC with 50.00 tUSDC");
+    expect(text).toContain("Chainlink round 18446744073709562434");
+    expect(text).toContain("Chainlink $51,457.00");
+    expect(text).toContain("Testnet USD");
+  });
+
+  it("renders a calm empty state for empty-all fixture without crashing", () => {
+    const history = loadHistoryFixture("empty-all");
+    const html = renderToStaticMarkup(createElement(ValueChart, { history, testnet: true }));
+    const text = stripTags(html);
+
+    expect(text).toContain("No chart history in this range yet.");
+    expect(text).toContain("tWBTC");
+    expect(html).not.toContain("money-chart-line-value");
+  });
+});
+
+describe("PlanResults", () => {
+  it("renders Trench Digger cost basis, take-profit progress, buy budget, and trades behind the number", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const fills = loadActivityTradeFills();
+    const html = renderToStaticMarkup(createElement(PlanResults, { summary, fills }));
+    const text = stripTags(html);
+
+    expect(text).toContain("Trench Digger");
+    expect(text).toContain("You've accumulated 0.00293 tWBTC at an average of $51,194.54");
+    expect(text).toContain("Progress to take profit · +3.47% of +10%");
+    expect(text).toContain("Sell 50% · then stop");
+    expect(text).toContain("Now $155.22 · Cost basis $150.00");
+    expect(text).toContain("Buy budget used");
+    expect(text).toContain("150");
+    expect(text).toContain("200 tUSDC");
+    expect(text).toContain("TRADES BEHIND THE NUMBER");
+    expect(text).toContain("50.00 tUSDC");
+    expect(text).toContain("0.00097912 tWBTC");
+    expect(text).toContain("$51,066.26");
+    expect(text).toContain("Previous plans · 1");
+  });
+
+  it("renders Weathervane in-market stance, comparison against holding, average cost, sell-only copy, and oversell fallback", () => {
+    const summary = loadSummaryFixture("weathervane-sell-only");
+    const html = renderToStaticMarkup(createElement(PlanResults, { summary }));
+    const text = stripTags(html);
+
+    expect(text).toContain("Weathervane");
+    expect(text).toContain("In the market");
+    expect(text).toContain("50% tWBTC");
+    expect(text).toContain("50% tUSDC");
+    expect(text).toContain("Too few trades to judge yet");
+    expect(text).toContain("Up $6.61 since hire");
+    expect(text).toContain("Ahead $6.61 compared with holding deposits");
+    expect(text).toContain("$51,282.05");
+    expect(text).toContain("Buying is stopped. Weathervane can still move your tWBTC to cash.");
+    expect(text).toContain("Loss stop rule:");
+
+    // Verify oversell fallback when pre-existing vault tokens were sold.
+    const oversellSummary: VaultSummaryV1 = {
+      ...summary,
+      plan: summary.plan
+        ? {
+            ...summary.plan,
+            assets: summary.plan.assets.map((entry) => ({
+              ...entry,
+              book: entry.book ? { ...entry.book, oversell: true, avgCostE8: null } : null,
+            })),
+          }
+        : null,
+    };
+    const oversellText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: oversellSummary })));
+    expect(oversellText).toContain("Not applicable");
+    expect(oversellText).toContain("Sold tWBTC that was already in your vault before hire.");
+  });
+
+  it("renders Weathervane in-cash state when asset balance is zero", () => {
+    const base = loadSummaryFixture("weathervane-sell-only");
+    const inCash: VaultSummaryV1 = {
+      ...base,
+      money: {
+        ...base.money,
+        byToken: base.money.byToken.map((t) =>
+          t.symbol === "tWBTC" ? { ...t, balanceNowRaw: "0", worthTodayUsdE6: "0" } : t,
+        ),
+      },
+    };
+    const html = renderToStaticMarkup(createElement(PlanResults, { summary: inCash }));
+    const text = stripTags(html);
+
+    expect(text).toContain("In cash · 100% tUSDC");
+  });
+
+  it("renders BYO starting state and legacy overlap notice cleanly", () => {
+    const byo = loadSummaryFixture("byo-starting");
+    const byoText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: byo })));
+    expect(byoText).toContain("Your own agent");
+    expect(byoText).toContain("Not run by Frog Farm");
+    expect(byoText).toContain("Waiting for the first signed check.");
+
+    const overlap = loadSummaryFixture("legacy-overlap");
+    const overlapText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: overlap, onStopOverlap: () => {} })),
+    );
+    expect(overlapText).toContain("More than one plan has live permissions on this vault.");
+    expect(overlapText).toContain("Stop the older plan");
+  });
+});
+
+describe("EndStateCard", () => {
+  const allSevenStates: PlanEndStateKind[] = [
+    "took-profit",
+    "budget-used",
+    "ended-on-date",
+    "stopped",
+    "parked",
+    "sell-only",
+    "no-cash",
+  ];
+
+  it("derives end state kinds directly from frozen summary fixtures", () => {
+    expect(deriveEndStateKind(loadSummaryFixture("finished-took-profit").plan)).toBe("took-profit");
+    expect(deriveEndStateKind(loadSummaryFixture("weathervane-sell-only").plan)).toBe("sell-only");
+    expect(deriveEndStateKind(loadSummaryFixture("trench-digger-take-profit").plan)).toBeNull();
+    expect(deriveEndStateKind(loadSummaryFixture("no-plan-partial-pricing").plan)).toBeNull();
+  });
+
+  it("renders all seven end and attention states with money-only actions and zero jargon", () => {
+    const tookProfitFixture = loadSummaryFixture("finished-took-profit");
+    const sellOnlyFixture = loadSummaryFixture("weathervane-sell-only");
+
+    for (const kind of allSevenStates) {
+      const source = kind === "sell-only" || kind === "parked" ? sellOnlyFixture : tookProfitFixture;
+      const view = buildEndStateView(source, kind);
+      expect(view).not.toBeNull();
+      expect(view!.actions.length).toBeGreaterThanOrEqual(2);
+
+      const html = renderToStaticMarkup(createElement(EndStateCard, { summary: source, state: kind }));
+      const text = stripTags(html);
+
+      expect(html).toContain(`data-end-state="${kind}"`);
+      expect(text).toContain(`On-chain block ${source.asOf.block}`);
+
+      // Never operator jargon, grant IDs, or "switch to another Farmhand".
+      expect(text).not.toMatch(/switch\s+to/i);
+      expect(text).not.toMatch(/grant\s*#/i);
+      expect(text).not.toContain("resumeNonce");
+      expect(text).not.toContain("0x8959");
+      expect(text).not.toContain("0x7099");
+      expect(text).not.toMatch(/\bsafe(?:ly)?\b/i);
+      expect(text).not.toMatch(/[()—–]/);
+    }
+
+    // Spot-check specific state money labels.
+    expect(buildEndStateView(tookProfitFixture, "took-profit")!.actions.map((a) => a.label)).toEqual([
+      "Withdraw $432.63 of tUSDC",
+      "Take my money out",
+      "Keep holding in vault",
+    ]);
+    expect(buildEndStateView(tookProfitFixture, "budget-used")!.actions.map((a) => a.label)).toEqual([
+      "Withdraw $82.63 of tWBTC",
+      "Add more budget",
+      "Take my money out",
+    ]);
+    expect(buildEndStateView(sellOnlyFixture, "parked")!.actions.map((a) => a.label)).toEqual([
+      "Let it trade again",
+      "Stop for good",
+      "Take my money out",
+    ]);
+    expect(buildEndStateView(sellOnlyFixture, "sell-only")!.actions.map((a) => a.label)).toEqual([
+      "Stop Weathervane",
+      "Take my money out",
+      "Withdraw $206.61 of tWBTC",
+    ]);
+    expect(buildEndStateView(tookProfitFixture, "no-cash")!.actions.map((a) => a.label)).toEqual([
+      "Deposit tUSDC",
+      "Stop buying",
+      "Withdraw $82.63 of tWBTC",
+    ]);
+  });
+});
+
+describe("MoneyActions & WalletPreview", () => {
+  it("renders money-only actions and inline pre-MetaMask preview from trench-digger fixture", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const actions = deriveMoneyActions(summary);
+    expect(actions.map((a) => a.buttonLabel)).toEqual([
+      "Withdraw $155.22 of tWBTC",
+      "Stop buying",
+      "Extend the budget",
+      "Take my money out",
+    ]);
+
+    const html = renderToStaticMarkup(
+      createElement(MoneyActions, {
+        summary,
+        estimatedFeeLabel: "0.06 HBAR",
+        chainName: "Hedera testnet",
+      }),
+    );
+    const text = stripTags(html);
+    expect(text).toContain("What can I do with my money right now?");
+    expect(text).toContain("Withdraw $155.22 of tWBTC");
+    expect(text).toContain("Stop buying");
+    expect(text).toContain("Before MetaMask opens:");
+    expect(text).toContain("about 0.06 HBAR");
+    expect(text).toContain("Owner wallet only");
+  });
+
+  it("renders full WalletPreview card with balance changes, unknown-token hint, and single cancel message", () => {
+    const summary = loadSummaryFixture("trench-digger-take-profit");
+    const html = renderToStaticMarkup(
+      createElement(WalletPreview, {
+        whatThisDoes: "Stops all future buys for Trench Digger on your vault.",
+        targetAddress: summary.vault,
+        fundsMoved: [{ symbol: "tWBTC", before: "0.00293 tWBTC", after: "0 tWBTC", delta: "-0.00293 tWBTC" }],
+        estimatedFeeLabel: "0.06 HBAR",
+        chainName: "Hedera testnet",
+        unknownTokenHintSymbol: "tUSDC",
+        cancelled: true,
+        finePrintRows: [["Target", summary.vault]],
+      }),
+    );
+    const text = stripTags(html);
+
+    expect(text).toContain("Before MetaMask opens");
+    expect(text).toContain("Transaction request · Interacting with your vault");
+    expect(text).toContain("0.00293 tWBTC to 0 tWBTC");
+    expect(text).toContain("about 0.06 HBAR");
+    expect(text).toContain("You cancelled in MetaMask. Nothing was sent.");
+    expect(text).toContain("add tUSDC to your wallet");
+  });
+});
+
+describe("Copy rules & design-system guardrails", () => {
+  const MONEY_DIR = fileURLToPath(new URL(".", import.meta.url));
+  const GAME_CSS_PATH = path.join(REPO_ROOT, "apps/web/src/styles/game.css");
+
+  const proseRules: ReadonlyArray<readonly [string, RegExp]> = [
+    ["parentheses", /[()]/],
+    ["em or en dash", /[—–]/],
+    ["safety claim", /\bsafe(?:ly)?\b/i],
+    ["recommendation", /\brecommended\b/i],
+    ["APY", /\bAPY\b/i],
+    ["hype", /\b(?:guaranteed|risk[-\s]+free|AI-powered)\b/i],
+    ["AI mention", /\bAI\b/],
+  ];
+  const actionJargon = /\b(?:switch\s+to\b|grant\s*#|hire another farmhand\b|resumeNonce\b)/i;
+  const codeAttribute =
+    /^(?:className|style|id|key|ref|href|src|srcSet|media|d|transform|patternTransform|viewBox|clipPath|fill|stroke|htmlFor|role|data-.+|aria-(?:controls|describedby|labelledby))$/;
+
+  it("satisfies every Q1 copy rule across all money TSX components", () => {
+    const files = readdirSync(MONEY_DIR)
+      .filter((name) => name.endsWith(".tsx"))
+      .sort();
+    expect(files.length).toBe(6);
+
+    const failures: string[] = [];
+    for (const file of files) {
+      const fullPath = path.join(MONEY_DIR, file);
+      const source = readFileSync(fullPath, "utf8");
+      const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+      const visit = (node: ts.Node, inAction = false) => {
+        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
+        if (ts.isJsxElement(node)) {
+          const tag = node.openingElement.tagName.getText(parsed);
+          inAction ||= /^(?:button|a|Link)$/.test(tag);
+        }
+        if (ts.isJsxAttribute(node)) {
+          const attrName = node.name.getText(parsed);
+          if (codeAttribute.test(attrName)) return;
+          if (/^on[A-Z]/.test(attrName)) inAction = false;
+        }
+        if (ts.isTemplateExpression(node)) {
+          const text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("…").trim();
+          for (const [label, pattern] of proseRules) {
+            if (pattern.test(text)) failures.push(`${file} [${label}] ${text}`);
+          }
+          if (inAction && actionJargon.test(text)) failures.push(`${file} [action jargon] ${text}`);
+        } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
+          const parent = node.parent;
+          const isCodeId =
+            ("name" in parent && parent.name === node) ||
+            (ts.isCaseClause(parent) && parent.expression === node) ||
+            (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
+            (ts.isBinaryExpression(parent) && /^(?:===?|!==?)$/.test(parent.operatorToken.getText(parsed)));
+          if (!isCodeId) {
+            const text = node.text.replace(/\s+/g, " ").trim();
+            if (text) {
+              for (const [label, pattern] of proseRules) {
+                if (pattern.test(text)) failures.push(`${file} [${label}] ${text}`);
+              }
+              if (inAction && actionJargon.test(text)) failures.push(`${file} [action jargon] ${text}`);
+            }
+          }
+        }
+        ts.forEachChild(node, (child) => visit(child, inAction));
+      };
+
+      visit(parsed);
+    }
+
+    expect(failures, failures.join("\n")).toEqual([]);
+  });
+
+  it("keeps the added .money-* CSS section in game.css built strictly from existing CSS variables", () => {
+    const css = readFileSync(GAME_CSS_PATH, "utf8");
+    const marker = "Money-First Vault Components (.money-*)";
+    const start = css.indexOf(marker);
+    expect(start).toBeGreaterThan(-1);
+    const added = css.slice(start);
+
+    expect(added).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(added).not.toMatch(/\brgba?\s*\(/i);
+    expect(added).not.toMatch(/\bbox-shadow\s*:/i);
+  });
+});
