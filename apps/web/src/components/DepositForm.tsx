@@ -1,0 +1,529 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { isAddress, zeroAddress, type Address, type Hex } from "viem";
+import { art } from "@/art/manifest";
+import type { ChainConfig } from "@/config/chains";
+import type { DepositPreview } from "@/lib/deposit";
+import {
+  decodeDepositCall,
+  maxDepositInput,
+  sendReviewedDeposit,
+  submitDepositReview,
+  validateDepositForm,
+  type DepositAssetOption,
+  type DepositPrepareFn,
+  type DepositReviewSubmission,
+  type DepositSimulateFn,
+} from "@/lib/depositForm";
+import { errorMessage } from "@/lib/errors";
+import { nextStepAfter } from "@/lib/journey";
+import { amountText } from "@/lib/tokens";
+import { vaultHref } from "./FarmContext";
+import { Icon } from "./icons";
+import { OwnerTxDialog } from "./OwnerTxDialog";
+import { FlowDoneScene } from "./SignedFlowState";
+import { AddressText, FieldError, fieldErrorProps, Notice, TokenChip } from "./ui";
+
+export type DepositFormProps = {
+  config: ChainConfig;
+  vault: Address;
+  vaultName: string;
+  vaultOwner: Address;
+  account?: Address;
+  onChain: boolean;
+  verified: boolean;
+  isOwner: boolean;
+  tokens: readonly DepositAssetOption[];
+  walletBalancesLoading?: boolean;
+  customAddress?: string;
+  onCustomAddressChange?: (value: string) => void;
+  customToken?: DepositAssetOption | null;
+  customLoading?: boolean;
+  customError?: string;
+  prepare: DepositPrepareFn;
+  simulate: DepositSimulateFn;
+  send: (preview: DepositPreview) => Promise<Hex>;
+  onConfirmed?: () => void;
+  onRefresh?: () => void;
+  onSwitchChain?: () => void;
+  sectionRef?: RefObject<HTMLElement | null>;
+  initialSelection?: string;
+  initialAmount?: string;
+};
+
+/**
+ * End-to-end vault deposit form ("Deposit funds · Stock the barn").
+ * Shows whitelisted tokens with live wallet balances, a Max button, plain-language disabled
+ * reasons, an exact review modal gated on eth_call simulation, and a confirmed done scene.
+ */
+export function DepositForm({
+  config,
+  vault,
+  vaultName,
+  vaultOwner,
+  account,
+  onChain,
+  verified,
+  isOwner,
+  tokens,
+  walletBalancesLoading = false,
+  customAddress = "",
+  onCustomAddressChange,
+  customToken,
+  customLoading = false,
+  customError,
+  prepare,
+  simulate,
+  send,
+  onConfirmed,
+  onRefresh,
+  onSwitchChain,
+  sectionRef,
+  initialSelection,
+  initialAmount = "",
+}: DepositFormProps) {
+  const fieldId = useId();
+  const defaultSelection =
+    initialSelection ??
+    tokens.find((t) => (t.walletBalance ?? 0n) > 0n)?.address ??
+    tokens[0]?.address ??
+    "custom";
+  const [selection, setSelection] = useState<string>(defaultSelection);
+  const [amount, setAmount] = useState(initialAmount);
+  const [preparing, setPreparing] = useState(false);
+  const [prepError, setPrepError] = useState<string>();
+  const [review, setReview] = useState<DepositReviewSubmission>();
+  const [deposited, setDeposited] = useState<{ hash: Hex; amountLabel: string; assetAddress: Address }>();
+  // Latest simulation result for the open review: set by the submit path and by every re-simulation in the dialog.
+  const simulationOk = useRef(false);
+  const doneRef = useRef<HTMLDivElement>(null);
+  const amountId = `${fieldId}-amount`;
+  const amountHintId = `${fieldId}-amount-hint`;
+  const reasonId = `${fieldId}-reason`;
+  const customId = `${fieldId}-custom`;
+
+  const isCustom = selection === "custom";
+  const customTrimmed = customAddress.trim();
+  const customAddressValid = isAddress(customTrimmed, { strict: false }) && customTrimmed.toLowerCase() !== zeroAddress;
+  const selectedToken: DepositAssetOption | undefined = isCustom
+    ? customToken ?? undefined
+    : tokens.find((t) => t.address.toLowerCase() === selection.toLowerCase()) ?? tokens[0];
+
+  const symbolLabel = selectedToken?.symbol ?? "tokens";
+  const maxValue = maxDepositInput(selectedToken);
+  const quickPresets = symbolLabel.toUpperCase().includes("USD") ? ["10", "50", "100"] : ["0.01", "0.05", "0.1"];
+  const nextLinks = nextStepAfter("deposit", vault);
+  const ownerActions = Boolean(account && onChain && verified && isOwner);
+
+  const validation = validateDepositForm({
+    account,
+    onChain,
+    chainName: config.name,
+    verified,
+    isOwner,
+    vaultOwner,
+    token: selectedToken,
+    amount,
+    preparing,
+    customAddressInvalid: isCustom && !customAddressValid,
+    customLoading: isCustom && customAddressValid && customLoading,
+  });
+
+  const amountInlineError =
+    amount.trim() && (validation.code === "invalid-amount" || validation.code === "insufficient-balance" || validation.code === "zero-amount")
+      ? validation.reason
+      : undefined;
+
+  const runSimulation = useCallback(async () => {
+    if (!review) throw new Error("Review the deposit again.");
+    try {
+      await simulate(review.preview);
+      simulationOk.current = true;
+    } catch (error) {
+      simulationOk.current = false;
+      throw error;
+    }
+  }, [review, simulate]);
+
+  const showDone = Boolean(deposited && !review);
+  useEffect(() => {
+    // After the review dialog closes on a confirmed deposit, move focus to the done scene that replaced the form.
+    if (showDone) doneRef.current?.focus();
+  }, [showDone]);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!validation.canSubmit || !selectedToken) return;
+    setPrepError(undefined);
+    setPreparing(true);
+    try {
+      const submission = await submitDepositReview({
+        prepare,
+        simulate,
+        tokenAddress: selectedToken.address,
+        amount,
+      });
+      simulationOk.current = submission.simulation.ok;
+      setReview(submission);
+    } catch (cause) {
+      setPrepError(errorMessage(cause));
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  if (deposited && !review) {
+    const refreshedToken = tokens.find((t) => t.address.toLowerCase() === deposited.assetAddress.toLowerCase());
+    const balanceLine =
+      refreshedToken && refreshedToken.vaultBalance !== undefined
+        ? `Current vault balance: ${amountText(refreshedToken.vaultBalance, refreshedToken)}.`
+        : undefined;
+    return (
+      <section id="deposit-funds" ref={sectionRef} aria-label="Deposit funds">
+        <div ref={doneRef} tabIndex={-1} role="group" aria-label="Deposit status">
+          <FlowDoneScene
+            config={config}
+            hash={deposited.hash}
+            eyebrow="Deposit confirmed"
+            title="Funds deposited!"
+            artwork={art.vaultBarnChest}
+            summary={
+              <p>
+                Deposited <strong>{deposited.amountLabel}</strong> into vault <strong>{vaultName}</strong> on {config.name}.{" "}
+                <strong>Next: Hire a Farmhand.</strong>
+              </p>
+            }
+            details={balanceLine ? <p className="small muted">{balanceLine}</p> : undefined}
+            primary={nextLinks.primary}
+            secondary={nextLinks.secondary}
+            onAgain={{
+              label: "Deposit more",
+              onClick: () => {
+                setDeposited(undefined);
+                setAmount("");
+              },
+            }}
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section id="deposit-funds" ref={sectionRef} className="barn-stock-card" aria-label="Deposit funds">
+      <div className="barn-stock-head">
+        <div>
+          <span className="barn-kicker">
+            <Icon name="sprout" /> DEPOSIT FUNDS · STOCK THE BARN
+          </span>
+          <h2>Deposit tokens into your vault</h2>
+          <p className="muted small">
+            Deposits are a plain ERC-20 <code>transfer</code> straight into your own vault contract on <strong>{config.name}</strong>. Your Farmhands can only trade inside your permissions, and only your wallet can withdraw.
+          </p>
+        </div>
+        <div className="barn-deposit-address">
+          <small>Your vault address</small>
+          <AddressText config={config} address={vault} />
+        </div>
+      </div>
+
+      {tokens.length === 0 && (
+        <Notice kind="info">
+          No tokens are whitelisted on this vault yet.{" "}
+          <Link className="text-link" href={vaultHref("/permissions", vault)}>
+            Set permissions first to whitelist tokens
+          </Link>
+          , or paste a whitelisted token address below.
+        </Notice>
+      )}
+
+      <form className="barn-stock-form" onSubmit={handleSubmit}>
+        <div className="barn-stock-tokens" role="radiogroup" aria-label="Choose whitelisted token to deposit">
+          {tokens.map((t) => {
+            const active = !isCustom && selectedToken?.address.toLowerCase() === t.address.toLowerCase();
+            return (
+              <button
+                key={t.address}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={`barn-stock-packet ${active ? "is-selected" : ""}`}
+                onClick={() => {
+                  setSelection(t.address);
+                  setAmount("");
+                  setPrepError(undefined);
+                }}
+              >
+                <TokenChip symbol={t.symbol} size="sm" />
+                <small>
+                  In wallet:{" "}
+                  {!account
+                    ? "Connect wallet"
+                    : t.walletBalance !== undefined
+                      ? amountText(t.walletBalance, t)
+                      : walletBalancesLoading
+                        ? "Reading…"
+                        : "—"}
+                </small>
+                <small className="muted">In vault: {t.vaultBalance !== undefined ? amountText(t.vaultBalance, t) : "?"}</small>
+              </button>
+            );
+          })}
+          {onCustomAddressChange && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isCustom}
+              className={`barn-stock-packet ${isCustom ? "is-selected" : ""}`}
+              onClick={() => {
+                setSelection("custom");
+                setAmount("");
+                setPrepError(undefined);
+              }}
+            >
+              <strong>Other token</strong>
+              <small>Whitelisted ERC-20</small>
+            </button>
+          )}
+        </div>
+
+        {isCustom && onCustomAddressChange && (
+          <div className="stack">
+            <label className="field" htmlFor={customId}>
+              <span>Whitelisted token contract address</span>
+              <input
+                id={customId}
+                value={customAddress}
+                onChange={(e) => {
+                  onCustomAddressChange(e.target.value);
+                  setPrepError(undefined);
+                }}
+                disabled={preparing}
+                placeholder="0x…"
+              />
+            </label>
+            {customError && <Notice kind="danger">{customError}</Notice>}
+            {customToken && !customToken.allowed && (
+              <Notice kind="warning">
+                <strong>{customToken.symbol} is not whitelisted on this vault.</strong> Only whitelisted tokens can be deposited here.
+              </Notice>
+            )}
+          </div>
+        )}
+
+        <div className="barn-stock-amount-row">
+          <div className="field flow-amount-field">
+            <label htmlFor={amountId}>Amount ({symbolLabel})</label>
+            <div className="flow-input-unit">
+              <input
+                id={amountId}
+                {...fieldErrorProps(`${amountId}-error`, amountInlineError)}
+                aria-describedby={amountInlineError ? `${amountId}-error ${amountHintId}` : amountHintId}
+                autoComplete="off"
+                inputMode="decimal"
+                value={amount}
+                placeholder="0.00"
+                disabled={preparing}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  setPrepError(undefined);
+                }}
+              />
+              <button
+                type="button"
+                aria-label={maxValue ? `Use your full wallet balance, ${maxValue} ${symbolLabel}` : "Use your full wallet balance"}
+                disabled={preparing || !maxValue || !selectedToken?.allowed}
+                onClick={() => {
+                  if (maxValue) {
+                    setAmount(maxValue);
+                    setPrepError(undefined);
+                  }
+                }}
+              >
+                Max
+              </button>
+            </div>
+            <FieldError id={`${amountId}-error`} message={amountInlineError} />
+            <small id={amountHintId} className="muted">
+              {selectedToken
+                ? !account
+                  ? "Connect your wallet to see your available balance."
+                  : selectedToken.walletBalance !== undefined
+                    ? `Wallet balance: ${amountText(selectedToken.walletBalance, selectedToken)}`
+                    : walletBalancesLoading || customLoading
+                      ? "Reading wallet balance…"
+                      : "Wallet balance unavailable."
+                : "Select a whitelisted token above."}
+            </small>
+          </div>
+
+          {selectedToken && selectedToken.allowed && (
+            <div className="barn-stock-presets" aria-label="Quick deposit amounts">
+              {quickPresets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="game-btn game-btn-wood game-btn-sm"
+                  disabled={preparing}
+                  onClick={() => {
+                    setAmount(preset);
+                    setPrepError(undefined);
+                  }}
+                >
+                  {preset} {symbolLabel}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {prepError && <Notice kind="danger">{prepError}</Notice>}
+
+        <div className="flow-form-submit">
+          <div className="barn-deposit-reason">
+            <p
+              id={reasonId}
+              className={!validation.canSubmit ? "barn-disabled-reason" : undefined}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <Icon name={validation.canSubmit ? "eye" : "alert"} />{" "}
+              {validation.canSubmit
+                ? "Next: review the exact transfer calldata and eth_call simulation before signing."
+                : validation.reason}
+            </p>
+            {validation.code === "wrong-chain" && onSwitchChain && (
+              <button type="button" className="game-btn game-btn-wood game-btn-sm" onClick={onSwitchChain}>
+                Switch wallet to {config.name}
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="game-btn game-btn-gold barn-deposit-submit"
+            disabled={!validation.canSubmit}
+            aria-describedby={reasonId}
+          >
+            <Icon name="sprout" /> {preparing ? "Checking deposit…" : "Deposit"}
+          </button>
+        </div>
+      </form>
+
+      {review && (() => {
+        const decodedCall = decodeDepositCall(review.preview);
+        const callMatchesVault = Boolean(decodedCall?.matchesReview && decodedCall.recipient.toLowerCase() === vault.toLowerCase());
+        return (
+        <OwnerTxDialog
+          title="Review deposit"
+          receiptTitle="Deposit into your vault"
+          artwork={art.vaultBarnChest}
+          reviewSummary={
+            <p>
+              Deposit <strong>{amountText(review.preview.amount, review.preview.asset)}</strong> from your wallet into vault{" "}
+              <strong>{vaultName}</strong> on {config.name}.
+            </p>
+          }
+          rows={depositReviewRows(review, vault)}
+          config={config}
+          account={review.preview.account}
+          to={review.preview.to}
+          data={review.preview.data}
+          value={review.preview.value}
+          canSign={ownerActions}
+          signReady={callMatchesVault}
+          simulate={runSimulation}
+          initialSimulation={review.simulation}
+          send={() => sendReviewedDeposit({ preview: review.preview, simulationOk: simulationOk.current && callMatchesVault }, send)}
+          onClose={() => setReview(undefined)}
+          onCheckAgain={() => onRefresh?.()}
+          unconfirmedFallback={nextLinks.secondary}
+          onSubmitted={(outcome) => {
+            setAmount("");
+            if (outcome.kind === "confirmed") {
+              setDeposited({
+                hash: outcome.hash,
+                amountLabel: amountText(review.preview.amount, review.preview.asset),
+                assetAddress: review.preview.asset.kind === "erc20" ? review.preview.asset.address : review.preview.to,
+              });
+              onConfirmed?.();
+            }
+          }}
+          renderConfirmed={(outcome) => {
+            const amountLabel = amountText(review.preview.amount, review.preview.asset);
+            return (
+              <FlowDoneScene
+                config={config}
+                hash={outcome.hash}
+                eyebrow="Deposit confirmed"
+                title="Funds deposited!"
+                artwork={art.vaultBarnChest}
+                summary={
+                  <p>
+                    Deposited <strong>{amountLabel}</strong> into vault <strong>{vaultName}</strong> on {config.name}.{" "}
+                    <strong>Next: Hire a Farmhand.</strong>
+                  </p>
+                }
+                details={
+                  <p className="small muted">
+                    Only your wallet can withdraw these funds. Next, hire a Farmhand with strict on-chain trading limits.
+                  </p>
+                }
+                primary={nextLinks.primary}
+                secondary={nextLinks.secondary}
+                onNavigate={() => setReview(undefined)}
+                onAgain={{
+                  label: "Deposit more",
+                  onClick: () => {
+                    setReview(undefined);
+                    setDeposited(undefined);
+                  },
+                }}
+              />
+            );
+          }}
+          keepOpenWhileBusy
+        />
+        );
+      })()}
+    </section>
+  );
+}
+
+/** Fine-print receipt rows for the review: the recipient and raw amount are read back from the exact calldata bytes. */
+function depositReviewRows(review: DepositReviewSubmission, vault: Address): [string, ReactNode][] {
+  const { preview } = review;
+  const decoded = decodeDepositCall(preview);
+  const recipientIsVault = decoded !== undefined && decoded.recipient.toLowerCase() === vault.toLowerCase();
+  return [
+    ["Recipient (this vault)", <span key="vault" className="mono break">{preview.vault}</span>],
+    [
+      "Token contract",
+      preview.asset.kind === "erc20" ? (
+        <span key="tok" className="mono break">{`${preview.asset.symbol} · ${preview.asset.address}`}</span>
+      ) : (
+        preview.asset.symbol
+      ),
+    ],
+    ["Amount", amountText(preview.amount, preview.asset)],
+    ["Amount (raw)", <span key="raw" className="mono break">{preview.amount.toString()}</span>],
+    [
+      "Calldata",
+      decoded ? (
+        <span key="call" className="mono break">
+          transfer({decoded.recipient}, {decoded.rawAmount.toString()})
+        </span>
+      ) : (
+        "Could not decode the calldata."
+      ),
+    ],
+    [
+      "Calldata check",
+      decoded?.matchesReview && recipientIsVault
+        ? "Pays exactly this vault the exact raw amount above."
+        : "Mismatch: do not sign. Close and review again.",
+    ],
+  ];
+}

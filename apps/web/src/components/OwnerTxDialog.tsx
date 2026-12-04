@@ -27,6 +27,7 @@ export function OwnerTxDialog({
   data,
   value = 0n,
   simulate,
+  initialSimulation,
   canSign,
   send,
   onClose,
@@ -51,6 +52,7 @@ export function OwnerTxDialog({
   data: Hex;
   value?: bigint;
   simulate?: () => Promise<unknown>;
+  initialSimulation?: { ok: true } | { ok: false; error: string };
   canSign: boolean;
   send: () => Promise<Hex>;
   onClose: () => void;
@@ -69,7 +71,9 @@ export function OwnerTxDialog({
   const client = usePublicClient({ chainId: config.id });
   const tx = useTx();
   const requestKey = JSON.stringify([config.id, account, to, data, value.toString()]);
-  const [checked, setChecked] = useState<{ key: string; outcome: { ok: true } | { ok: false; error: string } }>();
+  const [checked, setChecked] = useState<{ key: string; outcome: { ok: true } | { ok: false; error: string } } | undefined>(
+    () => (initialSimulation ? { key: requestKey, outcome: initialSimulation } : undefined),
+  );
   const simulation = checked?.key === requestKey ? checked.outcome : undefined;
   const [sent, setSent] = useState(false);
   const [confirmedOutcome, setConfirmedOutcome] = useState<Extract<TxOutcome, { kind: "confirmed" }>>();
@@ -101,6 +105,11 @@ export function OwnerTxDialog({
 
   const phase = txFlowPhase(tx.state);
   const hash = txHashOf(tx.state);
+
+  useEffect(() => {
+    // Each phase swaps the status panel for a new element; keep keyboard and screen-reader focus on the current one.
+    if (phase !== "editing") transactionStatus.current?.focus();
+  }, [phase]);
   const locked = keepOpenWhileBusy && tx.busy;
   const showCustomDone = phase === "confirmed" && confirmedOutcome && renderConfirmed;
 
