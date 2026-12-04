@@ -31,6 +31,8 @@ const (
 
 	maxFileBytes = 16 << 10
 	maxNotes     = 500
+	// maxModelNotes bounds notes sent to the OpenRouter decision model (provider.MaxModelNotes).
+	maxModelNotes = 280
 )
 
 // GrantIDs are the vault grants the Farmhand may use. Either may be nil.
@@ -218,8 +220,11 @@ func (p StockTrader) Validate() error {
 	if math.IsNaN(p.MinConfidence) || p.MinConfidence < 0 || p.MinConfidence > 1 {
 		return errors.New("minConfidence must be within [0, 1]")
 	}
-	if p.Provider.Name != "jev" && p.Provider.Name != "mock" {
+	if p.Provider.Name != "jev" && p.Provider.Name != "mock" && p.Provider.Name != "openrouter" {
 		return fmt.Errorf("unknown provider %q", p.Provider.Name)
+	}
+	if p.Provider.Name == "openrouter" && len([]rune(p.StrategyNotes)) > maxModelNotes {
+		return fmt.Errorf("strategyNotes exceeds %d characters, the limit for the openrouter decision model", maxModelNotes)
 	}
 	if !modelid.Valid(p.Provider.Model) {
 		return errors.New("invalid provider model")

@@ -45,7 +45,8 @@ The cooldown and `maxTradesPerDay` history comes only from the local audit log (
 | `internal/decision` | Strict `schemas/decisions/decision.v1` encoder and decoder. Rejects unknown fields, unknown kinds, swap fields on a hold, and expired decisions. |
 | `internal/vault` | FrogVault bindings over the embedded ABI, plus revert decoding (`RateLimited` names the reset time) and `Executed` parsing. |
 | `internal/market` | Snapshot: Chainlink `latestRoundData` with staleness, vault balances, token settings, grant state with `executionsRemaining`, and sequencer. |
-| `internal/provider` | `Provider` interface, the JEV System One client, and a deterministic mock. |
+| `internal/provider` | `Provider` interface, the OpenRouter decisions client (pinned Liquid model), the JEV System One client, and a deterministic mock. |
+| `internal/strategy` | Strategy registry (`jev`, `mock`, `openrouter`, `rules.dca`), typed hold reasons, the vault-floor order builder, Hopper (`rules.dca`), and the Weathervane almanac and guide rules (not registered yet). |
 | `internal/route` | Route encodings (`v3-path`, `token-pair`, `v4-poolkey`) with strict validation, and the Uniswap Trading API `/v1/quote` client (CLASSIC only, converted to a v3 path) with a static route fallback. |
 | `internal/preflight` | Operational checks before simulation: gas price within the cap, operator gas for N trades, and adapter inventory. |
 | `internal/oplock` | The per-operator lock that keeps two signing processes off one operator. |
@@ -140,6 +141,7 @@ Copy [.env.example](.env.example) and fill in real values outside the repository
 | `FARMHAND_LOCK_DIR` | Directory for the per-operator lock. `--lock-dir` overrides it. |
 | `TYPESAFE_API_KEY` or `TYPESAFE_API_KEY_FILE` | JEV API key. Required when the provider is `jev`. |
 | `TYPESAFE_API_URL` | Default `https://api.typesafe.ai`. |
+| `OPENROUTER_API_KEY` or `OPENROUTER_API_KEY_FILE` | OpenRouter key. Required when the provider is `openrouter`. Use a dedicated key with a low credit cap. |
 | `UNISWAP_API_KEY` or `UNISWAP_API_KEY_FILE` | Optional Trading API key. Without it, only static routes are used. |
 | `FARMHAND_MOCK_ANSWER` | `hold\|buy\|sell:<confidence>` for the `mock` provider. Default `hold:1`. |
 | `FEATURE_AGENT_PROPOSALS` | Reserved. See below. Default `false`. |
@@ -193,7 +195,51 @@ It contains no addresses, grant IDs, or credentials. The client has these safegu
 
 A 429 response surfaces as a `RateLimitError` that carries the `Retry-After` value. Any provider error makes the tick hold.
 
+**OpenRouter.** The `openrouter` provider calls `POST https://openrouter.ai/api/alpha/decisions`, an alpha endpoint whose shape may change. It is pinned to `liquid/d1.3-ultra-20261130`: the parameter file must name that model, and a response that names any other model, including the undated alias, is rejected. Each request asks OpenRouter to route only to Liquid, with no fallbacks, zero data retention, and no data collection. It never sends `temperature`, `seed`, `user`, `session_id`, or `trace`.
+
+Each decision is two requests sent at the same time. Both carry the same `state` and five questions: an `action` choice and four yes/no checks (`trend_fit`, `risk_calm`, `notes_fit`, `edge_vs_cost`). The first request lists the action options as `hold`, `buy`, `sell`; the second lists them in reverse. Go maps sort their keys, so the options use an ordered encoder, and the client reads the option order back from the encoded bytes and refuses to send if the two requests list them the same way. A golden test pins the exact request bytes.
+
+The answer is combined in code:
+
+- Each order's probabilities must cover exactly the offered options, lie in [0, 1], and sum to 1 within 2 bps. The model's `choice` must be the most probable option. The provider's own `confidence` field is ignored.
+- If both orders pick the same option, that is the choice. Its confidence is the lower of its two probabilities, and the reported probabilities are the average of the two orders. Different picks, or a tie, give a hold.
+- A refusal on any question, an unknown field anywhere, non-empty `annotations`, an upstream other than Liquid, or a wrong model is an error, so the tick holds. The envelope fields `id`, `provider`, `annotations`, and `usage` (with `cost`, `is_byok`, `cost_details`, and `input_tokens_details`) are accepted.
+
+Statuses 429, 502, 503, 524, and 529 hold and start a backoff that honours `Retry-After`; until it ends, the client answers without calling the API. Every other non-200 status holds. Requests time out after 10 seconds, redirects are never followed, and request and response bodies are capped. Errors never wrap the underlying request error and have the key removed from their text. Readings are cached by the keccak256 hash of the two request bodies for up to 60 minutes, and only while the last live ask succeeded within the past 15 minutes.
+
+The `state` is typed. It holds a mandate sentence chosen by code for the strategy, the owner's notes (at most 280 characters, with no control, bidirectional, or zero-width characters), and either situation buckets from closed lists (for rules-led Farmhands, with no prices) or the Stock Trader's market view. It has no news field. Every question tells the model that the notes are the owner's data, not instructions.
+
+The answer goes into the audit record with its detail: the request hash, both probability sets, the averaged checks, OpenRouter's generation ids, and the cost. Signed report payloads still accept only `jev` and `mock` as provider names, so the reporter skips reports for `openrouter` ticks until the v2 report schemas add it. Reporting never affects trading.
+
+An opt-in live smoke test makes one decision (two requests) on a made-up situation and fails if it costs $0.01 or more:
+
+```sh
+OPENROUTER_LIVE_TEST=1 go test -run TestOpenRouterLive -v ./internal/provider/
+```
+
+It reads the key from `OPENROUTER_API_KEY_FILE`, `OPENROUTER_API_KEY`, or on macOS the Keychain item `frogfarm-openrouter-api-key`, which the test process reads itself so the key never appears on a command line or in output. CI never sets `OPENROUTER_LIVE_TEST`.
+
 **Mock.** Returns a fixed answer. Use it for dry runs and tests.
+
+## Strategies
+
+`internal/strategy` keeps a registry of strategies. Each answers only `hold`, `buy`, or `sell` with a confidence. A hold always carries a typed reason, such as `not-due`, `price-stale`, or `model-unavailable`, and the rule or stage that decided it. Code sets the trade size, and `BuildOrder` is the only way to make an order: its minimum output is always `FrogVault.priceFloor` for that grant and amount, which must be oracle-checked and non-zero.
+
+| Name | Kind | What decides |
+| --- | --- | --- |
+| `jev`, `mock`, `openrouter` | model | The decision provider. Provider errors become `model-unavailable`, `invalid-model-answer`, or `config-error` holds, and an answer outside the offered options is rejected. |
+| `rules.dca` | rules | Hopper, the Steady Buyer. No model and no news. |
+
+**Hopper (`rules.dca`).** Hopper buys a fixed 10 tUSDC of tWBTC every 6 hours until its budget is spent, and never sells. It checks, in this order, and the first failure holds:
+
+1. Safety gate: the grant is live and unexpired (`permit-expired`), at least 5 tUSDC of budget is left (`budget-spent`), the chain book is readable (`waiting-for-indexer`), the rolling 6-hour window has no more than one execution (`window`), the Chainlink round is at most 25 hours old (`price-stale`), real USDC is within 1% of $1 (`rule-block`), the operator has gas for at least 5 trades (`operator-gas-low`), and the adapter holds enough tWBTC for the buy (`adapter-inventory`).
+2. Safeguards: a persisted pause or park (`guard-paused`, `buys-paused`, `guard-parked`), and G8, which parks when the average fill gap over the last 5 fills exceeds the cost limit plus 25 bps. Hopper has no drawdown stop; revoking the permit is the owner's stop.
+3. Rules: R26, a buy is due 6 hours after the last buy on the grant, read from the chain only, and a missed buy is never doubled (`not-due`, with the next due time); R1h, the reference price must be known and at most 15 minutes old (`price-stale`); R7, the feed must be within 1.5% of the reference (`rule-block`); R28, the trade cost must be at most 100 bps (`rule-block`).
+4. Size: 10 tUSDC, shrunk to the budget left and the vault balance; under 5 tUSDC holds with `too-small`.
+
+Only the Hedera testnet profile exists. Mainnet also needs news integrity rules, so `NewDCA` refuses it.
+
+**Weathervane (not registered).** The package has the pure parts of the Weathervane BTC accumulator: the almanac scorecard (T1 to T6, the market score without the field mix, firm leans only), the weather bucket, and the pre-trade guide rules R1 to R8, R28, R18, R20, R24, and R25. `EvaluatePhaseA` trades a firm lean at the small tier when its side is still allowed. A decision model reading, when given, is only recorded as a shadow of what the model would have confirmed; it never changes the verdict or the tier.
 
 ## Uniswap Trading API
 
@@ -364,6 +410,8 @@ go vet ./... && go vet ../schemas/reports/gen/main.go
 go test ./...
 go run ../schemas/reports/gen/main.go -check   # report vectors are up to date
 ```
+
+The OpenRouter golden request files in `internal/provider/testdata/openrouter/` are rewritten with `go test ./internal/provider -run GoldenRequest -update`. Review the diff: it is the exact request the model receives.
 
 The `internal/schemas` tests compile `../schemas/*.schema.json` (JSON Schema 2020-12). They validate every fixture in `../schemas/examples/` and require the Go decoders to agree with the schema on each one.
 

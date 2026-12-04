@@ -35,3 +35,27 @@ func TestParseExampleAndGoOnlyRules(t *testing.T) {
 		t.Error("sub-unit trade size accepted")
 	}
 }
+
+func TestOpenRouterProvider(t *testing.T) {
+	b, err := os.ReadFile("../../../schemas/examples/farmhands/stock-trader.v1/valid/openrouter.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(b)
+	if err != nil || p.Provider.Name != "openrouter" || p.Provider.Model != "liquid/d1.3-ultra-20261130" {
+		t.Fatalf("openrouter example: %+v %v", p.Provider, err)
+	}
+	// Notes sent to the decision model are capped at 280 characters, below the general 500.
+	p.StrategyNotes = strings.Repeat("a", 281)
+	if err := p.Validate(); err == nil {
+		t.Error("281-character notes accepted for openrouter")
+	}
+	p.Provider.Name = "jev"
+	if err := p.Validate(); err != nil {
+		t.Errorf("281-character notes rejected for jev: %v", err)
+	}
+	p.Provider.Name = "liquid"
+	if err := p.Validate(); err == nil {
+		t.Error("unknown provider accepted")
+	}
+}

@@ -268,3 +268,42 @@ func TestSecretsCoverRPCURLParts(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenRouterKey(t *testing.T) {
+	orParams := "../../../schemas/examples/farmhands/stock-trader.v1/valid/openrouter.json"
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: orParams}, env(nil)); err == nil {
+		t.Fatal("openrouter without a key accepted")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "openrouter.key")
+	if err := os.WriteFile(p, []byte(testAPIKey+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{EnvOpenRouterAPIKeyFile: p}
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: orParams}, env(vars)); err == nil {
+		t.Fatal("group-readable key file accepted")
+	}
+	_ = os.Chmod(p, 0o600)
+	cfg, err := Load(Paths{ChainConfig: chainPath, Params: orParams}, env(vars))
+	if err != nil || cfg.OpenRouterAPIKey.Value() != testAPIKey {
+		t.Fatalf("key file: %v", err)
+	}
+	found := false
+	for _, s := range cfg.Secrets() {
+		found = found || s == testAPIKey
+	}
+	if !found {
+		t.Error("the OpenRouter key is not registered with the redactor")
+	}
+	if strings.Contains(fmt.Sprintf("%+v %#v", cfg, cfg), testAPIKey) {
+		t.Error("formatted config leaks the OpenRouter key")
+	}
+	cfg, err = Load(Paths{ChainConfig: chainPath, Params: orParams}, env(map[string]string{EnvOpenRouterAPIKey: testAPIKey}))
+	if err != nil || cfg.OpenRouterAPIKey.Value() != testAPIKey {
+		t.Fatalf("key env: %v", err)
+	}
+	vars[EnvOpenRouterAPIKey] = testAPIKey
+	if _, err := Load(Paths{ChainConfig: chainPath, Params: orParams}, env(vars)); err == nil {
+		t.Fatal("both value and file accepted")
+	}
+}

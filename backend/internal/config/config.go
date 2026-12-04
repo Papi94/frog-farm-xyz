@@ -39,6 +39,8 @@ const (
 	EnvTypesafeAPIKey        = "TYPESAFE_API_KEY"
 	EnvTypesafeAPIKeyFile    = "TYPESAFE_API_KEY_FILE"
 	EnvTypesafeAPIURL        = "TYPESAFE_API_URL"
+	EnvOpenRouterAPIKey      = "OPENROUTER_API_KEY"
+	EnvOpenRouterAPIKeyFile  = "OPENROUTER_API_KEY_FILE"
 	EnvUniswapAPIKey         = "UNISWAP_API_KEY"
 	EnvUniswapAPIKeyFile     = "UNISWAP_API_KEY_FILE"
 	EnvMockAnswer            = "FARMHAND_MOCK_ANSWER"
@@ -156,8 +158,10 @@ type Config struct {
 	OperatorKey    OperatorKey
 	TypesafeAPIKey redact.Secret
 	TypesafeAPIURL string
-	UniswapAPIKey  redact.Secret
-	AuditLog       string
+	// OpenRouterAPIKey is the dedicated, credit-capped key for the OpenRouter decision provider.
+	OpenRouterAPIKey redact.Secret
+	UniswapAPIKey    redact.Secret
+	AuditLog         string
 	// LockDir holds the per-operator lock file a signing farmhand takes. Default: the audit log's directory.
 	LockDir    string
 	MockAnswer string
@@ -303,6 +307,9 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 	if cfg.TypesafeAPIKey, err = secretFromEnv(getenv, EnvTypesafeAPIKey, EnvTypesafeAPIKeyFile); err != nil {
 		return Config{}, err
 	}
+	if cfg.OpenRouterAPIKey, err = secretFromEnv(getenv, EnvOpenRouterAPIKey, EnvOpenRouterAPIKeyFile); err != nil {
+		return Config{}, err
+	}
 	if cfg.UniswapAPIKey, err = secretFromEnv(getenv, EnvUniswapAPIKey, EnvUniswapAPIKeyFile); err != nil {
 		return Config{}, err
 	}
@@ -315,6 +322,9 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 	if prm.Provider.Name == "jev" && !cfg.TypesafeAPIKey.IsSet() {
 		return Config{}, fmt.Errorf("provider jev needs %s or %s", EnvTypesafeAPIKey, EnvTypesafeAPIKeyFile)
 	}
+	if prm.Provider.Name == "openrouter" && !cfg.OpenRouterAPIKey.IsSet() {
+		return Config{}, fmt.Errorf("provider openrouter needs %s or %s", EnvOpenRouterAPIKey, EnvOpenRouterAPIKeyFile)
+	}
 	return cfg, nil
 }
 
@@ -322,7 +332,7 @@ func Load(p Paths, getenv Getenv) (Config, error) {
 // returns the URL as net/http prints it and the parts that usually carry a key (password, query values, long path
 // segments), so the key is removed even from errors that reformat the URL.
 func (c Config) Secrets() []string {
-	out := []string{c.RPCURL.Value(), c.TypesafeAPIKey.Value(), c.UniswapAPIKey.Value()}
+	out := []string{c.RPCURL.Value(), c.TypesafeAPIKey.Value(), c.OpenRouterAPIKey.Value(), c.UniswapAPIKey.Value()}
 	return append(out, urlSecretParts(c.RPCURL.Value())...)
 }
 
