@@ -1,20 +1,20 @@
 {
-  "chainId": 296,
+  "chainId": 84532,
   "testnet": true,
-  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "vault": "0x4b5e000000000000000000000000000000000004",
   "owner": "0x53aa000000000000000000000000000000c092c9",
   "asOf": {
-    "block": 43922302,
+    "block": 18000000,
     "time": "1796388600"
   },
   "chainNote": "chain-no-trading",
   "money": {
-    "worthTodayUsdE6": "509910000",
-    "totalDepositedUsdE6": "600000000",
-    "totalWithdrawnUsdE6": "100000000",
-    "netDepositedUsdE6": "500000000",
-    "gainLossUsdE6": "9910000",
-    "gainLossBps": "198",
+    "worthTodayUsdE6": "100000000",
+    "totalDepositedUsdE6": "100000000",
+    "totalWithdrawnUsdE6": "0",
+    "netDepositedUsdE6": "100000000",
+    "gainLossUsdE6": "0",
+    "gainLossBps": "0",
     "holdDepositsNowUsdE6": null,
     "marketMoveUsdE6": null,
     "planTradesEffectUsdE6": null,
@@ -23,27 +23,27 @@
         "token": "0x600d000000000000000000000000000000000001",
         "symbol": "tUSDC",
         "decimals": 6,
-        "depositedRaw": "600000000",
-        "withdrawnRaw": "100000000",
-        "balanceNowRaw": "350000000",
+        "depositedRaw": "100000000",
+        "withdrawnRaw": "0",
+        "balanceNowRaw": "100000000",
         "priceE8": "100000000",
-        "priceRoundId": "18446744073709552229",
-        "priceUpdatedAt": "1796388200",
+        "priceRoundId": "18446744073709551700",
+        "priceUpdatedAt": "1796388000",
         "priceStatus": "fresh",
-        "worthTodayUsdE6": "350000000"
+        "worthTodayUsdE6": "100000000"
       },
       {
         "token": "0x9a65000000000000000000000000000000000002",
         "symbol": "tWBTC",
         "decimals": 8,
-        "depositedRaw": "0",
+        "depositedRaw": "1000",
         "withdrawnRaw": "0",
-        "balanceNowRaw": "293000",
-        "priceE8": "5297610000000",
-        "priceRoundId": "18446744073709562434",
-        "priceUpdatedAt": "1796388461",
-        "priceStatus": "fresh",
-        "worthTodayUsdE6": "155219973"
+        "balanceNowRaw": "1000",
+        "priceE8": null,
+        "priceRoundId": null,
+        "priceUpdatedAt": null,
+        "priceStatus": "missing",
+        "worthTodayUsdE6": null
       }
     ],
     "pricing": {
@@ -51,7 +51,7 @@
       "partialReasons": [
         "price-missing"
       ],
-      "oldestPriceAt": null
+      "oldestPriceAt": "1796388000"
     },
     "nativeExcluded": {
       "symbol": "HBAR",

@@ -9,41 +9,28 @@
   },
   "chainNote": null,
   "money": {
-    "worthTodayUsdE6": "509910000",
-    "totalDepositedUsdE6": "600000000",
-    "totalWithdrawnUsdE6": "100000000",
-    "netDepositedUsdE6": "500000000",
-    "gainLossUsdE6": "9910000",
-    "gainLossBps": "198",
-    "holdDepositsNowUsdE6": "500000000",
+    "worthTodayUsdE6": "30000000",
+    "totalDepositedUsdE6": "30000000",
+    "totalWithdrawnUsdE6": "0",
+    "netDepositedUsdE6": "30000000",
+    "gainLossUsdE6": "0",
+    "gainLossBps": "0",
+    "holdDepositsNowUsdE6": "30000000",
     "marketMoveUsdE6": "0",
-    "planTradesEffectUsdE6": "9910000",
+    "planTradesEffectUsdE6": "0",
     "byToken": [
       {
         "token": "0x600d000000000000000000000000000000000001",
         "symbol": "tUSDC",
         "decimals": 6,
-        "depositedRaw": "600000000",
-        "withdrawnRaw": "100000000",
-        "balanceNowRaw": "350000000",
+        "depositedRaw": "30000000",
+        "withdrawnRaw": "0",
+        "balanceNowRaw": "30000000",
         "priceE8": "100000000",
         "priceRoundId": "18446744073709552229",
         "priceUpdatedAt": "1796388200",
         "priceStatus": "fresh",
-        "worthTodayUsdE6": "350000000"
-      },
-      {
-        "token": "0x9a65000000000000000000000000000000000002",
-        "symbol": "tWBTC",
-        "decimals": 8,
-        "depositedRaw": "0",
-        "withdrawnRaw": "0",
-        "balanceNowRaw": "293000",
-        "priceE8": "5297610000000",
-        "priceRoundId": "18446744073709562434",
-        "priceUpdatedAt": "1796388461",
-        "priceStatus": "fresh",
-        "worthTodayUsdE6": "155219973"
+        "worthTodayUsdE6": "30000000"
       }
     ],
     "pricing": {
@@ -57,19 +44,21 @@
     }
   },
   "plan": {
-    "planId": "0x3939393939393939393939393939393939393939393939393939393939393939",
+    "planId": "0xb1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
     "kind": "byo",
     "farmhand": null,
-    "operator": "0x8959000000000000000000000000000000d05b00",
+    "operator": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+    "settingsStatus": null,
+    "settingsInvalidCode": null,
     "settings": null,
     "hiredAt": {
-      "block": 43905462,
-      "time": "1796357293"
+      "block": 43922000,
+      "time": "1796388000"
     },
     "state": "starting",
     "activity": null,
     "endReason": null,
-    "endsAt": "1798949268",
+    "endsAt": "1796647200",
     "liveness": {
       "status": "first-check-pending",
       "lastCheckAt": null,
@@ -78,31 +67,14 @@
     "latest": null,
     "grants": [
       {
-        "grantId": "7",
+        "grantId": "9",
         "role": "buy",
         "tokenIn": "0x600d000000000000000000000000000000000001",
         "tokenOut": "0x9a65000000000000000000000000000000000002",
-        "maxAmountPerTradeRaw": "50000000",
-        "totalBudgetRaw": "200000000",
-        "spentRaw": "150000000",
-        "expiry": "1798949268",
-        "revoked": false,
-        "window": {
-          "max": 2,
-          "seconds": 21600,
-          "usedNow": 0,
-          "resetsAt": null
-        }
-      },
-      {
-        "grantId": "8",
-        "role": "sell",
-        "tokenIn": "0x9a65000000000000000000000000000000000002",
-        "tokenOut": "0x600d000000000000000000000000000000000001",
-        "maxAmountPerTradeRaw": "440000",
-        "totalBudgetRaw": "440000",
+        "maxAmountPerTradeRaw": "10000000",
+        "totalBudgetRaw": "30000000",
         "spentRaw": "0",
-        "expiry": "1798949268",
+        "expiry": "1796647200",
         "revoked": false,
         "window": {
           "max": 2,
@@ -135,21 +107,6 @@
       }
     ]
   },
-  "previousPlans": [
-    {
-      "planId": "0x1111111111111111111111111111111111111111111111111111111111111111",
-      "farmhand": "weathervane",
-      "hiredAt": {
-        "block": 43800000,
-        "time": "1796000000"
-      },
-      "endedAt": {
-        "block": 43905462,
-        "time": "1796357293"
-      },
-      "endReason": "replaced",
-      "resultSinceHireUsdE6": "-1450000"
-    }
-  ],
+  "previousPlans": [],
   "overlap": null
 }

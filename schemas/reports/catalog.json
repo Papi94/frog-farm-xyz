@@ -377,6 +377,16 @@
           }
         ]
       },
+      "settings-mismatch": {
+        "group": "reason",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past buys could not be read, so the pace cannot be checked.",
+        "fields": []
+      },
       "finished-took-profit": {
         "group": "reason",
         "template": "Finished: took profit on {asset}. Sold {sold} for {proceeds}. No more buys of {asset}.",
@@ -595,6 +605,16 @@
           }
         ]
       },
+      "settings-mismatch": {
+        "group": "reason",
+        "template": "Held. The settings do not match this vault, chain or asset.",
+        "fields": []
+      },
+      "book-unreadable": {
+        "group": "reason",
+        "template": "Held. Past trades could not be read, so the safeguards cannot be checked.",
+        "fields": []
+      },
       "model-veto": {
         "group": "reason",
         "template": "Skipped a buy. The decision model judged this entry weak, {prob} against the {bar} bar.",
@@ -690,6 +710,186 @@
           "kind": "name"
         }
       ]
+    },
+    "settings-missing": {
+      "group": "plan",
+      "template": "This plan's settings aren't on-chain yet, so its Farmhand holds.",
+      "fields": []
+    },
+    "settings-invalid": {
+      "group": "plan",
+      "template": "This plan's settings didn't pass checks, so its Farmhand holds.",
+      "fields": []
+    },
+    "calldata-malformed": {
+      "group": "plan",
+      "template": "The hire transaction data could not be read.",
+      "fields": []
+    },
+    "suffix-missing": {
+      "group": "plan",
+      "template": "The hire transaction carries no settings.",
+      "fields": []
+    },
+    "bad-magic": {
+      "group": "plan",
+      "template": "The settings in the hire transaction have an unknown format marker.",
+      "fields": []
+    },
+    "truncated": {
+      "group": "plan",
+      "template": "The settings in the hire transaction are cut short.",
+      "fields": []
+    },
+    "too-large": {
+      "group": "plan",
+      "template": "The settings in the hire transaction are too large.",
+      "fields": []
+    },
+    "trailing-bytes": {
+      "group": "plan",
+      "template": "The hire transaction has extra data after the settings.",
+      "fields": []
+    },
+    "bad-json": {
+      "group": "plan",
+      "template": "The settings are not valid JSON.",
+      "fields": []
+    },
+    "duplicate-key": {
+      "group": "plan",
+      "template": "The settings repeat a field name.",
+      "fields": []
+    },
+    "not-canonical": {
+      "group": "plan",
+      "template": "The settings are not in their one canonical form.",
+      "fields": []
+    },
+    "schema-invalid": {
+      "group": "plan",
+      "template": "The settings do not match their schema.",
+      "fields": []
+    },
+    "asset-is-stable": {
+      "group": "plan",
+      "template": "An asset in the settings is the same token as the stable.",
+      "fields": []
+    },
+    "basket-duplicate-asset": {
+      "group": "plan",
+      "template": "An asset appears twice in the settings.",
+      "fields": []
+    },
+    "trigger-duplicate": {
+      "group": "plan",
+      "template": "Two dip triggers in the settings are the same.",
+      "fields": []
+    },
+    "basket-sum": {
+      "group": "plan",
+      "template": "The basket targets and the stable target do not add up to 100 percent.",
+      "fields": []
+    },
+    "basket-target-total": {
+      "group": "plan",
+      "template": "The basket targets add up to more than 90 percent.",
+      "fields": []
+    },
+    "trim-not-above-target": {
+      "group": "plan",
+      "template": "A trim line in the settings is not above its target.",
+      "fields": []
+    },
+    "band-outside-range": {
+      "group": "plan",
+      "template": "A band in the settings reaches below 1 or above 99 percent.",
+      "fields": []
+    },
+    "execution-unavailable": {
+      "group": "plan",
+      "template": "The settings ask for orders, which this vault does not support.",
+      "fields": []
+    },
+    "chain-mismatch": {
+      "group": "plan",
+      "template": "The settings name a different chain than the permit.",
+      "fields": []
+    },
+    "buy-not-granted": {
+      "group": "plan",
+      "template": "The permit has no live grant to buy an asset in the settings.",
+      "fields": []
+    },
+    "sell-not-granted": {
+      "group": "plan",
+      "template": "The permit has no live grant to sell an asset in the settings.",
+      "fields": []
+    },
+    "amount-precision": {
+      "group": "plan",
+      "template": "An amount in the settings has more decimals than the stable allows.",
+      "fields": []
+    },
+    "amount-above-cap": {
+      "group": "plan",
+      "template": "A buy size in the settings is above the permit's cap for one trade.",
+      "fields": []
+    },
+    "max-buys-above-rate": {
+      "group": "plan",
+      "template": "The daily buy limit in the settings is above what the permit window allows.",
+      "fields": []
+    },
+    "token-not-allowed": {
+      "group": "plan",
+      "template": "A token in the settings is not allowed on this vault.",
+      "fields": []
+    },
+    "oracle-check-disabled": {
+      "group": "plan",
+      "template": "The vault price check is off for a token in the settings.",
+      "fields": []
+    },
+    "spread-above-default": {
+      "group": "plan",
+      "template": "A token's allowed spread is above the default of 1 percent.",
+      "fields": []
+    },
+    "staleness-above-default": {
+      "group": "plan",
+      "template": "A token's price feed may be older than the default allows.",
+      "fields": []
+    },
+    "feed-stale": {
+      "group": "plan",
+      "template": "A token's price feed is out of date.",
+      "fields": []
+    },
+    "feed-answer-invalid": {
+      "group": "plan",
+      "template": "A token's price feed reads zero or below.",
+      "fields": []
+    },
+    "tx-failed": {
+      "group": "plan",
+      "template": "The hire transaction failed.",
+      "fields": []
+    },
+    "wrong-target": {
+      "group": "plan",
+      "template": "The hire transaction was not sent to this vault.",
+      "fields": []
+    },
+    "not-owner": {
+      "group": "plan",
+      "template": "The hire transaction was not sent by the vault owner.",
+      "fields": []
+    },
+    "no-owner-event": {
+      "group": "plan",
+      "template": "The hire transaction has no owner action on this vault.",
+      "fields": []
     },
     "liveness-first-check-pending": {
       "group": "plan",
