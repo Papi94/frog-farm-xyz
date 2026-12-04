@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { getAddress, isAddress, type Address, type Hex } from "viem";
+import type { Address, Hex } from "viem";
 import { art } from "@/art/manifest";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS, MAX_TOKEN_SPREAD_BPS, type ChainConfig, type TokenInfo } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import type { HirePreparationCheck } from "@/farmhands/settings/prepare";
 import type { SettingsTransaction } from "@/farmhands/settings/transaction";
 import type { VaultState } from "@/lib/chainReads";
+import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
 import {
   farmhandAvailabilityStatus,
@@ -111,6 +112,13 @@ export interface HireWorkspaceProps {
     grantCount: number;
     onStop: () => void;
   };
+  /** Present when older omitted grants are still being paged or failed to read, holding hosted hire/Stop. */
+  hostedGrantsHold?: {
+    loading: boolean;
+    error?: string;
+    fetching: boolean;
+    onRetry: () => void;
+  };
   hasOtherVault?: boolean;
   /** Review, simulation, and signing callbacks wired to the live vault multicall. */
   review: HireReviewSnapshot | null;
@@ -166,6 +174,7 @@ export function HireWorkspace({
   retryingCurrentSettings,
   onRetryCurrentSettings,
   activeHostedFarmhand,
+  hostedGrantsHold,
   hasOtherVault = false,
   review,
   reviewing,
@@ -242,11 +251,17 @@ export function HireWorkspace({
     [assetChecks],
   );
 
-  const customAddrValid =
-    draft.farmhand !== "custom" ||
-    (isAddress(customOperatorAddress.trim(), { strict: false }) &&
-      getAddress(customOperatorAddress.trim()).toLowerCase() !== state.address.toLowerCase() &&
-      getAddress(customOperatorAddress.trim()).toLowerCase() !== account?.toLowerCase());
+  const customOpCheck =
+    draft.farmhand === "custom"
+      ? validateCustomOperatorAddress({
+          rawAddress: customOperatorAddress,
+          vault: state.address,
+          account,
+          hostedOperator: config.farmhandOperator,
+        })
+      : ({ valid: true as const } as const);
+  const customAddrValid = customOpCheck.valid;
+  const customTargetsHosted = !customOpCheck.valid && Boolean(customOpCheck.isHostedOperator);
 
   const activeStrategy = STRATEGY_ROSTER.find((s) => s.id === draft.farmhand) ?? STRATEGY_ROSTER[0];
   const farmhandLabel = draft.farmhand === "custom" ? "Your operator" : activeStrategy.name;
@@ -465,19 +480,28 @@ export function HireWorkspace({
   const reviewAllowsSign = review?.canSign ?? simulationOk;
   const activeRegistryEntry = rosterById.get(draft.farmhand);
   const farmhandUnavailable = activeRegistryEntry !== undefined && activeRegistryEntry.availability !== "available";
-  const blockedByExistingHosted = Boolean(activeHostedFarmhand && draft.farmhand !== "custom");
-  const hasBlockingValidation = blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByExistingHosted;
-  const reviewDisabledReason = blockedByExistingHosted
-    ? `This vault already has ${activeHostedFarmhand!.name} working. Stop ${activeHostedFarmhand!.name} first, or use another vault.`
-    : farmhandUnavailable
-      ? activeRegistryEntry?.availability === "coming-soon"
-        ? `${activeStrategy.name} is coming soon on ${config.name}.`
-        : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
-      : hasBlockingValidation
-        ? blockingIssues[0]?.message ?? "Enter a valid separate operator address."
-        : !knownOperator && draft.farmhand !== "custom"
-          ? `Operator not configured for ${config.name} yet.`
-          : undefined;
+  const targetsHostedOperator = draft.farmhand !== "custom" || customTargetsHosted;
+  const blockedByHostedHold = Boolean(hostedGrantsHold && targetsHostedOperator);
+  const blockedByExistingHosted = Boolean(activeHostedFarmhand && targetsHostedOperator);
+  const hasBlockingValidation =
+    blockingIssues.length > 0 || !customAddrValid || farmhandUnavailable || blockedByHostedHold || blockedByExistingHosted;
+  const reviewDisabledReason = customTargetsHosted
+    ? customOpCheck.error
+    : blockedByHostedHold
+      ? hostedGrantsHold!.error
+        ? `Could not check all permissions on this vault: ${hostedGrantsHold!.error}. Try again before hiring.`
+        : "Checking older permissions on this vault before hiring…"
+      : blockedByExistingHosted
+        ? `This vault already has ${activeHostedFarmhand!.name} working. Stop ${activeHostedFarmhand!.name} first, or use another vault.`
+        : farmhandUnavailable
+          ? activeRegistryEntry?.availability === "coming-soon"
+            ? `${activeStrategy.name} is coming soon on ${config.name}.`
+            : `${activeStrategy.name} is unavailable for hire on ${config.name}.`
+          : hasBlockingValidation
+            ? blockingIssues[0]?.message ?? (!customOpCheck.valid ? customOpCheck.error : "Enter a valid separate operator address.")
+            : !knownOperator && draft.farmhand !== "custom"
+              ? `Operator not configured for ${config.name} yet.`
+              : undefined;
   const signDisabledReason = !ownerActions
     ? `Connect the vault owner wallet on ${config.name} to sign.`
     : hasBlockingValidation
@@ -498,7 +522,29 @@ export function HireWorkspace({
     <div className="hire-workspace">
       {ownerNote}
 
-      {activeHostedFarmhand && draft.farmhand !== "custom" && (
+      {hostedGrantsHold && targetsHostedOperator && (
+        <Notice kind={hostedGrantsHold.error ? "danger" : "info"}>
+          <div className="current-settings-retry">
+            <span>
+              {hostedGrantsHold.error
+                ? `Couldn't read all permissions on this vault (${hostedGrantsHold.error}). Retry before hiring or stopping.`
+                : "Checking older permissions on this vault before hiring or stopping…"}
+            </span>
+            {hostedGrantsHold.error && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                disabled={hostedGrantsHold.fetching}
+                onClick={hostedGrantsHold.onRetry}
+              >
+                {hostedGrantsHold.fetching ? "Checking…" : "Try again"}
+              </button>
+            )}
+          </div>
+        </Notice>
+      )}
+
+      {activeHostedFarmhand && targetsHostedOperator && (
         <Notice kind="warning">
           <div className="stack">
             <p>
@@ -597,13 +643,13 @@ export function HireWorkspace({
             <label className="field hire-custom-op">
               <span>Outside operator address</span>
               <input
-                {...fieldErrorProps(`${fieldId}-custom-op`, !customAddrValid ? "Enter a valid separate 0x operator address." : undefined)}
+                {...fieldErrorProps(`${fieldId}-custom-op`, !customOpCheck.valid ? customOpCheck.error : undefined)}
                 value={customOperatorAddress}
                 placeholder="0x… separate operator signer address"
                 onChange={(e) => onCustomOperatorChange(e.target.value)}
               />
-              {!customAddrValid && (
-                <FieldError id={`${fieldId}-custom-op`} message="Enter a valid operator address different from your wallet and vault." />
+              {!customOpCheck.valid && (
+                <FieldError id={`${fieldId}-custom-op`} message={customOpCheck.error} />
               )}
               <small className="muted">
                 Bring your own agent tooling is coming soon. You can still set permissions for a separate operator address manually; your vault enforces every cap and price floor on-chain.

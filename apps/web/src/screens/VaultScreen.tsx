@@ -34,13 +34,18 @@ import type { SupportedChainId } from "@/config/wagmi";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { adapterLabel } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
-import { describeCurrentSettingsState, deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
+import {
+  classifyEndedGrants,
+  deriveVaultHostedFarmhand,
+  describeCurrentSettingsState,
+  formatPlanEnded,
+} from "@/lib/currentSettingsState";
 import { buildDepositTokenOptions } from "@/lib/depositForm";
 import { deriveChainPerformance, deriveFarmhandStatus, latestJournalEntry, routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { FIELD_STATUS, activeGrants, fieldStatus, formatUsd, totalUsd } from "@/lib/fieldStatus";
 import { formatBps, formatDuration, shortAddress } from "@/lib/format";
-import { errorMessage, useActivity, useCustomDepositToken, useWalletTokenBalances } from "@/lib/hooks";
-import { formatIssuedGrants, grantStatus, parseGrantId } from "@/lib/policy";
+import { errorMessage, useActivity, useCompleteHostedGrants, useCustomDepositToken, useWalletTokenBalances } from "@/lib/hooks";
+import { formatIssuedGrants, grantStatus, isLivePermit, parseGrantId } from "@/lib/policy";
 import { amountText } from "@/lib/tokens";
 import { useDeposit } from "@/lib/useDeposit";
 import type { TokenSettingInput } from "@/lib/vaultCalls";
@@ -176,6 +181,7 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
   const usd = vaultUsdSummary(state);
   const status = fieldStatus(state);
   const active = activeGrants(state);
+  const ended = classifyEndedGrants(state.grants, state.nowSeconds);
   const hasActiveHosted = Boolean(
     scope.config.farmhandOperator &&
       active.some((g) => g.operator.toLowerCase() === scope.config.farmhandOperator!.toLowerCase()),
@@ -185,7 +191,9 @@ function Summary({ scope, state, onStock }: { scope: VaultScope; state: VaultSta
       ? ({ label: "Can't trade here", kind: "warning" } as const)
       : status === "active" && scope.config.testnet && hasActiveHosted
         ? ({ label: "Waiting to start", kind: "info" } as const)
-        : FIELD_STATUS[status];
+        : ended.kind === "expired"
+          ? ({ label: formatPlanEnded(ended.endedAt), kind: "warning" } as const)
+          : FIELD_STATUS[status];
   const unavailableNotice = routeUnavailableNotice(scope.config);
   return (
     <>
@@ -664,6 +672,7 @@ function Permissions({ scope, state, permit, action }: { scope: VaultScope; stat
 function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState }) {
   const activityQuery = useActivity(scope.config, state.address);
   const activity = activityQuery.data?.items ?? [];
+  const completeHosted = useCompleteHostedGrants(scope.config, state);
   const currentSettingsQuery = useCurrentFarmhandSettings(scope.config, state.address, { activity });
   const currentSettingsState = describeCurrentSettingsState(scope.config, currentSettingsQuery);
   const liveStatus = deriveFarmhandStatus({ config: scope.config, state, activity });
@@ -671,7 +680,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   const journal = latestJournalEntry({ config: scope.config, state, activity });
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config: scope.config,
-    state,
+    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
     pose: liveStatus.pose,
   });
@@ -679,6 +688,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
     pause: true,
     farmhandLabel: hostedFarmhand.status === "active" ? hostedFarmhand.identity.name : undefined,
     onConfirmed: () => {
+      void completeHosted.refetch();
       void currentSettingsQuery.refetch();
       void activityQuery.refetch();
     },
@@ -703,16 +713,32 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
     );
   }
 
-  const active = activeGrants(state);
-  const activeOperators = [...new Set(active.map((g) => g.operator))];
-  const isStopped = active.length === 0;
+  const liveAll = state.grants.filter((g) => isLivePermit(g, state.nowSeconds));
   const hasActiveHosted = hostedFarmhand.status === "active";
-  const characterArt = isStopped
-    ? art.permissionGate
-    : hasActiveHosted
-      ? hostedFarmhand.identity.art
-      : art.customAgentFarmhand;
-  const characterName = isStopped
+  const activeOperators = [
+    ...new Set([
+      ...liveAll.map((g) => g.operator),
+      ...(hasActiveHosted ? hostedFarmhand.activeGrants.map((g) => g.operator) : []),
+    ]),
+  ];
+  const endedAll = classifyEndedGrants(state.grants, state.nowSeconds);
+  const noLiveGrants = !hasActiveHosted && liveAll.length === 0;
+  const isExpired = noLiveGrants && (hostedFarmhand.status === "expired" || endedAll.kind === "expired");
+  const isStopped = noLiveGrants && !isExpired;
+  const expiredLabel =
+    hostedFarmhand.status === "expired"
+      ? formatPlanEnded(hostedFarmhand.endedAt)
+      : endedAll.kind === "expired"
+        ? formatPlanEnded(endedAll.endedAt)
+        : "Plan ended";
+  const characterArt = isExpired
+    ? art.fieldRest
+    : isStopped
+      ? art.permissionGate
+      : hasActiveHosted
+        ? hostedFarmhand.identity.art
+        : art.customAgentFarmhand;
+  const characterName = noLiveGrants
     ? undefined
     : hasActiveHosted
       ? hostedFarmhand.identity.name
@@ -721,6 +747,27 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
   return (
     <div className="stack">
       {unavailableNotice && <Notice kind="warning">{unavailableNotice}</Notice>}
+      {!completeHosted.complete && scope.config.farmhandOperator && (
+        <Notice kind={completeHosted.error ? "danger" : "info"}>
+          <div className="current-settings-retry">
+            <span>
+              {completeHosted.error
+                ? `Couldn't read older permissions on this vault (${completeHosted.error}). Retry before stopping.`
+                : "Checking older permissions on this vault before stopping…"}
+            </span>
+            {completeHosted.error && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-small"
+                disabled={completeHosted.fetching}
+                onClick={() => void completeHosted.refetch()}
+              >
+                {completeHosted.fetching ? "Checking…" : "Try again"}
+              </button>
+            )}
+          </div>
+        </Notice>
+      )}
       {hasActiveHosted && (
         <CurrentSettingsNotice
           state={currentSettingsState}
@@ -732,7 +779,10 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
       <section className="fh-glance-card" aria-label="Farmhand status">
         <div className="fh-glance-character">
           <SpotArt asset={characterArt} className="fh-glance-art" />
-          <Status label={liveStatus.label} kind={liveStatus.kind} />
+          <Status
+            label={isExpired ? expiredLabel : liveStatus.label}
+            kind={isExpired ? "warning" : liveStatus.kind}
+          />
           {characterName && <strong>{characterName}</strong>}
           {activeOperators.length > 0 && (
             <small className="muted mono">{activeOperators.map((o) => shortAddress(o)).join(", ")}</small>
@@ -742,8 +792,10 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
         <div className="fh-glance-grid">
           <article className="fh-qa-tile">
             <span className="fh-qa-kicker">1. WHAT IS IT DOING RIGHT NOW?</span>
-            <h3>{liveStatus.label}</h3>
-            <p className="muted small">{liveStatus.sentence}</p>
+            <h3>{isExpired ? expiredLabel : liveStatus.label}</h3>
+            <p className="muted small">
+              {isExpired ? `${expiredLabel}. No Farmhand is active on this vault.` : liveStatus.sentence}
+            </p>
           </article>
 
           <article className="fh-qa-tile">
@@ -765,12 +817,14 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
             <span className="fh-qa-kicker">4. WHAT CAN I DO?</span>
             <h3>Owner controls</h3>
             <p className="muted small">
-              {isStopped
-                ? "Permissions are stopped. Hire a Farmhand again when you are ready, or withdraw tokens to your wallet."
-                : "Adjust limits, stop this Farmhand permanently, or withdraw tokens to your wallet."}
+              {isExpired
+                ? `${expiredLabel}. Hire a Farmhand again when you are ready, or withdraw tokens to your wallet.`
+                : isStopped
+                  ? "Permissions are stopped. Hire a Farmhand again when you are ready, or withdraw tokens to your wallet."
+                  : "Adjust limits, stop this Farmhand permanently, or withdraw tokens to your wallet."}
             </p>
             <div className="fh-qa-actions">
-              {isStopped ? (
+              {noLiveGrants ? (
                 <Link className="game-btn game-btn-gold game-btn-sm" href={vaultHref("/permissions", state.address)}>
                   Hire a Farmhand
                 </Link>
@@ -783,7 +837,7 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
                     <button
                       type="button"
                       className="btn btn-danger btn-small"
-                      disabled={!scope.ownerActions}
+                      disabled={!scope.ownerActions || !completeHosted.complete}
                       onClick={() => stopHosted.open(hostedFarmhand.activeGrants)}
                     >
                       Stop {hostedFarmhand.identity.name}
@@ -807,18 +861,22 @@ function FarmhandTab({ scope, state }: { scope: VaultScope; state: VaultState })
         <section className="card">
           <span className="eyebrow">HOW IT DECIDES</span>
           <h3>
-            {isStopped
-              ? "No Farmhand active"
-              : hasActiveHosted
-                ? hostedFarmhand.identity.howItDecidesTitle
-                : "Outside operator"}
+            {isExpired
+              ? expiredLabel
+              : isStopped
+                ? "No Farmhand active"
+                : hasActiveHosted
+                  ? hostedFarmhand.identity.howItDecidesTitle
+                  : "Outside operator"}
           </h3>
           <p className="muted small">
-            {isStopped
-              ? "Previous trading permissions on this vault are no longer active. Hire a Farmhand when you want automated trading again."
-              : hasActiveHosted
-                ? hostedFarmhand.identity.howItDecidesBody
-                : "This operator address is not run by Frog Farm. Your vault still enforces every limit and Chainlink price floor on-chain."}
+            {isExpired
+              ? "Previous trading permissions on this vault expired on-chain. Hire a Farmhand when you want automated trading again."
+              : isStopped
+                ? "Previous trading permissions on this vault were revoked. Hire a Farmhand when you want automated trading again."
+                : hasActiveHosted
+                  ? hostedFarmhand.identity.howItDecidesBody
+                  : "This operator address is not run by Frog Farm. Your vault still enforces every limit and Chainlink price floor on-chain."}
           </p>
           {hasActiveHosted && hostedFarmhand.identity.showWeathervaneGuide && (
             <Link className="text-link small" href={vaultHref("/configure", state.address)}>

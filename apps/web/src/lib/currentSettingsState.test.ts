@@ -8,8 +8,17 @@ import { getChainConfig } from "@/config/chains";
 import { SettingsOwnerCheckRetryError, type CurrentFarmhandSettings } from "@/farmhands/settings/current";
 import type { FarmhandSettings } from "@/farmhands/settings/validation";
 import { describeVaultOperators } from "@/screens/FarmMapScreen";
-import type { GrantView } from "./chainReads";
-import { deriveVaultHostedFarmhand, describeCurrentSettingsState, resolveHostedFarmhand } from "./currentSettingsState";
+import { fetchAllOperatorGrants, type GrantView } from "./chainReads";
+import {
+  HOSTED_OPERATOR_CUSTOM_ERROR,
+  checkHostedHireGuard,
+  classifyEndedGrants,
+  deriveVaultHostedFarmhand,
+  describeCurrentSettingsState,
+  formatPlanEnded,
+  resolveHostedFarmhand,
+} from "./currentSettingsState";
+import { isLivePermit } from "./policy";
 
 const HASH = "0x1111111111111111111111111111111111111111111111111111111111111111" as Hex;
 const TX_HASH = "0x2222222222222222222222222222222222222222222222222222222222222222" as Hex;
@@ -243,12 +252,385 @@ describe("currentSettingsState and retry rendering", () => {
 
     // FarmMapScreen describeVaultOperators also renders "Stopped" with no Farmhand name when all grants are revoked.
     const mapStopped = describeVaultOperators(hedera, [], tdSettings, "resting", {
-      totalGrants: 1,
-      anyRevoked: true,
+      kind: "stopped",
+      revokedCount: 1,
     });
     expect(mapStopped.label).toBe("Stopped");
+    expect(mapStopped.art).toBe(art.permissionGate);
     expect(mapStopped.isHosted).toBe(false);
     expect(mapStopped.label).not.toContain("Trench Digger");
     expect(mapStopped.label).not.toContain("Weathervane");
+  });
+
+  it("uses the live-permit predicate (!revoked && expiry > now) so rate-limited and spent hosted grants stay live for the guard and Stop", () => {
+    const NOW = 1_800_000_000n;
+    const OTHER_OP = "0x000000000000000000000000000000000000beef" as Address;
+    const makeGrant = (patch: Partial<GrantView> = {}): GrantView => ({
+      id: 1n,
+      operator: HOSTED_OP,
+      adapter: hedera.adapters[0].address,
+      tokenIn: hedera.tokens[0].address,
+      tokenOut: hedera.tokens[1].address,
+      maxAmountPerTrade: 100_000_000n,
+      totalBudget: 500_000_000n,
+      spent: 0n,
+      expiry: NOW + 86_400n,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+      ...patch,
+    });
+
+    // Predicate edge cases
+    expect(isLivePermit({ revoked: false, expiry: NOW + 1n }, NOW)).toBe(true);
+    expect(isLivePermit({ revoked: false, expiry: NOW }, NOW)).toBe(false);
+    expect(isLivePermit({ revoked: false, expiry: NOW - 1n }, NOW)).toBe(false);
+    expect(isLivePermit({ revoked: true, expiry: NOW + 86_400n }, NOW)).toBe(false);
+
+    const wvSettings = describeCurrentSettingsState(hedera, { data: VERIFIED_WEATHERVANE });
+
+    // Rate-limited hosted grant (remaining === 0n, window still open) is STILL live.
+    const rateLimitedGrant = makeGrant({
+      id: 10n,
+      remaining: 0n,
+      executionsInWindow: 4,
+      windowStart: NOW - 600n,
+      windowResetsAt: NOW + 21_000n,
+    });
+    const rateLimitedState = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [rateLimitedGrant], nowSeconds: NOW },
+      settingsState: wvSettings,
+    });
+    expect(rateLimitedState.status).toBe("active");
+    if (rateLimitedState.status === "active") {
+      expect(rateLimitedState.activeGrants.map((g) => g.id)).toEqual([10n]);
+    }
+
+    // Fully spent hosted grant (spent === totalBudget) is STILL live until revoked or expired.
+    const spentGrant = makeGrant({
+      id: 11n,
+      spent: 500_000_000n,
+      totalBudget: 500_000_000n,
+    });
+    const spentState = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: [spentGrant], nowSeconds: NOW },
+      settingsState: wvSettings,
+    });
+    expect(spentState.status).toBe("active");
+    if (spentState.status === "active") {
+      expect(spentState.activeGrants.map((g) => g.id)).toEqual([11n]);
+    }
+
+    // Stop revokes EVERY live hosted grant (normal + rate-limited + spent), excluding expired, revoked, and non-hosted.
+    const mixed = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: {
+        grants: [
+          makeGrant({ id: 12n }), // normal live
+          rateLimitedGrant, // live, rate-limited
+          spentGrant, // live, spent
+          makeGrant({ id: 9n, expiry: NOW }), // expired at boundary
+          makeGrant({ id: 8n, expiry: NOW - 10n }), // expired
+          makeGrant({ id: 7n, revoked: true }), // revoked
+          makeGrant({ id: 6n, operator: OTHER_OP }), // outside operator
+        ],
+        nowSeconds: NOW,
+      },
+      settingsState: wvSettings,
+    });
+    expect(mixed.status).toBe("active");
+    if (mixed.status === "active") {
+      expect(mixed.activeGrants.map((g) => g.id)).toEqual([12n, 10n, 11n]);
+    }
+
+    // Both rate-limited and spent hosted grants block a second hosted hire.
+    expect(
+      checkHostedHireGuard({
+        farmhand: "trench-digger",
+        effectiveOperator: HOSTED_OP,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: true,
+        hostedFarmhand: rateLimitedState,
+      }),
+    ).toMatchObject({ blocked: true, kind: "already-hired" });
+    expect(
+      checkHostedHireGuard({
+        farmhand: "trench-digger",
+        effectiveOperator: HOSTED_OP,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: true,
+        hostedFarmhand: spentState,
+      }),
+    ).toMatchObject({ blocked: true, kind: "already-hired" });
+  });
+
+  it("blocks custom drafts targeting the hosted operator and holds hosted hires while older grants are incomplete", () => {
+    const OTHER_OP = "0x000000000000000000000000000000000000beef" as Address;
+    const noneHosted = { status: "none" as const };
+
+    // Custom path targeting hosted operator is rejected even when no hosted Farmhand is active yet.
+    expect(
+      checkHostedHireGuard({
+        farmhand: "custom",
+        effectiveOperator: HOSTED_OP.toLowerCase() as Address,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: true,
+        hostedFarmhand: noneHosted,
+      }),
+    ).toEqual({
+      blocked: true,
+      kind: "hosted-as-custom",
+      reason: HOSTED_OPERATOR_CUSTOM_ERROR,
+    });
+
+    // Incomplete grant read holds hosted hires (loading and error), but does not block an outside custom operator.
+    expect(
+      checkHostedHireGuard({
+        farmhand: "weathervane",
+        effectiveOperator: HOSTED_OP,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: false,
+        hostedGrantsLoading: true,
+        hostedFarmhand: noneHosted,
+      }),
+    ).toMatchObject({ blocked: true, kind: "grants-incomplete" });
+
+    expect(
+      checkHostedHireGuard({
+        farmhand: "trench-digger",
+        effectiveOperator: HOSTED_OP,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: false,
+        hostedGrantsError: "RPC timeout",
+        hostedFarmhand: noneHosted,
+      }),
+    ).toEqual({
+      blocked: true,
+      kind: "grants-incomplete",
+      reason: "Could not check all permissions on this vault: RPC timeout. Try again before hiring.",
+    });
+
+    expect(
+      checkHostedHireGuard({
+        farmhand: "custom",
+        effectiveOperator: OTHER_OP,
+        hostedOperator: HOSTED_OP,
+        hostedGrantsComplete: false,
+        hostedGrantsLoading: true,
+        hostedFarmhand: noneHosted,
+      }),
+    ).toEqual({ blocked: false });
+  });
+
+  it("pages through all grant ids with fetchAllOperatorGrants to find older live hosted grants beyond the 50-grant window", async () => {
+    const VAULT = "0x2222222222222222222222222222222222222222" as Address;
+    const OTHER_OP = "0x000000000000000000000000000000000000beef" as Address;
+    const NOW = 1_800_000_000n;
+
+    const rawById = new Map<bigint, Omit<GrantView, "id" | "remaining" | "windowResetsAt">>([
+      [
+        1n,
+        {
+          operator: HOSTED_OP,
+          adapter: hedera.adapters[0].address,
+          tokenIn: hedera.tokens[0].address,
+          tokenOut: hedera.tokens[1].address,
+          maxAmountPerTrade: 50_000_000n,
+          totalBudget: 100_000_000n,
+          spent: 100_000_000n, // spent, still live
+          expiry: NOW + 86_400n,
+          revoked: false,
+          maxExecutionsPerWindow: 4,
+          windowSeconds: 21_600,
+          windowStart: 0n,
+          executionsInWindow: 0,
+        },
+      ],
+      [
+        2n,
+        {
+          operator: OTHER_OP,
+          adapter: hedera.adapters[0].address,
+          tokenIn: hedera.tokens[0].address,
+          tokenOut: hedera.tokens[1].address,
+          maxAmountPerTrade: 50_000_000n,
+          totalBudget: 100_000_000n,
+          spent: 0n,
+          expiry: NOW + 86_400n,
+          revoked: false,
+          maxExecutionsPerWindow: 4,
+          windowSeconds: 21_600,
+          windowStart: 0n,
+          executionsInWindow: 0,
+        },
+      ],
+      [
+        3n,
+        {
+          operator: HOSTED_OP,
+          adapter: hedera.adapters[0].address,
+          tokenIn: hedera.tokens[0].address,
+          tokenOut: hedera.tokens[1].address,
+          maxAmountPerTrade: 50_000_000n,
+          totalBudget: 100_000_000n,
+          spent: 0n,
+          expiry: NOW - 100n, // expired
+          revoked: false,
+          maxExecutionsPerWindow: 4,
+          windowSeconds: 21_600,
+          windowStart: 0n,
+          executionsInWindow: 0,
+        },
+      ],
+      [
+        4n,
+        {
+          operator: OTHER_OP,
+          adapter: hedera.adapters[0].address,
+          tokenIn: hedera.tokens[0].address,
+          tokenOut: hedera.tokens[1].address,
+          maxAmountPerTrade: 50_000_000n,
+          totalBudget: 100_000_000n,
+          spent: 0n,
+          expiry: NOW + 86_400n,
+          revoked: false,
+          maxExecutionsPerWindow: 4,
+          windowSeconds: 21_600,
+          windowStart: 0n,
+          executionsInWindow: 0,
+        },
+      ],
+      [
+        5n,
+        {
+          operator: HOSTED_OP,
+          adapter: hedera.adapters[0].address,
+          tokenIn: hedera.tokens[0].address,
+          tokenOut: hedera.tokens[1].address,
+          maxAmountPerTrade: 50_000_000n,
+          totalBudget: 100_000_000n,
+          spent: 0n,
+          expiry: NOW + 86_400n,
+          revoked: true, // revoked
+          maxExecutionsPerWindow: 4,
+          windowSeconds: 21_600,
+          windowStart: 0n,
+          executionsInWindow: 0,
+        },
+      ],
+    ]);
+
+    const getGrantCalls: bigint[] = [];
+    const remainingCalls: bigint[] = [];
+    const mockClient = {
+      getBlock: async () => ({ timestamp: NOW }),
+      readContract: async ({ functionName, args }: { functionName: string; args?: readonly unknown[] }) => {
+        if (functionName === "nextGrantId") return 6n;
+        if (functionName === "getGrant") {
+          const id = args![0] as bigint;
+          getGrantCalls.push(id);
+          return rawById.get(id)!;
+        }
+        if (functionName === "executionsRemaining") {
+          const id = args![0] as bigint;
+          remainingCalls.push(id);
+          return [4n, 0n] as const;
+        }
+        throw new Error(`Unexpected call: ${functionName}`);
+      },
+    };
+
+    const result = await fetchAllOperatorGrants(
+      mockClient as unknown as Parameters<typeof fetchAllOperatorGrants>[0],
+      VAULT,
+      HOSTED_OP,
+      { pageSize: 2 },
+    );
+
+    expect(result.nextGrantId).toBe(6n);
+    expect(result.nowSeconds).toBe(NOW);
+    expect(getGrantCalls).toEqual([5n, 4n, 3n, 2n, 1n]);
+    // Only queries executionsRemaining for grants matching the hosted operator.
+    expect(remainingCalls).toEqual([5n, 3n, 1n]);
+    expect(result.grants.map((g) => g.id)).toEqual([5n, 3n, 1n]);
+
+    const derived = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: result.grants, nowSeconds: result.nowSeconds },
+      settingsState: describeCurrentSettingsState(hedera, { data: VERIFIED_WEATHERVANE }),
+    });
+    expect(derived.status).toBe("active");
+    if (derived.status === "active") {
+      expect(derived.activeGrants.map((g) => g.id)).toEqual([1n]);
+    }
+  });
+
+  it("distinguishes expired-only vaults from revoked vaults with Plan ended on <date> and fieldRest art", () => {
+    const ENDED_AT = 1_799_107_200n; // 2027-01-05T00:00:00Z
+    const NOW = ENDED_AT + 3_600n;
+    const makeGrant = (patch: Partial<GrantView> = {}): GrantView => ({
+      id: 1n,
+      operator: HOSTED_OP,
+      adapter: hedera.adapters[0].address,
+      tokenIn: hedera.tokens[0].address,
+      tokenOut: hedera.tokens[1].address,
+      maxAmountPerTrade: 100_000_000n,
+      totalBudget: 500_000_000n,
+      spent: 0n,
+      expiry: ENDED_AT,
+      revoked: false,
+      maxExecutionsPerWindow: 4,
+      windowSeconds: 21_600,
+      windowStart: 0n,
+      executionsInWindow: 0,
+      remaining: 4n,
+      windowResetsAt: 0n,
+      ...patch,
+    });
+
+    const expectedLabel = formatPlanEnded(ENDED_AT);
+    expect(expectedLabel).toBe("Plan ended on Jan 5, 2027");
+
+    const wvSettings = describeCurrentSettingsState(hedera, { data: VERIFIED_WEATHERVANE });
+    const expiredGrants = [
+      makeGrant({ id: 1n, expiry: ENDED_AT - 86_400n }),
+      makeGrant({ id: 2n, expiry: ENDED_AT }),
+    ];
+
+    const hostedExpired = deriveVaultHostedFarmhand({
+      config: hedera,
+      state: { grants: expiredGrants, nowSeconds: NOW },
+      settingsState: wvSettings,
+    });
+    expect(hostedExpired).toEqual({ status: "expired", expiredCount: 2, endedAt: ENDED_AT });
+
+    const ended = classifyEndedGrants(expiredGrants, NOW);
+    expect(ended).toEqual({ kind: "expired", expiredCount: 2, endedAt: ENDED_AT });
+
+    const mapExpired = describeVaultOperators(hedera, [], wvSettings, "resting", ended);
+    expect(mapExpired.label).toBe(expectedLabel);
+    expect(mapExpired.label).not.toContain("Stopped");
+    expect(mapExpired.art).toBe(art.fieldRest);
+    expect(mapExpired.isHosted).toBe(false);
+
+    // Mixed history follows the newest grant id.
+    expect(
+      classifyEndedGrants(
+        [makeGrant({ id: 1n, expiry: ENDED_AT }), makeGrant({ id: 2n, revoked: true })],
+        NOW,
+      ),
+    ).toEqual({ kind: "stopped", revokedCount: 1 });
+    expect(
+      classifyEndedGrants(
+        [makeGrant({ id: 1n, revoked: true }), makeGrant({ id: 2n, expiry: ENDED_AT })],
+        NOW,
+      ),
+    ).toEqual({ kind: "expired", expiredCount: 1, endedAt: ENDED_AT });
   });
 });

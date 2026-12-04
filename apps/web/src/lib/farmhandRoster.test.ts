@@ -105,10 +105,22 @@ describe("farmhandRoster copy and pure status derivation", () => {
     expect(deriveFarmhandStatus({ config: hedera, state: makeState({ grants: [] }) }).code).toBe("unhired");
   });
 
-  it("reports stopped when all grants are revoked and parked when adapter is disabled", () => {
+  it("reports stopped when all grants are revoked, Plan ended on <date> when expired, and parked when adapter is disabled", () => {
     const revoked = deriveFarmhandStatus({ config: hedera, state: makeState({ grants: [makeGrant({ revoked: true })] }) });
     expect(revoked.code).toBe("parked");
     expect(revoked.label).toBe("Stopped");
+    expect(revoked.kind).toBe("danger");
+
+    const expiredAt = 1_799_107_200n; // 2027-01-05T00:00:00Z
+    const expired = deriveFarmhandStatus({
+      config: hedera,
+      state: makeState({ nowSeconds: expiredAt + 60n, grants: [makeGrant({ expiry: expiredAt, revoked: false })] }),
+    });
+    expect(expired.code).toBe("parked");
+    expect(expired.label).toBe("Plan ended on Jan 5, 2027");
+    expect(expired.label).not.toContain("Stopped");
+    expect(expired.kind).toBe("warning");
+
     expect(deriveFarmhandStatus({ config: hedera, state: makeState({ adapters: [{ address: ADAPTER, enabled: false }] }) }).code).toBe("parked");
   });
 

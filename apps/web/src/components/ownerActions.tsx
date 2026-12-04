@@ -12,7 +12,7 @@ import { shortAddress } from "@/lib/format";
 import { nextStepAfter } from "@/lib/journey";
 import { permitRevocationCopy } from "@/lib/policy";
 import { symbolOf } from "@/lib/tokens";
-import { encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
+import { decodeRevokeCall, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { OwnerTxDialog } from "./OwnerTxDialog";
 import { FlowDoneScene } from "./SignedFlowState";
 import { Notice } from "./ui";
@@ -77,7 +77,10 @@ export function useRevoke(
   }, [restoreFocus]);
   const ids = grants?.map((g) => g.id) ?? [];
   const label = options?.farmhandLabel;
-  const dialog = grants && scope.vault && (
+  const revokeData = grants ? encodeRevoke(ids) : undefined;
+  const decodedRevoke = revokeData ? decodeRevokeCall(revokeData, ids) : undefined;
+  const revokeMatches = Boolean(decodedRevoke?.matchesReview);
+  const dialog = grants && revokeData && scope.vault && (
     <OwnerTxDialog
       title={label ? `Stop ${label}` : options?.pause ? permitRevocationCopy.title : "Revoke permissions"}
       seal="revoked"
@@ -86,12 +89,23 @@ export function useRevoke(
         ["Vault", <span key="v" className="mono break">{scope.vault}</span>],
         ["Function", "revoke(uint256[])"],
         ...(label ? ([["Farmhand", label]] as [string, string][]) : []),
-        ["Grant ids", ids.map((i) => `#${i}`).join(", ")],
+        [
+          "Grant ids",
+          decodedRevoke
+            ? decodedRevoke.grantIds.map((i) => `#${i}`).join(", ")
+            : "Could not decode calldata.",
+        ],
         [
           "Grants covered",
           grants
             .map((g) => `#${g.id} ${symbolOf(state, g.tokenIn, scope.config)} → ${symbolOf(state, g.tokenOut, scope.config)}, operator ${shortAddress(g.operator)}`)
             .join("; "),
+        ],
+        [
+          "Calldata check",
+          revokeMatches
+            ? `Revokes exactly ${decodedRevoke!.grantIds.map((i) => `#${i}`).join(", ")} on this vault.`
+            : "Mismatch: do not sign. Close and review again.",
         ],
         ["Effect", "Permanently revokes these permissions on-chain; every later trade reverts with GrantRevokedError"],
         ["Funds transferred", "None"],
@@ -99,13 +113,23 @@ export function useRevoke(
       config={scope.config}
       account={scope.account}
       to={scope.vault}
-      data={encodeRevoke(ids)}
+      data={revokeData}
       canSign={scope.ownerActions}
+      signReady={revokeMatches}
       keepOpenWhileBusy={Boolean(options?.pause || label)}
       artwork={art.permissionGate}
-      send={() =>
-        writeContract(wagmiConfig, { chainId: scope.config.id, address: scope.vault!, abi: frogVaultAbi, functionName: "revoke", args: [ids] })
-      }
+      send={() => {
+        if (!decodedRevoke?.matchesReview) {
+          throw new Error("Revoke calldata does not match the reviewed grant IDs.");
+        }
+        return writeContract(wagmiConfig, {
+          chainId: scope.config.id,
+          address: scope.vault!,
+          abi: frogVaultAbi,
+          functionName: "revoke",
+          args: [decodedRevoke.grantIds],
+        });
+      }}
       onClose={close}
       onCheckAgain={() => void scope.state.refetch()}
       unconfirmedFallback={nextStepAfter("revoke", scope.vault).primary}

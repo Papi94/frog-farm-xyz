@@ -21,7 +21,7 @@ import type { HireReview } from "@/farmhands/settings/prepare";
 import { adapterInfo, knownAdapters } from "@/lib/adapters";
 import type { VaultState } from "@/lib/chainReads";
 import { buildCustomBasketSetup } from "@/lib/customBasketSetup";
-import { deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
+import { checkHostedHireGuard, deriveVaultHostedFarmhand, describeCurrentSettingsState } from "@/lib/currentSettingsState";
 import { errorMessage } from "@/lib/errors";
 import { STRATEGY_ROSTER } from "@/lib/farmhandRoster";
 import {
@@ -31,7 +31,7 @@ import {
   type HireFarmhandId,
   type HireSettingsDraft,
 } from "@/lib/hireSettings";
-import { useActivity, useTx } from "@/lib/hooks";
+import { useActivity, useCompleteHostedGrants, useTx } from "@/lib/hooks";
 import { extractConfirmedGrants, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
 import { estimateNetworkFee } from "@/lib/networkFee";
 import { buildSetupPreview } from "@/lib/preview";
@@ -141,13 +141,14 @@ function HireController({
   });
   const { list: ownedVaults } = useFarmVaults();
   const activity = useActivity(config, state.address);
+  const completeHosted = useCompleteHostedGrants(config, state);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, state.address, {
     activity: activity.data?.items,
   });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config,
-    state,
+    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
   });
   const activeHostedName = hostedFarmhand.status === "active" ? hostedFarmhand.identity.name : undefined;
@@ -158,6 +159,7 @@ function HireController({
       hire.clearReview();
       setReview(null);
       setAcknowledged(false);
+      void completeHosted.refetch();
       void currentSettingsQuery.refetch();
       void activity.refetch();
     },
@@ -236,13 +238,21 @@ function HireController({
     setReviewError(undefined);
     setAcknowledged(false);
     try {
-      const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
-      if (isHostedBasket && hostedFarmhand.status === "active") {
-        setReviewError(
-          `This vault already has ${hostedFarmhand.identity.name} working. Stop ${hostedFarmhand.identity.name} first, or use another vault.`,
-        );
+      const effectiveOperator = resolveOperator();
+      const guard = checkHostedHireGuard({
+        farmhand: draft.farmhand,
+        effectiveOperator,
+        hostedOperator: config.farmhandOperator,
+        hostedGrantsComplete: completeHosted.complete,
+        hostedGrantsLoading: completeHosted.loading,
+        hostedGrantsError: completeHosted.error,
+        hostedFarmhand,
+      });
+      if (guard.blocked) {
+        setReviewError(guard.reason);
         return;
       }
+      const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
       if (isHostedBasket) {
         const bundle = buildCanonicalSettings(draft, config.id);
         if (!bundle) {
@@ -442,13 +452,21 @@ function HireController({
 
   const sign = async () => {
     if (!currentReview?.calls || !currentReview.simulation || !("ok" in currentReview.simulation) || !currentReview.simulation.ok) return;
-    const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
-    if (isHostedBasket && hostedFarmhand.status === "active") {
-      setReviewError(
-        `This vault already has ${hostedFarmhand.identity.name} working. Stop ${hostedFarmhand.identity.name} first, or use another vault.`,
-      );
+    const effectiveOperator = resolveOperator();
+    const guard = checkHostedHireGuard({
+      farmhand: draft.farmhand,
+      effectiveOperator,
+      hostedOperator: config.farmhandOperator,
+      hostedGrantsComplete: completeHosted.complete,
+      hostedGrantsLoading: completeHosted.loading,
+      hostedGrantsError: completeHosted.error,
+      hostedFarmhand,
+    });
+    if (guard.blocked) {
+      setReviewError(guard.reason);
       return;
     }
+    const isHostedBasket = draft.farmhand === "weathervane" || draft.farmhand === "trench-digger";
     if (isHostedBasket && (!currentReview.hireReview || !currentReview.hireReview.canSign)) {
       setReviewError("Build and simulate a fresh transaction for this vault before signing.");
       return;
@@ -496,6 +514,7 @@ function HireController({
           assetCount: draft.basket.length,
         });
         void scope.state.refetch();
+        void completeHosted.refetch();
         void currentSettingsQuery.refetch();
       } else if (outcome.kind === "unconfirmed") {
         setCompletion({
@@ -722,11 +741,21 @@ function HireController({
         retryingCurrentSettings={currentSettingsQuery.isFetching}
         onRetryCurrentSettings={() => void currentSettingsQuery.refetch()}
         activeHostedFarmhand={
-          hostedFarmhand.status === "active"
+          completeHosted.complete && hostedFarmhand.status === "active"
             ? {
                 name: hostedFarmhand.identity.name,
                 grantCount: hostedFarmhand.activeGrants.length,
                 onStop: () => stopHostedFarmhand.open(hostedFarmhand.activeGrants),
+              }
+            : undefined
+        }
+        hostedGrantsHold={
+          !completeHosted.complete && config.farmhandOperator
+            ? {
+                loading: completeHosted.loading,
+                error: completeHosted.error,
+                fetching: completeHosted.fetching,
+                onRetry: () => void completeHosted.refetch(),
               }
             : undefined
         }

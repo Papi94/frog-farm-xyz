@@ -2,7 +2,8 @@ import type { Address } from "viem";
 import { describe, expect, it } from "vitest";
 import { getChainConfig, type TokenInfo } from "@/config/chains";
 import type { VaultState } from "./chainReads";
-import { buildCustomBasketSetup } from "./customBasketSetup";
+import { buildCustomBasketSetup, validateCustomOperatorAddress } from "./customBasketSetup";
+import { HOSTED_OPERATOR_CUSTOM_ERROR } from "./currentSettingsState";
 import { createInitialHireDraft } from "./hireSettings";
 import { initialWizardForm } from "./wizard";
 
@@ -173,5 +174,61 @@ describe("buildCustomBasketSetup confirmation gates", () => {
     });
     expect(ok.errors).toEqual([]);
     expect(ok.input?.grants).toHaveLength(4);
+  });
+
+  it("rejects the configured hosted operator on the custom operator path", () => {
+    const hostedOp = hedera.farmhandOperator!;
+    expect(
+      validateCustomOperatorAddress({
+        rawAddress: hostedOp,
+        vault: VAULT,
+        account: OWNER,
+        hostedOperator: hostedOp,
+      }),
+    ).toEqual({
+      valid: false,
+      isHostedOperator: true,
+      error: HOSTED_OPERATOR_CUSTOM_ERROR,
+    });
+
+    expect(
+      validateCustomOperatorAddress({
+        rawAddress: hostedOp.toLowerCase(),
+        vault: VAULT,
+        account: OWNER,
+        hostedOperator: hostedOp,
+      }),
+    ).toEqual({
+      valid: false,
+      isHostedOperator: true,
+      error: "This is Frog Farm's own Farmhand address. Hire a Farmhand instead.",
+    });
+
+    expect(
+      validateCustomOperatorAddress({
+        rawAddress: OPERATOR,
+        vault: VAULT,
+        account: OWNER,
+        hostedOperator: hostedOp,
+      }),
+    ).toEqual({ valid: true, address: OPERATOR });
+
+    const draft = createInitialHireDraft({
+      farmhand: "custom",
+      stable: hedera.tokens[0],
+      initialAssets: [hedera.tokens[1]],
+    });
+    const blocked = buildCustomBasketSetup({
+      config: hedera,
+      state: emptyVault,
+      account: OWNER,
+      operator: hostedOp,
+      draft,
+      advancedForm: initialWizardForm(hedera),
+      advancedConfirmed: false,
+      nowSeconds: 1_000n,
+    });
+    expect(blocked.input).toBeUndefined();
+    expect(blocked.errors).toEqual([HOSTED_OPERATOR_CUSTOM_ERROR]);
   });
 });

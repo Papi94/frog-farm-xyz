@@ -4,9 +4,10 @@ import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
 import { describeActivity } from "./activityText";
 import type { ActivityItem, TokenView, VaultState } from "./chainReads";
+import { classifyEndedGrants, formatPlanEnded } from "./currentSettingsState";
 import { formatUsd } from "./fieldStatus";
 import { formatDuration, formatRelative } from "./format";
-import { grantStatus } from "./policy";
+import { isLivePermit } from "./policy";
 import { amountText, tokenMeta } from "./tokens";
 
 export type StrategyId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
@@ -236,16 +237,24 @@ export function deriveFarmhandStatus(input: {
     };
   }
 
-  const activeGrants = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active");
+  const activeGrants = state.grants.filter((g) => isLivePermit(g, state.nowSeconds));
   if (activeGrants.length === 0) {
-    const anyRevoked = state.grants.some((g) => g.revoked);
+    const ended = classifyEndedGrants(state.grants, state.nowSeconds);
+    if (ended.kind === "expired") {
+      const label = formatPlanEnded(ended.endedAt);
+      return {
+        code: "parked",
+        label,
+        kind: "warning",
+        sentence: `${label}. No Farmhand is active on this vault.`,
+        pose: "resting",
+      };
+    }
     return {
       code: "parked",
-      label: anyRevoked ? "Stopped" : "Expired",
-      kind: anyRevoked ? "danger" : "warning",
-      sentence: anyRevoked
-        ? "Permissions were revoked on-chain. No Farmhand is active on this vault."
-        : "Permissions expired on-chain. No Farmhand is active on this vault.",
+      label: "Stopped",
+      kind: "danger",
+      sentence: "Permissions were revoked on-chain. No Farmhand is active on this vault.",
       pose: "resting",
     };
   }
@@ -474,7 +483,7 @@ export function describeLiveVaultPanel(input: {
     return { kind: "loading" };
   }
 
-  const activeGrantCount = state.grants.filter((g) => grantStatus(g, state.nowSeconds) === "active").length;
+  const activeGrantCount = state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).length;
   const hasPermits = state.grants.length > 0;
   const activityStatus: "loading" | "error" | "ready" =
     activity !== undefined ? "ready" : activityError ? "error" : activityPending ? "loading" : "loading";

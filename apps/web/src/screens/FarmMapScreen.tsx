@@ -22,15 +22,19 @@ import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import { describeActivity } from "@/lib/activityText";
 import type { ActivityItem, GrantView, VaultState } from "@/lib/chainReads";
 import {
+  classifyEndedGrants,
   describeCurrentSettingsState,
+  formatPlanEnded,
   resolveHostedFarmhand,
   type CurrentSettingsViewState,
+  type EndedGrantState,
 } from "@/lib/currentSettingsState";
 import { routeUnavailableNotice } from "@/lib/farmhandRoster";
 import { activeGrants, FIELD_STATUS, fieldSceneStatus, fieldStatus, formatUsd, inspectorPermits, mapPlotIndices, totalUsd } from "@/lib/fieldStatus";
 import { shortAddress } from "@/lib/format";
 import { errorMessage, useActivity, useFieldName, useVaultOrigin, useVaultStates } from "@/lib/hooks";
 import { deriveJourney, type JourneySummary } from "@/lib/journey";
+import { isLivePermit } from "@/lib/policy";
 import { amountText, symbolOf, tokenMeta, vaultBalanceSummary } from "@/lib/tokens";
 
 const FRIENDLY_SCENE_LABEL: Record<string, { label: string; kind: "success" | "warning" | "danger" | "neutral" | "info" }> = {
@@ -562,14 +566,17 @@ function useFieldDisplay(entry: FarmVault, state: VaultState | undefined, error:
   const hasActiveHosted = Boolean(
     state &&
       config.farmhandOperator &&
-      activeGrants(state).some((g) => g.operator.toLowerCase() === config.farmhandOperator!.toLowerCase()),
+      state.grants.some((g) => isLivePermit(g, state.nowSeconds) && g.operator.toLowerCase() === config.farmhandOperator!.toLowerCase()),
   );
+  const ended = state ? classifyEndedGrants(state.grants, state.nowSeconds) : { kind: "none" as const };
   const info =
     scene === "active" && config.routeUnavailable
       ? ({ label: "Can't trade here", kind: "warning" as const })
       : scene === "active" && config.testnet && hasActiveHosted
         ? ({ label: "Waiting to start", kind: "info" as const })
-        : (FRIENDLY_SCENE_LABEL[scene] ?? { label: "Checking…", kind: "neutral" as const });
+        : ended.kind === "expired"
+          ? ({ label: formatPlanEnded(ended.endedAt), kind: "warning" as const })
+          : (FRIENDLY_SCENE_LABEL[scene] ?? { label: "Checking…", kind: "neutral" as const });
   return { config, name, origin, unverified, verified: origin.data?.status === "verified", status, scene, info };
 }
 
@@ -591,10 +598,10 @@ function FieldPlot({
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const operatorSummary = describeVaultOperators(
     config,
-    state ? [...new Set(activeGrants(state).map((grant) => grant.operator))] : [],
+    state ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((grant) => grant.operator))] : [],
     currentSettingsState,
     config.testnet ? "resting" : "active",
-    state ? { totalGrants: state.grants.length, anyRevoked: state.grants.some((g) => g.revoked) } : undefined,
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
   );
   const worker = operatorSummary.art ?? art.customAgentFarmhand;
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
@@ -653,23 +660,24 @@ export function describeVaultOperators(
   operators: readonly Address[],
   settingsState: CurrentSettingsViewState = { kind: "none" },
   pose: "active" | "resting" = "resting",
-  grantHistory?: { totalGrants: number; anyRevoked: boolean },
+  endedGrants?: EndedGrantState,
 ): { label: string; detail?: string; isHosted: boolean; avatarSrc?: string; art?: ArtAsset } {
   if (operators.length === 0) {
-    if (grantHistory && grantHistory.totalGrants > 0) {
-      return grantHistory.anyRevoked
-        ? {
-            label: "Stopped",
-            detail: "Permissions revoked · No Farmhand active",
-            isHosted: false,
-            art: art.permissionGate,
-          }
-        : {
-            label: "Permissions ended",
-            detail: "No Farmhand active",
-            isHosted: false,
-            art: art.fieldRest,
-          };
+    if (endedGrants?.kind === "stopped") {
+      return {
+        label: "Stopped",
+        detail: "Permissions revoked · No Farmhand active",
+        isHosted: false,
+        art: art.permissionGate,
+      };
+    }
+    if (endedGrants?.kind === "expired") {
+      return {
+        label: formatPlanEnded(endedGrants.endedAt),
+        detail: "No Farmhand active",
+        isHosted: false,
+        art: art.fieldRest,
+      };
     }
     return { label: "No Farmhand hired yet", isHosted: false };
   }
@@ -716,13 +724,15 @@ function FieldInspector({ entry, state, error, retrying, onRetry }: FieldReadPro
   const permits = verified && state ? inspectorPermits(state) : [];
   const permitCount = BigInt(permits.length) + (verified ? state?.omittedGrants ?? 0n : 0n);
   const [featured, ...otherPermits] = permits;
-  const activeOps = state ? [...new Set(activeGrants(state).map((grant) => grant.operator))] : [];
+  const activeOps = state
+    ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((grant) => grant.operator))]
+    : [];
   const operatorSummary = describeVaultOperators(
     config,
     activeOps,
     currentSettingsState,
     "resting",
-    state ? { totalGrants: state.grants.length, anyRevoked: state.grants.some((g) => g.revoked) } : undefined,
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
   );
   const unavailableNotice = routeUnavailableNotice(config);
   const heldTokens = state ? state.tokens.filter((t) => t.balance !== undefined && t.balance > 0n) : [];
@@ -897,13 +907,15 @@ function FieldCard({ entry, state, error, retrying, onRetry }: FieldReadProps) {
   const usd = state ? farmUsd(state) : undefined;
   const active = state ? activeGrants(state) : [];
   const unprotected = verified && state && fieldHasUnprotectedPermit(state);
-  const operators = [...new Set(active.map((g) => g.operator))];
+  const operators = state
+    ? [...new Set(state.grants.filter((g) => isLivePermit(g, state.nowSeconds)).map((g) => g.operator))]
+    : [];
   const operatorSummary = describeVaultOperators(
     config,
     operators,
     currentSettingsState,
     "resting",
-    state ? { totalGrants: state.grants.length, anyRevoked: state.grants.some((g) => g.revoked) } : undefined,
+    state ? classifyEndedGrants(state.grants, state.nowSeconds) : undefined,
   );
   const partialOrigin = origin.data?.status === "unverified" && origin.data.partial ? origin.data.reason : undefined;
 

@@ -15,7 +15,7 @@ import type { ChainConfig } from "@/config/chains";
 import { getHireRegistry } from "@/config/hireRegistry";
 import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
-import { describeCurrentSettingsState, deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
+import { classifyEndedGrants, describeCurrentSettingsState, deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
 import {
   describeLiveVaultPanel,
   farmhandAvailabilityStatus,
@@ -27,7 +27,7 @@ import {
   type StrategyProfile,
 } from "@/lib/farmhandRoster";
 import { shortAddress } from "@/lib/format";
-import { errorMessage, useActivity, useFieldName, useVaultState } from "@/lib/hooks";
+import { errorMessage, useActivity, useCompleteHostedGrants, useFieldName, useVaultState } from "@/lib/hooks";
 import { farmhandHireHref } from "@/lib/selectedVault";
 
 /**
@@ -369,26 +369,32 @@ function LiveVaultGlance({
   onRetryActivity: () => void;
   hireBase: string;
 }) {
+  const completeHosted = useCompleteHostedGrants(config, state);
   const currentSettingsQuery = useCurrentFarmhandSettings(config, vault, { activity });
   const currentSettingsState = describeCurrentSettingsState(config, currentSettingsQuery);
   const hostedFarmhand = deriveVaultHostedFarmhand({
     config,
-    state,
+    state: { grants: completeHosted.grants, nowSeconds: completeHosted.nowSeconds },
     settingsState: currentSettingsState,
     pose: panel.liveStatus.pose,
   });
-  const isStopped = state.grants.length > 0 && panel.activeGrantCount === 0;
   const hasActiveHosted = hostedFarmhand.status === "active";
+  const endedAll = classifyEndedGrants(state.grants, state.nowSeconds);
+  const noLive = !hasActiveHosted && panel.activeGrantCount === 0 && state.grants.length > 0;
+  const isExpired = noLive && (hostedFarmhand.status === "expired" || endedAll.kind === "expired");
+  const isStopped = noLive && !isExpired;
   const characterArt =
     state.grants.length === 0
       ? art.restingFarmhand
-      : isStopped
-        ? art.permissionGate
-        : hasActiveHosted
-          ? hostedFarmhand.identity.art
-          : art.customAgentFarmhand;
+      : isExpired
+        ? art.fieldRest
+        : isStopped
+          ? art.permissionGate
+          : hasActiveHosted
+            ? hostedFarmhand.identity.art
+            : art.customAgentFarmhand;
   const characterName =
-    state.grants.length === 0 || isStopped
+    state.grants.length === 0 || noLive
       ? undefined
       : hasActiveHosted
         ? hostedFarmhand.identity.name
