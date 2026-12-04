@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 
 	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/audit"
@@ -204,10 +205,20 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	if v := exe.MaxFeePerGas(); v > 0 {
 		maxFee = new(big.Int).SetUint64(v)
 	}
+	dir := UnitDir(cfg.StateDir, chain.ChainID, k.vault, k.farmhand, k.asset)
+	// Every transaction is recorded, synced, in the unit's send log before it is broadcast, so a crash before the
+	// tick's audit record can never hide a sent trade from the book (farmhand.MergeSends).
+	sends := &farmhand.SendLog{Path: filepath.Join(dir, "sends.jsonl")}
+	var beforeSend func(*types.Transaction, uint64) error
+	if !cfg.DryRun {
+		beforeSend = sends.Hook(farmhand.SendMeta{Strategy: spec.Name, ChainID: chain.ChainID, Vault: k.vault.Hex(),
+			SettingsHash: eng.Settings().Hash, Asset: assetTok.Symbol, Buy: buy, Sell: sell, Now: cfg.Now})
+	}
 	executor, err := exec.New(f.backend, exec.Options{
 		ChainID: new(big.Int).SetUint64(chain.ChainID), Vault: k.vault, From: cfg.Operator, Signer: cfg.Signer,
 		DryRun: cfg.DryRun, MaxGas: exe.MaxGas, MaxFeePerGas: maxFee, FeeMode: exe.FeeMode,
 		ReceiptTimeout: time.Duration(exe.ReceiptTimeoutSeconds) * time.Second, PollInterval: cfg.PollInterval, Now: cfg.Now,
+		BeforeSend: beforeSend,
 	})
 	if err != nil {
 		return nil, err
@@ -229,7 +240,6 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 		return nil, err
 	}
 
-	dir := UnitDir(cfg.StateDir, chain.ChainID, k.vault, k.farmhand, k.asset)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -252,6 +262,13 @@ func (f *Fleet) buildUnit(k unitKey, ver settings.Verified, spec sdk.Spec, stabl
 	if err != nil {
 		return nil, fmt.Errorf("read the strategy's book from the audit log: %w", err)
 	}
+	sent, err := farmhand.LoadSends(sends.Path)
+	if err != nil {
+		return nil, fmt.Errorf("read the send log: %w", err)
+	}
+	hist.Trades, hist.ResetAt = farmhand.MergeSends(hist.Trades, hist.ResetAt, sent, farmhand.BookFilter{
+		Strategy: spec.Name, ChainID: chain.ChainID, Vault: k.vault, Grants: grants,
+	}, eng.Settings().Hash)
 	log, err := audit.Open(auditPath, cfg.Redactor)
 	if err != nil {
 		return nil, err
