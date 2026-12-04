@@ -1,4 +1,5 @@
 import type { Address } from "viem";
+import manifest from "../../public/agents/v1/manifest.json";
 import type { ArtAsset } from "@/art/manifest";
 import { art } from "@/art/manifest";
 import type { ChainConfig } from "@/config/chains";
@@ -42,7 +43,7 @@ export const WEATHERVANE_STEPS = [
   {
     step: "3",
     title: "Decision model double-check",
-    body: "A decision model can confirm or veto a proposed trade. It never starts a trade on its own.",
+    body: "A decision model can veto a proposed buy; it never starts a trade or reviews a sell.",
   },
   {
     step: "4",
@@ -54,7 +55,66 @@ export const WEATHERVANE_STEPS = [
 export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet. Permissions and hosted Farmhands run on-chain.";
 export const BLUE_CHIP_AVAILABILITY = "Base mainnet only, coming later";
-export const BYO_AVAILABILITY = "Live on Hedera testnet. Pair via MCP or CLI.";
+export const BYO_AVAILABILITY =
+  "Live on Hedera testnet; pairing and simulation on Base Sepolia. Not deployed on mainnets yet.";
+
+export interface ByoChainAvailability {
+  status: "live" | "live-limited" | "not-deployed";
+  canPair: boolean;
+  stageLabel: string;
+  shortLabel: string;
+  ctaLabel: string;
+  badgeLabel: string;
+  badgeKind: "success" | "warning" | "neutral";
+  detail: string;
+}
+
+/**
+ * Single-source BYO availability derived directly from the pinned agent manifest:
+ * - Hedera testnet (296): live pairing, trading, and signed reports.
+ * - Base Sepolia (84532): live-limited pairing and simulation.
+ * - Mainnets and unlisted chains: not deployed yet.
+ */
+export function byoChainAvailability(chainId: number, chainName?: string): ByoChainAvailability {
+  const entry = (
+    manifest.chains as Record<string, { name: string; status: string; testnet: boolean } | undefined>
+  )[String(chainId)];
+  const label = chainName ?? entry?.name ?? `chain ${chainId}`;
+  if (entry?.status === "live") {
+    return {
+      status: "live",
+      canPair: true,
+      stageLabel: `Pair on ${label}`,
+      shortLabel: `Ready on ${label}`,
+      ctaLabel: "Connect your agent",
+      badgeLabel: `Live on ${label}`,
+      badgeKind: "success",
+      detail: `Pairing, trading, and signed check-ins are live on ${label}.`,
+    };
+  }
+  if (entry?.status === "live-limited") {
+    return {
+      status: "live-limited",
+      canPair: true,
+      stageLabel: `Pairing and simulation on ${label}`,
+      shortLabel: `Pairing on ${label}`,
+      ctaLabel: "Pair for simulation",
+      badgeLabel: "Pairing and simulation",
+      badgeKind: "warning",
+      detail: `Pairing and simulation work on ${label}; test pool prices often sit outside the Chainlink floor.`,
+    };
+  }
+  return {
+    status: "not-deployed",
+    canPair: false,
+    stageLabel: "Not deployed yet",
+    shortLabel: "Not deployed yet",
+    ctaLabel: "Not deployed yet",
+    badgeLabel: "Not deployed yet",
+    badgeKind: "neutral",
+    detail: `Bring your own agent is not deployed on ${label} yet. Switch to Hedera testnet to pair and trade, or Base Sepolia for pairing and simulation.`,
+  };
+}
 
 /** Concise plain-language warning kept visible wherever a chain's test pool cannot clear the price check (e.g. Base Sepolia). */
 export function routeUnavailableNotice(
@@ -93,6 +153,7 @@ export function farmhandAvailabilityStatus(
   profile: StrategyProfile,
   registryAvailability: RegistryAvailability,
   chainName: string,
+  chainId?: number,
 ): FarmhandAvailabilityDisplay {
   if (profile.id === "blue-chip") {
     return {
@@ -105,12 +166,27 @@ export function farmhandAvailabilityStatus(
     };
   }
   if (profile.id === "custom") {
-    if (registryAvailability === "not-deployed") {
+    const manifestStatus = chainId !== undefined ? byoChainAvailability(chainId, chainName) : undefined;
+    if (
+      registryAvailability === "not-deployed" ||
+      registryAvailability === "unavailable" ||
+      (manifestStatus && !manifestStatus.canPair)
+    ) {
       return {
-        stageLabel: `Not deployed on ${chainName}`,
-        shortLabel: `Not deployed on ${chainName}`,
-        ctaLabel: `Not deployed on ${chainName}`,
-        badgeLabel: "Not deployed",
+        stageLabel: "Not deployed yet",
+        shortLabel: "Not deployed yet",
+        ctaLabel: "Not deployed yet",
+        badgeLabel: "Not deployed yet",
+        kind: "info",
+        hireable: false,
+      };
+    }
+    if (manifestStatus?.status === "live-limited") {
+      return {
+        stageLabel: manifestStatus.stageLabel,
+        shortLabel: manifestStatus.shortLabel,
+        ctaLabel: manifestStatus.ctaLabel,
+        badgeLabel: manifestStatus.badgeLabel,
         kind: "info",
         hireable: false,
       };

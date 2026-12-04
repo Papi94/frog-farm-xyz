@@ -7,6 +7,7 @@ import { art } from "@/art/manifest";
 import { Icon } from "@/components/icons";
 import { SpotArt } from "@/components/SpotArt";
 import { MetricTile, MetricTileGrid, Notice, PlanPath, Status } from "@/components/ui";
+import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { ByoBadge } from "./ByoBadge";
 import {
   BYO_NO_LIABILITY_NOTICE,
@@ -65,17 +66,16 @@ export function ByoPanel({
         ? "Add to your local Codex config.toml. Uses the same pinned frogfarm-agent binary over local stdio."
         : `Build ${meta.binaryName} v${meta.releaseVersion} with ${meta.goToolchain} and run the CLI directly.`;
 
-  const isHederaTestnet = chainId === 296;
-  const isBaseSepolia = chainId === 84532;
-  const stageBadge = isHederaTestnet
-    ? { label: "Ready on Hedera testnet", kind: "success" as const }
-    : isBaseSepolia
-      ? { label: "Limited pools on Base Sepolia", kind: "warning" as const }
-      : { label: "Testnet only · v0.1.0", kind: "info" as const };
+  const byo = byoChainAvailability(chainId);
+  const stageBadge =
+    byo.status === "live"
+      ? { label: "Ready on Hedera testnet", kind: "success" as const }
+      : { label: byo.badgeLabel, kind: byo.badgeKind };
 
   const copySnippet = async () => {
+    if (!navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard?.writeText(activeSnippet);
+      await navigator.clipboard.writeText(activeSnippet);
       setCopiedTab(tab);
       setTimeout(() => setCopiedTab(null), 1500);
     } catch {
@@ -201,15 +201,21 @@ export function ByoPanel({
         </Notice>
 
         <div className="fh-showcase-actions">
-          <Link className="game-btn game-btn-gold" href={resolvedPairHref}>
-            <Icon name="permit" /> Pair your agent
-          </Link>
+          {byo.canPair ? (
+            <Link className="game-btn game-btn-gold" href={resolvedPairHref}>
+              <Icon name="permit" /> {byo.status === "live" ? "Pair your agent" : byo.ctaLabel}
+            </Link>
+          ) : (
+            <Status label={byo.badgeLabel} kind={byo.badgeKind} />
+          )}
           <Link className="game-btn game-btn-wood" href={resolvedInboxHref}>
             <Icon name="journal" /> Open agent requests
           </Link>
-          <Link className="text-link" href={resolvedManualHref}>
-            Set limits manually <Icon name="arrow" />
-          </Link>
+          {byo.canPair && (
+            <Link className="text-link" href={resolvedManualHref}>
+              Set limits manually <Icon name="arrow" />
+            </Link>
+          )}
         </div>
       </div>
     </article>

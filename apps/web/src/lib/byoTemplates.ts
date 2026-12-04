@@ -1,16 +1,11 @@
 import type { Address } from "viem";
 import { vaultHref } from "@/components/FarmContext";
 
-export const BYO_REPO_BLOB_BASE = "https://github.com/Papi94/frog-farm-xyz/blob/main";
 export const BYO_TEMPLATES_README_PATH = "examples/byo-agents/README.md";
+export const BYO_REPO_NOTE = "Available in the repo";
 export const HOSTED_SKILL_PATH = "/agents/v1/0.1.0/SKILL.md";
 export const HOSTED_AGENTS_PROMPT_PATH = "/agents/v1/0.1.0/AGENTS.md";
 export const HOSTED_MANIFEST_PATH = "/agents/v1/manifest.json";
-
-export function repoBlobUrl(repoPath: string): string {
-  const clean = repoPath.replace(/^\/+/, "");
-  return `${BYO_REPO_BLOB_BASE}/${clean}`;
-}
 
 export function protectionsHref(vault?: Address): string {
   return vault ? `${vaultHref("/vault", vault)}&tab=protections` : "/vault?tab=protections";
@@ -168,6 +163,11 @@ export function buildHostTemplates(vault?: Address): readonly AgentHostTemplate[
           role: "Project MCP config in practice mode",
         },
         {
+          label: ".claude/settings.json",
+          path: "examples/byo-agents/claude-code/.claude/settings.json",
+          role: "Permission rules matching OpenCode",
+        },
+        {
           label: "CLAUDE.md",
           path: "examples/byo-agents/claude-code/CLAUDE.md",
           role: "Safety guardrails and tick loop prompt",
@@ -190,13 +190,13 @@ export function buildHostTemplates(vault?: Address): readonly AgentHostTemplate[
           number: "2",
           title: "Start Claude Code and approve the frogfarm server",
           detail:
-            "Claude Code fills shell variables in .mcp.json automatically. Run /mcp to confirm all 11 frogfarm tools are attached.",
+            "Claude Code fills shell variables in .mcp.json automatically and applies .claude/settings.json permission rules. Run /mcp to confirm all 11 frogfarm tools are attached.",
           command: [
             "# Interactive session",
             "claude",
             "",
             "# Single headless tick",
-            'claude -p "Run one tick." --allowedTools "mcp__frogfarm,WebSearch,WebFetch"',
+            'claude -p "Run one tick."',
           ].join("\n"),
         },
         {

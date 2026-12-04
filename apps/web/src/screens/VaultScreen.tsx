@@ -110,7 +110,7 @@ export function vaultUsdSummary(state: VaultState): { value?: number; partial: b
   return { value: undefined, partial: usd.partial || hasNative, empty };
 }
 
-function resolveTab(rawTab: string | null): Tab {
+export function resolveVaultTab(rawTab: string | null): Tab {
   if (rawTab === "farmhand") return "overview";
   return TABS.find(([id]) => id === rawTab)?.[0] ?? "overview";
 }
@@ -132,7 +132,7 @@ function indexerViewStatus(query: {
 
 export function VaultScreen() {
   const search = useSearchParams();
-  const requestedTab = resolveTab(search.get("tab"));
+  const requestedTab = resolveVaultTab(search.get("tab"));
   const [needsRpcState, setNeedsRpcState] = useState(false);
   const loadState =
     requestedTab === "balances" ||

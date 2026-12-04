@@ -1360,7 +1360,7 @@ export function HireWorkspace({
             const availabilityBadge =
               item.id === "custom"
                 ? "Your own agent"
-                : farmhandAvailabilityStatus(item, regEntry?.availability, config.name).badgeLabel;
+                : farmhandAvailabilityStatus(item, regEntry?.availability, config.name, config.id).badgeLabel;
             return (
               <button
                 key={item.id}

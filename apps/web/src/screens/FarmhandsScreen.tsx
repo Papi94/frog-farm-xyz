@@ -20,6 +20,7 @@ import { useCurrentFarmhandSettings } from "@/farmhands/settings/hooks";
 import type { ActivityItem, VaultState } from "@/lib/chainReads";
 import { classifyEndedGrants, describeCurrentSettingsState, deriveVaultHostedFarmhand } from "@/lib/currentSettingsState";
 import {
+  byoChainAvailability,
   describeLiveVaultPanel,
   farmhandAvailabilityStatus,
   routeUnavailableNotice,
@@ -68,11 +69,23 @@ function howItWorksHref(id: StrategyId, vault?: Address): string {
   return "/docs/the-agents";
 }
 
-function templateCopyHref(id: StrategyId, vault?: Address): string | undefined {
+function templateExampleLink(
+  id: StrategyId,
+  vault?: Address,
+): { href: string; label: string } | undefined {
   const base = vaultHref("/agents/templates", vault);
-  if (id === "weathervane") return `${base}#trend-follower`;
-  if (id === "trench-digger") return `${base}#news-dip-buyer`;
+  if (id === "weathervane") {
+    return { href: `${base}#trend-follower`, label: "Simplified starter, not Weathervane" };
+  }
+  if (id === "trench-digger") {
+    return { href: `${base}#news-dip-buyer`, label: "Example news-dip starter" };
+  }
   return undefined;
+}
+
+/** Resolves the selected Farmhand from `?farmhand=...`, defaulting to Weathervane when absent or unknown. */
+export function resolveSelectedFarmhand(requested: string | null): StrategyProfile {
+  return STRATEGY_ROSTER.find((entry) => entry.id === requested) ?? STRATEGY_ROSTER[0];
 }
 
 function hireActionLabel(
@@ -103,7 +116,7 @@ export function FarmhandsScreen() {
   const requested = params.get("farmhand");
   const [choice, setChoice] = useState<{ requested: string | null; id: StrategyId }>();
   const selectedId = choice?.requested === requested ? choice.id : requested;
-  const selected = STRATEGY_ROSTER.find((entry) => entry.id === selectedId) ?? STRATEGY_ROSTER[0];
+  const selected = resolveSelectedFarmhand(selectedId);
 
   const [vaultName] = useFieldName(config.id, vault);
   const stateQuery = useVaultState(config, vault);
@@ -276,13 +289,15 @@ export function FarmhandsBody({
   };
 
   const hireHrefFor = (profile: StrategyProfile) => farmhandHireHref(profile, vault);
-  const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name);
+  const byo = byoChainAvailability(config.id, config.name);
+  const selectedStatus = farmhandAvailabilityStatus(selected, availabilityOf(selected), config.name, config.id);
   const pairHref = vault ? `/agents/pair?vault=${vault}` : "/agents/pair";
   const templatesHref = vaultHref("/agents/templates", vault);
-  const selectedTemplateHref = templateCopyHref(selected.id, vault);
+  const selectedTemplateLink = templateExampleLink(selected.id, vault);
+  const readyMadeRoster = STRATEGY_ROSTER.filter((entry) => !entry.isOutsideAgent);
   const firstLiveProfile =
-    STRATEGY_ROSTER.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name).hireable) ??
-    STRATEGY_ROSTER[0];
+    readyMadeRoster.find((entry) => farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id).hireable) ??
+    readyMadeRoster[0];
 
   return (
     <div className="fh-page-stack">
@@ -291,12 +306,16 @@ export function FarmhandsBody({
       <PageHeading
         eyebrow="Ready-made agents"
         title="Ready-made agents"
-        description="Built-in Farmhands you can hire directly on your vault, or copy as starting templates for your own agent. Every plan shows what happens to your money and how it ends before you sign."
+        description="Built-in Farmhands you can hire directly on your vault, alongside simplified starter templates for your own agent. Every plan shows what happens to your money and how it ends before you sign."
         actions={
           <div className="actions">
-            <Link className="game-btn game-btn-gold game-btn-sm" href={pairHref}>
-              <Icon name="permit" /> Connect your own agent
-            </Link>
+            {byo.canPair ? (
+              <Link className="game-btn game-btn-gold game-btn-sm" href={pairHref}>
+                <Icon name="permit" /> {byo.status === "live" ? "Connect your own agent" : byo.ctaLabel}
+              </Link>
+            ) : (
+              <Status label={`BYO · ${byo.badgeLabel}`} kind={byo.badgeKind} />
+            )}
             <Link className="game-btn game-btn-parchment game-btn-sm" href={templatesHref}>
               <Icon name="book" /> Starter templates
             </Link>
@@ -334,7 +353,7 @@ export function FarmhandsBody({
         <div className="fh-selector-rail" role="group" aria-label="Farmhand roster">
           {STRATEGY_ROSTER.map((entry) => {
             const active = entry.id === selected.id;
-            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name);
+            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id);
             return (
               <button
                 key={entry.id}
@@ -348,7 +367,7 @@ export function FarmhandsBody({
                 </span>
                 <span className="fh-selector-meta">
                   <strong>{entry.name}</strong>
-                  <small>{entry.id === "custom" ? "Your own agent" : entryStatus.badgeLabel}</small>
+                  <small>{entryStatus.badgeLabel}</small>
                 </span>
               </button>
             );
@@ -425,9 +444,9 @@ export function FarmhandsBody({
                 <Link className="text-link" href={howItWorksHref(selected.id, vault)}>
                   How it works <Icon name="arrow" />
                 </Link>
-                {selectedTemplateHref && (
-                  <Link className="text-link small" href={selectedTemplateHref}>
-                    Copy as template <Icon name="arrow" />
+                {selectedTemplateLink && (
+                  <Link className="text-link small" href={selectedTemplateLink.href}>
+                    {selectedTemplateLink.label} <Icon name="arrow" />
                   </Link>
                 )}
               </div>
@@ -436,7 +455,7 @@ export function FarmhandsBody({
         )}
       </section>
 
-      {/* 2. ALL AGENTS SIDE-BY-SIDE (SPACIOUS 2x2 COMPARISON) */}
+      {/* 2. READY-MADE AGENTS SIDE-BY-SIDE */}
       <section className="fh-compare-section" aria-labelledby="fh-compare-heading">
         <div className="fh-section-head">
           <div>
@@ -446,8 +465,8 @@ export function FarmhandsBody({
         </div>
 
         <div className="fh-compare-grid">
-          {STRATEGY_ROSTER.map((entry) => {
-            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name);
+          {readyMadeRoster.map((entry) => {
+            const entryStatus = farmhandAvailabilityStatus(entry, availabilityOf(entry), config.name, config.id);
             return (
               <article
                 key={entry.id}
