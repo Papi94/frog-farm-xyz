@@ -499,6 +499,42 @@ func TestFillCostAlertSurvivesANormalFill(t *testing.T) {
 	}
 }
 
+// The book may arrive out of time order and with a trade that has no time: the ledger sorts it, so the newest costly
+// fill still sets the alert, the zero-time trade counts as the oldest, and flips follow time, not file order.
+func TestLedgerOrdersOutOfOrderTrades(t *testing.T) {
+	tok := sdk.Token{Symbol: sdktest.AssetSymbol, Decimals: 8}
+	st := sdk.Token{Symbol: sdktest.StableSymbol, Decimals: 6}
+	costly := sdk.Trade{Time: now.Add(-14 * time.Hour), Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_600), OracleE8: px}
+	exit := sdk.Trade{Time: now.Add(-13 * time.Hour), Side: sdk.ActionSell, Asset: sdktest.AssetSymbol, Amount: big.NewInt(39_600), Out: big.NewInt(19_800_000), OracleE8: px}
+	old := sdk.Trade{Time: now.Add(-30 * time.Hour), Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_000), OracleE8: px}
+	zero := sdk.Trade{Side: sdk.ActionBuy, Asset: sdktest.AssetSymbol, Amount: sdktest.USDC(20), Out: big.NewInt(39_000), OracleE8: px}
+	s := Defaults(296, stable, asset)
+	for _, order := range [][]sdk.Trade{{exit, costly, zero, old}, {costly, exit, old, zero}, {zero, old, costly, exit}} {
+		l := NewLedger(sdk.Book{Trades: order}, tok, st, px)
+		if len(l.Fills) != 4 || !l.Fills[0].Time.IsZero() || !l.Fills[3].Time.Equal(exit.Time) || l.LastSide() != sdk.ActionSell {
+			t.Fatalf("fills not in time order: %+v", l.Fills)
+		}
+		if len(l.Flips) != 1 || !l.Flips[0].At.Equal(exit.Time) || !l.Flips[0].Prev.Equal(costly.Time) {
+			t.Fatalf("flips %+v", l.Flips)
+		}
+		sf := l.Check(now, s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0)
+		if sf.Alert == nil || !sf.Alert.Time.Equal(costly.Time) {
+			t.Fatalf("alert %+v", sf.Alert)
+		}
+	}
+	// The alert scan alone is order-independent too: a hand-built ledger in reverse order finds the newest costly fill
+	// in the window, skipping an older one, one outside the window, and one with no time. Four fills keep G8 out.
+	l := Ledger{Fills: []Fill{
+		{Time: now.Add(-2 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 120},
+		{Time: now.Add(-5 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 200},
+		{Time: now.Add(-30 * time.Hour), Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 500},
+		{Side: sdk.ActionBuy, Units: new(big.Int), GapKnown: true, GapBps: 900},
+	}}
+	if sf := l.Check(now, s, 296, 1_000_00000000, px, 0, Hourly{}, time.Time{}, 0); sf.Alert == nil || sf.Alert.GapBps != 120 {
+		t.Fatalf("alert %+v", sf.Alert)
+	}
+}
+
 // G8: the mean gap over the last five fills above the venue limit parks.
 func TestFillGapParks(t *testing.T) {
 	b := mkt(now, stayOn)
