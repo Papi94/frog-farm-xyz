@@ -627,6 +627,7 @@ function HireController({
         settingsSchemaId: bundle?.schemaId,
         settingsHash: reviewedTx?.settingsHash ?? bundle?.hash,
         settingsBound,
+        hireConfirmedAtMs: isHostedBasket && reviewedTx ? Date.now() : undefined,
         assetCount: draft.basket.length,
       });
       void scope.state.refetch();

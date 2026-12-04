@@ -47,6 +47,7 @@ import {
   type SignedHirePlan,
   type TrenchDiggerTrigger,
 } from "@/lib/hireSettings";
+import { useHeartbeat } from "@/lib/indexer/heartbeat";
 import type { ConfirmedGrantEvent, NextStepLink } from "@/lib/journey";
 import type { SetupPreview } from "@/lib/preview";
 import type { RouteAvailability } from "@/lib/routeAvailability";
@@ -114,6 +115,7 @@ export type HireCompletionState =
       settingsSchemaId?: string;
       settingsHash?: Hex;
       settingsBound?: boolean;
+      hireConfirmedAtMs?: number;
       assetCount: number;
     }
   | {
@@ -591,6 +593,34 @@ export function selectHireComfort(onDraftChange: HireWorkspaceProps["onDraftChan
   onDraftChange((draft) => applyHirePreset(draft, tier));
 }
 
+function ConfirmedFirstCheckStatus({
+  config,
+  vault,
+  confirmedHire,
+}: {
+  config: ChainConfig;
+  vault: Address;
+  confirmedHire: Extract<HireCompletionState, { kind: "confirmed" }>;
+}) {
+  const firstHeartbeat = useHeartbeat(config, vault, {
+    hireConfirmedAtMs: confirmedHire.hireConfirmedAtMs,
+    verifiedSettingsHash: confirmedHire.settingsHash,
+  });
+  const signedFirstCheck =
+    firstHeartbeat.data?.planId?.toLowerCase() === confirmedHire.hash.toLowerCase() &&
+    firstHeartbeat.verifiedReports.some(
+      ({ result }) => result.status === "verified" && result.settingsHash === confirmedHire.settingsHash,
+    );
+  return (
+    <p className="small muted" role="status">
+      {signedFirstCheck
+        ? "First signed Farmhand check verified."
+        : firstHeartbeat.unavailableMessage ??
+          (firstHeartbeat.error ? "Couldn’t read the first Farmhand check." : "Waiting for the first signed Farmhand check.")}
+    </p>
+  );
+}
+
 export function HireWorkspace({
   config,
   vaultName,
@@ -698,6 +728,7 @@ export function HireWorkspace({
   const blockingIssues = validationIssues.filter((issue) => issue.severity === "error");
   const issueByField = (field: string) => blockingIssues.find((issue) => issue.field === field)?.message;
   const settingsBundle = useMemo(() => buildCanonicalSettings(draft, config.id), [draft, config.id]);
+  const confirmedHire = completion?.kind === "confirmed" && completion.hireConfirmedAtMs !== undefined ? completion : undefined;
   const customTotals = useMemo(() => summarizeHireTotals(draft, stableDecimals), [draft, stableDecimals]);
   const derivedBuyCap = draft.farmhand === "trench-digger" ? trenchDiggerBuyCap(draft, stableDecimals) : undefined;
   const customHeadline = useMemo(() => buildHireContractHeadline(draft), [draft]);
@@ -856,6 +887,13 @@ export function HireWorkspace({
             primary={nextLinks.primary}
             secondary={nextLinks.secondary}
           />
+          {confirmedHire && (
+            <ConfirmedFirstCheckStatus
+              config={config}
+              vault={state.address}
+              confirmedHire={confirmedHire}
+            />
+          )}
         </div>
       );
     }
@@ -897,8 +935,25 @@ export function HireWorkspace({
           )
         }
         details={
-          config.routeUnavailable ? (
-            <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+          completion.settingsSchemaId && completion.settingsHash || confirmedHire || config.routeUnavailable ? (
+            <div className="stack">
+              {completion.settingsSchemaId && completion.settingsHash && (
+                <p className="small muted">
+                  Settings saved: <strong>{completion.settingsSchemaId}</strong> · hash{" "}
+                  <span className="mono">{shortAddress(completion.settingsHash)}</span>
+                </p>
+              )}
+              {confirmedHire && (
+                <ConfirmedFirstCheckStatus
+                  config={config}
+                  vault={state.address}
+                  confirmedHire={confirmedHire}
+                />
+              )}
+              {config.routeUnavailable && (
+                <Notice kind="warning">{routeUnavailableNotice(config)}</Notice>
+              )}
+            </div>
           ) : undefined
         }
         primary={nextLinks.primary}

@@ -70,6 +70,13 @@ const ctx: PreviewContext = {
 };
 
 describe("format helpers", () => {
+  it("formats bigint durations without losing seconds", () => {
+    expect(formatDuration(90_061n)).toBe("25h 1m 1s");
+    expect(formatDuration(86_400_000_000_000_061n)).toBe("1000000000000d 1m 1s");
+    expect(formatDuration(0n)).toBe("0s");
+    expect(formatDuration(61.5)).toBe("1m 1.5s");
+  });
+
   it("formats amounts, bps, durations, and timestamps", () => {
     expect(formatRawAmount(100_000_000n, 6, "USDC")).toBe("100000000 (100 USDC)");
     expect(formatRawAmount(150_000_000n, 8, "NVDAc")).toBe("150000000 (1.5 NVDAc)");
