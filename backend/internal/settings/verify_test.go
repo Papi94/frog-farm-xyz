@@ -269,3 +269,41 @@ func TestNewerInvalidIgnoresUnauthorizedAndOlder(t *testing.T) {
 		}
 	}
 }
+
+// Verify returns what it checked, and GrantsCreated takes from the settings transaction only the grants the vault
+// itself created for the operator.
+func TestVerifyAndGrantsCreated(t *testing.T) {
+	chain, idx := world(t)
+	ev := vault.ABI.Events["GrantCreated"]
+	topic := func(id int64, op common.Address) []common.Hash {
+		return []common.Hash{ev.ID, common.BigToHash(big.NewInt(id)), common.BytesToHash(op.Bytes()), {}}
+	}
+	other := common.HexToAddress("0x00000000000000000000000000000000000000c3")
+	chain.tx.Logs = append(chain.tx.Logs,
+		&types.Log{Address: vVault, Topics: topic(1, vOperator)},
+		&types.Log{Address: vVault, Topics: topic(2, other)},     // another operator
+		&types.Log{Address: other, Topics: topic(3, vOperator)},  // another contract
+		&types.Log{Address: vVault, Topics: topic(4, vOperator)}, // a second grant
+	)
+	ver, err := Verify(context.Background(), chain, idx, vVault, FarmhandTrenchDigger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ver.Record.TxHash != vTx || ver.Tx.Hash != vTx || ver.Permit == nil || len(ver.Permit.Grants) != 1 || ver.Settings.Hash != Hash([]byte(vDoc)) {
+		t.Fatalf("verified %+v", ver)
+	}
+	got := GrantsCreated(ver.Tx, vVault, vOperator)
+	if len(got) != 2 || got[0].Int64() != 1 || got[1].Int64() != 4 {
+		t.Fatalf("grants created %v", got)
+	}
+	stable, assets := ver.Settings.Assets()
+	if stable != vStable || len(assets) != 1 || assets[0] != vAsset {
+		t.Fatalf("assets %s %v", stable, assets)
+	}
+	if g := ver.Permit.Live(vStable, vAsset, func(id *big.Int) bool { return id.Int64() != 1 }); g != nil {
+		t.Fatalf("filtered live grant %v", g.GrantID)
+	}
+	if g := ver.Permit.Live(vStable, vAsset, nil); g == nil || g.GrantID.Int64() != 1 {
+		t.Fatal("live grant")
+	}
+}
