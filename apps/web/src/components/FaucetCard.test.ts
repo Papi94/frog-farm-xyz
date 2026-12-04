@@ -6,25 +6,32 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { encodeErrorResult, RawContractError, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { testnetFaucetAbi } from "@/abi";
+import { HeaderTestFundsLink, isAlwaysOpenRoute } from "@/components/AppShell";
 import { DepositForm, needsDepositTokens } from "@/components/DepositForm";
 import {
   DripCardView,
   FaucetCardView,
+  MAX_DRIP_POLL_DURATION_MS,
+  MAX_PENDING_POLL_ATTEMPTS,
+  MAX_UNKNOWN_POLL_ATTEMPTS,
   cooldownRefetchIntervalMs,
+  dripPollKind,
   dripStatusPollIntervalMs,
   explorerLabel,
   formatCooldownTime,
   formatFaucetOffer,
   formatPayoutLabel,
+  isDripPollExhausted,
   readEnrichedFaucetStatus,
   sanitizeTokenSymbol,
   submitFaucetClaim,
 } from "@/components/FaucetCard";
-import { TURNSTILE_DRIP_ACTION, TURNSTILE_SCRIPT_URL } from "@/components/TurnstileWidget";
+import { TURNSTILE_DRIP_ACTION, TurnstileWidget } from "@/components/TurnstileWidget";
 import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from "@/config/chains";
 import { SCREENS } from "@/config/routes";
 import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripPostResult, type DripRecord, type DripStatus } from "@/lib/drip";
 import { faucetAddress, type FaucetPayout, type FaucetStatus } from "@/lib/faucet";
+import { EmptyMeadowStage, homeFaucetPlacement } from "@/screens/FarmMapScreen";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WEB_DIR = path.join(REPO_ROOT, "apps/web");
@@ -745,6 +752,181 @@ describe("DripCardView primary address-input flow (PR #70 contract)", () => {
       }),
     ).toBe(false);
   });
+
+  it("caps 202 pending and unknown drip polling at 10 minutes or max attempts and renders 'still confirming, check the explorer'", () => {
+    const startMs = 1_800_000_000_000;
+    const pendingDrip: DripRecord = {
+      id: "drip_pending_cap",
+      status: "pending",
+      transfers: [
+        {
+          asset: "HBAR",
+          amount: "20",
+          status: "confirmed",
+          txHash: TX_HBAR,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+        },
+        {
+          asset: "tUSDC",
+          contract: tUSDC.address,
+          amount: "1000",
+          status: "sent",
+          txHash: TX_USDC,
+          hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_USDC}`,
+        },
+        { asset: "tWBTC", contract: tWBTC.address, amount: "0.01", status: "planned" },
+      ],
+    };
+    const pendingPost: DripPostResult = { ok: true, httpStatus: 202, idempotentReplay: false, drip: pendingDrip };
+    const unknownPost: DripPostResult = {
+      ok: false,
+      httpStatus: 502,
+      error: "drip-unknown",
+      message: "Your test funds may have arrived. Check the links below.",
+      drip: {
+        id: "drip_unk_cap",
+        status: "unknown",
+        transfers: [
+          {
+            asset: "HBAR",
+            amount: "20",
+            status: "unknown",
+            txHash: TX_HBAR,
+            hashscanUrl: `https://hashscan.io/testnet/transaction/${TX_HBAR}`,
+          },
+        ],
+      },
+    };
+
+    expect(isDripPollExhausted({ pollStartedAtMs: startMs, pollAttempts: 1, maxAttempts: MAX_PENDING_POLL_ATTEMPTS, nowMs: startMs + 60_000 })).toBe(false);
+    expect(isDripPollExhausted({ pollStartedAtMs: startMs, pollAttempts: MAX_PENDING_POLL_ATTEMPTS, maxAttempts: MAX_PENDING_POLL_ATTEMPTS, nowMs: startMs + 60_000 })).toBe(true);
+    expect(isDripPollExhausted({ pollStartedAtMs: startMs, pollAttempts: 5, maxAttempts: MAX_PENDING_POLL_ATTEMPTS, nowMs: startMs + MAX_DRIP_POLL_DURATION_MS })).toBe(true);
+
+    // Pending (202): polls every 5 s while under both caps, stops at attempt cap OR 10-minute wall-clock cap
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: pendingPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: MAX_PENDING_POLL_ATTEMPTS - 1,
+        nowMs: startMs + MAX_DRIP_POLL_DURATION_MS - 1_000,
+      }),
+    ).toBe(5_000);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: pendingPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: MAX_PENDING_POLL_ATTEMPTS,
+        nowMs: startMs + 10_000,
+      }),
+    ).toBe(false);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: pendingPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: 3,
+        nowMs: startMs + MAX_DRIP_POLL_DURATION_MS,
+      }),
+    ).toBe(false);
+
+    // Stops polling as soon as lastDrip reconciles to confirmed with matching id
+    expect(
+      dripPollKind({
+        recipientAddress: ACCOUNT,
+        sessionPost: pendingPost,
+        statusData: sampleDripStatus({ eligible: true, lastDrip: { id: "drip_pending_cap", status: "confirmed", transfers: [] } }),
+      }),
+    ).toBeUndefined();
+
+    // Unknown (502 drip-unknown): polls every 15 s under cap, stops at attempt cap OR 10-minute wall-clock cap
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: unknownPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: MAX_UNKNOWN_POLL_ATTEMPTS - 1,
+        nowMs: startMs + MAX_DRIP_POLL_DURATION_MS - 1_000,
+      }),
+    ).toBe(15_000);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: unknownPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: MAX_UNKNOWN_POLL_ATTEMPTS,
+        nowMs: startMs + 10_000,
+      }),
+    ).toBe(false);
+    expect(
+      dripStatusPollIntervalMs({
+        recipientAddress: ACCOUNT,
+        sessionPost: unknownPost,
+        pollStartedAtMs: startMs,
+        pollAttempts: 2,
+        nowMs: startMs + MAX_DRIP_POLL_DURATION_MS,
+      }),
+    ).toBe(false);
+
+    // Rendered UI once 202 polling stops: warning badge, explorer fallback copy, tx links, and manual Check status button
+    const timedOutPendingHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        activeDrip: pendingDrip,
+        pollTimedOut: true,
+        onRequestDrip: noop,
+        onRetry: noop,
+      }),
+    );
+    const timedOutPendingText = stripTags(timedOutPendingHtml);
+    expect(timedOutPendingText).toContain("Still confirming");
+    expect(timedOutPendingText).toContain("Transfers are still confirming, check the explorer.");
+    expect(timedOutPendingText).toContain("20 HBAR arrived");
+    expect(timedOutPendingText).toContain("1,000 tUSDC still confirming, check the explorer");
+    expect(timedOutPendingText).toContain("0.01 tWBTC still confirming, check the explorer");
+    expect(timedOutPendingText).toContain("Check status");
+    expect(timedOutPendingHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+    expect(timedOutPendingHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_USDC}`);
+
+    // While manual status check is in flight, button reflects Checking…
+    const checkingHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        activeDrip: pendingDrip,
+        pollTimedOut: true,
+        checkingStatus: true,
+        onRequestDrip: noop,
+        onRetry: noop,
+      }),
+    );
+    expect(stripTags(checkingHtml)).toContain("Checking…");
+
+    // Rendered UI once unknown polling stops: badge flips to Still confirming, auto-poll notice hides, Check status renders
+    const timedOutUnknownHtml = renderToStaticMarkup(
+      createElement(DripCardView, {
+        config: hederaTestnetConfig,
+        addressInput: ACCOUNT,
+        onAddressChange: noop,
+        status: sampleDripStatus(),
+        postResult: unknownPost,
+        pollTimedOut: true,
+        onRequestDrip: noop,
+        onRetry: noop,
+      }),
+    );
+    const timedOutUnknownText = stripTags(timedOutUnknownHtml);
+    expect(timedOutUnknownText).toContain("Still confirming");
+    expect(timedOutUnknownText).not.toContain("Checking status automatically for updates…");
+    expect(timedOutUnknownText).toContain("Check status");
+    expect(timedOutUnknownHtml).toContain(`https://hashscan.io/testnet/transaction/${TX_HBAR}`);
+  });
 });
 
 describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
@@ -861,17 +1043,182 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
     ).toBe(true);
   });
 
-  it("exposes /faucet in routes and header, wires Turnstile data-action='drip' without npm deps, and keeps CSS token-pure", () => {
+  it("mounts at most one Home faucet card and hides it while the create-vault modal is open", () => {
+    const dripSlot = createElement(DripCardView, {
+      config: hederaTestnetConfig,
+      addressInput: "",
+      onAddressChange: noop,
+      status: sampleDripStatus({ eligible: undefined }),
+      onRequestDrip: noop,
+      variant: "inline",
+    });
+
+    // Pre-connect on Hedera testnet (drip active) mounts inline card on the empty stage; Base Sepolia (no drip) does not
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: true,
+        isScanning: false,
+        plantOpen: false,
+        account: undefined,
+        listLength: 0,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("empty-inline");
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: true,
+        isScanning: false,
+        plantOpen: false,
+        account: undefined,
+        listLength: 0,
+        config: baseSepoliaConfig,
+      }),
+    ).toBe("none");
+
+    // Connected with 0 vaults mounts inline card; opening the create-vault modal suppresses it
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: true,
+        isScanning: false,
+        plantOpen: false,
+        account: ACCOUNT,
+        listLength: 0,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("empty-inline");
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: true,
+        isScanning: false,
+        plantOpen: true,
+        account: ACCOUNT,
+        listLength: 0,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("none");
+
+    // Populated farm mounts planted card; opening the modal, scanning, or a vault-read error with 0 vaults suppresses it
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: false,
+        isScanning: false,
+        plantOpen: false,
+        account: ACCOUNT,
+        listLength: 2,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("planted-card");
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: false,
+        isScanning: false,
+        plantOpen: true,
+        account: ACCOUNT,
+        listLength: 2,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("none");
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: false,
+        isScanning: true,
+        plantOpen: false,
+        account: ACCOUNT,
+        listLength: 0,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("none");
+    expect(
+      homeFaucetPlacement({
+        isEmptyState: false,
+        isScanning: false,
+        plantOpen: false,
+        account: ACCOUNT,
+        listLength: 0,
+        config: hederaTestnetConfig,
+      }),
+    ).toBe("none");
+
+    // Render EmptyMeadowStage directly: faucet appears when plantOpen is false and disappears when plantOpen is true
+    const closedPlacement = homeFaucetPlacement({
+      isEmptyState: true,
+      isScanning: false,
+      plantOpen: false,
+      account: undefined,
+      listLength: 0,
+      config: hederaTestnetConfig,
+    });
+    const emptyClosedHtml = renderToStaticMarkup(
+      createElement(EmptyMeadowStage, {
+        account: undefined,
+        config: hederaTestnetConfig,
+        liveChains: [hederaTestnetConfig],
+        showFaucet: closedPlacement === "empty-inline",
+        faucetSlot: dripSlot,
+        onConnect: noop,
+        onPlant: noop,
+        onFence: noop,
+        onSwitchLive: noop,
+      }),
+    );
+    expect(emptyClosedHtml).toContain('data-faucet-mode="drip"');
+
+    const openPlacement = homeFaucetPlacement({
+      isEmptyState: true,
+      isScanning: false,
+      plantOpen: true,
+      account: undefined,
+      listLength: 0,
+      config: hederaTestnetConfig,
+    });
+    const emptyOpenHtml = renderToStaticMarkup(
+      createElement(EmptyMeadowStage, {
+        account: undefined,
+        config: hederaTestnetConfig,
+        liveChains: [hederaTestnetConfig],
+        showFaucet: openPlacement === "empty-inline",
+        faucetSlot: dripSlot,
+        onConnect: noop,
+        onPlant: noop,
+        onFence: noop,
+        onSwitchLive: noop,
+      }),
+    );
+    expect(emptyOpenHtml).not.toContain('data-faucet-mode="drip"');
+  });
+
+  it("renders /faucet header link only on funded testnets, renders Turnstile with data-action='drip', and enforces CSP/CSS invariants", () => {
     expect(SCREENS.some((s) => s.path === "/faucet")).toBe(true);
+    expect(isAlwaysOpenRoute("/faucet")).toBe(true);
+    expect(isAlwaysOpenRoute("/faucet/")).toBe(true);
     expect(TURNSTILE_DRIP_ACTION).toBe("drip");
 
-    const appShell = readFileSync(path.join(WEB_SRC, "components/AppShell.tsx"), "utf8");
-    expect(appShell).toContain('href="/faucet"');
-    expect(appShell).toContain('"/faucet"');
+    const hederaHeaderHtml = renderToStaticMarkup(
+      createElement(HeaderTestFundsLink, { config: hederaTestnetConfig, active: true }),
+    );
+    expect(hederaHeaderHtml).toContain('href="/faucet"');
+    expect(hederaHeaderHtml).toContain('aria-current="page"');
+    expect(stripTags(hederaHeaderHtml)).toContain("Test funds");
 
-    const homeSrc = readFileSync(path.join(WEB_SRC, "screens/FarmMapScreen.tsx"), "utf8");
-    expect(homeSrc).toContain("hideFaucet={plantOpen}");
-    expect(homeSrc).toContain("!plantOpen && account && list.length > 0 && <FaucetCard");
+    const baseSepoliaConfiguredHtml = renderToStaticMarkup(
+      createElement(HeaderTestFundsLink, { config: { ...baseSepoliaConfig, faucet: BASE_FAUCET }, active: false }),
+    );
+    expect(baseSepoliaConfiguredHtml).toContain('href="/faucet"');
+    expect(baseSepoliaConfiguredHtml).not.toContain('aria-current="page"');
+
+    for (const hiddenChain of [baseSepoliaConfig, baseConfig, hederaConfig]) {
+      expect(
+        renderToStaticMarkup(createElement(HeaderTestFundsLink, { config: hiddenChain, active: false })),
+        hiddenChain.name,
+      ).toBe("");
+    }
+
+    const turnstileHtml = renderToStaticMarkup(
+      createElement(TurnstileWidget, { siteKey: "0x4AAAAAAGgHKDL-IhJcRN-d", onToken: noop }),
+    );
+    expect(turnstileHtml).toContain('data-action="drip"');
+    expect(turnstileHtml).toContain('data-turnstile-ready="false"');
+    expect(stripTags(turnstileHtml)).toContain("Loading verification check…");
 
     const headers = readFileSync(path.join(WEB_DIR, "public/_headers"), "utf8");
     expect(headers).toContain("https://challenges.cloudflare.com");
@@ -881,10 +1228,6 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
 
     const layout = readFileSync(path.join(WEB_SRC, "app/layout.tsx"), "utf8");
     expect(layout).not.toContain("challenges.cloudflare.com");
-
-    const turnstileSrc = readFileSync(path.join(WEB_SRC, "components/TurnstileWidget.tsx"), "utf8");
-    expect(turnstileSrc).toContain(TURNSTILE_SCRIPT_URL);
-    expect(turnstileSrc).toContain("data-action={action}");
 
     const css = readFileSync(path.join(WEB_SRC, "styles/game.css"), "utf8");
     const start = css.indexOf("Testnet Faucet Card (.faucet-*)");

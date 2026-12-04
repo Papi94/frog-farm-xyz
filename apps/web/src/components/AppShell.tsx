@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useConnection, useDisconnect, useSwitchChain } from "wagmi";
 import { art } from "@/art/manifest";
-import { chainConfigs, getChainConfig } from "@/config/chains";
+import { chainConfigs, getChainConfig, type ChainConfig } from "@/config/chains";
 import { configWarnings } from "@/config/env";
 import { findScreens } from "@/config/routes";
 import type { SupportedChainId } from "@/config/wagmi";
@@ -21,6 +21,27 @@ import { AddressText, Kv, Modal, Notice } from "./ui";
 
 const WORLD_ROUTES = new Set(["/", "/farm"]);
 const ALWAYS_OPEN_ROUTES = new Set(["/", "/farm", "/connect", "/settings", "/farmhands", "/faucet"]);
+
+/** True when a route stays reachable before connecting a wallet or on undeployed chains. */
+export function isAlwaysOpenRoute(route: string): boolean {
+  return ALWAYS_OPEN_ROUTES.has(normalizeRoutePath(route));
+}
+
+/** Header shortcut to `/faucet`, rendered only on testnets with a configured drip API or faucet contract. */
+export function HeaderTestFundsLink({ config, active }: { config: ChainConfig; active: boolean }) {
+  if (!dripConfig(config) && !faucetAddress(config)) return null;
+  return (
+    <Link
+      href="/faucet"
+      className="game-btn game-btn-parchment game-btn-hud"
+      aria-current={active ? "page" : undefined}
+      title="Get testnet funds to try Frog Farm"
+    >
+      <Icon name="sprout" />
+      <span>Test funds</span>
+    </Link>
+  );
+}
 
 /**
  * Shell clearance contract (P1): keeps the top bar in normal flow so pills never overlap scrolled text,
@@ -159,7 +180,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const shedActive = ["/deploy", "/adapters", "/settings", "/connect"].includes(route);
   const farmsReady = owned.isSuccess && !checkingRemembered;
-  const showFaucetLink = Boolean(dripConfig(config) || faucetAddress(config));
 
   return (
     <div className="game-shell" data-stage={isWorldStage ? "world" : "folio"}>
@@ -205,17 +225,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <div className="game-hud-right">
-          {showFaucetLink && (
-            <Link
-              href="/faucet"
-              className="game-btn game-btn-parchment game-btn-hud"
-              aria-current={route === "/faucet" ? "page" : undefined}
-              title="Get testnet funds to try Frog Farm"
-            >
-              <Icon name="sprout" />
-              <span>Test funds</span>
-            </Link>
-          )}
+          <HeaderTestFundsLink config={config} active={route === "/faucet"} />
           <ChainSignpost />
           <WalletKeyring onOpenConnect={() => setConnectOpen(true)} />
           <button
