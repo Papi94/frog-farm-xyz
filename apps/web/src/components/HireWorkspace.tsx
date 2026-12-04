@@ -207,6 +207,7 @@ export interface SignedHirePlanView {
   windowHours: number;
   rollingWindowTrades: number;
   maxReviewTradeUsd: string;
+  maxReviewTradeUsdCents: string;
   limitsStatement: string;
   expiryUnix: string;
   expiryDateLabel: string;
@@ -221,14 +222,13 @@ export interface SignedHirePlanView {
 
 const WEATHERVANE_TIER_META: Record<
   ComfortTier,
-  { label: string; tag: string; targetPct: number; lossStopPct: number; days: number; summary: string }
+  { label: string; tag: string; targetPct: number; lossStopPct: number; summary: string }
 > = {
   careful: {
     label: "Careful",
     tag: "Lower exposure",
     targetPct: 40,
     lossStopPct: 8,
-    days: 14,
     summary: "Smaller target share and tighter loss stop.",
   },
   standard: {
@@ -236,7 +236,6 @@ const WEATHERVANE_TIER_META: Record<
     tag: "Default",
     targetPct: 60,
     lossStopPct: 12,
-    days: 30,
     summary: "Balanced 60% target share during uptrends with a 12% loss stop.",
   },
   busy: {
@@ -244,7 +243,6 @@ const WEATHERVANE_TIER_META: Record<
     tag: "Higher exposure",
     targetPct: 75,
     lossStopPct: 16,
-    days: 60,
     summary: "Larger target share during uptrends and wider room before the loss stop.",
   },
 };
@@ -256,17 +254,17 @@ const TRENCH_TIER_META: Record<
   careful: {
     label: "Careful",
     tag: "Slower pace",
-    summary: "Smaller chunks, tighter daily cap, and a 14-day term.",
+    summary: "Smaller dip chunks and a lower budget cap.",
   },
   standard: {
     label: "Standard",
     tag: "Default",
-    summary: "Balanced dip sizing with a 30-day term.",
+    summary: "Balanced dip sizing and budget cap.",
   },
   busy: {
     label: "Busy",
     tag: "Faster pace",
-    summary: "Larger chunks, wider trade window, and a 60-day term.",
+    summary: "Larger dip chunks and a wider trade window.",
   },
 };
 
@@ -284,6 +282,16 @@ const STATUS_KIND: Record<BasketAssetCheck["status"], "success" | "warning" | "n
 
 function isStableToken(token: TokenInfo): boolean {
   return /USD/i.test(token.symbol);
+}
+
+/** Rounds a 6-decimal USD string half-up to cents for plain-language sentences. */
+function formatUsdToCents(rawDecimal: string): string {
+  const usdE6 = parseAmount(rawDecimal, 6);
+  if (usdE6 === undefined) return `$${rawDecimal}`;
+  const cents = (usdE6 + 5_000n) / 10_000n;
+  const whole = cents / 100n;
+  const frac = cents % 100n;
+  return `$${whole.toLocaleString("en-US")}.${frac.toString().padStart(2, "0")}`;
 }
 
 /** Detects a wallet-level user rejection so the cancel line renders once beside Sign. */
@@ -424,6 +432,7 @@ export function extractSignedPlanView(plan: SignedHirePlan, registry: HireRegist
     windowHours,
     rollingWindowTrades: plan.limits.rollingSixHourTradeCount,
     maxReviewTradeUsd: plan.limits.maxReviewTradeUsd,
+    maxReviewTradeUsdCents: formatUsdToCents(plan.limits.maxReviewTradeUsd),
     limitsStatement: plan.limits.statement,
     expiryUnix,
     expiryDateLabel,
@@ -670,7 +679,12 @@ export function HireWorkspace({
   };
 
   const pickComfort = (tier: ComfortTier) => {
-    onDraftChange((prev) => syncTrenchDiggerBuyCap(applyHirePreset(prev, tier), stableDecimals));
+    onDraftChange((prev) =>
+      syncTrenchDiggerBuyCap(
+        { ...applyHirePreset(prev, tier), expiryDays: prev.expiryDays },
+        stableDecimals,
+      ),
+    );
   };
 
   const setTotalBudget = (wholeAmount: number) => {
@@ -906,11 +920,18 @@ export function HireWorkspace({
           ? "Tokenized stocks specialist for Base mainnet, coming later."
           : "Give your own bot or trading agent scoped on-chain permissions enforced by your vault.";
 
-  const deskKicker = isReplacingHosted
-    ? `ONE SIGNATURE · REPLACE PLAN · ${vaultName}`
-    : draft.farmhand === "blue-chip"
-      ? "READ-ONLY PREVIEW · COMING LATER"
-      : `START A PLAN · ${vaultName}`;
+  const vaultShortLabel = `Vault ${shortAddress(state.address)}`;
+  const deskKicker = isReplacingHosted ? (
+    <>
+      ONE SIGNATURE · REPLACE PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
+    </>
+  ) : draft.farmhand === "blue-chip" ? (
+    "READ-ONLY PREVIEW · COMING LATER"
+  ) : (
+    <>
+      START A PLAN · <span className="hire-kicker-vault">{vaultShortLabel}</span>
+    </>
+  );
 
   const currentExit: TrenchDiggerExit = draft.exit ?? TRENCH_DIGGER_DEFAULT_EXIT;
   const isTakeProfitSelected = currentExit.mode === "takeProfit";
@@ -1472,26 +1493,24 @@ export function HireWorkspace({
                           ? wvMeta.summary
                           : draft.farmhand === "trench-digger"
                             ? tdMeta.summary
-                            : `Up to ${preset.totalPerTradeUsd} ${draft.stableSymbol} per trade over ${preset.expiryDays} days.`}
+                            : `Up to ${preset.totalPerTradeUsd} ${draft.stableSymbol} per trade and ${preset.maxTradesPerWindow} trades per window.`}
                       </p>
                       <div className="hire-preset-tags">
                         {draft.farmhand === "weathervane" ? (
                           <>
                             <span className="badge">{wvMeta.targetPct}% {primaryAssetSymbol} target</span>
                             <span className="badge">{wvMeta.lossStopPct}% loss stop</span>
-                            <span className="badge">{wvMeta.days} days</span>
                           </>
                         ) : draft.farmhand === "trench-digger" ? (
                           <>
                             <span className="badge">{preset.buySize} {draft.stableSymbol} per dip</span>
                             <span className="badge">{preset.totalBudgetUsd} {draft.stableSymbol} budget</span>
-                            <span className="badge">{preset.expiryDays} days</span>
                           </>
                         ) : (
                           <>
                             <span className="badge">{preset.totalPerTradeUsd} {draft.stableSymbol} per trade</span>
                             <span className="badge">{preset.totalBudgetUsd} {draft.stableSymbol} budget</span>
-                            <span className="badge">{preset.expiryDays} days</span>
+                            <span className="badge">{preset.maxTradesPerWindow} trades / {preset.windowHours}h</span>
                           </>
                         )}
                       </div>
@@ -1521,18 +1540,37 @@ export function HireWorkspace({
             </fieldset>
 
             {/* QUESTION 4: HOW SHOULD IT END? */}
-            {isHostedBasket && (
-              <fieldset className="hire-step-block">
-                <legend className="hire-step-legend">
-                  <span className="home-beat-num">4</span> How should it end?
-                  <span className="hire-step-count">
-                    {draft.farmhand === "trench-digger"
-                      ? isTakeProfitSelected
-                        ? "Adds sell permit"
-                        : "Buy permission only"
-                      : `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop`}
+            <fieldset className="hire-step-block">
+              <legend className="hire-step-legend">
+                <span className="home-beat-num">4</span> How should it end?
+                <span className="hire-step-count">
+                  {draft.farmhand === "trench-digger"
+                    ? `${draft.expiryDays} days · ${isTakeProfitSelected ? "Adds sell permit" : "Buy permission only"}`
+                    : draft.farmhand === "weathervane"
+                      ? `${draft.expiryDays} days · ${draft.lossParkPct}% loss stop`
+                      : `${draft.expiryDays} days`}
+                </span>
+              </legend>
+
+              <div className="stack">
+                <div className="hire-tp-row">
+                  <span className="small">
+                    <strong>How long?</strong>
                   </span>
-                </legend>
+                  <div className="hire-chip-row" role="group" aria-label="Plan length">
+                    {TERM_CHOICES.map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        className={`hire-chip-btn ${draft.expiryDays === days ? "is-active" : ""}`}
+                        aria-pressed={draft.expiryDays === days}
+                        onClick={() => onDraftChange((prev) => ({ ...prev, expiryDays: days }))}
+                      >
+                        {days} days
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 {draft.farmhand === "trench-digger" ? (
                   <div className="hire-ending-grid" role="group" aria-label="Trench Digger ending rule">
@@ -1552,20 +1590,6 @@ export function HireWorkspace({
                           Buy dips until your budget is spent or the end date arrives. Your bought {primaryAssetSymbol} stays in your vault until you withdraw. Zero sell permission signed.
                         </p>
                       </button>
-
-                      <div className="hire-chip-row" role="group" aria-label="Plan term length">
-                        {TERM_CHOICES.map((days) => (
-                          <button
-                            key={days}
-                            type="button"
-                            className={`hire-chip-btn ${draft.expiryDays === days ? "is-active" : ""}`}
-                            aria-pressed={draft.expiryDays === days}
-                            onClick={() => onDraftChange((prev) => ({ ...prev, expiryDays: days }))}
-                          >
-                            {days} days
-                          </button>
-                        ))}
-                      </div>
                     </div>
 
                     {/* TAKE PROFIT OPTION — SUB-DEFAULTS +10%, 50%, STOP */}
@@ -1661,73 +1685,50 @@ export function HireWorkspace({
                       </div>
                     </div>
                   </div>
-                ) : (
-                  <div className="stack">
-                    <div className="hire-tp-row">
-                      <span className="small">
-                        <strong>Stop automatically after</strong>
-                      </span>
-                      <div className="hire-chip-row" role="group" aria-label="Weathervane plan term">
-                        {TERM_CHOICES.map((days) => (
-                          <button
-                            key={days}
-                            type="button"
-                            className={`hire-chip-btn ${draft.expiryDays === days ? "is-active" : ""}`}
-                            aria-pressed={draft.expiryDays === days}
-                            onClick={() => onDraftChange((prev) => ({ ...prev, expiryDays: days }))}
-                          >
-                            {days} days
-                          </button>
-                        ))}
+                ) : draft.farmhand === "weathervane" ? (
+                  <div className="hire-ending-grid" role="group" aria-label="Weathervane loss-stop outcome">
+                    <button
+                      type="button"
+                      className={`hire-ending-card hire-ending-select ${draft.onPark === "hold" ? "is-selected" : ""}`}
+                      aria-pressed={draft.onPark === "hold"}
+                      onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "hold" }))}
+                    >
+                      <div className="hire-preset-card-head">
+                        <strong>Hold your tokens and pause</strong>
+                        <span className="badge badge-info">Default</span>
                       </div>
-                    </div>
+                      <p className="small muted">
+                        {renderPlanCatalogLine("plan-exit-on-park-hold", [
+                          { key: "farmhand", kind: "name", value: "weathervane" },
+                          { key: "asset", kind: "symbol", value: primaryAssetSymbol },
+                        ])}
+                      </p>
+                    </button>
 
-                    <div className="hire-ending-grid" role="group" aria-label="Weathervane loss-stop outcome">
-                      <button
-                        type="button"
-                        className={`hire-ending-card hire-ending-select ${draft.onPark === "hold" ? "is-selected" : ""}`}
-                        aria-pressed={draft.onPark === "hold"}
-                        onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "hold" }))}
-                      >
-                        <div className="hire-preset-card-head">
-                          <strong>Hold your tokens and pause</strong>
-                          <span className="badge badge-info">Default</span>
-                        </div>
-                        <p className="small muted">
-                          {renderPlanCatalogLine("plan-exit-on-park-hold", [
-                            { key: "farmhand", kind: "name", value: "weathervane" },
-                            { key: "asset", kind: "symbol", value: primaryAssetSymbol },
-                          ])}
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        className={`hire-ending-card hire-ending-select ${draft.onPark === "exit-to-cash" ? "is-selected" : ""}`}
-                        aria-pressed={draft.onPark === "exit-to-cash"}
-                        onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "exit-to-cash" }))}
-                      >
-                        <div className="hire-preset-card-head">
-                          <strong>Move back to cash, then stop</strong>
-                          <span className="badge">Exit sale</span>
-                        </div>
-                        <p className="small muted">
-                          {renderPlanCatalogLine("plan-exit-on-park-cash", [
-                            { key: "farmhand", kind: "name", value: "weathervane" },
-                            { key: "asset", kind: "symbol", value: primaryAssetSymbol },
-                            { key: "stable", kind: "symbol", value: draft.stableSymbol },
-                          ])}
-                        </p>
-                      </button>
-                    </div>
-
-                    {planView && (
-                      <p className="small muted">{planView.endDateLine}</p>
-                    )}
+                    <button
+                      type="button"
+                      className={`hire-ending-card hire-ending-select ${draft.onPark === "exit-to-cash" ? "is-selected" : ""}`}
+                      aria-pressed={draft.onPark === "exit-to-cash"}
+                      onClick={() => onDraftChange((prev) => ({ ...prev, onPark: "exit-to-cash" }))}
+                    >
+                      <div className="hire-preset-card-head">
+                        <strong>Move back to cash, then stop</strong>
+                        <span className="badge">Exit sale</span>
+                      </div>
+                      <p className="small muted">
+                        {renderPlanCatalogLine("plan-exit-on-park-cash", [
+                          { key: "farmhand", kind: "name", value: "weathervane" },
+                          { key: "asset", kind: "symbol", value: primaryAssetSymbol },
+                          { key: "stable", kind: "symbol", value: draft.stableSymbol },
+                        ])}
+                      </p>
+                    </button>
                   </div>
-                )}
-              </fieldset>
-            )}
+                ) : null}
+
+                {planView && <p className="small muted">{planView.endDateLine}</p>}
+              </div>
+            </fieldset>
 
             {/* GENERAL VALIDATION GUIDANCE WITH ONE-CLICK FIXES */}
             {validationIssues.filter((issue) => !issue.assetAddress).length > 0 && (
@@ -1779,7 +1780,12 @@ export function HireWorkspace({
                       </strong>
                     </p>
                     <p className="small muted">
-                      {planView.limitsStatement} Every trade clears your vault&apos;s Chainlink price check within {planView.spreadPctLabel} spread.
+                      Your vault&apos;s hard limit: at most {planView.rollingWindowTrades} trades every {planView.windowHours}{" "}
+                      {planView.windowHours === 1 ? "hour" : "hours"}, about {planView.maxReviewTradeUsdCents} per trade at today&apos;s prices.{" "}
+                      {tdPlan
+                        ? `Trench Digger's own rule: at most ${tdPlan.maxBuysPerDay} ${tdPlan.maxBuysPerDay === 1 ? "buy" : "buys"} a day.`
+                        : `Weathervane's own rule: only trades when the ${wvPlan!.maDays}-day trend crosses your ${wvPlan!.hysteresisPct}% band.`}{" "}
+                      Every trade clears your vault&apos;s Chainlink price check within {planView.spreadPctLabel} spread.
                       {planView.revokedCount > 0
                         ? ` Replaces ${planView.revokedCount} active ${planView.revokedCount === 1 ? "permission" : "permissions"} in the same transaction.`
                         : ""}

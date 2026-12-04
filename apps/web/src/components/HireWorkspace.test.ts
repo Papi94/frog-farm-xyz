@@ -107,7 +107,7 @@ function makeProps(
 ): HireWorkspaceProps {
   return {
     config: hederaTestnetConfig,
-    vaultName: "Main Meadow",
+    vaultName: "0xc27e…1272",
     state: makeVaultState(),
     account: OWNER,
     ownerActions: true,
@@ -226,15 +226,24 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
       stable.symbol,
     );
 
+    expect(text).toContain("Vault 0xc27e…1272");
+    expect(text).not.toMatch(/main meadow/i);
     expect(text).toContain("What happens to my money");
     expect(text).toContain("How much should Trench Digger manage?");
     expect(text).toContain("How careful?");
     expect(text).toContain("How should it end?");
+    expect(text).toContain("How long?");
+    expect(html.match(/aria-label="Plan length"/g)).toHaveLength(1);
+    const carefulGroup = html.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/);
+    expect(carefulGroup).not.toBeNull();
+    expect(stripTags(carefulGroup![0])).not.toMatch(/\b(?:14|30|60) days\b/);
     expect(text).toContain("Default");
     expect(text).not.toContain("Recommended");
     expect(text).toContain("1 buy-only permission");
     expect(text).toContain(expectedBuyCap);
     expect(text).toContain(expectedBuyBudget);
+    expect(text).toContain("Your vault's hard limit: at most 8 trades every 6 hours, about $50.00 per trade at today's prices.");
+    expect(text).toContain("Trench Digger's own rule: at most 2 buys a day.");
     expect(text).toContain(plan.limits.statement);
     expect(text).toContain(plan.transaction.settingsHash);
     expect(text).toContain(view!.howItEndsLine);
@@ -271,6 +280,14 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
 
     expect(stopText).toContain("Sells 50% of its tWBTC once it is up 10% on cost, then stops buying tWBTC.");
     expect(stopText).toContain("2 permissions");
+    expect(stopText).toContain(
+      "Your vault's hard limit: at most 16 trades every 6 hours, about $550.00 per trade at today's prices. Trench Digger's own rule: at most 2 buys a day.",
+    );
+    // Exact unrounded USD figure stays only in Read the fine print, never in the plain agreement box.
+    const agreementMatch = stopHtml.match(/aria-label="Exact agreement"[\s\S]*?<\/div>/);
+    expect(agreementMatch).not.toBeNull();
+    expect(stripTags(agreementMatch![0])).not.toContain("$550.00052");
+    expect(stopText).toContain(tpStopPlan.limits.statement);
     expect(stopText).toContain(
       formatTokenAmount(buyGrant.params.maxAmountPerTrade, stable.decimals, stable.symbol),
     );
@@ -326,12 +343,19 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const buyGrant = holdPlan.grants.find((g) => g.side === "buy")!;
     const sellGrant = holdPlan.grants.find((g) => g.side === "sell")!;
 
-    const holdText = stripTags(
-      renderToStaticMarkup(
-        createElement(HireWorkspace, makeProps(holdDraft, { signedPlan: holdPlan })),
-      ),
+    const holdHtml = renderToStaticMarkup(
+      createElement(HireWorkspace, makeProps(holdDraft, { signedPlan: holdPlan })),
     );
+    const holdText = stripTags(holdHtml);
     expect(holdText).toContain("How much should Weathervane manage?");
+    expect(holdText).toContain("How long?");
+    expect(holdHtml.match(/aria-label="Plan length"/g)).toHaveLength(1);
+    const wvCarefulGroup = holdHtml.match(/aria-label="How careful should this plan be"[\s\S]*?<\/fieldset>/);
+    expect(wvCarefulGroup).not.toBeNull();
+    expect(stripTags(wvCarefulGroup![0])).not.toMatch(/\b(?:14|30|60) days\b/);
+    expect(holdText).toContain(
+      "Your vault's hard limit: at most 16 trades every 6 hours, about $100.00 per trade at today's prices. Weathervane's own rule: only trades when the 50-day trend crosses your 3% band.",
+    );
     expect(holdText).toContain("Default");
     expect(holdText).not.toContain("Recommended");
     expect(holdText).toContain(

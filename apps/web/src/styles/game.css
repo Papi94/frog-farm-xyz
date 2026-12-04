@@ -4396,6 +4396,15 @@ body {
    Token-only rules built strictly from existing design tokens.
    ============================================================================ */
 
+.hire-kicker-vault {
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.permit-slip-head .barn-kicker {
+  flex-wrap: wrap;
+}
+
 .hire-story-card {
   display: grid;
   grid-template-columns: 164px minmax(0, 1fr);
