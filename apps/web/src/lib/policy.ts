@@ -1,31 +1,42 @@
 import { DEFAULT_SPREAD_BPS } from "@/config/chains";
+import { DEFAULT_MAX_SLIPPAGE_BPS } from "@/farmhands/settings/validation";
 import type { GrantView } from "./chainReads";
+import { priceCheckOffLine } from "./priceCheck";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface EligibilityResult {
   eligible: boolean;
   reasons: string[];
+  /** Informational lines that do not block, such as a token whose price check is off. */
+  notes: string[];
 }
 
 /**
- * Default Farmhands act only on grants whose tokens are both whitelisted, oracle-checked, and at or below the
- * recommended spread. The orchestrator enforces this too; the UI shows it so owners know before signing.
+ * Default Farmhands act on grants whose tokens are whitelisted. A token with the vault's price check on must be at or
+ * below the recommended spread. A token with the check off is accepted: the vault sets no oracle floor, and the
+ * Farmhand bounds each trade by a fresh venue quote less the owner's slippage limit, so it gets a note, not a reason.
+ * The orchestrator enforces the same rules; the UI shows them so owners know before signing.
  */
 export function defaultFarmhandEligibility(
   tokens: { label: string; config: Pick<TokenConfigInput, "allowed" | "oracleCheckDisabled" | "maxSpreadBps"> | undefined }[],
+  maxSlippageBps: number = DEFAULT_MAX_SLIPPAGE_BPS,
 ): EligibilityResult {
   const reasons: string[] = [];
+  const notes: string[] = [];
   for (const { label, config } of tokens) {
     if (!config || !config.allowed) {
       reasons.push(`${label} is not whitelisted.`);
       continue;
     }
-    if (config.oracleCheckDisabled) reasons.push(`${label} has the oracle check disabled.`);
+    if (config.oracleCheckDisabled) {
+      notes.push(priceCheckOffLine(label, maxSlippageBps));
+      continue;
+    }
     if (config.maxSpreadBps > DEFAULT_SPREAD_BPS) {
       reasons.push(`${label} spread ${config.maxSpreadBps} bps is above the ${DEFAULT_SPREAD_BPS} bps default.`);
     }
   }
-  return { eligible: reasons.length === 0, reasons };
+  return { eligible: reasons.length === 0, reasons, notes };
 }
 
 /**

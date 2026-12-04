@@ -1,6 +1,7 @@
 import { getAbiItem, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { aggregatorV3Abi, erc20Abi, frogVaultAbi, frogVaultFactoryAbi } from "@/abi";
 import { findFeed, type ChainConfig } from "@/config/chains";
+import type { PriceCheckState } from "./priceCheck";
 import type { TokenConfigInput } from "./vaultCalls";
 
 export interface BlockRange {
@@ -310,6 +311,12 @@ export interface GrantView {
   windowResetsAt: bigint;
 }
 
+/** How a token's USD value was read. Only "priced" carries usdValue and unitUsd. */
+export type TokenPricing =
+  | { kind: "priced"; feed: Address }
+  | { kind: "not-priced"; reason: "no-feed" }
+  | { kind: "stale" | "unavailable"; feed: Address };
+
 export interface TokenView {
   address: Address;
   symbol: string;
@@ -318,6 +325,13 @@ export interface TokenView {
   config: TokenConfigInput;
   /** Chainlink USD estimate of the vault balance, when a feed is known and fresh. Display only. */
   usdValue?: number;
+  /**
+   * Whether the token could be priced: with the vault's configured feed whenever it has one, whether or not its price
+   * check is on, else the chain config's feed. not-priced means no feed at all, so the value is unknown, never zero.
+   */
+  pricing?: TokenPricing;
+  /** The vault's price check for the token: off is a supported owner choice that never blocks trading. */
+  priceCheck?: PriceCheckState;
   /** Chainlink USD price for 1 whole token unit, derived directly from the fresh feed answer. */
   unitUsd?: number;
   priceUpdatedAt?: bigint;
@@ -455,6 +469,13 @@ async function readUsd(
   }
 }
 
+/** Classifies a USD read: priced when a fresh unit price came back, stale when the feed answered too old a round. */
+export function tokenPricing(feed: Address | undefined, price: { unitUsd?: number; priceUpdatedAt?: bigint }): TokenPricing {
+  if (!feed) return { kind: "not-priced", reason: "no-feed" };
+  if (price.unitUsd !== undefined) return { kind: "priced", feed };
+  return { kind: price.priceUpdatedAt !== undefined ? "stale" : "unavailable", feed };
+}
+
 /** Reads owner, grants with rate-limit state, token settings, balances, USD estimates, and adapter flags for one vault. */
 export async function fetchVaultState(
   client: PublicClient,
@@ -499,15 +520,17 @@ export async function fetchVaultState(
           ? Promise.resolve(known.decimals)
           : client.readContract({ address, abi: erc20Abi, functionName: "decimals" }).catch(() => undefined),
       ]);
-      // Price with the vault's own feed when the token is oracle-checked, else the configured feed.
-      const vaultFeed = cfg.allowed && !cfg.oracleCheckDisabled && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
+      // Price with the vault's own feed whenever one is configured, whether or not its price check is on, else the
+      // chain config's feed. With neither, the token is not priced: its value is unknown, never zero.
+      const vaultFeed = cfg.allowed && !sameAddress(cfg.feed, zeroAddress) ? cfg.feed : undefined;
       const feed = vaultFeed ?? known?.feed?.address;
-      const maxAge = vaultFeed ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
+      const maxAge = vaultFeed && cfg.maxStaleness > 0 ? cfg.maxStaleness : (findFeed(config, feed)?.heartbeatSeconds ?? 86_400) + 3_600;
       const price =
         feed && decimals !== undefined
           ? await readUsd(client, feed, maxAge, block.timestamp, balance, decimals)
           : {};
-      return { address, symbol, decimals, balance, config: cfg, ...price };
+      const priceCheck: PriceCheckState | undefined = cfg.allowed ? (cfg.oracleCheckDisabled ? "off" : "on") : undefined;
+      return { address, symbol, decimals, balance, config: cfg, ...price, pricing: tokenPricing(feed, price), priceCheck };
     }),
   );
 

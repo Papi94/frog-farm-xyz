@@ -18,6 +18,7 @@ import {
   summarizeHireTotals,
   validateHireSettings,
 } from "./hireSettings";
+import type { VaultState } from "./chainReads";
 
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address;
 
@@ -190,6 +191,40 @@ describe("hireSettings schemas, validation, one-click fixes, and totals", () => 
     expect(headline).toContain("50-day average");
     expect(headline).toContain("News Gate");
     expect(headline).not.toMatch(/[()—]/);
+  });
+
+  it("marks a token whose price check is off as ready with the slippage line, and a stale feed only blocks a checked token", () => {
+    const hedera = getChainConfig(296)!;
+    const draft = createInitialHireDraft({ farmhand: "weathervane", stable: hedera.tokens[0], initialAssets: [hedera.tokens[1]] });
+    const token = hedera.tokens[1];
+    const state = (oracleCheckDisabled: boolean) => ({
+      tokens: [{ address: token.address, symbol: token.symbol, decimals: token.decimals, balance: 10n,
+        config: { allowed: true, oracleCheckDisabled, feed: token.feed!.address, maxSpreadBps: 100, maxStaleness: 90_000 } }],
+    }) as unknown as VaultState;
+    const off = deriveBasketAssetChecks({ config: hedera, state: state(true), basket: draft.basket, maxSlippageBps: 75 })[0];
+    expect(off).toMatchObject({ status: "ready", priceCheck: "off", detail: `Price check off for ${token.symbol}; using your slippage limit of 0.75%.` });
+    const on = deriveBasketAssetChecks({ config: hedera, state: state(false), basket: draft.basket })[0];
+    expect(on).toMatchObject({ status: "feed-stale", priceCheck: "on" });
+  });
+
+  it("writes maxSlippageBps only when set, and rejects values outside 1 to 500 without clamping", () => {
+    const hedera = getChainConfig(296)!;
+    for (const farmhand of ["weathervane", "trench-digger"] as const) {
+      const draft = createInitialHireDraft({ farmhand, stable: hedera.tokens[0], initialAssets: [hedera.tokens[1]] });
+      expect(buildCanonicalSettings(draft, 296)!.canonicalJson).not.toContain("maxSlippageBps");
+      for (const maxSlippageBps of [1, 500]) {
+        const set = { ...draft, maxSlippageBps };
+        expect(buildCanonicalSettings(set, 296)!.canonicalJson).toContain(`"maxSlippageBps":${maxSlippageBps}`);
+        expect(validateHireSettings(set, { chainId: 296, stableDecimals: 6 }).filter(({ field }) => field === "maxSlippageBps")).toEqual([]);
+      }
+      for (const maxSlippageBps of [0, 501, 50.5]) {
+        const set = { ...draft, maxSlippageBps };
+        expect(buildCanonicalSettings(set, 296)!.payload).toMatchObject({ maxSlippageBps });
+        const issue = validateHireSettings(set, { chainId: 296, stableDecimals: 6 }).find(({ field }) => field === "maxSlippageBps");
+        expect(issue).toMatchObject({ id: "max-slippage-bounds", severity: "error" });
+        expect(issue!.fix!.apply(set).maxSlippageBps).toBeUndefined();
+      }
+    }
   });
 
   it("matches official Go weathervane.v2 settingsHash and suffixHex byte for byte on Hedera testnet", () => {

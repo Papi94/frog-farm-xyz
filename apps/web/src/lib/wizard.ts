@@ -214,7 +214,7 @@ export function buildWizardSetup(
       errors.push(`${label}: tick the confirmation to disable the oracle check, or re-enable it.`);
     }
     if (row.disableOracle) {
-      warnings.push(`${label}: oracle check disabled. Swaps have no price protection; default Farmhands refuse it.`);
+      warnings.push(`${label}: price check off. The vault sets no oracle floor; Farmhands bound each trade by a fresh venue quote less your slippage limit.`);
     } else if (Number.isInteger(spread) && spread > DEFAULT_SPREAD_BPS) {
       warnings.push(`${label}: spread above ${DEFAULT_SPREAD_BPS} bps; default Farmhands refuse it.`);
     }

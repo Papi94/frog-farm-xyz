@@ -23,7 +23,7 @@ export const MAX_HIRE_ASSETS = 15;
 
 export type HireCheckCode =
   | "rpc-unavailable" | "owner-mismatch" | "feed-fresh" | "feed-stale" | "feed-unavailable" | "spread-confirmation"
-  | "route-exists" | "route-missing" | "quote-passes" | "price-blocked" | "quote-unavailable" | "inventory-low"
+  | "route-exists" | "route-missing" | "quote-passes" | "price-blocked" | "price-check-off" | "quote-unavailable" | "inventory-low"
   | "operator-funded" | "operator-unfunded" | "stable-low" | "stable-unavailable";
 export type HireCheck = {
   code: HireCheckCode;
@@ -250,11 +250,18 @@ export async function checkHireRoutes(
       if (quote.kind === "missing") return [{ ...id, code: "route-missing", severity: "blocking", text: `No usable route exists for ${pair}.` }];
       const result: HireCheck[] = [{ ...id, code: "route-exists", severity: "ok", text: `A route exists for ${pair}.` }];
       const floor = (await floors)[index];
-      if (!floor?.oracleChecked || floor.floor <= 0n) result.push(unavailable(grant));
+      const out = meta(grant.params.tokenOut) ?? { symbol: grant.params.tokenOut };
+      if (floor && !floor.oracleChecked && quote.amount > 0n) {
+        // The price check is off for a token in the pair: the vault sets no floor, and the Farmhand bounds each trade
+        // by a fresh quote like this one less the owner's slippage limit. A supported choice, not a blocker.
+        result.push({
+          ...id, code: "price-check-off", severity: "ok",
+          text: `Price check off for ${pair}; trades use your slippage limit below a fresh quote. Quote ${amountText(quote.amount, out)}.`,
+        });
+      } else if (!floor?.oracleChecked || floor.floor <= 0n) result.push(unavailable(grant));
       else {
         const blocked = quote.amount < floor.floor;
-        const token = meta(grant.params.tokenOut) ?? { symbol: grant.params.tokenOut };
-        const comparison = `Quote ${amountText(quote.amount, token)}; minimum ${amountText(floor.floor, token)}.`;
+        const comparison = `Quote ${amountText(quote.amount, out)}; minimum ${amountText(floor.floor, out)}.`;
         result.push({
           ...id, code: blocked ? "price-blocked" : "quote-passes", severity: blocked ? "warning" : "ok",
           text: blocked ? `${pair} are blocked by the price check right now. ${comparison}` : `${pair} pass the price check right now. ${comparison}`,

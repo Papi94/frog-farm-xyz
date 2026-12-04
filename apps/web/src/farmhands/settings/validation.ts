@@ -33,6 +33,39 @@ type ValidationContext = { chainId?: number; stableDecimals?: number; permit?: S
 type SettingsValidation = { ok: true; settings: FarmhandSettings } | { ok: false; issues: SettingsIssue[] };
 
 export const TRENCH_DIGGER_DEFAULTS = { newsGate: "on" } as const satisfies Pick<TrenchDiggerSettings, "newsGate">;
+
+/** The owner's slippage limit below a fresh venue quote when the settings omit maxSlippageBps: 0.5%. */
+export const DEFAULT_MAX_SLIPPAGE_BPS = 50;
+/** The largest maxSlippageBps the settings schemas accept: 5%. */
+export const MAX_SLIPPAGE_BPS = 500;
+
+/** Settings documents that can carry maxSlippageBps. weathervane.v1 cannot. */
+export type SlippageSettings = Exclude<FarmhandSettings, WeathervaneSettings>;
+
+export function supportsMaxSlippage(settings: FarmhandSettings): settings is SlippageSettings {
+  return !(settings.farmhand === "weathervane" && settings.schemaVersion === "1");
+}
+
+/** The slippage limit a Farmhand applies: the document's maxSlippageBps, or the default when it is absent. */
+export function effectiveMaxSlippageBps(settings: FarmhandSettings): number {
+  return supportsMaxSlippage(settings) && settings.maxSlippageBps !== undefined ? settings.maxSlippageBps : DEFAULT_MAX_SLIPPAGE_BPS;
+}
+
+/**
+ * Sets or clears maxSlippageBps. undefined omits the member, so default settings keep their bytes and hash and the
+ * runner applies the 50 bps default. A number is written as given, never clamped: readFarmhandSettings rejects values
+ * outside 1 to 500 or not whole.
+ */
+export function withMaxSlippageBps<T extends FarmhandSettings>(settings: T, bps: number | undefined): T {
+  if (!supportsMaxSlippage(settings)) {
+    if (bps === undefined) return settings;
+    throw new Error("This settings version has no slippage setting.");
+  }
+  const { maxSlippageBps: _omit, ...rest } = settings as SlippageSettings;
+  void _omit;
+  if (bps === undefined) return rest as T;
+  return { ...rest, maxSlippageBps: bps } as T;
+}
 export const TRENCH_DIGGER_DEFAULT_EXIT = { mode: "hold" } as const satisfies TrenchDiggerExit;
 
 /** New permits use v2. Existing v1 settings still decode and validate as written. */
@@ -84,7 +117,7 @@ function getTypedSettings(input: unknown): SettingsValidation {
 
 const tokenRules = {
   "token-not-allowed": "Whitelist this token in the vault.",
-  "oracle-check-disabled": "Enable the oracle check and configure a feed for this token.",
+  "oracle-check-disabled": "Configure a price feed for this token, or turn its price check off.",
   "spread-above-default": "The feed spread is above the default Farmhand limit of 100 bps.",
   "staleness-above-default": "Set a maximum feed age between 1 and 90,000 seconds.",
   "feed-stale": "The token’s price feed is stale.",
@@ -107,7 +140,11 @@ function permitTokenIssues(
       add("token-not-allowed", path);
       continue;
     }
-    if (setting.oracleCheckDisabled || setting.feed.toLowerCase() === zeroAddress) {
+    // The price check off is a supported owner choice: trades are then bounded by a fresh venue quote less the
+    // owner's slippage limit, and the spread, staleness, and feed rules only configure the on-chain check.
+    if (setting.oracleCheckDisabled) continue;
+    // A checked token without a feed: the vault refuses this configuration, so it only comes from a malformed permit.
+    if (setting.feed.toLowerCase() === zeroAddress) {
       add("oracle-check-disabled", path);
       continue;
     }

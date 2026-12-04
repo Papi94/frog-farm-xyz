@@ -13,7 +13,7 @@ import highStaleness from "../../../../../schemas/examples/farmhands/trench-digg
 import staleFeed from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-stale.json";
 import invalidPrice from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/feed-answer-invalid.json";
 import buyOnly from "../../../../../schemas/examples/farmhands/trench-digger.v1/rules/tokens-ok.json";
-import unprotected from "../../../../../schemas/examples/farmhands/weathervane.v2/rules/token-oracle-disabled.json";
+import priceCheckOff from "../../../../../schemas/examples/farmhands/weathervane.v2/rules/token-oracle-disabled.json";
 import * as basketBuilder from "./basket";
 import type { WeathervaneSettings } from "./generated";
 import { encodeSettingsSuffix } from "./suffix";
@@ -280,7 +280,7 @@ it("prepares a buy and sell per Weathervane asset and splits budgets by raw weig
 });
 
 it.each([
-  unprotected, disallowedToken, highSpread, highStaleness, staleFeed, invalidPrice,
+  disallowedToken, highSpread, highStaleness, staleFeed, invalidPrice,
 ])("blocks a settings-only update per Go rules: $description", async ({ settings, permit, expect: expected }) => {
   const { simulated } = mockHireRpc(scope, settings, [], permit);
   const review = await prepareHireReview(scope, { mode: "settings-only", settings });
@@ -292,11 +292,21 @@ it.each([
 });
 
 function healthyPermit() {
-  return { ...unprotected.permit, tokens: unprotected.permit.tokens.map((token) => ({ ...token, oracleCheckDisabled: false })) };
+  return { ...priceCheckOff.permit, tokens: priceCheckOff.permit.tokens.map((token) => ({ ...token, oracleCheckDisabled: false })) };
 }
 
+it("simulates a settings-only update when a token's price check is off, as Go's rules accept it", async () => {
+  const { settings, permit, expect: expected } = priceCheckOff;
+  expect(expected).toEqual([]);
+  const { simulated } = mockHireRpc(scope, settings, [], permit);
+  const review = await prepareHireReview(scope, { mode: "settings-only", settings });
+
+  expect(review).toMatchObject({ canSign: true, simulation: "passed", checks: [{ code: "simulation-passed" }] });
+  expect(simulated).toEqual([{ from: scope.account, to: scope.vault, data: review.transaction?.data }]);
+});
+
 it("simulates the exact settings-only update when Weathervane's tokens and both grants are healthy", async () => {
-  const { settings } = unprotected;
+  const { settings } = priceCheckOff;
   const { simulated } = mockHireRpc(scope, settings, [], healthyPermit());
   const review = await prepareHireReview(scope, { mode: "settings-only", settings });
 
@@ -308,7 +318,7 @@ it("simulates the exact settings-only update when Weathervane's tokens and both 
 });
 
 it("blocks a settings-only update when a whitelisted token has no feed", async () => {
-  const { settings } = unprotected;
+  const { settings } = priceCheckOff;
   const permit = healthyPermit();
   permit.tokens[0].feed = zeroAddress;
   const { simulated } = mockHireRpc(scope, settings, [], permit);
@@ -321,7 +331,7 @@ it("blocks a settings-only update when a whitelisted token has no feed", async (
 });
 
 it("blocks a settings-only update when a configured feed cannot be read", async () => {
-  const { settings } = unprotected;
+  const { settings } = priceCheckOff;
   const permit = healthyPermit();
   const { simulated } = mockHireRpc(scope, settings, [], { ...permit, unreadableFeed: permit.tokens[0].feed });
   const review = await prepareHireReview(scope, { mode: "settings-only", settings });
@@ -333,7 +343,7 @@ it("blocks a settings-only update when a configured feed cannot be read", async 
 });
 
 it("blocks a settings-only update when the grant uses a disabled adapter distinct from the configured adapter", async () => {
-  const { settings } = unprotected;
+  const { settings } = priceCheckOff;
   const adapter = "0x7777777777777777777777777777777777777777";
   const { simulated } = mockHireRpc(scope, settings, [], { ...healthyPermit(), grantAdapter: adapter, disabledAdapter: adapter });
   const review = await prepareHireReview(scope, { mode: "settings-only", settings });
