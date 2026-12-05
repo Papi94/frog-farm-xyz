@@ -626,11 +626,10 @@ export function validateSignedPlanGrants(settings: FarmhandSettings, grants: rea
   const validated = readFarmhandSettings(settings, permit);
   const priceChecks = permitPriceChecks(profile, settings, permit);
   const blockedPrice = priceChecks.find(({ severity }) => severity === "blocking");
-  if (!validated.ok) {
-    const issue = validated.issues[0];
-    throw new Error(issue.code === "unbounded-price" && blockedPrice ? blockedPrice.text : issue.message);
+  if (!validated.ok && (validated.issues[0].code !== "unbounded-price" || !blockedPrice)) {
+    throw new Error(validated.issues[0].message);
   }
-  if (blockedPrice) throw new Error(blockedPrice.text);
+  if (blockedPrice) throw Object.assign(new Error(blockedPrice.text), blockedPrice);
   return priceChecks;
 }
 

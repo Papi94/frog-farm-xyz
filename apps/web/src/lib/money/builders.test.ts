@@ -94,14 +94,18 @@ it.each([
   ["Set a new end date", (ctx: MoneyPlanContext) => buildSetPlanEndDate(ctx, expiry + 60n)],
 ] as const)("%s applies the hire price-bound policy to each signed replacement", (_label, renew) => {
   // An unrelated oracle-optional guard in the chain config must not bless the plain route.
-  expect(() => renew(withCheckOff(8453, false))).toThrow(UNBOUNDED_PRICE_MAINNET_TEXT);
+  expect(() => renew(withCheckOff(8453, false))).toThrow(expect.objectContaining({
+    code: "unbounded-price", message: UNBOUNDED_PRICE_MAINNET_TEXT,
+  }));
   const guarded = renew(withCheckOff(8453, true));
   expect(guarded.priceChecks).toEqual([]);
   expect(guarded.grants.map(({ params }) => params.adapter)).toEqual([guardedAdapter, guardedAdapter]);
   expect(decodeSettingsTransaction(guarded.data).value).toMatchObject({ chainId: 8453 });
 
   for (const chainId of [8453, 296]) {
-    expect(() => renew(withCheckOff(chainId, true, true))).toThrow(ORACLE_CHECK_REQUIRED_TEXT);
+    expect(() => renew(withCheckOff(chainId, true, true))).toThrow(expect.objectContaining({
+      code: "oracle-check-required", message: ORACLE_CHECK_REQUIRED_TEXT,
+    }));
   }
   const mixed = withCheckOff(8453, true);
   expect(() => renew({
