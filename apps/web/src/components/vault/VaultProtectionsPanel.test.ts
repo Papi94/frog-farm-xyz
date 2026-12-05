@@ -188,7 +188,7 @@ describe("VaultProtectionsView", () => {
     expect(html).toContain("Pause if the Base sequencer is down");
     expect(html).toContain("Max slippage");
     expect(html).toContain("Default is 0.5%, max is 5%.");
-    expect(html).toContain("Pool live price vs recent average");
+    expect(html).toContain("Pool manipulation guard");
     expect(html).toContain("Pool live price vs Chainlink");
     for (const line of ALWAYS_ON_PROTECTIONS) {
       expect(html).toContain(line);
@@ -315,7 +315,10 @@ describe("VaultProtectionsView", () => {
 
   it("says pool safety checks are not deployed yet on a Uniswap chain without the guarded adapter", () => {
     const html = renderToStaticMarkup(
-      createElement(VaultProtectionsView, baseViewProps({ config: baseSepoliaConfig, guardProbe: comingGuard })),
+      createElement(
+        VaultProtectionsView,
+        baseViewProps({ config: { ...baseSepoliaConfig, guardedAdapters: [] }, guardProbe: comingGuard }),
+      ),
     );
     expect(html).toContain('data-testid="pool-safety-coming"');
     expect(html).toContain("Pool safety checks: not deployed yet.");
@@ -323,6 +326,18 @@ describe("VaultProtectionsView", () => {
     expect(html).not.toContain("Coming");
     expect(html).toContain("Always on");
     expect(html).toContain("5 vault rules");
+  });
+
+  it("says the guard is deployed but not turned on for a Base Sepolia vault that does not use it", () => {
+    const html = renderToStaticMarkup(
+      createElement(VaultProtectionsView, baseViewProps({ config: baseSepoliaConfig, guardProbe: comingGuard })),
+    );
+    expect(html).toContain('data-testid="pool-safety-coming"');
+    expect(html).toContain("Pool safety checks: not turned on for this vault.");
+    expect(html).toContain("The guarded Uniswap adapter is deployed on Base Sepolia");
+    expect(html).toContain("applies only to trades through the guarded Uniswap adapter");
+    expect(html).toContain("Turn on the guarded adapter in Adapters");
+    expect(html).not.toContain("not deployed yet");
   });
 
   it("renders TakeProfitBar as Not priced and names the token when valuation is not-priced", () => {
