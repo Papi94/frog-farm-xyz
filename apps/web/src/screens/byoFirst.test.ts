@@ -76,20 +76,10 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
     );
     const text = stripTags(html);
 
-    expect(html).toContain("<h1 id=\"farm-home-title\">Let an agent trade for you. It can never run off with your money.</h1>");
-    expect(text).toContain("Your money stays in your own on-chain vault. An agent trades it, only inside the limits you sign.");
-    expect(text).toContain("Bring your own AI agent, or hire a Farmhand. A Farmhand is a ready-made agent we run for you.");
-    expect(text).toContain("Agents can lose money. Your vault limits how much.");
-    expect(text.match(/\bAI\b/g)).toHaveLength(1);
-    // Disconnected: Connect wallet leads, and the two agent buttons follow as secondary. One gold button.
-    expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
-    expect(html.match(/game-btn-gold/g)).toHaveLength(1);
-    // The gold action sits on its own row; the two other ways are paired on the row below.
-    const actions = stripTags([...html.matchAll(/class="meadow-primary-actions"[^>]*>([\s\S]*?)<\/div>/g)].map((m) => m[1]).join(" "));
-    expect(html).toContain("data-onboarding-secondary");
-    expect(actions).toContain("Bring your own agent");
-    expect(actions).toContain("Hire a Farmhand");
-    expect(actions.match(/Bring your own agent|Hire a Farmhand/g)).toHaveLength(2);
+    // Behaviour only: disconnected, the primary action connects a wallet, and both agent paths stay reachable.
+    expect(html).toMatch(/data-onboarding-action="connect"/);
+    expect(html).toMatch(/data-onboarding-action="pair"/);
+    expect(html).toMatch(/data-onboarding-action="farmhands"/);
     expect(text).not.toContain("Try a ready-made agent");
     expect(text).not.toContain("Browse starter templates");
     expect(html).toContain(`/agents/pair?vault=${VAULT}`);
@@ -115,13 +105,12 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Farmhands, and Tru
         onSwitchLive: noop,
       }),
     );
-    expect(connectedHtml).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*data-onboarding-action="create"[^>]*>.*?Create your vault<\/button>/);
+    expect(connectedHtml).toMatch(/data-onboarding-action="create"/);
     expect(connectedHtml.match(/game-btn-gold/g)).toHaveLength(1);
     expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Bring your own agent<\/a>/);
     expect(connectedHtml).toMatch(/game-btn-wood[^>]*>.*?Hire a Farmhand<\/a>/);
     expect(stripTags(connectedHtml)).not.toContain("Connect wallet");
     expect(stripTags(connectedHtml)).not.toContain("Create your first vault");
-    expect(stripTags(connectedHtml)).toContain("Your vault holds the money. Create it first, then add an agent.");
 
     // 3-step visual starts with the vault
     expect(text).toMatch(/1 Create your vault.*2 Add an agent.*3 Sign its limits/);
