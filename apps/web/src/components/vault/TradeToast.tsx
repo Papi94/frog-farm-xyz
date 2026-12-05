@@ -27,7 +27,6 @@ export function TradeToastStack({ items, onDismiss }: TradeToastStackProps) {
         <article
           key={item.id}
           className="vault-toast"
-          role="status"
           data-tx-hash={item.txHash}
         >
           <div className="vault-toast-head">

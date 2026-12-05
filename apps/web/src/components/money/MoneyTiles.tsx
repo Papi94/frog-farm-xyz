@@ -122,6 +122,11 @@ export function MoneyTiles({
       ? null
       : money.byToken.find((token) => token.token.toLowerCase() === activeBasketKey) ?? null;
 
+  const activeBasketIdx = Math.max(
+    0,
+    basketChoices.findIndex((choice) => choice.key === activeBasketKey),
+  );
+
   const basketSection = showVaultBasketTabs ? (
     <div className="money-basket-panel" aria-label="Vault assets breakdown">
       <div className="money-basket-bar">
@@ -164,34 +169,48 @@ export function MoneyTiles({
         </div>
       </div>
 
-      {selectedToken && (
-        <div
-          id={`${basketTabsId}-panel`}
-          role="tabpanel"
-          aria-labelledby={`${basketTabsId}-tab-${basketChoices.findIndex((c) => c.key === activeBasketKey)}`}
-          className="money-basket-detail"
-        >
-          <div className="money-tile-head">
-            <strong>
-              {selectedToken.symbol} · {formatTokenRaw(selectedToken.balanceNowRaw, selectedToken.decimals, selectedToken.symbol)}
-            </strong>
-            <span className="badge badge-info">
-              {selectedToken.priceStatus === "fresh" && selectedToken.worthTodayUsdE6 !== null
-                ? formatUsdE6(selectedToken.worthTodayUsdE6)
-                : selectedToken.priceStatus === "stale"
-                  ? "Price unavailable right now"
-                  : "No price feed"}
-            </span>
-          </div>
-          <p className="small muted">
-            Deposited {formatTokenRaw(selectedToken.depositedRaw, selectedToken.decimals, selectedToken.symbol)} · Withdrawn{" "}
-            {formatTokenRaw(selectedToken.withdrawnRaw, selectedToken.decimals, selectedToken.symbol)}
-            {selectedToken.priceStatus === "fresh" && selectedToken.priceE8 !== null
-              ? ` · Chainlink ${formatPriceE8(selectedToken.priceE8)}`
-              : ""}
-          </p>
-        </div>
-      )}
+      <div
+        id={`${basketTabsId}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${basketTabsId}-tab-${activeBasketIdx}`}
+        className="money-basket-detail"
+      >
+        {selectedToken ? (
+          <>
+            <div className="money-tile-head">
+              <strong>
+                {selectedToken.symbol} · {formatTokenRaw(selectedToken.balanceNowRaw, selectedToken.decimals, selectedToken.symbol)}
+              </strong>
+              <span className="badge badge-info">
+                {selectedToken.priceStatus === "fresh" && selectedToken.worthTodayUsdE6 !== null
+                  ? formatUsdE6(selectedToken.worthTodayUsdE6)
+                  : selectedToken.priceStatus === "stale"
+                    ? "Price unavailable right now"
+                    : "No price feed"}
+              </span>
+            </div>
+            <p className="small muted">
+              Deposited {formatTokenRaw(selectedToken.depositedRaw, selectedToken.decimals, selectedToken.symbol)} · Withdrawn{" "}
+              {formatTokenRaw(selectedToken.withdrawnRaw, selectedToken.decimals, selectedToken.symbol)}
+              {selectedToken.priceStatus === "fresh" && selectedToken.priceE8 !== null
+                ? ` · Chainlink ${formatPriceE8(selectedToken.priceE8)}`
+                : ""}
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="money-tile-head">
+              <strong>All {money.byToken.length} vault assets</strong>
+              <span className="badge badge-info">{formatUsdE6(money.worthTodayUsdE6)}</span>
+            </div>
+            <p className="small muted">
+              {money.byToken
+                .map((token) => formatTokenRaw(token.balanceNowRaw, token.decimals, token.symbol))
+                .join(" · ")}
+            </p>
+          </>
+        )}
+      </div>
     </div>
   ) : null;
 

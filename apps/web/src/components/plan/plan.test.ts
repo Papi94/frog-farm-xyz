@@ -279,6 +279,14 @@ describe("FarmhandSprite & plan.css token purity", () => {
     expect(deriveSpriteState({ planState: "running", activity: "no-cash", liveness: "live" })).toBe("idle");
     expect(deriveSpriteState({ planState: "running", activity: "waiting", liveness: "quiet" })).toBe("idle");
     expect(deriveSpriteState({ planState: "running", unverifiedHosted: true })).toBe("idle");
+    // Unverified hosted and parked plans must never celebrate even if endReason is took-profit.
+    expect(
+      deriveSpriteState({ planState: "finished", endReason: "took-profit", liveness: "live", unverifiedHosted: true }),
+    ).toBe("idle");
+    expect(
+      deriveSpriteState({ planState: "parked", endReason: "took-profit", liveness: "live", unverifiedHosted: true }),
+    ).toBe("idle");
+    expect(deriveSpriteState({ planState: "parked", endReason: "took-profit", liveness: "live" })).toBe("parked");
 
     expect(resolveFarmhandArt("weathervane", "hosted", "parked", true).src).toContain("farmhand-weathervane-resting.webp");
     expect(resolveFarmhandArt("trench-digger", "hosted", "idle", true).src).toContain("resting-farmhand.webp");

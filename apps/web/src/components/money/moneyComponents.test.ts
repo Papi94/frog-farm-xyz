@@ -460,6 +460,19 @@ describe("Multi-asset basket tabs (MoneyTiles & PlanResults)", () => {
     const twoTokenHtml = renderToStaticMarkup(createElement(MoneyTiles, { summary: base }));
     expect(twoTokenHtml).not.toContain("VAULT ASSETS");
 
+    // On the default "All assets" tab, every tab's aria-controls points at a rendered role="tabpanel".
+    const defaultThreeTokenHtml = renderToStaticMarkup(
+      createElement(MoneyTiles, {
+        summary: multiPlanSummary,
+      }),
+    );
+    const defaultControlsMatches = [...defaultThreeTokenHtml.matchAll(/aria-controls="([^"]+)"/g)];
+    expect(defaultControlsMatches.length).toBe(4);
+    for (const match of defaultControlsMatches) {
+      expect(defaultThreeTokenHtml).toContain(`id="${match[1]}" role="tabpanel"`);
+    }
+    expect(stripTags(defaultThreeTokenHtml)).toContain("All 3 vault assets");
+
     const threeTokenHtml = renderToStaticMarkup(
       createElement(MoneyTiles, {
         summary: multiPlanSummary,
@@ -472,6 +485,27 @@ describe("Multi-asset basket tabs (MoneyTiles & PlanResults)", () => {
     expect(threeTokenText).toContain("tWETH · 0.5 tWETH");
     expect(threeTokenText).toContain("$1,300.00");
     expect(threeTokenText).toContain("Chainlink $2,600.00");
+    const selectedControlsMatches = [...threeTokenHtml.matchAll(/aria-controls="([^"]+)"/g)];
+    expect(selectedControlsMatches.length).toBe(4);
+    for (const match of selectedControlsMatches) {
+      expect(threeTokenHtml).toContain(`id="${match[1]}" role="tabpanel"`);
+    }
+
+    // PlanResults never resolves celebrating farmerWelcome art for an unverified hosted plan with took-profit.
+    const unverifiedTookProfit = {
+      ...base,
+      plan: {
+        ...base.plan!,
+        settingsStatus: "missing" as const,
+        state: "finished" as const,
+        endReason: "took-profit" as const,
+      },
+    };
+    const unverifiedPlanHtml = renderToStaticMarkup(
+      createElement(PlanResults, { summary: unverifiedTookProfit }),
+    );
+    expect(unverifiedPlanHtml).toContain("resting-farmhand.webp");
+    expect(unverifiedPlanHtml).not.toContain("farmer-welcome.webp");
   });
 });
 

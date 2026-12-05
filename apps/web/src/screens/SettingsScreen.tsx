@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConnection, useSwitchChain } from "wagmi";
 import { Icon } from "@/components/icons";
 import { useFarm } from "@/components/FarmContext";
@@ -29,6 +29,8 @@ export function notificationStatusBadge(
   return { label: "Off", kind: "neutral" };
 }
 
+const subscribeNoop = () => () => {};
+
 export function SettingsScreen() {
   const { account, config: activeConfig, pickChain } = useFarm();
   const { isConnected } = useConnection();
@@ -36,9 +38,13 @@ export function SettingsScreen() {
   const [compact, setCompact] = useLocalStorage("frogfarm:pref:compact");
   const [motion, setMotion] = useLocalStorage("frogfarm:pref:motion");
   const [tradeNotificationsPref, setTradeNotificationsPref] = useLocalStorage(TRADE_NOTIFICATIONS_PREF_KEY);
-  const [notificationPermission, setNotificationPermission] = useState<BrowserNotificationPermission>(() =>
-    readNotificationPermission(),
+  const browserNotificationPermission = useSyncExternalStore(
+    subscribeNoop,
+    () => readNotificationPermission(),
+    () => "unsupported" as const,
   );
+  const [permissionOverride, setPermissionOverride] = useState<BrowserNotificationPermission | null>(null);
+  const notificationPermission = permissionOverride ?? browserNotificationPermission;
   const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   const [requestingNotification, setRequestingNotification] = useState(false);
 
@@ -49,7 +55,7 @@ export function SettingsScreen() {
     setRequestingNotification(true);
     try {
       const result = await toggleTradeNotificationPreference(nextChecked);
-      setNotificationPermission(result.permission);
+      setPermissionOverride(result.permission);
       setNotificationFeedback(result.feedback ?? null);
       setTradeNotificationsPref(result.enabled ? "true" : null);
     } finally {

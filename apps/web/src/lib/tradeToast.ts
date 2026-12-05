@@ -304,6 +304,18 @@ export async function toggleTradeNotificationPreference(
 }
 
 /**
+ * Strict fail-closed gate for in-page trade toasts: shows ONLY when the vault is factory-verified,
+ * owned by the connected wallet, and the exact Executed event log is confirmed on-chain by receipt.
+ */
+export function canShowTradeToast(input: {
+  originVerified: boolean;
+  isOwner: boolean;
+  receiptVerified: boolean;
+}): boolean {
+  return input.originVerified && input.isOwner && input.receiptVerified;
+}
+
+/**
  * Strict gate for browser desktop notifications: fires ONLY when opted in, granted, factory-verified,
  * owned by the connected wallet, verified on-chain by receipt, and never for unverified hosted data.
  */

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { encodeEventTopics, encodeAbiParameters, type Address, type Hex } from "viem";
@@ -5,11 +7,13 @@ import { describe, expect, it, vi } from "vitest";
 import { frogVaultAbi } from "@/abi";
 import { TradeToastStack } from "@/components/vault/TradeToast";
 import { baseSepoliaConfig, hederaTestnetConfig } from "@/config/chains";
-import type { HeartbeatExecution } from "@/lib/indexer/generated";
+import type { HeartbeatExecution, VaultSummaryPlan } from "@/lib/indexer/generated";
 import { notificationStatusBadge } from "@/screens/SettingsScreen";
+import { handleVaultHeartbeatExecution, type VaultTradeAlertContext } from "@/screens/VaultScreen";
 import {
   advanceTradeToastTracker,
   canSendTradeNotification,
+  canShowTradeToast,
   createTradeToastTracker,
   dispatchTradeNotification,
   explorerNameForChain,
@@ -189,8 +193,9 @@ describe("TradeToast formatting and explorer links", () => {
     const filledHtml = renderToStaticMarkup(
       createElement(TradeToastStack, { items: [toast], onDismiss: () => undefined }),
     );
-    expect(filledHtml).toContain('aria-live="polite"');
-    expect(filledHtml).toContain('role="status"');
+    expect(filledHtml.match(/aria-live="polite"/g)).toHaveLength(1);
+    // Keep a single polite live region on the outer container with no nested role="status".
+    expect(filledHtml).not.toContain('role="status"');
     expect(filledHtml).toContain("Trench Digger bought 0.0002 tWBTC for 10 tUSDC");
     expect(filledHtml).toContain("View on HashScan");
     expect(filledHtml).toContain('aria-label="Dismiss trade notification"');
@@ -445,5 +450,237 @@ describe("Browser Notification opt-in and on-chain verification gates", () => {
     expect(calls[0].title).toBe("Frog Farm · On-chain trade");
     expect(calls[0].options?.body).toBe("Trench Digger bought 0.0002 tWBTC for 10 tUSDC");
     expect(calls[0].options?.tag).toBe(toast.id);
+  });
+
+  it("gates VaultScreen in-page trade toasts and desktop notifications fail-closed on receipt, ownership, and RPC errors", async () => {
+    expect(canShowTradeToast({ originVerified: true, isOwner: true, receiptVerified: true })).toBe(true);
+    expect(canShowTradeToast({ originVerified: false, isOwner: true, receiptVerified: true })).toBe(false);
+    expect(canShowTradeToast({ originVerified: true, isOwner: false, receiptVerified: true })).toBe(false);
+    expect(canShowTradeToast({ originVerified: true, isOwner: true, receiptVerified: false })).toBe(false);
+
+    const exec = makeExecution();
+    const validLog = makeExecutedLog(exec, VAULT, false);
+    const verifiedPlan: VaultSummaryPlan = {
+      planId: TX_2,
+      kind: "hosted",
+      farmhand: "trench-digger",
+      operator: OPERATOR,
+      settingsStatus: "verified",
+      settingsInvalidCode: null,
+      settings: { schema: "trench-digger.v2", hash: TX_2 },
+      hiredAt: { block: 43922000, time: "1796380000" },
+      state: "running",
+      activity: "holding",
+      endReason: null,
+      endsAt: "1799000000",
+      liveness: { status: "live", lastCheckAt: "1796388900", nextCheckAt: "1796389200" },
+      latest: null,
+      grants: [
+        {
+          grantId: "1",
+          role: "buy",
+          tokenIn: tUSDC.address,
+          tokenOut: tWBTC.address,
+          maxAmountPerTradeRaw: "50000000",
+          totalBudgetRaw: "200000000",
+          spentRaw: "10000000",
+          expiry: "1799000000",
+          revoked: false,
+          window: { max: 2, seconds: 21600, usedNow: 1, resetsAt: null },
+        },
+      ],
+      assets: [],
+    };
+
+    const makeOkClient = () => ({
+      getTransactionReceipt: vi.fn(async () => ({
+        status: "success" as const,
+        transactionHash: exec.txHash,
+        blockNumber: BigInt(exec.block),
+        logs: [validLog],
+      })),
+    });
+
+    const baseCtx = (overrides: Partial<VaultTradeAlertContext> = {}): VaultTradeAlertContext => ({
+      tokens: HEDERA_TOKENS,
+      plan: verifiedPlan,
+      heartbeatPlanKind: "hosted",
+      heartbeatSettingsStatus: "verified",
+      verifiedSettingsHash: TX_2,
+      tradeNotificationsPref: "true",
+      isOwner: true,
+      publicClient: makeOkClient() as never,
+      ...overrides,
+    });
+
+    // 1. Valid on-chain receipt + owner + verified origin -> enqueues toast and dispatches desktop notification once.
+    const toasts: string[] = [];
+    const notifications: string[] = [];
+    const notified = new Set<string>();
+    const okRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx(),
+      isActive: () => true,
+      notifiedTxIds: notified,
+      onToast: (t) => toasts.push(t.sentence),
+      onNotify: (t) => notifications.push(t.sentence),
+      readPermission: () => "granted",
+    });
+    expect(okRes).toBe("verified");
+    expect(toasts).toEqual(["Trench Digger bought 0.0002 tWBTC for 10 tUSDC"]);
+    expect(notifications).toEqual(["Trench Digger bought 0.0002 tWBTC for 10 tUSDC"]);
+
+    // 2. Forged or mismatched execution (spoofed amountOut) -> fails closed: NO toast, NO notification.
+    const forgedToasts: string[] = [];
+    const forgedNotifications: string[] = [];
+    const forgedRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: { ...exec, amountOut: "999999999" },
+      originVerified: true,
+      getContext: () => baseCtx(),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => forgedToasts.push(t.sentence),
+      onNotify: (t) => forgedNotifications.push(t.sentence),
+      readPermission: () => "granted",
+    });
+    expect(forgedRes).toBe("rejected");
+    expect(forgedToasts).toEqual([]);
+    expect(forgedNotifications).toEqual([]);
+
+    // 3. Wrong vault emitter in receipt log -> fails closed: NO toast, NO notification.
+    const wrongVaultClient = {
+      getTransactionReceipt: vi.fn(async () => ({
+        status: "success" as const,
+        transactionHash: exec.txHash,
+        blockNumber: BigInt(exec.block),
+        logs: [makeExecutedLog(exec, OPERATOR, false)],
+      })),
+    };
+    const wrongVaultToasts: string[] = [];
+    const wrongVaultRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx({ publicClient: wrongVaultClient as never }),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => wrongVaultToasts.push(t.sentence),
+      onNotify: () => {
+        throw new Error("should not notify on wrong emitter");
+      },
+      readPermission: () => "granted",
+    });
+    expect(wrongVaultRes).toBe("rejected");
+    expect(wrongVaultToasts).toEqual([]);
+
+    // 4. Non-owner viewer -> skipped immediately (no RPC call, no toast, no notification).
+    const nonOwnerClient = makeOkClient();
+    const nonOwnerToasts: string[] = [];
+    const nonOwnerRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx({ isOwner: false, publicClient: nonOwnerClient as never }),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => nonOwnerToasts.push(t.sentence),
+      onNotify: () => {
+        throw new Error("should not notify non-owner");
+      },
+      readPermission: () => "granted",
+    });
+    expect(nonOwnerRes).toBe("skipped");
+    expect(nonOwnerClient.getTransactionReceipt).not.toHaveBeenCalled();
+    expect(nonOwnerToasts).toEqual([]);
+
+    // 5. Wallet disconnects / switches away from owner while receipt verification is in flight -> fails closed.
+    let dynamicOwner = true;
+    const midFlightClient = {
+      getTransactionReceipt: vi.fn(async () => {
+        dynamicOwner = false;
+        return {
+          status: "success" as const,
+          transactionHash: exec.txHash,
+          blockNumber: BigInt(exec.block),
+          logs: [validLog],
+        };
+      }),
+    };
+    const midFlightToasts: string[] = [];
+    const midFlightRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx({ isOwner: dynamicOwner, publicClient: midFlightClient as never }),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => midFlightToasts.push(t.sentence),
+      onNotify: () => {
+        throw new Error("should not notify after owner disconnect");
+      },
+      readPermission: () => "granted",
+    });
+    expect(midFlightRes).toBe("rejected");
+    expect(midFlightToasts).toEqual([]);
+
+    // 6. RPC failure (getTransactionReceipt rejects) -> fails closed: NO toast, NO notification.
+    const rpcFailClient = {
+      getTransactionReceipt: vi.fn(async () => {
+        throw new Error("RPC timeout");
+      }),
+    };
+    const rpcFailToasts: string[] = [];
+    const rpcFailRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx({ publicClient: rpcFailClient as never }),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => rpcFailToasts.push(t.sentence),
+      onNotify: () => {
+        throw new Error("should not notify on RPC failure");
+      },
+      readPermission: () => "granted",
+    });
+    expect(rpcFailRes).toBe("rejected");
+    expect(rpcFailToasts).toEqual([]);
+
+    // 7. Hosted plan without browser-verified settings hash -> neutral "Hosted plan" toast, no desktop notification.
+    const unverifiedSettingsToasts: string[] = [];
+    const unverifiedSettingsNotifs: string[] = [];
+    const unverifiedSettingsRes = await handleVaultHeartbeatExecution({
+      config: hederaTestnetConfig,
+      vault: VAULT,
+      execution: exec,
+      originVerified: true,
+      getContext: () => baseCtx({ verifiedSettingsHash: undefined }),
+      isActive: () => true,
+      notifiedTxIds: new Set(),
+      onToast: (t) => unverifiedSettingsToasts.push(t.sentence),
+      onNotify: (t) => unverifiedSettingsNotifs.push(t.sentence),
+      readPermission: () => "granted",
+    });
+    expect(unverifiedSettingsRes).toBe("verified");
+    expect(unverifiedSettingsToasts).toEqual(["Hosted plan bought 0.0002 tWBTC for 10 tUSDC"]);
+    expect(unverifiedSettingsNotifs).toEqual([]);
+
+    // 8. Source wiring checks: VaultScreen routes all trade toast enqueues through handleVaultHeartbeatExecution,
+    // and SettingsScreen reads browser notification permission via useSyncExternalStore (hydration-safe).
+    const vaultScreenSrc = readFileSync(path.resolve(process.cwd(), "src/screens/VaultScreen.tsx"), "utf8");
+    expect(vaultScreenSrc).toContain("void handleVaultHeartbeatExecution(");
+    expect(vaultScreenSrc).toContain("if (!scope.isOwner || !hasPublicClient) return;");
+    const settingsScreenSrc = readFileSync(path.resolve(process.cwd(), "src/screens/SettingsScreen.tsx"), "utf8");
+    expect(settingsScreenSrc).toContain("useSyncExternalStore(");
+    expect(settingsScreenSrc).not.toMatch(/useState<BrowserNotificationPermission>\(\(\) =>\s*readNotificationPermission/);
   });
 });

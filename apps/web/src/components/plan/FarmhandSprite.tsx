@@ -39,8 +39,8 @@ export function deriveSpriteState(input: {
   reportState?: string;
   unverifiedHosted?: boolean;
 }): SpriteMotionState {
-  if (input.endReason === "took-profit") {
-    return "celebrating";
+  if (input.unverifiedHosted) {
+    return "idle";
   }
   if (
     input.planState === "parked" ||
@@ -50,8 +50,10 @@ export function deriveSpriteState(input: {
   ) {
     return "parked";
   }
+  if (input.endReason === "took-profit") {
+    return "celebrating";
+  }
   if (
-    input.unverifiedHosted ||
     input.planState === "finished" ||
     input.reportState === "finished" ||
     input.activity === "no-cash" ||
