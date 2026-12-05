@@ -138,8 +138,11 @@ If your host already lists the frogfarm MCP tools, use them. Call `vault_status`
 `practiceMode`. Do not look for the binary on disk. Never search the user's home directory, and never open, grep or
 parse host configuration files such as `~/.claude.json`, `.mcp.json`, `~/.codex/config.toml`,
 `~/.config/opencode/*` or `.cursor/mcp.json`, or anything under `~/.ssh`, keychains or key directories. If you
-built and registered the binary yourself earlier in this conversation, you already know its path. Otherwise, if you
-need the binary's path or hash, ask the user to paste `frogfarm-agent version` and `shasum -a 256 <path>`.
+built and registered the binary yourself earlier in this conversation, you already know its path. One narrow
+exception to the rule on config files: if, earlier in this conversation, you wrote or copied the project-local
+MCP config from the Frog Farm template, `opencode.json` or `.mcp.json` in the current project directory, you may
+read that one file at go-live, as section 6 says. Otherwise, if you need the binary's path or hash, ask the user to paste `frogfarm-agent version`
+and `shasum -a 256 <path>`.
 
 Otherwise, register it. The MCP tools run on this machine over stdio, open no network port, and start key-free in
 practice mode. Use the absolute path of the binary and the user's vault address.
@@ -210,9 +213,14 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
      binary computes from its own executable. A self-report alone is not proof, because a modified binary can
      report any value;
    - a hash you did not take from the binary matches it too, for the exact path the MCP config runs:
-     - if you built that binary from the pinned commit in section 3 and registered that exact absolute path
-       yourself, both earlier in this conversation, run `shasum -a 256 <that path>` yourself. Hashing the file you
-       built and registered is not a disk search. Still never search the home directory or open host config files;
+     - if, earlier in this conversation, you built that binary from the pinned commit in section 3 and registered
+       it yourself, check it yourself. Registered yourself means you ran the `mcp add` command with that exact
+       absolute path, or you wrote or copied the Frog Farm template's project-local config, `opencode.json` or
+       `.mcp.json` in the current project directory. For a config you wrote or copied, read that one file only to
+       confirm its command is the path you built. If the command is `{env:FROGFARM_AGENT_BIN}` or
+       `${FROGFARM_AGENT_BIN}`, run `printenv FROGFARM_AGENT_BIN` and confirm it prints that path. Then run
+       `shasum -a 256 <that path>`. This is not a disk search. Never search the home directory, and never open
+       global or home configs such as `~/.claude.json` or `~/.config/opencode/*`;
      - otherwise, for example a prebuilt release or a path the user gave you, ask the user to paste
        `shasum -a 256 <path>` for the exact path their MCP config runs, in this conversation. Never reuse a path
        from memory or an earlier conversation. If the user gives no path or no hash, stay in practice;
@@ -222,9 +230,11 @@ answer `signer-not-configured`, and that is fine for everything up to pairing.
    `✓ Agent program matches the signed release, sha256 5f95…a982`. The user only has to say "go live".
 
    Then switch to live. If you registered the server yourself earlier in this conversation, update that same
-   registration with `--live` in place of `--practice`, and ask the user to restart the session if the host needs
-   it. Otherwise ask the user to change `--practice` to `--live` in their MCP config and restart the host session.
-   Call `vault_status` and confirm `practiceMode: false` before any trade; if it still says practice, stop. Call
+   registration with `--live` in place of `--practice`, and change nothing else. In a project-local
+   `opencode.json` or `.mcp.json` you wrote or copied, run `perl -pi -e 's/"--practice"/"--live"/' <that file>`.
+   Then ask the user to restart the host and continue this conversation. Otherwise ask the user to change
+   `--practice` to `--live` in their MCP config and restart the host session. Call `vault_status` and confirm
+   `practiceMode: false` before any trade; if it still says practice, stop. Call
    `authorize_reporter` again and see `submission.status: accepted` before you send any report. Before every trade,
    run the same four steps. `execute_trade` sizes the trade to the cap, the budget left and the vault balance,
    enforces the price floor, and simulates again before it sends.
