@@ -17,7 +17,6 @@ import { useTx, useWatchedVaults } from "@/lib/hooks";
 import { extractConfirmedVault, nextStepAfter, txFlowPhase, txHashOf } from "@/lib/journey";
 import type { TxState } from "@/lib/tx";
 import { useFarm, useFarmVaults, vaultHref } from "./FarmContext";
-import { VaultCreationDripCard } from "./FaucetCard";
 import { Icon } from "./icons";
 import { FlowDoneScene, FlowInFlightCard, FlowRevertedCard, FlowUnconfirmedCard } from "./SignedFlowState";
 import { SpotArt } from "./SpotArt";
@@ -37,6 +36,41 @@ export const CONNECT_STEPS = [
   "Deposit funds",
   "Hire a Farmhand",
 ] as const;
+
+/** Progress bar for connect surfaces: highlights step 1 when disconnected, marks step 1 done and step 2 current once connected. */
+export function ConnectStepsBar({
+  connected,
+  compact = false,
+}: {
+  connected: boolean;
+  compact?: boolean;
+}) {
+  const currentIndex = connected ? 1 : 0;
+  return (
+    <ol
+      aria-label="Getting started steps"
+      className={compact ? "ff-connect-steps ff-connect-steps--compact" : "ff-connect-steps"}
+    >
+      {CONNECT_STEPS.map((label, index) => {
+        const isDone = connected && index === 0;
+        const isCurrent = index === currentIndex;
+        const stateClass = isDone ? "is-done" : isCurrent ? "is-current" : "";
+        return (
+          <li
+            key={label}
+            className={`ff-connect-step${stateClass ? ` ${stateClass}` : ""}`}
+            aria-current={isCurrent ? "step" : undefined}
+          >
+            <span className="ff-connect-peg" aria-hidden="true">
+              {isDone ? <Icon name="check" /> : index + 1}
+            </span>
+            <span>{label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 const subscribeNoop = () => () => {};
 
@@ -113,28 +147,7 @@ export function ConnectWalletModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <ol
-        aria-label="Getting started steps"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "6px 14px",
-          listStyle: "none",
-          margin: 0,
-          padding: "8px 12px",
-          borderRadius: "10px",
-          border: "1px solid var(--line)",
-          background: "var(--ff-linen)",
-          fontSize: "0.82rem",
-          fontWeight: 700,
-        }}
-      >
-        {CONNECT_STEPS.map((label, index) => (
-          <li key={label} style={{ margin: 0 }}>
-            {index + 1}. {label}
-          </li>
-        ))}
-      </ol>
+      <ConnectStepsBar connected={Boolean(account)} compact />
 
       {account ? (
         <div className="game-key-badge">
@@ -507,8 +520,6 @@ export function PlantFarmModal({
           </div>
 
           <div className="stack">
-            <VaultCreationDripCard />
-
             {!config.factory && (
               <Notice kind="warning">
                 <strong>Not deployed on {config.name} yet.</strong>{" "}

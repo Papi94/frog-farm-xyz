@@ -78,11 +78,15 @@ describe("BYO-first repositioning: Home hero, Nav, Templates, Ready-made agents,
 
     expect(text).toContain("Bring your own agent");
     expect(text).toMatch(/Run any AI or custom trading agent/);
+    expect(html).toMatch(/<button[^>]*game-btn-gold game-btn-hero[^>]*>.*?Connect wallet<\/button>/);
+    expect(text).toContain("Connect wallet");
     expect(text).toContain("Connect your agent");
     expect(text).toContain("Try a ready-made agent");
     expect(html).toContain(`/agents/pair?vault=${VAULT}`);
     expect(html).toContain(`/farmhands?vault=${VAULT}`);
     expect(html).toContain(`/agents/templates?vault=${VAULT}`);
+    expect(html).not.toContain('data-faucet-mode="drip"');
+    expect(html).not.toContain('data-faucet-mode="contract"');
 
     // 3-step visual
     expect(text).toContain("Pair your agent");
