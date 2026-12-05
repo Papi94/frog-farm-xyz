@@ -98,8 +98,17 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
     art: "pageActivity",
   },
   {
-    slug: "networks",
+    slug: "adapters",
     order: 8,
+    section: "guides",
+    title: "Add a new way to trade",
+    summary: "How your own agent can build, test, and propose a new adapter on a testnet, and what you check before you enable it.",
+    status: "live",
+    art: "pageCustom",
+  },
+  {
+    slug: "networks",
+    order: 9,
     section: "reference",
     title: "Networks and test funds",
     summary: "Hedera testnet, Base Sepolia, the test funds faucet, and mainnets that are not deployed yet.",
@@ -108,7 +117,7 @@ export const DOCS_CATALOG: readonly DocsCatalogItem[] = [
   },
   {
     slug: "faq",
-    order: 9,
+    order: 10,
     section: "reference",
     title: "FAQ",
     summary: "Terms and short answers.",

@@ -1,7 +1,7 @@
 ---
 slug: safety-and-price-check
 title: Protections and the price check
-eyebrow: Guide 6 of 9
+eyebrow: Guide 6 of 10
 summary: The Chainlink price check, max slippage, pool safety checks, what your vault enforces versus what agent code promises, and risks.
 readTime: 3 min read
 art: pagePriceCheck

@@ -147,7 +147,7 @@ every session and stops if it fails.
    OpenCode 2 normally runs a background service that was started before you set the variables, so it would launch
    `frogfarm-agent` without them. `--standalone` avoids that. Never add `--auto`: it approves every rule that
    asks, so shell commands would run without you, and a shell command can write files.
-3. Check the server in the TUI: `frogfarm` should be connected with 11 tools.
+3. Check the server in the TUI: `frogfarm` should be connected with 12 tools.
 4. Ask: `Read the Frog Farm skill, then call vault_status and tell me what you see.`
 5. If the vault has no permission for this agent yet, ask: `Help me pair this agent with a careful permission.`
    Open the link it gives you with your owner wallet, check the four words, and sign in Frog Farm.
@@ -175,7 +175,7 @@ that has the variables. With nobody to approve, OpenCode refuses every shell com
      files.
 
    Do not start it with `--permission-mode` or `--dangerously-skip-permissions`, which override these rules.
-   Check the server with `/mcp`: it should list 11 tools. Claude Code fills `${FROGFARM_AGENT_BIN}` and the other
+   Check the server with `/mcp`: it should list 12 tools. Claude Code fills `${FROGFARM_AGENT_BIN}` and the other
    variables in `.mcp.json` from your shell.
 3. Ask: `Read the Frog Farm skill, then call vault_status and tell me what you see.`
 4. Pair as in step 5 above, if needed.
@@ -225,7 +225,7 @@ Keep `-count=1`: the templates live outside the Go module, so Go's test cache do
 that:
 
 - both configs start `frogfarm-agent` key-free on chain 296 with `--practice` and `--testnet-only`, hold only
-  variable placeholders, and list all 11 tools;
+  variable placeholders, and list all 12 tools;
 - the OpenCode `permissions` and the Claude Code `.claude/settings.json` are exactly the rules above;
 - `skill.sha256` matches the skill files in the repository and the manifest;
 - the never-do list matches the skill word for word;

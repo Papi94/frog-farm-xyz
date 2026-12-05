@@ -1,7 +1,7 @@
 ---
 slug: activity-and-results
 title: Activity and results
-eyebrow: Guide 7 of 9
+eyebrow: Guide 7 of 10
 summary: On-chain trade history, signed reports checked in your browser, plan status, results against holding, and wallet sign-in.
 readTime: 3 min read
 art: pageActivity

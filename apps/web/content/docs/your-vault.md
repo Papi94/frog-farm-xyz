@@ -1,7 +1,7 @@
 ---
 slug: your-vault
 title: Your vault
-eyebrow: Guide 2 of 9
+eyebrow: Guide 2 of 10
 summary: Your own smart contract, deposits, owner-only withdrawals, protections, and owner-only transactions.
 readTime: 2 min read
 art: pageVault

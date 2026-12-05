@@ -1,7 +1,7 @@
 ---
 slug: networks
 title: Networks and test funds
-eyebrow: Guide 8 of 9
+eyebrow: Guide 9 of 10
 summary: Hedera testnet, Base Sepolia, the test funds faucet, and mainnets that are not deployed yet.
 readTime: 2 min read
 art: pageVault
