@@ -6064,19 +6064,25 @@ body {
 }
 
 .ff-hero-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  margin: 24px 0 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  max-width: 100%;
+  margin: 24px 0 28px;
 }
 
 .ff-hero-actions > .game-btn {
-  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  justify-content: center;
   white-space: nowrap;
-  padding-inline: 16px;
+  padding-inline: 12px;
   font-size: 0.95rem;
+}
+
+.ff-hero-actions > .game-btn-gold {
+  grid-column: 1 / -1;
+  order: -1;
 }
 
 .ff-hero-risk {
@@ -6097,7 +6103,7 @@ body {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
-    margin-top: 18px;
+    margin: 18px 0 22px;
   }
 
   .ff-hero-actions > .game-btn {
