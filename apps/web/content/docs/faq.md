@@ -62,4 +62,4 @@ Connect your wallet, then open **Get test funds** from the wallet menu. On Heder
 
 ## When will Base and Hedera mainnet launch?
 
-Both mainnets are supported in the app and are not deployed yet. There is no date. **Blue Chip** is a planned Farmhand for tokenized stocks. It is not built yet and needs Base mainnet first.
+Both mainnets are supported in the app and are not deployed yet. There is no date.

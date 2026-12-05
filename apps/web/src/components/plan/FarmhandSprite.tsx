@@ -100,10 +100,6 @@ export function resolveFarmhandArt(
   if (farmhand === "trench-digger") {
     return calm ? art.restingFarmhand : art.trenchDigger;
   }
-  if (farmhand === "blue-chip") {
-    if (calm) return art.restingFarmhand;
-    return state === "working" || state === "acting" ? art.blueChipAtWork : art.blueChipPepe;
-  }
   if (kind === "byo") {
     return art.customAgentFarmhand;
   }

@@ -47,7 +47,7 @@ Home (`/`) opens straight into the app: new visitors see the onboarding scene an
 | `/deploy` | Review and simulate the exact `factory.createVault(owner)` call, or add an existing vault by address after a factory check |
 | `/farm` | Vaults overview: live vault cards (Map/List), totals, latest activity |
 | `/vault?vault=0x…` | Vault detail tabs: Balances, Permissions, Farmhand, Activity |
-| `/farmhands`, `/configure` | Farmhand directory (Weathervane, Trench Digger, Blue Chip for Base mainnet later, Bring your own agent coming soon) and strategy details |
+| `/farmhands`, `/configure` | Farmhand directory (Weathervane, Trench Digger, Bring your own agent) and strategy details |
 | `/permissions` | Hire Farmhand & permissions: strategy settings, comfort tier, per-asset limits, exact preview, simulation, one `multicall` |
 | `/revoke` | Revoke selected grants, or any older grant by id |
 | `/adapters` | Uniswap v3 (packed path), Uniswap v4 (exact PoolKey, hooks and dynamic-fee warnings), the Hedera testnet inventory adapter, KyberSwap pending review |
@@ -106,7 +106,7 @@ Model output, API responses, and operator requests never reach this app's signin
 
 ## Hire settings
 
-The hire registry lists Weathervane, Trench Digger, Blue Chip, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. Blue Chip is planned for Base mainnet. Bring your own agent is coming soon; as an advanced path today, `/permissions?operator=custom` still lets an owner set permissions for a separate operator address manually with full on-chain limits and confirmations. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
+The hire registry lists Weathervane, Trench Digger, and Bring your own agent, in that order. Weathervane and Trench Digger have guided settings. As an advanced path, `/permissions?operator=custom` also lets an owner set permissions for a separate operator address manually with full on-chain limits and confirmations. Balancer schemas and validation remain available for historical settings. The shared schemas, fixtures and byte vectors are in [`schemas/farmhands`](../../schemas/farmhands/README.md). Regenerate the TypeScript with `node scripts/generate-hire-validators.mjs` from `apps/web`.
 
 The UI can use [`src/farmhands/settings/hooks.ts`](src/farmhands/settings/hooks.ts):
 

@@ -10,7 +10,7 @@ import {
 import { fingerprintOf } from "./fingerprint";
 
 const curveOrder = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-const reservedNames = /weathervane|trenchdigger|bluechip|newsgate|balancer|frogfarm|farmhand/;
+const reservedNames = /weathervane|trenchdigger|newsgate|balancer|frogfarm|farmhand/;
 
 function header({ schemaVersion, chainId }: { schemaVersion: string; chainId: number }, expected: number) {
   if (schemaVersion !== "1") throw new ByoError("malformed");

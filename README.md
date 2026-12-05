@@ -149,7 +149,6 @@ Every agent goes through the same pipeline. Whatever the decision layer proposes
 
 - **Weathervane** (`regime-switch-2.0.0`). Holds 60 percent of its budget in the asset while the daily close is in a confirmed uptrend against its 50-day average, and none after the close falls more than 3 percent below it. Inside the 3 percent band it keeps its last state. It rebalances in capped steps inside the permission ([`weathervane.go#L307-L509`](backend/farmhands/weathervane/weathervane.go#L307-L509)).
 - **Trench Digger** (`trench-digger-2.0.0`). Buys dips by amounts the owner sets: a 24-hour drop, a distance below the N-day high, or a distance below the N-day average. A cooldown and a daily limit pace it, and its Coinbase price is cross-checked against Chainlink. It never sells unless the owner chose a take-profit exit ([`trenchdigger.go#L197-L239`](backend/farmhands/trenchdigger/trenchdigger.go#L197-L239), backtest in [`RESULTS.md`](backend/farmhands/trenchdigger/backtest/RESULTS.md)).
-- **Blue Chip.** Tokenized stocks. Not deployed, because it needs Base mainnet.
 
 ### Bring your own agent
 
@@ -308,7 +307,7 @@ DeepSeek V4.1 Flash, run through OpenCode, made independent read-only reviews of
 ### Runtime AI components
 
 - **Farmhands** decide by deterministic rules. No model starts, sizes or changes a trade.
-- **Decision model, optional and off by default.** Liquid's `liquid/d1.3-ultra-20261130` through OpenRouter's Decisions API can veto a Weathervane buy, never a sell. It is asked twice with the options in opposite orders, and it sees four typed facts, such as a trend-distance bucket, never prices, addresses or text ([`weathervane/model.go`](backend/farmhands/weathervane/model.go)). The Stock Trader orchestrator, used only by Blue Chip, can use the same model or TypeSafe JEV as its provider.
+- **Decision model, optional and off by default.** Liquid's `liquid/d1.3-ultra-20261130` through OpenRouter's Decisions API can veto a Weathervane buy, never a sell. It is asked twice with the options in opposite orders, and it sees four typed facts, such as a trend-distance bucket, never prices, addresses or text ([`weathervane/model.go`](backend/farmhands/weathervane/model.go)). The Stock Trader orchestrator can use the same model or TypeSafe JEV as its provider.
 - **Bring-your-own agents** are the owner's own models. The Hedera proof above used DeepSeek V4.1 Flash through OpenCode. The hosted skill those agents read was written by Claude.
 - **Test wallets.** In the end-to-end tests, a scripted MetaMask driver signed as the testnet owner, including the pairing transaction above. A real owner signs in their own wallet.
 - **Artwork.** The illustrations in `apps/web/public/art` were generated with ImageGen from written prompt briefs ([ASSETS.md](apps/web/public/art/ASSETS.md)).

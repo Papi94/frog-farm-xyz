@@ -12,7 +12,7 @@ import { formatDuration, formatRelative } from "./format";
 import { isLivePermit } from "./policy";
 import { amountText, tokenMeta } from "./tokens";
 
-export type StrategyId = "weathervane" | "trench-digger" | "blue-chip" | "custom";
+export type StrategyId = "weathervane" | "trench-digger" | "custom";
 
 export interface StrategyProfile {
   id: StrategyId;
@@ -27,7 +27,6 @@ export interface StrategyProfile {
   activeArt: ArtAsset;
   restingArt: ArtAsset;
   isOutsideAgent?: boolean;
-  comingLater?: boolean;
 }
 
 export const WEATHERVANE_STEPS = [
@@ -56,7 +55,6 @@ export const WEATHERVANE_STEPS = [
 /** Shared roster and docs copy for the hosted Farmhands, true on both testnets where the hosted runner is live. */
 export const HOSTED_FARMHAND_AVAILABILITY =
   "Live on Hedera testnet and Base Sepolia. Frog Farm checks each hired vault every 5 minutes.";
-export const BLUE_CHIP_AVAILABILITY = "Not built yet. Planned for Base mainnet.";
 export const BYO_AVAILABILITY = byoAvailabilitySummary(BYO_RELEASE_SIGNED);
 
 export function byoAvailabilitySummary(signed: boolean = BYO_RELEASE_SIGNED): string {
@@ -171,7 +169,7 @@ export function hostedRunnerLiveSentence(chainName: string): string {
   return `Farmhands are live on ${chainName}. Frog Farm checks each hired vault every 5 minutes.`;
 }
 
-export type RegistryAvailability = "available" | "not-deployed" | "coming-soon" | "unavailable" | undefined;
+export type RegistryAvailability = "available" | "not-deployed" | "unavailable" | undefined;
 
 export interface FarmhandAvailabilityDisplay {
   stageLabel: string;
@@ -182,23 +180,13 @@ export interface FarmhandAvailabilityDisplay {
   hireable: boolean;
 }
 
-/** Per-Farmhand availability copy so Blue Chip, Bring your own agent, and hosted Farmhands never share generic fallback labels. */
+/** Per-Farmhand availability copy so Bring your own agent and hosted Farmhands never share generic fallback labels. */
 export function farmhandAvailabilityStatus(
   profile: StrategyProfile,
   registryAvailability: RegistryAvailability,
   chainName: string,
   chainId?: number,
 ): FarmhandAvailabilityDisplay {
-  if (profile.id === "blue-chip") {
-    return {
-      stageLabel: BLUE_CHIP_AVAILABILITY,
-      shortLabel: "Not built yet",
-      ctaLabel: BLUE_CHIP_AVAILABILITY,
-      badgeLabel: "Not built yet",
-      kind: "info",
-      hireable: false,
-    };
-  }
   if (profile.id === "custom") {
     const manifestStatus = chainId !== undefined ? byoChainAvailability(chainId, chainName) : undefined;
     if (
@@ -290,19 +278,6 @@ export const STRATEGY_ROSTER: readonly StrategyProfile[] = [
     availability: HOSTED_FARMHAND_AVAILABILITY,
     activeArt: art.trenchDigger,
     restingArt: art.trenchDigger,
-  },
-  {
-    id: "blue-chip",
-    name: "Blue Chip",
-    badge: "Tokenized stocks",
-    tagline: "Tokenized stocks. Not built yet, planned for Base mainnet.",
-    howItDecides: "Not built yet. Planned for tokenized stocks on Base mainnet, with the price check on every trade.",
-    riskLine: "Stock prices can gap overnight when markets are closed, and tokenized stock liquidity can thin out during sharp moves.",
-    markets: "Tokenized stocks on Base mainnet. Not built yet.",
-    availability: BLUE_CHIP_AVAILABILITY,
-    activeArt: art.blueChipPepe,
-    restingArt: art.blueChipPepe,
-    comingLater: true,
   },
   {
     id: "custom",

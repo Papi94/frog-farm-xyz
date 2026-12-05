@@ -370,7 +370,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link href="/" className="game-crest" aria-label="Frog Farm home">
             <span className="game-crest-medallion">
               {/* eslint-disable-next-line @next/next/no-img-element -- 128px avatar medallion */}
-              <img src={art.blueChipAvatar.src} alt="" width={44} height={44} />
+              <img src={art.logoAvatar.src} alt="" width={44} height={44} />
             </span>
             <span className="game-crest-wordmark">Frog Farm</span>
           </Link>

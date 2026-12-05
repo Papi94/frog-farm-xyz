@@ -132,7 +132,7 @@ export interface ChainConfig {
   /** Report a known issue that makes the default trading pair unusable in at least one direction. */
   routeUnavailable?: string;
   /** Farmhand template shown for this chain. This does not indicate a running operator. */
-  farmhand: "blue-chip" | "hash";
+  farmhand: "base" | "hash";
   farmhandOperator?: Address;
   /**
    * True when Frog Farm's hosted Farmhand fleet runs for this chain's hosted operator (frogfarm-fleet@<chainId>), so a
@@ -333,7 +333,7 @@ export const baseConfig: ChainConfig = {
     ],
   },
   stockTrader: { stableToken: BASE_USDC, stockToken: BASE_NVDAC, v3Fee: 3000 },
-  farmhand: "blue-chip",
+  farmhand: "base",
   farmhandOperator: optionalAddress("NEXT_PUBLIC_BASE_FARMHAND_OPERATOR_ADDRESS", rawEnv.baseFarmhandOperator),
   nativeSymbol: "ETH",
 };

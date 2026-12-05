@@ -25,13 +25,11 @@ export const art = {
   },
   farmMap: { src: "/art/farm-map.webp", width: 1200, height: 800, alt: "Top-down illustrated farm with four field plots and paths" },
   farmAtlas: { src: "/art/farm-atlas.webp", width: 1536, height: 1024, alt: "" },
-  blueChip: { src: "/art/farmhand-bluechip.webp", width: 640, height: 640, alt: "Blue Chip, a Pepe Farmhand holding a crop ledger" },
-  blueChipAvatar: { src: "/art/farmhand-bluechip-128.webp", width: 128, height: 128, alt: "Blue Chip" },
+  logoAvatar: { src: "/art/frog-farm-logo-128.webp", width: 128, height: 128, alt: "Frog Farm" },
   hash: { src: "/art/farmhand-hash.webp", width: 640, height: 640, alt: "Hopper, a Pepe Farmhand in a work cap carrying a seed bag" },
   hashAvatar: { src: "/art/farmhand-hash-128.webp", width: 128, height: 128, alt: "Hopper" },
   fieldRest: { src: "/art/field-rest.webp", width: 640, height: 640, alt: "" },
   permissionGate: { src: "/art/permission-gate.webp", width: 640, height: 640, alt: "" },
-  blueChipAtWork: { src: "/art/blue-chip-at-work.webp", width: 384, height: 389, alt: "" },
   hashAtWork: { src: "/art/hash-at-work.webp", width: 384, height: 421, alt: "" },
   restingFarmhand: { src: "/art/resting-farmhand.webp", width: 384, height: 410, alt: "" },
   seedSatchel: { src: "/art/seed-satchel.webp", width: 384, height: 256, alt: "" },
@@ -83,12 +81,6 @@ export const art = {
     height: 620,
     alt: "Trench Digger, a classic Pepe dip buyer in a single khaki cap and blue denim overalls holding a digging shovel.",
   },
-  blueChipPepe: {
-    src: "/art/farmhand-blue-chip.webp",
-    width: 367,
-    height: 620,
-    alt: "Blue Chip, a classic Pepe stocks specialist in a single navy newsboy cap and denim overalls holding a brass-clasped ledger and carpenter pencil.",
-  },
   priceGuardScale: {
     src: "/art/price-guard-scale.webp",
     width: 520,
@@ -97,10 +89,10 @@ export const art = {
   },
 } as const satisfies Record<string, ArtAsset>;
 
-export type FarmhandId = "blue-chip" | "hash";
+export type FarmhandId = "base" | "hash";
 
 /** Chain-level Farmhand fallback metadata. Specific hosted strategies come from verified on-chain hire settings. */
 export const farmhands: Record<FarmhandId, { name: string; template: string; version: string; chain: string; portrait: ArtAsset; avatar: ArtAsset }> = {
-  "blue-chip": { name: "Hosted Farmhand", template: "BTC, ETH & Tokenized Stocks", version: "1.0.0", chain: "Base", portrait: art.restingFarmhand, avatar: art.blueChipAvatar },
+  base: { name: "Hosted Farmhand", template: "BTC & ETH", version: "1.0.0", chain: "Base", portrait: art.restingFarmhand, avatar: art.logoAvatar },
   hash: { name: "Hosted Farmhand", template: "BTC & ETH", version: "1.0.0", chain: "Hedera testnet", portrait: art.restingFarmhand, avatar: art.hashAvatar },
 };

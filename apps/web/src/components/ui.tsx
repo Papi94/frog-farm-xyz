@@ -116,7 +116,7 @@ export function TokenPair({ from, to, size = "md" }: { from: string; to: string;
 }
 
 export function Avatar({
-  farmhand = "blue-chip",
+  farmhand = "base",
   size = "md",
   status,
   src,

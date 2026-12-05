@@ -33,7 +33,7 @@ Ten plain guides under `/docs` with static export (`output: "export"`, `trailing
 
 ### Shared Data Sources
 
-- `src/docs/roster.ts` (`DOCS_ROSTER`) is the single source of truth for **Weathervane**, **Trench Digger**, and **Blue Chip**.
+- `src/docs/roster.ts` (`DOCS_ROSTER`) is the single source of truth for **Weathervane** and **Trench Digger**.
 - `src/docs/terms.ts` (`DOCS_TERMS`) is the single source of truth for the unified term table rendered in `FAQ`.
 
 ---

@@ -90,7 +90,6 @@ export function resolveDefaultHireFarmhand(input: {
   if (
     input.rawFarmhand === "weathervane" ||
     input.rawFarmhand === "trench-digger" ||
-    input.rawFarmhand === "blue-chip" ||
     input.rawFarmhand === "custom"
   ) {
     return input.rawFarmhand;
