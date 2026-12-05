@@ -45,6 +45,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/reporter"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/route"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/settings"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // Backend is the chain access the fleet needs: the executor's RPC surface plus native balances. *ethclient.Client
@@ -578,6 +579,9 @@ func unverifiedReason(err error) string {
 	reason := settings.HoldCode
 	var ue *settings.UnverifiedError
 	if errors.As(err, &ue) {
+		if ue.Reason == vault.CodeGrantInvalidated {
+			return ue.Reason
+		}
 		reason += ":" + ue.Reason
 	}
 	return reason

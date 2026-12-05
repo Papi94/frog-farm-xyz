@@ -1,5 +1,7 @@
 "use client";
 
+import { readGrantAuthority } from "../vaultSafety";
+
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { decodeEventLog, keccak256, toBytes, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
@@ -109,7 +111,7 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
         const grantId = BigInt(report.grantId);
         const indexer = reportClient(base, heartbeat.vault, grantId);
         const [grant, activeReporter] = await Promise.all([
-          client.readContract({ address: heartbeat.vault, abi: frogVaultAbi, functionName: "getGrant", args: [grantId] }),
+          readGrantAuthority(client, heartbeat.vault, grantId),
           indexer.authorization(signal),
         ]);
         const isHouse = house.has(grant.operator.toLowerCase());
@@ -136,7 +138,7 @@ export async function verifyHeartbeatReports(client: PublicClient, config: Chain
 
 export function heartbeatLiveness(heartbeat: Heartbeat, rows: readonly HeartbeatReport[], now: bigint) {
   const verified = rows.flatMap(({ record, result }): PlanLivenessReport[] => {
-    if (result.status !== "verified") return [];
+    if (result.status !== "verified" || heartbeat.invalidatedGrants?.includes(record.report.grantId)) return [];
     const { payload } = result;
     if (payload.value.schemaVersion !== "2" || (payload.kind !== "hold" && payload.kind !== "decision")) return [];
     return [{ grantId: record.report.grantId, sequence: record.report.sequence, kind: payload.kind, schemaVersion: "2",

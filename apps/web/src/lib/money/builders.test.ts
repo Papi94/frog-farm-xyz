@@ -84,6 +84,7 @@ function renewalRPC(initialBuy = buy) {
   const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint] }) => {
     if (functionName === "owner") return owner;
     if (functionName === "nextGrantId") return 9n;
+    if (functionName === "grantInvalidated") return false;
     if (functionName === "getGrant") return args?.[0] === buy.id ? currentBuy : args?.[0] === sell.id ? sell : { ...buy, operator: owner };
     throw new Error(`Unexpected read ${functionName}`);
   });

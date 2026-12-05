@@ -241,6 +241,8 @@ func (w *world) addVault(v common.Address) {
 	w.vchn.setOwner(v, owner)
 
 	c := w.c
+	c.Return(v, vault.ABI, "requireOracle", false)
+	c.Return(v, vault.ABI, "grantInvalidated", false)
 	c.Handle(v, vault.ABI, "getGrant", func(_ ethereum.CallMsg, args []any) ([]byte, error) {
 		w.mu.Lock()
 		defer w.mu.Unlock()

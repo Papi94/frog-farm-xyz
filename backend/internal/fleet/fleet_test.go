@@ -634,3 +634,14 @@ func TestFleetNextCheckAtUsesInterval(t *testing.T) {
 		f.Close()
 	}
 }
+
+func TestFleetHoldsWhenTheChainInvalidatesAGrant(t *testing.T) {
+	w := newWorld(t)
+	v := vaultAddr(1)
+	w.hire(v, tdDoc(tWBTC, "10"), buyGrant(1, tWBTC))
+	// The indexed permission is still active while the hardened vault already considers it final.
+	w.c.Return(v, vault.ABI, "grantInvalidated", true)
+	f := w.fleet(w.fleetConfig())
+	defer f.Close()
+	want(t, unitsByKey(f.Tick(context.Background())), key(v, "trench-digger", common.Address{}), StatusHeld, vault.CodeGrantInvalidated)
+}

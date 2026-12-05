@@ -105,6 +105,7 @@ export type VaultSummaryGrant = {
     usedNow: number;
     resetsAt: VaultSummaryUnixTime | null;
   };
+  invalidated?: boolean;
 };
 export type VaultSummaryGrantId = string;
 export type VaultSummaryInt = string;
@@ -276,6 +277,7 @@ export type Heartbeat = {
   liveness: HeartbeatLiveness | null;
   reports: ReadonlyArray<HeartbeatRecord>;
   latestExecution: HeartbeatExecution | null;
+  invalidatedGrants?: ReadonlyArray<HeartbeatGrantId>;
 };
 export type HeartbeatBlock = number;
 export type HeartbeatChainId = number;
@@ -307,7 +309,7 @@ export type HeartbeatUnixTime = string;
 export type ActivityPage = {
   chainId: number;
   vault: Address;
-  items: ReadonlyArray<ActivityPageItemChecks | ActivityPageItemTrade | ActivityPageItemHire | ActivityPageItemDeposit | ActivityPageItemWithdraw | ActivityPageItemStop | ActivityPageItemSettingsUpdate | ActivityPageItemOwnerCall>;
+  items: ReadonlyArray<ActivityPageItemChecks | ActivityPageItemTrade | ActivityPageItemHire | ActivityPageItemDeposit | ActivityPageItemWithdraw | ActivityPageItemStop | ActivityPageItemPermissionInvalidated | ActivityPageItemSettingsUpdate | ActivityPageItemOwnerCall>;
   nextCursor: string | null;
 };
 export type ActivityPageBlock = number;
@@ -419,6 +421,15 @@ export type ActivityPageSettingsInvalidCode = ActivityPageCode | null;
 export type ActivityPageSettingsStatus = "verified" | "missing" | "invalid" | null;
 export type ActivityPageUint = string;
 export type ActivityPageUnixTime = string;
+export type ActivityPageItemPermissionInvalidated = {
+  id: ActivityPageItemId;
+  kind: "permission-invalidated";
+  time: ActivityPageUnixTime;
+  block: ActivityPageBlock;
+  txHash: Hex;
+  grants: ReadonlyArray<ActivityPageGrantId>;
+  grantCount: number;
+};
 
 export type VaultHistory = {
   chainId: VaultHistoryChainId;

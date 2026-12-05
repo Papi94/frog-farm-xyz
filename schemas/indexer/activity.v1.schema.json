@@ -12,8 +12,14 @@
     "nextCursor"
   ],
   "properties": {
-    "chainId": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
-    "vault": { "$ref": "#/$defs/address" },
+    "chainId": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "vault": {
+      "$ref": "#/$defs/address"
+    },
     "items": {
       "description": "Newest first. Items group by tx; holds coalesce by (grant, reasonCode, state) runs.",
       "type": "array",
@@ -37,6 +43,9 @@
           },
           {
             "$ref": "#/$defs/item-stop"
+          },
+          {
+            "$ref": "#/$defs/item-permission-invalidated"
           },
           {
             "$ref": "#/$defs/item-settings-update"
@@ -737,6 +746,48 @@
       "description": "Unix seconds as a decimal string.",
       "type": "string",
       "pattern": "^(0|[1-9][0-9]{0,12})$"
+    },
+    "item-permission-invalidated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "time",
+        "block",
+        "txHash",
+        "grants",
+        "grantCount"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/itemId"
+        },
+        "kind": {
+          "const": "permission-invalidated"
+        },
+        "time": {
+          "$ref": "#/$defs/unixTime"
+        },
+        "block": {
+          "$ref": "#/$defs/block"
+        },
+        "txHash": {
+          "$ref": "#/$defs/bytes32"
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/grantId"
+          }
+        },
+        "grantCount": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   }
 }

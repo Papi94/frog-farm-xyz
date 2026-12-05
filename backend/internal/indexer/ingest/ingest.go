@@ -344,7 +344,7 @@ func (h *Handler) commitReport(ctx context.Context, req report.ReportRequest, vr
 		if err := covered(vr, c.Current); err != nil {
 			return err
 		}
-		if g.Revoked && (c.Grant == nil || !c.Grant.Revoked) {
+		if (g.Revoked || g.Invalidated) && (c.Grant == nil || !c.Grant.Revoked) {
 			// Revoked on-chain, but the follower has not confirmed the revocation block yet, so its time is unknown.
 			return errRevocationPending
 		}

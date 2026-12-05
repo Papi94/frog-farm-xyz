@@ -154,6 +154,7 @@ type PlanGrantInput struct {
 	Spent             *big.Int
 	Expiry            uint64
 	Revoked           bool
+	Invalidated       bool
 	RevokedBlock      uint64
 	RevokedAt         uint64
 	// RevokedTx is the revoking transaction, when revoked.
@@ -485,12 +486,13 @@ func newestOf(rs []*PlanReportInput, kind string) *PlanReportInput {
 
 func evaluate(p *Plan, in *PlanInput, reports map[string][]*PlanReportInput) {
 	now := in.Now
-	allRevoked := true
+	allRevoked, hasInvalidation := true, false
 	var maxExpiry uint64
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		g.Live = !g.Revoked && g.Expiry > now
 		allRevoked = allRevoked && g.Revoked
+		hasInvalidation = hasInvalidation || g.Invalidated
 		maxExpiry = max(maxExpiry, g.Expiry)
 		p.Live = p.Live || g.Live
 	}
@@ -587,6 +589,8 @@ func evaluate(p *Plan, in *PlanInput, reports map[string][]*PlanReportInput) {
 	switch {
 	case p.State == StateStarting:
 		p.Liveness = Liveness{Status: LivenessFirstCheckPending}
+	case allRevoked && hasInvalidation:
+		p.Liveness = Liveness{Status: LivenessQuiet}
 	case newest == nil:
 		p.Liveness = Liveness{Status: LivenessQuiet}
 	default:
@@ -827,7 +831,7 @@ func (s *Store) planInputLocked(v *vaultState, now uint64) PlanInput {
 		in.Grants = append(in.Grants, PlanGrantInput{
 			GrantID: g.GrantID, Operator: g.Operator, TokenIn: g.TokenIn, TokenOut: g.TokenOut,
 			MaxAmountPerTrade: maxPer, TotalBudget: budget, Spent: new(big.Int).Set(g.spent), Expiry: g.Expiry,
-			Revoked: g.Revoked, RevokedBlock: g.RevokedBlock, RevokedAt: g.RevokedAt, RevokedTx: g.RevokedTx,
+			Revoked: g.Revoked, Invalidated: g.Invalidated, RevokedBlock: g.RevokedBlock, RevokedAt: g.RevokedAt, RevokedTx: g.RevokedTx,
 			CreatedTx: g.CreatedTx, CreatedBlock: g.CreatedBlock, CreatedAt: g.CreatedAt,
 		})
 		if l := s.st.plan.latest[StreamKey{Vault: v.Address, GrantID: g.GrantID, Operator: g.Operator}]; l != nil {

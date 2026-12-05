@@ -261,7 +261,7 @@ func revokedAll(v *vaultState, ps *proposalState, ids []*big.Int) *ProposalExecu
 	var last *grantState
 	for _, id := range ids {
 		g := v.grants[id.String()]
-		if g == nil || !g.Revoked || g.RevokedTx == nil || g.RevokedBlock <= ps.p.BasedOnBlock || g.RevokedAt > ps.p.ExpiresAt {
+		if g == nil || !g.Revoked || g.Invalidated || g.RevokedTx == nil || g.RevokedBlock <= ps.p.BasedOnBlock || g.RevokedAt > ps.p.ExpiresAt {
 			return nil
 		}
 		if last == nil || g.RevokedBlock > last.RevokedBlock {

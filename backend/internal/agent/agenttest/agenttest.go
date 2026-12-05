@@ -247,6 +247,11 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 	switch m.Name {
 	case "owner":
 		return pack(m, c.Owner), nil
+	case "grantInvalidated":
+		g, _ := grant(0)
+		return pack(m, g.Invalidated), nil
+	case "requireOracle":
+		return nil, nil // Older fixture vault.
 	case "getGrant":
 		g, _ := grant(0)
 		if g.MaxAmountPerTrade == nil {

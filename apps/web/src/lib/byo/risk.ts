@@ -1,3 +1,4 @@
+import type { TokenProtectionReview } from "../vaultSafety";
 import { parseUnits, zeroAddress } from "viem";
 import manifest from "../../../public/agents/v1/manifest.json";
 import { DEFAULT_SPREAD_BPS, type ChainConfig } from "@/config/chains";
@@ -16,9 +17,9 @@ export type BlockCode = VerificationCode
   | "grant-operator-mismatch" | "replace-required" | "state-unavailable"
   | "adapter-not-reviewed" | "adapter-disabled" | "token-not-reviewed" | "oracle-policy"
   | "route-not-reviewed" | "grant-expired" | "invalid-tightening" | "simulation-failed" | "unbounded-price"
-  | "oracle-check-required";
+  | "oracle-check-required" | "grants-will-be-invalidated" | "grant-invalidation-review-unavailable";
 
-export type Blocked = { risk: "Blocked"; code: BlockCode; activeGrantIds?: bigint[]; transaction?: never };
+export type Blocked = { risk: "Blocked"; code: BlockCode; activeGrantIds?: bigint[]; protectionReview?: TokenProtectionReview; transaction?: never };
 export function blocked(code: BlockCode): Blocked {
   return { risk: "Blocked", code };
 }
@@ -116,7 +117,7 @@ export function classifyGrant(
       !same(old.adapter, grant.adapter))) return "Dangerous";
   const remaining = previous.reduce((sum, old) => sum + (old.totalBudget > old.spent ? old.totalBudget - old.spent : 0n), 0n);
   const narrows = keepsRoutes && grant.totalBudget <= remaining && previous.every((old) =>
-    !old.revoked && now <= old.expiry && grant.maxAmountPerTrade <= old.maxAmountPerTrade &&
+    !old.revoked && !old.invalidated && now <= old.expiry && grant.maxAmountPerTrade <= old.maxAmountPerTrade &&
     grant.expiry <= old.expiry && grant.maxExecutionsPerWindow <= old.maxExecutionsPerWindow &&
     grant.windowSeconds >= old.windowSeconds);
   if (narrows) return "Routine";

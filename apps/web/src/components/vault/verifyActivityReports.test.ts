@@ -275,7 +275,7 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
 
     expect(first.get(key)?.result.status).toBe("verified");
     expect(second.get(key)?.result.status).toBe("verified");
-    expect(readContract).toHaveBeenCalledTimes(1);
+    expect(readContract).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -285,6 +285,7 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
     const readContract = vi
       .fn()
       .mockResolvedValueOnce({ operator, revoked: false })
+      .mockResolvedValueOnce(false)
       .mockResolvedValueOnce({ operator, revoked: true });
     const getLogs = vi.fn().mockResolvedValue([
       { blockHash: "0x3333333333333333333333333333333333333333333333333333333333333333" },
@@ -307,7 +308,7 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
       },
     );
     expect(initial.get(key)?.result.status).toBe("verified");
-    expect(readContract).toHaveBeenCalledTimes(1);
+    expect(readContract).toHaveBeenCalledTimes(2);
 
     const afterStop = await verifyActivityReports(
       client,
@@ -322,7 +323,7 @@ describe("verifyActivityReports revocation time, fail-closed rejections, and cac
         nowMs: 3_005_000, // Only 5s later (well within the 30s TTL)
       },
     );
-    expect(readContract).toHaveBeenCalledTimes(2);
+    expect(readContract).toHaveBeenCalledTimes(3);
     expect(afterStop.get(key)?.result).toMatchObject({
       status: "failed",
       verified: false,

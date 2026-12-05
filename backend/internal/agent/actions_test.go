@@ -317,6 +317,11 @@ func TestExecuteTradeHolds(t *testing.T) {
 		args   string
 		want   string
 	}{
+		{"invalidated grant", func(c *agenttest.Chain) {
+			g := c.Grants[2]
+			g.Invalidated = true
+			c.Grants[2] = g
+		}, `{"grantId":"2","amountIn":"5000000"}`, vault.CodeGrantInvalidated},
 		{"not own grant", nil, `{"grantId":"1","amountIn":"5000000"}`, agent.HoldNotOwnGrant},
 		{"last ten minutes", func(c *agenttest.Chain) {
 			g := c.Grants[2]

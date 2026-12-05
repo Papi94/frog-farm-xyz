@@ -96,6 +96,7 @@ var simulationEntries = map[string]Entry{
 	"pool-history-short":         entry(GroupReason, "Held. The pool does not keep enough price history yet for your vault's pool check."),
 	"pool-not-found":             entry(GroupReason, "Held. The trade route names a pool that does not exist."),
 	"output-below-floor":         entry(GroupReason, "Held. The trade would have returned less than the minimum your settings allow."),
+	"grant-invalidated":          entry(GroupReason, "Permission cancelled because token protection was loosened"),
 	"oracle-check-required":      entry(GroupReason, "Held. This trading route requires the Chainlink price check, and your vault has it turned off for a token in this trade."),
 	"input-not-received":         entry(GroupReason, "Held. The trading route received less of the token than was sent, which happens with tokens that charge a fee on transfer."),
 	"token-decimals-unsupported": entry(GroupReason, "Held. A token in this trade uses more decimals than your vault's pool check supports."),

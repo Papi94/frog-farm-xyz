@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -507,5 +508,29 @@ func TestActivityConcurrentWrites(t *testing.T) {
 			}
 			st.Heartbeat(planVlt, t0+500)
 		}
+	}
+}
+
+func TestInvalidatedPlanFinishesAndHeartbeatGoesQuiet(t *testing.T) {
+	s := planFixture(t)
+	cursor, ok := s.Cursor()
+	if !ok {
+		t.Fatal("fixture has no cursor")
+	}
+	block := cursor.Block + 1
+	at := it.At{Block: block, Time: t0 + 3000, Tx: it.BlockHash(block)}
+	if err := s.CommitChain(store.ChainBatch{From: block, To: block, ToHash: it.BlockHash(block), Logs: []store.RawLog{
+		it.TokenProtectionWeakened(t, planVlt, stableT, 5, at),
+	}}, false); err != nil {
+		t.Fatal(err)
+	}
+	hb, ok := s.Heartbeat(planVlt, at.Time+1)
+	if !ok || hb.Liveness == nil || hb.Liveness.Status != store.LivenessQuiet || len(hb.InvalidatedGrants) == 0 {
+		t.Fatalf("heartbeat: %+v", hb)
+	}
+	summary, ok, err := s.Summary(context.Background(), planVlt, at.Time+1, store.SummaryConfig{})
+	if err != nil || !ok || summary.Plan == nil || summary.Plan.State != store.StateFinished || summary.Plan.EndReason == nil ||
+		*summary.Plan.EndReason != store.EndStopped {
+		t.Fatalf("summary: %+v %v", summary, err)
 	}
 }

@@ -1,3 +1,4 @@
+import { readGrantAuthority } from "../vaultSafety";
 import { concatHex, encodeAbiParameters, getAbiItem, keccak256, stringToHex, type Address, type ContractFunctionReturnType, type Hex, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import type { ProposalPayload } from "./bundle";
@@ -9,7 +10,7 @@ const stateTag = keccak256(stringToHex("frogfarm.byo.state.v1"));
 const uint = (value: bigint) => encodeAbiParameters([{ type: "uint256" }], [value]);
 const addr = (value: Address) => encodeAbiParameters([{ type: "address" }], [value]);
 
-export type GrantState = ContractFunctionReturnType<typeof frogVaultAbi, "view", "getGrant"> & { grantId: bigint };
+export type GrantState = ContractFunctionReturnType<typeof frogVaultAbi, "view", "getGrant"> & { grantId: bigint; invalidated?: boolean };
 export type TokenState = ContractFunctionReturnType<typeof frogVaultAbi, "view", "getToken"> & { token: Address };
 export type AdapterState = { adapter: Address; enabled: boolean };
 export type ProposalState = { grants: GrantState[]; tokens: TokenState[]; adapters: AdapterState[] };
@@ -36,7 +37,9 @@ export const stateHash = (state: ProposalState) => keccak256(statePreimage(state
 export async function readGrantState(
   client: Pick<PublicClient, "readContract">, address: Address, blockNumber: bigint, grantId: bigint,
 ): Promise<GrantState> {
-  return { grantId, ...await client.readContract({ address, abi: [getGrant], functionName: "getGrant", args: [grantId], blockNumber }) };
+  const grant = await readGrantAuthority(client, address, grantId, blockNumber);
+  // The proposal spec hashes the raw getGrant tuple, while liveness also uses the separate finality view.
+  return { ...grant, grantId, revoked: grant.revoked && !grant.invalidated };
 }
 
 /** Read every field at one block and retain the signed order of IDs and addresses. */

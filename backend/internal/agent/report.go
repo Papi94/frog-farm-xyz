@@ -565,6 +565,8 @@ func (a *Agent) authorizeReporter(ctx context.Context, args json.RawMessage) (an
 			return nil, terr
 		}
 		switch {
+		case g.Invalidated:
+			return nil, &ToolError{Code: vault.CodeGrantInvalidated, Field: "/grantId"}
 		case g.Revoked:
 			return nil, &ToolError{Code: CodeGrantRevoked, Field: "/grantId"}
 		case head.Time >= g.Expiry:

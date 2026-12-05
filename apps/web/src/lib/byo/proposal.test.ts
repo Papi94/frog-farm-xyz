@@ -57,6 +57,8 @@ function rpc(options: {
     switch (functionName) {
       case "owner": return options.owner ?? account;
       case "nextGrantId": return grants.reduce((next, grant) => grant.grantId >= next ? grant.grantId + 1n : next, 1n);
+      case "grantInvalidated": return false;
+      case "requireOracle": return undefined; // Old fixture vault.
       case "getGrant": return grants.find((g) => g.grantId === args?.[0]) ?? { ...oldGrant, operator: zeroAddress };
       case "getToken": {
         const token = tokens.find((t) => t.token === args?.[0]);

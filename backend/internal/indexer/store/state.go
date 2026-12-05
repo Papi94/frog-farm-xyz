@@ -89,7 +89,8 @@ type Grant struct {
 	CreatedBlock           uint64         `json:"createdBlock"`
 	CreatedAt              uint64         `json:"createdAt"`
 	CreatedTx              common.Hash    `json:"createdTx"`
-	Revoked                bool           `json:"revoked"`
+	Revoked                bool           `json:"revoked"` // Effective finality: explicitly revoked or invalidated.
+	Invalidated            bool           `json:"invalidated,omitempty"`
 	RevokedBlock           uint64         `json:"revokedBlock,omitempty"`
 	RevokedAt              uint64         `json:"revokedAt,omitempty"`
 	RevokedTx              *common.Hash   `json:"revokedTx,omitempty"`
@@ -370,6 +371,30 @@ func (st *state) applyVaultLog(v *vaultState, name string, l RawLog) error {
 		}
 		t.Allowed, t.OracleCheckDisabled, t.Feed, t.MaxSpreadBps, t.MaxStaleness = allowed, disabled, feed, spread, stale
 		t.UpdatedBlock, t.UpdatedAt = l.Block, l.BlockTime
+	case evTokenProtectionWeakened:
+		vals, err := unpack(name, l, 2)
+		if err != nil || len(vals) != 1 {
+			return errLayout
+		}
+		token, err := topicAddress(l.Topics[1])
+		if err != nil {
+			return err
+		}
+		cutoff, err := asBig(vals[0])
+		if err != nil || !cutoff.IsUint64() || cutoff.Sign() <= 0 || cutoff.Uint64() > uint64(^uint32(0)) {
+			return errLayout
+		}
+		for _, id := range v.grantOrder {
+			g := v.grants[id]
+			if g.Revoked || (g.TokenIn != token && g.TokenOut != token) {
+				continue
+			}
+			grantID, _ := new(big.Int).SetString(id, 10)
+			if grantID.Cmp(cutoff) < 0 {
+				tx := l.TxHash
+				g.Revoked, g.Invalidated, g.RevokedBlock, g.RevokedAt, g.RevokedTx = true, true, l.Block, l.BlockTime, &tx
+			}
+		}
 	case evGrantCreated:
 		vals, err := unpack(name, l, 4)
 		if err != nil || len(vals) != 6 {

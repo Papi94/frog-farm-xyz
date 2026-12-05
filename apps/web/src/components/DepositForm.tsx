@@ -1,5 +1,7 @@
 "use client";
 
+import { canOfferOracleOptOut } from "@/lib/vaultSafety";
+
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { isAddress, zeroAddress, type Address, type Hex } from "viem";
@@ -152,6 +154,7 @@ export type DepositFormProps = {
   prepare: DepositPrepareFn;
   simulate: DepositSimulateFn;
   send: (preview: DepositPreview) => Promise<Hex>;
+  requireOracle?: boolean;
   onAllowToken?: (setting: TokenSettingInput) => Promise<Hex>;
   onWatchAsset?: (token: Pick<DepositAssetOption, "address" | "symbol" | "decimals">) => Promise<boolean>;
   onConfirmed?: () => void;
@@ -222,6 +225,7 @@ export function DepositForm({
   prepare,
   simulate,
   send,
+  requireOracle,
   onAllowToken,
   onWatchAsset,
   onConfirmed,
@@ -284,7 +288,7 @@ export function DepositForm({
       ? buildAllowTokenCall(config, selectedToken.address)
       : undefined;
   const allowPriceCheckOffPlan =
-    selectedToken && !selectedToken.allowed && onAllowToken
+    canOfferOracleOptOut(requireOracle) && selectedToken && !selectedToken.allowed && onAllowToken
       ? buildAllowTokenPriceCheckOffCall(config, selectedToken.address)
       : undefined;
 
@@ -505,7 +509,7 @@ export function DepositForm({
                 <strong>Step 1 of 2: Allow {selectedToken.symbol} in your vault</strong>
                 <p className="small muted">
                   {allowPlan
-                    ? `New vaults only accept tokens you allow. Allow ${selectedToken.symbol} with ${config.name}'s default Chainlink price check at ${formatBps(allowPlan.setting.config.maxSpreadBps)} max spread, or allow it with the price check off.`
+                    ? `New vaults only accept tokens you allow. Allow ${selectedToken.symbol} with ${config.name}'s default Chainlink price check at ${formatBps(allowPlan.setting.config.maxSpreadBps)} max spread${canOfferOracleOptOut(requireOracle) ? ", or allow it with the price check off." : "."}`
                     : `New vaults only accept tokens you allow. ${selectedToken.symbol} has no Chainlink feed configured on ${config.name}, so you can allow it with the price check off and rely on your slippage limit.`}
                 </p>
               </div>
@@ -779,7 +783,7 @@ export function DepositForm({
         );
       })()}
 
-      {allowDialog && onAllowToken && (() => {
+      {allowDialog && onAllowToken && (canOfferOracleOptOut(requireOracle) || !allowDialog.setting.config.oracleCheckDisabled) && (() => {
         const decodedAllow = decodeAllowTokenCall(allowDialog.data, allowDialog.setting);
         const allowMatches = Boolean(decodedAllow?.matchesReview);
         const priceCheckOff = allowDialog.setting.config.oracleCheckDisabled;

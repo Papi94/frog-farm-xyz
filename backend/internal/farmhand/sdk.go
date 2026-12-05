@@ -379,7 +379,7 @@ func sdkGrant(g market.Grant) *sdk.Grant {
 	out := &sdk.Grant{
 		ID: copyInt(g.ID), Exists: vg.Exists(), TokenIn: vg.TokenIn.Hex(), TokenOut: vg.TokenOut.Hex(),
 		MaxPerTrade: copyInt(vg.MaxAmountPerTrade), Budget: copyInt(vg.TotalBudget), Remaining: copyInt(g.Remaining),
-		Expiry: time.Unix(int64(vg.Expiry), 0).UTC(), Revoked: vg.Revoked, AdapterEnabled: g.AdapterEnabled,
+		Expiry: time.Unix(int64(vg.Expiry), 0).UTC(), Revoked: vg.Revoked || vg.Invalidated, AdapterEnabled: g.AdapterEnabled,
 		Window: sdk.Window{Limit: int64(vg.MaxExecutionsPerWindow), Seconds: int64(vg.WindowSeconds), Remaining: -1},
 	}
 	if vg.Expiry > 1<<62 {

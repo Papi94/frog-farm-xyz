@@ -178,7 +178,7 @@ func TestFollowerIndexesConfirmedBlocks(t *testing.T) {
 	rpc.add(indexertest.GrantCreated(t, vaultB, 1, op, tokenA, tokenB, indexertest.At{Block: 9, Index: 1}))
 	rpc.add(indexertest.Executed(t, v, 1, op, tokenA, tokenB, 10, indexertest.At{Block: 12}))
 	// Not confirmed yet at head 20 with 2 confirmations.
-	rpc.add(indexertest.GrantRevoked(v, 1, indexertest.At{Block: 19}))
+	rpc.add(indexertest.TokenProtectionWeakened(t, v, tokenB, 2, indexertest.At{Block: 19}))
 	// A log from an address the factory never created.
 	rpc.add(indexertest.GrantRevoked(common.HexToAddress("0x00000000000000000000000000000000000000ee"), 1, indexertest.At{Block: 10}))
 
@@ -218,7 +218,7 @@ func TestFollowerIndexesConfirmedBlocks(t *testing.T) {
 	f, _ = follow.New(rpc, st, cfg(), nil)
 	drain(t, f)
 	g, _ = st.Grant(v, "1")
-	if !g.Revoked || g.RevokedAt != 1019 || g.RevokedBlock != 19 {
+	if !g.Revoked || !g.Invalidated || g.RevokedAt != 1019 || g.RevokedBlock != 19 {
 		t.Fatalf("revocation: %+v", g)
 	}
 }

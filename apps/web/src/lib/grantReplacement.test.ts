@@ -143,7 +143,7 @@ describe("replace grant limits", () => {
     await expect(fetchReplacementSnapshot({ getBlock, readContract } as unknown as PublicClient, vault, grant))
       .resolves.toMatchObject({ blockNumber, grant, nextGrantId: state.nextGrantId });
     expect(getBlock).toHaveBeenCalledWith({ blockTag: "latest" });
-    expect(readContract).toHaveBeenCalledTimes(7);
+    expect(readContract).toHaveBeenCalledTimes(8);
     for (const [request] of readContract.mock.calls) expect(request).toMatchObject({ address: vault, blockNumber });
   });
 

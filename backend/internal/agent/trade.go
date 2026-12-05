@@ -200,6 +200,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if g.Operator != op {
 		return hold(HoldNotOwnGrant)
 	}
+	if g.Invalidated {
+		return hold(vault.CodeGrantInvalidated)
+	}
 	// readLimits calls no contract the manifest does not pin; route is set only for a pinned adapter and tokens.
 	switch {
 	case st.adapter == nil:
@@ -213,6 +216,9 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	t.Route, t.RouteHash = st.out.Route, st.out.RouteHash
 	if !st.out.RouteAllowed {
 		return hold(BlockRouteNotAllowed)
+	}
+	if slices.Contains(st.out.Blockers, vault.CodeOracleCheckRequired) {
+		return hold(vault.CodeOracleCheckRequired)
 	}
 	if slices.Contains(st.out.Blockers, BlockUnboundedPrice) {
 		return hold(BlockUnboundedPrice)

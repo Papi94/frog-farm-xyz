@@ -12,6 +12,7 @@ export type HireSigningApproval = Readonly<{
   vault: Address;
   mode: HireReview["mode"];
   data: Hex;
+  protectionAcknowledgment?: string;
 }>;
 
 /** Capture the exact bytes that passed simulation independently of the mutable review shown to the caller. */
@@ -22,13 +23,13 @@ export function captureHireSigningApproval(review: HireReview): HireSigningAppro
     if (!customTx || customTx.inner.length === 0 || encodeMulticall(customTx.inner) !== customTx.data) return undefined;
     return {
       review, chainId: review.chainId, account: review.account, mode: "custom",
-      vault: customTx.vault, data: customTx.data,
+      vault: customTx.vault, data: customTx.data, protectionAcknowledgment: review.protectionAcknowledgment,
     };
   }
   if (!review.transaction) return undefined;
   return {
     review, chainId: review.chainId, account: review.account, mode: review.mode,
-    vault: review.transaction.vault, data: review.transaction.data,
+    vault: review.transaction.vault, data: review.transaction.data, protectionAcknowledgment: review.protectionAcknowledgment,
   };
 }
 

@@ -184,17 +184,18 @@ type HeartbeatExecution struct {
 
 // Heartbeat is the body of GET /v1/vaults/{vault}/heartbeat (heartbeat.v1).
 type Heartbeat struct {
-	ChainID         uint64              `json:"chainId"`
-	Vault           string              `json:"vault"`
-	PlanID          *string             `json:"planId"`
-	PlanKind        *string             `json:"planKind"`
-	SettingsStatus  *string             `json:"settingsStatus"`
-	SettingsInvalid *string             `json:"settingsInvalidCode"`
-	SettingsHash    *string             `json:"settingsHash"`
-	IndexedBlock    uint64              `json:"indexedBlock"`
-	Liveness        *HeartbeatLiveness  `json:"liveness"`
-	Reports         []ReportRecord      `json:"reports"`
-	LatestExecution *HeartbeatExecution `json:"latestExecution"`
+	ChainID           uint64              `json:"chainId"`
+	Vault             string              `json:"vault"`
+	PlanID            *string             `json:"planId"`
+	PlanKind          *string             `json:"planKind"`
+	SettingsStatus    *string             `json:"settingsStatus"`
+	SettingsInvalid   *string             `json:"settingsInvalidCode"`
+	SettingsHash      *string             `json:"settingsHash"`
+	IndexedBlock      uint64              `json:"indexedBlock"`
+	Liveness          *HeartbeatLiveness  `json:"liveness"`
+	Reports           []ReportRecord      `json:"reports"`
+	LatestExecution   *HeartbeatExecution `json:"latestExecution"`
+	InvalidatedGrants []string            `json:"invalidatedGrants,omitempty"`
 }
 
 func u64s(n uint64) string { return strconv.FormatUint(n, 10) }
@@ -273,6 +274,9 @@ func (s *Store) Heartbeat(vaultAddr common.Address, now uint64) (Heartbeat, bool
 	var recs []*Report
 	var latest *Execution
 	for _, g := range p.Grants {
+		if g.Invalidated && len(hb.InvalidatedGrants) < maxHeartbeatReports {
+			hb.InvalidatedGrants = append(hb.InvalidatedGrants, g.GrantID)
+		}
 		if r := newest[g.GrantID]; r != nil {
 			recs = append(recs, r)
 		}
@@ -372,6 +376,17 @@ type ActivityStop struct {
 	PlanID  string   `json:"planId"`
 	Grants  []string `json:"grants"`
 	Partial bool     `json:"partial"`
+}
+
+// ActivityInvalidation describes the grants first cancelled by a token protection change in this transaction.
+type ActivityInvalidation struct {
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	Time       string   `json:"time"`
+	Block      uint64   `json:"block"`
+	TxHash     string   `json:"txHash"`
+	Grants     []string `json:"grants"`
+	GrantCount uint64   `json:"grantCount"`
 }
 
 // ActivitySettingsUpdate is a valid settings-only transaction for the plan's Farmhand.
@@ -589,6 +604,13 @@ func (snap *activitySnapshot) build() []activityItem {
 	var items []activityItem
 	add := func(it activityItem) { items = append(items, it) }
 
+	invalidations := map[common.Hash][]string{}
+	for _, g := range snap.in.Grants {
+		if g.Invalidated && g.RevokedTx != nil {
+			invalidations[*g.RevokedTx] = append(invalidations[*g.RevokedTx], g.GrantID)
+		}
+	}
+
 	// Chain items, grouped by transaction.
 	events := snap.events
 	settingsByTx := map[common.Hash]settings.Record{}
@@ -694,6 +716,15 @@ func (snap *activitySnapshot) build() []activityItem {
 			su := &ActivitySettingsUpdate{ID: "tx:" + txHash, Kind: "settings-update", Time: base.time, Block: base.block,
 				TxHash: txHash, PlanID: lowerHex(p.PlanID[:]), SettingsHash: lowerHex(rec.SettingsHash[:])}
 			add(activityItem{time: e0.BlockTime, tx: e0.TxHash, primary: true, item: su, setID: func(id string) { su.ID = id }})
+		}
+		for _, e := range tx {
+			if e.Name == evTokenProtectionWeakened && len(invalidations[e.TxHash]) != 0 {
+				ids := invalidations[e.TxHash]
+				cancel := &ActivityInvalidation{ID: "tx:" + txHash, Kind: "permission-invalidated", Time: base.time,
+					Block: base.block, TxHash: txHash, Grants: ids[:min(len(ids), maxItemGrants)], GrantCount: uint64(len(ids))}
+				add(activityItem{time: e0.BlockTime, tx: e0.TxHash, logIndex: e.LogIndex, item: cancel, setID: func(id string) { cancel.ID = id }})
+				break
+			}
 		}
 		for _, e := range tx {
 			if e.Name != evOwnerCallExecuted {

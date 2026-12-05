@@ -17,6 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/Papi94/frog-farm-xyz/backend/internal/minout"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // Farmhand names with a settings schema.
@@ -199,6 +200,7 @@ type Permit struct {
 	StableDecimals *uint8
 	Grants         []PermitGrant
 	Tokens         []PermitToken
+	RequireOracle  bool
 	// GuardedAdapters are the chain's guarded adapters whose oracleRequired() profile is false: they enforce a TWAP
 	// price bound on-chain and accept swaps with a token's price check off (unbounded-price). A guarded adapter in
 	// its production profile refuses such swaps, so it is not listed.
@@ -238,6 +240,7 @@ type PermitGrant struct {
 	TotalBudget            *big.Int
 	Expiry                 uint64
 	Revoked                bool
+	Invalidated            bool
 	MaxExecutionsPerWindow uint32
 	WindowSeconds          uint32
 }
@@ -252,7 +255,7 @@ func (p *Permit) Live(in, out common.Address, keep func(id *big.Int) bool) *Perm
 	var best *PermitGrant
 	for i := range p.Grants {
 		g := &p.Grants[i]
-		if g.Revoked || g.Expiry <= p.Now || g.In != in || g.Out != out || g.GrantID == nil {
+		if g.Revoked || g.Invalidated || g.Expiry <= p.Now || g.In != in || g.Out != out || g.GrantID == nil {
 			continue
 		}
 		if keep != nil && !keep(g.GrantID) {
@@ -433,7 +436,7 @@ type rankedIssue struct {
 var ruleRank = map[string]int{
 	CodeAssetIsStable: 1, CodeDuplicateAsset: 2, CodeTriggerDuplicate: 3, CodeBasketSum: 4, CodeBasketTargetTotal: 5,
 	CodeTrimNotAboveTarget: 6, CodeBandOutsideRange: 7, CodeExecutionUnavailable: 8, CodeChainMismatch: 9,
-	CodeBuyNotGranted: 10, CodeSellNotGranted: 11, CodeAmountPrecision: 12, CodeAmountAboveCap: 13,
+	vault.CodeGrantInvalidated: 10, CodeBuyNotGranted: 10, CodeSellNotGranted: 11, CodeAmountPrecision: 12, CodeAmountAboveCap: 13,
 	CodeMaxBuysAboveRate: 14, CodeTokenNotAllowed: 15, CodeOracleCheckDisabled: 16, CodeSpreadAboveDefault: 17,
 	CodeStalenessAboveDefault: 18, CodeFeedStale: 19, CodeFeedAnswerInvalid: 20, CodeUnboundedPrice: 21,
 }
@@ -456,6 +459,9 @@ func (r *rules) tokens(stable string, assets []string, path func(int) string) {
 			r.add(CodeTokenNotAllowed, at)
 			return
 		case t.OracleCheckDisabled:
+			if r.permit.RequireOracle {
+				r.add(CodeOracleCheckDisabled, at)
+			}
 			// The owner turned the vault's price check off for the token. That is a supported choice: the runner then
 			// bounds every trade by a fresh venue quote less the owner's slippage limit. The spread, staleness, and
 			// feed settings only configure the on-chain check, so they are not checked.
@@ -566,13 +572,22 @@ func (r *rules) grants(c Common, assets []string, needSell bool, path func(int) 
 		asset := common.HexToAddress(a)
 		buys[i] = p.live(stable, asset)
 		if buys[i] == nil {
-			r.add(CodeBuyNotGranted, path(i))
+			r.add(p.missingGrantCode(stable, asset, CodeBuyNotGranted), path(i))
 		}
 		if needSell && p.live(asset, stable) == nil {
-			r.add(CodeSellNotGranted, path(i))
+			r.add(p.missingGrantCode(asset, stable, CodeSellNotGranted), path(i))
 		}
 	}
 	return buys
+}
+
+func (p *Permit) missingGrantCode(in, out common.Address, fallback string) string {
+	for _, g := range p.Grants {
+		if g.Invalidated && g.In == in && g.Out == out {
+			return vault.CodeGrantInvalidated
+		}
+	}
+	return fallback
 }
 
 func assetPath(i int) string  { return "/assets/" + strconv.Itoa(i) }

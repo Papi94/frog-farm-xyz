@@ -1,3 +1,4 @@
+import { TOKEN_PROTECTION_REVIEW_TEXT } from "./vaultSafety";
 import {
   decodeFunctionData,
   encodeFunctionData,
@@ -557,6 +558,12 @@ export function buildProtectionsPlan(input: {
     // Protections never changes a token's whitelist status (`allowed`); it only edits
     // protection fields on tokens that are already allowed on-chain.
     if (!existing || !existing.allowed) continue;
+    if (state.requireOracle && !row.chainlinkEnabled) {
+      issues.push({ scope: "token", tokenAddress: row.address, field: "oracleCheckDisabled",
+        message: TOKEN_PROTECTION_REVIEW_TEXT["oracle-check-required"] });
+      continue;
+    }
+
 
     const feedTrimmed = row.feed.trim();
     let feed: Address = zeroAddress;

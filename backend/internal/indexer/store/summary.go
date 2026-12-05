@@ -182,6 +182,7 @@ type SummaryGrant struct {
 	SpentRaw             string        `json:"spentRaw"`
 	Expiry               string        `json:"expiry"`
 	Revoked              bool          `json:"revoked"`
+	Invalidated          bool          `json:"invalidated,omitempty"`
 	Window               SummaryWindow `json:"window"`
 }
 
@@ -355,7 +356,7 @@ func (s *Store) snapshot(addr common.Address, now uint64) (*summarySnap, bool) {
 	}
 	sn.hireLog, sn.revokeLog = map[common.Hash]uint{}, map[common.Hash]uint{}
 	for _, e := range s.st.plan.txEvents[v.Address] {
-		m := map[string]map[common.Hash]uint{evGrantCreated: sn.hireLog, evGrantRevoked: sn.revokeLog}[e.Name]
+		m := map[string]map[common.Hash]uint{evGrantCreated: sn.hireLog, evGrantRevoked: sn.revokeLog, evTokenProtectionWeakened: sn.revokeLog}[e.Name]
 		if m == nil {
 			continue
 		}
@@ -752,7 +753,7 @@ func (b *bookCtx) grant(g PlanGrant, now uint64) SummaryGrant {
 	out := SummaryGrant{
 		GrantID: g.GrantID, Role: g.Role, TokenIn: lowerAddr(g.TokenIn), TokenOut: lowerAddr(g.TokenOut),
 		MaxAmountPerTradeRaw: full.MaxAmountPerTrade, TotalBudgetRaw: full.TotalBudget, SpentRaw: g.Spent.String(),
-		Expiry: u64s(g.Expiry), Revoked: g.Revoked,
+		Expiry: u64s(g.Expiry), Revoked: g.Revoked, Invalidated: g.Invalidated,
 		Window: SummaryWindow{Max: full.MaxExecutionsPerWindow, Seconds: full.WindowSeconds},
 	}
 	var times []uint64

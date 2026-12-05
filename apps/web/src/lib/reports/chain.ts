@@ -1,3 +1,4 @@
+import { readGrantAuthority } from "../vaultSafety";
 import { getAbiItem, zeroAddress, type Address, type PublicClient } from "viem";
 import { frogVaultAbi } from "@/abi";
 import type { ChainConfig } from "@/config/chains";
@@ -11,10 +12,11 @@ const grantRevoked = getAbiItem({ abi: frogVaultAbi, name: "GrantRevoked" });
 export async function readGrantEvidence(
   client: PublicClient, config: ChainConfig, vault: Address, grantId: bigint, activity: readonly ActivityItem[], signal: AbortSignal,
 ): Promise<GrantEvidence | undefined> {
-  const grant = await client.readContract({ address: vault, abi: frogVaultAbi, functionName: "getGrant", args: [grantId] });
+  const grant = await readGrantAuthority(client, vault, grantId);
   if (same(grant.operator, zeroAddress)) return undefined;
   const evidence = { chainId: config.id, vault, grantId, operator: grant.operator };
   if (!grant.revoked) return evidence;
+  if (grant.invalidated) return { ...evidence, revokedAt: null };
 
   const candidateBlocks = [
     ...new Set(

@@ -88,11 +88,12 @@ it("retains dormant authority in the complete pinned Replace grant set", async (
   const grants = [live, { ...live, spent: 100n }, { ...live, revoked: true }, { ...live, expiry: nowSeconds },
     { ...live, expiry: nowSeconds - 1n }, { ...live, operator: owner }];
   expect(grants.slice(0, 5).map((grant) => isLivePermit(grant, nowSeconds))).toEqual([true, true, false, false, false]);
-  const readContract = vi.fn(async ({ args }: { args: readonly [bigint] }) => grants[Number(args[0] - 1n)]);
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args: readonly [bigint] }) =>
+    functionName === "grantInvalidated" ? false : grants[Number(args[0] - 1n)]);
   const client = { readContract } as unknown as PublicClient;
   await expect(readLiveHireGrantIds(client, { vault, operator, snapshot: { blockNumber: 100n, nowSeconds, firstGrantId: 7n } }))
     .resolves.toEqual([1n, 2n]);
-  expect(readContract).toHaveBeenCalledTimes(6);
+  expect(readContract.mock.calls.filter(([{ functionName }]) => functionName === "getGrant")).toHaveLength(6);
   expect(readContract.mock.calls.every(([request]) => Reflect.get(request, "blockNumber") === 100n)).toBe(true);
 });
 
@@ -159,6 +160,7 @@ it("finds the newest active grant for a settings-only update and skips revoked o
     };
     if (functionName === "latestRoundData") return [1n, 100n, 0n, now - 1n, 1n];
     if (functionName === "isAdapterEnabled") return true;
+    if (functionName === "grantInvalidated") return false;
     expect(functionName).toBe("getGrant");
     const id = args?.[0];
     return {

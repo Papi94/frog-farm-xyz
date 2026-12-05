@@ -261,3 +261,57 @@ func TestReportRecordShape(t *testing.T) {
 		t.Errorf("unexpected members: %v", m)
 	}
 }
+
+func TestTokenWeakeningPermanentlyInvalidatesOnlyOlderGrantsThatUseIt(t *testing.T) {
+	v := it.VectorVault
+	op := it.DevAddress(t, 1)
+	dir := t.TempDir()
+	s := open(t, dir)
+	first := chainHistory(t)[0]
+	if err := s.CommitChain(first, false); err != nil {
+		t.Fatal(err)
+	}
+	cancel := tx(55)
+	if err := s.CommitChain(store.ChainBatch{From: 13, To: 15, ToHash: it.BlockHash(15), Logs: []store.RawLog{
+		it.GrantCreated(t, v, 2, op, tokenB, target, it.At{Block: 13, Time: 1015, Tx: tx(54)}),
+		it.TokenProtectionWeakened(t, v, tokenA, 3, it.At{Block: 14, Time: 1020, Tx: cancel}),
+		it.TokenProtectionWeakened(t, v, tokenA, 3, it.At{Block: 14, Time: 1020, Index: 1, Tx: cancel}),
+		it.GrantCreated(t, v, 3, op, tokenA, tokenB, it.At{Block: 14, Time: 1020, Index: 2, Tx: cancel}),
+		it.TokenSet(t, v, tokenA, feed, it.At{Block: 15, Time: 1030, Tx: tx(56)}),
+	}}, false); err != nil {
+		t.Fatal(err)
+	}
+	check := func(snapshot *store.Store) {
+		t.Helper()
+		g, ok := snapshot.Grant(v, "1")
+		if !ok || !g.Revoked || !g.Invalidated || g.RevokedAt != 1020 || g.RevokedTx == nil || *g.RevokedTx != cancel {
+			t.Fatalf("expected permanent invalidation: %+v", g)
+		}
+		for _, id := range []string{"2", "3"} {
+			if grant, ok := snapshot.Grant(v, id); !ok || grant.Revoked || grant.Invalidated {
+				t.Fatalf("grant %s outside cutoff/token scope: %+v", id, grant)
+			}
+		}
+		page, ok, err := snapshot.Activity(v, "", 10)
+		if !ok || err != nil {
+			t.Fatalf("activity: %v %v", ok, err)
+		}
+		var count int
+		for _, item := range page.Items {
+			if row, ok := item.(*store.ActivityInvalidation); ok {
+				count++
+				if row.GrantCount != 1 || len(row.Grants) != 1 || row.Grants[0] != "1" {
+					t.Fatalf("invalidation row: %+v", row)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("expected one invalidation row for the hire transaction, got %d", count)
+		}
+	}
+	check(s)
+	s.Close()
+	s = open(t, dir)
+	defer s.Close()
+	check(s)
+}
