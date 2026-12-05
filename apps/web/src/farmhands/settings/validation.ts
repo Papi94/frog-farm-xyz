@@ -1,7 +1,10 @@
 import { zeroAddress } from "viem";
 import { DEFAULT_MAX_FEED_AGE_SECONDS, DEFAULT_SPREAD_BPS } from "@/config/chains";
 import { formatTokenAmount, parseAmount } from "@/lib/format";
-import { DEFAULT_MAX_SLIPPAGE_BPS, isMainnet, MAX_SLIPPAGE_BPS, priceBound, UNBOUNDED_PRICE_MESSAGE } from "@/lib/priceCheck";
+import {
+  DEFAULT_MAX_SLIPPAGE_BPS, isMainnet, MAX_SLIPPAGE_BPS, ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards,
+  oracleRequiredGuards, priceBound, UNBOUNDED_PRICE_MESSAGE, unboundedPriceSeverity, unboundedPriceText, type GuardProfile,
+} from "@/lib/priceCheck";
 import { object } from "@/lib/reports/json";
 import type { BasketAssetIntent } from "./basket";
 import {
@@ -260,6 +263,36 @@ export function oracleRequiredAssetPaths(settings: FarmhandSettings, permit: Set
   const required = new Set(requiredGuards.map((a) => a.toLowerCase()));
   return checkOffGrantPaths(settings.stable, assets, buys, sells, permit,
     (grant) => grant.adapter !== undefined && required.has(grant.adapter.toLowerCase()));
+}
+
+export type PermitPriceCheck = {
+  code: "oracle-check-required" | "unbounded-price";
+  severity: "blocking" | "warning";
+  path: string;
+  text: string;
+};
+
+export class PermitPriceError extends Error {
+  readonly code: PermitPriceCheck["code"];
+
+  constructor(readonly check: PermitPriceCheck) {
+    super(check.text);
+    this.code = check.code;
+  }
+}
+
+/** The review policy for check-off grants, shared by hire, settings updates and renewals. */
+export function permitPriceChecks(
+  config: { id: number; guardedAdapters: readonly GuardProfile[] }, settings: FarmhandSettings, permit: SettingsPermitContext,
+): PermitPriceCheck[] {
+  const severity = unboundedPriceSeverity(config.id) === "error" ? "blocking" : "warning";
+  const required = oracleRequiredAssetPaths(settings, permit, oracleRequiredGuards(config));
+  return [
+    ...required.map((path): PermitPriceCheck => ({ code: "oracle-check-required", severity: "blocking", path, text: ORACLE_CHECK_REQUIRED_TEXT })),
+    ...unboundedPriceAssetPaths(settings, { ...permit, guardedAdapters: oracleOptionalGuards(config) })
+      .filter((path) => !required.includes(path))
+      .map((path): PermitPriceCheck => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) })),
+  ];
 }
 
 export function readFarmhandSettings(input: unknown, context: ValidationContext = {}): SettingsValidation {

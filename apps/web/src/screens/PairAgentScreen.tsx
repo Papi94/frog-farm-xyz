@@ -736,8 +736,8 @@ export function PairAgentView({
         <button type="submit" className="game-btn game-btn-gold game-btn-sm" disabled={!pasteText.trim()}>
           <Icon name="shield" /> Verify pairing link
         </button>
-        <Link className="text-link small" href="/farmhands">
-          Back to Farmhands <Icon name="arrow" />
+        <Link className="text-link small" href="/agents">
+          ← Back to Agents
         </Link>
       </div>
     </form>
@@ -827,8 +827,8 @@ export function PairAgentView({
                 </Notice>
 
                 <div className="actions">
-                  <Link className="text-link small" href="/farmhands">
-                    Back to Farmhands <Icon name="arrow" />
+                  <Link className="text-link small" href="/agents">
+                    ← Back to Agents
                   </Link>
                 </div>
               </div>

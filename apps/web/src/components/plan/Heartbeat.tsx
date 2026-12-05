@@ -192,7 +192,9 @@ export function Heartbeat({
             ? renderPlanCatalogLine("plan-starting")
             : planState === "finished"
               ? null
-              : "Latest check details are not available yet."
+              : safeProof?.status === "pending"
+                ? "Checking the latest signed check…"
+                : "Latest check details are not available yet."
       : null;
   const showInvalidFinePrint =
     !omitStartingSentence && kind === "hosted" && settingsStatus === "invalid" && Boolean(settingsInvalidCode);
