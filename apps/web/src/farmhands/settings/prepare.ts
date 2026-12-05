@@ -8,12 +8,10 @@ import { withRouteDeadline } from "@/lib/routeAvailability";
 import type { VaultCall } from "@/lib/vaultCalls";
 import { HireSpreadConfirmationError, type BasketPermit, type BasketPermitOptions } from "./basket";
 import { checkHireRoutes, hireReadClient, HIRE_READ_TIMEOUT_MS, readActiveHirePermit, readHireSnapshot, readLiveHireGrantIds, type HireCheck } from "./chainFacts";
+import { ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, oracleRequiredGuards } from "@/lib/priceCheck";
 import {
-  ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, oracleRequiredGuards, unboundedPriceSeverity, unboundedPriceText,
-} from "@/lib/priceCheck";
-import {
-  hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, unboundedPriceAssetPaths, oracleRequiredAssetPaths, type FarmhandSettings,
-  type SettingsPermitContext,
+  hireCadenceIssue, readFarmhandSettings, settingsBasket, settingsForNewHire, permitPriceChecks as unboundedPriceChecks,
+  oracleRequiredAssetPaths, type FarmhandSettings,
 } from "./validation";
 import { buildSettingsOnlyTransaction, simulateSettingsTransaction, type SettingsTransaction } from "./transaction";
 
@@ -52,23 +50,7 @@ type Request = ({ mode: "hire"; operator?: Address; replaceGrantIds?: readonly b
     ({ settings: unknown; options: BasketPermitOptions } | { draft: HireSettingsDraft; advanced?: HostedHireAdvanced }))
   | { mode: "settings-only"; settings: unknown; operator?: Address };
 
-/**
- * Price-bound checks for a permit context's price-check-off grants, by adapter:
- * - a production-profile guarded adapter refuses the swap: oracle-check-required, blocking on every chain;
- * - a plain adapter has no on-chain price bound: unbounded-price, blocking on mainnet and a plain warning on testnets;
- * - an oracle-optional guarded adapter bounds the price on-chain: nothing reported.
- * Empty without permit tokens.
- */
-export function unboundedPriceChecks(config: ChainConfig, settings: FarmhandSettings, permit: SettingsPermitContext): HirePreparationCheck[] {
-  const severity = unboundedPriceSeverity(config.id) === "error" ? "blocking" : "warning";
-  const required = oracleRequiredAssetPaths(settings, permit, oracleRequiredGuards(config));
-  return [
-    ...required.map((path): HirePreparationCheck => ({ code: "oracle-check-required", severity: "blocking", path, text: ORACLE_CHECK_REQUIRED_TEXT })),
-    ...unboundedPriceAssetPaths(settings, { ...permit, guardedAdapters: oracleOptionalGuards(config) })
-      .filter((path) => !required.includes(path))
-      .map((path): HirePreparationCheck => ({ code: "unbounded-price", severity, path, text: unboundedPriceText(config.id) })),
-  ];
-}
+export { unboundedPriceChecks };
 
 export async function prepareHireReview(scope: HireScope, request: Request): Promise<HireReview> {
   const { config, vault, account, ownerActions } = scope;

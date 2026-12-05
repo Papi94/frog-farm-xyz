@@ -9,6 +9,7 @@ import weathervaneV2Defaults from "../../../../../schemas/examples/farmhands/wea
 import vectors from "../../../../../schemas/farmhands/hire-plan-vectors.json";
 import type { GrantView } from "../chainReads";
 import { buildCanonicalSettings, createInitialHireDraft } from "../hireSettings";
+import { ORACLE_CHECK_REQUIRED_TEXT, UNBOUNDED_PRICE_MAINNET_TEXT, UNBOUNDED_PRICE_TESTNET_TEXT } from "../priceCheck";
 import { encodeTokenPair, routeHash } from "../route";
 import { buildExtendPlan, buildResumePlan, buildSetPlanEndDate, buildStopBuying, buildStopPlan, buildWithdrawEverything, signMoneyRenewal, simulateMoneyAction,
   type MoneyPlanContext } from "./builders";
@@ -70,6 +71,49 @@ it.each([
   }
 });
 
+const guardedAdapter: Address = "0x3333333333333333333333333333333333333333";
+
+function withCheckOff(chainId: number, guarded: boolean, oracleRequired = false): MoneyPlanContext {
+  const routeAdapter = guarded ? guardedAdapter : adapter;
+  return {
+    ...context,
+    config: { ...config, id: chainId, guardedAdapters: [{ address: guardedAdapter, oracleRequired }] },
+    settings: { ...settings, chainId },
+    state: {
+      ...state,
+      adapters: [{ address: routeAdapter, enabled: true }],
+      tokens: state.tokens.map((token) => token.address === asset.address
+        ? { ...token, config: { ...token.config, oracleCheckDisabled: true } } : token),
+    },
+    grants: context.grants.map((entry) => ({ ...entry, grant: { ...entry.grant, adapter: routeAdapter } })),
+  };
+}
+
+it.each([
+  ["Extend", (ctx: MoneyPlanContext) => buildExtendPlan(ctx, new Map([[buy.id, 50_000_000n]]))],
+  ["Set a new end date", (ctx: MoneyPlanContext) => buildSetPlanEndDate(ctx, expiry + 60n)],
+] as const)("%s applies the hire price-bound policy to each signed replacement", (_label, renew) => {
+  // An unrelated oracle-optional guard in the chain config must not bless the plain route.
+  expect(() => renew(withCheckOff(8453, false))).toThrow(UNBOUNDED_PRICE_MAINNET_TEXT);
+  const guarded = renew(withCheckOff(8453, true));
+  expect(guarded.priceChecks).toEqual([]);
+  expect(guarded.grants.map(({ params }) => params.adapter)).toEqual([guardedAdapter, guardedAdapter]);
+  expect(decodeSettingsTransaction(guarded.data).value).toMatchObject({ chainId: 8453 });
+
+  for (const chainId of [8453, 296]) {
+    expect(() => renew(withCheckOff(chainId, true, true))).toThrow(ORACLE_CHECK_REQUIRED_TEXT);
+  }
+  const mixed = withCheckOff(8453, true);
+  expect(() => renew({
+    ...mixed, state: { ...mixed.state, adapters: [...mixed.state.adapters, { address: adapter, enabled: true }] },
+    grants: [mixed.grants[0], { ...mixed.grants[1], grant: { ...mixed.grants[1].grant, adapter } }],
+  })).toThrow(UNBOUNDED_PRICE_MAINNET_TEXT);
+
+  expect(renew(withCheckOff(296, false)).priceChecks).toEqual([
+    { code: "unbounded-price", severity: "warning", path: "/asset", text: UNBOUNDED_PRICE_TESTNET_TEXT },
+  ]);
+});
+
 it("renews an expired term with an explicit future date and does not restore revoked or fully spent grants", () => {
   const closed = { ...context, liveGrantIds: [], state: { ...state, nowSeconds: expiry } };
   expect(buildSetPlanEndDate(closed, expiry + 60n).grants[0].params.expiry).toBe(expiry + 60n);
@@ -83,21 +127,35 @@ it("renews an expired term with an explicit future date and does not restore rev
 function renewalRPC(initialBuy = buy) {
   let currentBuy = initialBuy;
   let block = 100n;
+  let currentTokens: MoneyPlanContext["state"]["tokens"] = state.tokens;
   const getBlock = vi.fn(async () => ({ number: block, hash: numberToHex(block, { size: 32 }), timestamp: nowSeconds + block - 100n }));
-  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint] }) => {
+  const readContract = vi.fn(async ({ functionName, args }: { functionName: string; args?: readonly [bigint | Address] }) => {
     if (functionName === "owner") return owner;
     if (functionName === "nextGrantId") return 9n;
     if (functionName === "getGrant") return args?.[0] === buy.id ? currentBuy : args?.[0] === sell.id ? sell : { ...buy, operator: owner };
+    if (functionName === "getToken") return currentTokens.find(({ address }) => address === args?.[0])!.config;
     throw new Error(`Unexpected read ${functionName}`);
   });
   const call = vi.fn().mockResolvedValue({});
   const rpc = { call, getBlock, readContract, getChainId: vi.fn().mockResolvedValue(config.id) };
-  function newBlock(spent: bigint) {
+  function newBlock(spent: bigint, tokens = currentTokens) {
     currentBuy = { ...buy, spent };
+    currentTokens = tokens;
     block++;
   }
   return { client: rpc as unknown as PublicClient, call, readContract, getBlock, newBlock };
 }
+
+it("requires a fresh review if a new head introduces a testnet price warning after simulation", async () => {
+  const review = buildSetPlanEndDate(context, expiry + 60n);
+  const { client, call, readContract, newBlock } = renewalRPC();
+  call.mockImplementationOnce(async () => { newBlock(buy.spent, withCheckOff(296, false).state.tokens); });
+  const send = vi.fn();
+  await expect(signMoneyRenewal(client, review, send)).rejects.toThrow("price protection changed");
+  expect(call).toHaveBeenCalledOnce();
+  expect(readContract.mock.calls.filter(([request]) => request.functionName === "getToken")).toHaveLength(4);
+  expect(send).not.toHaveBeenCalled();
+});
 
 it.each([
   ["Extend", () => buildExtendPlan(context, new Map([[buy.id, 10_000_000n]]))],

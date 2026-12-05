@@ -12,11 +12,13 @@ import {
   deeperBuySize,
   hireCadenceIssue,
   MAX_SLIPPAGE_BPS,
+  permitPriceChecks,
   readFarmhandSettings,
   settingsBasket,
   settingsForNewHire,
   TRENCH_DIGGER_DEFAULT_EXIT,
   type FarmhandSettings,
+  type PermitPriceCheck,
   type SettingsPermitToken,
   type TrenchDiggerExit,
 } from "@/farmhands/settings/validation";
@@ -26,7 +28,7 @@ import { parseAmount } from "./format";
 import type { PermitPreset } from "./permit";
 import {
   classifyCheckOff, ORACLE_CHECK_REQUIRED_TEXT, oracleOptionalGuards, priceBound, priceCheckOffLine, unboundedPriceSeverity,
-  unboundedPriceText, type PriceBound, type PriceCheckState,
+  unboundedPriceText, type GuardProfile, type PriceBound, type PriceCheckState,
 } from "./priceCheck";
 import type { RouteAvailability } from "./routeAvailability";
 import type { WizardForm } from "./wizard";
@@ -598,9 +600,13 @@ type RenewPlanInput = GrantValidationContext & {
   mode: "renew"; vault: Address; chainId: number; stableDecimals: number;
   settings: unknown; grants: readonly GrantParamsInput[]; revokeGrantIds: readonly bigint[];
   permitTokens: readonly SettingsPermitToken[];
+  guardedAdapters: readonly GuardProfile[];
 };
 export type SignedHirePlan = BasketPermit & {
   settings: FarmhandSettings; firstGrantId: bigint; revokedGrantIds: readonly bigint[];
+};
+type SignedRenewPlan = {
+  transaction: SettingsTransaction; settings: FarmhandSettings; priceChecks: PermitPriceCheck[];
 };
 
 function checkedSettings(raw: unknown, chainId: number, stableDecimals: number): FarmhandSettings {
@@ -611,17 +617,26 @@ function checkedSettings(raw: unknown, chainId: number, stableDecimals: number):
 }
 
 export function validateSignedPlanGrants(settings: FarmhandSettings, grants: readonly GrantParamsInput[], now: bigint, stableDecimals: number,
-  tokens?: readonly SettingsPermitToken[]) {
-  const validated = readFarmhandSettings(settings, { chainId: settings.chainId, now: Number(now), stableDecimals, tokens,
-    grants: grants.map((grant, i) => ({ grantId: String(i + 1), in: grant.tokenIn, out: grant.tokenOut,
+  tokens?: readonly SettingsPermitToken[], guardedAdapters: readonly GuardProfile[] = []): PermitPriceCheck[] {
+  const profile = { id: settings.chainId, guardedAdapters };
+  const permit = { chainId: settings.chainId, now: Number(now), stableDecimals, tokens, guardedAdapters: oracleOptionalGuards(profile),
+    grants: grants.map((grant, i) => ({ grantId: String(i + 1), in: grant.tokenIn, out: grant.tokenOut, adapter: grant.adapter,
       maxAmountPerTrade: grant.maxAmountPerTrade.toString(), totalBudget: grant.totalBudget.toString(), expiry: Number(grant.expiry),
-      revoked: false, maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds })) });
-  if (!validated.ok) throw new Error(validated.issues[0].message);
+      revoked: false, maxExecutionsPerWindow: grant.maxExecutionsPerWindow, windowSeconds: grant.windowSeconds })) };
+  const validated = readFarmhandSettings(settings, permit);
+  const priceChecks = permitPriceChecks(profile, settings, permit);
+  const blockedPrice = priceChecks.find(({ severity }) => severity === "blocking");
+  if (!validated.ok) {
+    const issue = validated.issues[0];
+    throw new Error(issue.code === "unbounded-price" && blockedPrice ? blockedPrice.text : issue.message);
+  }
+  if (blockedPrice) throw new Error(blockedPrice.text);
+  return priceChecks;
 }
 
 export function buildSignedHirePlan(input: HirePlanInput): SignedHirePlan;
-export function buildSignedHirePlan(input: RenewPlanInput): { transaction: SettingsTransaction; settings: FarmhandSettings };
-export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput) {
+export function buildSignedHirePlan(input: RenewPlanInput): SignedRenewPlan;
+export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput): SignedHirePlan | SignedRenewPlan {
   if (input.mode === "renew") {
     const settings = checkedSettings(input.settings, input.chainId, input.stableDecimals);
     if (!input.grants.length) throw new Error("Choose at least one plan grant to renew.");
@@ -629,10 +644,10 @@ export function buildSignedHirePlan(input: HirePlanInput | RenewPlanInput) {
       const errors = validateGrant(grant, input);
       if (errors.length) throw new Error(errors[0]);
     }
-    validateSignedPlanGrants(settings, input.grants, input.nowSeconds, input.stableDecimals, input.permitTokens);
+    const priceChecks = validateSignedPlanGrants(settings, input.grants, input.nowSeconds, input.stableDecimals, input.permitTokens, input.guardedAdapters);
     const calls = input.revokeGrantIds.length ? [replacementRevokeCall(input.revokeGrantIds)] : [];
     calls.push({ functionName: "grant", data: encodeGrant(input.grants) });
-    return { settings, transaction: buildSettingsTransaction(input.vault, calls, settings) };
+    return { settings, transaction: buildSettingsTransaction(input.vault, calls, settings), priceChecks };
   }
 
   const { registry, snapshot } = input;
