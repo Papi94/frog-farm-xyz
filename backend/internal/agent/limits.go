@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math/big"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -102,6 +103,10 @@ type GrantLimits struct {
 	RouteHashes []string `json:"routeHashes"`
 	Live        bool     `json:"live"`
 	Blockers    []string `json:"blockers"`
+	// AdapterKind is custom-adapter-owner-enabled for an unpinned adapter on a testnet that passed the custom-adapter
+	// rules (customadapter.go), with AdapterCodehash the keccak256 of its code; both are absent otherwise.
+	AdapterKind     string  `json:"adapterKind,omitempty"`
+	AdapterCodehash *string `json:"adapterCodehash,omitempty"`
 }
 
 // limitsState is grant_limits plus the values quote and simulate reuse.
@@ -112,8 +117,11 @@ type limitsState struct {
 	head    *types.Header
 	balance *big.Int
 	adapter *Adapter
-	// route is set only when the adapter and both tokens are pinned.
+	// route is set only when the adapter and both tokens are pinned, or for an owner-enabled custom adapter.
 	route []byte
+	// custom is set for an owner-enabled custom adapter that passed every rule; customBlock is the rule it failed.
+	custom      *customAdapter
+	customBlock string
 }
 
 type grantArgs struct {
@@ -165,6 +173,11 @@ func (a *Agent) tokenRef(addr common.Address) TokenRef {
 }
 
 func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *ToolError) {
+	return a.readLimitsRoute(ctx, id, nil)
+}
+
+// readLimitsRoute is readLimits with the caller's explicit route, used only for a custom adapter.
+func (a *Agent) readLimitsRoute(ctx context.Context, id *big.Int, routeArg []byte) (*limitsState, *ToolError) {
 	head, terr := a.head(ctx)
 	if terr != nil {
 		return nil, terr
@@ -200,6 +213,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		}
 	}
 	oracleChecked, allowed, checkOff := true, true, false
+	tokenInAllowed := false
 	for _, t := range []common.Address{g.TokenIn, g.TokenOut} {
 		cfg, err := vc.GetToken(ctx, t)
 		if err != nil {
@@ -207,6 +221,9 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		}
 		if !cfg.Allowed {
 			allowed = false
+		}
+		if t == g.TokenIn && cfg.Allowed {
+			tokenInAllowed = true
 		}
 		if !cfg.Allowed || cfg.OracleCheckDisabled {
 			oracleChecked = false
@@ -268,6 +285,37 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 			}
 		}
 	}
+	custom := !adPinned && a.o.Chain.Testnet
+	if custom {
+		ca, route, block, terr := a.resolveCustom(ctx, vc, id, g, enabled, routeArg)
+		if terr != nil {
+			return nil, terr
+		}
+		if ca != nil {
+			h := hexHash(ca.codehash)
+			o.AdapterKind, o.AdapterCodehash = CustomAdapterName, &h
+		}
+		switch {
+		case block != "":
+			st.customBlock = block
+		case !oracleChecked && allowed:
+			// No quoter serves a custom adapter: only the vault's own oracle floor bounds its price.
+			st.customBlock = BlockUnboundedPrice
+		default:
+			st.custom, st.route = ca, route
+			st.adapter = &Adapter{Name: CustomAdapterName, Address: g.Adapter, Tier: 2}
+			rh := vault.RouteHash(route)
+			r, hs := hexutil.Encode(route), rh.Hex()
+			o.Route, o.RouteHash, o.RouteAllowed = &r, &hs, true
+			// The vault allows tokenIn, so the owner chose it: its balance is read although the manifest does not pin it.
+			if !inPinned && tokenInAllowed {
+				if balance, err = a.balanceOf(ctx, g.TokenIn, a.o.Vault); err != nil {
+					return nil, fail(CodeRPCUnavailable)
+				}
+				st.balance, o.VaultTokenInBalanceRaw = balance, dec(balance)
+			}
+		}
+	}
 	var view struct {
 		RouteHashes []Hash `json:"routeHashes"`
 	}
@@ -279,7 +327,7 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 		}
 	}
 	add := func(cond bool, code string) {
-		if cond {
+		if cond && !slices.Contains(o.Blockers, code) {
 			o.Blockers = append(o.Blockers, code)
 		}
 	}
@@ -287,9 +335,13 @@ func (a *Agent) readLimits(ctx context.Context, id *big.Int) (*limitsState, *Too
 	add(g.Invalidated, vault.CodeGrantInvalidated)
 	add(o.Expired, BlockGrantExpired)
 	add(!enabled, BlockAdapterDisabled)
-	add(!o.AdapterPinned, BlockAdapterNotPinned)
-	add(!inPinned || !outPinned, BlockTokenNotPinned)
-	add(o.Route == nil, BlockRouteNotPinned)
+	if custom {
+		add(st.customBlock != "", st.customBlock)
+	} else {
+		add(!o.AdapterPinned, BlockAdapterNotPinned)
+		add(!inPinned || !outPinned, BlockTokenNotPinned)
+		add(o.Route == nil, BlockRouteNotPinned)
+	}
 	add(o.Route != nil && !o.RouteAllowed, BlockRouteNotAllowed)
 	add(!allowed, BlockTokenNotAllowed)
 	add(requireOracle && checkOff, vault.CodeOracleCheckRequired)

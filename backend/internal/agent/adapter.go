@@ -123,14 +123,39 @@ func (a *Agent) proposeAdapter(ctx context.Context, args json.RawMessage) (any, 
 		Adapter: hexAddr(adapter), RouteEncoding: in.RouteEncoding, RouteVectors: len(in.RouteVectors),
 		Pairs: []AdapterPair{}, Submission: Submission{Status: SubmitPracticeSkipped},
 	}
+	cr, ok := a.o.RPC.(codeReader)
+	if !ok {
+		return nil, fail(CodeRPCUnavailable)
+	}
+	// A pair token is a pinned token or, on a testnet, any deployed contract: an agent-built adapter may trade tokens
+	// the owner adds to the vault for it (setTokens), such as Aave's aTokens.
+	tokenOK := func(ctx context.Context, t common.Address) (bool, *ToolError) {
+		if _, pinned := c.Token(t); pinned {
+			return true, nil
+		}
+		if !c.Testnet || t == a.o.Vault || t == adapter {
+			return false, nil
+		}
+		code, err := cr.CodeAt(ctx, t, nil)
+		if err != nil {
+			return false, fail(CodeRPCUnavailable)
+		}
+		return len(code) > 0, nil
+	}
 	for i, p := range in.Pairs {
 		tin, tout := common.HexToAddress(p.TokenIn), common.HexToAddress(p.TokenOut)
 		field := "/pairs/" + itoa(i)
-		if _, ok := c.Token(tin); !ok {
-			return nil, &ToolError{Code: CodeTokenNotPinned, Field: field + "/tokenIn"}
-		}
-		if _, ok := c.Token(tout); !ok {
-			return nil, &ToolError{Code: CodeTokenNotPinned, Field: field + "/tokenOut"}
+		for _, side := range []struct {
+			t     common.Address
+			field string
+		}{{tin, field + "/tokenIn"}, {tout, field + "/tokenOut"}} {
+			good, terr := tokenOK(ctx, side.t)
+			if terr != nil {
+				return nil, terr
+			}
+			if !good {
+				return nil, &ToolError{Code: CodeTokenNotPinned, Field: side.field}
+			}
 		}
 		pair := byo.AdapterPair{TokenIn: tin, TokenOut: tout}
 		if tin == tout || slices.Contains(pairs, pair) {
@@ -151,10 +176,6 @@ func (a *Agent) proposeAdapter(ctx context.Context, args json.RawMessage) (any, 
 		vectors = append(vectors, b)
 	}
 
-	cr, ok := a.o.RPC.(codeReader)
-	if !ok {
-		return nil, fail(CodeRPCUnavailable)
-	}
 	head, terr := a.head(ctx)
 	if terr != nil {
 		return nil, terr
@@ -199,6 +220,10 @@ func (a *Agent) proposeAdapter(ctx context.Context, args json.RawMessage) (any, 
 	out.Operator, out.Proposer = hexAddr(*op), hexAddr(*op)
 	out.Nonce, out.IssuedAt, out.ExpiresAt = u64(nonce), u64(p.IssuedAt), u64(p.ExpiresAt)
 	out.BasedOnBlock, out.StateHash, out.PayloadHash = u64(p.BasedOnBlock), hexHash(p.StateHash), hexHash(p.PayloadHash)
+	// Kept for execute_trade's custom-adapter rules: the codehash this agent proposed and its route vectors.
+	if terr := a.saveAdapterProposal(adapter, request); terr != nil {
+		return nil, terr
+	}
 	if a.o.Practice {
 		return out, nil
 	}
