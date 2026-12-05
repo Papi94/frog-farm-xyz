@@ -42,7 +42,7 @@ func settings(extra map[string]string) string {
 	first := true
 	for _, k := range []string{"schemaVersion", "farmhand", "rulebook", "chainId", "stable", "asset", "maDays", "hysteresisPct",
 		"riskOnSharePct", "rebalanceBandPct", "lossParkPct", "onPark", "resumeNonce", "fillCostAlertBps", "decisionModel",
-		"modelThresholdPct", "newsGate"} {
+		"modelThresholdPct", "newsGate", "exitBeforeExpiry", "maxSlippageBps"} {
 		v, ok := fields[k]
 		if !ok {
 			continue
@@ -194,7 +194,8 @@ func reason(o sdk.Outcome, c sdk.Code) (sdk.Reason, bool) {
 
 func TestRegisteredOnRoster(t *testing.T) {
 	s, ok := sdk.Lookup(Name)
-	if !ok || !s.Roster || !s.Sells || s.Rulebook != "regime-switch-2.0.0" || s.Settings.Schema() != "weathervane.v2" {
+	if !ok || !s.Roster || !s.Sells || s.Rulebook != "regime-switch-2.0.0" || s.Settings.Schema() != SettingsSchema ||
+		!sdk.CodecReads(s.Settings, SettingsSchemaV2) {
 		t.Fatalf("spec = %+v", s)
 	}
 	for _, n := range s.Signals {

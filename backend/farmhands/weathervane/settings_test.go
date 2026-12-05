@@ -3,24 +3,23 @@ package weathervane
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/Papi94/frog-farm-xyz/backend/farmhand/sdk"
 )
 
-// schemaPath is the shared weathervane.v2 settings schema and fixtureDir its shared fixtures, which
-// backend/internal/settings and the browser validators also read. This test keeps the Go decoder and the schema in
-// agreement on every fixture.
-const (
-	schemaPath = "../../../schemas/farmhands/weathervane.v2.schema.json"
-	fixtureDir = "../../../schemas/examples/farmhands/weathervane.v2"
-)
+// These fixtures are also read by the settings verifier and the browser validators.
+const fixtureRoot = "../../../schemas/examples/farmhands"
 
-func compileSchema(t *testing.T) *jsonschema.Schema {
+func compileSchema(t *testing.T, id string) *jsonschema.Schema {
 	t.Helper()
-	abs, err := filepath.Abs(schemaPath)
+	abs, err := filepath.Abs(filepath.Join("../../../schemas/farmhands", id+".schema.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +33,9 @@ func compileSchema(t *testing.T) *jsonschema.Schema {
 	return s
 }
 
-func readDir(t *testing.T, dir string) map[string][]byte {
+func readDir(t *testing.T, id, dir string) map[string][]byte {
 	t.Helper()
+	fixtureDir := filepath.Join(fixtureRoot, id)
 	entries, err := os.ReadDir(filepath.Join(fixtureDir, dir))
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +65,13 @@ func readDir(t *testing.T, dir string) map[string][]byte {
 }
 
 func TestSettingsAgreeWithSchema(t *testing.T) {
-	s := compileSchema(t)
+	for _, id := range []string{SettingsSchemaV2, SettingsSchema} {
+		t.Run(id, func(t *testing.T) { testSettingsAgreeWithSchema(t, id) })
+	}
+}
+
+func testSettingsAgreeWithSchema(t *testing.T, id string) {
+	s := compileSchema(t, id)
 	validate := func(b []byte) error {
 		inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
 		if err != nil {
@@ -74,7 +80,7 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 		return s.Validate(inst)
 	}
 	for dir, wantSchema := range map[string]bool{"valid": true, "invalid": false, "rules": true} {
-		for name, b := range readDir(t, dir) {
+		for name, b := range readDir(t, id, dir) {
 			t.Run(dir+"/"+name, func(t *testing.T) {
 				serr := validate(b)
 				_, derr := DecodeSettings(b)
@@ -94,6 +100,7 @@ func TestSettingsAgreeWithSchema(t *testing.T) {
 }
 
 func TestSettingsDecode(t *testing.T) {
+	fixtureDir := filepath.Join(fixtureRoot, SettingsSchemaV2)
 	b, _ := os.ReadFile(filepath.Join(fixtureDir, "valid/hysteresis-fraction.json"))
 	s, err := DecodeSettings(b)
 	if err != nil {
@@ -127,4 +134,34 @@ func TestSettingsDecode(t *testing.T) {
 	if _, err := DecodeSettings(append(b[:len(b)-2:len(b)-2], []byte(`, "maDays": 60}`)...)); err == nil {
 		t.Fatal("repeated member accepted")
 	}
+}
+
+// A v3 hire may combine the final-day exit with an explicit slippage limit: the runner bounds the exit's minimum
+// output by that limit below a fresh venue quote (package minout), so the exit still sells.
+func TestV3SlippageLimitWithFinalDayExit(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(fixtureRoot, SettingsSchema, "valid/exit-slippage-limit.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeSettings(b)
+	if err != nil || decoded.MaxSlippageBps != 45 || !decoded.ExitBeforeExpiry {
+		t.Fatalf("v3 slippage: %+v %v", decoded, err)
+	}
+	eng, err := sdk.NewEngine(Spec(), b, sdk.Options{})
+	if err != nil || eng.MaxSlippageBps() != 45 {
+		t.Fatalf("engine slippage limit: %v", err)
+	}
+	b, err = os.ReadFile(filepath.Join(fixtureRoot, SettingsSchema, "valid/exit-before-expiry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded, err = DecodeSettings(b); err != nil || decoded.MaxSlippageBps != sdk.DefaultMaxSlippageBps {
+		t.Fatalf("v3 default slippage: %+v %v", decoded, err)
+	}
+	set := settings(map[string]string{"schemaVersion": `"3"`, "exitBeforeExpiry": "true", "maxSlippageBps": "45"})
+	market := mkt(now, stayOn).AssetBalance(big.NewInt(100_000)).Edit(func(s *sdk.Snapshot) { s.Asset.Sell.Expiry = now.Add(time.Hour) })
+	wantTrade(t, eval(t, set, market), sdk.ActionSell, big.NewInt(capSats), CodeExpiryExit, "")
+	// With the asset's price check off, the slippage limit is the exit's only bound, and the exit still sells.
+	off := market.Edit(func(s *sdk.Snapshot) { s.Asset.Token.OracleCheckDisabled = true })
+	wantTrade(t, eval(t, set, off), sdk.ActionSell, big.NewInt(capSats), CodeExpiryExit, "")
 }

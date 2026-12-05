@@ -65,6 +65,7 @@ export interface SummaryPlanSettings {
   hash: string;
   exit?: TrenchDiggerExit;
   onPark?: "hold" | "exit-to-cash";
+  exitBeforeExpiry?: boolean;
 }
 
 export type PlanState = "starting" | "running" | "parked" | "finished";

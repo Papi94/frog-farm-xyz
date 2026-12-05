@@ -204,6 +204,8 @@ export interface PlanSettingsSummary {
   hash: Hex | string;
   exit?: PlanExitRule;
   onPark?: "hold" | "exit-to-cash";
+  /** Weathervane v3 only: the owner's final-day exit choice. */
+  exitBeforeExpiry?: boolean;
 }
 
 export interface PlanBlockTime {

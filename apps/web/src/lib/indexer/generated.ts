@@ -158,6 +158,7 @@ export type VaultSummaryPlan = {
     exit?: VaultSummaryExit;
     onPark?: "hold" | "exit-to-cash";
     maxSlippageBps?: number;
+    exitBeforeExpiry?: boolean;
   } | null;
   hiredAt: VaultSummaryBlockTime;
   state: "starting" | "running" | "parked" | "finished";
