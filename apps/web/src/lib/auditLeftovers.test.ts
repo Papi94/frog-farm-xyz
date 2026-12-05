@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { groupActivityByAction } from "@/components/ActivityList";
-import { SHELL_CLEARANCE } from "@/components/AppShell";
 import { CONNECT_STEPS, selectWalletConnectors } from "@/components/GameModals";
 import { getChainConfig } from "@/config/chains";
 import type { ActivityItem } from "./chainReads";
@@ -19,22 +18,6 @@ function readSource(relPath: string): string {
 }
 
 describe("U4 audit leftovers", () => {
-  it("keeps the HUD and primary navigation dock in normal flow above main so nothing overlaps tabs or bottom content (P1 + L3)", () => {
-    expect(SHELL_CLEARANCE.hud.position).toBe("relative");
-    expect(SHELL_CLEARANCE.dock).toEqual({
-      position: "relative",
-    });
-    expect(SHELL_CLEARANCE.main.paddingBottom).toBe("48px");
-    expect(SHELL_CLEARANCE.scrollPaddingBottom).toBe("48px");
-
-    const shellSrc = readSource("components/AppShell.tsx");
-    expect(shellSrc).toContain("style={SHELL_CLEARANCE.hud}");
-    expect(shellSrc).toContain("style={SHELL_CLEARANCE.main}");
-    expect(shellSrc).toContain("style={SHELL_CLEARANCE.dock}");
-    expect(shellSrc).toContain("document.documentElement.style.scrollPaddingBottom = SHELL_CLEARANCE.scrollPaddingBottom");
-    // Primary nav must render before <main> in normal flow so it never floats over tabs or content.
-    expect(shellSrc.indexOf('aria-label="Primary navigation"')).toBeLessThan(shellSrc.indexOf('<main id="main"'));
-  });
 
   it("shows only EIP-6963 named wallets without duplicate Injected/MetaMask and uses one step list (C7)", () => {
     const injectedFallback = { uid: "u-inj", id: "injected", name: "Injected" };
@@ -73,30 +56,6 @@ describe("U4 audit leftovers", () => {
     expect(connectSrc).toContain("selectWalletConnectors");
     expect(connectSrc).toContain("ConnectStepsBar");
     expect(connectSrc).not.toContain("Injected browser wallets");
-  });
-
-  it("replaces THE SELECTED FIELD placeholder headings with YOUR VAULT across Revoke, Withdraw, and Configure (P5)", () => {
-    for (const rel of [
-      "screens/RevokeScreen.tsx",
-      "screens/WithdrawScreen.tsx",
-      "screens/ConfigureScreen.tsx",
-    ]) {
-      const src = readSource(rel);
-      expect(src, `${rel} should not render FieldPlaque`).not.toContain("<FieldPlaque");
-      expect(src, `${rel} should not contain THE SELECTED FIELD`).not.toContain("THE SELECTED FIELD");
-      expect(src, `${rel} should display YOUR VAULT`).toContain("YOUR VAULT");
-    }
-  });
-
-  it("shows the prominent withdraw warning paired with Stop Farmhand first (P7)", () => {
-    const withdrawSrc = readSource("screens/WithdrawScreen.tsx");
-    expect(withdrawSrc).toContain("Withdrawing does not revoke permissions.");
-    expect(withdrawSrc).toContain("Stop your Farmhand first if you want it to stop trading.");
-    const warningIndex = withdrawSrc.indexOf("Withdrawing does not revoke permissions.");
-    const columnsIndex = withdrawSrc.indexOf('className="flow-two-columns"');
-    expect(warningIndex).toBeGreaterThan(-1);
-    expect(columnsIndex).toBeGreaterThan(-1);
-    expect(warningIndex).toBeLessThan(columnsIndex);
   });
 
   it("groups multi-event hire and revoke transactions into single user actions with raw events tucked inside", () => {

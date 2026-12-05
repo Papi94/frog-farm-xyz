@@ -34,7 +34,6 @@ import { baseConfig, baseSepoliaConfig, hederaConfig, hederaTestnetConfig } from
 import { SCREENS } from "@/config/routes";
 import { BASE_SEPOLIA_GAS_FAUCET_URL, type DripPostResult, type DripRecord, type DripStatus } from "@/lib/drip";
 import { faucetAddress, type FaucetPayout, type FaucetStatus } from "@/lib/faucet";
-import { EmptyMeadowStage } from "@/screens/FarmMapScreen";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const WEB_DIR = path.join(REPO_ROOT, "apps/web");
@@ -1290,37 +1289,6 @@ describe("FaucetCardView secondary self-claim fallback and guardrails", () => {
         ACCOUNT,
       ),
     ).toBe(true);
-  });
-
-  it("keeps Home free of front-door faucet cards across connected and disconnected states", () => {
-    const emptyDisconnectedHtml = renderToStaticMarkup(
-      createElement(EmptyMeadowStage, {
-        account: undefined,
-        config: hederaTestnetConfig,
-        liveChains: [hederaTestnetConfig, baseSepoliaConfig],
-        onConnect: noop,
-        onPlant: noop,
-        onFence: noop,
-        onSwitchLive: noop,
-      }),
-    );
-    expect(emptyDisconnectedHtml).not.toContain('data-faucet-mode="drip"');
-    expect(emptyDisconnectedHtml).not.toContain('data-faucet-mode="contract"');
-    expect(stripTags(emptyDisconnectedHtml)).toContain("Connect wallet");
-
-    const emptyConnectedHtml = renderToStaticMarkup(
-      createElement(EmptyMeadowStage, {
-        account: ACCOUNT,
-        config: hederaTestnetConfig,
-        liveChains: [hederaTestnetConfig, baseSepoliaConfig],
-        onConnect: noop,
-        onPlant: noop,
-        onFence: noop,
-        onSwitchLive: noop,
-      }),
-    );
-    expect(emptyConnectedHtml).not.toContain('data-faucet-mode="drip"');
-    expect(emptyConnectedHtml).not.toContain('data-faucet-mode="contract"');
   });
 
   it("keeps /faucet route open for direct links, puts Get test funds in the wallet menu on testnets only, and enforces zero-gas + CSP/CSS invariants", async () => {

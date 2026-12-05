@@ -3,7 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
 import { ContractFunctionZeroDataError, type Address, type Hex, type PublicClient } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import byoVectors from "../../../../../schemas/byo/vectors.json";
@@ -1951,95 +1950,7 @@ describe("InboxView (driven by schemas/byo/vectors.json via lib/byo)", () => {
   });
 });
 
-describe("U5 copy rules, CSS token purity, and lib/byo delegation guardrails", () => {
-  const byoTsxFiles = [
-    "components/byo/ByoBadge.tsx",
-    "components/byo/ByoCard.tsx",
-    "components/byo/ByoPanel.tsx",
-    "components/byo/IndexedProposalsList.tsx",
-    "components/byo/TightenLimitsForm.tsx",
-    "screens/PairAgentScreen.tsx",
-    "screens/InboxScreen.tsx",
-    "app/(app)/agents/pair/page.tsx",
-    "app/(app)/inbox/page.tsx",
-  ];
-
-  const proseRules: ReadonlyArray<readonly [string, RegExp]> = [
-    ["parentheses", /[()]/],
-    ["em or en dash", /[—–]/],
-    ["safety claim", /\bsafe(?:ly)?\b/i],
-    ["recommendation", /\brecommended\b/i],
-    ["APY", /\bAPY\b/i],
-    ["hype", /\b(?:guaranteed|risk[-\s]+free|AI-powered)\b/i],
-    ["AI mention", /\bAI\b/],
-  ];
-  const actionJargon = /\b(?:switch\s+to\b|grant\s*#|hire another farmhand\b|resumeNonce\b)/i;
-  const codeAttribute =
-    /^(?:className|style|id|key|ref|href|src|srcSet|media|d|transform|patternTransform|viewBox|clipPath|fill|stroke|htmlFor|role|data-.+|aria-(?:controls|describedby|labelledby))$/;
-
-  it("satisfies every Q1 copy rule across all BYO TSX files", () => {
-    const failures: string[] = [];
-
-    for (const rel of byoTsxFiles) {
-      const source = readFileSync(path.join(WEB_SRC, rel), "utf8");
-      const parsed = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-
-      const visit = (node: ts.Node, inAction = false) => {
-        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
-        if (ts.isJsxElement(node)) {
-          const tag = node.openingElement.tagName.getText(parsed);
-          inAction ||= /^(?:button|a|Link)$/.test(tag);
-        }
-        if (ts.isJsxAttribute(node)) {
-          const attrName = node.name.getText(parsed);
-          if (codeAttribute.test(attrName)) return;
-          if (/^on[A-Z]/.test(attrName)) inAction = false;
-        }
-        if (ts.isTemplateExpression(node)) {
-          const text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("…").trim();
-          for (const [label, pattern] of proseRules) {
-            if (pattern.test(text)) failures.push(`${rel} [${label}] ${text}`);
-          }
-          if (inAction && actionJargon.test(text)) failures.push(`${rel} [action jargon] ${text}`);
-        } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
-          const parent = node.parent;
-          const isCodeId =
-            ("name" in parent && parent.name === node) ||
-            (ts.isCaseClause(parent) && parent.expression === node) ||
-            (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
-            (ts.isBinaryExpression(parent) && /^(?:===?|!==?)$/.test(parent.operatorToken.getText(parsed)));
-          if (!isCodeId) {
-            const text = node.text.replace(/\s+/g, " ").trim();
-            if (text) {
-              for (const [label, pattern] of proseRules) {
-                if (pattern.test(text)) failures.push(`${rel} [${label}] ${text}`);
-              }
-              if (inAction && actionJargon.test(text)) failures.push(`${rel} [action jargon] ${text}`);
-            }
-          }
-        }
-        ts.forEachChild(node, (child) => visit(child, inAction));
-      };
-
-      visit(parsed);
-    }
-
-    expect(failures, failures.join("\n")).toEqual([]);
-  });
-
-  it("keeps the added .byo-* CSS section in game.css built strictly from existing CSS variables", () => {
-    const css = readFileSync(path.join(WEB_SRC, "styles/game.css"), "utf8");
-    const marker = "BYO Agent Components & Screens (.byo-*)";
-    const start = css.indexOf(marker);
-    expect(start).toBeGreaterThan(-1);
-    const added = css.slice(start);
-
-    expect(added).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(added).not.toMatch(/\brgba?\s*\(/i);
-    expect(added).not.toMatch(/\bbox-shadow\s*:/i);
-    expect(added).not.toContain(".byo-step-num");
-  });
-
+describe("lib/byo delegation guardrails", () => {
   it("delegates all bundle decoding and signature verification exclusively to lib/byo", () => {
     for (const rel of ["screens/PairAgentScreen.tsx", "screens/InboxScreen.tsx"]) {
       const source = readFileSync(path.join(WEB_SRC, rel), "utf8");

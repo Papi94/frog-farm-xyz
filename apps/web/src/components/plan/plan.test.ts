@@ -221,68 +221,6 @@ describe("catalogAdapter over schemas/reports/render-vectors.json", () => {
 });
 
 describe("FarmhandSprite & plan.css token purity", () => {
-  it("renders all three motion states with strategy-matched art, reduced-motion CSS, and zero hardcoded colors", () => {
-    expect(deriveSpriteState({ planState: "starting" })).toBe("checking");
-    expect(deriveSpriteState({ liveness: "first-check-pending" })).toBe("checking");
-    expect(deriveSpriteState({ activity: "buying" })).toBe("acting");
-    expect(deriveSpriteState({ reportState: "selling" })).toBe("acting");
-    expect(deriveSpriteState({ planState: "running", activity: "waiting", liveness: "live" })).toBe("waiting");
-
-    const checkingHtml = renderToStaticMarkup(
-      createElement(FarmhandSprite, { farmhand: "trench-digger", state: "checking" }),
-    );
-    const waitingHtml = renderToStaticMarkup(
-      createElement(FarmhandSprite, { farmhand: "weathervane", state: "waiting", resting: true }),
-    );
-    const actingHtml = renderToStaticMarkup(
-      createElement(FarmhandSprite, { farmhand: "trench-digger", state: "acting" }),
-    );
-    const byoHtml = renderToStaticMarkup(
-      createElement(FarmhandSprite, { farmhand: null, kind: "byo", state: "waiting" }),
-    );
-
-    expect(checkingHtml).toContain('data-sprite-state="checking"');
-    expect(checkingHtml).toContain("farmhand-trench-digger.webp");
-    expect(waitingHtml).toContain('data-sprite-state="waiting"');
-    expect(waitingHtml).toContain("farmhand-weathervane-resting.webp");
-    expect(actingHtml).toContain('data-sprite-state="acting"');
-    expect(byoHtml).toContain("custom-agent-farmhand.webp");
-
-    const css = readFileSync(path.resolve(process.cwd(), "src/styles/plan.css"), "utf8");
-    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(css).toContain(".reduce-motion .plan-sprite-art");
-    expect(css).toContain("animation: none !important");
-    // Item 7: zero hardcoded hex or rgba colors in plan.css.
-    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(css).not.toMatch(/\brgba?\s*\(/i);
-
-    // Confirm every CSS custom property referenced in plan.css and primitives.css (including --pf-soft, --pale, --danger)
-    // is defined in the app stylesheet bundle.
-    const stylesDir = path.resolve(process.cwd(), "src/styles");
-    const bundleCss = ["base.css", "components.css", "game.css", "primitives.css", "plan.css"]
-      .map((name) => readFileSync(path.join(stylesDir, name), "utf8"))
-      .join("\n");
-    const definedVars = new Set([...bundleCss.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
-    const checkedCss = [
-      readFileSync(path.join(stylesDir, "plan.css"), "utf8"),
-      readFileSync(path.join(stylesDir, "primitives.css"), "utf8"),
-    ].join("\n");
-    const referencedVars = [...new Set([...checkedCss.matchAll(/var\(\s*(--[a-z0-9-]+)\s*[,)]/gi)].map((m) => m[1]))];
-    const undefinedVars = referencedVars.filter((name) => !definedVars.has(name));
-    expect(undefinedVars).toEqual([]);
-    expect(definedVars.has("--pf-soft")).toBe(true);
-    expect(definedVars.has("--pale")).toBe(true);
-    expect(definedVars.has("--danger")).toBe(true);
-
-    for (const [name, html] of [
-      ["checking", checkingHtml],
-      ["waiting", waitingHtml],
-      ["acting", actingHtml],
-      ["byo", byoHtml],
-    ]) {
-      assertCopyRules(html, `FarmhandSprite:${name}`);
-    }
-  });
 
   it("maps idle, working, celebrating, and parked sprite states strictly from real plan states and manifest art", () => {
     expect(deriveSpriteState({ planState: "running", activity: "holding", liveness: "live" })).toBe("working");

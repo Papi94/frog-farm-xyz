@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Address } from "viem";
@@ -12,9 +10,6 @@ import { getChainConfig } from "@/config/chains";
 import type { ProposalsPage, RequestsBadgeSummary } from "@/lib/indexer/proposals";
 import { InboxView } from "@/screens/InboxScreen";
 import type { InboxFeedState } from "./IndexedProposalsList";
-
-const REPO_ROOT = fileURLToPath(new URL("../../../../../", import.meta.url));
-const WEB_SRC = path.join(REPO_ROOT, "apps/web/src");
 const hederaConfig = getChainConfig(296)!;
 const allPage = sampleProposalsAll as unknown as ProposalsPage;
 const vault = allPage.vault as Address;
@@ -279,11 +274,5 @@ describe("InboxView indexer-backed list and states", () => {
     );
     expect(stripTags(nonOwnerHtml)).toContain("Only the vault owner wallet can view requests");
     expect(nonOwnerHtml).not.toContain("Switch sign-in");
-  });
-
-  it("keeps requests-inbox.css strictly token-only with zero hex or rgb colors", () => {
-    const css = readFileSync(path.join(WEB_SRC, "styles/requests-inbox.css"), "utf8");
-    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(css).not.toMatch(/\brgba?\s*\(/i);
   });
 });

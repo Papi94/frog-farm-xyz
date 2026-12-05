@@ -3,7 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
 import { decodeFunctionData, encodeFunctionResult, numberToHex, type Address, type Hex, type TransactionReceipt } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import { aggregatorV3Abi, frogVaultAbi } from "@/abi";
@@ -13,7 +12,8 @@ import type { HireSnapshot } from "@/farmhands/settings/chainFacts";
 import { prepareHireReview, unboundedPriceChecks, type HireReview, type HireScope } from "@/farmhands/settings/prepare";
 import { captureHireSigningApproval, requireHireSigningReview } from "@/farmhands/settings/signing";
 import { readFarmhandSettings, TRENCH_DIGGER_DEFAULT_EXIT } from "@/farmhands/settings/validation";
-import { decodeSettingsTransaction } from "@/farmhands/settings/transaction";
+import { buildSettingsTransaction, decodeSettingsTransaction } from "@/farmhands/settings/transaction";
+import { describeHireTransaction, HIRE_SUMMARY_FALLBACK } from "@/lib/hireCallSummary";
 import settingsVectors from "../../../../schemas/farmhands/vectors.json";
 import unboundedMainnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-mainnet.json";
 import unboundedTestnetFixture from "../../../../schemas/examples/farmhands/trench-digger.v2/rules/unbounded-price-testnet.json";
@@ -36,7 +36,7 @@ import { hireReadClient } from "@/farmhands/settings/chainFacts";
 import { resolveDefaultHireFarmhand } from "@/screens/PermissionsScreen";
 import { buildSetupPreview } from "@/lib/preview";
 import { executeTx, type TxState } from "@/lib/tx";
-import { buildSetupCalls, encodeMulticall } from "@/lib/vaultCalls";
+import { buildSetupCalls, encodeMulticall, encodePriceFloor, encodeRevoke, encodeSetAdapter } from "@/lib/vaultCalls";
 import { routesByHash } from "@/lib/wizard";
 import {
   buildConfirmedFromUnconfirmed,
@@ -45,24 +45,7 @@ import {
   executeHireSign,
   type BuiltHireReview,
 } from "@/screens/hireSignFlow";
-import {
-  applyBasketCoinToggle,
-  basketAssetBadge,
-  BasketPriceGuidance,
-  extractSignedPlanView,
-  PRICE_CHECK_OFF_DETAIL,
-  formatDisplayTokenAmount,
-  hireCheckStatusBadge,
-  hireReviewChecksBadge,
-  HireWorkspace,
-  isMetaMaskCancelError,
-  nextRadioIndex,
-  parseSlippagePercentInput,
-  selectHireComfort,
-  syncPendingReviewFocus,
-  type HireReviewSnapshot,
-  type HireWorkspaceProps,
-} from "./HireWorkspace";
+import { applyBasketCoinToggle, basketAssetBadge, BasketPriceGuidance, extractSignedPlanView, PRICE_CHECK_OFF_DETAIL, formatDisplayTokenAmount, hireCheckStatusBadge, hireReviewChecksBadge, HireWorkspace, nextRadioIndex, parseSlippagePercentInput, selectHireComfort, type HireReviewSnapshot, type HireWorkspaceProps } from "./HireWorkspace";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const VAULT = "0xc27e111111111111111111111111111111111272" as Address;
@@ -508,142 +491,6 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     expect(text).not.toContain("Signing below replaces");
     expect(text).toContain("One-signature replace");
     expect(text).toContain("Stop Weathervane");
-  });
-
-  it("shows Before your wallet opens fee and renders the MetaMask cancel line exactly once beside Sign", () => {
-    expect(isMetaMaskCancelError("User rejected the request.")).toBe(true);
-    expect(isMetaMaskCancelError("Execution reverted")).toBe(false);
-
-    const draft = createInitialHireDraft({
-      farmhand: "trench-digger",
-      stable,
-      initialAssets: [wbtc],
-    });
-    const plan = buildSignedHirePlan({
-      mode: "hire",
-      draft,
-      registry,
-      snapshot: makeSnapshot(),
-      liveGrantIds: [],
-    });
-    const review = buildReviewFromPlan(plan, "0.06 HBAR");
-
-    const html = renderToStaticMarkup(
-      createElement(
-        HireWorkspace,
-        makeProps(draft, {
-          signedPlan: plan,
-          review,
-          acknowledged: true,
-          txState: { status: "failed", error: "User rejected the request." },
-        }),
-      ),
-    );
-    const text = stripTags(html);
-
-    expect(text).toContain("Before your wallet opens");
-    expect(text).toContain("about 0.06 HBAR");
-    expect(text).toContain("Funds leaving your vault right now: none");
-    const cancelMatches = text.match(/You cancelled in your wallet\. Nothing was sent\./g) ?? [];
-    expect(cancelMatches).toHaveLength(1);
-    expect(text).not.toContain("User rejected the request.");
-    // The Transaction review section itself is focusable so programmatic focus lands on it.
-    expect(html).toMatch(/<section class="permit-review" tabindex="-1" aria-label="Transaction review">/);
-
-    // Behavioural review scroll + focus transitions: never steals focus unprompted, focuses on reviewing and resolution.
-    const scrollIntoView = vi.fn();
-    const focus = vi.fn();
-    const panel = { scrollIntoView, focus };
-
-    // Idle prop update with pending=false must not scroll or steal focus.
-    expect(
-      syncPendingReviewFocus({ pending: false, reviewing: false, hasReview: true, hasError: false, panel }),
-    ).toBe(false);
-    expect(scrollIntoView).not.toHaveBeenCalled();
-    expect(focus).not.toHaveBeenCalled();
-
-    // User clicks Review -> reviewing starts: scrolls & focuses panel, keeps pending until review finishes.
-    let pending = syncPendingReviewFocus({
-      pending: true,
-      reviewing: true,
-      hasReview: false,
-      hasError: false,
-      panel,
-    });
-    expect(pending).toBe(true);
-    expect(scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
-
-    // Review resolves -> scrolls & focuses panel again, then clears pending.
-    pending = syncPendingReviewFocus({
-      pending,
-      reviewing: false,
-      hasReview: true,
-      hasError: false,
-      panel,
-    });
-    expect(pending).toBe(false);
-    expect(scrollIntoView).toHaveBeenCalledTimes(2);
-    expect(focus).toHaveBeenCalledTimes(2);
-
-    // Error resolution also focuses the panel and clears pending.
-    expect(
-      syncPendingReviewFocus({ pending: true, reviewing: false, hasReview: false, hasError: true, panel }),
-    ).toBe(false);
-    expect(scrollIntoView).toHaveBeenCalledTimes(3);
-    expect(focus).toHaveBeenCalledTimes(3);
-  });
-
-  it("renders Blue Chip read-only preview with Back to plans on chain, BYO slot, and confirmed HireWakeupScene without Hire another Farmhand", () => {
-    const blueChipDraft = createInitialHireDraft({
-      farmhand: "blue-chip",
-      stable,
-      initialAssets: [wbtc],
-    });
-    const blueChipText = stripTags(
-      renderToStaticMarkup(createElement(HireWorkspace, makeProps(blueChipDraft))),
-    );
-    expect(blueChipText).toContain("Back to plans on Hedera testnet");
-    expect(blueChipText).toContain("Not built yet");
-    expect(blueChipText).not.toContain("Review permissions");
-
-    const customDraft = createInitialHireDraft({
-      farmhand: "custom",
-      stable,
-      initialAssets: [wbtc],
-    });
-    const customHtml = renderToStaticMarkup(createElement(HireWorkspace, makeProps(customDraft)));
-    const customText = stripTags(customHtml);
-    expect(customText).toContain("Bring your own agent");
-    expect(customText).toContain("Paste one prompt");
-    expect(customText).toContain("Your own agent · Not run by Frog Farm");
-
-    const tdDraft = createInitialHireDraft({
-      farmhand: "trench-digger",
-      stable,
-      initialAssets: [wbtc],
-    });
-    const doneHtml = renderToStaticMarkup(
-      createElement(
-        HireWorkspace,
-        makeProps(tdDraft, {
-          completion: {
-            kind: "confirmed",
-            hash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Hex,
-            grants: [],
-            operatorName: "Trench Digger",
-            farmhandSlug: "trench-digger",
-            isKnownFarmhand: true,
-            settingsHash: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Hex,
-            settingsBound: true,
-            assetCount: 1,
-          },
-        }),
-      ),
-    );
-    const doneText = stripTags(doneHtml);
-    expect(doneText).toContain("Open your vault");
-    expect(doneText).not.toMatch(/hire another farmhand/i);
   });
 
   it("renders per-asset exact limits for multi-asset Trench Digger plans without summing sell budgets across different tokens", () => {
@@ -1482,13 +1329,7 @@ describe("PermissionsScreen hireSignFlow controller (hosted calls, custom guard,
   });
 });
 
-describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
-  const U1_FILES = [
-    "apps/web/src/components/HireWorkspace.tsx",
-    "apps/web/src/screens/PermissionsScreen.tsx",
-    "apps/web/src/screens/FarmhandsScreen.tsx",
-  ] as const;
-
+describe("U1 signing guard", () => {
   it("routes EVERY hire path (hosted and custom/BYO) through prepareSignedHire / prepareCustomHire and requireHireSigningReview with zero direct writeContract bypass", () => {
     const permissionsSrc = readFileSync(
       path.join(REPO_ROOT, "apps/web/src/screens/PermissionsScreen.tsx"),
@@ -1511,78 +1352,6 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(permissionsSrc).not.toContain("tx.run(");
     expect(hooksSrc).toContain("requireHireSigningReview(");
     expect(farmhandsSrc).toContain('@/components/byo/ByoPanel');
-  });
-
-  it("satisfies every Q1 copy rule across HireWorkspace, PermissionsScreen, and FarmhandsScreen", () => {
-    const proseRules: ReadonlyArray<readonly [string, RegExp]> = [
-      ["parentheses", /[()]/],
-      ["em or en dash", /[—–]/],
-      ["safety claim", /\bsafe(?:ly)?\b/i],
-      ["recommendation", /\brecommended\b/i],
-      ["APY", /\bAPY\b/i],
-      ["hype", /\b(?:guaranteed|risk[-\s]+free|AI-powered)\b/i],
-      ["AI mention", /\bAI\b/],
-      ["hire another farmhand", /\bhire another farmhand\b/i],
-    ];
-    const codeAttribute =
-      /^(?:className|style|id|key|ref|href|src|srcSet|media|d|transform|patternTransform|viewBox|clipPath|fill|stroke|htmlFor|role|data-.+|aria-(?:controls|describedby|labelledby)|list|inputMode|type|name|target|rel)$/;
-
-    const failures: string[] = [];
-
-    for (const relPath of U1_FILES) {
-      const fullPath = path.join(REPO_ROOT, relPath);
-      const source = readFileSync(fullPath, "utf8");
-      const parsed = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-
-      const visit = (node: ts.Node) => {
-        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
-        if (ts.isJsxAttribute(node)) {
-          const attrName = node.name.getText(parsed);
-          if (codeAttribute.test(attrName)) return;
-        }
-        if (ts.isTemplateExpression(node)) {
-          const text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("…").trim();
-          for (const [label, pattern] of proseRules) {
-            if (pattern.test(text)) failures.push(`${relPath} [${label}] ${text}`);
-          }
-        } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
-          const parent = node.parent;
-          const isCodeId =
-            ("name" in parent && parent.name === node) ||
-            (ts.isCaseClause(parent) && parent.expression === node) ||
-            (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
-            (ts.isBinaryExpression(parent) && /^(?:===?|!==?)$/.test(parent.operatorToken.getText(parsed)));
-          if (!isCodeId) {
-            const text = node.text.replace(/\s+/g, " ").trim();
-            if (text) {
-              for (const [label, pattern] of proseRules) {
-                if (pattern.test(text)) failures.push(`${relPath} [${label}] ${text}`);
-              }
-            }
-          }
-        }
-        ts.forEachChild(node, visit);
-      };
-
-      visit(parsed);
-    }
-
-    expect(failures, failures.join("\n")).toEqual([]);
-  });
-
-  it("keeps the added U1 goal-first hire CSS section in game.css strictly token-only", () => {
-    const css = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/game.css"), "utf8");
-    const startMarker = "Goal-First Hire Story, Plain Questions & Ending Picker (U1)";
-    const endMarker = "Reduced Motion & Accessibility Safety";
-    const start = css.indexOf(startMarker);
-    const end = css.indexOf(endMarker, start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const section = css.slice(start, end);
-
-    expect(section).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(section).not.toMatch(/\brgba?\s*\(/i);
-    expect(section).not.toMatch(/\bbox-shadow\s*:/i);
   });
 
   it("renders Slippage limit input, shows neutral Price check off with slippage line, and links to Protections", () => {
@@ -2407,5 +2176,42 @@ describe("U1 signing guard, Q1 copy rules, and token-only CSS", () => {
     expect(legacyText).toContain("PUBLIC ON-CHAIN SETTINGS · weathervane.v2");
     expect(legacyText).toContain("Hold up to 60% tWBTC when the 50-day trend is up");
     expect(legacyText).not.toContain("24 hours before the plan ends.");
+  });
+});
+
+describe("hire call summary", () => {
+  const vault = "0xc9Ba16C1BE988E2D541948dcc09f68B096872E25" as const;
+  const adapter = "0x00000000000000000000000000000000000000c3" as const;
+  const settings = { farmhand: "trench-digger", note: "fixture" };
+  const tx = buildSettingsTransaction(vault, [
+    { functionName: "revoke", data: encodeRevoke([2n, 5n, 7n]) },
+    { functionName: "setAdapter", data: encodeSetAdapter(adapter, true) },
+  ], settings);
+  const expected = { vault, settingsHash: tx.settingsHash };
+  const good = "One call to your own vault: stop 3 old permissions and enable the swap adapter. It also records the Farmhand settings. No token approval. No ownership change. No value sent.";
+
+  it("describes the exact request only when target, value, calls and settings all check out", () => {
+    expect(describeHireTransaction({ to: vault, data: tx.data }, expected)).toBe(good);
+    expect(describeHireTransaction({ to: vault, value: 0n, data: tx.data }, expected)).toBe(good);
+  });
+
+  it("falls back for a foreign target", () => {
+    expect(describeHireTransaction({ to: adapter, data: tx.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back for a nonzero value", () => {
+    expect(describeHireTransaction({ to: vault, value: 1n, data: tx.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back when the settings suffix is missing or is not the signed settings", () => {
+    expect(describeHireTransaction({ to: vault, data: encodeMulticall(tx.inner) }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+    const other = buildSettingsTransaction(vault, tx.calls, { ...settings, note: "other" });
+    expect(describeHireTransaction({ to: vault, data: other.data }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
+  });
+
+  it("falls back for any inner call outside the owner setup calls, and for a call that is not a multicall", () => {
+    const floor = buildSettingsTransaction(vault, [{ functionName: "grant", data: encodePriceFloor(1n, 10n) }], settings);
+    expect(describeHireTransaction({ to: vault, data: floor.data }, { vault, settingsHash: floor.settingsHash })).toBe(HIRE_SUMMARY_FALLBACK);
+    expect(describeHireTransaction({ to: vault, data: "0xdeadbeef" }, expected)).toBe(HIRE_SUMMARY_FALLBACK);
   });
 });

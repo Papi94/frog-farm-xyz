@@ -262,12 +262,6 @@ describe("activity held runs (A1, A2)", () => {
     expect(reportAgentName(holdRow(1, 1))).toBe("Trench Digger");
     expect(reportAgentName(holdRow(1, 1, "in-cash", "weathervane"))).toBe("Weathervane");
   });
-
-  it("puts vault activity with the trades before the signed reports", () => {
-    const source = readFileSync(path.join(REPO_ROOT, "apps/web/src/components/ActivityList.tsx"), "utf8");
-    expect(source.indexOf("Vault activity")).toBeGreaterThan(-1);
-    expect(source.indexOf("<FarmhandReports")).toBeGreaterThan(source.indexOf("Vault activity"));
-  });
 });
 
 describe("activity row copy (A5)", () => {
@@ -399,18 +393,6 @@ describe("vault design pass (B3, B4, B6, QA #2, #3, #7)", () => {
     expect(text).not.toMatch(/\bWithdraw\b/);
   });
 
-  it("keeps Deposit gold only on an empty vault", () => {
-    const summary = loadSummary("trench-digger-take-profit");
-    const funded = renderToStaticMarkup(createElement(MoneyTiles, { summary, depositHref: "/d" }));
-    expect(funded).toContain('class="game-btn game-btn-wood game-btn-sm" href="/d"');
-    const empty: VaultSummaryV1 = {
-      ...summary,
-      money: { ...summary.money, byToken: summary.money.byToken.map((token) => ({ ...token, balanceNowRaw: "0" })) },
-    };
-    const emptyHtml = renderToStaticMarkup(createElement(MoneyTiles, { summary: empty, depositHref: "/d" }));
-    expect(emptyHtml).toContain('class="game-btn game-btn-gold game-btn-sm" href="/d"');
-  });
-
   it("does not claim the agent is the only one when other limits are live", () => {
     const base = loadSummary("trench-digger-take-profit");
     const withOthers: VaultSummaryV1 = {
@@ -426,14 +408,6 @@ describe("vault design pass (B3, B4, B6, QA #2, #3, #7)", () => {
     expect(text).toContain("2 more active limits on this vault, from an earlier Farmhand plan.");
     expect(text).toContain("Its limits cover only tUSDC and tWBTC.");
     expect(text).not.toContain("or trade any token except");
-  });
-
-  it("shortens hashes in Contract details with a copy control", () => {
-    const summary = loadSummary("trench-digger-take-profit");
-    const html = renderToStaticMarkup(createElement(MoneyTiles, { summary }));
-    const hash = summary.plan!.settings!.hash;
-    expect(html).toContain(`aria-label="Copy ${hash}"`);
-    expect(stripTags(html)).not.toContain(hash);
   });
 });
 

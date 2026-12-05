@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+
 import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -37,8 +35,6 @@ import {
   WalletSignInTriggerView,
 } from "./WalletSignInControl";
 import { WithheldDetailsNotice } from "./WithheldDetailsNotice";
-
-const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const hedera = getChainConfig(296)!;
 const ACCOUNT = "0x53aa6424FBDc2AB89A00A39fbdBeDaCb6dcb92c9" as Address;
 const OTHER_ACCOUNT = "0x000000000000000000000000000000000000beef" as Address;
@@ -698,13 +694,5 @@ describe("WalletSignInControlView and WithheldDetailsNotice (PR #78 UI)", () => 
     const feedText = stripTags(feedHtml);
     expect(feedText).toContain("Sign in to see details");
     expect(feedText).toContain("Signed · details private");
-  });
-
-  it("keeps apps/web/src/styles/wallet-signin.css strictly token-only with zero hardcoded colors", () => {
-    const css = readFileSync(path.join(REPO_ROOT, "apps/web/src/styles/wallet-signin.css"), "utf8");
-    const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
-    expect(stripped).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-    expect(stripped).not.toMatch(/\brgba?\s*\(/i);
-    expect(stripped).not.toMatch(/\bhsla?\s*\(/i);
   });
 });

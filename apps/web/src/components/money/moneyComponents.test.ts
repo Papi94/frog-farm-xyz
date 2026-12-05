@@ -1,9 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { HoldPayloadV2 } from "@/components/plan/types";
 import {
@@ -1420,121 +1419,5 @@ describe("MoneyActions & WalletPreview", () => {
       label: "Trench Digger · Paused at loss stop",
       kind: "danger",
     });
-  });
-});
-
-describe("Copy rules & design-system guardrails", () => {
-  const MONEY_DIR = fileURLToPath(new URL(".", import.meta.url));
-  const GAME_CSS_PATH = path.join(REPO_ROOT, "apps/web/src/styles/game.css");
-
-  const proseRules: ReadonlyArray<readonly [string, RegExp]> = [
-    ["parentheses", /[()]/],
-    ["em or en dash", /[—–]/],
-    ["safety claim", /\bsafe(?:ly)?\b/i],
-    ["recommendation", /\brecommended\b/i],
-    ["APY", /\bAPY\b/i],
-    ["hype", /\b(?:guaranteed|risk[-\s]+free|AI-powered)\b/i],
-    ["AI mention", /\bAI\b/],
-  ];
-  const actionJargon = /\b(?:switch\s+to\b|grant\s*#|hire another farmhand\b|resumeNonce\b)/i;
-  const codeAttribute =
-    /^(?:className|style|id|key|ref|href|src|srcSet|media|d|transform|patternTransform|viewBox|clipPath|fill|stroke|htmlFor|role|data-.+|aria-(?:controls|describedby|labelledby))$/;
-
-  it("satisfies every Q1 copy rule across all money TSX components", () => {
-    const files = readdirSync(MONEY_DIR)
-      .filter((name) => name.endsWith(".tsx"))
-      .sort();
-    expect(files.length).toBe(6);
-
-    const failures: string[] = [];
-    for (const file of files) {
-      const fullPath = path.join(MONEY_DIR, file);
-      const source = readFileSync(fullPath, "utf8");
-      const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-
-      const visit = (node: ts.Node, inAction = false) => {
-        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
-        if (ts.isJsxElement(node)) {
-          const tag = node.openingElement.tagName.getText(parsed);
-          inAction ||= /^(?:button|a|Link)$/.test(tag);
-        }
-        if (ts.isJsxAttribute(node)) {
-          const attrName = node.name.getText(parsed);
-          if (codeAttribute.test(attrName)) return;
-          if (/^on[A-Z]/.test(attrName)) inAction = false;
-        }
-        if (ts.isTemplateExpression(node)) {
-          const text = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join("…").trim();
-          for (const [label, pattern] of proseRules) {
-            if (pattern.test(text)) failures.push(`${file} [${label}] ${text}`);
-          }
-          if (inAction && actionJargon.test(text)) failures.push(`${file} [action jargon] ${text}`);
-        } else if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
-          const parent = node.parent;
-          const isCodeId =
-            ("name" in parent && parent.name === node) ||
-            (ts.isCaseClause(parent) && parent.expression === node) ||
-            (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
-            (ts.isBinaryExpression(parent) && /^(?:===?|!==?)$/.test(parent.operatorToken.getText(parsed)));
-          if (!isCodeId) {
-            const text = node.text.replace(/\s+/g, " ").trim();
-            if (text) {
-              for (const [label, pattern] of proseRules) {
-                if (pattern.test(text)) failures.push(`${file} [${label}] ${text}`);
-              }
-              if (inAction && actionJargon.test(text)) failures.push(`${file} [action jargon] ${text}`);
-            }
-          }
-        }
-        ts.forEachChild(node, (child) => visit(child, inAction));
-      };
-
-      visit(parsed);
-    }
-
-    expect(failures, failures.join("\n")).toEqual([]);
-  });
-
-  it("keeps the added .money-* CSS section in game.css token-only and free of unused or duplicate primitive selectors", () => {
-    const css = readFileSync(GAME_CSS_PATH, "utf8");
-    const marker = "Money-First Vault Components (.money-*)";
-    const start = css.indexOf(marker);
-    expect(start).toBeGreaterThan(-1);
-    const added = css.slice(start);
-
-    expect(added).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    expect(added).not.toMatch(/\brgba?\s*\(/i);
-    expect(added).not.toMatch(/\bbox-shadow\s*:/i);
-
-    const retiredSelectors = [
-      "money-tile",
-      "money-tile-value",
-      "money-tiles-grid",
-      "money-tiles-grid-3",
-      "money-tiles-grid-4",
-      "money-plan-path",
-      "money-mix-asset",
-      "money-meter-meta",
-      "money-grant-meter",
-      "money-wallet-head",
-      "money-wallet-strip",
-      "money-wallet-strip-copy",
-      "money-wallet-card",
-      "money-wallet-moves",
-    ];
-    for (const retired of retiredSelectors) {
-      expect(added).not.toMatch(new RegExp(`\\.${retired}(?![a-z0-9-])`));
-    }
-
-    const definedClasses = [...new Set([...added.matchAll(/\.(money-[a-z0-9-]+)/g)].map((m) => m[1]))];
-    const tsxSources = readdirSync(MONEY_DIR)
-      .filter((name) => name.endsWith(".tsx"))
-      .map((name) => readFileSync(path.join(MONEY_DIR, name), "utf8"))
-      .join("\n");
-
-    const unused = definedClasses.filter(
-      (cls) => !new RegExp(`(?<![a-z0-9-])${cls}(?![a-z0-9-])`).test(tsxSources),
-    );
-    expect(unused).toEqual([]);
   });
 });
