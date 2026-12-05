@@ -744,8 +744,13 @@ export function readManifestMeta() {
   };
 }
 
-export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform) {
+/** OpenCode invocations documented in examples/byo-agents/README.md (Quickstart: OpenCode). */
+export const OPENCODE_START_COMMAND = "opencode --standalone";
+export const OPENCODE_HEADLESS_COMMAND = 'opencode run --standalone "Run one tick."';
+
+export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatform, chainId = 296) {
   const vaultArg = vault ?? "0xVAULT";
+  const chainArg = String(chainId);
   const buildCommand = formatByoBuildCommand(manifest.binary.source.build, platform);
   const buildLine = /^GOTOOLCHAIN=/.test(buildCommand)
     ? `cd backend && ${buildCommand}`
@@ -755,7 +760,7 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
       mcp: {
         frogfarm: {
           type: "local",
-          command: [`/abs/path/${manifest.binary.name}`, "mcp", "--chain", "296", "--vault", vaultArg, "--practice"],
+          command: [`/abs/path/${manifest.binary.name}`, "mcp", "--chain", chainArg, "--vault", vaultArg, "--practice"],
           enabled: true,
         },
       },
@@ -769,7 +774,7 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
       mcpServers: {
         frogfarm: {
           command: `/abs/path/${manifest.binary.name}`,
-          args: ["mcp", "--chain", "296", "--vault", vaultArg, "--practice"],
+          args: ["mcp", "--chain", chainArg, "--vault", vaultArg, "--practice"],
         },
       },
     },
@@ -780,18 +785,18 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
   const codexToml = [
     "[mcp_servers.frogfarm]",
     `command = "/abs/path/${manifest.binary.name}"`,
-    `args = ["mcp", "--chain", "296", "--vault", "${vaultArg}", "--practice"]`,
+    `args = ["mcp", "--chain", "${chainArg}", "--vault", "${vaultArg}", "--practice"]`,
   ].join("\n");
 
   const manualCli = [
     `# Build ${manifest.binary.name} v${manifest.releaseVersion} from source`,
     buildLine,
     `# Check balances, prices, and live permissions`,
-    `./${manifest.binary.name} status --chain 296 --vault ${vaultArg}`,
+    `./${manifest.binary.name} status --chain ${chainArg} --vault ${vaultArg}`,
     `# List exact input schemas for all 11 tools`,
     `./${manifest.binary.name} tools`,
     `# Build a pairing or permission link`,
-    `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain 296 --vault ${vaultArg}`,
+    `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain ${chainArg} --vault ${vaultArg}`,
   ].join("\n");
 
   return { opencodeJson, claudeMcp, codexToml, manualCli };

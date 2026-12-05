@@ -11,6 +11,8 @@ import { byoChainAvailability } from "@/lib/farmhandRoster";
 import { ByoBadge } from "./ByoBadge";
 import {
   BYO_NO_LIABILITY_PARTS,
+  OPENCODE_HEADLESS_COMMAND,
+  OPENCODE_START_COMMAND,
   buildByoSetupSnippets,
   readManifestMeta,
   readManifestNetworks,
@@ -45,12 +47,15 @@ export function ByoPanel({
   manualHref,
   className = "",
 }: ByoPanelProps) {
-  const [tab, setTab] = useState<SetupTab>("claude");
+  const [tab, setTab] = useState<SetupTab>("opencode");
   const [copiedTab, setCopiedTab] = useState<SetupTab | null>(null);
 
   const meta = readManifestMeta();
   const networks = readManifestNetworks();
-  const snippets = buildByoSetupSnippets(vault);
+  const byo = byoChainAvailability(chainId);
+  const stageBadge = { label: byo.badgeLabel, kind: byo.badgeKind };
+  const snippetChainId = byo.canPair ? chainId : 296;
+  const snippets = buildByoSetupSnippets(vault, undefined, snippetChainId);
 
   const resolvedPairHref = pairHref ?? (vault ? `/agents/pair?vault=${vault}` : "/agents/pair");
   const resolvedInboxHref = inboxHref ?? (vault ? `/inbox?vault=${vault}` : "/inbox");
@@ -67,15 +72,12 @@ export function ByoPanel({
           : snippets.manualCli;
   const activeHint =
     tab === "opencode"
-      ? "Add to your project opencode.json and run opencode --standalone. Starts in practice mode with no keys needed for read tools."
+      ? `Add to your project opencode.json, then start OpenCode from the same shell with ${OPENCODE_START_COMMAND}, or run ticks without the TUI using ${OPENCODE_HEADLESS_COMMAND}. Starts in practice mode with no keys needed for read tools.`
       : tab === "claude"
         ? "Add to your project .mcp.json. Starts in practice mode with no keys needed for read tools."
         : tab === "codex"
           ? "Add to your local Codex config.toml. Uses the same pinned frogfarm-agent binary over local stdio."
           : `Build ${meta.binaryName} v${meta.releaseVersion} with ${meta.goToolchain} and run the CLI directly.`;
-
-  const byo = byoChainAvailability(chainId);
-  const stageBadge = { label: byo.badgeLabel, kind: byo.badgeKind };
 
   const copySnippet = async () => {
     if (!navigator.clipboard?.writeText) return;

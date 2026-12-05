@@ -526,9 +526,7 @@ export function PlanResults({
   const oldestVaultPriceAt = summary.money.pricing.oldestPriceAt;
   const vaultPriceBadgeText = oldestVaultPriceAt
     ? `Chainlink · ${formatUtcTime(oldestVaultPriceAt)}`
-    : price
-      ? `${assetSymbol} Chainlink · ${formatUtcTime(price.updatedAt)}`
-      : "Chainlink · unavailable";
+    : "Chainlink · unavailable";
   const assetPriceBadgeText = price
     ? `${assetSymbol} Chainlink · ${formatUtcTime(price.updatedAt)}`
     : "Chainlink · unavailable";

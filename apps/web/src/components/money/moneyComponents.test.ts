@@ -1165,6 +1165,33 @@ describe("MoneyActions & WalletPreview", () => {
     };
     const tdResultsText = stripTags(renderToStaticMarkup(createElement(PlanResults, { summary: tdSummary })));
     expect(tdResultsText).toContain("tWBTC Chainlink · 02:30 UTC");
+
+    // When vault oldestPriceAt is absent, vault-level badges show unavailable rather than a single asset's timestamp.
+    const wvNullOldestSummary: VaultSummaryV1 = {
+      ...wvSummary,
+      money: {
+        ...wvSummary.money,
+        pricing: { ...wvSummary.money.pricing, oldestPriceAt: null },
+      },
+    };
+    const wvNullResultsText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: wvNullOldestSummary })),
+    );
+    expect(wvNullResultsText).toContain("Chainlink · unavailable");
+    expect(wvNullResultsText).not.toContain("tWBTC Chainlink · 02:30 UTC");
+
+    // Single-asset tiles still carry the asset's Chainlink timestamp even when vault oldestPriceAt is null.
+    const tdNullOldestSummary: VaultSummaryV1 = {
+      ...tdSummary,
+      money: {
+        ...tdSummary.money,
+        pricing: { ...tdSummary.money.pricing, oldestPriceAt: null },
+      },
+    };
+    const tdNullResultsText = stripTags(
+      renderToStaticMarkup(createElement(PlanResults, { summary: tdNullOldestSummary })),
+    );
+    expect(tdNullResultsText).toContain("tWBTC Chainlink · 02:30 UTC");
   });
 });
 

@@ -58,6 +58,7 @@ import {
   nextRadioIndex,
   parseSlippagePercentInput,
   selectHireComfort,
+  syncPendingReviewFocus,
   type HireReviewSnapshot,
   type HireWorkspaceProps,
 } from "./HireWorkspace";
@@ -525,10 +526,51 @@ describe("HireWorkspace U1 goal-first plan parity", () => {
     const cancelMatches = text.match(/You cancelled in your wallet\. Nothing was sent\./g) ?? [];
     expect(cancelMatches).toHaveLength(1);
     expect(text).not.toContain("User rejected the request.");
-    const hireSource = readFileSync(new URL("./HireWorkspace.tsx", import.meta.url), "utf8");
-    expect(hireSource).toContain("pendingReviewScrollRef");
-    expect(hireSource).toContain("panel.scrollIntoView");
-    expect(hireSource).toContain("requestReviewAndScroll");
+    // The Transaction review section itself is focusable so programmatic focus lands on it.
+    expect(html).toMatch(/<section class="permit-review" tabindex="-1" aria-label="Transaction review">/);
+
+    // Behavioural review scroll + focus transitions: never steals focus unprompted, focuses on reviewing and resolution.
+    const scrollIntoView = vi.fn();
+    const focus = vi.fn();
+    const panel = { scrollIntoView, focus };
+
+    // Idle prop update with pending=false must not scroll or steal focus.
+    expect(
+      syncPendingReviewFocus({ pending: false, reviewing: false, hasReview: true, hasError: false, panel }),
+    ).toBe(false);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(focus).not.toHaveBeenCalled();
+
+    // User clicks Review -> reviewing starts: scrolls & focuses panel, keeps pending until review finishes.
+    let pending = syncPendingReviewFocus({
+      pending: true,
+      reviewing: true,
+      hasReview: false,
+      hasError: false,
+      panel,
+    });
+    expect(pending).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+
+    // Review resolves -> scrolls & focuses panel again, then clears pending.
+    pending = syncPendingReviewFocus({
+      pending,
+      reviewing: false,
+      hasReview: true,
+      hasError: false,
+      panel,
+    });
+    expect(pending).toBe(false);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(focus).toHaveBeenCalledTimes(2);
+
+    // Error resolution also focuses the panel and clears pending.
+    expect(
+      syncPendingReviewFocus({ pending: true, reviewing: false, hasReview: false, hasError: true, panel }),
+    ).toBe(false);
+    expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    expect(focus).toHaveBeenCalledTimes(3);
   });
 
   it("renders Blue Chip read-only preview with Back to plans on chain, BYO slot, and confirmed HireWakeupScene without Hire another Farmhand", () => {

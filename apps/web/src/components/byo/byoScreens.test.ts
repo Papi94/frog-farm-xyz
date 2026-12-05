@@ -28,6 +28,8 @@ import {
   ByoBadge,
   ByoCard,
   ByoPanel,
+  OPENCODE_HEADLESS_COMMAND,
+  OPENCODE_START_COMMAND,
   PAIR_FRAGMENT_SESSION_KEY,
   buildByoSetupSnippets,
   checkPreSignPairingDrift,
@@ -106,6 +108,8 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(text).toContain("Live on Hedera testnet");
     expect(text).toContain("SETUP · CONNECT YOUR AGENT");
     expect(text).toContain("OpenCode");
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>OpenCode<\/button>/);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>Claude Code<\/button>/);
     expect(text).toContain("Hedera testnet");
     expect(text).toContain("Base Sepolia");
     expect(text).toContain("Hedera mainnet");
@@ -115,9 +119,19 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(html).toContain(`/agents/pair?vault=${vault}`);
     expect(html).toContain(`/inbox?vault=${vault}`);
     expect(html).toContain(`/permissions?vault=${vault}&amp;operator=custom`);
+
+    // OpenCode hint stays locked to the exact commands documented in examples/byo-agents/README.md
+    const byoReadme = readFileSync(path.join(REPO_ROOT, "examples/byo-agents/README.md"), "utf8");
+    const openCodeSection = byoReadme.split("## Quickstart: OpenCode")[1]?.split("## Quickstart: Claude Code")[0] ?? "";
+    const startCmdMatch = openCodeSection.match(/```sh\s*\n\s*(opencode [^\n]+)\n/);
+    const headlessCmdMatch = openCodeSection.match(/use `(opencode run [^`]+)`/);
+    expect(startCmdMatch?.[1]?.trim()).toBe(OPENCODE_START_COMMAND);
+    expect(headlessCmdMatch?.[1]?.trim()).toBe(OPENCODE_HEADLESS_COMMAND);
+    expect(text).toContain(startCmdMatch![1].trim());
+    expect(text).toContain(headlessCmdMatch![1].trim());
   });
 
-  it("matches the pinned skill's frogfarm-agent MCP and CLI commands exactly in setup snippets", () => {
+  it("matches the pinned skill's frogfarm-agent MCP and CLI commands and passes the active live chain ID into all snippets", () => {
     const installDoc = readFileSync(
       path.join(REPO_ROOT, "apps/web/public/agents/v1/0.1.0/references/install.md"),
       "utf8",
@@ -157,6 +171,35 @@ describe("ByoBadge, ByoPanel, and ByoCard", () => {
     expect(snippets.manualCli).toContain("call propose_permission");
     expect(snippets.manualCli).not.toContain("propose permission");
     expect(installDoc).toContain("frogfarm-agent call propose_permission");
+
+    // Non-296 live BYO chains (e.g. Base Sepolia 84532) receive their chain ID across every host snippet and ByoPanel
+    const sepoliaSnippets = buildByoSetupSnippets(vault, undefined, 84532);
+    const parsedSepoliaOpenCode = JSON.parse(sepoliaSnippets.opencodeJson) as {
+      mcp: { frogfarm: { command: string[] } };
+    };
+    expect(parsedSepoliaOpenCode.mcp.frogfarm.command).toEqual([
+      "/abs/path/frogfarm-agent",
+      "mcp",
+      "--chain",
+      "84532",
+      "--vault",
+      vault,
+      "--practice",
+    ]);
+    const parsedSepoliaClaude = JSON.parse(sepoliaSnippets.claudeMcp) as {
+      mcpServers: { frogfarm: { args: string[] } };
+    };
+    expect(parsedSepoliaClaude.mcpServers.frogfarm.args).toEqual(["mcp", "--chain", "84532", "--vault", vault, "--practice"]);
+    expect(sepoliaSnippets.codexToml).toContain(`args = ["mcp", "--chain", "84532", "--vault", "${vault}", "--practice"]`);
+    expect(sepoliaSnippets.manualCli).toContain(`./frogfarm-agent status --chain 84532 --vault ${vault}`);
+    expect(sepoliaSnippets.manualCli).toContain(`--chain 84532 --vault ${vault}`);
+    expect(sepoliaSnippets.manualCli).not.toContain("--chain 296");
+
+    const sepoliaPanelText = stripTags(
+      renderToStaticMarkup(createElement(ByoPanel, { vault: vault as Address, chainId: 84532 })),
+    );
+    expect(sepoliaPanelText).toContain('"--chain", "84532"');
+    expect(sepoliaPanelText).not.toContain('"--chain", "296"');
 
     // Manual CLI build command must not leak literal <os>/<arch> placeholders or duplicate GOTOOLCHAIN
     expect(snippets.manualCli).not.toContain("<os>");

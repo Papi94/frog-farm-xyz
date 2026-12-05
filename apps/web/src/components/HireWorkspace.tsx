@@ -17,7 +17,7 @@ import type { SettingsTransaction } from "@/farmhands/settings/transaction";
 import { TRENCH_DIGGER_DEFAULT_EXIT, type TrenchDiggerExit } from "@/farmhands/settings/validation";
 import type { VaultState } from "@/lib/chainReads";
 import { validateCustomOperatorAddress } from "@/lib/customBasketSetup";
-import { prefersReducedMotion } from "@/lib/dialogFocus";
+import { scrollAndFocusElement, type ScrollableFocusable } from "@/lib/dialogFocus";
 import type { CurrentSettingsViewState } from "@/lib/currentSettingsState";
 import {
   farmhandAvailabilityStatus,
@@ -799,9 +799,23 @@ export function parseSlippagePercentInput(
  * Goal-first Hire Workspace:
  * Leads with "What happens to my money", plain questions ("How much should X manage?", "How careful?",
  * "How should it end?"), renders ONLY `buildSignedHirePlan` output for every hosted figure, previews
- * MetaMask via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
+ * your wallet via WalletPreview, supports atomic Replace in one signature, and tucks Adjust/Fine Print/Advanced
  * behind progressive disclosure.
  */
+/** Moves scroll and focus onto the Transaction review panel after a user-initiated review resolves. */
+export function syncPendingReviewFocus(args: {
+  pending: boolean;
+  reviewing: boolean;
+  hasReview: boolean;
+  hasError: boolean;
+  panel: ScrollableFocusable | null;
+}): boolean {
+  if (!args.pending) return false;
+  if (!args.reviewing && !args.hasReview && !args.hasError) return true;
+  scrollAndFocusElement(args.panel);
+  return args.reviewing;
+}
+
 /** Pure keyboard navigation helper for the Weathervane single-select coin radiogroup (WAI-ARIA roving tabindex). */
 export function nextRadioIndex(currentIndex: number, total: number, key: string): number | null {
   if (total <= 0) return null;
@@ -895,16 +909,13 @@ export function HireWorkspace({
   const seedTrayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!pendingReviewScrollRef.current) return;
-    if (!reviewing && !review && !reviewError) return;
-    const panel = reviewPanelRef.current;
-    if (panel) {
-      panel.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
-      panel.focus?.({ preventScroll: true });
-    }
-    if (!reviewing) {
-      pendingReviewScrollRef.current = false;
-    }
+    pendingReviewScrollRef.current = syncPendingReviewFocus({
+      pending: pendingReviewScrollRef.current,
+      reviewing,
+      hasReview: Boolean(review),
+      hasError: Boolean(reviewError),
+      panel: reviewPanelRef.current,
+    });
   }, [reviewing, review, reviewError]);
 
   const requestReviewAndScroll = () => {
