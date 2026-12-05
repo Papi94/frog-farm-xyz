@@ -35,6 +35,7 @@ const technicalPanels = [
 ] as const;
 
 const exceptions = [
+  ["components/byo/AdapterRequestCard.tsx", "setAdapter(address,bool)", "Adapter request exact call signature"],
   ["components/DepositAction.tsx", "transfer(vault, amount)", "Deposit review call signature"],
   ["components/ownerActions.tsx", "setAdapter(address,bool)", "Adapter review call signature"],
   ["components/ownerActions.tsx", "revoke(uint256[])", "Revocation review call signature"],

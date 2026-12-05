@@ -1,7 +1,7 @@
 ---
 slug: bring-your-own-agent
 title: Bring your own agent
-eyebrow: Guide 3 of 9
+eyebrow: Guide 3 of 10
 summary: Connect Claude Code, OpenCode, or any MCP client in three steps with the hosted skill.
 readTime: 2 min read
 art: pageCustom

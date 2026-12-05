@@ -199,6 +199,8 @@ export function VaultProtectionsView({
   });
   const hostedLimitExceededSymbols = tokensExceedingHostedFarmhandLimits(config, draft);
   const hasUniswap = guardActive || chainHasUniswap(config);
+  /** A guarded Uniswap adapter is deployed on this chain, whether or not this vault has turned it on. */
+  const guardDeployed = config.guardedAdapters.length > 0;
   const pairSpreadBps = widestPairSpreadBps(activeTokens);
 
   const currentDataKey = plan ? `${plan.to.toLowerCase()}:${plan.data}` : "";
@@ -260,13 +262,15 @@ export function VaultProtectionsView({
         {hasUniswap ? (
           <MetricTile
             label="Pool safety · Uniswap"
-            value={guardActive ? slippageTileValue : guardProbe.status === "coming" ? "Not deployed yet" : slippageTileValue}
+            value={guardActive ? slippageTileValue : guardProbe.status === "coming" ? (guardDeployed ? "Not turned on" : "Not deployed yet") : slippageTileValue}
             badge={guardActive ? <Status label="Guarded pool" kind="success" /> : undefined}
           >
             <p className="small muted">
               {guardActive
                 ? "Max slippage below the pool's recent average, Chainlink on or off."
-                : "Pool safety checks: not deployed yet."}
+                : guardDeployed
+                  ? "Pool safety checks: not turned on for this vault."
+                  : "Pool safety checks: not deployed yet."}
             </p>
           </MetricTile>
         ) : (
@@ -646,7 +650,7 @@ export function VaultProtectionsView({
             <h2 id={`${idPrefix}-pool-safety-heading`}>Max slippage and pool safety</h2>
           </div>
           {guardProbe.status === "active" && <Status label="Guarded adapter active" kind="success" />}
-          {guardProbe.status === "coming" && <Status label="Not deployed yet" kind="neutral" />}
+          {guardProbe.status === "coming" && <Status label={guardDeployed ? "Not turned on" : "Not deployed yet"} kind="neutral" />}
           {guardProbe.status === "loading" && <Status label="Checking…" kind="neutral" />}
           {guardProbe.status === "error" && <Status label="Check failed" kind="warning" />}
         </div>
@@ -673,16 +677,24 @@ export function VaultProtectionsView({
         {guardProbe.status === "coming" && (
           <div className="ff-prot-coming-box" data-testid="pool-safety-coming">
             <p>
-              <strong>Pool safety checks: not deployed yet.</strong>
+              <strong>{guardDeployed ? "Pool safety checks: not turned on for this vault." : "Pool safety checks: not deployed yet."}</strong>
             </p>
             <p className="ff-prot-rule-sub">
-              Until they are, your Farmhand keeps each trade within its signed slippage limit below a fresh pool quote.
+              {guardDeployed
+                ? `${guardProbe.plainAdapterLabel ? `Your vault currently uses ${guardProbe.plainAdapterLabel}. ` : ""}The guarded Uniswap adapter is deployed on ${config.name}, but this vault has not turned it on. Until it does and its permissions use it, your Farmhand keeps each trade within its signed slippage limit below a fresh pool quote.`
+                : "Until they are, your Farmhand keeps each trade within its signed slippage limit below a fresh pool quote."}
             </p>
             <p className="ff-prot-rule-sub">
-              Once deployed, every swap also checks the pool&apos;s live price against its recent average and against
-              Chainlink, with max slippage from 0.01% to 5%.
+              {guardDeployed
+                ? "The guard applies only to trades through the guarded Uniswap adapter. It checks the pool's live price against its own recent average, and against Chainlink when that check is on, with max slippage from 0.01% to 5% and a 0.5% default. It works with the Chainlink check off."
+                : "Once deployed, every swap also checks the pool's live price against its recent average and against Chainlink, with max slippage from 0.01% to 5%."}
             </p>
             <div className="actions">
+              {config.guardedAdapters.length > 0 && (
+                <Link className="text-link small" href={vaultHref("/adapters", state.address)}>
+                  Turn on the guarded adapter in Adapters →
+                </Link>
+              )}
               <Link className="text-link small" href={vaultHref("/permissions", state.address)}>
                 Set Farmhand slippage limit in Hire →
               </Link>
@@ -693,7 +705,7 @@ export function VaultProtectionsView({
         {guardProbe.status === "active" && (
           <>
             <p className="ff-prot-section-note">
-              Before every Uniswap trade, <AddressText config={config} address={guardProbe.adapter} /> checks the pool&apos;s live price against its recent average and against Chainlink so manipulated pools are blocked on-chain.
+              Applies only to trades through the guarded Uniswap adapter, <AddressText config={config} address={guardProbe.adapter} />. Before each of those trades it checks the pool&apos;s live price against its recent average, and against Chainlink when that check is on, so a trade right after someone pushes the pool price is blocked on-chain. These are extra layers on top of your permission limits. They work with the Chainlink check off.
             </p>
 
             {/* MAX SLIPPAGE HERO CONTROL */}
@@ -752,7 +764,10 @@ export function VaultProtectionsView({
             <div className="ff-prot-guard-grid">
               <article className="ff-prot-guard-card">
                 <div className="ff-prot-guard-card-head">
-                  <h3>Pool live price vs recent average</h3>
+                  <div>
+                    <h3>Pool manipulation guard</h3>
+                    <p className="ff-prot-rule-sub">Checks the pool&apos;s price against its recent average</p>
+                  </div>
                   <button
                     type="button"
                     role="switch"
@@ -773,7 +788,7 @@ export function VaultProtectionsView({
                 <p className="ff-prot-rule-sub">
                   {draft.guard.twapCheckEnabled
                     ? `Blocks trades if the pool's live price moves more than ${twapDevLabel} away from its ${draft.guard.twapWindowMinutes}-minute average.`
-                    : "Live vs average check is off. Your max slippage limit still applies against the recent average."}
+                    : "Pool manipulation guard is off. Your max slippage limit still applies against the recent average."}
                 </p>
                 <div className="ff-prot-token-fields">
                   <label className="field">

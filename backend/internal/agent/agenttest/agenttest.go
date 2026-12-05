@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,10 +44,15 @@ var (
 	Adapter     = common.HexToAddress("0xcfe85927E3A426608A8a69B5e907aF6349E172Ee")
 	// The fixture tokens are low-entropy stand-ins for the pinned tUSDC and tWBTC, as in the S0 fixtures:
 	// the secret scanner flags real addresses under token keys in committed files.
-	TUSDC    = common.HexToAddress("0x600d000000000000000000000000000000000001")
-	TWBTC    = common.HexToAddress("0x9a65000000000000000000000000000000000002")
-	FeedUSDC = common.HexToAddress("0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5")
-	FeedBTC  = common.HexToAddress("0x058fE79CB5775d4b167920Ca6036B824805A9ABd")
+	TUSDC = common.HexToAddress("0x600d000000000000000000000000000000000001")
+	TWBTC = common.HexToAddress("0x9a65000000000000000000000000000000000002")
+	// UUSDC and AUSDC stand in for an unpinned lending pair (Aave USDC and aUSDC): the vault allows both, priced by
+	// the USDC feed, and CustomAdapter trades them 1:1 as an owner-enabled agent-built adapter.
+	UUSDC         = common.HexToAddress("0xaa5d000000000000000000000000000000000004")
+	AUSDC         = common.HexToAddress("0xa05d000000000000000000000000000000000003")
+	CustomAdapter = common.HexToAddress("0xada0000000000000000000000000000000000005")
+	FeedUSDC      = common.HexToAddress("0xb632a7e7e02d76c0Ce99d9C62c7a2d1B5F92B6B5")
+	FeedBTC       = common.HexToAddress("0x058fE79CB5775d4b167920Ca6036B824805A9ABd")
 )
 
 // Fixture agent keys, derived from fixed labels so that signatures, and so the golden files, are deterministic.
@@ -92,6 +98,23 @@ type Chain struct {
 	// FloorZero makes priceFloor return an oracle-checked zero floor, and FloorReverts makes it revert with
 	// StalePrice, as with a stale feed.
 	FloorZero, FloorReverts bool
+	// Code is eth_getCode by account; an account missing from it has no code.
+	Code map[common.Address][]byte
+	// Enabled lists adapters enabled on the vault besides the pinned Adapter.
+	Enabled map[common.Address]bool
+	// AllowedRoutes lists route hashes a grant allows besides its token-pair route.
+	AllowedRoutes map[int64][]common.Hash
+}
+
+func (c *Chain) routeAllowed(id int64, g vault.Grant, h common.Hash) bool {
+	return h == vault.RouteHash(route.TokenPair(g.TokenIn, g.TokenOut)) || slices.Contains(c.AllowedRoutes[id], h)
+}
+
+// CodeAt returns an account's runtime code from Code.
+func (c *Chain) CodeAt(_ context.Context, a common.Address, _ *big.Int) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.Code[a]...), nil
 }
 
 // Unpinned is a token no manifest pins. Grant 3 buys it.
@@ -120,6 +143,7 @@ func NewChain() *Chain {
 var balances = map[common.Address]map[common.Address]*big.Int{
 	TUSDC: {Vault: big.NewInt(25_000_000), Adapter: big.NewInt(0)},
 	TWBTC: {Vault: big.NewInt(4871), Adapter: big.NewInt(1_000_000_000)},
+	UUSDC: {Vault: big.NewInt(25_000_000)},
 }
 
 var prices = map[common.Address]*big.Int{FeedUSDC: big.NewInt(99_982_956), FeedBTC: big.NewInt(6_000_000_000_000)}
@@ -169,8 +193,8 @@ var oracleSwap = func() abi.ABI {
 
 // fair converts amountIn of tokenIn to tokenOut at the feed prices, rounded down, then takes bps off.
 func fair(in, out common.Address, amount *big.Int, offBps int64) *big.Int {
-	dec := map[common.Address]int64{TUSDC: 6, TWBTC: 8}
-	feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC}
+	dec := map[common.Address]int64{TUSDC: 6, TWBTC: 8, UUSDC: 6, AUSDC: 6}
+	feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC, UUSDC: FeedUSDC, AUSDC: FeedUSDC}
 	n := new(big.Int).Mul(amount, prices[feed[in]])
 	n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(dec[out]), nil))
 	d := new(big.Int).Mul(prices[feed[out]], new(big.Int).Exp(big.NewInt(10), big.NewInt(dec[in]), nil))
@@ -265,10 +289,10 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 		}
 		return pack(m, big.NewInt(int64(g.MaxExecutionsPerWindow-g.ExecutionsInWindow)), new(big.Int).SetUint64(g.WindowStart+uint64(g.WindowSeconds))), nil
 	case "isAdapterEnabled":
-		return pack(m, args[0].(common.Address) == Adapter), nil
+		return pack(m, args[0].(common.Address) == Adapter || c.Enabled[args[0].(common.Address)]), nil
 	case "getToken":
 		t := args[0].(common.Address)
-		feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC}[t]
+		feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC, UUSDC: FeedUSDC, AUSDC: FeedUSDC}[t]
 		cfg := vault.TokenConfig{Allowed: feed != (common.Address{}), Feed: feed, MaxSpreadBps: 100, MaxStaleness: 90000,
 			OracleCheckDisabled: c.PriceCheckOff[t]}
 		return pack(m, cfg), nil
@@ -286,13 +310,15 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 		return pack(m, true, fair(g.TokenIn, g.TokenOut, args[1].(*big.Int), 100)), nil
 	case "isRouteAllowed":
 		g, _ := grant(0)
-		return pack(m, args[1].([32]byte) == vault.RouteHash(route.TokenPair(g.TokenIn, g.TokenOut))), nil
+		return pack(m, c.routeAllowed(args[0].(*big.Int).Int64(), g, args[1].([32]byte))), nil
 	case "execute":
 		g, ok := grant(0)
 		amountIn, minOut := args[1].(*big.Int), args[2].(*big.Int)
 		switch {
 		case !ok:
 			return nil, revert("UnknownGrant", args[0])
+		case !c.routeAllowed(args[0].(*big.Int).Int64(), g, vault.RouteHash(args[3].([]byte))):
+			return nil, revert("RouteNotAllowed")
 		case from != g.Operator:
 			return nil, revert("NotOperator")
 		case g.Revoked:

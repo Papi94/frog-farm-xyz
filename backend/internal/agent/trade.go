@@ -112,6 +112,7 @@ type tradeArgs struct {
 	MinAmountOut    string `json:"minAmountOut"`
 	DeadlineSeconds *int   `json:"deadlineSeconds"`
 	ReasonCode      string `json:"reasonCode"`
+	Route           string `json:"route"`
 }
 
 // executeTrade swaps within one of the agent's own live grants. Every check runs in practice mode too; only the
@@ -147,6 +148,10 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	deadlineSeconds := DefaultDeadlineSeconds
 	if in.DeadlineSeconds != nil {
 		deadlineSeconds = *in.DeadlineSeconds
+	}
+	ra, terr := routeArg(in.Route, "/route")
+	if terr != nil {
+		return nil, terr
 	}
 	op := *a.o.Keys.Operator()
 	t := Trade{
@@ -206,7 +211,7 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 		return hold(HoldBreakerOpen)
 	}
 
-	st, terr := a.readLimits(ctx, id)
+	st, terr := a.readLimitsRoute(ctx, id, ra)
 	if terr != nil {
 		return nil, terr
 	}
@@ -218,11 +223,14 @@ func (a *Agent) executeTrade(ctx context.Context, args json.RawMessage) (any, *T
 	if g.Invalidated {
 		return hold(vault.CodeGrantInvalidated)
 	}
-	// readLimits calls no contract the manifest does not pin; route is set only for a pinned adapter and tokens.
+	// readLimits calls no contract the manifest does not pin; route is set only for a pinned adapter and tokens, or
+	// for an owner-enabled custom adapter on a testnet that passed every rule (customadapter.go).
 	switch {
+	case st.customBlock != "":
+		return hold(st.customBlock)
 	case st.adapter == nil:
 		return hold(BlockAdapterNotPinned)
-	case st.out.TokenIn.Symbol == nil || st.out.TokenOut.Symbol == nil:
+	case st.custom == nil && (st.out.TokenIn.Symbol == nil || st.out.TokenOut.Symbol == nil):
 		return hold(BlockTokenNotPinned)
 	case st.route == nil:
 		return hold(BlockRouteNotPinned)

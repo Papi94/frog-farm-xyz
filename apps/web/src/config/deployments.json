@@ -14,6 +14,8 @@
     "blockNumber": 67025697,
     "factory": "0x725Ac6355fA3D7D0A722f2b32021916a16837B16",
     "uniswapV3Adapter": "0x9a65DcB03d3E1FBf2d4608F35Fb126D8D98171E1",
+    "guardedUniswapV3Adapter": "0x21f1e528B6e33041dc5C29975D981cDc58aCD470",
+    "guardedUniswapV3AdapterOracleRequired": false,
     "swapRouter02": "0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4",
     "uniswapV3Pool": "0x4561155Fb461E7556006aA4172EC57a90CBb2321",
     "uniswapV3PoolFee": 500,

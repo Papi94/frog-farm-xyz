@@ -106,7 +106,7 @@ diff <(jq -S -f /path/to/skill/assets/manifest-compare.jq manifest.json) \
   <(./frogfarm-agent manifest | jq -S -f /path/to/skill/assets/manifest-compare.jq)
 ```
 
-`tools` lists exactly 11 tools. Move the binary somewhere stable and note its absolute path.
+`tools` lists exactly 12 tools. Move the binary somewhere stable and note its absolute path.
 
 ## 4. Register the local MCP server
 

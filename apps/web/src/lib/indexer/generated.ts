@@ -501,7 +501,7 @@ export type ProposalsPageExecution = {
 export type ProposalsPageProposal = {
   id: Hex;
   status: "pending" | "executed" | "superseded" | "expired";
-  kind: "permit.grant" | "permit.change" | "permit.revoke";
+  kind: "permit.grant" | "permit.change" | "permit.revoke" | "adapter.enable";
   operator: Address;
   proposer: Address;
   proposerRole: "operator" | "reporter";
@@ -513,4 +513,31 @@ export type ProposalsPageProposal = {
   supersededBy: Hex | null;
   executed: ProposalsPageExecution | null;
   request: ProposalRequestWire;
+  adapterWatch: ProposalsPageAdapterWatch | null;
+};
+export type ProposalsPageAdapterWatch = {
+  adapter: Address;
+  codehash: Hex | null;
+  observedCodehash: Hex | null;
+  checkedAt: ProposalsPageUnixTime | null;
+  status: "unchecked" | "ok" | "adapter-changed";
+};
+
+export type AdaptersPage = {
+  chainId: number;
+  vault: Address;
+  items: ReadonlyArray<AdaptersPageAdapter>;
+};
+export type AdaptersPageBlock = number;
+export type AdaptersPageUnixTime = string;
+export type AdaptersPageAdapter = {
+  adapter: Address;
+  enabledBlock: AdaptersPageBlock;
+  enabledTx: Hex;
+  enabledAt: AdaptersPageUnixTime;
+  codehash: Hex | null;
+  codehashBlock: AdaptersPageBlock | null;
+  observedCodehash: Hex | null;
+  checkedAt: AdaptersPageUnixTime | null;
+  status: "unchecked" | "ok" | "adapter-changed";
 };

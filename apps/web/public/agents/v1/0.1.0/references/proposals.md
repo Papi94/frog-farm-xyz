@@ -39,6 +39,7 @@ sign it, tighten the numbers and sign, or dismiss it.
 | `permit.grant` | add a permission | a new permission on an already paired vault |
 | `permit.change` | revoke the old permission and grant the new one, together | raise or lower limits, renew |
 | `permit.revoke` | revoke | pause, or say the plan is done, with a reason code such as `byo-goal-reached` |
+| `adapter.enable` | `setAdapter` for one adapter, set to enabled | add an adapter you built, verified and tested, testnet only, through `propose_adapter` |
 
 Rules for every request:
 
@@ -48,8 +49,10 @@ Rules for every request:
 - `basedOnBlock` and `stateHash` record the vault state you saw. If the vault changed since, the owner sees "The
   vault changed since your agent asked."
 - For `permit.change`, carry over only what is left: new budget at most the old budget minus what was spent.
-- Never ask for ownership changes, token approvals, transfers, withdrawals, oracle opt-outs or new adapters. Frog
-  Farm will not build them.
+- Never ask for ownership changes, token approvals, transfers, withdrawals or oracle opt-outs. Frog Farm will not
+  build them.
+- Ask for a new adapter only through `propose_adapter`, with the full `adapter.enable` bundle, on a testnet. It
+  asks the owner for one `setAdapter` call for that one adapter, nothing more. See `references/adapters.md`.
 - If the owner dismisses a request, do not send it again unchanged.
 
 Larger limits than before, more than 4 trades per 6 hours, or more than 14 days are flagged for the owner to check

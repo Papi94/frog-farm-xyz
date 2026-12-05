@@ -113,15 +113,19 @@ commands:
   mcp                         serve the tools over stdio (MCP, JSON-RPC 2.0)
   status                      vault_status
   limits --grant ID           grant_limits
-  quote --grant ID --amount RAW [--clamp-to-balance=false]
+  quote --grant ID --amount RAW [--clamp-to-balance=false] [--route 0x..]
                               quote_within_grant
-  simulate --grant ID --amount RAW [--min-out RAW] [--deadline-seconds N]
+  simulate --grant ID --amount RAW [--min-out RAW] [--deadline-seconds N] [--route 0x..]
                               simulate_trade
+                              (--route: an owner-enabled custom adapter's route, testnet only)
   activity [--grant ID] [--operator 0x..] [--limit N]
                               activity
+  propose adapter --adapter 0x.. --source URL --route-encoding uniswap-v3-path|custom
+          --pair TOKEN_IN:TOKEN_OUT [--pair ..] [--route-vector 0x.. ..] --purpose TEXT
+                              propose_adapter: ask the owner to enable an adapter you deployed
   call TOOL [JSON|-]          any tool with JSON arguments (- reads stdin), such as
                               execute_trade, sign_report, submit_report, authorize_reporter,
-                              propose_permission
+                              propose_permission, propose_adapter
   reset-breaker [--chain ID] [--state-dir DIR]
                               close the execute_trade revert breaker after two reverts
   tools                       print tools/list
@@ -167,7 +171,7 @@ func run(ctx context.Context, args []string, d deps) int {
 		return printJSON(d, map[string]any{"tools": agent.ToolList()})
 	case "reset-breaker":
 		return resetBreaker(rest, d)
-	case "mcp", "status", "limits", "quote", "simulate", "activity", "call":
+	case "mcp", "status", "limits", "quote", "simulate", "activity", "propose", "call":
 	default:
 		fmt.Fprintf(d.stderr, "frogfarm-agent: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
@@ -193,6 +197,14 @@ func run(ctx context.Context, args []string, d deps) int {
 	limit := fs.Int("limit", agent.DefaultActivityLimit, "fills and reports per grant")
 	maxFee := fs.String("max-fee-per-gas-wei", "", "lower the pinned execute_trade fee cap per gas (default $"+EnvMaxFeePerGasWei+")")
 	maxTradeFee := fs.String("max-trade-fee-wei", "", "lower the pinned execute_trade gas budget (default $"+EnvMaxTradeFeeWei+")")
+	adapterAddr := fs.String("adapter", "", "propose adapter: the deployed adapter")
+	source := fs.String("source", "", "propose adapter: the verified source URL (Sourcify preferred)")
+	routeEncoding := fs.String("route-encoding", "", "propose adapter: uniswap-v3-path or custom")
+	purpose := fs.String("purpose", "", "propose adapter: one plain-text line, at most 140 characters")
+	routeHex := fs.String("route", "", "quote, simulate: route bytes for an owner-enabled custom adapter (testnet only)")
+	var pairs, routeVectors listFlag
+	fs.Var(&pairs, "pair", "propose adapter: TOKEN_IN:TOKEN_OUT, repeatable, 1 to 4")
+	fs.Var(&routeVectors, "route-vector", "propose adapter: example route bytes as 0x hex, repeatable")
 	positional, err := parseInterspersed(fs, rest)
 	if err != nil {
 		return exitUsage
@@ -245,7 +257,8 @@ func run(ctx context.Context, args []string, d deps) int {
 	if cmd != "mcp" {
 		if tool, toolArgs, err = cliCall(cmd, positional, set, d.stdin, cliFlags{
 			grant: *grant, amount: *amountIn, clamp: *clamp, minOut: *minOut, deadline: *deadline,
-			operator: *operator, limit: *limit,
+			operator: *operator, limit: *limit, adapter: *adapterAddr, source: *source, routeEncoding: *routeEncoding,
+			purpose: *purpose, pairs: pairs, routeVectors: routeVectors, route: *routeHex,
 		}); err != nil {
 			fmt.Fprintln(d.stderr, "frogfarm-agent:", err)
 			return exitUsage
@@ -320,10 +333,26 @@ func run(ctx context.Context, args []string, d deps) int {
 }
 
 type cliFlags struct {
-	grant, amount, minOut, operator string
-	clamp                           bool
-	deadline, limit                 int
+	grant, amount, minOut, operator         string
+	clamp                                   bool
+	deadline, limit                         int
+	adapter, source, routeEncoding, purpose string
+	pairs, routeVectors                     []string
+	route                                   string
 }
+
+// listFlag is a repeatable string flag.
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+
+func (l *listFlag) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+// adapterFlags are the flags only propose adapter takes.
+var adapterFlags = []string{"adapter", "source", "route-encoding", "purpose", "pair", "route-vector"}
 
 // cliCall maps a subcommand and its flags to a tool name and the JSON arguments an MCP host would send. Only flags
 // the user set are included, so defaults are applied by the tool in one place.
@@ -346,22 +375,46 @@ func cliCall(cmd string, positional []string, set map[string]bool, stdin io.Read
 		put("grant", "grantId", f.grant)
 		put("amount", "amountIn", f.amount)
 		put("clamp-to-balance", "clampToBalance", f.clamp)
+		put("route", "route", f.route)
 	case "simulate":
 		tool = agent.ToolSimulateTrade
 		put("grant", "grantId", f.grant)
 		put("amount", "amountIn", f.amount)
 		put("min-out", "minAmountOut", f.minOut)
 		put("deadline-seconds", "deadlineSeconds", f.deadline)
+		put("route", "route", f.route)
 	case "activity":
 		tool = agent.ToolActivity
 		put("grant", "grantId", f.grant)
 		put("operator", "operator", f.operator)
 		put("limit", "limit", f.limit)
+	case "propose":
+		if len(positional) != 1 || positional[0] != "adapter" {
+			return "", nil, errors.New("usage: propose adapter --adapter 0x.. --source URL --route-encoding E --pair IN:OUT --purpose TEXT")
+		}
+		positional = nil
+		tool = agent.ToolProposeAdapter
+		put("adapter", "adapter", f.adapter)
+		put("source", "sourceUrl", f.source)
+		put("route-encoding", "routeEncoding", f.routeEncoding)
+		put("purpose", "purpose", f.purpose)
+		put("route-vector", "routeVectors", f.routeVectors)
+		if set["pair"] {
+			var ps []map[string]string
+			for _, p := range f.pairs {
+				in, out, ok := strings.Cut(p, ":")
+				if !ok || in == "" || out == "" || strings.Contains(out, ":") {
+					return "", nil, fmt.Errorf("--pair %q: want TOKEN_IN:TOKEN_OUT", p)
+				}
+				ps = append(ps, map[string]string{"tokenIn": in, "tokenOut": out})
+			}
+			args["pairs"] = ps
+		}
 	case "call":
 		if len(positional) == 0 || len(positional) > 2 {
 			return "", nil, errors.New("usage: call TOOL [JSON|-]")
 		}
-		for _, name := range []string{"grant", "amount", "clamp-to-balance", "min-out", "deadline-seconds", "operator", "limit"} {
+		for _, name := range append([]string{"grant", "amount", "clamp-to-balance", "min-out", "deadline-seconds", "operator", "limit", "route"}, adapterFlags...) {
 			if set[name] {
 				return "", nil, fmt.Errorf("call takes its arguments as JSON, not --%s", name)
 			}
@@ -384,6 +437,16 @@ func cliCall(cmd string, positional []string, set map[string]bool, stdin io.Read
 	}
 	if len(positional) > 0 {
 		return "", nil, fmt.Errorf("%s takes no positional arguments, got %q", cmd, positional[0])
+	}
+	if set["route"] && cmd != "quote" && cmd != "simulate" {
+		return "", nil, errors.New("--route is for quote and simulate")
+	}
+	if cmd != "propose" {
+		for _, name := range adapterFlags {
+			if set[name] {
+				return "", nil, fmt.Errorf("--%s is for propose adapter", name)
+			}
+		}
 	}
 	b, err := json.Marshal(args)
 	if err != nil {

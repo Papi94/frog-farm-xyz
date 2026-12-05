@@ -367,8 +367,14 @@ function sepoliaDemoPool(deployment: { uniswapV3Pool: string; uniswapV3PoolFee: 
   return { address: getAddress(deployment.uniswapV3Pool), token0, token1, fee: deployment.uniswapV3PoolFee };
 }
 
+/** GuardedUniswapV3Adapter, oracle-optional profile (deploy/records/84532/guarded-uniswap-v3-adapter-*.json). */
+const baseSepoliaGuardedAdapter: GuardedAdapter = {
+  address: getAddress(baseSepoliaDeployment.guardedUniswapV3Adapter),
+  oracleRequired: baseSepoliaDeployment.guardedUniswapV3AdapterOracleRequired,
+};
+
 export const baseSepoliaConfig: ChainConfig = {
-  guardedAdapters: [],
+  guardedAdapters: [baseSepoliaGuardedAdapter],
   chain: baseSepolia,
   id: baseSepolia.id,
   name: "Base Sepolia",
@@ -387,6 +393,12 @@ export const baseSepoliaConfig: ChainConfig = {
     address: optionalAddress("NEXT_PUBLIC_BASE_SEPOLIA_UNISWAP_V3_ADAPTER_ADDRESS", rawEnv.baseSepoliaUniswapV3Adapter) ??
       getAddress(baseSepoliaDeployment.uniswapV3Adapter),
     label: "Uniswap v3 adapter · SwapRouter02",
+    kind: "uniswap-v3",
+    routeEncoding: "uniswap-v3-path",
+  }, {
+    // Second, so the wizard and hires keep the plain adapter until the hosted fleet's configs list this one.
+    address: baseSepoliaGuardedAdapter.address,
+    label: "Guarded Uniswap v3 adapter · pool manipulation guard",
     kind: "uniswap-v3",
     routeEncoding: "uniswap-v3-path",
   }],

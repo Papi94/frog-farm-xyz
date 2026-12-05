@@ -69,8 +69,9 @@ func mergePayload(raw json.RawMessage, filled map[string]any, defaults map[strin
 // watch, nextCheckAt).
 func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Grant, rawQuote, rawPayload json.RawMessage) ([]byte, *ToolError) {
 	var q struct {
-		GrantID           string `json:"grantId"`
-		EffectiveAmountIn string `json:"effectiveAmountIn"`
+		GrantID           string  `json:"grantId"`
+		EffectiveAmountIn string  `json:"effectiveAmountIn"`
+		Route             *string `json:"route"`
 	}
 	if err := json.Unmarshal(rawQuote, &q); err != nil || q.GrantID != id.String() {
 		return nil, &ToolError{Code: CodeInvalidArguments, Field: "/fromQuote/grantId"}
@@ -79,9 +80,19 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 	if terr != nil {
 		return nil, terr
 	}
-	st, terr := a.readLimits(ctx, id)
+	// The quote's route is used only for an owner-enabled custom adapter, whose route the vault must still allow.
+	var ra []byte
+	if q.Route != nil {
+		if ra, terr = routeArg(*q.Route, "/fromQuote/route"); terr != nil {
+			return nil, terr
+		}
+	}
+	st, terr := a.readLimitsRoute(ctx, id, ra)
 	if terr != nil {
 		return nil, terr
+	}
+	if st.customBlock != "" {
+		return nil, &ToolError{Code: st.customBlock, Field: "/fromQuote"}
 	}
 	if st.route == nil || st.out.RouteHash == nil {
 		return nil, &ToolError{Code: CodeRouteNotPinned, Field: "/fromQuote"}
@@ -110,6 +121,11 @@ func (a *Agent) decisionFromQuote(ctx context.Context, id *big.Int, g vault.Gran
 		"minAmountOut": minOut.String(), "routeHash": *st.out.RouteHash, "routeSource": "static",
 		"deadline": deadline, "expiresAt": deadline,
 		"checks": []map[string]any{{"name": check, "ok": true}, {"name": "route-allowed", "ok": st.out.RouteAllowed}},
+	}
+	if st.custom != nil {
+		// The grant names the adapter; these checks say it is an owner-enabled custom adapter whose code matched.
+		filled["checks"] = append(filled["checks"].([]map[string]any),
+			map[string]any{"name": CheckCustomAdapter, "ok": true}, map[string]any{"name": CheckAdapterCodehash, "ok": true})
 	}
 	if st.adapter != nil && st.adapter.Quote == QuoteOracleSwap {
 		if vals, err := a.call(ctx, oracleSwap, g.Adapter, "quote", g.TokenIn, g.TokenOut, amountIn); err == nil {

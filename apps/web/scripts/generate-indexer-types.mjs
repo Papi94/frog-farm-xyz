@@ -6,6 +6,7 @@ const contracts = {
   activity: "ActivityPage",
   history: "VaultHistory",
   proposals: "ProposalsPage",
+  adapters: "AdaptersPage",
 };
 const pascal = (text) => text.replace(/(^|-)([a-z])/g, (_, _prefix, letter) => letter.toUpperCase());
 const record = "urn:frog-farm:schemas:reports:envelopes:report-record:v1";

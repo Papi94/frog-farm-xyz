@@ -40,6 +40,7 @@ type actionRig struct {
 	repKey   *ecdsa.PrivateKey
 	stateDir string
 	ingest   *fakeIngest
+	ix       *agenttest.Indexer
 }
 
 type rigOptions struct {
@@ -74,7 +75,7 @@ func newRig(t *testing.T, o rigOptions) *actionRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(ix.Close)
-	r := &actionRig{t: t, chain: chain, opKey: opKey, repKey: repKey, stateDir: t.TempDir(), ingest: newFakeIngest(t)}
+	r := &actionRig{t: t, chain: chain, opKey: opKey, repKey: repKey, stateDir: t.TempDir(), ingest: newFakeIngest(t), ix: ix}
 	srv, client := newRPCServer(t, chain)
 	r.rpc = srv
 	c, err := agent.Pinned().Select(296, true)

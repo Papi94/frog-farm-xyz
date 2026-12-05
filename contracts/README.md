@@ -49,7 +49,7 @@ Gas, from the Base Sepolia fork tests, one hop:
 - On a fresh fee-500 pool, `execute` costs 322,189 with `UniswapV3Adapter` and 365,148 with the oracle-optional guarded adapter, so the guard adds 42,959.
 - On the live tUSDC/tWBTC pool, which has a 100-slot observation history, it costs 311,994 and 379,462 with the production profile, so the guard adds 67,468.
 
-On mock pools an extra hop adds about 26,000. Run the fork tests with `BASE_SEPOLIA_FORK_TESTS=true forge test --match-path test/fork/BaseSepoliaGuardedV3.fork.t.sol -vv`. One suite creates its own pool. The other runs against the live keeper-maintained pool at a pinned block.
+On mock pools an extra hop adds about 26,000. Run the fork tests with `BASE_SEPOLIA_FORK_TESTS=true forge test --match-path test/fork/BaseSepoliaGuardedV3.fork.t.sol -vv`. One suite creates its own pool. The other runs against the live keeper-maintained pool at a pinned block. `test/fork/BaseSepoliaGuardedDemo.fork.t.sol` runs the deployed adapter `0x21f1…d470` against the live demo vault with its Chainlink check off: a 10% same-block push is blocked, a 1% push is held by the TWAP floor, and the same push through the plain adapter costs the vault 9.7%.
 
 `src/demo/` holds testnet-only contracts for the Hedera permission demo: `DemoToken` (owner-mintable ERC20), `DemoPriceFeed` (owner-set feed for local anvil runs) and `OracleSwapAdapter`. Hedera testnet has no BTC/ETH liquidity we control, so `OracleSwapAdapter` fills swaps from its own inventory. Never enable these in a production vault.
 

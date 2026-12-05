@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1",
+  "kind": "adapter.enable",
+  "chainId": 84532,
+  "vault": "0xc27ee903d5dba3bb844a3aa15f303231ed9a1272",
+  "adapter": "0xada0000000000000000000000000000000000001",
+  "codehash": "0x3f1b5c1d6e0f2a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
+  "sourceUrl": "https://repo.sourcify.dev/contracts/full_match/84532/0xada0000000000000000000000000000000000001/",
+  "routeEncoding": "uniswap-v3-path",
+  "pairs": [
+    {
+      "tokenIn": "0x600d000000000000000000000000000000000001",
+      "tokenOut": "0x9a65000000000000000000000000000000000002"
+    }
+  ],
+  "purpose": "Swap tUSDC \u202cfor tWBTC"
+}

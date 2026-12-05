@@ -221,16 +221,16 @@ export function dripErrorMessage(
       return "That request key belonged to another address. Try sending again.";
     case "address-cooldown":
       return nextTime
-        ? `This address already received test funds. Come back after ${nextTime}.`
+        ? `This wallet already received test funds today. Come back after ${nextTime}.`
         : retryDuration
-          ? `This address already received test funds. Try again in ${retryDuration}.`
-          : "This address already received test funds recently. Try again later.";
+          ? `This wallet already received test funds today. Try again in ${retryDuration}.`
+          : "This wallet already received test funds today. Try again later.";
     case "ip-cooldown":
       return nextTime
-        ? `This network connection already received test funds. Come back after ${nextTime}.`
+        ? `Too many claims from this network today. Come back after ${nextTime}.`
         : retryDuration
-          ? `This network connection already received test funds. Try again in ${retryDuration}.`
-          : "This network connection already received test funds recently. Try again later.";
+          ? `Too many claims from this network today. Try again in ${retryDuration}.`
+          : "Too many claims from this network today. Try again later.";
     case "cap-reached":
       return nextTime
         ? `The test funds drip reached its limit for now. Come back after ${nextTime}.`

@@ -1,7 +1,7 @@
 ---
 slug: faq
 title: FAQ
-eyebrow: Guide 9 of 9
+eyebrow: Guide 10 of 10
 summary: Terms and short answers.
 readTime: 3 min read
 art: pageIntro

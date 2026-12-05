@@ -46,7 +46,7 @@ export function encodeProposalRequestFragment(request: ProposalRequestWire): str
   return encodeFragmentBytes(new TextEncoder().encode(JSON.stringify(request)));
 }
 
-function parseObject(bytes: Uint8Array, code: VerificationCode): Record<string, unknown> {
+export function parseObject(bytes: Uint8Array, code: VerificationCode): Record<string, unknown> {
   try {
     // Preserve a BOM so JSON.parse rejects it. The wire format is UTF-8 JSON.
     const value = strictJson(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -89,7 +89,7 @@ export type ProposalRequestWire = {
     nonce: string;
     issuedAt: string;
     expiresAt: string;
-    kind: ProposalKind;
+    kind: ProposalKind | "adapter.enable";
     payloadHash: Hex;
     playbookHash: Hex;
     basedOnBlock: string;
@@ -100,7 +100,7 @@ export type ProposalRequestWire = {
   authorization?: AuthorizationRequest;
 };
 
-function hasMembers(value: Record<string, unknown>, required: readonly string[], optional: readonly string[]) {
+export function hasMembers(value: Record<string, unknown>, required: readonly string[], optional: readonly string[]) {
   return required.every((key) => Object.hasOwn(value, key)) &&
     Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 }

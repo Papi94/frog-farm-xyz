@@ -12,6 +12,7 @@ const latestRecord = (chainId, prefix) => {
 const base = readRecord("84532/deploy-1796327008.json");
 const baseDemo = latestRecord(84532, "testnet-demo");
 const basePool = latestRecord(84532, "uniswap-pool");
+const baseGuarded = latestRecord(84532, "guarded-uniswap-v3-adapter");
 const hedera = readRecord("296/hedera-demo-1796328065.json");
 
 const deployments = {
@@ -19,6 +20,8 @@ const deployments = {
     blockNumber: base.blockNumber,
     factory: base.frogVaultFactory,
     uniswapV3Adapter: basePool.uniswapV3Adapter,
+    guardedUniswapV3Adapter: baseGuarded?.guardedUniswapV3Adapter,
+    guardedUniswapV3AdapterOracleRequired: baseGuarded?.oracleRequired,
     swapRouter02: base.uniswapV3Router,
     uniswapV3Pool: basePool.pool,
     uniswapV3PoolFee: basePool.fee,

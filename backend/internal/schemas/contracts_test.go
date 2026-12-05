@@ -121,13 +121,13 @@ func TestReportV2SharedDefs(t *testing.T) {
 }
 
 func TestIndexerSchemaFixtures(t *testing.T) {
-	for _, name := range []string{"heartbeat", "activity", "summary", "history", "proposals"} {
+	for _, name := range []string{"heartbeat", "activity", "summary", "history", "proposals", "adapters"} {
 		runFixtures(t, compileID(t, "indexer/"+name+".v1.schema.json", ""), "indexer/"+name+".v1")
 	}
 }
 
 func TestBYOProposalFixtures(t *testing.T) {
-	for _, kind := range []string{"permit.grant", "permit.change", "permit.revoke"} {
+	for _, kind := range []string{"permit.grant", "permit.change", "permit.revoke", "adapter.enable"} {
 		runFixtures(t, compileID(t, "byo/proposal."+kind+".v1.schema.json", ""), "byo/proposal."+kind+".v1")
 	}
 }

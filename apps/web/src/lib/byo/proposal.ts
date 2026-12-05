@@ -7,6 +7,7 @@ import { same } from "../reports/envelopes";
 import { reportClient } from "../reports/indexer";
 import { verifyAuthorization } from "../reports/verify";
 import { encodeGrant, encodeMulticall, encodeRevoke, encodeSetAdapter, encodeSetTokens } from "../vaultCalls";
+import { agentAdapterGrantSetup, type AgentAdapterContext, type AgentAdapterGrantReview } from "./agentAdapterGrant";
 import { ByoError, decodeFragment, type GrantFields, type ProposalPayload } from "./bundle";
 import { blocked, classifyGrant, grantSetup, pinnedDeployment, type Blocked, type Risk } from "./risk";
 import { readGrantState, readProposalState, stateHash, type ProposalState } from "./stateHash";
@@ -21,6 +22,11 @@ export type ReviewContext = {
   now?: bigint;
   signal?: AbortSignal;
   protectionAcknowledgment?: string;
+  /**
+   * Signed adapter.enable requests and the indexer's codehash watch. Without it, a grant naming an adapter outside the
+   * manifest is refused as adapter-not-reviewed, as before.
+   */
+  agentAdapters?: AgentAdapterContext;
 };
 
 export type GrantTightening = Partial<Pick<GrantFields,
@@ -43,6 +49,8 @@ type Ready = {
     output: { symbol: string; decimals: number };
     adapter: { name: string; address: string };
   };
+  /** Set for a grant naming an agent-built adapter: its live checks, risk inputs, exact routes and default limits. */
+  agentAdapter?: AgentAdapterGrantReview;
 };
 
 type Review = Blocked | Ready;
@@ -58,7 +66,7 @@ function clock(context: ReviewContext): bigint {
   return context.now ?? BigInt(Math.floor(Date.now() / 1000));
 }
 
-async function loadReviewContext(message: SignedIdentity, context: ReviewContext) {
+export async function loadReviewContext(message: SignedIdentity, context: ReviewContext) {
   context.signal?.throwIfAborted();
   checkLinkTime(message, clock(context));
   if (!same(context.vault, message.vault)) return blocked("vault-mismatch");
@@ -111,13 +119,18 @@ async function simulated(context: ReviewContext, ready: Omit<Ready, "transaction
   }
 }
 
-type LiveContext = Exclude<Awaited<ReturnType<typeof loadReviewContext>>, Blocked>;
+export type LiveContext = Exclude<Awaited<ReturnType<typeof loadReviewContext>>, Blocked>;
 
 async function grantReview(
   payload: Exclude<ProposalPayload, { kind: "permit.revoke" }>,
   context: ReviewContext, live: LiveContext, state: ProposalState, operator: Address,
   replaceGrantIds: readonly bigint[], limits?: GrantTightening,
 ): Promise<Review> {
+  // Any adapter the signed manifest lists, at any tier, keeps the existing path and its existing refusals.
+  const pinned = live.deployment.adapters.some((item) => same(item.address, payload.grant.adapter));
+  if (!pinned && context.agentAdapters) {
+    return agentGrantReview(payload, context, context.agentAdapters, live, state, operator, replaceGrantIds, limits);
+  }
   const grant = tighten(payload.grant, limits);
   if (!grant) return blocked("invalid-tightening");
   if (grant.expiry <= live.timestamp) return blocked("grant-expired");
@@ -144,8 +157,44 @@ async function grantReview(
   return simulated(context, { risk, priceBound: setup.priceBound, grant, protectionReview, assets: { input, output, adapter } }, data);
 }
 
+/**
+ * A grant naming an agent-built adapter. Every gate is in agentAdapterGrantSetup. Careful caps and the 7 day end apply
+ * unless the owner tightens; the end is always clamped to 7 days. No token or adapter setup is ever added.
+ */
+async function agentGrantReview(
+  payload: Exclude<ProposalPayload, { kind: "permit.revoke" }>,
+  context: ReviewContext, agent: AgentAdapterContext, live: LiveContext, state: ProposalState, operator: Address,
+  replaceGrantIds: readonly bigint[], limits?: GrantTightening,
+): Promise<Review> {
+  const setup = await agentAdapterGrantSetup(payload.grant, {
+    client: context.client, chainId: context.chainId, vault: context.vault, operator, config: live.config, agent,
+    adapterEnabled: state.adapters.find((item) => same(item.adapter, payload.grant.adapter))?.enabled ?? false,
+    signal: context.signal,
+  }, live);
+  if ("risk" in setup) return setup;
+  const { defaults, expiryCap } = setup.agentAdapter;
+  // The owner's own numbers win field by field; every field they leave out keeps its Careful default, never the
+  // agent's request. The end is always clamped to the 7 day cap.
+  const chosen = Object.fromEntries(Object.entries(limits ?? {}).filter(([, value]) => value !== undefined)) as GrantTightening;
+  const merged: GrantTightening = { ...defaults, ...chosen };
+  const requestedEnd = merged.expiry ?? defaults.expiry;
+  const applied: GrantTightening = { ...merged, expiry: requestedEnd < expiryCap ? requestedEnd : expiryCap };
+  const grant = tighten(payload.grant, applied);
+  if (!grant) return blocked("invalid-tightening");
+  if (grant.expiry <= live.timestamp) return blocked("grant-expired");
+  const calls: Hex[] = [];
+  if (replaceGrantIds.length) calls.push(encodeRevoke(replaceGrantIds));
+  calls.push(encodeGrant([{ ...grant, operator }]));
+  return simulated(context, {
+    risk: "Dangerous", priceBound: "vault-floor", grant,
+    assets: { input: setup.input, output: setup.output, adapter: setup.adapter }, agentAdapter: setup.agentAdapter,
+  }, encodeMulticall(calls));
+}
+
 // getGrant is the source of the active IDs. Recent activity or a paged UI list can miss an older grant.
-async function activeGrantIds(context: ReviewContext, live: LiveContext) {
+export async function activeGrantIds(
+  context: Pick<ReviewContext, "client" | "vault" | "signal">, live: Pick<LiveContext, "blockNumber" | "timestamp">,
+) {
   const { client, vault } = context;
   const { blockNumber, timestamp } = live;
   const next = await client.readContract({ abi: frogVaultAbi, address: vault, functionName: "nextGrantId", blockNumber });
@@ -196,8 +245,8 @@ export async function reviewPairingFragment(
   }
 }
 
-async function reporterStillAuthorized(
-  verified: VerifiedProposal, context: ReviewContext, live: LiveContext, state: ProposalState,
+export async function reporterStillAuthorized(
+  verified: Pick<VerifiedProposal, "authorization" | "authorizationDigest"> & { proposal: { vault: Address; operator: Address; proposer: Address } }, context: ReviewContext, live: LiveContext, state: ProposalState,
 ) {
   const auth = verified.authorization;
   if (!auth) return true;

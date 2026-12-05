@@ -13,6 +13,7 @@
       "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
       "proposerRole": "operator",
       "receivedAt": "1796400005",
+      "adapterWatch": null,
       "request": {
         "chainId": 296,
         "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMjAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmdyYW50Iiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
@@ -53,6 +54,7 @@
       "proposer": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
       "proposerRole": "reporter",
       "receivedAt": "1796400005",
+      "adapterWatch": null,
       "request": {
         "authorization": {
           "authorization": {
@@ -100,6 +102,7 @@
       "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
       "proposerRole": "operator",
       "receivedAt": "1796400005",
+      "adapterWatch": null,
       "request": {
         "chainId": 296,
         "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMzAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmdyYW50Iiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
@@ -140,6 +143,7 @@
       "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
       "proposerRole": "operator",
       "receivedAt": "1796400005",
+      "adapterWatch": null,
       "request": {
         "chainId": 296,
         "payloadBase64": "eyJncmFudElkcyI6WyI4Il0sImtpbmQiOiJwZXJtaXQucmV2b2tlIiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",

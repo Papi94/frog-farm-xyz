@@ -1,0 +1,49 @@
+{
+  "chainId": 296,
+  "items": [
+    {
+      "executed": null,
+      "expiresAt": "1796403600",
+      "grantIds": [],
+      "id": "0x12c27fbcd7a338c3872d9b880d61519ee0586047bac3dbf9e02070aa8695232c",
+      "issuedAt": "1796400000",
+      "kind": "permit.grant",
+      "nonce": "4",
+      "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+      "proposerRole": "operator",
+      "receivedAt": "1796400005",
+      "adapterWatch": {
+        "adapter": "0xada0000000000000000000000000000000000001",
+        "codehash": "0x9c8d1cd1e8729d5714bbb461fcce463172f4b1c3ae57698a589dc69a747d4051",
+        "observedCodehash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+        "checkedAt": "1796400300",
+        "status": "adapter-changed"
+      },
+      "request": {
+        "chainId": 296,
+        "payloadBase64": "eyJncmFudCI6eyJhZGFwdGVyIjoiMHgwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMEFkYTk3IiwiZXhwaXJ5IjoiMTc5ODk5MjAwMCIsIm1heEFtb3VudFBlclRyYWRlIjoiMTAwIiwibWF4RXhlY3V0aW9uc1BlcldpbmRvdyI6Miwicm91dGVIYXNoZXMiOlsiMHgzMDRkYTk0MGM3NjliODY3MjE5NmE5YzExNzdhOTg1ZGMxOWYxZjE0ZWVlY2QzMDE1N2UwOWJlYzUyOTgwZTliIl0sInRva2VuSW4iOiIweDYwMEQwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJ0b2tlbk91dCI6IjB4OUE2NTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsInRvdGFsQnVkZ2V0IjoiMjAwIiwid2luZG93U2Vjb25kcyI6MjE2MDB9LCJraW5kIjoicGVybWl0LmdyYW50Iiwic2NoZW1hVmVyc2lvbiI6IjEifQ==",
+        "proposal": {
+          "basedOnBlock": "43920000",
+          "expiresAt": "1796403600",
+          "issuedAt": "1796400000",
+          "kind": "permit.grant",
+          "nonce": "4",
+          "operator": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "payloadHash": "0x0cc690bf7875825f5dc18e3277ce92fbda8d760a582124496a5e379e318c8209",
+          "playbookHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "proposer": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+          "stateHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "vault": "0xb100000000000000000000000000000000000006"
+        },
+        "schemaVersion": "1",
+        "signature": "0xd79a9cbb6f709f9a4ec4730f0452f6660a70271183043bc4cdd5a75f99437d3c603f320eb7abc117fed78671346877d60d305df3f982a78d0c633c76368c59c41b"
+      },
+      "status": "expired",
+      "supersededBy": null
+    }
+  ],
+  "nextCursor": null,
+  "status": "all",
+  "vault": "0xb100000000000000000000000000000000000006"
+}

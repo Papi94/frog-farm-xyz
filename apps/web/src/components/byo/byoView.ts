@@ -18,6 +18,7 @@ import {
   type ProposalReason,
 } from "@/lib/byo/bundle";
 import type { GrantTightening, reviewPairingFragment, reviewProposalFragment } from "@/lib/byo/proposal";
+import { ADAPTER_ENABLE_KIND, parseAdapterEnablePayload } from "@/lib/byo/adapterProposal";
 import { pinnedDeployment, type BlockCode, type Risk } from "@/lib/byo/risk";
 import { parseAmount, shortAddress } from "@/lib/format";
 import type { ProposalsPageProposal } from "@/lib/indexer/generated";
@@ -29,6 +30,7 @@ import {
 } from "@/lib/priceCheck";
 import { same } from "@/lib/reports/envelopes";
 import { decodePayloadBytes } from "@/lib/reports/payload";
+import { ADAPTER_KIND_LABEL, adapterHeadline } from "./adapterView";
 
 /** Mandatory plain-language notice parts shown wherever owners set up or pair a BYO agent. */
 export const BYO_NO_LIABILITY_PARTS = {
@@ -155,6 +157,34 @@ export function describeBlockCode(code: BlockCode, options?: { targetChainName?:
       return {
         heading: "Price check required on this route.",
         detail: ORACLE_CHECK_REQUIRED_TEXT,
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-disabled":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "This permission names an adapter your agent built, and it is not turned on for this vault. Approve the adapter request first.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-checks":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "This permission names an adapter your agent built, and it no longer passes every check your browser runs. Open Adapters to see why.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-changed":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "The code of the adapter your agent built changed after you turned it on. Disable it on the Adapters page.",
+        isTampered: false,
+        needsWalletOrNetwork: false,
+      };
+    case "agent-adapter-price":
+      return {
+        heading: "Frog Farm will not build this.",
+        detail: "Frog Farm could not read a fresh price for the token this permission spends, so it cannot set Careful limits. Try again later.",
         isTampered: false,
         needsWalletOrNetwork: false,
       };
@@ -490,6 +520,16 @@ export function summarizeIndexedProposal(
   item: ProposalsPageProposal,
   chainId: number,
 ): IndexedProposalPreview {
+  if (item.kind === ADAPTER_ENABLE_KIND) {
+    try {
+      const decoded = decodePayloadBytes(item.request.payloadBase64);
+      if (typeof decoded === "string") throw new Error(decoded);
+      const payload = parseAdapterEnablePayload(decoded, chainId);
+      return { headline: adapterHeadline(payload.purpose), kindLabel: ADAPTER_KIND_LABEL, reason: null, payloadValid: true };
+    } catch {
+      return { headline: ADAPTER_KIND_LABEL, kindLabel: ADAPTER_KIND_LABEL, reason: null, payloadValid: false };
+    }
+  }
   const kindLabel = formatProposalKindLabel(item.kind);
   try {
     const decoded = decodePayloadBytes(item.request.payloadBase64);
@@ -817,7 +857,7 @@ export function buildByoSetupSnippets(vault?: string, platform?: ByoBuildPlatfor
     buildLine,
     `# Check balances, prices, and live permissions`,
     `./${manifest.binary.name} status --chain ${chainArg} --vault ${vaultArg}`,
-    `# List exact input schemas for all 11 tools`,
+    `# List exact input schemas for all 12 tools`,
     `./${manifest.binary.name} tools`,
     `# Build a pairing or permission link`,
     `./${manifest.binary.name} call propose_permission '{"...": "..."}' --chain ${chainArg} --vault ${vaultArg}`,

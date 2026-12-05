@@ -15,6 +15,7 @@
   ],
   "addressCooldownSeconds": 86400,
   "ipCooldownSeconds": 86400,
+  "ipMaxClaims": 5,
   "hourlyCap": "100",
   "dailyCap": "400",
   "minBalance": "50",
