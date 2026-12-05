@@ -7,9 +7,9 @@ export interface ScreenRoute {
 
 /** Every screen, for the screen search (Cmd/Ctrl+K). Plain meaning leads; farm word is flavour. */
 export const SCREENS: readonly ScreenRoute[] = [
-  { path: "/agents", title: "Agents · bring your own", description: "Pair your own agent, browse starter templates, review agent requests, or try a ready-made agent.", icon: "farmer" },
+  { path: "/agents", title: "Agents · overview", description: "Connect your own agent, set up templates, review requests, or try a ready-made agent.", icon: "farmer" },
   { path: "/agents/pair", title: "Pair your agent", description: "Review a signed pairing link, match the 4-word code, and set on-chain limits.", icon: "permit" },
-  { path: "/agents/templates", title: "Agent templates", description: "OpenCode and Claude Code starters plus swappable trading strategies.", icon: "book" },
+  { path: "/agents/templates", title: "Set up your agent · templates", description: "One prompt for Claude Code, OpenCode, or any MCP client plus starter strategies.", icon: "book" },
   { path: "/inbox", title: "Agent requests", description: "Approve or decline signed permission requests from your own agent.", icon: "journal" },
   { path: "/farmhands", title: "Ready-made agents · Weathervane & Trench Digger", description: "Built-in Farmhands you can hire on testnet or compare with simplified starter templates.", icon: "seed" },
   { path: "/", title: "Home · bring your own agent", description: "Connect your trading agent or view your vaults and balances.", icon: "leaf" },
@@ -42,11 +42,10 @@ export const NAV_GROUPS: { title: string; items: { path: string; label: string; 
   {
     title: "Agents",
     items: [
-      { path: "/agents", label: "Your agents", icon: "farmer" },
-      { path: "/agents/pair", label: "Pair an agent", icon: "permit" },
-      { path: "/agents/templates", label: "Templates", icon: "book" },
-      { path: "/inbox", label: "Agent requests", icon: "journal" },
-      { path: "/farmhands", label: "Ready-made agents", icon: "seed", also: ["/configure"] },
+      { path: "/agents", label: "Overview", icon: "farmer" },
+      { path: "/agents/templates", label: "Set up", icon: "book" },
+      { path: "/inbox", label: "Requests", icon: "journal" },
+      { path: "/farmhands", label: "Ready-made", icon: "seed", also: ["/configure"] },
     ],
   },
   {

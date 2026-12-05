@@ -1,11 +1,109 @@
 import type { Address } from "viem";
 import { vaultHref } from "@/components/FarmContext";
+import {
+  BYO_RELEASE_SIGNED,
+  HOSTED_SKILL_REPO_PATH,
+  HOSTED_SKILL_SOURCE_URL,
+  REPO_URL,
+  isSignedByoRelease,
+  repoBlobUrl,
+  repoTreeUrl,
+} from "@/config/repo";
 
+export {
+  BYO_RELEASE_SIGNED,
+  HOSTED_SKILL_REPO_PATH,
+  HOSTED_SKILL_SOURCE_URL,
+  REPO_URL,
+  isSignedByoRelease,
+  repoBlobUrl,
+  repoTreeUrl,
+};
+
+export const BYO_TEMPLATES_DIR_PATH = "examples/byo-agents";
 export const BYO_TEMPLATES_README_PATH = "examples/byo-agents/README.md";
-export const BYO_REPO_NOTE = "Available in the repo";
+export const BYO_TEMPLATES_DIR_URL = repoTreeUrl(BYO_TEMPLATES_DIR_PATH);
+export const BYO_TEMPLATES_README_URL = repoBlobUrl(BYO_TEMPLATES_README_PATH);
+export const BYO_REPO_NOTE = "View on GitHub";
 export const HOSTED_SKILL_PATH = "/agents/v1/0.1.0/SKILL.md";
+export const HOSTED_SKILL_URL = "https://frogfarm.xyz/agents/v1/0.1.0/SKILL.md";
 export const HOSTED_AGENTS_PROMPT_PATH = "/agents/v1/0.1.0/AGENTS.md";
 export const HOSTED_MANIFEST_PATH = "/agents/v1/manifest.json";
+
+export type ByoPromptHost = "claude-code" | "opencode" | "other";
+
+export interface ByoPromptHostOption {
+  readonly id: ByoPromptHost;
+  readonly label: string;
+  readonly hint: string;
+  readonly repoDirUrl?: string;
+}
+
+export const BYO_PROMPT_HOSTS: readonly ByoPromptHostOption[] = [
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    hint: "Paste into Claude Code. It reads the skill, checks the manifest, and builds your pairing link.",
+    repoDirUrl: repoTreeUrl("examples/byo-agents/claude-code"),
+  },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    hint: "Start with opencode --standalone so shell variables load, then paste this prompt.",
+    repoDirUrl: repoTreeUrl("examples/byo-agents/opencode"),
+  },
+  {
+    id: "other",
+    label: "Other",
+    hint: "Paste into Codex, Cursor, or any MCP client that can read the hosted skill.",
+    repoDirUrl: BYO_TEMPLATES_DIR_URL,
+  },
+] as const;
+
+export const DEFAULT_BYO_VAULT_PLACEHOLDER = "0xYourVault";
+
+/** Builds the single copyable onboarding prompt with the user's selected vault and network filled in. */
+export function buildByoAgentPrompt(opts: {
+  vault?: Address;
+  chainName?: string;
+}): string {
+  const vaultText = opts.vault ?? DEFAULT_BYO_VAULT_PLACEHOLDER;
+  const networkText = opts.chainName?.trim() || "Hedera testnet";
+  return `Read ${HOSTED_SKILL_URL} and set up a Frog Farm agent for my vault ${vaultText} on ${networkText}.`;
+}
+
+export interface ByoQuickStep {
+  readonly step: "1" | "2" | "3";
+  readonly title: string;
+  readonly text: string;
+}
+
+/** The 3 simple user steps for running your own agent, honest about practice mode until signed. */
+export function buildByoQuickSteps(signed: boolean = BYO_RELEASE_SIGNED): readonly ByoQuickStep[] {
+  return [
+    {
+      step: "1",
+      title: "Paste one prompt",
+      text: "Send the skill prompt below with your vault and network.",
+    },
+    {
+      step: "2",
+      title: "Pair and sign limits",
+      text: "Open the pairing link, check the 4 words, and sign your limits.",
+    },
+    signed
+      ? {
+          step: "3",
+          title: "Practice, then go live",
+          text: "Review dry-run ticks and signed check-ins, then trade live when you say so.",
+        }
+      : {
+          step: "3",
+          title: "Watch practice mode",
+          text: "Review dry-run ticks and signed check-ins. Live trading opens with the signed release.",
+        },
+  ] as const;
+}
 
 export function protectionsHref(vault?: Address): string {
   return vault ? `${vaultHref("/vault", vault)}&tab=protections` : "/vault?tab=protections";
@@ -78,6 +176,8 @@ export interface StrategyTemplate {
   readonly reportName: string;
   readonly badge: string;
   readonly repoPath: string;
+  readonly githubUrl: string;
+  readonly oneLine: string;
   readonly summary: string;
   readonly cadence: string;
   readonly permissions: string;
@@ -217,6 +317,8 @@ export const STRATEGY_TEMPLATES: readonly StrategyTemplate[] = [
     reportName: "news-dip-buyer",
     badge: "Dip buyer · Web search",
     repoPath: "examples/byo-agents/strategies/news-dip-buyer.md",
+    githubUrl: repoBlobUrl("examples/byo-agents/strategies/news-dip-buyer.md"),
+    oneLine: "Buys a 5% dip below the 7-day high when news is quiet.",
     summary:
       "Buys a 5% dip below the 7-day high when news is quiet. Holds around Fed or CPI events, major exchange hacks, and stablecoin depegs.",
     cadence: "Check hourly · at most 1 buy per 24 hours",
@@ -233,6 +335,8 @@ export const STRATEGY_TEMPLATES: readonly StrategyTemplate[] = [
     reportName: "trend-follower-50d",
     badge: "50-day trend · Two-way",
     repoPath: "examples/byo-agents/strategies/trend-follower.md",
+    githubUrl: repoBlobUrl("examples/byo-agents/strategies/trend-follower.md"),
+    oneLine: "A simplified 50-day trend rule, not Weathervane.",
     summary:
       "A simplified 50-day trend rule, not Weathervane. Weathervane adds the News Gate, park and resume, fill-cost alert, and decision-model veto.",
     cadence: "Check daily after 00:10 UTC · 12-hour flip cooldown",
@@ -249,6 +353,8 @@ export const STRATEGY_TEMPLATES: readonly StrategyTemplate[] = [
     reportName: "dca-vol-sized",
     badge: "Scheduled · Vol-sized",
     repoPath: "examples/byo-agents/strategies/dca-volatility.md",
+    githubUrl: repoBlobUrl("examples/byo-agents/strategies/dca-volatility.md"),
+    oneLine: "Buys every 24 hours, sizing up in calm markets and down on spikes.",
     summary:
       "Buys on a steady 24-hour schedule, scaling up to 1.5x in calm markets, 1x in normal markets, and down to 0.5x when 14-day volatility spikes.",
     cadence: "Check hourly · 1 buy every 24 hours, never catches up",
@@ -268,9 +374,15 @@ export const BYO_HOME_STEPS = [
     title: "Set its limits",
     text: "Sign per-trade caps, total budget, rate windows, and expiry on-chain.",
   },
-  {
-    step: "3",
-    title: "Watch it trade",
-    text: "Follow signed check-in reports and verified swaps in your vault.",
-  },
+  BYO_RELEASE_SIGNED
+    ? {
+        step: "3",
+        title: "Watch it trade",
+        text: "Follow signed check-in reports and verified swaps in your vault.",
+      }
+    : {
+        step: "3",
+        title: "Watch practice mode",
+        text: "Follow practice ticks and signed check-in reports in your vault.",
+      },
 ] as const;
