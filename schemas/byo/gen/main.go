@@ -335,7 +335,14 @@ func run(dir string, check bool) error {
 	if err != nil {
 		return err
 	}
-	return write(dir+"/byo/adapter-vectors.json", av, check)
+	if err := write(dir+"/byo/adapter-vectors.json", av, check); err != nil {
+		return err
+	}
+	cg, err := g.customGrantVectors()
+	if err != nil {
+		return err
+	}
+	return write(dir+"/byo/custom-grant-vectors.json", cg, check)
 }
 
 func write(out string, v any, check bool) error {
@@ -1082,5 +1089,157 @@ func (g *gen) adapterVectors() (*vectorsFile, error) {
 
 	add("state-hash-adapter-enable", "stateHash of an adapter.enable: no grants, no tokens, the adapter's isAdapterEnabled "+
 		"(false) at basedOnBlock.", &vector{State: state})
+	return f, nil
+}
+
+// Custom-adapter grant vectors: an operator-signed adapter.enable for the Aave V3 supply adapter of PR #105 on Base
+// Sepolia, and two operator-signed permit.grant requests through it (supply and withdraw). The chain, vault, operator,
+// adapter, code and routes match apps/web/src/lib/byo/agentAdapterGrant.fixtures.ts (whose test key is derived the same
+// way from a fixed string), and its mock chain answers for any token, so
+// the browser's own grant review runs on these exact bytes (customGrantVectors.test.ts) and Go checks that
+// frogfarm-agent's encoders produce them (backend/internal/agent customgrant_vectors_test.go).
+const (
+	cgChainID = 84532
+	cgNow     = 1796500000
+	cgVault   = "0x00000000000000000000000000000000000ba017"
+	cgAdapter = "0x53f83578d4cb189659d8ec6192879cc6a6f47736"
+	cgPool    = "0x8bab6d1b75f19e9ed9fce8b9bd338844ff79ae27"
+	// Low-entropy stand-ins for Aave USDC and aUSDC, as in the other vectors: gitleaks' generic-api-key rule flags
+	// high-entropy values under token* keys. The web fixtures' mock chain answers for any token address.
+	cgUSDC     = "0xaa5d000000000000000000000000000000000004"
+	cgAUSDC    = "0xa05d000000000000000000000000000000000003"
+	cgFeed     = "0xd30e2101a97dcbaebcbc04f14c3f624e67a35165"
+	cgSource   = "https://repo.sourcify.dev/84532/" + cgAdapter
+	cgPurpose  = "Lend idle USDC on Aave V3"
+	cgOpLabel  = "frog-farm agent grant test operator"
+	cgBlock    = "90"
+	cgExpiryIn = 3 * day
+)
+
+type customGrantCase struct {
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	Digest     string     `json:"digest"`
+	Payload    string     `json:"payload"`
+	BundleJSON string     `json:"bundleJSON"`
+	Link       string     `json:"link"`
+	State      *stateJSON `json:"state"`
+}
+
+type customGrantFile struct {
+	SchemaVersion string            `json:"schemaVersion"`
+	Description   string            `json:"description"`
+	Generator     string            `json:"generator"`
+	ChainID       uint64            `json:"chainId"`
+	Now           uint64            `json:"now"`
+	Vault         string            `json:"vault"`
+	Operator      string            `json:"operator"`
+	OperatorKey   string            `json:"operatorKeyDerivation"`
+	Adapter       string            `json:"adapter"`
+	Code          string            `json:"code"`
+	Codehash      string            `json:"codehash"`
+	Routes        map[string]string `json:"routes"`
+	Cases         []customGrantCase `json:"cases"`
+}
+
+// cgCode is the fixtures' Aave-shaped dispatcher: swap, SUPPLY(), WITHDRAW() and pool().
+func cgCode() []byte {
+	code := common.FromHex("0x60003560e01c")
+	for _, sig := range []string{"swap(address,address,uint256,uint256,address,bytes)", "SUPPLY()", "WITHDRAW()", "pool()"} {
+		code = append(code, 0x80, 0x63)
+		code = append(code, crypto.Keccak256([]byte(sig))[:4]...)
+		code = append(code, common.FromHex("0x1461010057")...)
+	}
+	return append(code, common.FromHex("0x5f80fd00fe")...)
+}
+
+func cgRoute(direction byte) string {
+	return hexutil.Encode(append(common.LeftPadBytes([]byte{direction}, 32), common.LeftPadBytes(common.FromHex(cgPool), 32)...))
+}
+
+func (g *gen) cgSign(k *ecdsa.PrivateKey, nonce uint64, kind, payload string, state *stateJSON) (customGrantCase, error) {
+	m := proposalMsg{
+		Vault: cgVault, Operator: addr(k), Proposer: addr(k), Nonce: u(nonce), IssuedAt: u(cgNow - 60),
+		ExpiresAt: u(cgNow + 3600), Kind: kind, PayloadHash: hexutil.Encode(crypto.Keccak256([]byte(payload))),
+		PlaybookHash: zeroHash, BasedOnBlock: cgBlock, StateHash: state.StateHash,
+	}
+	d := g.spec.Domains["AgentProposal"]
+	td := typedDataJSON{Types: g.types(g.spec, "AgentProposal"), PrimaryType: "AgentProposal",
+		Domain: domainJSON{Name: d.Name, Version: d.Version, ChainID: cgChainID, VerifyingContract: cgVault}, Message: m}
+	h, err := hashTyped(td)
+	if err != nil {
+		return customGrantCase{}, err
+	}
+	s, err := sign(h.digest, k)
+	if err != nil {
+		return customGrantCase{}, err
+	}
+	req := &proposalRequest{SchemaVersion: "1", ChainID: cgChainID, Proposal: m,
+		PayloadBase64: base64.StdEncoding.EncodeToString([]byte(payload)), Signature: s.Hex}
+	rj, err := compactJSON(req)
+	if err != nil {
+		return customGrantCase{}, err
+	}
+	return customGrantCase{Kind: kind, Digest: hexutil.Encode(h.digest), Payload: payload, BundleJSON: rj,
+		Link: link("/inbox/", rj), State: state}, nil
+}
+
+func (g *gen) customGrantVectors() (*customGrantFile, error) {
+	k, err := crypto.ToECDSA(crypto.Keccak256([]byte(cgOpLabel)))
+	if err != nil {
+		return nil, err
+	}
+	code := cgCode()
+	codehash := hexutil.Encode(crypto.Keccak256(code))
+	supply, withdraw := cgRoute(1), cgRoute(2)
+	f := &customGrantFile{
+		SchemaVersion: "1",
+		Description: "An operator-signed adapter.enable for an agent-built adapter on Base Sepolia, and two operator-signed " +
+			"permit.grant requests through it whose routeHashes are keccak256 of the request's route vectors. The chain, vault, " +
+			"operator, adapter, code and routes match apps/web/src/lib/byo/agentAdapterGrant.fixtures.ts, the tokens are " +
+			"low-entropy stand-ins; the operator key is keccak256 of operatorKeyDerivation, " +
+			"a public test value. Go checks frogfarm-agent's encoders against these bytes, and the browser's grant review " +
+			"runs on them.",
+		Generator: "go run ../schemas/byo/gen/main.go (from backend/)",
+		ChainID:   cgChainID, Now: cgNow, Vault: cgVault, Operator: addr(k), OperatorKey: cgOpLabel, Adapter: cgAdapter,
+		Code: hexutil.Encode(code), Codehash: codehash, Routes: map[string]string{"supply": supply, "withdraw": withdraw},
+	}
+	enableState, err := stateHash(nil, nil, []adapterState{{Adapter: cgAdapter, Enabled: false}})
+	if err != nil {
+		return nil, err
+	}
+	enableState.BasedOnBlock = cgBlock
+	enable := `{"schemaVersion":"1","kind":"adapter.enable","chainId":84532,"vault":"` + cgVault + `","adapter":"` + cgAdapter +
+		`","codehash":"` + codehash + `","sourceUrl":"` + cgSource + `","routeEncoding":"custom","routeVectors":["` + supply +
+		`","` + withdraw + `"],"pairs":[{"tokenIn":"` + cgUSDC + `","tokenOut":"` + cgAUSDC + `"},{"tokenIn":"` + cgAUSDC +
+		`","tokenOut":"` + cgUSDC + `"}],"purpose":"` + cgPurpose + `"}`
+	c, err := g.cgSign(k, 3, "adapter.enable", enable, enableState)
+	if err != nil {
+		return nil, err
+	}
+	c.Name = "adapter-enable"
+	f.Cases = append(f.Cases, c)
+	tok := func(t string) tokenState {
+		return tokenState{Token: t, Allowed: true, Feed: cgFeed, MaxSpreadBps: 100, MaxStaleness: 90000}
+	}
+	for i, side := range []struct{ name, in, out, route string }{
+		{"permit-grant-supply", cgUSDC, cgAUSDC, supply}, {"permit-grant-withdraw", cgAUSDC, cgUSDC, withdraw},
+	} {
+		st, err := stateHash(nil, []tokenState{tok(side.in), tok(side.out)}, []adapterState{{Adapter: cgAdapter, Enabled: true}})
+		if err != nil {
+			return nil, err
+		}
+		st.BasedOnBlock = cgBlock
+		payload := `{"schemaVersion":"1","kind":"permit.grant","grant":{"adapter":"` + cgAdapter + `","tokenIn":"` + side.in +
+			`","tokenOut":"` + side.out + `","maxAmountPerTrade":"10000000","totalBudget":"30000000","expiry":"` +
+			u(cgNow+cgExpiryIn) + `","maxExecutionsPerWindow":4,"windowSeconds":21600,"routeHashes":["` +
+			hexutil.Encode(crypto.Keccak256(common.FromHex(side.route))) + `"]}}`
+		c, err := g.cgSign(k, uint64(4+i), "permit.grant", payload, st)
+		if err != nil {
+			return nil, err
+		}
+		c.Name = side.name
+		f.Cases = append(f.Cases, c)
+	}
 	return f, nil
 }

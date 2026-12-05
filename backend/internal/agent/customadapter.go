@@ -92,8 +92,15 @@ func (a *Agent) loadAdapterProposal(adapter common.Address) *byo.AdapterEnable {
 	if err != nil || b == nil {
 		return nil
 	}
+	// The record is evidence only if it is this agent's own signed request: the signature verifies for this chain
+	// (the EIP-712 domain binds the chain ID and the vault), it is an adapter.enable signed by this agent's operator
+	// key as operator and proposer, and its vault and adapter, in the signed message and the payload, are these. A
+	// file planted in the state directory by anyone without the operator key, or copied from another vault, chain or
+	// adapter, fails one of these and is ignored.
 	v, err := byo.VerifyProposalRequest(b, a.o.Chain.ChainID)
-	if err != nil || v.Parsed.Adapter == nil || v.Proposal.Vault != a.o.Vault || v.Proposal.Proposer != *op ||
+	if err != nil || v.Proposal.Kind != byo.KindAdapterEnable || v.Parsed.Adapter == nil ||
+		v.Proposal.Operator != *op || v.Proposal.Proposer != *op || v.Proposal.Vault != a.o.Vault ||
+		v.Parsed.Adapter.Vault != a.o.Vault || v.Parsed.Adapter.ChainID != a.o.Chain.ChainID ||
 		v.Parsed.Adapter.Adapter != adapter {
 		return nil
 	}

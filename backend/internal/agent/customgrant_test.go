@@ -1,7 +1,12 @@
 package agent_test
 
 import (
+	"crypto/ecdsa"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +17,7 @@ import (
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/agent/agenttest"
 	"github.com/Papi94/frog-farm-xyz/backend/internal/byo"
+	"github.com/Papi94/frog-farm-xyz/backend/internal/vault"
 )
 
 // proposeCustomWith proposes agenttest.CustomAdapter with the given route vectors and pairs, without enabling it.
@@ -151,8 +157,151 @@ func TestProposeCustomAdapterGrantRefusals(t *testing.T) {
 	}
 	r.agent = a
 	refuse(r, customGrantArgs(func(m map[string]any) { m["route"] = hexutil.Encode(supplyRoute) }), agent.CodeInvalidArguments, "/route")
-	e, res := r.call(agent.ToolProposePermission, customGrantArgs(nil))
-	if e.Error == nil || !strings.Contains("token-not-pinned adapter-not-pinned no-stable-side", e.Error.Code) {
-		t.Fatalf("mainnet: %s", res.Text)
+	// The mainnet path is the pinned one: the unpinned tokenIn is the first refusal.
+	refuse(r, customGrantArgs(nil), agent.CodeTokenNotPinned, "/tokenIn")
+}
+
+// TestProposeCustomAdapterGrantOraclePolicy: a token without a feed, without a staleness bound, with a spread over
+// 100 bps, or not allowed at all is refused, as the owner's review would.
+func TestProposeCustomAdapterGrantOraclePolicy(t *testing.T) {
+	r := customRig(t, rigOptions{})
+	r.proposeCustomWith([][]byte{supplyRoute}, [][2]common.Address{{agenttest.UUSDC, agenttest.AUSDC}})
+	r.chain.Enabled[agenttest.CustomAdapter] = true
+	good := vault.TokenConfig{Allowed: true, Feed: agenttest.FeedUSDC, MaxSpreadBps: 100, MaxStaleness: 90000}
+	for name, c := range map[string]struct {
+		cfg  vault.TokenConfig
+		code string
+	}{
+		"no feed":         {func() vault.TokenConfig { x := good; x.Feed = common.Address{}; return x }(), agent.CodeOraclePolicy},
+		"no staleness":    {func() vault.TokenConfig { x := good; x.MaxStaleness = 0; return x }(), agent.CodeOraclePolicy},
+		"wide spread":     {func() vault.TokenConfig { x := good; x.MaxSpreadBps = 101; return x }(), agent.CodeOraclePolicy},
+		"not allowed":     {vault.TokenConfig{}, agent.BlockTokenNotAllowed},
+		"price check off": {func() vault.TokenConfig { x := good; x.OracleCheckDisabled = true; return x }(), agent.CodeOracleUnchecked},
+	} {
+		r.chain.TokenConfigs = map[common.Address]vault.TokenConfig{agenttest.AUSDC: c.cfg}
+		if e, res := r.call(agent.ToolProposePermission, customGrantArgs(nil)); e.Error == nil || e.Error.Code != c.code || e.Error.Field != "/tokenOut" {
+			t.Errorf("%s: got %s, want %s at /tokenOut", name, res.Text, c.code)
+		}
+	}
+	// A spread of exactly 100 bps passes.
+	r.chain.TokenConfigs = map[common.Address]vault.TokenConfig{agenttest.AUSDC: good}
+	if e, res := r.call(agent.ToolProposePermission, customGrantArgs(nil)); e.Error != nil {
+		t.Fatalf("100 bps: %s", res.Text)
+	}
+}
+
+// plantRecord writes a signed adapter.enable request as the state directory's saved record for CustomAdapter on the
+// rig's chain and vault, whatever the request actually names.
+func (r *actionRig) plantRecord(chainID uint64, v common.Address, key *ecdsa.PrivateKey, tamper bool) {
+	r.t.Helper()
+	payload, err := byo.MarshalAdapterEnable(byo.AdapterEnable{
+		ChainID: chainID, Vault: v, Adapter: agenttest.CustomAdapter, Codehash: crypto.Keccak256Hash(customCode),
+		SourceURL: "https://repo.sourcify.dev/contracts/full_match/296/x/", RouteEncoding: byo.RouteEncodingCustom,
+		RouteVectors: [][]byte{supplyRoute}, Pairs: []byo.AdapterPair{{TokenIn: agenttest.UUSDC, TokenOut: agenttest.AUSDC}},
+		Purpose: "Planted.",
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	signer := crypto.PubkeyToAddress(key.PublicKey)
+	req, err := byo.SignProposal(chainID, byo.Proposal{Vault: v, Operator: signer, Proposer: signer, Nonce: 1, IssuedAt: 1,
+		ExpiresAt: 3600, Kind: byo.KindAdapterEnable}, payload, key, nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if tamper {
+		req.PayloadBase64 = base64.StdEncoding.EncodeToString([]byte(strings.Replace(string(payload), "Planted.", "Changed.", 1)))
+	}
+	b, err := json.Marshal(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	dir := filepath.Join(r.stateDir, "adapters")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	name := fmt.Sprintf("296-%s-%s.json", strings.ToLower(agenttest.Vault.Hex()), strings.ToLower(agenttest.CustomAdapter.Hex()))
+	if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// TestProposeCustomAdapterGrantRecordBinding: the saved record counts only when it is this agent's own signed request
+// for this chain, vault and adapter. A record planted in the state directory and signed by another key, made for
+// another vault or chain, or altered after signing is ignored: the adapter is simply unpinned. The same record signed
+// by this agent's operator key is accepted, so the planting itself is not what fails.
+func TestProposeCustomAdapterGrantRecordBinding(t *testing.T) {
+	stranger, _ := crypto.GenerateKey()
+	for _, c := range []struct {
+		name    string
+		chainID uint64
+		vault   common.Address
+		own     bool
+		tamper  bool
+		ok      bool
+	}{
+		{"another key", 296, agenttest.Vault, false, false, false},
+		{"another vault", 296, common.HexToAddress("0x0000000000000000000000000000000000000b0b"), true, false, false},
+		{"another chain", 84532, agenttest.Vault, true, false, false},
+		{"altered after signing", 296, agenttest.Vault, true, true, false},
+		{"this agent's own", 296, agenttest.Vault, true, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := customRig(t, rigOptions{})
+			r.chain.Enabled[agenttest.CustomAdapter] = true
+			key := stranger
+			if c.own {
+				key = r.opKey
+			}
+			r.plantRecord(c.chainID, c.vault, key, c.tamper)
+			e, res := r.call(agent.ToolProposePermission, customGrantArgs(nil))
+			switch {
+			case c.ok && e.Error != nil:
+				t.Fatalf("own record refused: %s", res.Text)
+			case !c.ok && (e.Error == nil || e.Error.Code != agent.CodeAdapterNotPinned || e.Error.Field != "/adapter"):
+				t.Fatalf("foreign record used: %s", res.Text)
+			}
+			// The trade path reads the same record: a foreign one never makes the adapter usable there either.
+			r.chain.AllowedRoutes = map[int64][]common.Hash{4: {vault.RouteHash(supplyRoute)}}
+			tr := r.trade(`{"grantId":"4","amountIn":"10000000"}`)
+			if !c.ok && (tr.HoldReason == nil || *tr.HoldReason != agent.BlockAdapterUnverified) {
+				t.Fatalf("trade with a foreign record: %+v", tr)
+			}
+		})
+	}
+}
+
+// TestProposeCustomAdapterGrantV3RouteBinding: with uniswap-v3-path vectors, an explicit route must run from the
+// grant's tokenIn to its tokenOut, even when it is one of the request's vectors.
+func TestProposeCustomAdapterGrantV3RouteBinding(t *testing.T) {
+	r := customRig(t, rigOptions{})
+	forward := append(append(append([]byte{}, agenttest.UUSDC.Bytes()...), 0x00, 0x01, 0xf4), agenttest.AUSDC.Bytes()...)
+	args, _ := json.Marshal(map[string]any{
+		"adapter": agenttest.CustomAdapter.Hex(), "sourceUrl": "https://repo.sourcify.dev/contracts/full_match/296/x/",
+		"routeEncoding": "uniswap-v3-path", "routeVectors": []string{hexutil.Encode(forward)},
+		"pairs": []map[string]string{{"tokenIn": agenttest.UUSDC.Hex(), "tokenOut": agenttest.AUSDC.Hex()},
+			{"tokenIn": agenttest.AUSDC.Hex(), "tokenOut": agenttest.UUSDC.Hex()}},
+		"purpose": "Swap through my pool.",
+	})
+	if e, res := r.call(agent.ToolProposeAdapter, string(args)); e.Error != nil {
+		t.Fatalf("propose_adapter: %s", res.Text)
+	}
+	r.chain.Enabled[agenttest.CustomAdapter] = true
+	reverse := func(m map[string]any) { m["tokenIn"], m["tokenOut"] = agenttest.AUSDC.Hex(), agenttest.UUSDC.Hex() }
+	for _, c := range []struct {
+		name, args, code, field string
+	}{
+		{"forward vector for the reverse pair", customGrantArgs(func(m map[string]any) { reverse(m); m["route"] = hexutil.Encode(forward) }),
+			agent.CodeRouteNotProposed, "/route"},
+		{"no vector fits the reverse pair", customGrantArgs(reverse), agent.BlockRouteRequired, "/route"},
+	} {
+		if e, res := r.call(agent.ToolProposePermission, c.args); e.Error == nil || e.Error.Code != c.code || e.Error.Field != c.field {
+			t.Errorf("%s: got %s, want %s at %s", c.name, res.Text, c.code, c.field)
+		}
+	}
+	for _, a := range []string{customGrantArgs(nil), customGrantArgs(func(m map[string]any) { m["route"] = hexutil.Encode(forward) })} {
+		if e, res := r.call(agent.ToolProposePermission, a); e.Error != nil {
+			t.Fatalf("forward pair: %s", res.Text)
+		}
 	}
 }

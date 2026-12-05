@@ -132,6 +132,10 @@ func proposalRoute(saved *byo.AdapterEnable, arg string, tin, tout common.Addres
 		}
 		for _, v := range saved.RouteVectors {
 			if bytes.Equal(v, r) {
+				// A uniswap-v3-path vector must also run from this grant's tokenIn to its tokenOut.
+				if saved.RouteEncoding == byo.RouteEncodingUniswapV3Path && !v3PathFor(v, tin, tout) {
+					return nil, &ToolError{Code: CodeRouteNotProposed, Field: "/route"}
+				}
 				return v, nil
 			}
 		}
@@ -139,8 +143,7 @@ func proposalRoute(saved *byo.AdapterEnable, arg string, tin, tout common.Addres
 	}
 	var fits [][]byte
 	for _, v := range saved.RouteVectors {
-		if saved.RouteEncoding != byo.RouteEncodingUniswapV3Path ||
-			(len(v) >= 43 && common.BytesToAddress(v[:20]) == tin && common.BytesToAddress(v[len(v)-20:]) == tout) {
+		if saved.RouteEncoding != byo.RouteEncodingUniswapV3Path || v3PathFor(v, tin, tout) {
 			fits = append(fits, v)
 		}
 	}
@@ -189,4 +192,9 @@ func (a *Agent) signGrantProposal(ctx context.Context, in proposeArgs, out Propo
 		out.Fingerprint = fingerprintOut(byo.FingerprintOf(a.o.Chain.ChainID, a.o.Vault, *op, *rep))
 	}
 	return out, nil
+}
+
+// v3PathFor reports whether v is a Uniswap v3 path from tin to tout.
+func v3PathFor(v []byte, tin, tout common.Address) bool {
+	return len(v) >= 43 && (len(v)-20)%23 == 0 && common.BytesToAddress(v[:20]) == tin && common.BytesToAddress(v[len(v)-20:]) == tout
 }

@@ -104,6 +104,8 @@ type Chain struct {
 	Enabled map[common.Address]bool
 	// AllowedRoutes lists route hashes a grant allows besides its token-pair route.
 	AllowedRoutes map[int64][]common.Hash
+	// TokenConfigs replaces the vault's getToken answer for a token.
+	TokenConfigs map[common.Address]vault.TokenConfig
 }
 
 func (c *Chain) routeAllowed(id int64, g vault.Grant, h common.Hash) bool {
@@ -295,6 +297,9 @@ func (c *Chain) vaultCall(m abi.Method, args []any, from common.Address) ([]byte
 		feed := map[common.Address]common.Address{TUSDC: FeedUSDC, TWBTC: FeedBTC, UUSDC: FeedUSDC, AUSDC: FeedUSDC}[t]
 		cfg := vault.TokenConfig{Allowed: feed != (common.Address{}), Feed: feed, MaxSpreadBps: 100, MaxStaleness: 90000,
 			OracleCheckDisabled: c.PriceCheckOff[t]}
+		if o, ok := c.TokenConfigs[t]; ok {
+			cfg = o
+		}
 		return pack(m, cfg), nil
 	case "priceFloor":
 		g, _ := grant(0)
